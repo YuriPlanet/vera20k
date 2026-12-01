@@ -97,12 +97,12 @@ impl Simulation {
             &mut self.sound_events,
             &self.team_script_vm,
             &self.houses,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            &self.shared_cell_dummy,
-            &mut self.overlay_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
             &self.ares_firestorm,
             &self.trigger_runtime,
             id,
@@ -155,6 +155,7 @@ impl Simulation {
         //queries, then75B687 looks up the retained packed candidate again.
         let mismatch = {
             let terrain = self
+                .map
                 .resolved_terrain
                 .as_ref()
                 .ok_or("Walk admission requires map cells")?;
@@ -172,7 +173,7 @@ impl Simulation {
                 .latch();
         }
         let (height, cell) = {
-            let cells = NativeCellQuery::canonical(self.resolved_terrain.as_ref().unwrap());
+            let cells = NativeCellQuery::canonical(self.map.resolved_terrain.as_ref().unwrap());
             let height = ground_pose::query_object_cell_height(&cells, physical, on_bridge);
             (height, cells.lookup(packed))
         };
@@ -190,8 +191,8 @@ impl Simulation {
             &self.house_alliances,
             &self.team_script_vm,
             &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             id,
             cell,
@@ -242,9 +243,9 @@ impl Simulation {
                 .and_then(|a| self.interner.object_type(a.type_ref(), rules))
                 .is_some_and(|ty| ty.crusher)
             && cell_overlay(
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
-                walk_lookup_cell(self.resolved_terrain.as_ref(), packed)?,
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
+                walk_lookup_cell(self.map.resolved_terrain.as_ref(), packed)?,
             )
             .overlay_id
                 == Some(0);
@@ -255,10 +256,10 @@ impl Simulation {
                 &mut self.substrate,
                 &self.interner,
                 &mut self.scenario_rng,
-                &self.path_grid,
-                &self.resolved_terrain,
-                &self.shared_cell_dummy,
-                self.overlay_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
                 id,
                 Some(candidate),
                 rules,
@@ -269,8 +270,8 @@ impl Simulation {
                 mech_crush_ahead(
                     &mut self.substrate.entities,
                     &self.interner,
-                    &self.resolved_terrain,
-                    self.overlay_grid.as_ref(),
+                    &self.map.resolved_terrain,
+                    self.map.overlay_grid.as_ref(),
                     id,
                     rules,
                 );
@@ -297,7 +298,7 @@ impl Simulation {
             1 => {
                 //75BB9D..75BBAE runs every ground resident's+FC before
                 //testing the once-only recursive retry flag.
-                let native = walk_lookup_cell(self.resolved_terrain.as_ref(), packed)?;
+                let native = walk_lookup_cell(self.map.resolved_terrain.as_ref(), packed)?;
                 uncloak_cell_contacts(
                     self.playfield_bounds(),
                     self.playfield_size_height(),
@@ -305,7 +306,7 @@ impl Simulation {
                     &self.interner,
                     &self.terrain_objects,
                     &mut self.sound_events,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     self.session.binary_frame(),
                     native,
                     rules,
@@ -324,7 +325,7 @@ impl Simulation {
                     &self.interner,
                     &self.house_alliances,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     self.session.binary_frame(),
                     (packed.0 as u16, packed.1 as u16),
                     id,
@@ -341,8 +342,9 @@ impl Simulation {
             }
             4 | 5 => {
                 //75BA46..75BA6C resolves the blocker BEFORE retry admission.
-                let native = walk_lookup_cell(self.resolved_terrain.as_ref(), packed)?;
+                let native = walk_lookup_cell(self.map.resolved_terrain.as_ref(), packed)?;
                 let at = self
+                    .map
                     .resolved_terrain
                     .as_ref()
                     .unwrap()
@@ -383,11 +385,11 @@ impl Simulation {
                     &mut self.sound_events,
                     &self.team_script_vm,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
                     &self.ares_firestorm,
                     &self.trigger_runtime,
                     id,
@@ -407,7 +409,7 @@ impl Simulation {
             6 => {
                 //75B6B8..75B6C7 retains this Cell pointer across the stop
                 //band's current-cell query, including the shared Dummy alias.
-                let cell = walk_lookup_cell(self.resolved_terrain.as_ref(), packed)?;
+                let cell = walk_lookup_cell(self.map.resolved_terrain.as_ref(), packed)?;
                 if request.allows_retry() {
                     return Self::walk_retry_admission(&self.session, &mut self.substrate, request);
                 }
@@ -427,11 +429,11 @@ impl Simulation {
                     &mut self.sound_events,
                     &self.team_script_vm,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
                     &self.ares_firestorm,
                     &self.ares_tunnels,
                     &self.trigger_runtime,
@@ -546,8 +548,8 @@ impl Simulation {
         // heads for the Foot's own cell.
         if Self::defer_path_search(
             &mut self.path_batch,
-            &self.resolved_terrain,
-            &self.overlay_grid,
+            &self.map.resolved_terrain,
+            &self.map.overlay_grid,
             &self.substrate.entities,
             id,
             super::path_batch::WaitingRequest::Code2Ladder { urgency },
@@ -583,8 +585,8 @@ impl Simulation {
                 &self.interner,
                 &self.session,
                 &self.team_script_vm,
-                self.zone_grid.as_ref(),
-                self.resolved_terrain.as_ref(),
+                self.map.zone_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 id,
                 destination,
                 rules,
@@ -598,8 +600,8 @@ impl Simulation {
                     &self.session,
                     &self.house_alliances,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     id,
                     rules,
                 )?;
@@ -621,11 +623,11 @@ impl Simulation {
                     &mut self.sound_events,
                     &self.team_script_vm,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
                     &self.ares_firestorm,
                     &self.ares_tunnels,
                     &self.trigger_runtime,
@@ -829,10 +831,10 @@ impl Simulation {
             None => {
                 //75BAF3..75BB49: three lookups of the Cell, for its +0x44,
                 //its OverlayType's +0x2A8 and the Attack target.
-                let first = walk_lookup_cell(self.resolved_terrain.as_ref(), cell)?;
+                let first = walk_lookup_cell(self.map.resolved_terrain.as_ref(), cell)?;
                 if cell_overlay(
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     first,
                 )
                 .overlay_id
@@ -840,10 +842,10 @@ impl Simulation {
                 {
                     return Ok(());
                 }
-                let second = walk_lookup_cell(self.resolved_terrain.as_ref(), cell)?;
+                let second = walk_lookup_cell(self.map.resolved_terrain.as_ref(), cell)?;
                 let wall = cell_overlay(
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     second,
                 )
                 .overlay_id
@@ -852,8 +854,8 @@ impl Simulation {
                 if !wall {
                     return Ok(());
                 }
-                let target_cell = walk_lookup_cell(self.resolved_terrain.as_ref(), cell)?;
-                let terrain = self.resolved_terrain.as_ref().unwrap();
+                let target_cell = walk_lookup_cell(self.map.resolved_terrain.as_ref(), cell)?;
+                let terrain = self.map.resolved_terrain.as_ref().unwrap();
                 let at = terrain.native_cell_coord(target_cell);
                 Some(TargetKind::Cell(at.0 as u16, at.1 as u16))
             }

@@ -211,8 +211,8 @@ impl Simulation {
                 occupancy: &self.substrate.occupancy,
                 entities: &self.substrate.entities,
                 interner: &self.interner,
-                terrain: self.resolved_terrain.as_ref(),
-                overlays: self.overlay_grid.as_ref(),
+                terrain: self.map.resolved_terrain.as_ref(),
+                overlays: self.map.overlay_grid.as_ref(),
                 rules,
             };
             body.update(&terrain)
@@ -256,8 +256,8 @@ impl Simulation {
                     &self.substrate.occupancy,
                     &self.substrate.entities,
                     &self.interner,
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     old_location,
                     rules,
                 ) {
@@ -283,10 +283,10 @@ impl Simulation {
                             &mut self.sound_events,
                             &mut self.projectiles,
                             &mut self.waves,
-                            &mut self.resolved_terrain,
-                            &self.shared_cell_dummy,
-                            &mut self.overlay_grid,
-                            &mut self.smudge_grid,
+                            &mut self.map.resolved_terrain,
+                            &self.map.shared_cell_dummy,
+                            &mut self.map.overlay_grid,
+                            &mut self.map.smudge_grid,
                             &mut self.dirty_cells,
                             &mut self.alpha_shapes,
                             rules,
@@ -361,15 +361,15 @@ impl Simulation {
             &self.substrate.occupancy,
             &self.substrate.entities,
             &self.interner,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             location,
             rules,
         );
         let above = location.z
             >= bounce_landing_deck_z(
-                self.resolved_terrain.as_ref(),
-                &self.shared_cell_dummy,
+                self.map.resolved_terrain.as_ref(),
+                &self.map.shared_cell_dummy,
                 location,
             );
         if water && !above {
@@ -390,10 +390,10 @@ impl Simulation {
                         &mut self.sound_events,
                         &mut self.projectiles,
                         &mut self.waves,
-                        &mut self.resolved_terrain,
-                        &self.shared_cell_dummy,
-                        &mut self.overlay_grid,
-                        &mut self.smudge_grid,
+                        &mut self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        &mut self.map.overlay_grid,
+                        &mut self.map.smudge_grid,
                         &mut self.dirty_cells,
                         &mut self.alpha_shapes,
                         rules,
@@ -423,10 +423,10 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 rules,
@@ -451,10 +451,10 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     rules,
@@ -504,8 +504,8 @@ impl Simulation {
                             &mut self.lifecycle_test_events,
                             &mut self.projectiles,
                             &mut self.waves,
-                            &self.resolved_terrain,
-                            self.smudge_grid.as_ref(),
+                            &self.map.resolved_terrain,
+                            self.map.smudge_grid.as_ref(),
                             &mut self.alpha_shapes,
                             child_id,
                             rules.voxel_anim_type(child_id),
@@ -540,7 +540,7 @@ impl Simulation {
             }
         } else if kind.is_tiberium
             && !above
-            && let Some(cell) = Self::map_coord_cell(&self.resolved_terrain, impact.x, impact.y)
+            && let Some(cell) = Self::map_coord_cell(&self.map.resolved_terrain, impact.x, impact.y)
         {
             //74A5B6..6F7: ore in the impact cell (565730).
             ore = self.voxel_anim_place_tiberium(rules, &[cell]);
@@ -577,10 +577,10 @@ impl Simulation {
             &mut self.sound_events,
             &mut self.projectiles,
             &mut self.waves,
-            &mut self.resolved_terrain,
-            &self.shared_cell_dummy,
-            &mut self.overlay_grid,
-            &mut self.smudge_grid,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
             &mut self.dirty_cells,
             &mut self.alpha_shapes,
             rules,
@@ -642,9 +642,10 @@ impl Simulation {
             // cell, then classifies literal Overlay127. A blocked landing
             // must not dereference an otherwise unused null Tiberium image.
             let admitted = {
-                let (Some(terrain), Some(grid)) =
-                    (self.resolved_terrain.as_ref(), self.overlay_grid.as_ref())
-                else {
+                let (Some(terrain), Some(grid)) = (
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
+                ) else {
                     return Ok(());
                 };
                 let objects = TiberiumPlacementObjectContext::new(
@@ -684,12 +685,12 @@ impl Simulation {
                 &self.substrate.entities,
                 &self.interner,
                 *self.object_placement_scope_depth,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &mut self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                self.bridge_state.as_ref(),
-                &mut self.overlay_grid,
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &mut self.map.structure_navigation_cells,
+                &mut self.map.resolved_terrain,
+                self.map.bridge_state.as_ref(),
+                &mut self.map.overlay_grid,
                 &mut self.dirty_cells,
                 rules,
                 registry,
@@ -711,7 +712,7 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some(cell) = Self::map_coord_cell(&self.resolved_terrain, position.x, position.y)
+        let Some(cell) = Self::map_coord_cell(&self.map.resolved_terrain, position.x, position.y)
         else {
             return false;
         };
@@ -732,7 +733,7 @@ impl Simulation {
                     &self.substrate.occupancy,
                     &self.substrate.entities,
                     &self.terrain_objects,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     target,
                 )
             });
@@ -819,7 +820,7 @@ impl Simulation {
                 &self.substrate.occupancy,
                 &self.substrate.entities,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 target,
             );
         }

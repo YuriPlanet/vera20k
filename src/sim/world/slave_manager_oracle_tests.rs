@@ -381,7 +381,7 @@ fn place_slave(
             &mut sim.substrate.entities,
             &sim.interner,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             id,
             MissionId::from_known(mission(queued)),
@@ -661,8 +661,9 @@ fn compare_state(s: &SlaveScene, row: &Value, context: &str) {
             ore[1].as_u64().unwrap() as u16,
         );
         let key = format!("{},{}", at.0, at.1);
-        let overlay = sim.overlay_grid.as_ref().unwrap().cell(at.0, at.1);
+        let overlay = sim.map.overlay_grid.as_ref().unwrap().cell(at.0, at.1);
         let land = sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -748,7 +749,7 @@ fn manager_machine_matches_the_original_owner_states_and_relocation() {
             // map it needs and FindDeployCell answers the same (0,0) (read at
             // 0x006B00F0).
             if group == "relocation" && row["input"]["passable"] == serde_json::json!([null]) {
-                *s.scene.sim.zone_grid = None;
+                *s.scene.sim.map.zone_grid = None;
             }
             s.scene
                 .sim
@@ -815,7 +816,7 @@ fn slave_mission_harvest_matches_the_original_dig() {
                 &mut s.scene.sim.substrate.entities,
                 &s.scene.sim.interner,
                 &s.scene.sim.houses,
-                s.scene.sim.resolved_terrain.as_ref(),
+                s.scene.sim.map.resolved_terrain.as_ref(),
                 s.scene.sim.session.binary_frame(),
                 slave,
                 MissionId::from_known(MissionType::Guard),
@@ -852,8 +853,8 @@ fn slave_deposit_matches_the_original_payment() {
             &mut s.scene.sim.projectiles,
             &mut s.scene.sim.waves,
             &mut s.scene.sim.houses,
-            s.scene.sim.resolved_terrain.as_ref(),
-            s.scene.sim.smudge_grid.as_ref(),
+            s.scene.sim.map.resolved_terrain.as_ref(),
+            s.scene.sim.map.smudge_grid.as_ref(),
             &mut s.scene.sim.alpha_shapes,
             slave,
             s.master,

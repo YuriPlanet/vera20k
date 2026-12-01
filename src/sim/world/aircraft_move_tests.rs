@@ -78,7 +78,7 @@ fn fly_and_jumpjet_planned_move_legs_progress_through_native_arrival() {
             sim.session.tick() + 1,
             Command::PlanningRecord { record },
         );
-        let grid = sim.path_grid.clone();
+        let grid = sim.map.path_grid.clone();
         sim.advance_tick(
             &[commit],
             Some(&rules),
@@ -100,7 +100,7 @@ fn fly_and_jumpjet_planned_move_legs_progress_through_native_arrival() {
                     &sim.substrate.entities,
                     &sim.substrate.voxel_anims,
                     &sim.terrain_objects,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     &sim.planning,
                     owner,
                 )
@@ -121,7 +121,7 @@ fn fly_and_jumpjet_planned_move_legs_progress_through_native_arrival() {
                 &sim.substrate.entities,
                 &sim.substrate.voxel_anims,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.planning,
                 owner
             ),
@@ -375,9 +375,9 @@ fn find_attack_cell_matches_original_searches() {
                 *sim.object_placement_scope_depth,
                 &mut sim.scenario_rng,
                 &sim.team_script_vm,
-                sim.zone_grid.as_ref(),
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.zone_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 OWNER,
                 param(input),
                 &rules,
@@ -421,9 +421,9 @@ fn find_attack_cell_ignores_the_asking_aircrafts_own_reservation() {
             *sim.object_placement_scope_depth,
             &mut sim.scenario_rng,
             &sim.team_script_vm,
-            sim.zone_grid.as_ref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             OWNER,
             Some(NavTargetRef::cell(64, 64)),
             &rules
@@ -479,9 +479,9 @@ impl move_mission::MoveHost for RowHost<'_> {
             *self.sim.object_placement_scope_depth,
             &mut self.sim.scenario_rng,
             &self.sim.team_script_vm,
-            self.sim.zone_grid.as_ref(),
-            self.sim.resolved_terrain.as_ref(),
-            self.sim.overlay_grid.as_ref(),
+            self.sim.map.zone_grid.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.map.overlay_grid.as_ref(),
             OWNER,
             nav,
             self.rules,
@@ -505,7 +505,7 @@ impl move_mission::MoveHost for RowHost<'_> {
             &self.sim.substrate.entities,
             &self.sim.substrate.voxel_anims,
             &self.sim.terrain_objects,
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
             Some((self.rules, &self.sim.interner)),
         )
         .unwrap();
@@ -524,7 +524,7 @@ impl move_mission::MoveHost for RowHost<'_> {
             &self.sim.substrate.voxel_anims,
             &self.sim.interner,
             &self.sim.terrain_objects,
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
             OWNER,
             self.rules,
         )
@@ -538,7 +538,7 @@ impl move_mission::MoveHost for RowHost<'_> {
             &self.sim.substrate.voxel_anims,
             &self.sim.interner,
             &self.sim.terrain_objects,
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
             OWNER,
             self.rules,
         )
@@ -768,7 +768,7 @@ fn a_move_queued_during_a_release_waits_for_mission_attack() {
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         OWNER,
         1,
@@ -791,7 +791,7 @@ fn a_move_queued_during_a_release_waits_for_mission_attack() {
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         OWNER,
         2,
@@ -853,7 +853,7 @@ fn first_cell_destination_for_a_tree_order(
         .insert(tree, TREE);
     mark_terrain_raw_occupation(&mut sim.substrate.raw_cell_occupation, tree, 5);
     assert!(sim.apply_command("Americans", &order(actor, TREE), Some(&rules)));
-    let grid = sim.path_grid.clone();
+    let grid = sim.map.path_grid.clone();
     for _ in 0..200 {
         let due = take_due_commands(&sim.session, &mut sim.pending_commands);
         sim.advance_tick(&due, Some(&rules), grid.as_deref(), Some(&registry), 67);

@@ -594,11 +594,11 @@ impl crate::sim::world::Simulation {
                         &mut self.sound_events,
                         &self.team_script_vm,
                         &self.houses,
-                        self.zone_grid.as_ref(),
-                        &self.path_grid,
-                        &self.resolved_terrain,
-                        &self.shared_cell_dummy,
-                        self.overlay_grid.as_ref(),
+                        self.map.zone_grid.as_ref(),
+                        &self.map.path_grid,
+                        &self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        self.map.overlay_grid.as_ref(),
                         &self.ares_firestorm,
                         &self.trigger_runtime,
                         id,
@@ -625,7 +625,8 @@ impl crate::sim::world::Simulation {
                     // cell (GetCell's LandType); the tail at 0x005201DC runs.
                     let wet = if ares {
                         use crate::rules::terrain_rules::LandType;
-                        self.resolved_terrain
+                        self.map
+                            .resolved_terrain
                             .as_ref()
                             .and_then(|terrain| {
                                 terrain.cell(actor.position.rx(), actor.position.ry())
@@ -656,11 +657,11 @@ impl crate::sim::world::Simulation {
                             &mut self.sound_events,
                             &self.team_script_vm,
                             &self.houses,
-                            self.zone_grid.as_ref(),
-                            &self.path_grid,
-                            &self.resolved_terrain,
-                            &self.shared_cell_dummy,
-                            self.overlay_grid.as_ref(),
+                            self.map.zone_grid.as_ref(),
+                            &self.map.path_grid,
+                            &self.map.resolved_terrain,
+                            &self.map.shared_cell_dummy,
+                            self.map.overlay_grid.as_ref(),
                             &self.ares_firestorm,
                             &self.trigger_runtime,
                             id,
@@ -930,11 +931,11 @@ impl crate::sim::world::Simulation {
                     &mut self.sound_events,
                     &self.team_script_vm,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
                     &self.ares_firestorm,
                     &self.trigger_runtime,
                     id,
@@ -954,7 +955,7 @@ impl crate::sim::world::Simulation {
                         &self.house_alliances,
                         &mut self.sound_events,
                         &self.houses,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         &self.super_weapons,
                         id,
                         rules,

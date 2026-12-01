@@ -54,7 +54,7 @@ fn retail_harrier_flight_refreshes_sight_edges_and_retains_height_across_save() 
         sim.spawn_object(kind, house, cell.0, cell.1, 0, &rules)
             .expect("stock power plants keep both skirmish houses alive");
     }
-    let grid = sim.path_grid.clone();
+    let grid = sim.map.path_grid.clone();
     sim.advance_tick(&[], Some(&rules), grid.as_deref(), None, 33);
     let plane = sim
         .spawn_object("ORCA", "Americans", 50, 64, 0, &rules)
@@ -77,7 +77,7 @@ fn retail_harrier_flight_refreshes_sight_edges_and_retains_height_across_save() 
         let timer = entity.seldom.sight_refresh_timers.timer(owner);
         let height = crate::sim::movement::air_movement::current_fly_height(
             entity,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         );
         let before_ground = {
             let view = &sim.fog.by_owner_mut_for_test()[&owner];
@@ -87,7 +87,7 @@ fn retail_harrier_flight_refreshes_sight_edges_and_retains_height_across_save() 
                 })
                 .collect::<Vec<_>>()
         };
-        let grid = sim.path_grid.clone();
+        let grid = sim.map.path_grid.clone();
         let ((), trace) = trace_reveal_calls(|| {
             sim.advance_tick(&commands, Some(&rules), grid.as_deref(), None, 33);
         });
@@ -191,7 +191,7 @@ fn aircraft_uncached_ground_sight_uses_one_cell_radius_without_replacing_its_sou
         assert_eq!(
             crate::sim::movement::air_movement::current_fly_height(
                 entity,
-                sim.resolved_terrain.as_ref()
+                sim.map.resolved_terrain.as_ref()
             ),
             0
         );
@@ -231,8 +231,8 @@ fn aircraft_uncached_ground_sight_uses_one_cell_radius_without_replacing_its_sou
                     &sim.house_alliances,
                     &mut sim.houses,
                     &mut sim.reveal_viewers,
-                    &sim.path_grid,
-                    &sim.resolved_terrain,
+                    &sim.map.path_grid,
+                    &sim.map.resolved_terrain,
                     &mut sim.dirty_cells,
                     &mut sim.power_states,
                     &sim.trigger_runtime,
@@ -313,8 +313,8 @@ fn aircraft_uncached_airborne_sight_uses_raw_type_range_and_skips_zero() {
                 &sim.house_alliances,
                 &mut sim.houses,
                 &mut sim.reveal_viewers,
-                &sim.path_grid,
-                &sim.resolved_terrain,
+                &sim.map.path_grid,
+                &sim.map.resolved_terrain,
                 &mut sim.dirty_cells,
                 &mut sim.power_states,
                 &sim.trigger_runtime,
@@ -383,8 +383,8 @@ fn aircraft_uncached_sight_rereads_its_location_between_map_passes() {
                     &sim.house_alliances,
                     &mut sim.houses,
                     &mut sim.reveal_viewers,
-                    &sim.path_grid,
-                    &sim.resolved_terrain,
+                    &sim.map.path_grid,
+                    &sim.map.resolved_terrain,
                     &mut sim.dirty_cells,
                     &mut sim.power_states,
                     &sim.trigger_runtime,
@@ -443,8 +443,8 @@ fn aircraft_uncached_sight_rereads_owner_before_the_second_house_admission() {
                     &sim.house_alliances,
                     &mut sim.houses,
                     &mut sim.reveal_viewers,
-                    &sim.path_grid,
-                    &sim.resolved_terrain,
+                    &sim.map.path_grid,
+                    &sim.map.resolved_terrain,
                     &mut sim.dirty_cells,
                     &mut sim.power_states,
                     &sim.trigger_runtime,
@@ -562,8 +562,8 @@ fn source_release_retains_its_cached_geometry_until_teardown() {
         &sim.house_alliances,
         &mut sim.houses,
         &mut sim.reveal_viewers,
-        &sim.path_grid,
-        sim.resolved_terrain.as_ref(),
+        &sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,
@@ -683,8 +683,8 @@ fn exact_zero_sight_gate_differs_from_empty_walk_and_override() {
         &sim.house_alliances,
         &mut sim.houses,
         &mut sim.reveal_viewers,
-        &sim.path_grid,
-        sim.resolved_terrain.as_ref(),
+        &sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,
@@ -752,8 +752,8 @@ fn a_source_release_after_its_unlimbo_walk_is_not_resurrected_by_the_next_frame(
         &sim.house_alliances,
         &mut sim.houses,
         &sim.reveal_viewers,
-        &sim.path_grid,
-        sim.resolved_terrain.as_ref(),
+        &sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,
@@ -794,8 +794,8 @@ fn a_source_release_after_its_unlimbo_walk_is_not_resurrected_by_the_next_frame(
         &sim.house_alliances,
         &mut sim.houses,
         &mut sim.reveal_viewers,
-        &sim.path_grid,
-        sim.resolved_terrain.as_ref(),
+        &sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,
@@ -987,8 +987,10 @@ fn assert_retail_goldst_initial_amcv(sim: &Simulation) -> (u64, Vec<(u16, u16)>)
         history["source_states"]["discovery_bytes_41a_41c"]["after_unlimbo"],
         "the source's native discovery consumers complete before return",
     );
-    let location =
-        crate::sim::movement::ground_pose::object_location(source, sim.resolved_terrain.as_ref());
+    let location = crate::sim::movement::ground_pose::object_location(
+        source,
+        sim.map.resolved_terrain.as_ref(),
+    );
     let expected = &history["source_states"]["cache_and_rng"]["after_unlimbo"];
     assert_eq!(json!([location.x, location.y, location.z]), expected["xyz"]);
     let cache = &sim.fog.sight_admissions_for_test()[&(id, owner)];
@@ -1057,7 +1059,8 @@ fn assert_retail_goldst_initial_amcv(sim: &Simulation) -> (u64, Vec<(u16, u16)>)
         );
         assert_eq!(
             u64::from(
-                sim.resolved_terrain
+                sim.map
+                    .resolved_terrain
                     .as_ref()
                     .unwrap()
                     .cell(cell.0, cell.1)
@@ -1190,7 +1193,7 @@ fn retail_goldst_amcv_sight_follows_arrivals_then_survives_stop() {
         let loco = source.locomotor.as_ref().expect("retail AMCV Drive");
         Observation {
             tick: sim.session.tick(),
-            xyz: object_location(source, sim.resolved_terrain.as_ref()),
+            xyz: object_location(source, sim.map.resolved_terrain.as_ref()),
             physical_cell: (source.position.rx(), source.position.ry()),
             admission,
             head: loco.track_head(TrackFamily::Drive),
@@ -1683,7 +1686,7 @@ fn retail_goldst_uncached_reveal_border_matches_native_admission_and_transport()
         sim.substrate.entities.change_owner(id, supplied_owner);
         if let Some(level) = input["registered_level_byte"].as_u64() {
             let level = u8::try_from(level).unwrap();
-            let terrain = sim.resolved_terrain.as_mut().unwrap();
+            let terrain = sim.map.resolved_terrain.as_mut().unwrap();
             // Native overrides registered Cells only. The allocation-aware
             // iterator is also the existing PathGrid reader's authority.
             let coords: Vec<_> = terrain.iter().map(|cell| (cell.rx, cell.ry)).collect();
@@ -1692,8 +1695,11 @@ fn retail_goldst_uncached_reveal_border_matches_native_admission_and_transport()
             }
             // Derive the LOS cache through its actual existing terrain reader.
             // Full Rust map vs sparse native crop is bounded to these receivers.
-            *sim.path_grid = Some(std::sync::Arc::new(
-                PathGrid::from_resolved_terrain_with_bridges(terrain, sim.overlay_grid.as_ref()),
+            *sim.map.path_grid = Some(std::sync::Arc::new(
+                PathGrid::from_resolved_terrain_with_bridges(
+                    terrain,
+                    sim.map.overlay_grid.as_ref(),
+                ),
             ));
         }
         let before_view = serde_json::to_value(&sim.fog.by_owner()[&local]).unwrap();
@@ -1716,8 +1722,8 @@ fn retail_goldst_uncached_reveal_border_matches_native_admission_and_transport()
                 &sim.house_alliances,
                 &mut sim.houses,
                 &mut sim.reveal_viewers,
-                &sim.path_grid,
-                &sim.resolved_terrain,
+                &sim.map.path_grid,
+                &sim.map.resolved_terrain,
                 &mut sim.dirty_cells,
                 &mut sim.power_states,
                 &sim.trigger_runtime,
@@ -1868,7 +1874,7 @@ fn retail_goldst_cold_fire_borders_and_conceal_notifications_match_native() {
                 "gap":v[4], "alt":v[5], "flags":v[6], "cache":[v[7],v[8]],
             })
         };
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         let cells: Vec<_> = terrain
             .native_cell_iterator(103)
             .map(|cell| ((cell.rx, cell.ry), cell.level))
@@ -1949,7 +1955,7 @@ fn retail_goldst_cold_fire_borders_and_conceal_notifications_match_native() {
         *sim.fog = fog;
         let actual_xyz = {
             let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(
-                sim.resolved_terrain.as_ref().unwrap(),
+                sim.map.resolved_terrain.as_ref().unwrap(),
             );
             let p = coord(&native["inputs"]["physical_fire_cell"]["coords"]);
             crate::sim::cell_kernel::native_cell_own_coords(
@@ -1975,8 +1981,8 @@ fn retail_goldst_cold_fire_borders_and_conceal_notifications_match_native() {
         );
         let heights = sight_height_grid(
             &sim.fog,
-            &sim.path_grid,
-            sim.resolved_terrain.as_ref(),
+            &sim.map.path_grid,
+            sim.map.resolved_terrain.as_ref(),
             &config,
         );
         let mut context = UninitContext::new(rules);
@@ -1997,7 +2003,7 @@ fn retail_goldst_cold_fire_borders_and_conceal_notifications_match_native() {
                     &sim.fog,
                     viewer,
                     state,
-                    sim.resolved_terrain.as_ref().unwrap(),
+                    sim.map.resolved_terrain.as_ref().unwrap(),
                     false,
                 );
             }
@@ -2016,7 +2022,7 @@ fn retail_goldst_cold_fire_borders_and_conceal_notifications_match_native() {
                     &sim.fog,
                     viewer,
                     state,
-                    sim.resolved_terrain.as_ref().unwrap(),
+                    sim.map.resolved_terrain.as_ref().unwrap(),
                     false,
                 );
             }
@@ -2032,7 +2038,7 @@ fn retail_goldst_cold_fire_borders_and_conceal_notifications_match_native() {
                     &sim.session,
                     &mut sim.fog,
                     &mut sim.houses,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     &mut sim.dirty_cells,
                     &mut sim.power_states,
                     &sim.trigger_runtime,
@@ -2065,7 +2071,7 @@ fn retail_goldst_cold_fire_borders_and_conceal_notifications_match_native() {
                 let (_, trace) = trace_reveal_calls(|| {
                     Simulation::refresh_sight_border(
                         &mut sim.fog,
-                        &sim.resolved_terrain,
+                        &sim.map.resolved_terrain,
                         viewer,
                         border_origin,
                         radius,
@@ -2230,17 +2236,17 @@ fn a_reveal_before_navigation_publication_tests_the_cell_heights() {
     sim.techno_limbo_with_rules(id, &rules);
     // A cliff east of the tank, read with the map, before navigation is
     // published.
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     for y in 0..32 {
         terrain.cell_mut_for_test(15, y).unwrap().level = 8;
     }
-    *sim.path_grid = None;
+    *sim.map.path_grid = None;
     sim.reveal_entity_with_context(id, UninitContext::new(&rules));
     assert!(!sim.substrate.entities.get(id).unwrap().lifecycle.in_limbo());
     let early = sim.fog.sight_admission(id, owner).unwrap().cells.clone();
     assert_ne!(early, flat, "the cliff hides cells before publication");
-    let grid = PathGrid::from_resolved_terrain(sim.resolved_terrain.as_ref().unwrap());
-    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+    let grid = PathGrid::from_resolved_terrain(sim.map.resolved_terrain.as_ref().unwrap());
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
     sim.refresh_object_sight(
         id,
         &rules,
@@ -2270,8 +2276,8 @@ fn a_reveal_before_navigation_publication_tests_the_cell_heights() {
         &sim.house_alliances,
         &mut sim.houses,
         &mut sim.reveal_viewers,
-        &sim.path_grid,
-        sim.resolved_terrain.as_ref(),
+        &sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,
@@ -2402,8 +2408,8 @@ fn an_alliance_moves_the_allys_building_sight_within_the_call() {
         &sim.house_alliances,
         &mut sim.houses,
         &mut sim.reveal_viewers,
-        &sim.path_grid,
-        sim.resolved_terrain.as_ref(),
+        &sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,
@@ -2445,9 +2451,9 @@ fn an_alliance_moves_the_allys_building_sight_within_the_call() {
             &sim.team_script_vm,
             &mut sim.houses,
             &mut sim.reveal_viewers,
-            &sim.path_grid,
-            &sim.resolved_terrain,
-            &sim.shared_cell_dummy,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
             &mut sim.dirty_cells,
             &mut sim.power_states,
             &sim.trigger_runtime,
@@ -2563,9 +2569,9 @@ fn an_ex_ally_keeps_a_mobile_footprint_after_its_next_cell_arrival() {
         &sim.team_script_vm,
         &mut sim.houses,
         &mut sim.reveal_viewers,
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &sim.shared_cell_dummy,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,
@@ -2614,8 +2620,8 @@ fn an_ex_ally_keeps_a_mobile_footprint_after_its_next_cell_arrival() {
         &sim.house_alliances,
         &mut sim.houses,
         &mut sim.reveal_viewers,
-        &sim.path_grid,
-        sim.resolved_terrain.as_ref(),
+        &sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,
@@ -2658,8 +2664,8 @@ fn a_tank_promoted_into_the_playfield_reveals_at_its_next_arrival() {
         &sim.house_alliances,
         &mut sim.houses,
         &sim.reveal_viewers,
-        &sim.path_grid,
-        sim.resolved_terrain.as_ref(),
+        &sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,
@@ -2726,7 +2732,7 @@ fn an_infantry_arrival_refreshes_its_sight_border() {
     assert!(radius > 0);
     let z = crate::sim::movement::ground_pose::object_world_z_leptons(
         sim.substrate.entities.get(man).unwrap(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     );
     let border = vision::sight_border_cells((12, 12, z), radius + 3, 0);
     assert!(!border.is_empty());

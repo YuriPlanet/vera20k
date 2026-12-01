@@ -455,8 +455,8 @@ fn custom_rules_and_canonical_control_grants_survive_snapshot() {
         &mut restored.session,
         &mut restored.main_rng,
         &mut restored.mapgen_rng,
-        &mut restored.resolved_terrain,
-        &mut restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Cold(&crate::sim::rng::MainRng::new(79)),
     );
     restored.restore_after_snapshot_load().unwrap();
@@ -519,7 +519,7 @@ fn custom_player_file_resumes_live_navigation_and_fallback_cell() {
     live.resolve_type_handles(rules);
     let template = flat_terrain(16, 16);
     live.install_resolved_terrain_for_new_map(flat_terrain(16, 16));
-    *live.overlay_grid = Some(OverlayGrid::new(16, 16));
+    *live.map.overlay_grid = Some(OverlayGrid::new(16, 16));
     let bounds = PlayfieldBounds {
         base: 8,
         off_fc: -1_000,
@@ -531,8 +531,8 @@ fn custom_player_file_resumes_live_navigation_and_fallback_cell() {
     live.set_playfield_size_height_for_test(Some(8));
     live.restore_map_authority_after_snapshot_load(rules, rules.overlay_registry(), None)
         .unwrap();
-    let terrain = live.resolved_terrain.as_ref().unwrap();
-    let zones = live.zone_grid.as_mut().unwrap();
+    let terrain = live.map.resolved_terrain.as_ref().unwrap();
+    let zones = live.map.zone_grid.as_mut().unwrap();
     let before_slots = zones
         .hierarchy_for(MovementZone::Normal)
         .unwrap()
@@ -565,8 +565,10 @@ fn custom_player_file_resumes_live_navigation_and_fallback_cell() {
     live.substrate
         .base_reservations
         .reserve(Some(terrain), -1, -1, 0);
-    let dummy =
-        effective_shared_cell_dummy(live.resolved_terrain.as_ref(), &live.shared_cell_dummy);
+    let dummy = effective_shared_cell_dummy(
+        live.map.resolved_terrain.as_ref(),
+        &live.map.shared_cell_dummy,
+    );
     dummy.stamp_coord(-2, 7);
     dummy.set_level_slope(-7, 11);
     dummy.write_native_anchor(Some(NativeCellIdentity::Dummy));
@@ -620,8 +622,8 @@ fn custom_player_file_resumes_live_navigation_and_fallback_cell() {
         .unwrap();
     assert_eq!(
         effective_shared_cell_dummy(
-            restored.resolved_terrain.as_ref(),
-            &restored.shared_cell_dummy
+            restored.map.resolved_terrain.as_ref(),
+            &restored.map.shared_cell_dummy
         )
         .state_words(),
         dummy.state_words()
@@ -631,8 +633,8 @@ fn custom_player_file_resumes_live_navigation_and_fallback_cell() {
         live.substrate.raw_cell_occupation.dummy_for_hash()
     );
     assert_zone_grids_equivalent(
-        restored.zone_grid.as_ref().unwrap(),
-        live.zone_grid.as_ref().unwrap(),
+        restored.map.zone_grid.as_ref().unwrap(),
+        live.map.zone_grid.as_ref().unwrap(),
     );
     assert_eq!(restored.state_hash(), live.state_hash());
 }

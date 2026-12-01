@@ -59,7 +59,7 @@ impl Simulation {
             TargetKind::Entity(target)
         } else {
             let coord =
-                ground_pose::object_get_coords(target_entity, self.resolved_terrain.as_ref());
+                ground_pose::object_get_coords(target_entity, self.map.resolved_terrain.as_ref());
             TargetKind::Cell(
                 crate::util::lepton::lepton_to_cell_packed(coord.x) as u16,
                 crate::util::lepton::lepton_to_cell_packed(coord.y) as u16,
@@ -72,7 +72,7 @@ impl Simulation {
         let Some(seed) = aircraft_edge_cell(
             self.playfield_bounds(),
             &mut self.scenario_rng,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             edge,
         ) else {
             return result;
@@ -101,10 +101,10 @@ impl Simulation {
                 &self.substrate.raw_cell_occupation,
                 &self.substrate.entities,
                 &self.terrain_objects,
-                self.zone_grid.as_ref(),
-                self.path_grid.as_deref(),
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                self.map.path_grid.as_deref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 self.session.binary_frame(),
                 (i32::from(seed.0 as i16), i32::from(seed.1 as i16)),
                 NearbyArgs::plain(
@@ -182,7 +182,7 @@ mod tests {
         let owner = sim.substrate.entities.get(boris).unwrap().owner();
         let at = ground_pose::object_get_coords(
             sim.substrate.entities.get(target).unwrap(),
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         );
         let sortie = sim.create_airstrike_aircraft(
             boris,
@@ -258,7 +258,7 @@ mod tests {
         let mut expected = sim.scenario_rng.clone();
         super::super::edge_cell::find_paradrop_edge_cell(
             *sim.playfield_bounds,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             edge,
             &mut expected,
         );

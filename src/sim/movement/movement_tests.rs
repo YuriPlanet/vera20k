@@ -88,8 +88,8 @@ fn ordinary_drive_retires_selector_before_entering_an_explicit_tube() {
             .is_empty()
     );
     assert!(committed_track_head(accepted).is_none());
-    *sim.resolved_terrain = Some(terrain.clone());
-    *sim.zone_grid = Some(zones.clone().into());
+    *sim.map.resolved_terrain = Some(terrain.clone());
+    *sim.map.zone_grid = Some(zones.clone().into());
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     let rules = drive_type_rules();
     sim.process_ground_locomotor_for_test(1, Some(&rules), Some(&grid), None)
@@ -480,7 +480,7 @@ fn drive_ship_slope_process_tick(
     terrain: &crate::map::resolved_terrain::ResolvedTerrainGrid,
     native_frame: u32,
 ) {
-    *sim.resolved_terrain = Some(terrain.clone());
+    *sim.map.resolved_terrain = Some(terrain.clone());
     crate::sim::arena_fixture::supply_native_map(sim);
     gsi_04_05_tick_production_movement(sim, None, native_frame);
 }
@@ -676,16 +676,16 @@ fn drive_slope_boundary_is_detected_on_process_after_forced_track_crossing() {
         .unwrap()
         .snap(4, 0);
     let rules = forced_drive_rules("DRIVE", 5);
-    *sim.resolved_terrain = Some(terrain.clone());
+    *sim.map.resolved_terrain = Some(terrain.clone());
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     assert!(force_track(
         sim.playfield_bounds(),
         sim.playfield_size_height(),
         &mut sim.substrate,
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        sim.overlay_grid.as_ref(),
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
         1,
         0x47,
         DriveCoord { x: 0, y: 256, z: 0 },
@@ -831,7 +831,7 @@ fn walk_arrival_keeps_list_order_and_snapshot_continuation() {
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     // Full publication reads Map Size from the bridge-runtime map owner, even
     // for an empty bridge set. Preserve this non-square fixture's 6x3 geometry.
-    *sim.bridge_state = Some(
+    *sim.map.bridge_state = Some(
         crate::sim::bridge_state::BridgeRuntimeState::from_resolved_terrain_with_map_size(
             &terrain,
             true,
@@ -935,31 +935,50 @@ fn walk_arrival_keeps_list_order_and_snapshot_continuation() {
                 let mut loaded = GameSnapshot::load(&bytes).unwrap().sim;
                 assert_eq!(
                     loaded
+                        .map
                         .bridge_state
                         .as_ref()
                         .unwrap()
                         .native_zone_source_size(),
-                    sim.bridge_state.as_ref().unwrap().native_zone_source_size(),
+                    sim.map
+                        .bridge_state
+                        .as_ref()
+                        .unwrap()
+                        .native_zone_source_size(),
                 );
                 retain_process_state_for_load(
                     &mut loaded.substrate.raw_cell_occupation,
                     &mut loaded.session,
                     &mut loaded.main_rng,
                     &mut loaded.mapgen_rng,
-                    &mut loaded.resolved_terrain,
-                    &mut loaded.shared_cell_dummy,
+                    &mut loaded.map.resolved_terrain,
+                    &mut loaded.map.shared_cell_dummy,
                     crate::sim::world::SnapshotProcessState::Live(&sim),
                 );
                 loaded.restore_after_snapshot_load().unwrap();
                 loaded.resolve_type_handles(&rules);
-                assert!(loaded.zone_grid.as_ref().unwrap().is_native_load_pending());
+                assert!(
+                    loaded
+                        .map
+                        .zone_grid
+                        .as_ref()
+                        .unwrap()
+                        .is_native_load_pending()
+                );
                 loaded.rebuild_caches_after_load(
                     terrain.clone(),
                     sim.terrain_speed_config().clone(),
                     &rules,
                 );
                 assert!(loaded.rebuild_dynamic_navigation(&rules));
-                assert!(!loaded.zone_grid.as_ref().unwrap().is_native_load_pending());
+                assert!(
+                    !loaded
+                        .map
+                        .zone_grid
+                        .as_ref()
+                        .unwrap()
+                        .is_native_load_pending()
+                );
                 let loaded_entries: Vec<_> = loaded
                     .substrate
                     .occupancy
@@ -1086,10 +1105,10 @@ fn forced_track_object_turn_relinks_each_committed_cell() {
         sim.playfield_bounds(),
         sim.playfield_size_height(),
         &mut sim.substrate,
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        sim.overlay_grid.as_ref(),
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
         1,
         0x47,
         head,
@@ -1187,7 +1206,7 @@ type RouteAndGoal = (Vec<(u16, u16)>, Option<(u16, u16)>);
 fn drive_first_process_route(start: (u16, u16), goal: (u16, u16)) -> RouteAndGoal {
     let mut sim = Simulation::with_seed(7);
     crate::sim::arena_fixture::supply_native_map(&mut sim);
-    let grid = PathGrid::from_resolved_terrain(sim.resolved_terrain.as_ref().unwrap());
+    let grid = PathGrid::from_resolved_terrain(sim.map.resolved_terrain.as_ref().unwrap());
     let mut e = GameEntity::test_default(1, "HTNK", "Americans", start.0, start.1);
     e.set_owner_for_test(sim.intern("Americans"));
     e.set_type_ref_for_test(sim.intern("HTNK"));
@@ -1366,7 +1385,7 @@ fn walk_move(
 }
 
 fn walk_frame(sim: &mut Simulation, rules: &crate::rules::ruleset::RuleSet) {
-    let grid = path_grid_snapshot(&sim.path_grid);
+    let grid = path_grid_snapshot(&sim.map.path_grid);
     sim.advance_tick(&[], Some(rules), grid.as_deref(), None, 67);
 }
 
@@ -1591,7 +1610,7 @@ fn sharp_turn_preserves_path_node_count() {
     *sim.interner = test_interner();
     sim.substrate.entities.insert(entity);
     // The fresh arm reads the map cells.
-    *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_flat_ground_grid(20));
+    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_flat_ground_grid(20));
     let grid = PathGrid::new(20, 20);
     sim.process_ground_locomotor_for_test(1, Some(&drive_type_rules()), Some(&grid), None)
         .unwrap();
@@ -1638,7 +1657,7 @@ fn off_octant_hull_turns_before_any_curve_is_selected() {
     *sim.interner = test_interner();
     sim.substrate.entities.insert(entity);
     // The fresh arm reads the map cells.
-    *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_flat_ground_grid(20));
+    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_flat_ground_grid(20));
     let grid = PathGrid::new(20, 20);
     sim.process_ground_locomotor_for_test(1, Some(&drive_type_rules()), Some(&grid), None)
         .unwrap();

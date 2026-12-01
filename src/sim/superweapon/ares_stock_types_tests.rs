@@ -134,7 +134,7 @@ fn ares_chrono_warp_uses_the_last_super_and_its_keys() {
     let legionnaire = spawn(&mut sim, "CLEG", (source.0 - 1, source.1));
     let here = crate::sim::movement::ground_pose::object_get_coords(
         sim.substrate.entities.get(far_tank).unwrap(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     );
     let sphere = charge_chronosphere(&mut sim, americans);
     sim.take_sound_events_for_test();
@@ -295,7 +295,7 @@ fn ares_nuke_without_a_silo_drops_its_payload() {
     assert_eq!(bullet.payload().base_damage, 77);
     assert_eq!(sim.interner.resolve(bullet.payload().warhead), "NUKE");
     assert_eq!(bullet.ares_nuke_sw(), Some(typ));
-    let deck = super::deck_coords(sim.resolved_terrain.as_ref(), cell);
+    let deck = super::deck_coords(sim.map.resolved_terrain.as_ref(), cell);
     assert_eq!(
         [
             bullet.launch_origin().x,
@@ -722,7 +722,7 @@ fn ares_warped_tank_stays_at_its_landing() {
         .unwrap();
     let here = crate::sim::movement::ground_pose::object_get_coords(
         sim.substrate.entities.get(tank).unwrap(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     );
     chronoshift(&mut sim, &rules, americans, target);
     let drive = |sim: &Simulation| {

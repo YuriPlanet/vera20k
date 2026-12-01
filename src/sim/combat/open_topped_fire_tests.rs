@@ -59,7 +59,7 @@ fn retail_dustbowl_battle_fortress_boarded(riders: u16) -> Fortress {
         .flat_map(|y| (40..100_u16).map(move |x| (x, y)))
         .find_map(|(x, y)| {
             let grid = sim.path_grid()?;
-            let terrain = sim.resolved_terrain.as_ref()?;
+            let terrain = sim.map.resolved_terrain.as_ref()?;
             let level = terrain.cell(x, y)?.level;
             let open = (x - 2..=x + 12).all(|cx| {
                 (y - 1..=y + 4).all(|cy| {
@@ -257,7 +257,7 @@ fn retail_dustbowl_battle_fortress_riders_fire_from_its_ports() {
             ports,
             crate::sim::movement::ground_pose::object_world_z_leptons(
                 transport,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             ),
         )
     };

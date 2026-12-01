@@ -111,11 +111,11 @@ pub(super) fn fixture(
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         test_flat_ground_grid(16),
     );
     crate::sim::arena_fixture::supply_native_map(&mut sim);
@@ -353,7 +353,7 @@ fn mission_attack_matches_the_original() {
                 &TargetKind::Entity(target),
                 &sim.substrate.entities,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             )
             .unwrap()
         };
@@ -501,8 +501,8 @@ fn set_target_matches_the_original() {
                 &sim.house_alliances,
                 &sim.active_wave_links,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &sim.power_states,
                 building,
                 requested,
@@ -556,7 +556,7 @@ fn enter_idle_mode_matches_the_unlimbo_rows() {
                         *sim.object_placement_scope_depth,
                         *sim.buildup_bypass,
                         &sim.houses,
-                        sim.resolved_terrain.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
                         sim.session.binary_frame(),
                         building,
                         initial,
@@ -571,7 +571,7 @@ fn enter_idle_mode_matches_the_unlimbo_rows() {
                     *sim.object_placement_scope_depth,
                     *sim.buildup_bypass,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     sim.session.binary_frame(),
                     building,
                     initial,
@@ -714,7 +714,7 @@ fn hidden_startup_matches_original_mission_and_rng() {
                 *sim.object_placement_scope_depth,
                 *sim.buildup_bypass,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 building,
                 true,
@@ -785,8 +785,8 @@ fn the_update_tail_drops_a_target_out_of_range() {
         &sim.house_alliances,
         &sim.active_wave_links,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.power_states,
         building,
         &rules,
@@ -816,8 +816,8 @@ fn the_update_tail_drops_a_target_out_of_range() {
         &sim.house_alliances,
         &sim.active_wave_links,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.power_states,
         building,
         &rules,
@@ -871,11 +871,11 @@ fn building_dispatch_cadence_matches_the_original() {
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
             test_flat_ground_grid(16),
         );
         crate::sim::arena_fixture::supply_native_map(&mut sim);
@@ -1131,11 +1131,11 @@ fn retail_bunker_and_airfield_guard_answer_a_contact_without_a_draw() {
                 &mut sim.terrain_objects,
                 &mut sim.houses,
                 &mut sim.movement_pass_cache,
-                &mut sim.resolved_terrain,
-                &mut sim.shared_cell_dummy,
-                &mut sim.real_cell_bridge_flags_0x1180,
-                &mut sim.dynamic_terrain_cells,
-                &mut sim.ice_cracks,
+                &mut sim.map.resolved_terrain,
+                &mut sim.map.shared_cell_dummy,
+                &mut sim.map.real_cell_bridge_flags_0x1180,
+                &mut sim.map.dynamic_terrain_cells,
+                &mut sim.map.ice_cracks,
                 test_flat_ground_grid(16),
             );
             crate::sim::arena_fixture::supply_native_map(&mut sim);
@@ -1152,7 +1152,7 @@ fn retail_bunker_and_airfield_guard_answer_a_contact_without_a_draw() {
             );
             let centre = crate::sim::movement::ground_pose::object_get_coords(
                 sim.substrate.entities.get(building).unwrap(),
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             );
             let mission = if in_enter {
                 MissionType::Enter
@@ -1280,11 +1280,11 @@ fn retail_airfield_guard_requeues_repair_for_a_contact_that_needs_reloading() {
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
             test_flat_ground_grid(16),
         );
         crate::sim::arena_fixture::supply_native_map(&mut sim);
@@ -1385,11 +1385,11 @@ fn retail_airfield_alternates_guard_and_repair_for_a_stopped_contact_in_enter() 
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         test_flat_ground_grid(16),
     );
     crate::sim::arena_fixture::supply_native_map(&mut sim);
@@ -1521,7 +1521,7 @@ pub(super) fn retail_dustbowl_defence(
         .flat_map(|y| (40..100_u16).map(move |x| (x, y)))
         .find_map(|(x, y)| {
             let grid = sim.path_grid()?;
-            let terrain = sim.resolved_terrain.as_ref()?;
+            let terrain = sim.map.resolved_terrain.as_ref()?;
             let level = terrain.cell(x, y)?.level;
             let open = (x - west..=x + 20).all(|cx| {
                 (y - 1..=y + 1).all(|cy| {
@@ -1536,6 +1536,7 @@ pub(super) fn retail_dustbowl_defence(
                     terrain.cell(cx, cy).is_some_and(|cell| cell.level == level)
                         && grid.cell(cx, cy).is_some_and(|cell| cell.ground_walkable)
                         && sim
+                            .map
                             .overlay_grid
                             .as_ref()
                             .is_some_and(|grid| grid.cell(cx, cy).overlay_id.is_none())
@@ -2107,6 +2108,7 @@ fn retail_dustbowl_ore_cell_spawn_admission_matches_native_gates() {
     } = &mut scenario.runtime;
     let rules = &resources.rules;
     let ore = sim
+        .map
         .overlay_grid
         .as_ref()
         .expect("retail load resolves overlays");

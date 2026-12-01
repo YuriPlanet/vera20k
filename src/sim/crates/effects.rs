@@ -428,7 +428,7 @@ pub(super) fn apply_tiberium_crate(
     let cell_grid = crate::sim::world::cell_grid(
         sim.playfield_bounds(),
         sim.playfield_size_height(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     );
     let tiberium_count = rules.tiberium_types.len();
     if tiberium_count == 0 {
@@ -553,7 +553,7 @@ pub(super) fn apply_explosion_crate(
             cell_grid(
                 sim.playfield_bounds(),
                 sim.playfield_size_height(),
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             ),
             &mut sim.scenario_rng,
             center.x,
@@ -584,8 +584,8 @@ pub(super) fn apply_explosion_crate(
         if let Some(effect) = crate::sim::combat::detonation_anim::explosion_effect(
             &mut sim.interner,
             &mut sim.scenario_rng,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
             &sim.lightning_storm,
             rules,
             warhead,
@@ -611,10 +611,10 @@ pub(super) fn apply_explosion_crate(
                 &mut sim.waves,
                 &mut sim.houses,
                 &sim.effect_anims,
-                &mut sim.resolved_terrain,
-                &sim.shared_cell_dummy,
-                &mut sim.overlay_grid,
-                &mut sim.smudge_grid,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
                 &mut sim.dirty_cells,
                 &mut sim.alpha_shapes,
                 rules,
@@ -978,10 +978,10 @@ pub(super) fn place_unit_crate(
                 &sim.substrate.raw_cell_occupation,
                 &sim.substrate.entities,
                 &sim.terrain_objects,
-                sim.zone_grid.as_ref(),
-                sim.path_grid.as_deref(),
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.zone_grid.as_ref(),
+                sim.map.path_grid.as_deref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 sim.session.binary_frame(),
                 (i32::from(rx), i32::from(ry)),
                 NearbyArgs::plain(

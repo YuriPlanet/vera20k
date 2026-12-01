@@ -140,7 +140,7 @@ impl Reader<'_> {
             }
             _ if name.starts_with("Zone.") => {
                 let (Some(movement_zone), Some(zones)) =
-                    (zone_movement_zone(name), self.sim.zone_grid.as_ref())
+                    (zone_movement_zone(name), self.sim.map.zone_grid.as_ref())
                 else {
                     return (0, Status::Unsupported);
                 };
@@ -208,8 +208,8 @@ impl Reader<'_> {
             &self.sim.session,
             &self.sim.debug_tools,
             &self.sim.houses,
-            self.sim.resolved_terrain.as_ref(),
-            self.sim.overlay_grid.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.map.overlay_grid.as_ref(),
             self.rules,
             self.overlay_registry,
             object,

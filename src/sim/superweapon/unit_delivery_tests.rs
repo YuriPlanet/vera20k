@@ -395,7 +395,7 @@ fn unit_delivery_base_override_survives_save_and_capture_without_affecting_ordin
     let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
         .unwrap()
         .sim;
-    *restored.resolved_terrain = (*sim.resolved_terrain).clone();
+    *restored.map.resolved_terrain = (*sim.map.resolved_terrain).clone();
     restored.restore_after_snapshot_load().unwrap();
     assert!(
         !restored
@@ -670,7 +670,8 @@ fn unit_delivery_never_picks_a_bridge_cell() {
         ));
         let mut sim = world(&rules);
         crate::sim::arena_fixture::flood(&mut sim, &rules, 32, [(12, 10)]);
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_mut()
             .unwrap()
             .cell_mut_for_test(12, 10)
@@ -788,7 +789,7 @@ fn unit_delivery_retail_flying_foot_lifts_off_without_a_later_order() {
         assert!(
             crate::sim::movement::air_movement::current_fly_height(
                 entity,
-                sim.resolved_terrain.as_ref()
+                sim.map.resolved_terrain.as_ref()
             ) > 0,
             "{name}: normal flight owner lifts the delivered object"
         );
@@ -937,7 +938,7 @@ fn unit_delivery_no_base_normal_building_reserves_no_base_space() {
     let reserved = |sim: &Simulation, id: u64| {
         let entity = sim.substrate.entities.get(id).unwrap();
         sim.substrate.base_reservations.raw_mask(
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             i32::from(entity.position.rx()),
             i32::from(entity.position.ry()),
         )

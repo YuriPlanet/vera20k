@@ -154,7 +154,7 @@ mod tests {
         let grid = PathGrid::new(32, 32);
         for order in 0..4 {
             let mut sim = Simulation::with_seed(0);
-            crate::sim::world::install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+            crate::sim::world::install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
             let id = sim
                 .spawn_object("TANK", "Americans", 4, 4, 64, &rules)
                 .unwrap();
@@ -232,7 +232,7 @@ mod tests {
         assert!(rules.npatch(), "VehicleParachute turns NPatch on");
         let grid = PathGrid::new(32, 32);
         let mut sim = Simulation::with_seed(0);
-        crate::sim::world::install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+        crate::sim::world::install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
         let id = sim
             .spawn_object("TANK", "Americans", 4, 4, 64, &rules)
             .unwrap();

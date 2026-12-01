@@ -91,8 +91,8 @@ fn failed_path_receiver(sim: &mut Simulation, id: u64, rules: &RuleSet) {
         &sim.session,
         &sim.house_alliances,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         id,
         rules,
     )

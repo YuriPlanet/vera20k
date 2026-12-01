@@ -125,19 +125,19 @@ fn invalid_grid_dependencies_fail_before_mutation() {
     assert!(grid.at_padded_index(LENGTH as i32).is_err());
     let (mut sim, rules, _) = fixture(7);
     actor(&mut sim, &rules, (13, 15));
-    let map = sim.resolved_terrain.take();
+    let map = sim.map.resolved_terrain.take();
     let before = sim.state_hash();
     assert!(
         house_threat_at_cell(
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.interner.get("Russians").unwrap(),
             (13, 15)
         )
         .is_err()
     );
     assert_eq!(sim.state_hash(), before);
-    *sim.resolved_terrain = map;
+    *sim.map.resolved_terrain = map;
 }
 
 #[test]
@@ -300,7 +300,7 @@ fn real_garrison_append_and_complete_ejection_refresh_the_existing_building_cach
         ))
         .is_ok()
     );
-    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+    let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     for _ in 0..64 {
         sim.advance_tick(&[], Some(&rules), Some(&grid), Some(&registry), 67);
         if sim

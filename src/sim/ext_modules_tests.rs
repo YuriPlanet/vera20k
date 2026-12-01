@@ -1098,7 +1098,7 @@ pub(super) fn spawn_for_computer(
         if !walkable || !empty {
             continue;
         }
-        let z = terrain_cell_level(sim.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
+        let z = terrain_cell_level(sim.map.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
         if let Some(id) = sim.spawn_object_at_height(type_name, owner.as_str(), rx, ry, 0, z, rules)
         {
             return (index, id, (rx, ry));
@@ -2261,7 +2261,7 @@ fn a_module_reads_object_type_and_global_properties_through_their_owners() {
             entity_display_layer(
                 &sim.substrate.entities,
                 &sim.interner,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 unit,
                 rules,
             )

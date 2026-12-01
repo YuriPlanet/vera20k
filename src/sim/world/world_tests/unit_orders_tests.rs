@@ -441,20 +441,20 @@ fn gsi_04_05_stop_preserves_committed_drive_until_reserved_head_finishes() {
     }
 
     install_rectangular_test_map(&mut sim, 16, 16);
-    *sim.resolved_terrain = Some(gsi_04_10_clear_terrain(16, 16));
+    *sim.map.resolved_terrain = Some(gsi_04_10_clear_terrain(16, 16));
     assert!(rebuild_dynamic_navigation(
         sim.playfield_bounds(),
         &sim.substrate.entities,
         &sim.interner,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        sim.resolved_terrain.as_ref(),
-        sim.bridge_state.as_ref(),
-        sim.overlay_grid.as_ref(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &rules
     ));
-    let grid = (*path_grid_snapshot(&sim.path_grid).unwrap()).clone();
+    let grid = (*path_grid_snapshot(&sim.map.path_grid).unwrap()).clone();
     assert!(sim.set_unit_destination(
         1,
         crate::sim::components::NavTargetRef::cell(8, 4),
@@ -632,20 +632,20 @@ fn gsi_13_06_stop_preserves_committed_ship_segment_and_speed_state() {
     }
 
     install_rectangular_test_map(&mut sim, 16, 16);
-    *sim.resolved_terrain = Some(water_terrain(16, 16));
+    *sim.map.resolved_terrain = Some(water_terrain(16, 16));
     assert!(rebuild_dynamic_navigation(
         sim.playfield_bounds(),
         &sim.substrate.entities,
         &sim.interner,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        sim.resolved_terrain.as_ref(),
-        sim.bridge_state.as_ref(),
-        sim.overlay_grid.as_ref(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &rules
     ));
-    let grid = (*path_grid_snapshot(&sim.path_grid).unwrap()).clone();
+    let grid = (*path_grid_snapshot(&sim.map.path_grid).unwrap()).clone();
     assert!(sim.set_unit_destination(
         1,
         crate::sim::components::NavTargetRef::cell(8, 4),
@@ -812,11 +812,11 @@ fn a_paralyzed_or_warping_in_teleport_infantryman_refuses_a_move_order() {
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
             gsi_04_10_clear_terrain(32, 32),
         );
         sim.spawn_object("CLEG", "Americans", 2, 2, 64, &rules)

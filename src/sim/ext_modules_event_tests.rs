@@ -271,7 +271,7 @@ fn nuclear_launch_callbacks_follow_the_effect_that_fired() {
                         &sim.fog,
                         &sim.house_alliances,
                         &sim.houses,
-                        sim.resolved_terrain.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
                         &sim.power_states,
                         &sim.super_weapons,
                         rules,

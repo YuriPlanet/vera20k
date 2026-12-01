@@ -265,9 +265,9 @@ fn place_garrison_passenger_at_cell(
         &sim.house_alliances,
         &sim.team_script_vm,
         &sim.houses,
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_firestorm,
         passenger_id,
         requested,
@@ -393,8 +393,8 @@ fn eject_garrison_passengers_at_edges(
         &sim.house_alliances,
         &sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_firestorm,
         rules,
         rx,
@@ -432,7 +432,7 @@ fn eject_garrison_passengers_at_edges(
     let exit = {
         let cells = uninit_context
             .terrain()
-            .or(sim.resolved_terrain.as_ref())
+            .or(sim.map.resolved_terrain.as_ref())
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
         crate::sim::movement::target_cell_coord(exit_rx, exit_ry, cells.as_ref())
     };
@@ -607,7 +607,7 @@ pub(crate) fn kill_building_occupants(
         &sim.interner,
         &sim.house_alliances,
         &mut sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         building_id,
         context.rules(),
         context.terrain(),
@@ -684,7 +684,7 @@ pub(crate) fn sell_building_occupants(
         &sim.interner,
         &sim.house_alliances,
         &mut sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         building_id,
         rules,
         None,
@@ -913,7 +913,7 @@ pub(crate) mod tests {
             sim.reveal_entity_with_rules(building_id, rules),
             RevealOutcome::Revealed { .. }
         ));
-        if sim.resolved_terrain.is_some() {
+        if sim.map.resolved_terrain.is_some() {
             assert!(
                 sim.substrate
                     .entities
@@ -1372,8 +1372,8 @@ pub(crate) mod tests {
                 &sim.house_alliances,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
                 &rules,
                 10,
@@ -1408,8 +1408,8 @@ pub(crate) mod tests {
                 &sim.house_alliances,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
                 &rules,
                 10,
@@ -1450,8 +1450,8 @@ pub(crate) mod tests {
                 &sim.house_alliances,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
                 &rules,
                 10,
@@ -1482,8 +1482,8 @@ pub(crate) mod tests {
                 &sim.house_alliances,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
                 &rules,
                 10,

@@ -66,11 +66,11 @@ fn joined_fixture(rules: &RuleSet, row: &Value) -> (Simulation, u64) {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         test_flat_ground_grid(24),
     );
     crate::sim::arena_fixture::supply_native_map(&mut sim);
@@ -98,7 +98,7 @@ fn joined_fixture(rules: &RuleSet, row: &Value) -> (Simulation, u64) {
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         vec![id],
     );
     assert_eq!(sim.main_rng.native_state_hex(), row["rng_before"]["main"]);
@@ -260,7 +260,7 @@ fn assert_joined_frame(sim: &Simulation, id: u64, frame: &Value, context: &str) 
         let coord = anim_absolute_coord(
             &sim.substrate.entities,
             &sim.substrate.anims,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             anim.stable_id(),
         )
         .unwrap();
@@ -584,11 +584,11 @@ fn place_selects_the_original_house_order_and_primary_factory() {
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
             test_flat_ground_grid(24),
         );
         crate::sim::arena_fixture::supply_native_map(&mut sim);

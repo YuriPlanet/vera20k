@@ -27,11 +27,11 @@ fn constructed(control: [i32; 3], origin: i32) -> (Simulation, RuleSet, u64) {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         test_flat_ground_grid(16),
     );
     crate::sim::arena_fixture::supply_native_map(&mut sim);

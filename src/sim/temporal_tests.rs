@@ -327,7 +327,7 @@ fn warp_away_anims(sim: &Simulation) -> Vec<AnimWorldCoord> {
             anim_absolute_coord(
                 &sim.substrate.entities,
                 &sim.substrate.anims,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 id,
             )
             .unwrap()
@@ -1129,10 +1129,10 @@ fn a_warped_buildings_slot_anims_freeze() {
         &mut sim.projectiles,
         &mut sim.waves,
         &mut sim.expiry_listeners,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &sim.power_states,
         &mut sim.alpha_shapes,
@@ -1181,7 +1181,7 @@ fn a_warped_buildings_slot_anims_freeze() {
         &mut sim.projectiles,
         &mut sim.waves,
         &mut sim.expiry_listeners,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         plant,
         3,
@@ -1203,10 +1203,10 @@ fn a_warped_buildings_slot_anims_freeze() {
         &mut sim.projectiles,
         &mut sim.waves,
         &mut sim.expiry_listeners,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &sim.power_states,
         &mut sim.alpha_shapes,
@@ -1316,7 +1316,7 @@ fn house_cleanup_leaves_a_warped_bridge_hut_offline_when_it_survives_c4() {
         },
         Some(&rules),
     ));
-    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+    let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     for _ in 0..120 {
         sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
         if entity(&sim, hut).is_warped_out() {
@@ -1337,8 +1337,8 @@ fn house_cleanup_leaves_a_warped_bridge_hut_offline_when_it_survives_c4() {
             alliances: &sim.house_alliances,
             active_wave_links: &sim.active_wave_links,
             houses: &sim.houses,
-            terrain: sim.resolved_terrain.as_ref(),
-            overlays: sim.overlay_grid.as_ref(),
+            terrain: sim.map.resolved_terrain.as_ref(),
+            overlays: sim.map.overlay_grid.as_ref(),
             power_states: &sim.power_states,
             rules: &rules,
             fog: None,
@@ -1627,7 +1627,7 @@ fn a_warped_object_is_frozen_and_immune() {
             anim_absolute_coord(
                 &sim.substrate.entities,
                 &sim.substrate.anims,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 id,
             )
             .unwrap()
@@ -1915,7 +1915,7 @@ fn retail_cleg_attack_constructs_sparkles_and_warp_away_from_loaded_assets() {
         },
         Some(&rules)
     ));
-    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+    let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     let target_location = location_coord(entity(&sim, tank));
     let mut saw_sparkle = false;
     for _ in 0..1000 {
@@ -1926,7 +1926,7 @@ fn retail_cleg_attack_constructs_sparkles_and_warp_away_from_loaded_assets() {
                 let coord = anim_absolute_coord(
                     &sim.substrate.entities,
                     &sim.substrate.anims,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     id,
                 )
                 .unwrap();
@@ -1946,7 +1946,7 @@ fn retail_cleg_attack_constructs_sparkles_and_warp_away_from_loaded_assets() {
                     anim_absolute_coord(
                         &sim.substrate.entities,
                         &sim.substrate.anims,
-                        sim.resolved_terrain.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
                         id
                     ),
                     Some(target_location)
@@ -1988,7 +1988,7 @@ fn erasing_a_bunkered_tank_clears_its_bunker() {
         &mut sim.lifecycle_outputs,
         &mut sim.sound_events,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         bunker,
         tank,
@@ -2012,10 +2012,10 @@ fn erasing_a_bunkered_tank_clears_its_bunker() {
         &mut sim.waves,
         &mut sim.bunker_wall_events,
         &mut sim.expiry_listeners,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &sim.power_states,
         &mut sim.alpha_shapes,
@@ -2336,8 +2336,8 @@ fn a_warp_in_progress_survives_a_snapshot() {
     // This fixture now supplies native navigation. Load retains its base rows
     // but reconstructs the hierarchy only at the map-authority restore seam.
     // Provide the empty overlay owner that the production seam requires.
-    let terrain = sim.resolved_terrain.as_ref().unwrap().clone();
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(
         terrain.width(),
         terrain.height(),
     ));
@@ -2356,8 +2356,8 @@ fn a_warp_in_progress_survives_a_snapshot() {
         &mut restored.session,
         &mut restored.main_rng,
         &mut restored.mapgen_rng,
-        &mut restored.resolved_terrain,
-        &mut restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Live(&sim),
     );
     restored
@@ -2565,10 +2565,10 @@ fn only_a_temporal_scanner_acquires_a_warped_enemy() {
                 active_wave_links: &sim.active_wave_links,
                 teams: &sim.team_script_vm,
                 houses: &sim.houses,
-                zone_grid: sim.zone_grid.as_ref(),
-                path_grid: sim.path_grid.as_deref(),
-                terrain: sim.resolved_terrain.as_ref(),
-                overlays: sim.overlay_grid.as_ref(),
+                zone_grid: sim.map.zone_grid.as_ref(),
+                path_grid: sim.map.path_grid.as_deref(),
+                terrain: sim.map.resolved_terrain.as_ref(),
+                overlays: sim.map.overlay_grid.as_ref(),
                 power_states: &sim.power_states,
             }),
             None,
@@ -2893,11 +2893,11 @@ fn a_warped_building_cannot_be_captured() {
             &sim.fog,
             &mut sim.lifecycle_test_events,
             &mut sim.houses,
-            &mut sim.zone_grid,
-            &mut sim.path_grid,
-            &sim.structure_navigation_cells,
-            &mut sim.resolved_terrain,
-            &mut sim.overlay_grid,
+            &mut sim.map.zone_grid,
+            &mut sim.map.path_grid,
+            &sim.map.structure_navigation_cells,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.overlay_grid,
             &mut sim.power_states,
             &sim.trigger_runtime,
             engineer,
@@ -2985,7 +2985,7 @@ fn a_warped_transport_admits_no_one() {
             &sim.type_tech_levels,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.ares_tunnels,
             &rules,
             gi,
@@ -3760,7 +3760,7 @@ fn ares_temporal_update_frees_the_targets_radar_jammer() {
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.house_alliances,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.power_states,
         sim.session.binary_frame(),
         target,

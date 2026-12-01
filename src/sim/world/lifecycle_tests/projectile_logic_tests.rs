@@ -37,8 +37,8 @@ fn persistent_bullet_logic_slot_publishes_native_wall_dirty_visits() {
         let mut grid = crate::sim::overlay_grid::OverlayGrid::new(12, 12);
         grid.place_overlay(5, 5, 2, initial_wall_data);
         let _ = grid.take_dirty_cells();
-        *sim.overlay_grid = Some(grid);
-        *sim.resolved_terrain = Some(crate::sim::tiberium::test_support::flat_terrain(12, 12));
+        *sim.map.overlay_grid = Some(grid);
+        *sim.map.resolved_terrain = Some(crate::sim::tiberium::test_support::flat_terrain(12, 12));
 
         let projectile_id = sim.substrate.allocate_stable_id();
         let impact = ProjectileCoord::new(5 * 256 + 128, 5 * 256 + 128, 0);
@@ -54,9 +54,9 @@ fn persistent_bullet_logic_slot_publishes_native_wall_dirty_visits() {
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            sim.smudge_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            sim.map.smudge_grid.as_ref(),
             sim.session.binary_frame(),
             projectile_id,
             spawn,
@@ -82,6 +82,7 @@ fn persistent_bullet_logic_slot_publishes_native_wall_dirty_visits() {
     let partial = run(0);
     assert_eq!(
         partial
+            .map
             .overlay_grid
             .as_ref()
             .unwrap()
@@ -96,6 +97,7 @@ fn persistent_bullet_logic_slot_publishes_native_wall_dirty_visits() {
     let terminal = run(0x30);
     assert_eq!(
         terminal
+            .map
             .overlay_grid
             .as_ref()
             .unwrap()
@@ -213,7 +215,7 @@ fn homing_ground_impact_reaches_damage_and_cleanup_through_runtime_frame() {
         overlays.place_overlay(5, 5, 0, 0);
         overlays.place_overlay(12, 5, 0, 0);
         let _ = overlays.take_dirty_cells();
-        *sim.overlay_grid = Some(overlays);
+        *sim.map.overlay_grid = Some(overlays);
         let origin = ProjectileCoord::new(5 * 256 + 128, 5 * 256 + 128, 208 + old_height);
         let mut shot = gsi_05_04_guided_projectile(
             crate::sim::combat::RAD_NO_ATTACKER,
@@ -257,9 +259,9 @@ fn homing_ground_impact_reaches_damage_and_cleanup_through_runtime_frame() {
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            sim.smudge_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            sim.map.smudge_grid.as_ref(),
             sim.session.binary_frame(),
             id,
             shot,
@@ -312,6 +314,7 @@ fn homing_ground_impact_reaches_damage_and_cleanup_through_runtime_frame() {
             assert_eq!(
                 runtime
                     .simulation
+                    .map
                     .overlay_grid
                     .as_ref()
                     .unwrap()
@@ -330,7 +333,7 @@ fn homing_ground_impact_reaches_damage_and_cleanup_through_runtime_frame() {
         }
         assert!(runtime.simulation.projectiles.get(id).is_none());
         let hits_target = with_source && !expire_source;
-        let overlays = runtime.simulation.overlay_grid.as_ref().unwrap();
+        let overlays = runtime.simulation.map.overlay_grid.as_ref().unwrap();
         assert_eq!(
             overlays.cell(5, 5).overlay_data,
             if hits_target { 0 } else { 0x10 }
@@ -347,7 +350,7 @@ fn homing_ground_impact_reaches_damage_and_cleanup_through_runtime_frame() {
 fn homing_mode_one_fuse_snaps_to_cell_location_below_bridge_aim_point() {
     let mut sim = Simulation::new();
     install_common_raw_terrain(&mut sim, 16, 16, 2, Some((5, 5)));
-    let aim = cell_target_coord(sim.resolved_terrain.as_ref(), 5, 5);
+    let aim = cell_target_coord(sim.map.resolved_terrain.as_ref(), 5, 5);
     assert_eq!(aim.z, 624);
     let mut shot = gsi_05_04_guided_projectile(
         crate::sim::combat::RAD_NO_ATTACKER,
@@ -368,9 +371,9 @@ fn homing_mode_one_fuse_snaps_to_cell_location_below_bridge_aim_point() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        sim.map.smudge_grid.as_ref(),
         sim.session.binary_frame(),
         id,
         shot,
@@ -382,8 +385,8 @@ fn homing_mode_one_fuse_snaps_to_cell_location_below_bridge_aim_point() {
     let result = sim.projectiles.advance(
         0,
         &BTreeMap::new(),
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
         |_, _| None,
     );
     assert_eq!(result.detonations.len(), 1);
@@ -433,7 +436,7 @@ fn gsi_05_02_mixed_fixture() -> (Simulation, [u64; 6]) {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         entity_id,
     );
 
@@ -445,7 +448,7 @@ fn gsi_05_02_mixed_fixture() -> (Simulation, [u64; 6]) {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         anim_id,
     );
 
@@ -457,7 +460,7 @@ fn gsi_05_02_mixed_fixture() -> (Simulation, [u64; 6]) {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         particle_id,
     );
 
@@ -481,8 +484,8 @@ fn gsi_05_02_mixed_fixture() -> (Simulation, [u64; 6]) {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.resolved_terrain.as_ref(),
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         terrain_id,
         crate::rules::ruleset::RuleSet::empty_for_test()
@@ -496,9 +499,9 @@ fn gsi_05_02_mixed_fixture() -> (Simulation, [u64; 6]) {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        sim.map.smudge_grid.as_ref(),
         sim.session.binary_frame(),
         projectile_id,
         gsi_05_02_projectile(entity_id, None),
@@ -511,7 +514,7 @@ fn gsi_05_02_mixed_fixture() -> (Simulation, [u64; 6]) {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         wave_id,
         Wave::new_owned(
             3,
@@ -541,7 +544,7 @@ fn gsi_05_02_mixed_fixture() -> (Simulation, [u64; 6]) {
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         mixed.to_vec(),
     );
     (sim, mixed)
@@ -628,7 +631,7 @@ fn gsi_05_02_mixed_six_family_order_roundtrips_and_dispatches_every_slot() {
         &restored.terrain_objects,
         &restored.projectiles,
         &restored.waves,
-        restored.smudge_grid.as_ref(),
+        restored.map.smudge_grid.as_ref(),
     );
 }
 
@@ -659,7 +662,7 @@ fn substrate_registration_and_removal_dispatch_is_order_identical() {
                 &mut sim.lifecycle_test_events,
                 &mut sim.projectiles,
                 &mut sim.waves,
-                sim.smudge_grid.as_ref(),
+                sim.map.smudge_grid.as_ref(),
                 id
             ),
             "member re-register {id}"
@@ -676,7 +679,7 @@ fn substrate_registration_and_removal_dispatch_is_order_identical() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         ghost
     ));
     assert!(!unregister_live_object(
@@ -684,7 +687,7 @@ fn substrate_registration_and_removal_dispatch_is_order_identical() {
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         ghost
     ));
     assert_eq!(sim.live_object_order_snapshot(), mixed);
@@ -696,7 +699,7 @@ fn substrate_registration_and_removal_dispatch_is_order_identical() {
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         wave_id
     ));
     assert_eq!(
@@ -742,7 +745,7 @@ fn substrate_registration_and_removal_dispatch_is_order_identical() {
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         wave_id
     ));
     assert!(register_live_object(
@@ -751,7 +754,7 @@ fn substrate_registration_and_removal_dispatch_is_order_identical() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         wave_id
     ));
     assert_eq!(
@@ -785,7 +788,7 @@ fn substrate_registration_and_removal_dispatch_is_order_identical() {
         &sim.terrain_objects,
         &sim.projectiles,
         &sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
     );
 }
 
@@ -800,7 +803,7 @@ fn gsi_05_02_tail_appends_run_same_pass_and_terminal_current_skips_successor() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         entity_id,
     );
 
@@ -818,9 +821,9 @@ fn gsi_05_02_tail_appends_run_same_pass_and_terminal_current_skips_successor() {
                 &mut sim.lifecycle_test_events,
                 &mut sim.projectiles,
                 &mut sim.waves,
-                sim.resolved_terrain.as_ref(),
-                &sim.shared_cell_dummy,
-                sim.smudge_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
+                sim.map.smudge_grid.as_ref(),
                 sim.session.binary_frame(),
                 projectile_id,
                 gsi_05_02_projectile(entity_id, None),
@@ -832,7 +835,7 @@ fn gsi_05_02_tail_appends_run_same_pass_and_terminal_current_skips_successor() {
                 &mut sim.lifecycle_test_events,
                 &mut sim.projectiles,
                 &mut sim.waves,
-                sim.smudge_grid.as_ref(),
+                sim.map.smudge_grid.as_ref(),
                 wave_id,
                 Wave::new(
                     3,
@@ -866,9 +869,9 @@ fn gsi_05_02_tail_appends_run_same_pass_and_terminal_current_skips_successor() {
         &mut removal.lifecycle_test_events,
         &mut removal.projectiles,
         &mut removal.waves,
-        removal.resolved_terrain.as_ref(),
-        &removal.shared_cell_dummy,
-        removal.smudge_grid.as_ref(),
+        removal.map.resolved_terrain.as_ref(),
+        &removal.map.shared_cell_dummy,
+        removal.map.smudge_grid.as_ref(),
         removal.session.binary_frame(),
         terminal_id,
         terminal,
@@ -880,7 +883,7 @@ fn gsi_05_02_tail_appends_run_same_pass_and_terminal_current_skips_successor() {
         &mut removal.lifecycle_test_events,
         &mut removal.projectiles,
         &mut removal.waves,
-        removal.smudge_grid.as_ref(),
+        removal.map.smudge_grid.as_ref(),
         successor_id,
         Wave::new(
             3,
@@ -911,7 +914,7 @@ fn gsi_05_02_tail_appends_run_same_pass_and_terminal_current_skips_successor() {
         &removal.terrain_objects,
         &removal.projectiles,
         &removal.waves,
-        removal.smudge_grid.as_ref(),
+        removal.map.smudge_grid.as_ref(),
     );
 }
 
@@ -947,7 +950,7 @@ fn gsi_05_02_terrain_spawner_registers_before_later_techno() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         entity_id,
     );
     assert_eq!(
@@ -990,8 +993,8 @@ fn gsi_05_02_lethal_terrain_unregisters_and_inactive_slot_cannot_roundtrip() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.resolved_terrain.as_ref(),
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         terrain_id,
         crate::rules::ruleset::RuleSet::empty_for_test()
@@ -1034,7 +1037,7 @@ fn gsi_05_02_lethal_terrain_unregisters_and_inactive_slot_cannot_roundtrip() {
         &mut restored.terrain_objects,
         &mut restored.projectiles,
         &mut restored.waves,
-        restored.smudge_grid.as_ref(),
+        restored.map.smudge_grid.as_ref(),
         vec![terrain_id],
     );
     assert_eq!(
@@ -1081,8 +1084,8 @@ fn gsi_05_03_terminal_non_entities_remain_resolvable_until_common_drain() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.resolved_terrain.as_ref(),
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         terrain_id,
         crate::rules::ruleset::RuleSet::empty_for_test()
@@ -1113,9 +1116,9 @@ fn gsi_05_03_terminal_non_entities_remain_resolvable_until_common_drain() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        sim.map.smudge_grid.as_ref(),
         sim.session.binary_frame(),
         projectile_id,
         gsi_05_02_projectile(0, Some(0)),
@@ -1135,7 +1138,7 @@ fn gsi_05_03_terminal_non_entities_remain_resolvable_until_common_drain() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         wave_id,
         terminal_wave,
     );
@@ -1210,9 +1213,9 @@ fn gsi_05_04_ground_source_and_target_retarget_before_removal_without_expiry() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        sim.map.smudge_grid.as_ref(),
         sim.session.binary_frame(),
         projectile_id,
         gsi_05_04_guided_projectile(
@@ -1246,7 +1249,8 @@ fn gsi_05_04_ground_source_and_target_retarget_before_removal_without_expiry() {
             }
     }));
 
-    let _ = crate::sim::cell_rect::get_cellclass_fallback(sim.resolved_terrain.as_ref(), 20, -1);
+    let _ =
+        crate::sim::cell_rect::get_cellclass_fallback(sim.map.resolved_terrain.as_ref(), 20, -1);
     assert!(sim.object_ai_visit_one(projectile_id, None, &mut ObjectAiCtx::default()));
     assert!(sim.projectiles.get(projectile_id).is_some());
     assert_eq!(
@@ -1315,6 +1319,7 @@ fn gsi_04_01_cell_target_uses_live_structural_bit() {
     install_common_raw_terrain(&mut sim, 16, 16, 0, Some((6, 7)));
     {
         let cell = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -1352,9 +1357,9 @@ fn gsi_04_01_cell_target_uses_live_structural_bit() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        sim.map.smudge_grid.as_ref(),
         sim.session.binary_frame(),
         projectile_id,
         spawn,
@@ -1366,7 +1371,7 @@ fn gsi_04_01_cell_target_uses_live_structural_bit() {
         ProjectileTarget::Cell { rx: 6, ry: 7 }
     );
     assert_eq!(
-        cell_target_coord(sim.resolved_terrain.as_ref(), 6, 7),
+        cell_target_coord(sim.map.resolved_terrain.as_ref(), 6, 7),
         center
     );
     assert!(sim.object_ai_visit_one(projectile_id, None, &mut ObjectAiCtx::default()));
@@ -1620,7 +1625,8 @@ fn assert_unallocated_expiry_retains_live_dummy_identity(through_receiver: bool)
         .flat_map(|ry| (0..16).map(move |rx| (rx, ry)))
         .filter(|&cell| cell != (8, 8))
         .collect::<Vec<_>>();
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .expect("terrain")
         .test_set_native_allocated_cells(&allocated);
@@ -1653,14 +1659,17 @@ fn assert_unallocated_expiry_retains_live_dummy_identity(through_receiver: bool)
             .unwrap()
             .in_logic_vector()
     );
-    let dummy = effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy);
+    let dummy = effective_shared_cell_dummy(
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+    );
     assert_eq!(dummy.snapshot().coord, (8, 8));
 
     // Any later packed miss writes the same object. BulletClass::AI @
     // 0x004666E0 dispatches the retained pointer, so steering observes this
     // later coordinate rather than a cleanup-time snapshot.
     assert!(matches!(
-        crate::sim::cell_rect::get_cellclass_fallback(sim.resolved_terrain.as_ref(), 20, -1,),
+        crate::sim::cell_rect::get_cellclass_fallback(sim.map.resolved_terrain.as_ref(), 20, -1,),
         crate::sim::cell_rect::CellRef::Dummy { .. }
     ));
     assert_eq!(dummy.snapshot().coord, (20, -1));
@@ -1784,9 +1793,9 @@ fn gsi_05_04_high_flying_source_and_target_become_explicit_null() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        sim.map.smudge_grid.as_ref(),
         sim.session.binary_frame(),
         projectile_id,
         spawn,
@@ -1915,9 +1924,9 @@ fn gsi_05_04_projectile_listener_keeps_mixed_object_construction_order() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        sim.map.smudge_grid.as_ref(),
         sim.session.binary_frame(),
         projectile_id,
         gsi_05_04_guided_projectile(

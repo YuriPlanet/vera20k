@@ -897,7 +897,7 @@ impl SuppliedFootFixture {
             &mut sim.terrain_objects,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             logic,
         );
         // The original row writes pose/layer controls AFTER Unlimbo. They do
@@ -1073,10 +1073,10 @@ fn original_concrete_greatest_threat_matches_winner_latch_and_three_rng_streams(
             &fixture.sim.active_wave_links,
             &fixture.sim.team_script_vm,
             &fixture.sim.houses,
-            fixture.sim.zone_grid.as_ref(),
-            fixture.sim.path_grid.as_deref(),
-            fixture.sim.resolved_terrain.as_ref(),
-            fixture.sim.overlay_grid.as_ref(),
+            fixture.sim.map.zone_grid.as_ref(),
+            fixture.sim.map.path_grid.as_deref(),
+            fixture.sim.map.resolved_terrain.as_ref(),
+            fixture.sim.map.overlay_grid.as_ref(),
             &fixture.sim.power_states,
             &rules,
             None,
@@ -1339,11 +1339,11 @@ pub(in crate::sim::world::techno_ai) fn install_recorded_cell_coordinates(
         &mut fixture.sim.terrain_objects,
         &mut fixture.sim.houses,
         &mut fixture.sim.movement_pass_cache,
-        &mut fixture.sim.resolved_terrain,
-        &mut fixture.sim.shared_cell_dummy,
-        &mut fixture.sim.real_cell_bridge_flags_0x1180,
-        &mut fixture.sim.dynamic_terrain_cells,
-        &mut fixture.sim.ice_cracks,
+        &mut fixture.sim.map.resolved_terrain,
+        &mut fixture.sim.map.shared_cell_dummy,
+        &mut fixture.sim.map.real_cell_bridge_flags_0x1180,
+        &mut fixture.sim.map.dynamic_terrain_cells,
+        &mut fixture.sim.map.ice_cracks,
         terrain,
     );
 }
@@ -1369,8 +1369,8 @@ fn install_recorded_anytown_query_state(
         .sim
         .session
         .set_map_height_for_test(source.session.map_height());
-    *fixture.sim.overlay_grid = (*source.overlay_grid).clone();
-    let mut terrain = source.resolved_terrain.as_ref().unwrap().clone();
+    *fixture.sim.map.overlay_grid = (*source.map.overlay_grid).clone();
+    let mut terrain = source.map.resolved_terrain.as_ref().unwrap().clone();
     terrain.test_set_native_allocated_cells(&fixture.cells.values().copied().collect::<Vec<_>>());
     let mut observed = BTreeMap::new();
     for event in row["events"].as_array().unwrap() {
@@ -1411,14 +1411,14 @@ fn install_recorded_anytown_query_state(
         &mut fixture.sim.terrain_objects,
         &mut fixture.sim.houses,
         &mut fixture.sim.movement_pass_cache,
-        &mut fixture.sim.resolved_terrain,
-        &mut fixture.sim.shared_cell_dummy,
-        &mut fixture.sim.real_cell_bridge_flags_0x1180,
-        &mut fixture.sim.dynamic_terrain_cells,
-        &mut fixture.sim.ice_cracks,
+        &mut fixture.sim.map.resolved_terrain,
+        &mut fixture.sim.map.shared_cell_dummy,
+        &mut fixture.sim.map.real_cell_bridge_flags_0x1180,
+        &mut fixture.sim.map.dynamic_terrain_cells,
+        &mut fixture.sim.map.ice_cracks,
         terrain,
     );
-    let terrain = fixture.sim.resolved_terrain.as_ref().unwrap();
+    let terrain = fixture.sim.map.resolved_terrain.as_ref().unwrap();
     let path = crate::sim::pathfinding::PathGrid::from_resolved_terrain(terrain);
     let mut zones = crate::sim::pathfinding::zone_map::ZoneGrid::build_with_native_map_context(
         &path,
@@ -1439,8 +1439,8 @@ fn install_recorded_anytown_query_state(
         }
     }
     zones.test_supply_uniform_raw_zone_rows(2);
-    *fixture.sim.zone_grid = Some(zones.into());
-    install_fixture_path_grid(&mut fixture.sim.path_grid, Some(&path));
+    *fixture.sim.map.zone_grid = Some(zones.into());
+    install_fixture_path_grid(&mut fixture.sim.map.path_grid, Some(&path));
     if row["house_return"].is_object() {
         let state = &row["house_return"];
         let bounds = fixture.sim.playfield_bounds.unwrap();
@@ -1456,7 +1456,7 @@ fn install_recorded_anytown_query_state(
             state["map_size_words"],
             "{name}: physical retail Map/LocalSize"
         );
-        let terrain = fixture.sim.resolved_terrain.as_ref().unwrap();
+        let terrain = fixture.sim.map.resolved_terrain.as_ref().unwrap();
         let dummy = &state["before_dummy"];
         terrain
             .stamp_dummy_cell_requested_coord(signed(&dummy["cell"][0]), signed(&dummy["cell"][1]));
@@ -1711,7 +1711,7 @@ fn assert_destination_projection(fixture: &SuppliedFootFixture, row: &Value) {
         "{name}: unchanged primary facing"
     );
     if row["house_return"].is_object() {
-        let terrain = fixture.sim.resolved_terrain.as_ref().unwrap();
+        let terrain = fixture.sim.map.resolved_terrain.as_ref().unwrap();
         let dummy = terrain.shared_cell_dummy();
         let snapshot = dummy.snapshot();
         assert_eq!(
@@ -1750,7 +1750,7 @@ fn run_recorded_handler(
                     &fixture.sim.substrate.entities,
                     &fixture.sim.substrate.voxel_anims,
                     &fixture.sim.terrain_objects,
-                    fixture.sim.resolved_terrain.as_ref(),
+                    fixture.sim.map.resolved_terrain.as_ref(),
                     fixture.actor,
                     target
                 ),
@@ -1989,10 +1989,10 @@ fn original_full_retail_rescue_matches_native_scan_hit_and_empty_prefix() {
                 &fixture.sim.active_wave_links,
                 &fixture.sim.team_script_vm,
                 &fixture.sim.houses,
-                fixture.sim.zone_grid.as_ref(),
-                fixture.sim.path_grid.as_deref(),
-                fixture.sim.resolved_terrain.as_ref(),
-                fixture.sim.overlay_grid.as_ref(),
+                fixture.sim.map.zone_grid.as_ref(),
+                fixture.sim.map.path_grid.as_deref(),
+                fixture.sim.map.resolved_terrain.as_ref(),
+                fixture.sim.map.overlay_grid.as_ref(),
                 &fixture.sim.power_states,
                 &rules,
                 None,
@@ -2035,7 +2035,7 @@ fn original_full_retail_supplied_rescue_gates_compare_distance_and_range_prerequ
                 &fixture.sim.substrate.entities,
                 &fixture.sim.substrate.voxel_anims,
                 &fixture.sim.terrain_objects,
-                fixture.sim.resolved_terrain.as_ref(),
+                fixture.sim.map.resolved_terrain.as_ref(),
                 fixture.id(&row["before"]["archive"]).unwrap(),
                 fixture
                     .target(&row["input"]["supplied_scanner_result"])
@@ -2244,11 +2244,11 @@ fn original_ground_fireup_stage_uses_absolute_native_frames() {
                 &mut fixture.sim.sound_events,
                 &fixture.sim.team_script_vm,
                 &fixture.sim.houses,
-                fixture.sim.zone_grid.as_ref(),
-                &fixture.sim.path_grid,
-                &fixture.sim.resolved_terrain,
-                &fixture.sim.shared_cell_dummy,
-                fixture.sim.overlay_grid.as_ref(),
+                fixture.sim.map.zone_grid.as_ref(),
+                &fixture.sim.map.path_grid,
+                &fixture.sim.map.resolved_terrain,
+                &fixture.sim.map.shared_cell_dummy,
+                fixture.sim.map.overlay_grid.as_ref(),
                 &fixture.sim.ares_firestorm,
                 &fixture.sim.trigger_runtime,
                 fixture.actor,
@@ -2426,11 +2426,11 @@ fn dying_infantry_visits_shared_native_clock() {
         &mut fixture.sim.sound_events,
         &fixture.sim.team_script_vm,
         &fixture.sim.houses,
-        fixture.sim.zone_grid.as_ref(),
-        &fixture.sim.path_grid,
-        &fixture.sim.resolved_terrain,
-        &fixture.sim.shared_cell_dummy,
-        fixture.sim.overlay_grid.as_ref(),
+        fixture.sim.map.zone_grid.as_ref(),
+        &fixture.sim.map.path_grid,
+        &fixture.sim.map.resolved_terrain,
+        &fixture.sim.map.shared_cell_dummy,
+        fixture.sim.map.overlay_grid.as_ref(),
         &fixture.sim.ares_firestorm,
         &fixture.sim.trigger_runtime,
         fixture.actor,
@@ -2572,11 +2572,11 @@ fn original_do_action_restart_preserves_independent_stage_fields() {
             &mut fixture.sim.sound_events,
             &fixture.sim.team_script_vm,
             &fixture.sim.houses,
-            fixture.sim.zone_grid.as_ref(),
-            &fixture.sim.path_grid,
-            &fixture.sim.resolved_terrain,
-            &fixture.sim.shared_cell_dummy,
-            fixture.sim.overlay_grid.as_ref(),
+            fixture.sim.map.zone_grid.as_ref(),
+            &fixture.sim.map.path_grid,
+            &fixture.sim.map.resolved_terrain,
+            &fixture.sim.map.shared_cell_dummy,
+            fixture.sim.map.overlay_grid.as_ref(),
             &fixture.sim.ares_firestorm,
             &fixture.sim.trigger_runtime,
             fixture.actor,

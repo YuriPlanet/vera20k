@@ -285,7 +285,7 @@ fn flat_sim() -> Simulation {
         off_104: 80,
         off_108: 41,
     }));
-    *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
+    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
         WIDTH,
         HEIGHT,
         flat_terrain_cell,
@@ -574,7 +574,7 @@ fn player_load_expires_manager_clocks_and_preserves_child_clocks() {
         32,
         crate::map::resolved_terrain::test_clear_cell,
     );
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
     sim.install_resolved_terrain_for_new_map(terrain.clone());
     let bytes = GameSnapshot::save(&sim, 0, 0, "special unit clocks", 0);
     let snapshot = GameSnapshot::load(&bytes).unwrap();
@@ -887,7 +887,7 @@ fn a_missile_that_lost_its_target_retreats_for_good() {
     let mut pick = || {
         find_paradrop_edge_cell(
             sim.playfield_bounds(),
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             Edge::North,
             &mut rng,
         )
@@ -2612,7 +2612,7 @@ CurleyShuffle=yes
         assert!(crate::sim::cell_rect::cell_is_in_playfield_height_aware(
             (i32::from(cell.0), i32::from(cell.1)),
             sim.playfield_bounds(),
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         ));
     }
     let carrier = sim
@@ -2782,7 +2782,7 @@ fn retail_launches(
             house, 0, None, true, 0, 10,
         ));
     crate::sim::arena_fixture::flat_arena(&mut sim, rules);
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     for y in 0..32 {
         for x in 0..32 {
             terrain.cell_mut_for_test(x, y).unwrap().level = 4;
@@ -2856,7 +2856,7 @@ fn retail_launches(
                 missile_exact_z: missile.position.exact_z_leptons(),
                 missile_height: crate::sim::movement::air_movement::current_fly_height(
                     missile,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                 ),
                 owner: position_world_coord(&owner_entity.position),
                 owner_facing: owner_entity.body_facing.current(frame),

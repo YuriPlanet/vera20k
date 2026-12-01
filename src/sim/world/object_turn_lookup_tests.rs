@@ -68,7 +68,7 @@ fn walk_and_mech_skip_the_drive_ship_slope_lookup() {
         let mut entity = GameEntity::test_default(1, "WALK", "Americans", 0, 0);
         entity.locomotor = Some(LocomotorState::for_test_kind(kind));
         sim.substrate.entities.insert(entity);
-        *sim.resolved_terrain = Some(test_grid(1, 1, |rx, ry| {
+        *sim.map.resolved_terrain = Some(test_grid(1, 1, |rx, ry| {
             ResolvedTerrainCell::clear_for_test(rx, ry)
         }));
         sim.substrate.entities.focus(1);
@@ -76,7 +76,7 @@ fn walk_and_mech_skip_the_drive_ship_slope_lookup() {
         let before = sim.substrate.entities.lookups();
         sample_ground_locomotor_slope(
             &mut sim.substrate.entities,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             1,
         );
@@ -190,11 +190,11 @@ fn a_buildings_turn_keeps_its_deliveries_and_takes_no_foot_tail() {
         let (mut sim, rules, _, plant) = scene();
         let mut smudges = crate::sim::smudge_grid::SmudgeGrid::new(32, 32);
         smudges.test_force_set(3, 4, Default::default());
-        *sim.smudge_grid = Some(smudges);
+        *sim.map.smudge_grid = Some(smudges);
         sim.dirty_cells.clear_tactical_for_test();
         (sim, rules, plant)
     };
-    let pending = |sim: &mut Simulation| sim.smudge_grid.as_mut().unwrap().drain_dirty();
+    let pending = |sim: &mut Simulation| sim.map.smudge_grid.as_mut().unwrap().drain_dirty();
 
     let (mut ai_only, rules, plant) = prepared();
     let mut heard = Heard::default();
@@ -261,7 +261,7 @@ fn a_fire_visit_without_a_target_keeps_its_deliveries() {
     ] {
         let mut smudges = crate::sim::smudge_grid::SmudgeGrid::new(32, 32);
         smudges.test_force_set(cell.0, cell.1, Default::default());
-        *sim.smudge_grid = Some(smudges);
+        *sim.map.smudge_grid = Some(smudges);
         sim.dirty_cells.clear_tactical_for_test();
         let receipt = sim.commit_fire_visit(
             visit,
@@ -270,7 +270,14 @@ fn a_fire_visit_without_a_target_keeps_its_deliveries() {
             &mut crate::sim::world::FrameEffects::default(),
         );
         assert!(!receipt.bridge_state_changed && !receipt.structure_destroyed);
-        assert!(sim.smudge_grid.as_mut().unwrap().drain_dirty().is_empty());
+        assert!(
+            sim.map
+                .smudge_grid
+                .as_mut()
+                .unwrap()
+                .drain_dirty()
+                .is_empty()
+        );
         assert!(sim.dirty_cells.tactical_for_test().contains(&cell));
     }
     let man = sim.substrate.entities.get(man).unwrap();

@@ -883,7 +883,7 @@ fn selected_weapon_range(
         Some(target),
         &sim.substrate.entities,
         &sim.terrain_objects,
-        sim.overlay_grid.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         sim.session.binary_frame(),
         interner,
         terrain,
@@ -922,7 +922,7 @@ fn an_illegal_shot_is_still_in_range() {
             (0..16u16).map(move |rx| crate::map::resolved_terrain::test_flat_cell(rx, ry))
         })
         .collect();
-    *sim.resolved_terrain =
+    *sim.map.resolved_terrain =
         Some(crate::map::resolved_terrain::ResolvedTerrainGrid::from_cells(16, 16, cells));
     let target = TargetKind::Entity(2);
     let tank = sim.substrate.entities.get(1).unwrap();
@@ -936,8 +936,8 @@ fn an_illegal_shot_is_still_in_range() {
         alliances: &sim.house_alliances,
         active_wave_links: &sim.active_wave_links,
         houses: &sim.houses,
-        terrain: sim.resolved_terrain.as_ref(),
-        overlays: sim.overlay_grid.as_ref(),
+        terrain: sim.map.resolved_terrain.as_ref(),
+        overlays: sim.map.overlay_grid.as_ref(),
         power_states: &sim.power_states,
         rules: &rules,
         fog: None,
@@ -952,13 +952,13 @@ fn an_illegal_shot_is_still_in_range() {
     assert!(can_fire_at_target(
         &sim.substrate.entities,
         &sim.terrain_objects,
-        sim.overlay_grid.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         sim.session.binary_frame(),
         &rules,
         &sim.interner,
         1,
         &target,
-        sim.resolved_terrain.as_ref().unwrap(),
+        sim.map.resolved_terrain.as_ref().unwrap(),
         None,
         &crate::sim::combat::line_of_fire::LineOfFireInputs::default(),
     ));
@@ -968,7 +968,7 @@ fn an_illegal_shot_is_still_in_range() {
         &sim,
         &rules,
         &sim.interner,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     );
     assert_eq!(range, Some(6 * 256));
 }

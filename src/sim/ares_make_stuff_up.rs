@@ -397,7 +397,7 @@ mod tests {
             &mut sim.substrate.anims,
             &sim.interner,
             &mut sim.scenario_rng,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             &rules,
         );
@@ -415,7 +415,7 @@ mod tests {
             &mut sim.substrate.anims,
             &sim.interner,
             &mut sim.scenario_rng,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             &rules,
         );

@@ -181,7 +181,7 @@ impl Simulation {
         ares_can_traverse_to(
             &self.substrate.entities,
             &self.interner,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             source_id,
             target_id,
             rules,
@@ -375,7 +375,7 @@ impl Simulation {
             &self.interner,
             &self.session,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             sender,
             event,
             rules,

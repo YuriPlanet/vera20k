@@ -316,7 +316,7 @@ fn simulation() -> (Simulation, RuleSet, u64) {
     sim.session.set_map_height_for_test(WIDTH);
     intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
-    *sim.zone_grid = Some(zones.into());
+    *sim.map.zone_grid = Some(zones.into());
     sim.install_resolved_terrain_for_new_map(terrain);
     let id = sim.substrate.allocate_stable_id();
     let mut actor =
@@ -412,15 +412,15 @@ fn native_controls_cover_heap_ties_head_admission_and_binary32_costs() {
                 row["name"]
             );
         }
-        sim.zone_grid.as_mut().unwrap().set_hierarchy(graph);
+        sim.map.zone_grid.as_mut().unwrap().set_hierarchy(graph);
         let result = estimate_zone_cost(
             sim.playfield_bounds(),
             &sim.substrate.entities,
             &sim.interner,
             &sim.team_script_vm,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.resolved_terrain.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             id,
             start,
             goal,
@@ -490,15 +490,15 @@ fn physical_fv_candidate_and_fallback_costs_match_four_native_bridge_states() {
                 row["name"]
             );
         }
-        sim.zone_grid.as_mut().unwrap().set_hierarchy(graph);
+        sim.map.zone_grid.as_mut().unwrap().set_hierarchy(graph);
         let actual = estimate_zone_cost(
             sim.playfield_bounds(),
             &sim.substrate.entities,
             &sim.interner,
             &sim.team_script_vm,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.resolved_terrain.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             id,
             start,
             goal,

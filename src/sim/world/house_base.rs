@@ -475,10 +475,10 @@ impl Simulation {
             &self.substrate.raw_cell_occupation,
             &self.substrate.entities,
             &self.terrain_objects,
-            self.zone_grid.as_ref(),
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            self.map.path_grid.as_deref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             self.session.binary_frame(),
             (i32::from(origin.0), i32::from(origin.1)),
             NearbyArgs::plain(
@@ -1380,11 +1380,11 @@ mod tests {
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
             crate::map::resolved_terrain::test_flat_ground_grid(17),
         );
         *sim.playfield_bounds = Some(crate::sim::cell_rect::PlayfieldBounds {
@@ -1574,7 +1574,7 @@ mod tests {
             });
             *sim.playfield_size_height = Some(bounds[1].as_i64().unwrap() as i32);
         }
-        let mut terrain = sim.resolved_terrain.take().unwrap();
+        let mut terrain = sim.map.resolved_terrain.take().unwrap();
         if let Some(cells) = input["cells"].as_array() {
             for cell in cells {
                 let x = cell["xy"][0].as_u64().unwrap() as u16;
@@ -1598,14 +1598,14 @@ mod tests {
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
             terrain,
         );
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         let path_grid = PathGrid::from_resolved_terrain(terrain);
         let mut zones = ZoneGrid::build_with_native_map_context(
             &path_grid,
@@ -1639,7 +1639,7 @@ mod tests {
                     zone["group"].as_u64().unwrap() as crate::sim::pathfinding::zone_map::ZoneId;
             }
         }
-        *sim.zone_grid = Some(zones.into());
+        *sim.map.zone_grid = Some(zones.into());
         // Zone construction can stamp the same Dummy. Native replay starts
         // its ordinary-return chain AFTER that constructor, with these fields.
         terrain.stamp_dummy_cell_requested_coord(-7, 1);
@@ -1751,10 +1751,10 @@ mod tests {
                     &sim.terrain_objects,
                     &mut sim.scenario_rng,
                     &sim.houses,
-                    sim.zone_grid.as_ref(),
-                    sim.path_grid.as_deref(),
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.zone_grid.as_ref(),
+                    sim.map.path_grid.as_deref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     sim.session.binary_frame(),
                     owner,
                     id,
@@ -1790,7 +1790,8 @@ mod tests {
             assert_eq!(after.main, before.main, "Main untouched: {name}");
             assert_eq!(after.mapgen, before.mapgen, "MapGen untouched: {name}");
             assert_eq!(
-                sim.resolved_terrain
+                sim.map
+                    .resolved_terrain
                     .as_ref()
                     .unwrap()
                     .dummy_cell_requested_coord(),
@@ -1958,10 +1959,10 @@ mod tests {
                     &sim.substrate.raw_cell_occupation,
                     &sim.substrate.entities,
                     &sim.terrain_objects,
-                    sim.zone_grid.as_ref(),
-                    sim.path_grid.as_deref(),
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.zone_grid.as_ref(),
+                    sim.map.path_grid.as_deref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     sim.session.binary_frame(),
                     tracked,
                     &admitted,
@@ -1991,10 +1992,10 @@ mod tests {
                     &sim.interner,
                     &sim.terrain_objects,
                     &mut sim.houses,
-                    sim.zone_grid.as_ref(),
-                    sim.path_grid.as_deref(),
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.zone_grid.as_ref(),
+                    sim.map.path_grid.as_deref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     sim.session.binary_frame(),
                     owner,
                     &rules
@@ -2144,10 +2145,10 @@ mod tests {
             &sim.interner,
             &sim.terrain_objects,
             &mut sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.path_grid.as_deref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             sim.session.binary_frame(),
             owner,
             &rules
@@ -2177,8 +2178,8 @@ mod tests {
         // The native-map fixture also supplies navigation; publish and restore
         // that owner through the production map seam, which finishes the
         // deliberately pending post-deserialization hierarchy.
-        let terrain = sim.resolved_terrain.as_ref().unwrap().clone();
-        *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
+        *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(
             terrain.width(),
             terrain.height(),
         ));
@@ -2199,16 +2200,16 @@ mod tests {
             &mut restored.session,
             &mut restored.main_rng,
             &mut restored.mapgen_rng,
-            &mut restored.resolved_terrain,
-            &mut restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
             crate::sim::world::SnapshotProcessState::Live(&sim),
         );
         restored.restore_after_snapshot_load().unwrap();
         crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load(
             &mut restored.interner,
             &restored.terrain_objects,
-            &mut restored.resolved_terrain,
-            &restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &restored.map.shared_cell_dummy,
             &mut restored.bridge_explosions,
             &mut restored.metallic_debris,
             &mut restored.terrain_speed_config,
@@ -2311,11 +2312,11 @@ mod tests {
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
             test_flat_ground_grid(32),
         );
         crate::sim::arena_fixture::supply_native_map(&mut sim);
@@ -2453,10 +2454,10 @@ mod tests {
                 &sim.substrate.raw_cell_occupation,
                 &sim.substrate.entities,
                 &sim.terrain_objects,
-                sim.zone_grid.as_ref(),
-                sim.path_grid.as_deref(),
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.zone_grid.as_ref(),
+                sim.map.path_grid.as_deref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 sim.session.binary_frame(),
                 (i32::from(seed.0), i32::from(seed.1)),
                 NearbyArgs::plain(

@@ -254,7 +254,7 @@ impl Simulation {
                     &self.substrate.voxel_anims,
                     &self.terrain_objects,
                     &self.receiver_fixture,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     &self.radiation,
                     self.session.binary_frame(),
                     id,

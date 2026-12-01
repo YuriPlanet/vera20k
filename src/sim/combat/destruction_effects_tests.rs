@@ -445,10 +445,10 @@ fn a_dying_aircraft_plays_one_explosion_and_no_destroy_anim() {
         &mut sim.waves,
         &mut sim.houses,
         &sim.effect_anims,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &mut sim.alpha_shapes,
         &rules,
@@ -1058,6 +1058,7 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
         if !water {
             // Only the gate's `+0xEC` read changes; the ship stays placed.
             let cell = sim
+                .map
                 .resolved_terrain
                 .as_mut()
                 .unwrap()
@@ -1383,7 +1384,7 @@ fn retail_dustbowl_death_anims_use_the_types_lists() {
                     .flat_map(|y| (40..100_u16).map(move |x| (x, y)))
                     .find_map(|(x, y)| {
                         let grid = sim.path_grid()?;
-                        let terrain = sim.resolved_terrain.as_ref()?;
+                        let terrain = sim.map.resolved_terrain.as_ref()?;
                         let level = terrain.cell(x.checked_sub(3)?, y)?.level;
                         let (x0, y0) = (x.checked_sub(4)?, y.checked_sub(1)?);
                         let open = (x0..=x + 1).all(|cx| {
@@ -1466,9 +1467,9 @@ fn retail_dustbowl_death_anims_use_the_types_lists() {
                 .map(|(w, h)| vec![i64::from(w), i64::from(h)]),
             Some(ints(&map_spec["size"]))
         );
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
-        let overlay = sim.overlay_grid.as_ref().unwrap();
-        let smudges = sim.smudge_grid.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+        let overlay = sim.map.overlay_grid.as_ref().unwrap();
+        let smudges = sim.map.smudge_grid.as_ref().unwrap();
         for (x, y) in (ry..ry + 2).flat_map(|y| (rx..rx + 2).map(move |x| (x, y))) {
             let spec = map_cell(x, y).expect("the native table holds every footprint cell");
             let field = |key: &str| spec[key].as_i64();
@@ -1598,6 +1599,7 @@ fn retail_dustbowl_death_anims_use_the_types_lists() {
             })
             .collect();
         let mut marks: Vec<_> = sim
+            .map
             .smudge_grid
             .as_ref()
             .unwrap()
@@ -1691,7 +1693,7 @@ fn retail_building(
     sim.resolve_type_handles(&rules);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
-    let grid = path_grid_snapshot(&sim.path_grid)
+    let grid = path_grid_snapshot(&sim.map.path_grid)
         .map(|grid| (*grid).clone())
         .unwrap();
     let id = sim
@@ -1786,7 +1788,7 @@ fn stock_oil_derrick_submits_nested_death_sound_before_building_crumble() {
         .unwrap();
     let location = crate::sim::movement::ground_pose::object_location(
         sim.entities().get(oil).unwrap(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     );
     let hit = EntityDamageEvent::direct_receiver(
         oil,

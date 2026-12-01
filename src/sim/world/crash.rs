@@ -167,7 +167,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(id) else {
             return false;
         };
-        if current_fly_height(entity, self.resolved_terrain.as_ref()) <= 0 {
+        if current_fly_height(entity, self.map.resolved_terrain.as_ref()) <= 0 {
             return false;
         }
         if entity.health.current() > 0 {
@@ -234,7 +234,7 @@ impl Simulation {
             &self.houses,
             &self.ares_tunnels,
             &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             &mut self.lifecycle_test_events,
             id,
@@ -317,7 +317,7 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let terrain = self.resolved_terrain.as_ref();
+        let terrain = self.map.resolved_terrain.as_ref();
         let Some(entity) = self.substrate.entities.get(id) else {
             return false;
         };
@@ -349,12 +349,12 @@ impl Simulation {
                 &self.interner,
                 &self.session,
                 &mut self.lifecycle_test_events,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &mut self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                self.bridge_state.as_ref(),
-                &mut self.overlay_grid,
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &mut self.map.structure_navigation_cells,
+                &mut self.map.resolved_terrain,
+                self.map.bridge_state.as_ref(),
+                &mut self.map.overlay_grid,
                 id,
                 context.reborrow(),
             );
@@ -373,7 +373,7 @@ impl Simulation {
             Self::submit_entity_display(
                 &self.interner,
                 &mut self.substrate,
-                &self.resolved_terrain,
+                &self.map.resolved_terrain,
                 id,
                 rules,
                 None,
@@ -382,7 +382,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(id) else {
             return false;
         };
-        current_fly_height(entity, self.resolved_terrain.as_ref()) <= 0
+        current_fly_height(entity, self.map.resolved_terrain.as_ref()) <= 0
     }
 
     /// The dead Fly's impact, `0x004CD7AA..0x004CD8A8` in the same function:
@@ -413,13 +413,13 @@ impl Simulation {
             &self.fog,
             &mut self.lifecycle_test_events,
             &mut self.houses,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &mut self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            self.bridge_state.as_ref(),
-            &mut self.overlay_grid,
-            &mut self.smudge_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &mut self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            self.map.bridge_state.as_ref(),
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
             &mut self.dirty_cells,
             &mut self.power_states,
             &self.trigger_runtime,
@@ -434,7 +434,7 @@ impl Simulation {
             &self.interner,
             &self.substrate,
             &mut self.sound_events,
-            &self.resolved_terrain,
+            &self.map.resolved_terrain,
             id,
             rules,
         );
@@ -510,13 +510,13 @@ impl Simulation {
                 &self.fog,
                 &mut self.lifecycle_test_events,
                 &mut self.houses,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &mut self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                self.bridge_state.as_ref(),
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &mut self.map.structure_navigation_cells,
+                &mut self.map.resolved_terrain,
+                self.map.bridge_state.as_ref(),
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.power_states,
                 &self.trigger_runtime,
@@ -623,11 +623,11 @@ impl Simulation {
         let attacker = entity.seldom.drop_credit.manipulated_by().unwrap_or(id);
         let coords = crate::sim::movement::ground_pose::object_get_coords(
             entity,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         );
         let height = crate::sim::movement::air_movement::current_fly_height(
             entity,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         );
         let weapon = combat
             .death_weapon
@@ -725,7 +725,7 @@ impl Simulation {
         crate::sim::combat::death_weapon_detonation(
             &mut self.interner,
             &self.substrate,
-            &self.resolved_terrain,
+            &self.map.resolved_terrain,
             id,
             rules,
             None,

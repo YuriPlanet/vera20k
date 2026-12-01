@@ -54,7 +54,8 @@ fn fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
         integer("level", 0) as u8,
         flag("bridge").then_some((10, 10)),
     );
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .cell_mut_for_test(10, 10)
@@ -165,16 +166,20 @@ fn healthy_native_height_vectors_reach_production_coordinates() {
         assert_eq!(
             crate::sim::movement::air_movement::current_fly_height(
                 entity,
-                sim.resolved_terrain.as_ref()
+                sim.map.resolved_terrain.as_ref()
             ),
             expected_height,
             "{}",
             row["input"]
         );
         assert_eq!(
-            foot_navigation_coordinate(&sim.substrate.entities, sim.resolved_terrain.as_ref(), 1)
-                .unwrap()
-                .z,
+            foot_navigation_coordinate(
+                &sim.substrate.entities,
+                sim.map.resolved_terrain.as_ref(),
+                1
+            )
+            .unwrap()
+            .z,
             expected_z,
             "{}",
             row["input"]
@@ -197,7 +202,7 @@ fn fly_integer_target_flags_and_cargo_survive_save_and_continuation() {
             .find(|r| r["input"]["name"] == name)
             .unwrap();
         let (mut sim, rules) = fixture(&row);
-        let terrain = (*sim.resolved_terrain).clone();
+        let terrain = (*sim.map.resolved_terrain).clone();
         *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
         let bytes = GameSnapshot::save(&sim, 0, 0, "Fly native height continuation", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
@@ -206,11 +211,11 @@ fn fly_integer_target_flags_and_cargo_survive_save_and_continuation() {
             &mut restored.session,
             &mut restored.main_rng,
             &mut restored.mapgen_rng,
-            &mut restored.resolved_terrain,
-            &mut restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
             crate::sim::world::SnapshotProcessState::Live(&sim),
         );
-        *restored.resolved_terrain = terrain;
+        *restored.map.resolved_terrain = terrain;
         restored.restore_after_snapshot_load().unwrap();
         assert_eq!(restored.state_hash(), sim.state_hash(), "{name}");
         assert_eq!(
@@ -417,7 +422,7 @@ fn landing_base_fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
     if input["missing_cell"].as_bool().unwrap_or(false) {
         let terrain = crate::map::resolved_terrain::ResolvedTerrainGrid::from_cells(0, 0, vec![]);
         terrain.shared_cell_dummy().stamp_coord(-7, -8);
-        *sim.resolved_terrain = Some(terrain);
+        *sim.map.resolved_terrain = Some(terrain);
     }
     (sim, rules)
 }
@@ -435,6 +440,7 @@ fn assert_native_move_takeoff(sim: &mut Simulation, rules: &RuleSet, row: &serde
     );
     let before_rng = sim.scenario_rng.logical_state();
     let cells = sim
+        .map
         .resolved_terrain
         .as_ref()
         .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
@@ -444,7 +450,7 @@ fn assert_native_move_takeoff(sim: &mut Simulation, rules: &RuleSet, row: &serde
         &sim.session,
         &mut sim.substrate,
         &mut sim.sound_events,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         1,
         coordinate,
         None,
@@ -463,6 +469,7 @@ fn assert_native_move_takeoff(sim: &mut Simulation, rules: &RuleSet, row: &serde
     assert_eq!(sim.scenario_rng.logical_state(), before_rng);
     if row["input"]["missing_cell"].as_bool().unwrap_or(false) {
         let actual = sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -528,11 +535,11 @@ fn carryall_landing_base_is_recomputed_from_saved_cargo_contacts_and_mission() {
                 &mut restored.session,
                 &mut restored.main_rng,
                 &mut restored.mapgen_rng,
-                &mut restored.resolved_terrain,
-                &mut restored.shared_cell_dummy,
+                &mut restored.map.resolved_terrain,
+                &mut restored.map.shared_cell_dummy,
                 crate::sim::world::SnapshotProcessState::Live(&sim),
             );
-            *restored.resolved_terrain = (*sim.resolved_terrain).clone();
+            *restored.map.resolved_terrain = (*sim.map.resolved_terrain).clone();
             restored.restore_after_snapshot_load().unwrap();
             assert_eq!(restored.state_hash(), sim.state_hash());
             assert_native_move_takeoff(&mut sim, &rules, row);
@@ -563,6 +570,7 @@ fn destination_fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
     sim.remove_entity_occupancy(1);
     install_common_raw_terrain(&mut sim, 128, 128, 0, None);
     let target_cell = sim
+        .map
         .resolved_terrain
         .as_mut()
         .unwrap()
@@ -606,7 +614,7 @@ fn issue_coordinate(sim: &mut Simulation, rules: &RuleSet, xyz: [i32; 3]) -> boo
         &sim.session,
         &mut sim.substrate,
         &mut sim.sound_events,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         1,
         crate::sim::components::DriveCoord {
             x: xyz[0],
@@ -636,7 +644,7 @@ fn fly_destination_orders_match_original_retained_xyz_and_refusals() {
         )
         .unwrap();
         let before_rng = sim.scenario_rng.logical_state();
-        sim.shared_cell_dummy.stamp_coord(-7, -8);
+        sim.map.shared_cell_dummy.stamp_coord(-7, -8);
         let accepted = issue_coordinate(&mut sim, &rules, request);
         // All admitted original cases reach the Aircraft auxiliary call;
         // same-cell landing and power refusals return before any recorded call.
@@ -660,7 +668,11 @@ fn fly_destination_orders_match_original_retained_xyz_and_refusals() {
         );
         assert_eq!(sim.scenario_rng.logical_state(), before_rng);
         if !accepted {
-            assert_eq!(sim.shared_cell_dummy.snapshot().coord, (-7, -8), "{input}");
+            assert_eq!(
+                sim.map.shared_cell_dummy.snapshot().coord,
+                (-7, -8),
+                "{input}"
+            );
         }
         assert_eq!(
             state.cruise_mode(),
@@ -679,6 +691,7 @@ fn fly_cell_orders_resolve_ground_before_retaining_the_coordinate() {
         .unwrap();
     let (mut sim, rules) = destination_fixture(&row);
     let cells = sim
+        .map
         .resolved_terrain
         .as_ref()
         .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
@@ -688,7 +701,7 @@ fn fly_cell_orders_resolve_ground_before_retaining_the_coordinate() {
         &sim.session,
         &mut sim.substrate,
         &mut sim.sound_events,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         1,
         coordinate,
         None,
@@ -734,11 +747,11 @@ fn fly_retained_destination_drives_subcell_arrival_after_save_and_restore() {
         &mut restored.session,
         &mut restored.main_rng,
         &mut restored.mapgen_rng,
-        &mut restored.resolved_terrain,
-        &mut restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Live(&sim),
     );
-    *restored.resolved_terrain = (*sim.resolved_terrain).clone();
+    *restored.map.resolved_terrain = (*sim.map.resolved_terrain).clone();
     restored.restore_after_snapshot_load().unwrap();
     assert_eq!(restored.state_hash(), sim.state_hash());
     for instance in [&mut sim, &mut restored] {
@@ -800,11 +813,11 @@ fn fly_destination_is_hashed_and_persisted_in_active_and_stashed_runtime() {
             &mut restored.session,
             &mut restored.main_rng,
             &mut restored.mapgen_rng,
-            &mut restored.resolved_terrain,
-            &mut restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
             crate::sim::world::SnapshotProcessState::Live(&sim),
         );
-        *restored.resolved_terrain = (*sim.resolved_terrain).clone();
+        *restored.map.resolved_terrain = (*sim.map.resolved_terrain).clone();
         restored.restore_after_snapshot_load().unwrap();
         assert_eq!(restored.state_hash(), sim.state_hash());
         let loco = restored
@@ -922,7 +935,7 @@ fn fly_takeoff_callback_matches_all_original_histories() {
             &sim.interner,
             &sim.session,
             &mut sim.substrate,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             1,
             &rules,
         );
@@ -956,7 +969,7 @@ fn fly_takeoff_phase_matches_native_display_reordering_and_gates() {
         Simulation::submit_entity_display(
             &sim.interner,
             &mut sim.substrate,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             1,
             &rules,
             None,
@@ -964,7 +977,7 @@ fn fly_takeoff_phase_matches_native_display_reordering_and_gates() {
         Simulation::submit_entity_display(
             &sim.interner,
             &mut sim.substrate,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             peer,
             &rules,
             None,
@@ -1040,7 +1053,7 @@ fn fly_nonlandable_phase_matches_native_without_display_resubmission() {
         Simulation::submit_entity_display(
             &sim.interner,
             &mut sim.substrate,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             1,
             &rules,
             None,
@@ -1048,7 +1061,7 @@ fn fly_nonlandable_phase_matches_native_without_display_resubmission() {
         Simulation::submit_entity_display(
             &sim.interner,
             &mut sim.substrate,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             peer,
             &rules,
             None,
@@ -1111,7 +1124,7 @@ fn fly_nonlandable_production_tick_replaces_landing_target_and_restores() {
     Simulation::submit_entity_display(
         &sim.interner,
         &mut sim.substrate,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         1,
         &rules,
         None,
@@ -1140,11 +1153,11 @@ fn fly_nonlandable_production_tick_replaces_landing_target_and_restores() {
         &mut restored.session,
         &mut restored.main_rng,
         &mut restored.mapgen_rng,
-        &mut restored.resolved_terrain,
-        &mut restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Live(&sim),
     );
-    *restored.resolved_terrain = (*sim.resolved_terrain).clone();
+    *restored.map.resolved_terrain = (*sim.map.resolved_terrain).clone();
     restored.restore_after_snapshot_load().unwrap();
     assert_eq!(restored.state_hash(), sim.state_hash());
     for frame in 101..105 {
@@ -1248,11 +1261,11 @@ fn fly_landing_state_hashes_and_restores_active_and_stashed_instances() {
                 &mut restored.session,
                 &mut restored.main_rng,
                 &mut restored.mapgen_rng,
-                &mut restored.resolved_terrain,
-                &mut restored.shared_cell_dummy,
+                &mut restored.map.resolved_terrain,
+                &mut restored.map.shared_cell_dummy,
                 crate::sim::world::SnapshotProcessState::Live(&changed),
             );
-            *restored.resolved_terrain = (*changed.resolved_terrain).clone();
+            *restored.map.resolved_terrain = (*changed.map.resolved_terrain).clone();
             restored.restore_after_snapshot_load().unwrap();
             assert_eq!(
                 changed.state_hash(),
@@ -1377,11 +1390,11 @@ fn fly_production_tick_uses_primary_current_and_continues_after_restore() {
         &mut restored.session,
         &mut restored.main_rng,
         &mut restored.mapgen_rng,
-        &mut restored.resolved_terrain,
-        &mut restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Live(&sim),
     );
-    *restored.resolved_terrain = (*sim.resolved_terrain).clone();
+    *restored.map.resolved_terrain = (*sim.map.resolved_terrain).clone();
     restored.restore_after_snapshot_load().unwrap();
     for frame in 100..104 {
         for instance in [&mut sim, &mut restored] {
@@ -1516,11 +1529,11 @@ fn fly_paid_step_matches_native_math_and_production_type_speed() {
                 &mut restored.session,
                 &mut restored.main_rng,
                 &mut restored.mapgen_rng,
-                &mut restored.resolved_terrain,
-                &mut restored.shared_cell_dummy,
+                &mut restored.map.resolved_terrain,
+                &mut restored.map.shared_cell_dummy,
                 crate::sim::world::SnapshotProcessState::Live(&sim),
             );
-            *restored.resolved_terrain = (*sim.resolved_terrain).clone();
+            *restored.map.resolved_terrain = (*sim.map.resolved_terrain).clone();
             restored.restore_after_snapshot_load().unwrap();
             assert_eq!(restored.state_hash(), sim.state_hash());
             Some(restored)

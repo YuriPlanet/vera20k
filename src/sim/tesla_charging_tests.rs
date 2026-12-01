@@ -76,9 +76,9 @@ impl Fixture {
             &sim.session,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            sim.map.overlay_grid.as_ref(),
             id,
             &self.rules,
         );
@@ -96,7 +96,7 @@ impl Fixture {
         );
         let at = ground_pose::object_get_coords(
             self.sim.substrate.entities.get(target).unwrap(),
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
         );
         let payload = ProjectilePayload::new(
             assault.damage,
@@ -213,10 +213,10 @@ fn retail_electric_assault_enables_the_coils_overpowered_weapon() {
         Some(&TargetKind::Entity(target)),
         &f.sim.substrate.entities,
         &f.sim.terrain_objects,
-        f.sim.overlay_grid.as_ref(),
+        f.sim.map.overlay_grid.as_ref(),
         f.sim.session.binary_frame(),
         &f.sim.interner,
-        f.sim.resolved_terrain.as_ref(),
+        f.sim.map.resolved_terrain.as_ref(),
         Some(&f.sim.house_alliances),
     )
     .unwrap();

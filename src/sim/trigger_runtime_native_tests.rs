@@ -141,7 +141,7 @@ fn loss_threshold_events_match_original_incoming_house_and_signed_counters() {
                 &sim.session,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
                 &mut sim.trigger_runtime,
                 0,
@@ -320,7 +320,7 @@ fn loss_threshold_events_bind_retail_all04_reinforcement_operands() {
                     &sim.session,
                     &sim.team_script_vm,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     &sim.power_states,
                     &mut sim.trigger_runtime,
                     0,
@@ -423,7 +423,7 @@ fn naval_land_events_match_original_signed_tracking_and_country_selection() {
                 &sim.session,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
                 &mut sim.trigger_runtime,
                 0,
@@ -757,7 +757,7 @@ fn funds_events_match_original_signed_wallet_predicates() {
                 &sim.session,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
                 &mut sim.trigger_runtime,
                 0,
@@ -1092,7 +1092,7 @@ fn building_loss_event_matches_original_tracked_count_and_country_order() {
                 &sim.session,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
                 &mut sim.trigger_runtime,
                 0,
@@ -1301,7 +1301,7 @@ fn damage_source_event44_matches_original_registered_house_index() {
                 &sim.session,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
                 &mut sim.trigger_runtime,
                 0,
@@ -1496,7 +1496,7 @@ fn entered_cell_predicates_match_original_country_and_retained_house_identity() 
                 &sim.session,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
                 &mut sim.trigger_runtime,
                 0,
@@ -1589,9 +1589,12 @@ fn per_cell_arrival_uses_native_bridge_admission_and_keeps_the_cached_tag() {
                 }
             ),
         );
-        let cell =
-            crate::sim::world::Simulation::trigger_cell_identity(&sim.resolved_terrain, (15, 15));
-        sim.resolved_terrain
+        let cell = crate::sim::world::Simulation::trigger_cell_identity(
+            &sim.map.resolved_terrain,
+            (15, 15),
+        );
+        sim.map
+            .resolved_terrain
             .as_mut()
             .unwrap()
             .write_native_cell_flags(cell, case["inputs"]["flags"].as_u64().unwrap() as u32);
@@ -1668,10 +1671,11 @@ fn fresh_line_marker_writer_and_arrival_consumers_match_original_sparse_cells() 
             .collect();
         for &(x, y) in &cells {
             let identity = crate::sim::world::Simulation::trigger_cell_identity(
-                &sim.resolved_terrain,
+                &sim.map.resolved_terrain,
                 (x as i16, y as i16),
             );
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_mut()
                 .unwrap()
                 .write_native_cell_flags(identity, 4);
@@ -1712,7 +1716,7 @@ fn fresh_line_marker_writer_and_arrival_consumers_match_original_sparse_cells() 
                 "[Triggers]\n{triggers}[Events]\n{events}[Actions]\n{actions}[Tags]\n{tags}[CellTags]\n{attachments}"
             ),
         );
-        let mut terrain = sim.resolved_terrain.take().unwrap();
+        let mut terrain = sim.map.resolved_terrain.take().unwrap();
         let bounds = crate::sim::scenario_bootstrap::NativeStartBounds::from_session(
             sim.session(),
             &terrain,
@@ -1729,7 +1733,7 @@ fn fresh_line_marker_writer_and_arrival_consumers_match_original_sparse_cells() 
             })
             .collect();
         assert_eq!(json!(flags), case["line_flags"], "{case}");
-        *sim.resolved_terrain = Some(terrain);
+        *sim.map.resolved_terrain = Some(terrain);
         compared_markers += 1;
         if case["input"]["mutation"] != "none" {
             continue;
@@ -2757,7 +2761,7 @@ fn native_trigger_reveal_action_matches_original_controls() {
         let mut sim = Simulation::with_seed(31);
         let path = crate::sim::pathfinding::PathGrid::from_resolved_terrain(&terrain);
         sim.install_resolved_terrain_for_new_map(terrain);
-        install_fixture_path_grid(&mut sim.path_grid, Some(&path));
+        install_fixture_path_grid(&mut sim.map.path_grid, Some(&path));
         sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
             theater: "TEMPERATE".into(),
             fill: "Clear".into(),
@@ -2965,14 +2969,16 @@ fn native_trigger_reveal_action_matches_original_controls() {
         );
         let heights = sight_height_grid(
             &sim.fog,
-            &sim.path_grid,
-            sim.resolved_terrain.as_ref(),
+            &sim.map.path_grid,
+            sim.map.resolved_terrain.as_ref(),
             &config,
         );
         let mut probe = Simulation::with_seed(31);
         *probe.fog = FogState::new(128, 128);
         probe.session.set_current_house_for_test(Some(player));
-        probe.install_resolved_terrain_for_new_map(sim.resolved_terrain.as_ref().unwrap().clone());
+        probe.install_resolved_terrain_for_new_map(
+            sim.map.resolved_terrain.as_ref().unwrap().clone(),
+        );
         probe
             .fog
             .by_owner_mut_for_test()
@@ -3011,8 +3017,8 @@ fn native_trigger_reveal_action_matches_original_controls() {
                 .find(|call| call["call"] == "packed_lookup")
             {
                 let dummy = effective_shared_cell_dummy(
-                    sim.resolved_terrain.as_ref(),
-                    &sim.shared_cell_dummy,
+                    sim.map.resolved_terrain.as_ref(),
+                    &sim.map.shared_cell_dummy,
                 )
                 .snapshot();
                 assert_eq!(
@@ -3039,7 +3045,7 @@ fn native_trigger_reveal_action_matches_original_controls() {
             "{name}: knowledge survives save/load"
         );
         compare(&restored, &row["final_cells"]);
-        let query = NativeCellQuery::isolated(sim.resolved_terrain.as_ref().unwrap());
+        let query = NativeCellQuery::isolated(sim.map.resolved_terrain.as_ref().unwrap());
         for cell in row["final_cells"].as_array().unwrap() {
             assert_eq!(
                 crate::sim::vision::cell_is_shrouded(
@@ -3247,7 +3253,7 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
     let mut sim = Simulation::with_seed(31);
     sim.trigger_runtime.definitions = supplied_definitions(input);
     sim.trigger_runtime.definitions_prepared = true;
-    *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
+    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
         64,
         64,
         crate::map::resolved_terrain::test_clear_cell,
@@ -3280,7 +3286,7 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
     sim.trigger_runtime
         .replace_trigger_tag_attachment(TagAttachment::Object(object), Some(tag));
     let cell =
-        crate::sim::world::Simulation::trigger_cell_identity(&sim.resolved_terrain, (50, 60));
+        crate::sim::world::Simulation::trigger_cell_identity(&sim.map.resolved_terrain, (50, 60));
     sim.trigger_runtime
         .replace_cell_trigger_tag(cell, Some(tag));
     sim.trigger_runtime.logic_tags.push(tag);
@@ -3297,8 +3303,8 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
         &sim.waves,
         &sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         &sim.trigger_runtime,
         ares,
     )
@@ -3357,8 +3363,8 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
                 &sim.waves,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.smudge_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.smudge_grid.as_ref(),
                 &sim.trigger_runtime,
                 ares
             )
@@ -3385,8 +3391,8 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
         &sim.waves,
         &sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         &sim.trigger_runtime,
         ares,
     )
@@ -3420,8 +3426,8 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
         &sim.waves,
         &sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         &sim.trigger_runtime,
         ares,
     )
@@ -3626,7 +3632,7 @@ fn team_member_tag_admission_and_removal_match_original_controls() {
             &mut sim.scenario_rng,
             &mut sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.trigger_runtime,
             typ,
             Some(owner),
@@ -3959,7 +3965,7 @@ fn physical_retail_sov01_registration_and_enable_timers_match_original_at_all_di
         // The original comparison supplies sparse initialized Cells and
         // minimal House/Country bindings. Full terrain and House construction
         // RNG are explicitly outside this native prefix's coverage.
-        *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
+        *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
             160,
             128,
             crate::map::resolved_terrain::test_clear_cell,
@@ -4062,7 +4068,7 @@ fn physical_retail_sov01_registration_and_enable_timers_match_original_at_all_di
             install_authored_cell_trigger_tags(
                 &sim.session,
                 &mut sim.scenario_rng,
-                &sim.resolved_terrain,
+                &sim.map.resolved_terrain,
                 &mut sim.trigger_runtime,
                 &map,
             )
@@ -4145,7 +4151,7 @@ fn physical_retail_sov01_registration_and_enable_timers_match_original_at_all_di
                         &mut sim.scenario_rng,
                         &sim.team_script_vm,
                         &sim.houses,
-                        sim.resolved_terrain.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
                         &sim.power_states,
                         &mut sim.trigger_runtime,
                         intro,
@@ -4387,7 +4393,7 @@ fn history_state(
                         &sim.terrain_objects,
                         &sim.projectiles,
                         &sim.waves,
-                        sim.smudge_grid.as_ref(),
+                        sim.map.smudge_grid.as_ref(),
                         id,
                     )
                     .is_some()
@@ -4514,7 +4520,7 @@ pub(super) fn replay_native_histories(rows: impl Iterator<Item = Value>) -> usiz
         // The original small-world fixture supplies initialized CellClass
         // allocations at(50,60)/(51,60). This is a storage prerequisite,
         // not a claim about the production retail terrain-construction pass.
-        *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
+        *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
             64,
             64,
             crate::map::resolved_terrain::test_clear_cell,
@@ -4596,7 +4602,7 @@ pub(super) fn replay_native_histories(rows: impl Iterator<Item = Value>) -> usiz
                         .set_binary_frame_for_test(args[1].as_u64().unwrap() as u32),
                     "attach_cell" => {
                         let cell = crate::sim::world::Simulation::trigger_cell_identity(
-                            &sim.resolved_terrain,
+                            &sim.map.resolved_terrain,
                             (integer(&args[2]) as i16, integer(&args[3]) as i16),
                         );
                         sim.trigger_runtime.replace_cell_trigger_tag(
@@ -4829,7 +4835,8 @@ pub(super) fn replay_native_histories(rows: impl Iterator<Item = Value>) -> usiz
                         .as_u64()
                         .unwrap()
                         != 0;
-                    let cell = Simulation::trigger_cell_identity(&sim.resolved_terrain, (50, 60));
+                    let cell =
+                        Simulation::trigger_cell_identity(&sim.map.resolved_terrain, (50, 60));
                     assert_eq!(
                         sim.trigger_runtime.cell_tags.contains_key(&cell),
                         expected_attached,
@@ -4885,8 +4892,8 @@ pub(super) fn replay_native_histories(rows: impl Iterator<Item = Value>) -> usiz
                     &sim.waves,
                     &sim.team_script_vm,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
-                    sim.smudge_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.smudge_grid.as_ref(),
                     &sim.trigger_runtime,
                     rules.ares_form(),
                 )

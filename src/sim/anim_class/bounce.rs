@@ -155,8 +155,8 @@ impl Simulation {
             &self.substrate.occupancy,
             &self.substrate.entities,
             &self.interner,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             &mut body,
             rules,
         );
@@ -181,10 +181,10 @@ impl Simulation {
                 &mut self.projectiles,
                 &mut self.waves,
                 &mut self.expiry_listeners,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &self.power_states,
                 &mut self.alpha_shapes,
@@ -240,10 +240,10 @@ impl Simulation {
                 &mut self.projectiles,
                 &mut self.waves,
                 &mut self.expiry_listeners,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &self.power_states,
                 &mut self.alpha_shapes,
@@ -273,10 +273,10 @@ impl Simulation {
             &mut self.projectiles,
             &mut self.waves,
             &mut self.expiry_listeners,
-            &mut self.resolved_terrain,
-            &self.shared_cell_dummy,
-            &mut self.overlay_grid,
-            &mut self.smudge_grid,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
             &mut self.dirty_cells,
             &self.power_states,
             &mut self.alpha_shapes,
@@ -303,7 +303,7 @@ impl Simulation {
         let coord = anim_absolute_coord(
             &self.substrate.entities,
             &self.substrate.anims,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             id,
         );
         if let (Some(bounce_anim), Some(coord)) = (config.bounce_anim.as_deref(), coord) {
@@ -321,10 +321,10 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 rules,
@@ -385,16 +385,16 @@ impl Simulation {
         };
         let above_deck = position.z
             >= bounce_landing_deck_z(
-                self.resolved_terrain.as_ref(),
-                &self.shared_cell_dummy,
+                self.map.resolved_terrain.as_ref(),
+                &self.map.shared_cell_dummy,
                 position,
             );
         if bounce_cell_is_water(
             &self.substrate.occupancy,
             &self.substrate.entities,
             &self.interner,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             position,
             rules,
         ) && !above_deck
@@ -416,10 +416,10 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     rules,
@@ -454,10 +454,10 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     rules,
@@ -488,10 +488,10 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 rules,
@@ -569,10 +569,10 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     rules,
@@ -625,9 +625,10 @@ impl Simulation {
                     (position.y / 256).wrapping_add(dy) as u16,
                 );
                 let admitted = {
-                    let (Some(terrain), Some(grid)) =
-                        (self.resolved_terrain.as_ref(), self.overlay_grid.as_ref())
-                    else {
+                    let (Some(terrain), Some(grid)) = (
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
+                    ) else {
                         return Ok(());
                     };
                     let objects = TiberiumPlacementObjectContext::new(
@@ -669,7 +670,7 @@ impl Simulation {
                 }
                 //424140 executes even when Overlay Unlimbo refused the cell.
                 let density = self.scenario_rng.next_range_i32_inclusive(0, 2) as u8;
-                if let Some(grid) = self.overlay_grid.as_mut() {
+                if let Some(grid) = self.map.overlay_grid.as_mut() {
                     //424155: like Place487190's post-constructor store, a
                     //literal Cell+11E write even when no overlay was installed.
                     grid.write_cell_data(cell.0, cell.1, density);

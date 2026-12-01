@@ -452,8 +452,8 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.team_script_vm,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 &self.ares_firestorm,
                 team_id,
                 rules,
@@ -700,7 +700,7 @@ impl Simulation {
                 &self.substrate.entities,
                 &self.substrate.voxel_anims,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 zone,
             )
         });
@@ -842,8 +842,8 @@ impl Simulation {
             &self.session,
             &self.house_alliances,
             &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             winner,
             rules,
         );

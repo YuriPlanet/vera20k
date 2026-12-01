@@ -71,8 +71,8 @@ fn frame_with_effects(
     effects: &mut crate::sim::world::FrameEffects<'_>,
 ) -> i32 {
     let overlay = crate::sim::tiberium::test_support::overlay_registry();
-    let grid = path_grid_snapshot(&s.sim.path_grid);
-    install_fixture_path_grid(&mut s.sim.path_grid, grid.as_deref());
+    let grid = path_grid_snapshot(&s.sim.map.path_grid);
+    install_fixture_path_grid(&mut s.sim.map.path_grid, grid.as_deref());
     s.sim
         .advance_master_frame(
             commands,
@@ -179,8 +179,8 @@ fn admission_owner_uses_actual_sparse_contact_slots() {
             &s.sim.house_alliances,
             &mut s.sim.lifecycle_test_events,
             &s.sim.houses,
-            s.sim.zone_grid.as_ref(),
-            s.sim.resolved_terrain.as_ref(),
+            s.sim.map.zone_grid.as_ref(),
+            s.sim.map.resolved_terrain.as_ref(),
             &s.sim.ares_tunnels,
             &s.rules,
             s.miner,
@@ -716,7 +716,7 @@ fn selling_the_refinery_mid_unload_hands_the_miner_to_harvest() {
     // The order stands for this frame's event (`EventClass::Execute`); the
     // frame's own Selling mission does not visit yet.
     let overlay = crate::sim::tiberium::test_support::overlay_registry();
-    let grid = path_grid_snapshot(&s.sim.path_grid);
+    let grid = path_grid_snapshot(&s.sim.map.path_grid);
     let tick = s.sim.advance_tick(
         &[sale_order],
         Some(&s.rules),

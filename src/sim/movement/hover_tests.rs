@@ -98,8 +98,8 @@ fn mark_all_occupation_bits_matches_original_head_and_raw_plane_controls() {
         locomotor_mark_all_occupation_bits(
             &mut sim.substrate,
             &mut sim.lifecycle_test_events,
-            &sim.path_grid,
-            &sim.resolved_terrain,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
             1,
             int(&input["mode"]) != 0,
             crate::rules::ruleset::RuleSet::empty_for_test().ares_form(),
@@ -437,7 +437,7 @@ fn power_off_matches_original_execution() {
             crate::sim::world::Simulation::hover_power_off(
                 &mut sim.scenario_rng,
                 &mut sim.substrate,
-                &sim.resolved_terrain,
+                &sim.map.resolved_terrain,
                 1
             ),
             "{name}"

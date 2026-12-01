@@ -1503,14 +1503,14 @@ impl SpawnHost for WorldSpawn<'_, '_> {
         // Unit's vt+0x3AC is `TechnoClass::CanFireAtTarget @ 0x006F7780`
         // (InRange with the selected weapon).
         let rules = self.context.rules();
-        let Some(terrain) = self.sim.resolved_terrain.as_ref() else {
+        let Some(terrain) = self.sim.map.resolved_terrain.as_ref() else {
             return false;
         };
         let sim = &*self.sim;
         crate::sim::combat::can_fire_at_target(
             &sim.substrate.entities,
             &sim.terrain_objects,
-            sim.overlay_grid.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             sim.session.binary_frame(),
             rules,
             &sim.interner,
@@ -1519,7 +1519,7 @@ impl SpawnHost for WorldSpawn<'_, '_> {
             terrain,
             Some(&sim.house_alliances),
             &crate::sim::combat::line_of_fire::LineOfFireInputs {
-                overlay_grid: sim.overlay_grid.as_ref(),
+                overlay_grid: sim.map.overlay_grid.as_ref(),
                 overlay_registry: self.context.registry(),
                 alliances: Some(&sim.house_alliances),
                 buildings: Some(crate::sim::combat::line_of_fire::CellBuildings::of(
@@ -1573,7 +1573,7 @@ impl SpawnHost for WorldSpawn<'_, '_> {
     }
 
     fn child_height_over_owner(&self, child: u64) -> i32 {
-        let terrain = self.sim.resolved_terrain.as_ref();
+        let terrain = self.sim.map.resolved_terrain.as_ref();
         let location_z = |id| {
             self.sim.substrate.entities.get(id).map(|object| {
                 crate::sim::movement::ground_pose::object_world_z_leptons(object, terrain)
@@ -1600,7 +1600,7 @@ impl SpawnHost for WorldSpawn<'_, '_> {
             &self.sim.substrate.entities,
             &self.sim.interner,
             &self.sim.terrain_objects,
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
             self.sim.session.binary_frame(),
             rules,
             self.owner_id,
@@ -1646,9 +1646,9 @@ impl SpawnHost for WorldSpawn<'_, '_> {
             &self.sim.house_alliances,
             &self.sim.team_script_vm,
             &self.sim.houses,
-            self.sim.path_grid.as_deref(),
-            self.sim.resolved_terrain.as_ref(),
-            self.sim.overlay_grid.as_ref(),
+            self.sim.map.path_grid.as_deref(),
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.map.overlay_grid.as_ref(),
             &self.sim.ares_firestorm,
             child,
             requested,
@@ -1710,10 +1710,10 @@ impl SpawnHost for WorldSpawn<'_, '_> {
             &mut self.sim.sound_events,
             &mut self.sim.projectiles,
             &mut self.sim.waves,
-            &mut self.sim.resolved_terrain,
-            &self.sim.shared_cell_dummy,
-            &mut self.sim.overlay_grid,
-            &mut self.sim.smudge_grid,
+            &mut self.sim.map.resolved_terrain,
+            &self.sim.map.shared_cell_dummy,
+            &mut self.sim.map.overlay_grid,
+            &mut self.sim.map.smudge_grid,
             &mut self.sim.dirty_cells,
             &mut self.sim.alpha_shapes,
             rules,

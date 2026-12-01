@@ -43,7 +43,7 @@ fn sim_with_actions(count: usize, action: &str) -> (Simulation, crate::map::map_
     );
     let map = crate::map::map_file::MapFile::from_bytes(text.as_bytes()).unwrap();
     let mut sim = Simulation::new();
-    *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
+    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
         32,
         32,
         crate::map::resolved_terrain::test_clear_cell,
@@ -146,7 +146,7 @@ fn action_99_gives_the_waypoint_building_its_custom_sound_for_object_ai_to_play(
         &mut sim.sound_events,
         &sim.object_custom_sounds,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &sim.super_weapons,
         40,
         crate::rules::ruleset::RuleSet::empty_for_test(),
@@ -171,7 +171,7 @@ fn action_99_gives_the_waypoint_building_its_custom_sound_for_object_ai_to_play(
         looping_sound_owner_coord(
             &sim.substrate.entities,
             &sim.substrate.anims,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             custom_sound_owner(40)
         ),
         None
@@ -196,7 +196,7 @@ fn action_99_gives_the_waypoint_building_its_custom_sound_for_object_ai_to_play(
         &mut sim.sound_events,
         &sim.object_custom_sounds,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &sim.super_weapons,
         40,
         crate::rules::ruleset::RuleSet::empty_for_test(),
@@ -263,7 +263,7 @@ fn action_99_takes_the_cell_terrain_without_a_building_and_its_uninit_detaches()
         &mut sim.sound_events,
         &sim.object_custom_sounds,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &sim.super_weapons,
         41,
         crate::rules::ruleset::RuleSet::empty_for_test(),
@@ -333,7 +333,7 @@ fn action_116_clears_the_first_building_instead_of_terrain_or_coordinate_request
         &mut sim.sound_events,
         &sim.object_custom_sounds,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &sim.super_weapons,
         40,
         crate::rules::ruleset::RuleSet::empty_for_test(),
@@ -350,7 +350,7 @@ fn action_116_clears_the_first_building_instead_of_terrain_or_coordinate_request
         &mut sim.sound_events,
         &sim.object_custom_sounds,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &sim.super_weapons,
         41,
         crate::rules::ruleset::RuleSet::empty_for_test(),
@@ -416,7 +416,7 @@ fn a_type_ambient_sound_plays_every_visit_and_limbo_hard_stops_it() {
             &mut sim.sound_events,
             &sim.object_custom_sounds,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.super_weapons,
             50,
             &rules,
@@ -441,7 +441,7 @@ fn a_type_ambient_sound_plays_every_visit_and_limbo_hard_stops_it() {
         &mut sim.sound_events,
         &sim.object_custom_sounds,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &sim.super_weapons,
         51,
         &rules,
@@ -500,7 +500,7 @@ fn retail_terrain_ambient_reaches_logic_saved_load_and_lethal_cleanup() {
     let mut sim = Simulation::new();
     *sim.playfield_bounds =
         Some(crate::map::playfield::PlayfieldBounds::from_normalized_local_size(8, 0, 0, 8, 8));
-    *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
+    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
         32,
         32,
         crate::map::resolved_terrain::test_clear_cell,
@@ -518,18 +518,18 @@ fn retail_terrain_ambient_reaches_logic_saved_load_and_lethal_cleanup() {
     let id = *sim.terrain_objects.objects().keys().next().unwrap();
     crate::sim::terrain_object::mark_terrain_occupation(
         sim.terrain_objects.get(id).unwrap(),
-        sim.resolved_terrain.as_mut(),
+        sim.map.resolved_terrain.as_mut(),
     );
     assert!(rebuild_dynamic_navigation(
         sim.playfield_bounds(),
         &sim.substrate.entities,
         &sim.interner,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        sim.resolved_terrain.as_ref(),
-        sim.bridge_state.as_ref(),
-        sim.overlay_grid.as_ref(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &rules
     ));
     assert_eq!(sim.live_object_order_snapshot(), [id]);
@@ -564,17 +564,17 @@ fn retail_terrain_ambient_reaches_logic_saved_load_and_lethal_cleanup() {
     let processed = crate::util::save_codec::deserialize(&saved).unwrap();
     let loaded_rules = owner.project_saved_scenario_rules(&processed).unwrap();
     // The app restores the resolved map separately from retained save state.
-    *restored.resolved_terrain = (*sim.resolved_terrain).clone();
+    *restored.map.resolved_terrain = (*sim.map.resolved_terrain).clone();
     assert!(rebuild_dynamic_navigation(
         restored.playfield_bounds(),
         &restored.substrate.entities,
         &restored.interner,
-        &mut restored.zone_grid,
-        &mut restored.path_grid,
-        &mut restored.structure_navigation_cells,
-        restored.resolved_terrain.as_ref(),
-        restored.bridge_state.as_ref(),
-        restored.overlay_grid.as_ref(),
+        &mut restored.map.zone_grid,
+        &mut restored.map.path_grid,
+        &mut restored.map.structure_navigation_cells,
+        restored.map.resolved_terrain.as_ref(),
+        restored.map.bridge_state.as_ref(),
+        restored.map.overlay_grid.as_ref(),
         &loaded_rules
     ));
     let zone_slots = |world: &Simulation| {
@@ -642,6 +642,7 @@ fn retail_terrain_ambient_reaches_logic_saved_load_and_lethal_cleanup() {
     };
     let holds_tree = |world: &Simulation| {
         world
+            .map
             .resolved_terrain
             .as_ref()
             .and_then(|terrain| terrain.cell(5, 6))
@@ -934,7 +935,7 @@ fn waypoint_cue_random_sound_matches_original_selection_and_rng_without_terrain(
                 &sim.house_alliances,
                 &mut sim.sound_events,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.super_weapons,
                 reference.as_ref(),
                 crate::rules::ruleset::RuleSet::empty_for_test(),
@@ -979,7 +980,7 @@ fn random_waypoint_sound_can_select_the_last_extended_slot() {
         &sim.house_alliances,
         &mut sim.sound_events,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &sim.super_weapons,
         Some(&sound),
         crate::rules::ruleset::RuleSet::empty_for_test(),
@@ -1193,7 +1194,7 @@ fn network_numeric_custom_sound_keeps_the_authored_slot_and_negative_clears_it()
         &mut right.sound_events,
         &right.object_custom_sounds,
         &right.houses,
-        right.resolved_terrain.as_ref(),
+        right.map.resolved_terrain.as_ref(),
         &right.super_weapons,
         40,
         crate::rules::ruleset::RuleSet::empty_for_test(),

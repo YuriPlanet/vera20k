@@ -75,7 +75,7 @@ fn a_railgun_shot_strikes_the_line_and_holds_its_particle_system() {
     let health = |sim: &crate::sim::world::Simulation, id| {
         sim.substrate.entities.get(id).unwrap().health.current()
     };
-    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+    let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     let fired = (0..64).find(|_| {
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
         sim.fire_events
@@ -109,7 +109,7 @@ fn a_railgun_shot_strikes_the_line_and_holds_its_particle_system() {
         &sim.substrate.entities,
         &sim.substrate.voxel_anims,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         target,
     )
     .unwrap();
@@ -309,7 +309,7 @@ fn a_detached_railgun_never_holds_its_particle_system() {
         },
         Some(rules),
     ));
-    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+    let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     let mut shots = 0;
     for _ in 0..64 {
         sim.fire_events.clear_for_test();

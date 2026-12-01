@@ -81,7 +81,7 @@ fn scene(resource_name: &str, map_patch: &str) -> Option<(Simulation, RuleSet)> 
             frame: 11,
         }],
         &OverlayDataPack::from_cells([(16, 16, 11)]),
-        sim.resolved_terrain.as_mut().unwrap(),
+        sim.map.resolved_terrain.as_mut().unwrap(),
         &overlays,
     );
     let view =
@@ -96,8 +96,8 @@ fn scene(resource_name: &str, map_patch: &str) -> Option<(Simulation, RuleSet)> 
         &mut sim.ore_growth_config,
         &mut sim.ore_growth_state,
         &sim.session,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &map.basic,
         &rules,
         &overlays,
@@ -118,7 +118,7 @@ fn scene(resource_name: &str, map_patch: &str) -> Option<(Simulation, RuleSet)> 
     install_authored_cell_trigger_tags(
         &sim.session,
         &mut sim.scenario_rng,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         &mut sim.trigger_runtime,
         &map,
     );

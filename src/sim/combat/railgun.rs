@@ -44,6 +44,7 @@ pub(crate) fn line_damage(
 ) -> ProjectileCoord {
     // 0x0070C6A5..0x0070C6B2: the target's GetCoords (vt+0x48).
     let cells = world
+        .map
         .resolved_terrain
         .as_ref()
         .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
@@ -85,6 +86,7 @@ pub(crate) fn line_damage(
             // 0x0070C81A..0x0070C846: the deck list when the step is at least
             // four levels above a bridged cell, otherwise the ground list.
             let deck = world
+                .map
                 .resolved_terrain
                 .as_ref()
                 .and_then(|terrain| terrain.cell(rx, ry))
@@ -143,8 +145,11 @@ pub(crate) fn line_damage(
         // 0x0070CA64..0x0070CB30: below the ground the shot stops here,
         // perhaps collapsing a destroyable cliff, and damages nothing.
         let ground = crate::sim::projectile::projectile_ground_z(
-            world.resolved_terrain.as_ref(),
-            &effective_shared_cell_dummy(world.resolved_terrain.as_ref(), &world.shared_cell_dummy),
+            world.map.resolved_terrain.as_ref(),
+            &effective_shared_cell_dummy(
+                world.map.resolved_terrain.as_ref(),
+                &world.map.shared_cell_dummy,
+            ),
             point,
         );
         if ground > point.z {

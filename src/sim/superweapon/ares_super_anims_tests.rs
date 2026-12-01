@@ -57,7 +57,7 @@ fn fixture(extra: &str) -> (Simulation, RuleSet, InternedId, u64) {
         owner,
         false,
     );
-    *sim.resolved_terrain = Some(test_grid(16, 16, test_flat_cell));
+    *sim.map.resolved_terrain = Some(test_grid(16, 16, test_flat_cell));
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     sim.session.set_binary_frame_for_test(9000);
     let building = sim
@@ -77,7 +77,7 @@ fn clear(sim: &mut Simulation, building: u64) {
             &mut sim.projectiles,
             &mut sim.waves,
             &mut sim.expiry_listeners,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             building,
             slot,
@@ -199,10 +199,10 @@ fn ares_super_anim_queries_and_slot_calls_match_four_native_histories() {
             &mut sim.projectiles,
             &mut sim.waves,
             &mut sim.expiry_listeners,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &sim.power_states,
             &mut sim.alpha_shapes,

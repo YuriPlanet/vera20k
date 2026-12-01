@@ -115,10 +115,10 @@ impl Simulation {
             &mut self.projectiles,
             &mut self.waves,
             &mut self.expiry_listeners,
-            &mut self.resolved_terrain,
-            &self.shared_cell_dummy,
-            &mut self.overlay_grid,
-            &mut self.smudge_grid,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
             &mut self.dirty_cells,
             &self.power_states,
             &mut self.alpha_shapes,
@@ -538,7 +538,7 @@ impl Simulation {
         anim_absolute_coord(
             &self.substrate.entities,
             &self.substrate.anims,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             id,
         )
     }
@@ -661,7 +661,7 @@ impl Simulation {
         anim_absolute_coords(
             &self.substrate.entities,
             &self.substrate.anims,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         )
     }
 }
@@ -765,10 +765,10 @@ impl Simulation {
             &mut self.projectiles,
             &mut self.waves,
             &mut self.expiry_listeners,
-            &mut self.resolved_terrain,
-            &self.shared_cell_dummy,
-            &mut self.overlay_grid,
-            &mut self.smudge_grid,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
             &mut self.dirty_cells,
             &self.power_states,
             &mut self.alpha_shapes,

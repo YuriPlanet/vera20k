@@ -71,7 +71,7 @@ fn wave_pointer_expiry_target_survives_dying_then_uninit_starts_decay_tail() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         wave_id,
         wave,
     );
@@ -88,9 +88,9 @@ fn wave_pointer_expiry_target_survives_dying_then_uninit_starts_decay_tail() {
         &sim.house_alliances,
         &sim.active_wave_links,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
         &sim.power_states,
         sim.waves.get(wave_id).unwrap(),
         &rules,
@@ -102,7 +102,7 @@ fn wave_pointer_expiry_target_survives_dying_then_uninit_starts_decay_tail() {
     );
     let _ = sim
         .waves
-        .advance_one(wave_id, represented, sim.resolved_terrain.as_ref())
+        .advance_one(wave_id, represented, sim.map.resolved_terrain.as_ref())
         .expect("represented Wave AI");
     assert!(sim.waves.get(wave_id).unwrap().active_geometry());
     assert!(!sim.waves.get(wave_id).unwrap().decaying());
@@ -128,9 +128,9 @@ fn wave_pointer_expiry_target_survives_dying_then_uninit_starts_decay_tail() {
         &sim.house_alliances,
         &sim.active_wave_links,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
         &sim.power_states,
         sim.waves.get(wave_id).unwrap(),
         &rules,
@@ -138,7 +138,7 @@ fn wave_pointer_expiry_target_survives_dying_then_uninit_starts_decay_tail() {
     assert_eq!(expired.target_position, None);
     let _ = sim
         .waves
-        .advance_one(wave_id, expired, sim.resolved_terrain.as_ref())
+        .advance_one(wave_id, expired, sim.map.resolved_terrain.as_ref())
         .expect("post-expiry Wave AI");
     let wave = sim.waves.get(wave_id).unwrap();
     assert!(!wave.active_geometry());
@@ -187,7 +187,7 @@ fn wave_pointer_expiry_owner_allows_dying_damage_then_uninit_nulls_later_calls()
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         wave_id,
         wave,
     );
@@ -211,9 +211,9 @@ fn wave_pointer_expiry_owner_allows_dying_damage_then_uninit_nulls_later_calls()
             &sim.house_alliances,
             &sim.active_wave_links,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            sim.map.overlay_grid.as_ref(),
             &sim.power_states,
             sim.waves.get(wave_id).unwrap(),
             crate::rules::ruleset::RuleSet::empty_for_test(),
@@ -290,7 +290,7 @@ fn wave_pointer_expiry_ignores_unrelated_object_and_preserves_owner_link() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         wave_id,
         Wave::new_owned(
             0,
@@ -354,9 +354,9 @@ fn gsi_01_05_lethal_bullet_commits_receiver_before_retirement_and_double_compact
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        sim.map.smudge_grid.as_ref(),
         sim.session.binary_frame(),
         projectile_id,
         spawn,
@@ -372,7 +372,7 @@ fn gsi_01_05_lethal_bullet_commits_receiver_before_retirement_and_double_compact
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         vec![projectile_id, victim_id, successor_id],
     );
     sim.lifecycle_test_events.clear();
@@ -493,7 +493,7 @@ fn gsi_01_05_terminal_wave_damages_once_before_single_current_removal() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         wave_id,
         wave,
     );
@@ -502,7 +502,7 @@ fn gsi_01_05_terminal_wave_damages_once_before_single_current_removal() {
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         vec![wave_id, victim_id, successor_id],
     );
     sim.lifecycle_test_events.clear();
@@ -592,7 +592,7 @@ fn terminal_type_zero_wave_with_empty_recorded_vector_has_no_damage_area_tail() 
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         wave_id,
         wave,
     );
@@ -604,7 +604,7 @@ fn terminal_type_zero_wave_with_empty_recorded_vector_has_no_damage_area_tail() 
 
     assert_eq!(sim.scenario_rng.logical_state(), expected_rng);
     assert!(sim.active_wave_links.wave_of(firer_id).is_none());
-    assert!(sim.dynamic_terrain_cells.is_empty());
+    assert!(sim.map.dynamic_terrain_cells.is_empty());
     assert!(sim.dirty_cells.radar().is_empty());
     assert!(sim.dirty_cells.tactical_for_test().is_empty());
     assert_eq!(sim.substrate.pending_delete.object_ids(), vec![wave_id]);
@@ -697,7 +697,7 @@ fn wave_elite_ambient_damage_carries_within_cell_and_resets_on_next_cell() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         wave_id,
         wave,
     );
@@ -839,7 +839,7 @@ fn wave_shared_damage_passes_a_unit_inside_its_war_factory() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         wave_id,
         wave,
     );
@@ -937,7 +937,7 @@ fn wave_walks_nonbuilding_terrain_building_order_and_terrain_owns_wood_gate() {
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             wave_id,
             wave,
         );
@@ -1033,7 +1033,7 @@ fn wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll() {
     }
     let mut terrain = ResolvedTerrainGrid::from_cells(6, 4, cells);
     terrain.test_install_destroyable_cliff_catalog(100);
-    *sim.resolved_terrain = Some(terrain);
+    *sim.map.resolved_terrain = Some(terrain);
     let mut overlay = crate::sim::overlay_grid::OverlayGrid::new(6, 4);
     overlay.place_overlay(
         4,
@@ -1041,7 +1041,7 @@ fn wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll() {
         registry.id_for_name("WALLX").expect("wall overlay"),
         0,
     );
-    *sim.overlay_grid = Some(overlay);
+    *sim.map.overlay_grid = Some(overlay);
 
     let wave_id = sim.substrate.allocate_stable_id();
     let mut wave = Wave::new_owned(
@@ -1062,7 +1062,7 @@ fn wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         wave_id,
         wave,
     );
@@ -1087,12 +1087,13 @@ fn wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll() {
 
     assert_eq!(sim.scenario_rng.logical_state(), expected.logical_state());
     assert!(
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_ref()
             .unwrap()
             .is_destroyable_cliff(4, 1)
     );
-    assert!(sim.dynamic_terrain_cells.is_empty());
+    assert!(sim.map.dynamic_terrain_cells.is_empty());
 }
 
 #[test]
@@ -1140,9 +1141,9 @@ fn assert_direct_fatal_death_weapon_starts_crater(bridge: bool) {
             cells.push(cell);
         }
     }
-    *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(10, 10, cells));
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(10, 10));
-    *sim.smudge_grid = Some(crate::sim::smudge_grid::SmudgeGrid::new(10, 10));
+    *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(10, 10, cells));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(10, 10));
+    *sim.map.smudge_grid = Some(crate::sim::smudge_grid::SmudgeGrid::new(10, 10));
     *sim.ore_growth_state = crate::sim::ore_growth::OreGrowthState::new(10, 10);
     let victim_id = sim.substrate.allocate_stable_id();
     insert_entity(&mut sim, victim_id, EntityCategory::Unit);
@@ -1189,7 +1190,7 @@ fn assert_direct_fatal_death_weapon_starts_crater(bridge: bool) {
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             wave_id,
             wave,
         );
@@ -1212,7 +1213,7 @@ fn assert_direct_fatal_death_weapon_starts_crater(bridge: bool) {
     assert!(!sim.substrate.entities.get(victim_id).unwrap().is_alive());
     let crater = rules.smudge_types.find_by_name("CR1").unwrap();
     assert_eq!(
-        sim.smudge_grid.as_ref().unwrap().cell(4, 5).type_id,
+        sim.map.smudge_grid.as_ref().unwrap().cell(4, 5).type_id,
         Some(crater),
         "nested DeathWeapon starts its crater before direct caller returns, without a later effects drain",
     );
@@ -1289,10 +1290,11 @@ fn wave_cliff_collapse_consumes_exact_body_rng_and_spawns_row_major_anims() {
     let mut terrain = ResolvedTerrainGrid::from_cells(16, 16, cells);
     terrain.test_install_destroyable_cliff_catalog(100);
     terrain.test_set_high_bridge_set_starts(Some(1000), None);
-    *sim.bridge_state = Some(
+    *sim.map.bridge_state = Some(
         crate::sim::bridge_state::BridgeRuntimeState::from_resolved_terrain(&terrain, true, 1500),
     );
     let bridge_records = sim
+        .map
         .bridge_state
         .as_ref()
         .unwrap()
@@ -1303,17 +1305,17 @@ fn wave_cliff_collapse_consumes_exact_body_rng_and_spawns_row_major_anims() {
     assert_eq!(bridge_records[0].endpoint_a, (9, 10));
     assert_eq!(bridge_records[0].endpoint_b, (12, 10));
     let pristine_terrain = terrain.clone();
-    *sim.resolved_terrain = Some(terrain);
+    *sim.map.resolved_terrain = Some(terrain);
     assert!(rebuild_dynamic_navigation(
         sim.playfield_bounds(),
         &sim.substrate.entities,
         &sim.interner,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        sim.resolved_terrain.as_ref(),
-        sim.bridge_state.as_ref(),
-        sim.overlay_grid.as_ref(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &rules
     ));
     let remote_bridge_route = |zones: &crate::sim::pathfinding::zone_map::ZoneGrid| {
@@ -1343,12 +1345,12 @@ fn wave_cliff_collapse_consumes_exact_body_rng_and_spawns_row_major_anims() {
         )
     };
     assert_eq!(
-        remote_bridge_route(sim.zone_grid.as_ref().unwrap()),
+        remote_bridge_route(sim.map.zone_grid.as_ref().unwrap()),
         (true, true)
     );
     let without_bridge_records = crate::sim::pathfinding::zone_map::ZoneGrid::build_with_terrain(
-        sim.path_grid.as_ref().unwrap(),
-        sim.resolved_terrain.as_ref().unwrap(),
+        sim.map.path_grid.as_ref().unwrap(),
+        sim.map.resolved_terrain.as_ref().unwrap(),
         &[],
         16,
         16,
@@ -1358,7 +1360,7 @@ fn wave_cliff_collapse_consumes_exact_body_rng_and_spawns_row_major_anims() {
     let decal = overlay_registry.id_for_name("DECAL").expect("test decal");
     overlay.place_overlay(0, 0, decal, 11);
     overlay.place_overlay(1, 0, decal, 12);
-    *sim.overlay_grid = Some(overlay);
+    *sim.map.overlay_grid = Some(overlay);
     let mut smudge = crate::sim::smudge_grid::SmudgeGrid::new(16, 16);
     for (rx, frame_offset) in [(0, 0), (1, 1)] {
         smudge.test_force_set(
@@ -1370,7 +1372,7 @@ fn wave_cliff_collapse_consumes_exact_body_rng_and_spawns_row_major_anims() {
             },
         );
     }
-    *sim.smudge_grid = Some(smudge);
+    *sim.map.smudge_grid = Some(smudge);
 
     let wave_id = sim.substrate.allocate_stable_id();
     let mut wave = Wave::new_owned(
@@ -1391,7 +1393,7 @@ fn wave_cliff_collapse_consumes_exact_body_rng_and_spawns_row_major_anims() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         wave_id,
         wave,
     );
@@ -1436,7 +1438,7 @@ fn wave_cliff_collapse_consumes_exact_body_rng_and_spawns_row_major_anims() {
         sim.scenario_rng.logical_state(),
         expected_rng.logical_state()
     );
-    assert_eq!(sim.dynamic_terrain_cells.len(), 20);
+    assert_eq!(sim.map.dynamic_terrain_cells.len(), 20);
     let published = sim
         .lighting_sources
         .pending()
@@ -1449,7 +1451,8 @@ fn wave_cliff_collapse_consumes_exact_body_rng_and_spawns_row_major_anims() {
     assert!(!published.is_empty());
     for &(coord, level) in published {
         assert_eq!(
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_ref()
                 .unwrap()
                 .cell(coord.0, coord.1)
@@ -1461,33 +1464,33 @@ fn wave_cliff_collapse_consumes_exact_body_rng_and_spawns_row_major_anims() {
     // Check before any later frame repair: native cliff collapse rebuilds
     // connectivity synchronously with the retained global bridge vector.
     assert_eq!(
-        remote_bridge_route(sim.zone_grid.as_ref().unwrap()),
+        remote_bridge_route(sim.map.zone_grid.as_ref().unwrap()),
         (true, true)
     );
     assert_eq!(
-        sim.zone_grid.as_ref().unwrap().bridge_records(),
+        sim.map.zone_grid.as_ref().unwrap().bridge_records(),
         bridge_records
     );
     let canonical_path = crate::sim::pathfinding::PathGrid::from_resolved_terrain_with_bridges(
-        sim.resolved_terrain.as_ref().unwrap(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref().unwrap(),
+        sim.map.overlay_grid.as_ref(),
     );
     for rx in 9..=12 {
         assert_eq!(
-            sim.path_grid.as_ref().unwrap().cell(rx, 10),
+            sim.map.path_grid.as_ref().unwrap().cell(rx, 10),
             canonical_path.cell(rx, 10)
         );
     }
     assert_eq!(sim.dirty_cells.radar().len(), 20);
     assert_eq!(sim.dirty_cells.tactical_for_test().len(), 20);
-    let overlay = sim.overlay_grid.as_ref().unwrap();
+    let overlay = sim.map.overlay_grid.as_ref().unwrap();
     assert_eq!(overlay.cell(1, 0).overlay_id, None);
     assert_eq!(
         overlay.cell(0, 0).overlay_id,
         Some(decal),
         "sparse hole untouched"
     );
-    let smudge = sim.smudge_grid.as_ref().unwrap();
+    let smudge = sim.map.smudge_grid.as_ref().unwrap();
     assert_eq!(
         smudge.cell(1, 0),
         &crate::sim::smudge_grid::SmudgeCell::default()
@@ -1539,14 +1542,14 @@ fn wave_cliff_collapse_consumes_exact_body_rng_and_spawns_row_major_anims() {
     // RNG to seed zero; the collapse draw-order assertion above already pins
     // the live cursor before normalizing this independent snapshot fixture.
     *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
-    let expected_dynamic_terrain = (*sim.dynamic_terrain_cells).clone();
+    let expected_dynamic_terrain = (*sim.map.dynamic_terrain_cells).clone();
     // Simulation's saved stores here use stable vectors/BTreeMaps; runtime
     // waypoint HashMaps belong to SimResources and are not serialized. The
     // ZoneGrid encoding includes native retained base bytes, not hierarchy
     // history, so this compares exact saved authority without normalizing a
     // live graph merely to make its hash agree with ordinary load.
     let expected_authority = save_codec::serialize(&sim).unwrap();
-    let expected_base = save_codec::serialize(sim.zone_grid.as_ref().unwrap()).unwrap();
+    let expected_base = save_codec::serialize(sim.map.zone_grid.as_ref().unwrap()).unwrap();
     let bytes = GameSnapshot::save(&sim, 0, 0, "collapsed-dcliff", 0);
     let mut restored = GameSnapshot::load(&bytes)
         .expect("collapsed cliff snapshot")
@@ -1556,6 +1559,7 @@ fn wave_cliff_collapse_consumes_exact_body_rng_and_spawns_row_major_anims() {
         .expect("collapsed cliff stable identities");
     assert!(
         restored
+            .map
             .zone_grid
             .as_ref()
             .unwrap()
@@ -1566,14 +1570,14 @@ fn wave_cliff_collapse_consumes_exact_body_rng_and_spawns_row_major_anims() {
         expected_authority
     );
     assert_eq!(
-        save_codec::serialize(restored.zone_grid.as_ref().unwrap()).unwrap(),
+        save_codec::serialize(restored.map.zone_grid.as_ref().unwrap()).unwrap(),
         expected_base
     );
     rebuild_caches_after_load(
         &mut restored.interner,
         &restored.terrain_objects,
-        &mut restored.resolved_terrain,
-        &restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &restored.map.shared_cell_dummy,
         &mut restored.bridge_explosions,
         &mut restored.metallic_debris,
         &mut restored.terrain_speed_config,
@@ -1584,9 +1588,13 @@ fn wave_cliff_collapse_consumes_exact_body_rng_and_spawns_row_major_anims() {
     restored
         .restore_map_authority_after_snapshot_load(&rules, &overlay_registry, None)
         .expect("dynamic cliff terrain reprojects over the pristine map");
-    assert_eq!(*restored.dynamic_terrain_cells, expected_dynamic_terrain);
+    assert_eq!(
+        *restored.map.dynamic_terrain_cells,
+        expected_dynamic_terrain
+    );
     assert!(
         !restored
+            .map
             .zone_grid
             .as_ref()
             .unwrap()
@@ -1597,17 +1605,17 @@ fn wave_cliff_collapse_consumes_exact_body_rng_and_spawns_row_major_anims() {
         expected_authority
     );
     assert_eq!(
-        save_codec::serialize(restored.zone_grid.as_ref().unwrap()).unwrap(),
+        save_codec::serialize(restored.map.zone_grid.as_ref().unwrap()).unwrap(),
         expected_base
     );
     // Native LoadContent67E8CD ->581F50 clears the incremental hierarchy
     // and rebuilds it from this saved base. The physical Anytown restore
     // packet establishes that its history-sensitive live hash may change.
     assert_eq!(
-        remote_bridge_route(restored.zone_grid.as_ref().unwrap()),
+        remote_bridge_route(restored.map.zone_grid.as_ref().unwrap()),
         (true, true)
     );
-    let restored_terrain = restored.resolved_terrain.as_ref().unwrap();
+    let restored_terrain = restored.map.resolved_terrain.as_ref().unwrap();
     for (&(rx, ry), expected) in expected_dynamic_terrain.iter() {
         assert_eq!(
             crate::map::resolved_terrain::DynamicTerrainCellState::capture(
@@ -1679,7 +1687,7 @@ fn gsi_01_05_wave_reselects_live_cell_list_after_fatal_receiver_unmark() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         wave_id,
         wave,
     );
@@ -1688,7 +1696,7 @@ fn gsi_01_05_wave_reselects_live_cell_list_after_fatal_receiver_unmark() {
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         vec![wave_id, building_id],
     );
     sim.lifecycle_test_events.clear();

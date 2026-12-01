@@ -551,7 +551,7 @@ fn random_waypoint_sound_without_waypoints_draws_nothing() {
         &sim.house_alliances,
         &mut sim.sound_events,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &sim.super_weapons,
         None,
         &rules,

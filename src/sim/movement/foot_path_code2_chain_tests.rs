@@ -69,7 +69,7 @@ fn jams(sim: &Simulation, cell: (u16, u16)) -> bool {
         &sim.substrate.occupancy,
         &sim.substrate.entities,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         cell,
         MovementLayer::Ground,
@@ -126,7 +126,7 @@ fn a_chain_off_the_map_is_not_shared() {
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             (31, 10),
             MovementLayer::Ground,
@@ -221,14 +221,14 @@ fn a_bridge_cell_lists_a_bridge_occupant_on_its_deck() {
             .set_on_bridge(on);
     };
     let set_level = |sim: &mut Simulation, cell: (u16, u16), level: u8| {
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         terrain.cell_mut_for_test(cell.0, cell.1).unwrap().level = level;
     };
 
     set_on_bridge(&mut sim, true);
     assert!(jams(&sim, (10, 10)), "no bridge: the ground list");
 
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     terrain
         .cell_mut_for_test(11, 10)
         .unwrap()
@@ -341,7 +341,7 @@ fn the_native_hills_controls_price_as_the_live_chain() {
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 (10, 10),
                 MovementLayer::Ground,

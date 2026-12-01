@@ -23,7 +23,7 @@ fn home_action_uses_current_player_and_preserves_no_target_success() {
     let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     let point = crate::sim::movement::ground_pose::object_get_coords(
         sim.substrate.entities.get(local).unwrap(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     );
     sim.session.set_binary_frame_for_test(8);
     sim.raise_house_tags(
@@ -88,8 +88,10 @@ fn a_network_home_action_leaves_the_shared_dummy_alone() {
             .get_mut(&houses[0])
             .unwrap()
             .set_alternate_base_center_for_test((500, 500));
-        let dummy =
-            effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy);
+        let dummy = effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
         dummy.stamp_coord(7, 9);
         let live = sim.trigger_runtime.trigger_order[0];
         let type_index = sim.trigger_runtime.trigger(live).unwrap().type_index;

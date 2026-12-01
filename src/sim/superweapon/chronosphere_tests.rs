@@ -369,7 +369,7 @@ fn retail_chrono_warp_moves_the_source_block() {
     let lift = if rules.ares() { 5 } else { 10 };
     assert_eq!(
         anim.world_coord().z,
-        super::deck_coords(sim.resolved_terrain.as_ref(), SOURCE)[2] + lift
+        super::deck_coords(sim.map.resolved_terrain.as_ref(), SOURCE)[2] + lift
     );
     step(&mut sim, &rules);
     assert!(sim.super_weapons[&americans][&sphere].is_ready);
@@ -515,7 +515,7 @@ fn retail_skirmish_chrono_warp_sinks_a_landed_harrier_to_terminal_cleanup() {
     let aircraft = spawn(&mut sim, &rules, "ORCA", "Americans", SOURCE);
     let actor = sim.substrate.entities.get(aircraft).unwrap();
     assert_eq!(
-        air_movement::current_fly_height(actor, sim.resolved_terrain.as_ref()),
+        air_movement::current_fly_height(actor, sim.map.resolved_terrain.as_ref()),
         0
     );
     assert_eq!(locomotors(&sim, aircraft), (LocomotorKind::Fly, None));
@@ -603,7 +603,7 @@ fn retail_chrono_warped_harrier_takes_off_at_its_next_order() {
     let harrier = spawn(&mut sim, &rules, "ORCA", "Americans", SOURCE);
     let height = |sim: &Simulation| {
         let entity = sim.substrate.entities.get(harrier).expect("alive");
-        current_fly_height(entity, sim.resolved_terrain.as_ref())
+        current_fly_height(entity, sim.map.resolved_terrain.as_ref())
     };
     assert_eq!(height(&sim), 0);
     charge_chronosphere(&mut sim, americans);
@@ -814,7 +814,7 @@ fn retail_chrono_warp_forces_a_sailing_ships_track_to_its_landing() {
     assert_eq!(chain(&sim, ship), [Teleport, Ship]);
 
     let landing = (TARGET.0 + from.0 - SOURCE.0, TARGET.1 + from.1 - SOURCE.1);
-    let [x, y, z] = super::deck_coords(sim.resolved_terrain.as_ref(), landing);
+    let [x, y, z] = super::deck_coords(sim.map.resolved_terrain.as_ref(), landing);
     let at_landing = Some(DriveCoord { x, y, z });
     let mut ended = false;
     for frame in 0..200 {
@@ -871,7 +871,7 @@ fn retail_warping_ship_dies_on_an_iron_curtained_landing_without_sinking() {
         unit_sinks_on_death(
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &rules,
             ship
         ),
@@ -1361,7 +1361,7 @@ fn retail_chrono_update_position_matches_native_rows() {
             continue;
         }
         let (rules, mut sim, americans) = retail_world().unwrap();
-        if let Some(terrain) = sim.resolved_terrain.as_mut() {
+        if let Some(terrain) = sim.map.resolved_terrain.as_mut() {
             for cell in cells {
                 let index = terrain
                     .index(int(&cell[0]) as u16, int(&cell[1]) as u16)
@@ -1370,7 +1370,7 @@ fn retail_chrono_update_position_matches_native_rows() {
                 terrain.cells_mut_for_test()[index].bridge_facts.raw_flags = int(&cell[3]) as u32;
             }
         }
-        *sim.zone_grid = None;
+        *sim.map.zone_grid = None;
         crate::sim::arena_fixture::supply_native_map(&mut sim);
         let owner_type = if row["owner"] == "infantry" {
             "CLEG"
@@ -1389,7 +1389,7 @@ fn retail_chrono_update_position_matches_native_rows() {
                 assert_eq!(
                     crate::sim::movement::ground_pose::object_get_coords(
                         entity,
-                        sim.resolved_terrain.as_ref()
+                        sim.map.resolved_terrain.as_ref()
                     ),
                     coord(&object[6]),
                     "{name} of {row}"
@@ -1506,7 +1506,7 @@ fn retail_chrono_warp_destinations_match_native_rows() {
             (i32::from(TARGET.0), i32::from(TARGET.1))
         );
         let (rules, mut sim, americans) = retail_world().unwrap();
-        if let Some(terrain) = sim.resolved_terrain.as_mut() {
+        if let Some(terrain) = sim.map.resolved_terrain.as_mut() {
             for cell in row["cells"].as_array().unwrap() {
                 let index = terrain
                     .index(int(&cell[0]) as u16, int(&cell[1]) as u16)
@@ -1515,7 +1515,7 @@ fn retail_chrono_warp_destinations_match_native_rows() {
                 terrain.cells_mut_for_test()[index].bridge_facts.raw_flags = int(&cell[3]) as u32;
             }
         }
-        *sim.zone_grid = None;
+        *sim.map.zone_grid = None;
         crate::sim::arena_fixture::supply_native_map(&mut sim);
         let infantry = int(&row["what"]) == 0xF;
         let at = (
@@ -1535,7 +1535,7 @@ fn retail_chrono_warp_destinations_match_native_rows() {
             assert_eq!(
                 crate::sim::movement::ground_pose::object_get_coords(
                     entity,
-                    sim.resolved_terrain.as_ref()
+                    sim.map.resolved_terrain.as_ref()
                 ),
                 coord(&row["coords"]),
                 "{row}"

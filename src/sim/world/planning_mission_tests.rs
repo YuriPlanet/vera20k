@@ -304,7 +304,7 @@ fn retail_plan_publication_uses_final_timing_and_yields_to_an_existing_player_mo
             &sim.substrate.entities,
             &sim.substrate.voxel_anims,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.planning,
             owner
         )
@@ -556,12 +556,12 @@ fn retail_planned_tanya_plants_c4_and_continues_to_the_next_waypoint() {
         sim.playfield_bounds(),
         &sim.substrate.entities,
         &sim.interner,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        sim.resolved_terrain.as_ref(),
-        sim.bridge_state.as_ref(),
-        sim.overlay_grid.as_ref(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &rules
     ));
     commit(&mut sim, &rules, owner);
@@ -843,21 +843,21 @@ fn retail_planned_and_ordinary_harvest_extracts_ore_after_walking() {
             let mut grid = crate::sim::overlay_grid::OverlayGrid::new(64, 64);
             grid.place_overlay(17, 12, ore, 11);
             grid.recalculate_runtime_cell(
-                sim.resolved_terrain.as_mut().unwrap(),
+                sim.map.resolved_terrain.as_mut().unwrap(),
                 &overlays,
                 (17, 12),
             );
-            *sim.overlay_grid = Some(grid);
+            *sim.map.overlay_grid = Some(grid);
             assert!(rebuild_dynamic_navigation(
                 sim.playfield_bounds(),
                 &sim.substrate.entities,
                 &sim.interner,
-                &mut sim.zone_grid,
-                &mut sim.path_grid,
-                &mut sim.structure_navigation_cells,
-                sim.resolved_terrain.as_ref(),
-                sim.bridge_state.as_ref(),
-                sim.overlay_grid.as_ref(),
+                &mut sim.map.zone_grid,
+                &mut sim.map.path_grid,
+                &mut sim.map.structure_navigation_cells,
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.bridge_state.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &rules
             ));
             // Native Harvest73E67F..73E6C2 requires an owned instance of a
@@ -897,7 +897,8 @@ fn retail_planned_and_ordinary_harvest_extracts_ore_after_walking() {
                 crate::sim::combat::TargetKind::Cell(17, 12),
             );
             assert_eq!(
-                sim.resolved_terrain
+                sim.map
+                    .resolved_terrain
                     .as_ref()
                     .unwrap()
                     .cell(17, 12)

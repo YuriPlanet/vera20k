@@ -55,7 +55,7 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.houses,
                 &mut self.reveal_viewers,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 &mut self.dirty_cells,
                 &mut self.power_states,
                 &self.trigger_runtime,

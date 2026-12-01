@@ -57,6 +57,7 @@ fn fixture(input: &Value, stock: &Value) -> (Scene, Vec<(u16, u16)>) {
     for ry in 0..33 {
         for rx in 0..33 {
             s.sim
+                .map
                 .resolved_terrain
                 .as_mut()
                 .unwrap()
@@ -142,6 +143,7 @@ fn fixture(input: &Value, stock: &Value) -> (Scene, Vec<(u16, u16)>) {
         match blocked[2].as_str().unwrap() {
             "overlay" => s
                 .sim
+                .map
                 .overlay_grid
                 .as_mut()
                 .unwrap()
@@ -149,6 +151,7 @@ fn fixture(input: &Value, stock: &Value) -> (Scene, Vec<(u16, u16)>) {
             "land" => {
                 let c = s
                     .sim
+                    .map
                     .resolved_terrain
                     .as_mut()
                     .unwrap()
@@ -159,6 +162,7 @@ fn fixture(input: &Value, stock: &Value) -> (Scene, Vec<(u16, u16)>) {
             }
             "slope" => {
                 s.sim
+                    .map
                     .resolved_terrain
                     .as_mut()
                     .unwrap()
@@ -168,6 +172,7 @@ fn fixture(input: &Value, stock: &Value) -> (Scene, Vec<(u16, u16)>) {
             }
             "bridge" => {
                 s.sim
+                    .map
                     .resolved_terrain
                     .as_mut()
                     .unwrap()
@@ -204,7 +209,7 @@ fn fixture(input: &Value, stock: &Value) -> (Scene, Vec<(u16, u16)>) {
         let at = cell(ore);
         let prefix = if ore[2] == 1 { "GEM" } else { "TIB" };
         let name = format!("{prefix}{:02}", ore[3].as_u64().unwrap() + 1);
-        s.sim.overlay_grid.as_mut().unwrap().place_overlay(
+        s.sim.map.overlay_grid.as_mut().unwrap().place_overlay(
             at.0,
             at.1,
             registry().id_for_name(&name).unwrap(),
@@ -243,7 +248,7 @@ fn compare(s: &Scene, coords: &[(u16, u16)], native: &Value, context: &str) {
     }
     for expected in native["cells"].as_array().unwrap() {
         let at = cell(&expected["cell"]);
-        let c = s.sim.overlay_grid.as_ref().unwrap().cell(at.0, at.1);
+        let c = s.sim.map.overlay_grid.as_ref().unwrap().cell(at.0, at.1);
         assert_eq!(
             json!(c.overlay_id.map_or(-1, i64::from)),
             expected["overlay"],
@@ -426,21 +431,33 @@ fn same_frame_ore_terrain_ai_publishes_the_path_view_before_return() {
         .unwrap();
     let (x, y, _) = s
         .sim
+        .map
         .overlay_grid
         .as_ref()
         .unwrap()
         .iter_occupied()
         .next()
         .expect("force1 Terrain turn creates actual ore");
-    let cell = s.sim.resolved_terrain.as_ref().unwrap().cell(x, y).unwrap();
+    let cell = s
+        .sim
+        .map
+        .resolved_terrain
+        .as_ref()
+        .unwrap()
+        .cell(x, y)
+        .unwrap();
     assert_eq!(cell.land_type, 5, "native Mark published ore attributes");
-    assert!(s.sim.path_grid.as_ref().unwrap().resolved_cell_is_current(
-        cell,
-        s.sim.overlay_grid.as_ref(),
-        false
-    ));
+    assert!(
+        s.sim
+            .map
+            .path_grid
+            .as_ref()
+            .unwrap()
+            .resolved_cell_is_current(cell, s.sim.map.overlay_grid.as_ref(), false)
+    );
     assert!(
         !s.sim
+            .map
             .overlay_grid
             .as_ref()
             .unwrap()
@@ -461,7 +478,7 @@ fn tibtre_spawned_ore_grows_is_harvested_and_reaches_refinery_credits() {
     let (mut s, _) = fixture(&json!({"seed":4}), stock);
     *s.sim.ore_growth_config = OreGrowthConfig::disabled();
     let frame = |s: &mut Scene| {
-        let path = path_grid_snapshot(&s.sim.path_grid);
+        let path = path_grid_snapshot(&s.sim.map.path_grid);
         assert!(
             s.sim
                 .advance_tick(&[], Some(&s.rules), path.as_deref(), Some(registry()), 67)
@@ -469,13 +486,26 @@ fn tibtre_spawned_ore_grows_is_harvested_and_reaches_refinery_credits() {
         );
     };
     assert_eq!(
-        s.sim.overlay_grid.as_ref().unwrap().iter_occupied().count(),
+        s.sim
+            .map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .iter_occupied()
+            .count(),
         0
     );
     let mut at = None;
     for _ in 0..2000 {
         frame(&mut s);
-        if let Some((rx, ry, overlay)) = s.sim.overlay_grid.as_ref().unwrap().iter_occupied().next()
+        if let Some((rx, ry, overlay)) = s
+            .sim
+            .map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .iter_occupied()
+            .next()
         {
             assert_eq!(overlay.overlay_data, 3);
             at = Some((rx, ry));
@@ -485,6 +515,7 @@ fn tibtre_spawned_ore_grows_is_harvested_and_reaches_refinery_credits() {
     let at = at.expect("stock tree emits through its live Logic turn");
     assert_eq!(
         s.sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -504,6 +535,7 @@ fn tibtre_spawned_ore_grows_is_harvested_and_reaches_refinery_credits() {
     for _ in 0..1600 {
         frame(&mut s);
         if s.sim
+            .map
             .overlay_grid
             .as_ref()
             .unwrap()
@@ -516,6 +548,7 @@ fn tibtre_spawned_ore_grows_is_harvested_and_reaches_refinery_credits() {
     }
     assert!(
         s.sim
+            .map
             .overlay_grid
             .as_ref()
             .unwrap()
@@ -527,6 +560,7 @@ fn tibtre_spawned_ore_grows_is_harvested_and_reaches_refinery_credits() {
     *s.sim.ore_growth_config = OreGrowthConfig::disabled();
     let before = s
         .sim
+        .map
         .overlay_grid
         .as_ref()
         .unwrap()
@@ -577,6 +611,7 @@ fn tibtre_spawned_ore_grows_is_harvested_and_reaches_refinery_credits() {
     );
     assert!(
         s.sim
+            .map
             .overlay_grid
             .as_ref()
             .unwrap()
@@ -623,7 +658,7 @@ fn tibtre_active_stage_survives_snapshot_and_removal_clears_its_owner() {
     *s.sim.ore_growth_config = OreGrowthConfig::disabled();
     let at = coords[0];
     for _ in 0..2000 {
-        let path = path_grid_snapshot(&s.sim.path_grid);
+        let path = path_grid_snapshot(&s.sim.map.path_grid);
         s.sim
             .advance_tick(&[], Some(&s.rules), path.as_deref(), Some(registry()), 67);
         let a = &s.sim.terrain_objects.animations()[&s.sim.terrain_objects.cell_index()[&at]];
@@ -637,15 +672,15 @@ fn tibtre_active_stage_survives_snapshot_and_removal_clears_its_owner() {
     // Save loading intentionally reseeds Scenario RNG; compare both
     // continuations under that existing owner policy.
     *s.sim.scenario_rng = SimRng::new(0);
-    let base_terrain = s.sim.resolved_terrain.as_ref().unwrap().clone();
+    let base_terrain = s.sim.map.resolved_terrain.as_ref().unwrap().clone();
     let bytes = GameSnapshot::save(&s.sim, 0, 0, "TIBTRE continuation", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
     restored.restore_after_snapshot_load().unwrap();
     rebuild_caches_after_load(
         &mut restored.interner,
         &restored.terrain_objects,
-        &mut restored.resolved_terrain,
-        &restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &restored.map.shared_cell_dummy,
         &mut restored.bridge_explosions,
         &mut restored.metallic_debris,
         &mut restored.terrain_speed_config,
@@ -654,10 +689,10 @@ fn tibtre_active_stage_survives_snapshot_and_removal_clears_its_owner() {
         &s.rules,
     );
     for _ in 0..40 {
-        let path = path_grid_snapshot(&s.sim.path_grid);
+        let path = path_grid_snapshot(&s.sim.map.path_grid);
         s.sim
             .advance_tick(&[], Some(&s.rules), path.as_deref(), Some(registry()), 67);
-        let path = path_grid_snapshot(&restored.path_grid);
+        let path = path_grid_snapshot(&restored.map.path_grid);
         restored.advance_tick(&[], Some(&s.rules), path.as_deref(), Some(registry()), 67);
         assert_eq!(
             s.sim.terrain_objects.animations(),
@@ -668,7 +703,8 @@ fn tibtre_active_stage_survives_snapshot_and_removal_clears_its_owner() {
             restored.scenario_rng.logical_state()
         );
         let ore = |sim: &crate::sim::world::Simulation| {
-            sim.overlay_grid
+            sim.map
+                .overlay_grid
                 .as_ref()
                 .unwrap()
                 .iter_occupied()
@@ -694,7 +730,7 @@ fn forced_terrain_enqueue_rebuild_uses_live_scenario_flags_through_advance_tick(
         &corpus["retail_inputs"]["rows"][0],
     );
     *s.sim.ore_growth_config = OreGrowthConfig::disabled();
-    let grid = s.sim.overlay_grid.as_mut().unwrap();
+    let grid = s.sim.map.overlay_grid.as_mut().unwrap();
     grid.place_overlay(10, 10, registry().id_for_name("TIB01").unwrap(), 2);
     // Prepared drained-heap prestate models a valid long-running append array.
     // Native admission/rebuild ordering and growth-off controls: ore_queue.json.
@@ -708,7 +744,7 @@ fn forced_terrain_enqueue_rebuild_uses_live_scenario_flags_through_advance_tick(
     saved["native_tiberium"]["classes"][0]["growth"]["heap"]["slots"] = json!([]);
     saved["native_tiberium"]["classes"][0]["growth_bitmap"] = json!([[10, 10]]);
     *s.sim.ore_growth_state = serde_json::from_value(saved).unwrap();
-    let path = path_grid_snapshot(&s.sim.path_grid);
+    let path = path_grid_snapshot(&s.sim.map.path_grid);
     s.sim
         .advance_tick(&[], Some(&s.rules), path.as_deref(), Some(registry()), 67);
     let saved = serde_json::to_value(&s.sim.ore_growth_state).unwrap();
@@ -726,6 +762,7 @@ fn forced_terrain_enqueue_rebuild_uses_live_scenario_flags_through_advance_tick(
     assert_ne!(at, (10, 10));
     assert_eq!(
         s.sim
+            .map
             .overlay_grid
             .as_ref()
             .unwrap()
@@ -737,6 +774,7 @@ fn forced_terrain_enqueue_rebuild_uses_live_scenario_flags_through_advance_tick(
     assert_eq!(class["spread"]["entries"], json!([]));
     assert_eq!(
         s.sim
+            .map
             .overlay_grid
             .as_ref()
             .unwrap()

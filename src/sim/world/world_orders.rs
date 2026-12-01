@@ -367,13 +367,13 @@ impl Simulation {
             &self.substrate.voxel_anims,
             &self.interner,
             &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             nav,
             Some(actor_id),
             rules,
         )?;
-        let from = object_get_coords(actor, self.resolved_terrain.as_ref());
-        let to = object_get_coords(target, self.resolved_terrain.as_ref());
+        let from = object_get_coords(actor, self.map.resolved_terrain.as_ref());
+        let to = object_get_coords(target, self.map.resolved_terrain.as_ref());
         let xyz = |point: crate::sim::components::DriveCoord| [point.x, point.y, point.z];
         let distance = distance_3d_leptons(xyz(from), xyz(to));
         if approach.z.wrapping_sub(from.z).wrapping_abs()
@@ -410,7 +410,7 @@ impl Simulation {
                     &self.houses,
                     &self.ares_tunnels,
                     &self.terrain_objects,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     self.session.binary_frame(),
                     &mut self.lifecycle_test_events,
                     target_id,
@@ -671,8 +671,8 @@ impl Simulation {
             &self.session,
             &self.house_alliances,
             &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             actor_id,
             target_id,
             issuing_house,
@@ -741,8 +741,8 @@ impl Simulation {
             &self.interner,
             &self.terrain_objects,
             &self.house_alliances,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             self.session.binary_frame(),
             control,
             actor_id,
@@ -1028,8 +1028,8 @@ impl Simulation {
             &self.session,
             &self.house_alliances,
             &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             actor_id,
             target_id,
             issuing_house,
@@ -1105,8 +1105,8 @@ impl Simulation {
             &self.interner,
             &self.terrain_objects,
             &self.house_alliances,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             self.session.binary_frame(),
             control,
             actor_id,
@@ -1788,9 +1788,9 @@ impl Simulation {
             &self.session,
             &self.debug_tools,
             &self.houses,
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.path_grid.as_deref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             id,
             rules,
             registry,
@@ -2563,7 +2563,7 @@ impl Simulation {
         }
         let coord = crate::sim::movement::ground_pose::object_get_coords(
             target,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         );
         //51E52F..51E547: signed truncation by256 then packed-word narrowing.
         Some(EngineerBuildingAction::Repair(
@@ -3284,10 +3284,10 @@ impl Simulation {
                     &mut self.waves,
                     &self.houses,
                     &mut self.expiry_listeners,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &self.power_states,
                     &mut self.alpha_shapes,
@@ -3374,7 +3374,7 @@ impl Simulation {
         //519B90/50B6F0 gates insertion itself, including radar dedup state.
         let hut_location = crate::sim::movement::ground_pose::object_location(
             building,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         )
         .into();
         announce_bridge_repair(
@@ -3479,9 +3479,9 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.houses,
                     &self.reveal_viewers,
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &mut self.native_allocated_cell_cursor,
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &mut self.map.native_allocated_cell_cursor,
                     &mut self.dirty_cells,
                     &mut self.power_states,
                     &mut self.super_weapons,
@@ -3566,11 +3566,11 @@ impl Simulation {
             &mut self.sound_events,
             &self.team_script_vm,
             &self.houses,
-            self.zone_grid.as_ref(),
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             &self.ares_tunnels,
             &self.trigger_runtime,
@@ -3595,7 +3595,7 @@ impl Simulation {
         let Some(coord) = self.substrate.entities.get(building_id).map(|building| {
             crate::sim::movement::ground_pose::object_get_coords(
                 building,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
             )
         }) else {
             return Ok(());

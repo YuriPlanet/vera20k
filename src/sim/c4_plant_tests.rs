@@ -107,7 +107,7 @@ fn arena(rules: &RuleSet) -> (Simulation, PathGrid) {
     sim.resolve_type_handles(rules);
     sim.set_input_delay_ticks(0);
     sim.session.set_binary_frame_for_test(1);
-    let grid = path_grid_snapshot(&sim.path_grid)
+    let grid = path_grid_snapshot(&sim.map.path_grid)
         .map(|grid| (*grid).clone())
         .unwrap();
     (sim, grid)
@@ -215,7 +215,8 @@ fn a_stationary_arrival_on_water_kills_all_but_c4_infantry() {
     for (kind, survives) in [("E1", false), ("TANY", true)] {
         let (mut sim, _) = arena(&rules);
         let id = spawn(&mut sim, &rules, kind, "Americans", 8, 8);
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_mut()
             .unwrap()
             .cell_mut_for_test(8, 8)

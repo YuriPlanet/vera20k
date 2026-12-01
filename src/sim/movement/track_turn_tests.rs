@@ -823,10 +823,11 @@ fn live_rotation_returns_before_fresh_selection_with_a_queued_path_and_no_displa
                 })
             })
             .collect();
-        *sim.resolved_terrain =
+        *sim.map.resolved_terrain =
             Some(crate::map::resolved_terrain::ResolvedTerrainGrid::from_cells(20, 20, cells));
         assert_eq!(
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_ref()
                 .unwrap()
                 .cell(8, 8)

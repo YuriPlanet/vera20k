@@ -208,7 +208,7 @@ fn scene(input: &Value) -> Scene {
     let floor = crate::sim::movement::ground_pose::ground_surface_z_at(
         world_xy,
         false,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         None,
     )
     .unwrap();
@@ -288,7 +288,7 @@ fn scene(input: &Value) -> Scene {
                 &mut sim.lifecycle_test_events,
                 &mut sim.projectiles,
                 &mut sim.waves,
-                sim.smudge_grid.as_ref(),
+                sim.map.smudge_grid.as_ref(),
                 id
             ));
             // A target to drop: Assign_Target(NULL) is the only writer here.
@@ -529,7 +529,7 @@ fn compare(row: &Value) {
                 crate::sim::movement::ground_pose::ground_surface_z_at(
                     [want[0] as i32, want[1] as i32],
                     false,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     None,
                 )
                 .unwrap(),

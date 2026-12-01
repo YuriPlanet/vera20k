@@ -886,7 +886,7 @@ impl Simulation {
             &self.interner,
             &self.session,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             rules,
             &command.payload,
         ) else {

@@ -89,7 +89,7 @@ impl Simulation {
             &self.terrain_objects,
             &self.projectiles,
             &self.waves,
-            self.smudge_grid.as_ref(),
+            self.map.smudge_grid.as_ref(),
             stable_id,
         ) == Some(ObjectKind::Terrain)
         {
@@ -106,7 +106,7 @@ impl Simulation {
             &self.terrain_objects,
             &self.projectiles,
             &self.waves,
-            self.smudge_grid.as_ref(),
+            self.map.smudge_grid.as_ref(),
             stable_id,
         ) else {
             return;
@@ -279,7 +279,7 @@ impl Simulation {
                     &mut self.terrain_objects,
                     &mut self.projectiles,
                     &mut self.waves,
-                    self.smudge_grid.as_ref(),
+                    self.map.smudge_grid.as_ref(),
                     stable_id,
                 );
             }
@@ -287,7 +287,11 @@ impl Simulation {
                 // Whole Smudge6B4A50 delegates to Object5F65F0. Its Mark(0)
                 // writes no cell data; preserve its existing fused Conceal tail.
                 self.notify_pointer_expired(stable_id, context);
-                self.smudge_grid.as_mut().unwrap().finish_uninit(stable_id);
+                self.map
+                    .smudge_grid
+                    .as_mut()
+                    .unwrap()
+                    .finish_uninit(stable_id);
             }
             ObjectKind::Particle => {
                 let _ = self.object_conceal_with_context(stable_id, context);
@@ -391,7 +395,7 @@ impl Simulation {
                 &mut self.terrain_objects,
                 &mut self.projectiles,
                 &mut self.waves,
-                self.smudge_grid.as_ref(),
+                self.map.smudge_grid.as_ref(),
                 stable_id,
             );
         }
@@ -539,7 +543,7 @@ impl Simulation {
             &self.terrain_objects,
             &self.projectiles,
             &self.waves,
-            self.smudge_grid.as_ref(),
+            self.map.smudge_grid.as_ref(),
             stable_id,
         );
         if kind == Some(ObjectKind::Spotlight) {
@@ -565,7 +569,7 @@ impl Simulation {
             &mut self.projectiles,
             &mut self.waves,
             &mut self.active_wave_links,
-            &mut self.smudge_grid,
+            &mut self.map.smudge_grid,
             &mut self.alpha_shapes,
             stable_id,
             &mut context,
@@ -729,7 +733,7 @@ impl Simulation {
                 &mut self.terrain_objects,
                 &mut self.projectiles,
                 &mut self.waves,
-                self.smudge_grid.as_ref(),
+                self.map.smudge_grid.as_ref(),
                 stable_id,
             );
         }
@@ -818,7 +822,7 @@ impl Simulation {
                 &mut self.projectiles,
                 &mut self.waves,
                 &mut self.expiry_listeners,
-                self.smudge_grid.as_ref(),
+                self.map.smudge_grid.as_ref(),
                 &mut self.alpha_shapes,
                 stable_id,
             );
@@ -1015,7 +1019,7 @@ impl Simulation {
             &mut self.waves,
             &mut self.object_custom_sounds,
             &mut self.expiry_listeners,
-            self.smudge_grid.as_ref(),
+            self.map.smudge_grid.as_ref(),
             &mut self.ares_tunnels,
             &mut self.alpha_shapes,
             &mut self.trigger_runtime,
@@ -1367,7 +1371,7 @@ impl Simulation {
                 &self.load_objects,
                 &self.projectiles,
                 &self.waves,
-                self.smudge_grid.as_ref(),
+                self.map.smudge_grid.as_ref(),
                 ticket,
             ) {
                 index += 1;

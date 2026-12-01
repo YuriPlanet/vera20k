@@ -82,7 +82,7 @@ pub(crate) fn mission_rescue(
         if actor.archive_target().is_none() {
             let post = crate::sim::movement::ground_pose::physical_cell_target(
                 &sim.substrate.entities,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 id,
             );
             sim.substrate
@@ -109,7 +109,8 @@ pub(crate) fn mission_rescue(
                 &sim.substrate.entities,
                 &sim.substrate.voxel_anims,
                 &sim.terrain_objects,
-                sim.resolved_terrain
+                sim.map
+                    .resolved_terrain
                     .as_ref()
                     .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
                     .as_ref(),
@@ -172,10 +173,10 @@ pub(crate) fn mission_rescue(
             &sim.terrain_objects,
             &mut sim.scenario_rng,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.path_grid.as_deref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             sim.session.binary_frame(),
             owner,
             id,

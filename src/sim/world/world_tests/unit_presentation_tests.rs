@@ -28,7 +28,7 @@ fn a_jumpjet_cruising_over_water_leaves_no_wake() {
     for cell in terrain.cells_mut_for_test() {
         cell.land_type = crate::rules::terrain_rules::LandType::Water.as_index();
     }
-    *sim.resolved_terrain = Some(terrain);
+    *sim.map.resolved_terrain = Some(terrain);
     let runtime = sim
         .substrate
         .entities
@@ -48,7 +48,7 @@ fn a_jumpjet_cruising_over_water_leaves_no_wake() {
         jumpjet, speed, 10
     ));
     assert_eq!(
-        super::wake_anchor_for(jumpjet, speed, false, sim.resolved_terrain.as_ref(), 10),
+        super::wake_anchor_for(jumpjet, speed, false, sim.map.resolved_terrain.as_ref(), 10),
         None
     );
 }
@@ -99,7 +99,7 @@ fn a_ship_wakes_every_eighth_frame_unless_it_is_underwater() {
     for cell in terrain.cells_mut_for_test() {
         cell.land_type = crate::rules::terrain_rules::LandType::Water.as_index();
     }
-    *sim.resolved_terrain = Some(terrain);
+    *sim.map.resolved_terrain = Some(terrain);
     let wakes = |sim: &Simulation| {
         sim.logic_order()
             .iter()
@@ -126,10 +126,10 @@ fn a_ship_wakes_every_eighth_frame_unless_it_is_underwater() {
         &mut sim.projectiles,
         &mut sim.waves,
         &sim.houses,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &mut sim.alpha_shapes,
         &rules,
@@ -152,10 +152,10 @@ fn a_ship_wakes_every_eighth_frame_unless_it_is_underwater() {
         &mut sim.projectiles,
         &mut sim.waves,
         &sim.houses,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &mut sim.alpha_shapes,
         &rules,
@@ -214,7 +214,7 @@ Rate=120
     for cell in terrain.cells_mut_for_test() {
         cell.land_type = crate::rules::terrain_rules::LandType::Water.as_index();
     }
-    *sim.resolved_terrain = Some(terrain);
+    *sim.map.resolved_terrain = Some(terrain);
     {
         let boat = sim
             .substrate
@@ -254,6 +254,7 @@ fn a_drive_tube_turn_omits_the_wake_even_when_it_finishes_on_water() {
 
     let (mut sim, rules, id) = moving_drive_boat();
     let cells = sim
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -262,7 +263,7 @@ fn a_drive_tube_turn_omits_the_wake_even_when_it_finishes_on_water() {
         .cloned()
         .collect();
     let tube = TubeFact::explicit((0, 0), (1, 0), 2, vec![2]);
-    *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells_with_tubes(
+    *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells_with_tubes(
         2,
         1,
         cells,
@@ -312,10 +313,10 @@ fn moving_water_unit_spawns_rules_bound_wake_without_preinterned_effect_name() {
         &mut sim.projectiles,
         &mut sim.waves,
         &sim.houses,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &mut sim.alpha_shapes,
         &rules,
@@ -365,10 +366,10 @@ fn moving_water_unit_spawns_rules_bound_wake_without_preinterned_effect_name() {
         &mut sim.projectiles,
         &mut sim.waves,
         &sim.houses,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &mut sim.alpha_shapes,
         &rules,
@@ -396,10 +397,10 @@ fn moving_water_unit_spawns_rules_bound_wake_without_preinterned_effect_name() {
         &mut sim.projectiles,
         &mut sim.waves,
         &sim.houses,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &mut sim.alpha_shapes,
         &rules,
@@ -448,7 +449,7 @@ fn a_hover_wake_starts_at_the_hulls_height() {
     for cell in terrain.cells_mut_for_test() {
         cell.land_type = crate::rules::terrain_rules::LandType::Water.as_index();
     }
-    *sim.resolved_terrain = Some(terrain);
+    *sim.map.resolved_terrain = Some(terrain);
     let hover = sim.substrate.entities.get_mut(id).expect("hover");
     let mut locomotor = LocomotorState::for_test_kind(LocomotorKind::Hover);
     *locomotor.hover_runtime_mut().expect("Hover payload") =
@@ -458,7 +459,7 @@ fn a_hover_wake_starts_at_the_hulls_height() {
     hover.position.set_exact_z_leptons_for_test(Some(90));
     let hull = crate::sim::movement::ground_pose::object_location(
         sim.substrate.entities.get(id).expect("hover"),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     );
     assert_eq!(hull.z, 90);
 
@@ -477,10 +478,10 @@ fn a_hover_wake_starts_at_the_hulls_height() {
         &mut sim.projectiles,
         &mut sim.waves,
         &sim.houses,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &mut sim.alpha_shapes,
         &rules,
@@ -859,8 +860,8 @@ fn voxel_anim_builds_its_attached_system_and_smoke_follows_the_anim() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &sim.resolved_terrain,
-        sim.smudge_grid.as_ref(),
+        &sim.map.resolved_terrain,
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         crate::rules::voxel_anim_type::VoxelAnimTypeId(0),
         &kind,
@@ -917,8 +918,8 @@ fn voxel_anim_with_attached_smoke() -> (Simulation, RuleSet, u64, u64) {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &sim.resolved_terrain,
-        sim.smudge_grid.as_ref(),
+        &sim.map.resolved_terrain,
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         kind,
         rules.voxel_anim_type(kind),
@@ -991,8 +992,8 @@ fn deferred_voxel_delivery_keeps_constructor_identity_without_spending_again() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &sim.resolved_terrain,
-        sim.smudge_grid.as_ref(),
+        &sim.map.resolved_terrain,
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         type_id,
         &kind,
@@ -1025,8 +1026,8 @@ fn deferred_voxel_delivery_keeps_constructor_identity_without_spending_again() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &sim.resolved_terrain,
-        sim.smudge_grid.as_ref(),
+        &sim.map.resolved_terrain,
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         packets,
         &RuleSet::empty_for_test(),
@@ -1052,6 +1053,6 @@ fn deferred_voxel_delivery_keeps_constructor_identity_without_spending_again() {
         &sim.terrain_objects,
         &sim.projectiles,
         &sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
     );
 }

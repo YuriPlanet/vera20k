@@ -457,7 +457,7 @@ fn replay_hash_stable_through_slice6() {
     let mut sim = Simulation::new();
     hash_state_every(&mut sim.state_hash_interval, std::num::NonZeroU64::MIN);
     crate::sim::arena_fixture::supply_native_map(&mut sim);
-    let grid = (*path_grid_snapshot(&sim.path_grid).unwrap()).clone();
+    let grid = (*path_grid_snapshot(&sim.map.path_grid).unwrap()).clone();
     // id 1: Americans MTNK (the unit we retask). id 2: enemy MTNK (Soviet, hostile
     // by default — no alliance entry). id 3: Americans E1 (second attacker).
     let mut diagnostic = super::global_parity_harness_tests::replay_diagnostic_file("slice6");
@@ -642,7 +642,7 @@ fn replay_hash_stable_through_slice6() {
                     &sim.substrate.entities,
                     &sim.interner,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     sim.session.binary_frame(),
                     1,
                     &rules

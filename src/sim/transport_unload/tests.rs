@@ -135,12 +135,12 @@ impl Fixture {
         }));
         sim.install_resolved_terrain_for_new_map(flat_terrain(water));
         let grid = PathGrid::test_all_passable(MAP, MAP);
-        install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+        install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
         // Hover's Find_Path and its zone precheck read the zone topology and
         // the Map Size.
         sim.set_playfield_size_height_for_test(Some(i32::from(MAP)));
-        let terrain = sim.resolved_terrain.as_ref().expect("fixture terrain");
-        *sim.zone_grid = Some(
+        let terrain = sim.map.resolved_terrain.as_ref().expect("fixture terrain");
+        *sim.map.zone_grid = Some(
             crate::sim::pathfinding::zone_map::ZoneGrid::build_with_terrain(
                 &grid,
                 terrain,
@@ -181,6 +181,7 @@ impl Fixture {
             let cell = (trx + 2 + i as u16, try_ + 2);
             let water = self
                 .sim
+                .map
                 .resolved_terrain
                 .as_ref()
                 .unwrap()
@@ -523,11 +524,11 @@ fn vehicle_unload_republishes_threat_and_foot_coefficient_before_movement() {
         &fx.sim.fog,
         &mut fx.sim.lifecycle_test_events,
         &mut fx.sim.houses,
-        &mut fx.sim.zone_grid,
-        &mut fx.sim.path_grid,
-        &fx.sim.structure_navigation_cells,
-        &mut fx.sim.resolved_terrain,
-        &mut fx.sim.overlay_grid,
+        &mut fx.sim.map.zone_grid,
+        &mut fx.sim.map.path_grid,
+        &fx.sim.map.structure_navigation_cells,
+        &mut fx.sim.map.resolved_terrain,
+        &mut fx.sim.map.overlay_grid,
         &mut fx.sim.power_states,
         &fx.sim.trigger_runtime,
         passenger,
@@ -891,7 +892,7 @@ fn hover_transport_on_water_moves_to_shore_before_unloading() {
 #[test]
 fn hover_transport_on_water_is_sent_to_a_raised_bank() {
     let mut fx = Fixture::new(|rx, _| rx < 25);
-    let terrain = fx.sim.resolved_terrain.as_mut().unwrap();
+    let terrain = fx.sim.map.resolved_terrain.as_mut().unwrap();
     for y in 0..MAP {
         for x in 25..MAP {
             terrain.cell_mut_for_test(x, y).unwrap().level = 2;
@@ -949,6 +950,7 @@ fn hover_unload_failed_shore_search_assigns_the_retained_fallback_cell() {
             .filter(|&cell| !(missing_zero && cell == (0, 0) || missing_west && cell == (9, 10)))
             .collect();
         fx.sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -1006,7 +1008,7 @@ fn hover_unload_failed_shore_search_assigns_the_retained_fallback_cell() {
 
         // Later missing lookups change only a retained Dummy's virtual coord;
         // the already-copied Hover destination stays where MoveTo put it.
-        let terrain = fx.sim.resolved_terrain.as_ref().unwrap();
+        let terrain = fx.sim.map.resolved_terrain.as_ref().unwrap();
         terrain.native_cell_identity((40, 41));
         assert_eq!(
             crate::sim::movement::nav_target_coordinate(
@@ -1059,6 +1061,7 @@ fn retail_hover_transport_fallback_assignment_survives_save_and_continues() {
             .filter(|&cell| cell != (0, 0))
             .collect();
         fx.sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -1126,14 +1129,14 @@ fn retail_hover_transport_fallback_assignment_survives_save_and_continues() {
             &mut restored.session,
             &mut restored.main_rng,
             &mut restored.mapgen_rng,
-            &mut restored.resolved_terrain,
-            &mut restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
             crate::sim::world::SnapshotProcessState::Live(&fx.sim),
         );
-        *restored.resolved_terrain = (*fx.sim.resolved_terrain).clone();
+        *restored.map.resolved_terrain = (*fx.sim.map.resolved_terrain).clone();
         restored.restore_after_snapshot_load().unwrap();
         restored.rebuild_caches_after_load(
-            fx.sim.resolved_terrain.as_ref().unwrap().clone(),
+            fx.sim.map.resolved_terrain.as_ref().unwrap().clone(),
             fx.sim.terrain_speed_config().clone(),
             &fx.rules,
         );
@@ -1141,14 +1144,14 @@ fn retail_hover_transport_fallback_assignment_survives_save_and_continues() {
         // Two continuation controls need independent mutable Dummy cells;
         // cloning terrain and retaining Live process state alone aliases it.
         let control_dummy = effective_shared_cell_dummy(
-            fx.sim.resolved_terrain.as_ref(),
-            &fx.sim.shared_cell_dummy,
+            fx.sim.map.resolved_terrain.as_ref(),
+            &fx.sim.map.shared_cell_dummy,
         );
         restored.bind_shared_cell_dummy(control_dummy.fork_query_identity());
         assert!(
             !effective_shared_cell_dummy(
-                restored.resolved_terrain.as_ref(),
-                &restored.shared_cell_dummy
+                restored.map.resolved_terrain.as_ref(),
+                &restored.map.shared_cell_dummy
             )
             .same_identity(&control_dummy)
         );
@@ -1164,7 +1167,8 @@ fn retail_hover_transport_fallback_assignment_survives_save_and_continues() {
             "{kind}: restored assignment"
         );
         for sim in [&mut fx.sim, &mut restored] {
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_ref()
                 .unwrap()
                 .native_cell_identity((40, 41));
@@ -1175,7 +1179,7 @@ fn retail_hover_transport_fallback_assignment_survives_save_and_continues() {
                     &sim.substrate.entities,
                     &sim.substrate.voxel_anims,
                     &sim.terrain_objects,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     Some((&fx.rules, &sim.interner))
                 )
                 .unwrap()
@@ -1259,7 +1263,7 @@ fn nighthawk_unloads_only_when_landed() {
     let pax = fx.board(shad, 2);
     Simulation::set_object_height_unmarked(
         &mut fx.sim.substrate,
-        &fx.sim.resolved_terrain,
+        &fx.sim.map.resolved_terrain,
         shad,
         600,
     );
@@ -1268,7 +1272,7 @@ fn nighthawk_unloads_only_when_landed() {
     for _ in 0..30 {
         Simulation::set_object_height_unmarked(
             &mut fx.sim.substrate,
-            &fx.sim.resolved_terrain,
+            &fx.sim.map.resolved_terrain,
             shad,
             600,
         );
@@ -1285,7 +1289,7 @@ fn nighthawk_unloads_only_when_landed() {
 
     Simulation::set_object_height_unmarked(
         &mut fx.sim.substrate,
-        &fx.sim.resolved_terrain,
+        &fx.sim.map.resolved_terrain,
         shad,
         0,
     );
@@ -1377,7 +1381,7 @@ fn nighthawk_ejects_five_passengers_to_scanned_neighbours() {
     let pax = fx.board(shad, 5);
     Simulation::set_object_height_unmarked(
         &mut fx.sim.substrate,
-        &fx.sim.resolved_terrain,
+        &fx.sim.map.resolved_terrain,
         shad,
         0,
     );
@@ -1464,7 +1468,7 @@ fn rifleman_boards_a_landed_nighthawk() {
     let shad = fx.spawn("SHAD", 20, 20, 0);
     Simulation::set_object_height_unmarked(
         &mut fx.sim.substrate,
-        &fx.sim.resolved_terrain,
+        &fx.sim.map.resolved_terrain,
         shad,
         0,
     );
@@ -1517,7 +1521,7 @@ fn aircraft_unload_keeps_the_transporter_until_the_aircraft_goes() {
     assert_eq!(transporter(&fx), Some(shad), "boarding sets it");
     Simulation::set_object_height_unmarked(
         &mut fx.sim.substrate,
-        &fx.sim.resolved_terrain,
+        &fx.sim.map.resolved_terrain,
         shad,
         0,
     );
@@ -1554,7 +1558,7 @@ fn ifv_keeps_gunner_weapon_when_every_exit_is_refused() {
 
     let mut fx = Fixture::new(|_, _| false);
     {
-        let terrain = fx.sim.resolved_terrain.as_mut().expect("terrain");
+        let terrain = fx.sim.map.resolved_terrain.as_mut().expect("terrain");
         for (dx, dy) in super::DIRECTION_DELTAS {
             let cell = terrain
                 .cell_mut_for_test((20 + dx) as u16, (20 + dy) as u16)
@@ -1713,7 +1717,7 @@ fn exit_scorer_keeps_a_cell_with_three_allied_infantry_open() {
 #[test]
 fn vehicle_unload_scan_refuses_an_exit_two_levels_up() {
     let mut fx = Fixture::new(|_, _| false);
-    let terrain = fx.sim.resolved_terrain.as_mut().unwrap();
+    let terrain = fx.sim.map.resolved_terrain.as_mut().unwrap();
     terrain.cell_mut_for_test(19, 21).unwrap().level = 2;
     let bfrt = fx.spawn("BFRT", 20, 20, 0x20);
     let pax = fx.board(bfrt, 1);
@@ -1782,7 +1786,7 @@ fn vehicle_passenger_leaves_with_its_turret_on_the_exit_direction() {
 #[test]
 fn vehicle_unload_scan_judges_the_far_cell_from_the_transport_height() {
     let mut fx = Fixture::new(|_, _| false);
-    let terrain = fx.sim.resolved_terrain.as_mut().unwrap();
+    let terrain = fx.sim.map.resolved_terrain.as_mut().unwrap();
     terrain.cell_mut_for_test(20, 20).unwrap().slope_type = 1;
     for (x, y) in [(19, 21), (18, 22)] {
         terrain.cell_mut_for_test(x, y).unwrap().level = 1;
@@ -1863,7 +1867,7 @@ fn vehicle_passenger_off_the_playfield_exit_lands_on_raised_in_playfield_ground(
             off_104: 100,
             off_108: 200,
         }));
-    let terrain = fx.sim.resolved_terrain.as_mut().unwrap();
+    let terrain = fx.sim.map.resolved_terrain.as_mut().unwrap();
     for (x, y) in [(19, 20), (20, 21)] {
         terrain.cell_mut_for_test(x, y).unwrap().level = 2;
     }
@@ -1908,7 +1912,7 @@ fn vehicle_passenger_off_the_playfield_exit_lands_on_raised_in_playfield_ground(
 fn set_altitude(fx: &mut Fixture, id: u64, altitude: i32) {
     Simulation::set_object_height_unmarked(
         &mut fx.sim.substrate,
-        &fx.sim.resolved_terrain,
+        &fx.sim.map.resolved_terrain,
         id,
         altitude,
     );
@@ -2081,7 +2085,7 @@ fn jumpjet_transport_ordered_to_unload_in_flight_lands_first() {
     let altitude = |fx: &Fixture| {
         crate::sim::movement::air_movement::current_fly_height(
             fx.sim.substrate.entities.get(hind).expect("aircraft"),
-            fx.sim.resolved_terrain.as_ref(),
+            fx.sim.map.resolved_terrain.as_ref(),
         )
     };
     for _ in 0..150 {
@@ -2599,14 +2603,14 @@ fn retail_bfrt_ejects_while_turning_and_resumes_after_save() {
         &mut restored.session,
         &mut restored.main_rng,
         &mut restored.mapgen_rng,
-        &mut restored.resolved_terrain,
-        &mut restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Live(&fx.sim),
     );
-    *restored.resolved_terrain = (*fx.sim.resolved_terrain).clone();
+    *restored.map.resolved_terrain = (*fx.sim.map.resolved_terrain).clone();
     restored.restore_after_snapshot_load().unwrap();
     restored.rebuild_caches_after_load(
-        fx.sim.resolved_terrain.as_ref().unwrap().clone(),
+        fx.sim.map.resolved_terrain.as_ref().unwrap().clone(),
         fx.sim.terrain_speed_config().clone(),
         &fx.rules,
     );

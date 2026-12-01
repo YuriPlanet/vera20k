@@ -166,10 +166,10 @@ pub(crate) fn launch(
         &sim.substrate.raw_cell_occupation,
         &sim.substrate.entities,
         &sim.terrain_objects,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         sim.session.binary_frame(),
         (target_rx, target_ry),
     ) else {
@@ -237,10 +237,10 @@ pub(super) fn ares_launch(
         &sim.substrate.raw_cell_occupation,
         &sim.substrate.entities,
         &sim.terrain_objects,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         sim.session.binary_frame(),
         target,
     ) else {
@@ -526,7 +526,7 @@ pub(super) fn send_planes(
     let edge = Edge::authored_or_waypoint(authored, waypoint);
     let Some(cell) = find_paradrop_edge_cell(
         sim.playfield_bounds(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         edge,
         &mut sim.scenario_rng,
     ) else {

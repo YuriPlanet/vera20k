@@ -61,8 +61,8 @@ fn rules() -> RuleSet {
 /// The flat arena with an overlay grid, which the batch needs.
 fn arena(rules: &RuleSet) -> (Simulation, PathGrid) {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0x4D3920);
-    *sim.overlay_grid = Some(OverlayGrid::new(32, 32));
-    let grid = path_grid_snapshot(&sim.path_grid)
+    *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
+    let grid = path_grid_snapshot(&sim.map.path_grid)
         .map(|grid| (*grid).clone())
         .expect("arena grid");
     (sim, grid)
@@ -133,7 +133,7 @@ fn the_jam_chains_run_through_the_movers() {
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 (11, y),
                 MovementLayer::Ground,
@@ -154,8 +154,8 @@ fn the_jam_chains_run_through_the_movers() {
 fn a_kept_chain_answers_a_mover_it_runs_through_by_its_own_walk() {
     let rules = rules();
     let (sim, [tank, infantryman]) = jam(&rules);
-    let facts = EntryFacts::fitted(&sim.substrate.entities, sim.resolved_terrain.as_ref());
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let facts = EntryFacts::fitted(&sim.substrate.entities, sim.map.resolved_terrain.as_ref());
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     let index = terrain.regular_cell_index((11, 10)).unwrap();
     let ask = |mover| {
         facts
@@ -164,7 +164,7 @@ fn a_kept_chain_answers_a_mover_it_runs_through_by_its_own_walk() {
                     &sim.substrate.occupancy,
                     &sim.substrate.entities,
                     &sim.terrain_objects,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     sim.session.binary_frame(),
                     (11, 10),
                     MovementLayer::Ground,
@@ -215,8 +215,8 @@ fn a_batched_answer_is_the_serial_search() {
                     batch_path_searches(&mut sim.path_batch);
                     assert!(crate::sim::world::Simulation::defer_path_search(
                         &mut sim.path_batch,
-                        &sim.resolved_terrain,
-                        &sim.overlay_grid,
+                        &sim.map.resolved_terrain,
+                        &sim.map.overlay_grid,
                         &sim.substrate.entities,
                         id,
                         kind
@@ -225,8 +225,8 @@ fn a_batched_answer_is_the_serial_search() {
                     assert!(
                         !crate::sim::world::Simulation::defer_path_search(
                             &mut sim.path_batch,
-                            &sim.resolved_terrain,
-                            &sim.overlay_grid,
+                            &sim.map.resolved_terrain,
+                            &sim.map.overlay_grid,
                             &sim.substrate.entities,
                             id,
                             kind
@@ -286,8 +286,8 @@ fn an_answer_for_another_request_is_not_used() {
     batch_path_searches(&mut sim.path_batch);
     assert!(crate::sim::world::Simulation::defer_path_search(
         &mut sim.path_batch,
-        &sim.resolved_terrain,
-        &sim.overlay_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.overlay_grid,
         &sim.substrate.entities,
         tank,
         CODE2
@@ -296,8 +296,8 @@ fn an_answer_for_another_request_is_not_used() {
     assert!(
         !crate::sim::world::Simulation::defer_path_search(
             &mut sim.path_batch,
-            &sim.resolved_terrain,
-            &sim.overlay_grid,
+            &sim.map.resolved_terrain,
+            &sim.map.overlay_grid,
             &sim.substrate.entities,
             tank,
             CODE2
@@ -329,8 +329,8 @@ fn a_left_out_code2_repath_keeps_its_urgency() {
         for id in others.clone() {
             assert!(crate::sim::world::Simulation::defer_path_search(
                 &mut sim.path_batch,
-                &sim.resolved_terrain,
-                &sim.overlay_grid,
+                &sim.map.resolved_terrain,
+                &sim.map.overlay_grid,
                 &sim.substrate.entities,
                 id,
                 CODE2
@@ -342,16 +342,16 @@ fn a_left_out_code2_repath_keeps_its_urgency() {
     };
     assert!(crate::sim::world::Simulation::defer_path_search(
         &mut sim.path_batch,
-        &sim.resolved_terrain,
-        &sim.overlay_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.overlay_grid,
         &sim.substrate.entities,
         tank,
         CODE2
     ));
     assert!(crate::sim::world::Simulation::defer_path_search(
         &mut sim.path_batch,
-        &sim.resolved_terrain,
-        &sim.overlay_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.overlay_grid,
         &sim.substrate.entities,
         infantry,
         CODE2
@@ -369,16 +369,16 @@ fn a_left_out_code2_repath_keeps_its_urgency() {
     let urgent = WaitingRequest::Code2Ladder { urgency: 2 };
     assert!(crate::sim::world::Simulation::defer_path_search(
         &mut sim.path_batch,
-        &sim.resolved_terrain,
-        &sim.overlay_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.overlay_grid,
         &sim.substrate.entities,
         tank,
         urgent
     ));
     assert!(crate::sim::world::Simulation::defer_path_search(
         &mut sim.path_batch,
-        &sim.resolved_terrain,
-        &sim.overlay_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.overlay_grid,
         &sim.substrate.entities,
         infantry,
         WaitingRequest::NoQueue
@@ -420,8 +420,8 @@ fn a_left_out_code2_repath_keeps_its_urgency() {
     assert!(sim.path_batch.as_ref().unwrap().left_out_code2.is_empty());
     assert!(crate::sim::world::Simulation::defer_path_search(
         &mut sim.path_batch,
-        &sim.resolved_terrain,
-        &sim.overlay_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.overlay_grid,
         &sim.substrate.entities,
         tank,
         urgent
@@ -486,8 +486,8 @@ fn a_ladder_left_out_past_its_blockage_timer_takes_its_first_urgency() {
             for id in others.clone() {
                 assert!(crate::sim::world::Simulation::defer_path_search(
                     &mut sim.path_batch,
-                    &sim.resolved_terrain,
-                    &sim.overlay_grid,
+                    &sim.map.resolved_terrain,
+                    &sim.map.overlay_grid,
                     &sim.substrate.entities,
                     id,
                     CODE2
@@ -543,9 +543,9 @@ fn a_redirected_request_is_left_to_find_path() {
         &sim.house_alliances,
         &sim.team_script_vm,
         &sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_firestorm,
         tank,
         destination,
@@ -564,10 +564,10 @@ fn a_redirected_request_is_left_to_find_path() {
             &sim.terrain_objects,
             &sim.team_script_vm,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.path_grid.as_deref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             sim.session.binary_frame(),
             tank,
             destination,
@@ -581,8 +581,8 @@ fn a_redirected_request_is_left_to_find_path() {
     batch_path_searches(&mut sim.path_batch);
     assert!(crate::sim::world::Simulation::defer_path_search(
         &mut sim.path_batch,
-        &sim.resolved_terrain,
-        &sim.overlay_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.overlay_grid,
         &sim.substrate.entities,
         tank,
         CODE2
@@ -612,7 +612,7 @@ fn a_code7_redirect_without_a_nearby_cell_heads_for_the_zero_cell() {
         .flat_map(|y| (0..32).map(move |x| (x, y)))
         .filter(|&cell| cell != (0, 0))
         .collect();
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     terrain.test_set_native_allocated_cells(&allocated);
     let request =
         code2_ladder_request(sim.playfield_bounds(), &sim.substrate.entities, tank, 1).unwrap();
@@ -631,9 +631,9 @@ fn a_code7_redirect_without_a_nearby_cell_heads_for_the_zero_cell() {
         &sim.house_alliances,
         &sim.team_script_vm,
         &sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_firestorm,
         tank,
         request.destination,
@@ -644,7 +644,12 @@ fn a_code7_redirect_without_a_nearby_cell_heads_for_the_zero_cell() {
     let cell = |coord: DriveCoord| (coord.x / 256, coord.y / 256);
     fresh_oracle_seam::install_nearby_only(vec![None, None]);
     // An earlier miss left the Dummy at another cell.
-    let dummy = sim.resolved_terrain.as_ref().unwrap().shared_cell_dummy();
+    let dummy = sim
+        .map
+        .resolved_terrain
+        .as_ref()
+        .unwrap()
+        .shared_cell_dummy();
     dummy.stamp_coord(5, 6);
     let goal = find_path_goal_for_answer(
         sim.playfield_bounds(),
@@ -660,10 +665,10 @@ fn a_code7_redirect_without_a_nearby_cell_heads_for_the_zero_cell() {
         &sim.house_alliances,
         &sim.team_script_vm,
         &sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         tank,
         request.destination,
         7,
@@ -718,17 +723,22 @@ fn batched_answers_do_not_depend_on_the_threads() {
     for &(id, request) in &movers {
         assert!(crate::sim::world::Simulation::defer_path_search(
             &mut sim.path_batch,
-            &sim.resolved_terrain,
-            &sim.overlay_grid,
+            &sim.map.resolved_terrain,
+            &sim.map.overlay_grid,
             &sim.substrate.entities,
             id,
             request
         ));
     }
     sim.answer_batched_work(&rules, None);
-    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+    let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     let counts = sim.movement_pass_cache.current_blocker_plane();
-    let dummy = sim.resolved_terrain.as_ref().unwrap().shared_cell_dummy();
+    let dummy = sim
+        .map
+        .resolved_terrain
+        .as_ref()
+        .unwrap()
+        .shared_cell_dummy();
     let ready = &sim.path_batch.as_ref().unwrap().ready;
     let mut routes = 0;
     for &(id, request) in &movers {
@@ -748,10 +758,10 @@ fn batched_answers_do_not_depend_on_the_threads() {
                 &sim.house_alliances,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.zone_grid.as_ref(),
-                sim.path_grid.as_deref(),
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.zone_grid.as_ref(),
+                sim.map.path_grid.as_deref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
                 id,
                 request,
@@ -929,8 +939,8 @@ fn registrations_survive_a_save_and_answers_do_not() {
     batch_path_searches(&mut sim.path_batch);
     assert!(crate::sim::world::Simulation::defer_path_search(
         &mut sim.path_batch,
-        &sim.resolved_terrain,
-        &sim.overlay_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.overlay_grid,
         &sim.substrate.entities,
         tank,
         CODE2
@@ -938,8 +948,8 @@ fn registrations_survive_a_save_and_answers_do_not() {
     sim.answer_batched_work(&rules, None);
     assert!(crate::sim::world::Simulation::defer_path_search(
         &mut sim.path_batch,
-        &sim.resolved_terrain,
-        &sim.overlay_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.overlay_grid,
         &sim.substrate.entities,
         infantry,
         WaitingRequest::NoQueue
@@ -965,14 +975,14 @@ fn registrations_survive_a_save_and_answers_do_not() {
 fn answers_expire_with_their_pass() {
     let rules = rules();
     let (mut sim, [tank, _]) = jam(&rules);
-    let grid = path_grid_snapshot(&sim.path_grid)
+    let grid = path_grid_snapshot(&sim.map.path_grid)
         .map(|grid| (*grid).clone())
         .unwrap();
     batch_path_searches(&mut sim.path_batch);
     assert!(crate::sim::world::Simulation::defer_path_search(
         &mut sim.path_batch,
-        &sim.resolved_terrain,
-        &sim.overlay_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.overlay_grid,
         &sim.substrate.entities,
         tank,
         CODE2
@@ -984,8 +994,8 @@ fn answers_expire_with_their_pass() {
     assert!(
         crate::sim::world::Simulation::defer_path_search(
             &mut sim.path_batch,
-            &sim.resolved_terrain,
-            &sim.overlay_grid,
+            &sim.map.resolved_terrain,
+            &sim.map.overlay_grid,
             &sim.substrate.entities,
             tank,
             WaitingRequest::NoQueue
@@ -1005,8 +1015,8 @@ fn a_foots_first_request_in_a_frame_claims_its_answer() {
     batch_path_searches(&mut sim.path_batch);
     assert!(crate::sim::world::Simulation::defer_path_search(
         &mut sim.path_batch,
-        &sim.resolved_terrain,
-        &sim.overlay_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.overlay_grid,
         &sim.substrate.entities,
         tank,
         WaitingRequest::NoQueue
@@ -1015,8 +1025,8 @@ fn a_foots_first_request_in_a_frame_claims_its_answer() {
     assert!(
         !crate::sim::world::Simulation::defer_path_search(
             &mut sim.path_batch,
-            &sim.resolved_terrain,
-            &sim.overlay_grid,
+            &sim.map.resolved_terrain,
+            &sim.map.overlay_grid,
             &sim.substrate.entities,
             tank,
             WaitingRequest::NoQueue
@@ -1026,8 +1036,8 @@ fn a_foots_first_request_in_a_frame_claims_its_answer() {
     assert!(
         crate::sim::world::Simulation::defer_path_search(
             &mut sim.path_batch,
-            &sim.resolved_terrain,
-            &sim.overlay_grid,
+            &sim.map.resolved_terrain,
+            &sim.map.overlay_grid,
             &sim.substrate.entities,
             tank,
             CODE2
@@ -1037,8 +1047,8 @@ fn a_foots_first_request_in_a_frame_claims_its_answer() {
     assert!(
         crate::sim::world::Simulation::defer_path_search(
             &mut sim.path_batch,
-            &sim.resolved_terrain,
-            &sim.overlay_grid,
+            &sim.map.resolved_terrain,
+            &sim.map.overlay_grid,
             &sim.substrate.entities,
             infantry,
             WaitingRequest::NoQueue
@@ -1051,8 +1061,8 @@ fn a_foots_first_request_in_a_frame_claims_its_answer() {
     );
     assert!(crate::sim::world::Simulation::defer_path_search(
         &mut sim.path_batch,
-        &sim.resolved_terrain,
-        &sim.overlay_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.overlay_grid,
         &sim.substrate.entities,
         tank,
         WaitingRequest::NoQueue
@@ -1196,8 +1206,8 @@ fn a_left_out_recursion_stays_one() {
     let defer = |sim: &mut Simulation, id, request| {
         crate::sim::world::Simulation::defer_path_search(
             &mut sim.path_batch,
-            &sim.resolved_terrain,
-            &sim.overlay_grid,
+            &sim.map.resolved_terrain,
+            &sim.map.overlay_grid,
             &sim.substrate.entities,
             id,
             request,
@@ -1449,8 +1459,8 @@ fn a_pass_answers_at_most_its_cap_and_the_rest_wait() {
     for id in first..end {
         assert!(crate::sim::world::Simulation::defer_path_search(
             &mut sim.path_batch,
-            &sim.resolved_terrain,
-            &sim.overlay_grid,
+            &sim.map.resolved_terrain,
+            &sim.map.overlay_grid,
             &sim.substrate.entities,
             id,
             WaitingRequest::NoQueue
@@ -1463,8 +1473,8 @@ fn a_pass_answers_at_most_its_cap_and_the_rest_wait() {
     assert!(
         crate::sim::world::Simulation::defer_path_search(
             &mut sim.path_batch,
-            &sim.resolved_terrain,
-            &sim.overlay_grid,
+            &sim.map.resolved_terrain,
+            &sim.map.overlay_grid,
             &sim.substrate.entities,
             end - 1,
             WaitingRequest::NoQueue
@@ -1474,8 +1484,8 @@ fn a_pass_answers_at_most_its_cap_and_the_rest_wait() {
     assert!(
         !crate::sim::world::Simulation::defer_path_search(
             &mut sim.path_batch,
-            &sim.resolved_terrain,
-            &sim.overlay_grid,
+            &sim.map.resolved_terrain,
+            &sim.map.overlay_grid,
             &sim.substrate.entities,
             first,
             WaitingRequest::NoQueue
@@ -1497,8 +1507,8 @@ fn a_pass_answers_at_most_its_cap_and_the_rest_wait() {
     for id in first..end {
         assert!(crate::sim::world::Simulation::defer_path_search(
             &mut sim.path_batch,
-            &sim.resolved_terrain,
-            &sim.overlay_grid,
+            &sim.map.resolved_terrain,
+            &sim.map.overlay_grid,
             &sim.substrate.entities,
             id,
             WaitingRequest::NoQueue
@@ -1534,8 +1544,8 @@ fn register_as(sim: &mut Simulation, ids: &[u64], request: WaitingRequest) {
     for &id in ids {
         assert!(crate::sim::world::Simulation::defer_path_search(
             &mut sim.path_batch,
-            &sim.resolved_terrain,
-            &sim.overlay_grid,
+            &sim.map.resolved_terrain,
+            &sim.map.overlay_grid,
             &sim.substrate.entities,
             id,
             request
@@ -1568,7 +1578,7 @@ fn serpentine(rules: &RuleSet, size: u16, count: usize) -> (Simulation, Vec<u64>
         (0..size).filter(move |&x| x != gap).map(move |x| (x, y))
     });
     crate::sim::arena_fixture::flood(&mut sim, rules, size, water);
-    *sim.overlay_grid = Some(OverlayGrid::new(size, size));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(size, size));
     let foots = (0..count)
         .map(|index| {
             let cell = u16::try_from(index / 3).expect("a cell of the first lane");
@@ -1613,9 +1623,14 @@ fn answers_repaths_within_the_budget(repath: WaitingRequest, other: WaitingReque
             register_as(&mut sim, &ladders, repath);
             sim.answer_searches_within(&rules, within(u64::MAX));
             assert_eq!(sim.path_batch.as_ref().unwrap().answered, ladders);
-            let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+            let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
             let counts = sim.movement_pass_cache.current_blocker_plane();
-            let dummy = sim.resolved_terrain.as_ref().unwrap().shared_cell_dummy();
+            let dummy = sim
+                .map
+                .resolved_terrain
+                .as_ref()
+                .unwrap()
+                .shared_cell_dummy();
             let alone: Vec<(Option<BatchedSearch>, u64)> = ladders
                 .iter()
                 .map(|&id| {
@@ -1636,10 +1651,10 @@ fn answers_repaths_within_the_budget(repath: WaitingRequest, other: WaitingReque
                             &sim.house_alliances,
                             &sim.team_script_vm,
                             &sim.houses,
-                            sim.zone_grid.as_ref(),
-                            sim.path_grid.as_deref(),
-                            sim.resolved_terrain.as_ref(),
-                            sim.overlay_grid.as_ref(),
+                            sim.map.zone_grid.as_ref(),
+                            sim.map.path_grid.as_deref(),
+                            sim.map.resolved_terrain.as_ref(),
+                            sim.map.overlay_grid.as_ref(),
                             &sim.ares_firestorm,
                             id,
                             repath,
@@ -1674,8 +1689,8 @@ fn answers_repaths_within_the_budget(repath: WaitingRequest, other: WaitingReque
                 assert!(
                     crate::sim::world::Simulation::defer_path_search(
                         &mut sim.path_batch,
-                        &sim.resolved_terrain,
-                        &sim.overlay_grid,
+                        &sim.map.resolved_terrain,
+                        &sim.map.overlay_grid,
                         &sim.substrate.entities,
                         id,
                         other
@@ -1735,9 +1750,14 @@ fn a_repath_past_the_budget_stops_or_does_not_start() {
             // alone read.
             register(&mut sim, &foots);
             sim.answer_searches_within(&rules, within(u64::MAX));
-            let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+            let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
             let counts = sim.movement_pass_cache.current_blocker_plane();
-            let dummy = sim.resolved_terrain.as_ref().unwrap().shared_cell_dummy();
+            let dummy = sim
+                .map
+                .resolved_terrain
+                .as_ref()
+                .unwrap()
+                .shared_cell_dummy();
             let search = |id, keep_searching: Option<&dyn Fn(u32) -> bool>| {
                 let before = search_steps();
                 let answer = dummy.detached(|| {
@@ -1756,10 +1776,10 @@ fn a_repath_past_the_budget_stops_or_does_not_start() {
                         &sim.house_alliances,
                         &sim.team_script_vm,
                         &sim.houses,
-                        sim.zone_grid.as_ref(),
-                        sim.path_grid.as_deref(),
-                        sim.resolved_terrain.as_ref(),
-                        sim.overlay_grid.as_ref(),
+                        sim.map.zone_grid.as_ref(),
+                        sim.map.path_grid.as_deref(),
+                        sim.map.resolved_terrain.as_ref(),
+                        sim.map.overlay_grid.as_ref(),
                         &sim.ares_firestorm,
                         id,
                         URGENT,
@@ -2078,6 +2098,7 @@ fn an_order_to_more_foots_than_a_pass_answers_routes_over_two_passes() {
     // A save carries no map: the load re-installs the arena's cells.
     let restored_grid = crate::sim::arena_fixture::flat_ground(&mut restored, &rules);
     restored
+        .map
         .overlay_grid
         .get_or_insert_with(|| OverlayGrid::new(32, 32));
     assert_eq!(
@@ -2125,8 +2146,8 @@ fn a_request_for_the_foots_own_cell_does_not_wait() {
             let mut defer = |id| {
                 crate::sim::world::Simulation::defer_path_search(
                     &mut sim.path_batch,
-                    &sim.resolved_terrain,
-                    &sim.overlay_grid,
+                    &sim.map.resolved_terrain,
+                    &sim.map.overlay_grid,
                     &sim.substrate.entities,
                     id,
                     request,
@@ -2177,8 +2198,8 @@ fn an_own_cell_request_claims_the_frames_answer() {
     let defer = |sim: &mut Simulation| {
         crate::sim::world::Simulation::defer_path_search(
             &mut sim.path_batch,
-            &sim.resolved_terrain,
-            &sim.overlay_grid,
+            &sim.map.resolved_terrain,
+            &sim.map.overlay_grid,
             &sim.substrate.entities,
             tank,
             WaitingRequest::NoQueue,
@@ -2214,14 +2235,14 @@ fn a_mover_allowed_to_leave_the_map_searches_across_zones() {
     let rules = rules();
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 7, 9);
     // A ridge down the middle column splits the ground into two zones.
-    let terrain = sim.resolved_terrain.as_mut().expect("arena terrain");
+    let terrain = sim.map.resolved_terrain.as_mut().expect("arena terrain");
     for ry in 0..9 {
         terrain
             .cell_mut_for_test(4, ry)
             .expect("arena cell")
             .zone_type = zone_class::IMPASSABLE;
     }
-    *sim.zone_grid = None;
+    *sim.map.zone_grid = None;
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     let tank = spawn(&mut sim, &rules, "TANK", (1, 4));
     let goal = DriveCoord::cell(7, 4, 0);
@@ -2233,7 +2254,7 @@ fn a_mover_allowed_to_leave_the_map_searches_across_zones() {
         sim.playfield_bounds(),
     )
     .expect("live tank");
-    let grid = path_grid_snapshot(&sim.path_grid).expect("grid");
+    let grid = path_grid_snapshot(&sim.map.path_grid).expect("grid");
     let counts = BlockerNeighborCounts::new(9, 9);
     let search = |sim: &Simulation| {
         foot_core_search(
@@ -2250,9 +2271,9 @@ fn a_mover_allowed_to_leave_the_map_searches_across_zones() {
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             &request,
             goal,

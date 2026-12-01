@@ -382,8 +382,8 @@ fn production_in_scenario_load_retains_live_seed_main_and_mapgen() {
         &mut restored.session,
         &mut restored.main_rng,
         &mut restored.mapgen_rng,
-        &mut restored.resolved_terrain,
-        &mut restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Live(&live),
     );
     assert_eq!(
@@ -442,8 +442,8 @@ fn saved_load_then_menu_reseed_matches_native_complete_rng_states() {
             &mut restored.session,
             &mut restored.main_rng,
             &mut restored.mapgen_rng,
-            &mut restored.resolved_terrain,
-            &mut restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
             super::SnapshotProcessState::Live(&live),
         );
         restored.restore_after_snapshot_load().unwrap();
@@ -525,8 +525,8 @@ fn cold_saved_load_retains_frontend_main_until_native_menu_reseed() {
             &mut restored.session,
             &mut restored.main_rng,
             &mut restored.mapgen_rng,
-            &mut restored.resolved_terrain,
-            &mut restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
             super::SnapshotProcessState::Cold(&frontend_main),
         );
         restored.restore_after_snapshot_load().unwrap();
@@ -655,8 +655,8 @@ fn in_scenario_load_retains_main_callback_draws_after_prepare_and_commit() {
         &mut prepared.session,
         &mut prepared.main_rng,
         &mut prepared.mapgen_rng,
-        &mut prepared.resolved_terrain,
-        &mut prepared.shared_cell_dummy,
+        &mut prepared.map.resolved_terrain,
+        &mut prepared.map.shared_cell_dummy,
         super::SnapshotProcessState::Live(&live),
     );
     let scenario = prepared.scenario_rng.logical_state();

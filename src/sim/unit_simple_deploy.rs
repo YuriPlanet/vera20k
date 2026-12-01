@@ -165,7 +165,7 @@ impl Simulation {
         // GetHeight (vt+0x1C8) at `0x00739ADE` and `0x00739B22`.
         let height = crate::sim::movement::air_movement::current_fly_height(
             entity,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         );
         // Ares 3.0 UnitClass_SimpleDeploy_Height (1004C380, hook 0x739ADA)
         // drops the airborne non-DeployToLand refusal: such a deployer
@@ -231,17 +231,17 @@ impl Simulation {
                             &self.substrate.entities,
                             &self.interner,
                             &self.terrain_objects,
-                            self.zone_grid.as_ref(),
-                            self.path_grid.as_deref(),
-                            self.resolved_terrain.as_ref(),
-                            self.overlay_grid.as_ref(),
+                            self.map.zone_grid.as_ref(),
+                            self.map.path_grid.as_deref(),
+                            self.map.resolved_terrain.as_ref(),
+                            self.map.overlay_grid.as_ref(),
                             self.session.binary_frame(),
                             id,
                             Some(id),
                             rules,
                         )
                         .unwrap_or((0, 0));
-                        if let Some(terrain) = self.resolved_terrain.as_ref() {
+                        if let Some(terrain) = self.map.resolved_terrain.as_ref() {
                             terrain.native_cell_identity((rx, ry));
                         }
                         self.assign_destination_represented(
@@ -290,10 +290,10 @@ impl Simulation {
                         &mut self.sound_events,
                         &mut self.projectiles,
                         &mut self.waves,
-                        &mut self.resolved_terrain,
-                        &self.shared_cell_dummy,
-                        &mut self.overlay_grid,
-                        &mut self.smudge_grid,
+                        &mut self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        &mut self.map.overlay_grid,
+                        &mut self.map.smudge_grid,
                         &mut self.dirty_cells,
                         &mut self.alpha_shapes,
                         id,
@@ -343,7 +343,7 @@ impl Simulation {
         Self::emit_deploy_action_sound(
             &mut self.interner,
             &self.substrate,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             &mut self.sound_events,
             id,
             if deploying { 27 } else { 31 },

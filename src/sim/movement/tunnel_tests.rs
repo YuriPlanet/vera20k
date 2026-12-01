@@ -87,14 +87,14 @@ fn long_trip_digs_travels_underground_and_surfaces() {
         if entity.movement_layer_or_ground() == MovementLayer::Underground {
             underground_frames += 1;
             let location =
-                super::ground_pose::object_location(entity, sim.resolved_terrain.as_ref());
+                super::ground_pose::object_location(entity, sim.map.resolved_terrain.as_ref());
             assert_eq!(location.z, TUNNEL_DEPTH_Z);
             assert!(
                 !entity.lifecycle.cell_marked(),
                 "underground leaves the cell"
             );
             assert_eq!(
-                crate::sim::world::entity_layer(entity, sim.resolved_terrain.as_ref(), None),
+                crate::sim::world::entity_layer(entity, sim.map.resolved_terrain.as_ref(), None),
                 crate::sim::world::display_layers::DisplayLayer::UNDERGROUND
             );
         }
@@ -105,10 +105,10 @@ fn long_trip_digs_travels_underground_and_surfaces() {
     assert!(underground_frames > 0, "the trip ran below the cells");
     assert_eq!(tunnel_state(&sim), Some(TunnelState::Idle));
     let entity = sim.substrate.entities.get(DIGGER).unwrap();
-    let location = super::ground_pose::object_location(entity, sim.resolved_terrain.as_ref());
+    let location = super::ground_pose::object_location(entity, sim.map.resolved_terrain.as_ref());
     assert_eq!((location.x / 256, location.y / 256), (30, 10));
     assert_eq!(
-        super::air_movement::current_fly_height(entity, sim.resolved_terrain.as_ref()),
+        super::air_movement::current_fly_height(entity, sim.map.resolved_terrain.as_ref()),
         0
     );
     assert!(entity.lifecycle.cell_marked());
@@ -130,7 +130,8 @@ fn blocked_destination_surfaces_on_a_burrowable_neighbour() {
         assert!(frame < 500, "the digger reaches its underground state");
     }
     // A slope refuses burrowing (CellClass `0x00486FF0`).
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .cell_mut_for_test(30, 10)
@@ -143,7 +144,7 @@ fn blocked_destination_surfaces_on_a_burrowable_neighbour() {
         assert!(frame < 3000, "the digger surfaces");
     }
     let entity = sim.substrate.entities.get(DIGGER).unwrap();
-    let location = super::ground_pose::object_location(entity, sim.resolved_terrain.as_ref());
+    let location = super::ground_pose::object_location(entity, sim.map.resolved_terrain.as_ref());
     let cell = (location.x / 256, location.y / 256);
     assert_ne!(cell, (30, 10));
     assert!(

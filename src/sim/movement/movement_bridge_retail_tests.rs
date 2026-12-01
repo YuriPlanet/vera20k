@@ -382,11 +382,12 @@ fn diagnose_rejected_order(
         );
         println!(
             "zone_grid: {}, resolved_terrain: {}, playfield_bounds: {:?}",
-            sim.zone_grid.is_some(),
-            sim.resolved_terrain.is_some(),
+            sim.map.zone_grid.is_some(),
+            sim.map.resolved_terrain.is_some(),
             sim.playfield_bounds().is_some(),
         );
         if let Some(zones) = sim
+            .map
             .zone_grid
             .as_ref()
             .and_then(|grid| grid.map_for(movement_zone.unwrap_or(MovementZone::Normal)))
@@ -1287,6 +1288,7 @@ fn drive_across_low_bridge(map_file: &str, unit_type: &str) {
     let span = {
         let sim = scenario.sim();
         let terrain = sim
+            .map
             .resolved_terrain
             .as_ref()
             .expect("headless load keeps resolved terrain");
@@ -1481,6 +1483,7 @@ fn drive_across_low_bridge(map_file: &str, unit_type: &str) {
 
     let terrain = scenario
         .sim()
+        .map
         .resolved_terrain
         .as_ref()
         .expect("headless load keeps resolved terrain");
@@ -2486,6 +2489,7 @@ fn tank_cannot_cross_a_destroyed_shrapnel_low_bridge() {
     let (span, destroyed) = {
         let sim = scenario.sim();
         let terrain = sim
+            .map
             .resolved_terrain
             .as_ref()
             .expect("headless load keeps resolved terrain");
@@ -3339,6 +3343,7 @@ fn tank_cannot_reach_the_riverbed_beside_bay_of_pigs_high_bridge() {
     );
     for cell in [under_a, under_b] {
         let rt = sim
+            .map
             .resolved_terrain
             .as_ref()
             .and_then(|t| t.cell(cell.0, cell.1))

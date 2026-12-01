@@ -323,7 +323,7 @@ fn sight(view: &ClientView<'_>, entity: &GameEntity) -> Sight {
         &sim.session,
         &sim.fog,
         &sim.house_alliances,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         rules,
         entity,
         viewer,

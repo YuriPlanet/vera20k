@@ -45,7 +45,7 @@ fn retail_aircraft_receiver_scene() -> Option<(Simulation, RuleSet, u64)> {
     assert_eq!(
         crate::sim::movement::air_movement::current_fly_height(
             sim.substrate.entities.get(aircraft).unwrap(),
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         ),
         0
     );
@@ -371,6 +371,7 @@ fn aircraft_drop_landing_uses_original_wheel_controls() {
         assert!(speeds.iter().all(|speed| speed == &speeds[0]));
         let percent = (speeds[0].as_f64().unwrap() * 100.0) as u8;
         let cell = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -395,7 +396,7 @@ fn aircraft_drop_landing_uses_original_wheel_controls() {
                 &sim.session,
                 &sim.fog,
                 &sim.team_script_vm,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 falling,
                 (10, 16)
             ),
@@ -495,7 +496,8 @@ fn magnetron_temporary_bullet_state_matches_original_construction() {
         for (index, expected) in row["bullets"].as_array().unwrap().iter().enumerate() {
             let state = &expected["constructed"];
             let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 31);
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_mut()
                 .unwrap()
                 .cell_mut_for_test(10, 20)
@@ -658,7 +660,13 @@ fn magnetron_temporary_bullet_tails_match_original_rng_lights_and_ids() {
     }
     let mut sim = Simulation::with_seed(31);
     crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
-    for cell in sim.resolved_terrain.as_mut().unwrap().cells_mut_for_test() {
+    for cell in sim
+        .map
+        .resolved_terrain
+        .as_mut()
+        .unwrap()
+        .cells_mut_for_test()
+    {
         cell.level = 6;
     }
     sim.session
@@ -877,7 +885,7 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
     let level = int(input, "level", 0) as u8;
     install_common_raw_terrain(&mut sim, 70, 70, level, None);
     {
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         for ry in 44..68 {
             for rx in 44..68 {
                 let cell = terrain.cell_mut_for_test(rx, ry).unwrap();
@@ -1329,7 +1337,7 @@ fn a_crash_fall_lists_the_wreck_in_its_impact_cell() {
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             Entity(1)
         ),
         Some(Entity(bystander))
@@ -1363,10 +1371,10 @@ fn crash_smoke_matches_native_rows() {
             &mut sim.projectiles,
             &mut sim.waves,
             &mut sim.houses,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             1,
@@ -1410,10 +1418,10 @@ fn ares_smoke_keys_replace_the_aircraft_smoke() {
             &mut sim.projectiles,
             &mut sim.waves,
             &mut sim.houses,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             1,
@@ -1515,11 +1523,11 @@ fn a_crash_saved_in_mid_fall_lands_like_the_original() {
         &mut restored.session,
         &mut restored.main_rng,
         &mut restored.mapgen_rng,
-        &mut restored.resolved_terrain,
-        &mut restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Live(&sim),
     );
-    *restored.resolved_terrain = (*sim.resolved_terrain).clone();
+    *restored.map.resolved_terrain = (*sim.map.resolved_terrain).clone();
     restored.restore_after_snapshot_load().unwrap();
     assert_eq!(restored.state_hash(), sim.state_hash());
 
@@ -1916,10 +1924,10 @@ fn a_shot_down_drainer_drops_its_link_and_ray_at_the_kill() {
         &mut sim.sound_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &mut sim.alpha_shapes,
         1,
@@ -2274,7 +2282,7 @@ fn retail_dustbowl_flak_shoots_a_harrier_down() {
         .flat_map(|y| (40..100_u16).map(move |x| (x, y)))
         .find_map(|(x, y)| {
             let grid = sim.path_grid()?;
-            let terrain = sim.resolved_terrain.as_ref()?;
+            let terrain = sim.map.resolved_terrain.as_ref()?;
             let level = terrain.cell(x, y)?.level;
             let open = (x.checked_sub(4)?..=x + 13).all(|cx| {
                 (y - 1..=y + 1).all(|cy| {
@@ -2312,8 +2320,8 @@ fn retail_dustbowl_flak_shoots_a_harrier_down() {
                         &sim.session,
                         &sim.debug_tools,
                         &sim.houses,
-                        sim.resolved_terrain.as_ref(),
-                        sim.overlay_grid.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
+                        sim.map.overlay_grid.as_ref(),
                         &resources.rules,
                         None,
                         airfield,
@@ -2463,7 +2471,7 @@ fn retail_dustbowl_flak_shoots_a_harrier_down() {
                 .collect();
             break;
         };
-        let height = current_fly_height(entity, sim.resolved_terrain.as_ref());
+        let height = current_fly_height(entity, sim.map.resolved_terrain.as_ref());
         lifted |= height > 0;
         if !entity.crash.is_crashing() && frame % 15 == 0 {
             println!(
@@ -2620,7 +2628,7 @@ fn retail_dustbowl_flak_shoots_down_a_nighthawk_and_a_kirov() {
         .flat_map(|y| (40..100_u16).map(move |x| (x, y)))
         .find_map(|(x, y)| {
             let grid = sim.path_grid()?;
-            let terrain = sim.resolved_terrain.as_ref()?;
+            let terrain = sim.map.resolved_terrain.as_ref()?;
             let level = terrain.cell(x, y)?.level;
             let open = (x - 4..=x + 16).all(|cx| {
                 (y - 2..=y + 3).all(|cy| {
@@ -2807,7 +2815,7 @@ fn retail_dustbowl_flak_shoots_down_a_nighthawk_and_a_kirov() {
             if !entity.crash.is_crashing() {
                 continue;
             }
-            let height = current_fly_height(entity, sim.resolved_terrain.as_ref());
+            let height = current_fly_height(entity, sim.map.resolved_terrain.as_ref());
             if wreck.crash_frame.is_none() {
                 wreck.crash_frame = Some(frame);
                 assert!(height > 0, "{id} shot down in the air");

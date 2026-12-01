@@ -93,8 +93,8 @@ impl Fixture {
             &self.sim.house_alliances,
             &mut self.sim.team_script_vm,
             &self.sim.houses,
-            self.sim.resolved_terrain.as_ref(),
-            self.sim.overlay_grid.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.map.overlay_grid.as_ref(),
             &self.sim.ares_firestorm,
             self.team,
             &self.rules,
@@ -107,7 +107,7 @@ impl Fixture {
             &self.sim.substrate.entities,
             &self.sim.substrate.voxel_anims,
             &self.sim.terrain_objects,
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
             TeamTarget::Object(self.member),
         )
         .unwrap();
@@ -407,7 +407,7 @@ fn follow_friendlies_tube_uses_exit_cell_and_does_not_touch_attack_target() {
     let cells = (0..32)
         .flat_map(|y| (0..32).map(move |x| test_loader_clear_cell(x, y)))
         .collect();
-    *f.sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells_with_tubes(
+    *f.sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells_with_tubes(
         32,
         32,
         cells,
@@ -514,8 +514,8 @@ fn follow_friendlies_placement_scope_admits_limbo_without_leaking() {
             &sim.house_alliances,
             &mut sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             team,
             &f.rules,

@@ -308,7 +308,7 @@ fn superweapon_money_busy_storm_refuses_without_a_second_charge() {
         &mut sim.sound_events,
         &mut sim.lighting_sources,
         &mut sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.power_states,
         &mut sim.lightning_storm,
         &sim.psychic_dominator,

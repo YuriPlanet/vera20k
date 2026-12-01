@@ -190,7 +190,7 @@ pub(crate) fn drop_payload(
                 &mut sim.substrate,
                 &mut sim.sound_events,
                 &sim.team_script_vm,
-                &sim.resolved_terrain,
+                &sim.map.resolved_terrain,
                 rules,
                 id,
                 passenger,
@@ -262,7 +262,8 @@ fn drop_passenger(
             return Err(DepartureFailure::Placement);
         };
         let [x, y] = ground_pose::position_world_xy(&plane_entity.position);
-        let z = ground_pose::object_world_z_leptons(plane_entity, sim.resolved_terrain.as_ref());
+        let z =
+            ground_pose::object_world_z_leptons(plane_entity, sim.map.resolved_terrain.as_ref());
         let landing = DriveCoord {
             x: (x & !0x7F) | 0x80,
             y: (y & !0x7F) | 0x80,
@@ -272,7 +273,7 @@ fn drop_passenger(
         return Ok(landing);
     }
     let frame = sim.session.binary_frame();
-    let terrain = sim.resolved_terrain.as_ref();
+    let terrain = sim.map.resolved_terrain.as_ref();
     let Some(plane_entity) = sim.substrate.entities.get(plane) else {
         return Err(DepartureFailure::Placement);
     };
@@ -306,8 +307,8 @@ fn drop_passenger(
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             passenger,
             cell,
@@ -329,7 +330,7 @@ fn drop_passenger(
         &sim.interner,
         &mut sim.scenario_rng,
         &sim.substrate,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         rules,
         point,
     ) else {
@@ -401,11 +402,11 @@ pub(crate) fn spawn_parachuted(
         &mut sim.sound_events,
         &sim.team_script_vm,
         &sim.houses,
-        sim.zone_grid.as_ref(),
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_firestorm,
         &sim.trigger_runtime,
         passenger,
@@ -447,7 +448,7 @@ fn paradrop(
     if !cell_is_in_playfield_leptons(
         (landing.x, landing.y, landing.z),
         sim.playfield_bounds(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     ) {
         return Err(DepartureFailure::Placement);
     }
@@ -460,7 +461,7 @@ fn paradrop(
     position.put_world_xy([landing.x, landing.y]);
     let (rx, ry) = (position.rx(), position.ry());
     // The landing Cell, from `MapClass::operator[]`.
-    let landing_cell = sim.resolved_terrain.as_ref().map(|terrain| {
+    let landing_cell = sim.map.resolved_terrain.as_ref().map(|terrain| {
         (
             terrain,
             NativeCellQuery::canonical(terrain).lookup_world(landing.x, landing.y),
@@ -519,9 +520,9 @@ fn paradrop(
             },
             &cell_passability_map(
                 &sim.substrate.raw_cell_occupation,
-                sim.zone_grid.as_ref(),
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.zone_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
             ),
         )
         .admits()
@@ -550,6 +551,7 @@ fn paradrop(
         return Err(DepartureFailure::ParachuteAttach);
     }
     let level = sim
+        .map
         .resolved_terrain
         .as_ref()
         .and_then(|terrain| terrain.cell(rx, ry))
@@ -584,10 +586,10 @@ fn paradrop(
         &mut sim.projectiles,
         &mut sim.waves,
         &sim.houses,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &mut sim.alpha_shapes,
         rules,
@@ -717,7 +719,7 @@ mod tests {
     /// decrement, so the drop turns left) and passenger 2 aboard, over 64x64
     /// retail Clear ground unless the test installed its own map.
     fn insert_loaded_paradrop_pair(sim: &mut Simulation, aircraft_id: u64, passenger_id: u64) {
-        if sim.resolved_terrain.is_none() {
+        if sim.map.resolved_terrain.is_none() {
             sim.install_resolved_terrain_for_new_map(
                 crate::map::resolved_terrain::test_retail_clear_grid(64, 64),
             );
@@ -1308,13 +1310,13 @@ mod tests {
             &sim.fog,
             &mut sim.lifecycle_test_events,
             &mut sim.houses,
-            &mut sim.zone_grid,
-            &mut sim.path_grid,
-            &mut sim.structure_navigation_cells,
-            &mut sim.resolved_terrain,
-            sim.bridge_state.as_ref(),
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.zone_grid,
+            &mut sim.map.path_grid,
+            &mut sim.map.structure_navigation_cells,
+            &mut sim.map.resolved_terrain,
+            sim.map.bridge_state.as_ref(),
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.power_states,
             &sim.trigger_runtime,
@@ -1329,7 +1331,7 @@ mod tests {
         let rider = sim.substrate.entities.get(passenger).unwrap();
         assert!(rider.on_bridge());
         assert_eq!(
-            ground_pose::object_world_z_leptons(rider, sim.resolved_terrain.as_ref()),
+            ground_pose::object_world_z_leptons(rider, sim.map.resolved_terrain.as_ref()),
             lepton::BRIDGE_DECK_HEIGHT_LEPTONS,
             "it stands at the deck's height over level-0 ground"
         );

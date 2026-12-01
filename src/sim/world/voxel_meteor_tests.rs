@@ -56,7 +56,12 @@ pub(in crate::sim) fn waypoint_sim(rules: &RuleSet) -> Simulation {
 
 /// The overlay name and density on one cell.
 fn overlay(sim: &Simulation, rules: &RuleSet, x: i32, y: i32) -> (Option<String>, u8) {
-    let cell = sim.overlay_grid.as_ref().unwrap().cell(x as u16, y as u16);
+    let cell = sim
+        .map
+        .overlay_grid
+        .as_ref()
+        .unwrap()
+        .cell(x as u16, y as u16);
     let name = cell
         .overlay_id
         .and_then(|id| rules.overlay_registry().name(id))
@@ -98,8 +103,8 @@ fn retail_meteor02_rings_its_impact_cell_with_ore_and_pebble_seeds_its_own() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &sim.resolved_terrain,
-        sim.smudge_grid.as_ref(),
+        &sim.map.resolved_terrain,
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         &rules,
         meteor.0 as i32,
@@ -124,8 +129,8 @@ fn retail_meteor02_rings_its_impact_cell_with_ore_and_pebble_seeds_its_own() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &sim.resolved_terrain,
-        sim.smudge_grid.as_ref(),
+        &sim.map.resolved_terrain,
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         pebble,
         rules.voxel_anim_type(pebble),
@@ -152,7 +157,8 @@ fn retail_meteor_water_landing_ends_at_the_last_splash() {
     rules.bind_anim_frame_count_for_test(&splash, 16);
     let meteor = rules.voxel_anim_type_id_by_name("METEOR02").unwrap();
     let mut sim = waypoint_sim(&rules);
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .cell_mut_for_test(40, 40)
@@ -168,8 +174,8 @@ fn retail_meteor_water_landing_ends_at_the_last_splash() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &sim.resolved_terrain,
-        sim.smudge_grid.as_ref(),
+        &sim.map.resolved_terrain,
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         &rules,
         meteor.0 as i32,

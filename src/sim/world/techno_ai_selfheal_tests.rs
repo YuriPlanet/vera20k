@@ -177,7 +177,7 @@ fn losing_one_of_three_hospitals_releases_one_share() {
         &sim.session,
         &mut sim.substrate,
         &sim.houses,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         man,
         &rules,
     );
@@ -227,7 +227,7 @@ fn losing_one_of_three_hospitals_releases_one_share() {
         &sim.session,
         &mut sim.substrate,
         &sim.houses,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         man,
         &rules,
     );
@@ -265,7 +265,7 @@ fn only_infantry_and_units_reach_a_house_heal_arm() {
         &sim.session,
         &mut sim.substrate,
         &sim.houses,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         plant,
         &rules,
     );
@@ -274,7 +274,7 @@ fn only_infantry_and_units_reach_a_house_heal_arm() {
         &sim.session,
         &mut sim.substrate,
         &sim.houses,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         aircraft,
         &rules,
     );
@@ -322,7 +322,7 @@ fn an_organic_no_infantry_takes_the_hospital_arm() {
         &sim.session,
         &mut sim.substrate,
         &sim.houses,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         man,
         &rules,
     );
@@ -348,7 +348,7 @@ fn an_organic_no_infantry_takes_the_hospital_arm() {
         &sim.session,
         &mut sim.substrate,
         &sim.houses,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         man,
         &rules,
     );
@@ -382,7 +382,7 @@ fn an_over_strength_or_dead_object_never_heals() {
         &sim.session,
         &mut sim.substrate,
         &sim.houses,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         tank,
         &rules,
     );
@@ -405,7 +405,7 @@ fn an_over_strength_or_dead_object_never_heals() {
         &sim.session,
         &mut sim.substrate,
         &sim.houses,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         tank,
         &rules,
     );
@@ -435,7 +435,7 @@ fn the_heal_stops_at_full_strength() {
         &sim.session,
         &mut sim.substrate,
         &sim.houses,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         tank,
         &rules,
     );
@@ -451,7 +451,7 @@ fn the_heal_stops_at_full_strength() {
         &sim.session,
         &mut sim.substrate,
         &sim.houses,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         tank,
         &rules,
     );
@@ -564,7 +564,7 @@ fn missing_house_self_heal_keys_retain_constructor_defaults_and_completed_buildi
                 &sim.session,
                 &mut sim.substrate,
                 &sim.houses,
-                &sim.resolved_terrain,
+                &sim.map.resolved_terrain,
                 actor,
                 &rules,
             );
@@ -592,7 +592,7 @@ fn missing_house_self_heal_keys_retain_constructor_defaults_and_completed_buildi
             &sim.session,
             &mut sim.substrate,
             &sim.houses,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             actor,
             &rules,
         );
@@ -638,7 +638,7 @@ fn authored_house_self_heal_divide_faults_carry_on_without_a_heal() {
                 &sim.session,
                 &mut sim.substrate,
                 &sim.houses,
-                &sim.resolved_terrain,
+                &sim.map.resolved_terrain,
                 actor,
                 &rules,
             );
@@ -722,7 +722,8 @@ fn the_mechanism_runs_on_a_real_map() {
         (6i16..70)
             .flat_map(|ry| (6i16..70).map(move |rx| (rx, ry)))
             .find(|&(rx, ry)| {
-                terrain_cell_level(sim.resolved_terrain.as_ref(), rx as u16, ry as u16).is_some()
+                terrain_cell_level(sim.map.resolved_terrain.as_ref(), rx as u16, ry as u16)
+                    .is_some()
                     && crate::sim::build_site::can_place_building_at(
                         sim.playfield_bounds(),
                         sim.object_placement_scope_depth(),
@@ -734,8 +735,8 @@ fn the_mechanism_runs_on_a_real_map() {
                         &sim.session,
                         &sim.debug_tools,
                         &sim.houses,
-                        sim.resolved_terrain.as_ref(),
-                        sim.overlay_grid.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
+                        sim.map.overlay_grid.as_ref(),
                         rules,
                         registry,
                         hospital,
@@ -748,7 +749,7 @@ fn the_mechanism_runs_on_a_real_map() {
             .expect("a placeable hospital site on the retail map")
     };
     let level = terrain_cell_level(
-        runtime.simulation.resolved_terrain.as_ref(),
+        runtime.simulation.map.resolved_terrain.as_ref(),
         site.0 as u16,
         site.1 as u16,
     )
@@ -789,7 +790,7 @@ fn the_mechanism_runs_on_a_real_map() {
                     continue;
                 }
                 if terrain_cell_level(
-                    runtime.simulation.resolved_terrain.as_ref(),
+                    runtime.simulation.map.resolved_terrain.as_ref(),
                     rx as u16,
                     ry as u16,
                 ) != Some(level)

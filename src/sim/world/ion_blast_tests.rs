@@ -84,7 +84,7 @@ fn counted_action94_uses_ground_then_real_frame_damage_and_cleanup() {
     let (rules, mut sim, _) = world_with(rules(), 64, &[((20, 20), 2)]);
     let victim = place(&mut sim, &rules, "TANK", (20, 20), 2, false, false);
     waypoint(&mut sim, (20, 20));
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     let cell = terrain.native_cell_identity((20, 20));
     terrain.write_native_cell_flags(cell, 0x100);
     let before = sim.entities().get(victim).unwrap().health.current();
@@ -170,13 +170,13 @@ fn water_selects_last_splash_and_only_raw100_adds_a_deck_area() {
     ] {
         let (rules, mut sim, _) = world_with(rules(), 64, &[]);
         waypoint(&mut sim, (20, 20));
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         terrain.cell_mut_for_test(20, 20).unwrap().land_type = land;
         let cell = terrain.native_cell_identity((20, 20));
         terrain.write_native_cell_flags(cell, flags);
         assert!(trigger_ion_blast(
             &sim.session,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.ion_blasts,
             1
         ));
@@ -211,8 +211,8 @@ fn positive_ripple_stops_and_lifts_shp_foot_before_the_voxel_gate() {
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
         &sim.interner,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
         sim.session.binary_frame(),
         IonBlast {
             coord: [5248, 5248, 0],
@@ -274,8 +274,8 @@ fn retail_loaded_tank_uses_the_shared_numeric_kernel_and_frame_table() {
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
         &sim.interner,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
         sim.session.binary_frame(),
         IonBlast {
             coord: [5248, 5248, 0],

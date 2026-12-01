@@ -775,9 +775,12 @@ impl Simulation {
         let grid = cell_grid(
             self.playfield_bounds(),
             self.playfield_size_height(),
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         );
-        if !ares_tiberium_batch_ready(self.resolved_terrain.as_ref(), self.overlay_grid.as_ref()) {
+        if !ares_tiberium_batch_ready(
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+        ) {
             return;
         }
         let mut placed = Vec::new();
@@ -787,12 +790,12 @@ impl Simulation {
             self.object_placement_scope_depth(),
             &self.substrate.entities,
             &self.interner,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &mut self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            self.bridge_state.as_ref(),
-            &mut self.overlay_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &mut self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            self.map.bridge_state.as_ref(),
+            &mut self.map.overlay_grid,
             &mut self.dirty_cells,
             rules,
             &placed,

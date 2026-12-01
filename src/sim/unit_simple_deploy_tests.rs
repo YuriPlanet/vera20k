@@ -93,10 +93,10 @@ fn native_fixture(input: &Value, before: &Value) -> (Simulation, RuleSet, u64) {
             &mut sim.sound_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             id,
@@ -481,10 +481,10 @@ fn stock_animation_constructor_matches_native_forward_reverse_and_rng() {
             &mut sim.sound_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             id,
@@ -519,7 +519,7 @@ fn stock_animation_constructor_matches_native_forward_reverse_and_rng() {
         let coord = anim_absolute_coord(
             &sim.substrate.entities,
             &sim.substrate.anims,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             anim_id,
         )
         .unwrap();
@@ -542,7 +542,7 @@ fn stock_animation_constructor_matches_native_forward_reverse_and_rng() {
 }
 
 fn tick(sim: &mut Simulation, rules: &RuleSet) {
-    let grid = sim.path_grid.clone();
+    let grid = sim.map.path_grid.clone();
     sim.advance_tick(&[], Some(rules), grid.as_deref(), None, 22);
 }
 
@@ -565,7 +565,7 @@ fn advance_until(
 fn altitude(sim: &Simulation, id: u64) -> i32 {
     crate::sim::movement::air_movement::current_fly_height(
         sim.substrate.entities.get(id).unwrap(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     )
 }
 

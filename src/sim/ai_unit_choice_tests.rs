@@ -78,7 +78,7 @@ fn retail_infantry_choice_waits_for_the_retained_corpse_to_finish() {
         &mut sim.scenario_rng,
         &mut sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.trigger_runtime,
         team_type,
         Some(owner),
@@ -136,10 +136,10 @@ fn retail_infantry_choice_waits_for_the_retained_corpse_to_finish() {
         &mut sim.scenario_rng,
         &sim.team_script_vm,
         &mut sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.power_states,
         &sim.trigger_runtime,
         &sim.ext_modules,
@@ -169,7 +169,7 @@ fn retail_infantry_choice_waits_for_the_retained_corpse_to_finish() {
     );
 
     for _ in 0..180 {
-        let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+        let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
         sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
         let retained = sim
             .substrate
@@ -248,7 +248,7 @@ fn a_class_no_team_needs_still_draws_once() {
         &mut sim.scenario_rng,
         &mut sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.trigger_runtime,
         team_type,
         Some(owner),
@@ -554,10 +554,10 @@ fn naval_choice_runs_the_shared_harvester_branch_without_a_shipyard() {
         &mut sim.scenario_rng,
         &sim.team_script_vm,
         &mut sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.power_states,
         &sim.trigger_runtime,
         &sim.ext_modules,

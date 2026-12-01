@@ -228,10 +228,10 @@ fn retail_process_steps_match_native() {
                 &mut sim.sound_events,
                 &mut sim.projectiles,
                 &mut sim.waves,
-                &mut sim.resolved_terrain,
-                &sim.shared_cell_dummy,
-                &mut sim.overlay_grid,
-                &mut sim.smudge_grid,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
                 &mut sim.dirty_cells,
                 &mut sim.alpha_shapes,
                 &rules,
@@ -369,10 +369,10 @@ fn retail_start_matches_native() {
             &mut sim.lighting_sources,
             &mut sim.projectiles,
             &mut sim.waves,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &sim.super_weapons,
             &sim.lightning_storm,
@@ -694,7 +694,7 @@ fn retail_dominator_strike_captures_the_block() {
     let anim = sim.anim(first).unwrap();
     assert_eq!(sim.interner.resolve(anim.type_id()), "PDFXCLD");
     let ground = crate::sim::projectile::cell_ground_coord(
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         TARGET.0,
         TARGET.1,
     );

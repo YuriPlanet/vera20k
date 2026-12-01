@@ -184,7 +184,12 @@ impl Simulation {
             let (Ok(rx), Ok(ry)) = (u16::try_from(x), u16::try_from(y)) else {
                 continue;
             };
-            let Some(cell) = self.resolved_terrain.as_ref().and_then(|t| t.cell(rx, ry)) else {
+            let Some(cell) = self
+                .map
+                .resolved_terrain
+                .as_ref()
+                .and_then(|t| t.cell(rx, ry))
+            else {
                 continue;
             };
             if !in_playfield(cell)
@@ -194,6 +199,7 @@ impl Simulation {
                     .is_empty_on_layer(rx, ry, MovementLayer::Ground)
                 || self.terrain_objects.cell_index().contains_key(&(rx, ry))
                 || self
+                    .map
                     .overlay_grid
                     .as_ref()
                     .and_then(|grid| grid.cell(rx, ry).overlay_id)
@@ -208,9 +214,9 @@ impl Simulation {
                     passability,
                     &cell_passability_map(
                         &self.substrate.raw_cell_occupation,
-                        self.zone_grid.as_ref(),
-                        self.resolved_terrain.as_ref(),
-                        self.overlay_grid.as_ref(),
+                        self.map.zone_grid.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
                     ),
                 )
                 .admits()

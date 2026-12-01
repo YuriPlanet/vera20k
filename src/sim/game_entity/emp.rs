@@ -312,7 +312,7 @@ mod receiver {
                 &self.substrate.voxel_anims,
                 &self.interner,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 impact,
                 warhead.cell_spread_f64,
                 rules,
@@ -680,7 +680,7 @@ mod receiver {
                 && ares_emp_threshold_exceeded(
                     &self.substrate.entities,
                     &self.interner,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     target,
                     threshold,
                     rules,
@@ -712,10 +712,10 @@ mod receiver {
                     &mut self.sound_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     target,
@@ -779,7 +779,7 @@ mod receiver {
             if category == EntityCategory::Aircraft
                 && crate::sim::movement::air_movement::current_fly_height(
                     entity,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                 ) > 0
                 && !entity.lift.may_end()
                 && !entity.lift.swap_active()
@@ -803,7 +803,7 @@ mod receiver {
                     &mut self.lifecycle_outputs,
                     &mut self.lighting_sources,
                     &self.houses,
-                    &self.resolved_terrain,
+                    &self.map.resolved_terrain,
                     &self.power_states,
                     target,
                     false,
@@ -897,7 +897,7 @@ mod receiver {
                 &self.house_alliances,
                 &mut self.sound_events,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 &self.super_weapons,
                 target,
                 rules,
@@ -1071,7 +1071,7 @@ mod receiver {
                         &mut self.lifecycle_outputs,
                         &mut self.lighting_sources,
                         &self.houses,
-                        &self.resolved_terrain,
+                        &self.map.resolved_terrain,
                         &self.power_states,
                         target,
                         true,
@@ -1133,7 +1133,7 @@ mod receiver {
                 &self.interner,
                 &self.session,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 target,
                 rules
                     .ares_emp_ai_recover_mission()
@@ -1981,10 +1981,10 @@ mod receiver {
                 &mut sim.projectiles,
                 &mut sim.waves,
                 &mut sim.expiry_listeners,
-                &mut sim.resolved_terrain,
-                &sim.shared_cell_dummy,
-                &mut sim.overlay_grid,
-                &mut sim.smudge_grid,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
                 &mut sim.dirty_cells,
                 &sim.power_states,
                 &mut sim.alpha_shapes,
@@ -2070,8 +2070,8 @@ mod receiver {
                     &sim.house_alliances,
                     &sim.active_wave_links,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     &sim.power_states,
                     &rules,
                     target,
@@ -2125,8 +2125,8 @@ mod receiver {
                     &sim.house_alliances,
                     &sim.active_wave_links,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     &sim.power_states,
                     &rules,
                     target,
@@ -2201,8 +2201,8 @@ mod receiver {
                     &sim.house_alliances,
                     &sim.active_wave_links,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     &sim.power_states,
                     &rules,
                     target,
@@ -2361,7 +2361,7 @@ mod receiver {
                             &sim.substrate.entities,
                             &sim.terrain_objects,
                             &sim.projectiles,
-                            sim.resolved_terrain.as_ref(),
+                            sim.map.resolved_terrain.as_ref(),
                         )
                     }
                     _ => None,
@@ -2378,7 +2378,7 @@ mod receiver {
                         &sim.substrate.voxel_anims,
                         &sim.terrain_objects,
                         &sim.projectiles,
-                        sim.resolved_terrain.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
                         &detonation
                     ),
                     coordinate(&row["result"]["impact"]),
@@ -2448,7 +2448,7 @@ mod receiver {
                     &sim.substrate.voxel_anims,
                     &sim.interner,
                     &sim.terrain_objects,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     impact,
                     f["spread"].as_f64().unwrap(),
                     &rules,
@@ -2723,7 +2723,7 @@ mod receiver {
                     &mut sim.lifecycle_outputs,
                     &mut sim.lighting_sources,
                     &sim.houses,
-                    &sim.resolved_terrain,
+                    &sim.map.resolved_terrain,
                     &sim.power_states,
                     target,
                     false,
@@ -2740,7 +2740,7 @@ mod receiver {
                             &mut sim.lifecycle_outputs,
                             &mut sim.lighting_sources,
                             &sim.houses,
-                            &sim.resolved_terrain,
+                            &sim.map.resolved_terrain,
                             &sim.power_states,
                             target,
                             true,
@@ -2827,7 +2827,7 @@ mod receiver {
                     &sim.interner,
                     &sim.session,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     target,
                     rules
                         .ares_emp_ai_recover_mission()
@@ -2974,7 +2974,7 @@ mod receiver {
                 &sim.substrate.entities,
                 &sim.interner,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 target,
                 &rules
@@ -3002,7 +3002,7 @@ mod receiver {
                     &sim.substrate.entities,
                     &sim.interner,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     sim.session.binary_frame(),
                     target,
                     &rules
@@ -3046,7 +3046,7 @@ mod receiver {
                 &sim.substrate.entities,
                 &sim.interner,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 target,
                 &rules
@@ -3155,7 +3155,7 @@ mod receiver {
                 &mut sim.substrate.entities,
                 &sim.interner,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 target,
                 MissionId::from_known(MissionType::Unload),
@@ -3189,7 +3189,7 @@ mod receiver {
                 &sim.substrate.entities,
                 &sim.interner,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 target,
                 &rules
@@ -3466,7 +3466,7 @@ mod receiver {
                     use crate::map::{
                         cell_index::NativeCellIdentity, resolved_terrain::NativeCellQuery,
                     };
-                    let terrain = sim.resolved_terrain.as_mut().unwrap();
+                    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
                     let NativeCellIdentity::Real(index) =
                         NativeCellQuery::canonical(terrain).lookup((10, 10))
                     else {
@@ -3518,7 +3518,7 @@ mod receiver {
                     &sim.substrate.voxel_anims,
                     &sim.interner,
                     &sim.terrain_objects,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     impact,
                     f["spread"].as_f64().unwrap(),
                     &rules,
@@ -3965,7 +3965,7 @@ mod receiver {
                 for id in [jet, jumpjet] {
                     raise(
                         &mut sim.substrate.entities,
-                        sim.resolved_terrain.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
                         id,
                         600,
                     );

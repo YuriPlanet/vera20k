@@ -190,8 +190,8 @@ fn seek(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
         &sim.house_alliances,
         &mut sim.lifecycle_test_events,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_tunnels,
         id,
         rules,
@@ -257,8 +257,8 @@ fn garrison_seek(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
         &sim.session,
         &sim.house_alliances,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         id,
         rules,
     );
@@ -609,7 +609,7 @@ fn of_equidistant_absorbers_the_later_built_takes_the_foot() {
         let reactors =
             cells.map(|(rx, ry)| spawn(&mut sim, &rules, "UABSORB", "YuriCountry", rx, ry));
         let coords = |id| {
-            let coords = object_get_coords(entity(&sim, id), sim.resolved_terrain.as_ref());
+            let coords = object_get_coords(entity(&sim, id), sim.map.resolved_terrain.as_ref());
             [coords.x, coords.y, coords.z]
         };
         let [first, later] =
@@ -952,7 +952,7 @@ fn a_blocked_bio_reactor_restores_and_retries_its_cargo_head() {
     );
     let foot_coords = crate::sim::movement::ground_pose::object_get_coords(
         entity(&sim, passenger),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     );
     let (foot_rx, foot_ry, foot_sub_x, foot_sub_y, _) = crate::sim::anim_class::AnimWorldCoord {
         x: foot_coords.x,
@@ -1007,6 +1007,7 @@ fn a_blocked_bio_reactor_restores_and_retries_its_cargo_head() {
     let block_foot = |sim: &mut Simulation, cell: (u16, u16), blocked: bool| {
         let cost = if blocked { 0 } else { 100 };
         let cell = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -1076,7 +1077,7 @@ fn a_blocked_bio_reactor_restores_and_retries_its_cargo_head() {
     let mut expected_rng = sim.scenario_rng.clone();
     assert!(
         crate::sim::movement::bump_crush::pick_infantry_sublocation(
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.substrate.raw_cell_occupation,
             &sim.substrate.occupancy,
             &sim.substrate.entities,
@@ -1112,7 +1113,7 @@ fn a_blocked_bio_reactor_restores_and_retries_its_cargo_head() {
     assert_eq!(sim.scenario_rng.logical_state(), successful_state);
     let building_coords = crate::sim::movement::ground_pose::object_get_coords(
         entity(&sim, reactor),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     );
     let (building_rx, building_ry, building_sub_x, building_sub_y, _) =
         crate::sim::anim_class::AnimWorldCoord {
@@ -1184,7 +1185,7 @@ fn a_bio_reactor_unlimbo_failure_keeps_the_placement_draw_and_restores_cargo() {
     let mut expected_rng = sim.scenario_rng.clone();
     assert!(
         crate::sim::movement::bump_crush::pick_infantry_sublocation(
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.substrate.raw_cell_occupation,
             &sim.substrate.occupancy,
             &sim.substrate.entities,
@@ -1254,7 +1255,7 @@ fn a_bio_reactor_scan_uses_location_cell_on_a_multi_cell_foundation() {
     let center = {
         let coords = crate::sim::movement::ground_pose::object_get_coords(
             entity(&sim, reactor),
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         );
         (
             crate::util::lepton::lepton_to_cell(coords.x) as u16,
@@ -1268,6 +1269,7 @@ fn a_bio_reactor_scan_uses_location_cell_on_a_multi_cell_foundation() {
     let directions = crate::util::direction::DIRECTION_DELTAS;
     let set_foot = |sim: &mut Simulation, cell: (u16, u16), cost| {
         let terrain = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -1349,7 +1351,8 @@ fn a_bio_reactor_scan_uses_infantry_cell_entry_with_building_height() {
         .body_facing
         .set(0, sim.session.binary_frame());
     for cell in [(16, 11), (16, 12)] {
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_mut()
             .unwrap()
             .cell_mut_for_test(cell.0, cell.1)
@@ -1399,6 +1402,7 @@ fn a_bio_reactor_relaxed_scan_wraps_from_octant_seven() {
     };
     let set_foot = |sim: &mut Simulation, cell: (u16, u16), cost| {
         let terrain = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -1422,7 +1426,7 @@ fn a_bio_reactor_relaxed_scan_wraps_from_octant_seven() {
     let mut expected_rng = sim.scenario_rng.clone();
     assert!(
         crate::sim::movement::bump_crush::pick_infantry_sublocation(
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.substrate.raw_cell_occupation,
             &sim.substrate.occupancy,
             &sim.substrate.entities,
@@ -1747,11 +1751,11 @@ fn a_full_bio_reactor_takes_an_arriving_contact() {
         &sim.fog,
         &mut sim.lifecycle_test_events,
         &mut sim.houses,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        &mut sim.overlay_grid,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &sim.map.structure_navigation_cells,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.overlay_grid,
         &mut sim.power_states,
         &sim.trigger_runtime,
         foot,
@@ -1820,11 +1824,11 @@ fn a_unit_absorber_takes_a_unit_arriving_on_its_foundation() {
         &sim.fog,
         &mut sim.lifecycle_test_events,
         &mut sim.houses,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        &mut sim.overlay_grid,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &sim.map.structure_navigation_cells,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.overlay_grid,
         &mut sim.power_states,
         &sim.trigger_runtime,
         tank,
@@ -1931,7 +1935,7 @@ fn an_order_into_an_absorber_is_admitted_by_its_can_load() {
             &sim.type_tech_levels,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.ares_tunnels,
             &rules,
             id,
@@ -2450,7 +2454,7 @@ fn of_equidistant_tank_bunkers_the_later_built_takes_the_tank() {
         let bunkers =
             cells.map(|(rx, ry)| spawn(&mut sim, &rules, "NATBNK", "YuriCountry", rx, ry));
         let coords = |id| {
-            let coords = object_get_coords(entity(&sim, id), sim.resolved_terrain.as_ref());
+            let coords = object_get_coords(entity(&sim, id), sim.map.resolved_terrain.as_ref());
             [coords.x, coords.y, coords.z]
         };
         let [first, later] =
@@ -3153,7 +3157,7 @@ fn npatch_own_red_health_bunker_admits_its_owner_again() {
             &sim.type_tech_levels,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.ares_tunnels,
             &rules,
             id,

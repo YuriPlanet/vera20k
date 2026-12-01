@@ -189,7 +189,7 @@ fn lifecycle_authority_logic_flag_sets_after_append() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         1,
     );
     assert_eq!(sim.live_object_order_snapshot(), vec![1]);
@@ -223,7 +223,7 @@ fn lifecycle_authority_logic_append_failure_leaves_flag_clear() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         1,
     );
     assert!(sim.live_object_order_snapshot().is_empty());
@@ -251,7 +251,7 @@ fn lifecycle_authority_logic_remove_compacts_then_clears_flag() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         1,
     );
     register_live_object(
@@ -260,7 +260,7 @@ fn lifecycle_authority_logic_remove_compacts_then_clears_flag() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         2,
     );
     register_live_object(
@@ -269,7 +269,7 @@ fn lifecycle_authority_logic_remove_compacts_then_clears_flag() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         3,
     );
 
@@ -278,7 +278,7 @@ fn lifecycle_authority_logic_remove_compacts_then_clears_flag() {
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         2,
     );
     assert_eq!(sim.live_object_order_snapshot(), vec![1, 3]);
@@ -329,7 +329,7 @@ fn lifecycle_authority_flagged_missing_remove_still_clears_flag() {
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         1,
     );
     assert!(sim.live_object_order_snapshot().is_empty());
@@ -355,7 +355,7 @@ fn particle_logic_membership_uses_the_object_local_guard_and_rebuilds_it() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         7
     ));
     assert!(
@@ -373,7 +373,7 @@ fn particle_logic_membership_uses_the_object_local_guard_and_rebuilds_it() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         7
     ));
     assert_eq!(sim.live_object_order_snapshot(), vec![7]);
@@ -388,7 +388,7 @@ fn particle_logic_membership_uses_the_object_local_guard_and_rebuilds_it() {
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
     );
     assert!(
         sim.substrate
@@ -407,7 +407,7 @@ fn particle_logic_membership_uses_the_object_local_guard_and_rebuilds_it() {
         &sim.terrain_objects,
         &sim.projectiles,
         &sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
     );
 
     assert!(conceal_particle_system(
@@ -415,7 +415,7 @@ fn particle_logic_membership_uses_the_object_local_guard_and_rebuilds_it() {
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         7
     ));
     assert!(
@@ -449,7 +449,7 @@ fn open_topped_direct_registration_keeps_hidden_passenger_live() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         1
     ));
     let passenger = sim.substrate.entities.get(1).unwrap();
@@ -465,7 +465,7 @@ fn open_topped_direct_registration_keeps_hidden_passenger_live() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         1
     ));
     assert_eq!(sim.live_object_order_snapshot(), vec![2, 1]);
@@ -494,7 +494,7 @@ fn destructor_takes_a_dead_open_topped_rider_out_of_logic() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         1
     ));
 
@@ -518,7 +518,7 @@ fn destructor_takes_a_dead_open_topped_rider_out_of_logic() {
             &sim.projectiles,
             &sim.waves,
             &sim.houses,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             sim.session.binary_frame()
         )
         .is_ok()
@@ -548,7 +548,7 @@ fn logic_visit_of_a_dead_open_topped_rider_does_not_uninit_it_again() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         1
     ));
     sim.uninit(1);
@@ -1253,7 +1253,7 @@ fn lifecycle_authority_set_logic_order_for_test_synchronizes_all_membership_flag
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         vec![3, 4, 1],
     );
     assert_eq!(sim.live_object_order_snapshot(), vec![3, 4, 1]);
@@ -1293,7 +1293,7 @@ fn lifecycle_authority_set_logic_order_for_test_synchronizes_all_membership_flag
         &sim.terrain_objects,
         &sim.projectiles,
         &sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
     );
 
     set_logic_order_for_test(
@@ -1301,7 +1301,7 @@ fn lifecycle_authority_set_logic_order_for_test_synchronizes_all_membership_flag
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         vec![2],
     );
     assert_eq!(sim.live_object_order_snapshot(), vec![2]);
@@ -1341,6 +1341,6 @@ fn lifecycle_authority_set_logic_order_for_test_synchronizes_all_membership_flag
         &sim.terrain_objects,
         &sim.projectiles,
         &sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
     );
 }

@@ -113,7 +113,7 @@ fn an_occupier_raids_an_empty_raidable_building_until_it_empties() {
             &sim.type_tech_levels,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &rules,
             bunker,
             id,
@@ -237,7 +237,7 @@ fn trench_redirect_moves_heads_into_a_neighbour_and_returns_a_raided_trench() {
         !ares_can_traverse_to(
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             raided,
             diagonal,
             &rules
@@ -248,7 +248,7 @@ fn trench_redirect_moves_heads_into_a_neighbour_and_returns_a_raided_trench() {
         !ares_can_traverse_to(
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             raided,
             other_kind,
             &rules
@@ -259,7 +259,7 @@ fn trench_redirect_moves_heads_into_a_neighbour_and_returns_a_raided_trench() {
         !ares_can_traverse_to(
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             south,
             raided,
             &rules
@@ -272,7 +272,7 @@ fn trench_redirect_moves_heads_into_a_neighbour_and_returns_a_raided_trench() {
             &sim.substrate.entities,
             &sim.substrate.voxel_anims,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             target,
         )
         .unwrap();
@@ -302,7 +302,7 @@ fn trench_redirect_moves_heads_into_a_neighbour_and_returns_a_raided_trench() {
     assert!(!ares_can_traverse_to(
         &sim.substrate.entities,
         &sim.interner,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         raided,
         south,
         &rules
@@ -401,7 +401,7 @@ fn delegated_trench_redirect_only_checks_occupants_that_would_move() {
             &sim.substrate.entities,
             &sim.substrate.voxel_anims,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             target,
         )
         .unwrap();

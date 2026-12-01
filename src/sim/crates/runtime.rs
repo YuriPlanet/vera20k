@@ -279,10 +279,10 @@ pub(crate) fn tick_crate_regeneration(
             sim.playfield_bounds(),
             sim.playfield_size_height(),
             &mut sim.scenario_rng,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.crate_authority,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.crate_authority,
             rules,
             overlay_registry,
             index,
@@ -333,7 +333,7 @@ mod tests {
         let rules = RuleSet::from_ini(&ini).unwrap();
         let registry = OverlayTypeRegistry::from_ini(&ini, None);
         let mut sim = sim_with_grid(17);
-        let mut baseline = sim.resolved_terrain.take().unwrap();
+        let mut baseline = sim.map.resolved_terrain.take().unwrap();
         baseline.set_land_speed_rules_for_test(&rules.terrain_rules);
         let cell = baseline.cell_mut_for_test(15, 15).unwrap();
         cell.land_type = 7;
@@ -343,15 +343,22 @@ mod tests {
         sim.install_resolved_terrain_for_new_map(baseline.clone());
         // A retained replacement record can predate the later overlay. Its
         // stale effective Land must not override the actual saved Cell value.
-        sim.dynamic_terrain_cells
-            .record(sim.resolved_terrain.as_ref().unwrap().cell(15, 15).unwrap());
-        sim.overlay_grid
+        sim.map.dynamic_terrain_cells.record(
+            sim.map
+                .resolved_terrain
+                .as_ref()
+                .unwrap()
+                .cell(15, 15)
+                .unwrap(),
+        );
+        sim.map
+            .overlay_grid
             .as_mut()
             .unwrap()
             .place_overlay(15, 15, 0, 10);
         crate::sim::overlay_grid::recalc_overlay_passability(
-            sim.overlay_grid.as_mut().unwrap(),
-            sim.resolved_terrain.as_mut().unwrap(),
+            sim.map.overlay_grid.as_mut().unwrap(),
+            sim.map.resolved_terrain.as_mut().unwrap(),
             &registry,
             15,
             15,
@@ -389,9 +396,9 @@ mod tests {
         assert!(remove_crate_overlay_from_cell(
             sim.playfield_bounds(),
             sim.playfield_size_height(),
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
             &rules,
             &registry,
             (15, 15)
@@ -406,7 +413,8 @@ mod tests {
         );
         // A stale derived speed cache must not become saved authority. Native
         // movement indexes the bound Rules table using retained Cell Land.
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_mut()
             .unwrap()
             .cell_mut_for_test(15, 15)
@@ -459,9 +467,9 @@ mod tests {
                     },
                     &crate::sim::cell_rect::cell_passability_map(
                         &loaded.substrate.raw_cell_occupation,
-                        loaded.zone_grid.as_ref(),
-                        loaded.resolved_terrain.as_ref(),
-                        loaded.overlay_grid.as_ref(),
+                        loaded.map.zone_grid.as_ref(),
+                        loaded.map.resolved_terrain.as_ref(),
+                        loaded.map.overlay_grid.as_ref(),
                     ),
                 )
                 .admits()
@@ -487,8 +495,8 @@ mod tests {
             sim = loaded;
         }
         crate::sim::overlay_grid::recalc_overlay_passability(
-            sim.overlay_grid.as_mut().unwrap(),
-            sim.resolved_terrain.as_mut().unwrap(),
+            sim.map.overlay_grid.as_mut().unwrap(),
+            sim.map.resolved_terrain.as_mut().unwrap(),
             &registry,
             15,
             15,
@@ -535,10 +543,11 @@ mod tests {
             let registry =
                 OverlayTypeRegistry::from_ini(&IniFile::from_str("[OverlayTypes]\n"), None);
             let mut sim = sim_with_grid(17);
-            let mut baseline = sim.resolved_terrain.take().unwrap();
+            let mut baseline = sim.map.resolved_terrain.take().unwrap();
             baseline.set_land_speed_rules_for_test(&rules.terrain_rules);
             sim.install_resolved_terrain_for_new_map(baseline.clone());
-            sim.overlay_grid
+            sim.map
+                .overlay_grid
                 .as_mut()
                 .unwrap()
                 .place_overlay(15, 15, 179, 3);
@@ -608,7 +617,7 @@ mod tests {
             }
             let registry = rules.overlay_registry();
             let wood = registry.id_for_name("WOOD").unwrap();
-            sim.overlay_grid.as_mut().unwrap().place_overlay(
+            sim.map.overlay_grid.as_mut().unwrap().place_overlay(
                 cell.0 as u16,
                 cell.1 as u16,
                 wood,
@@ -641,10 +650,10 @@ mod tests {
                 sim.playfield_size_height(),
                 &sim.session,
                 &mut sim.scenario_rng,
-                sim.resolved_terrain.as_ref(),
-                &sim.shared_cell_dummy,
-                &mut sim.overlay_grid,
-                &mut sim.crate_authority,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.crate_authority,
                 &rules,
                 registry,
                 cell,
@@ -655,6 +664,7 @@ mod tests {
                 "{name}"
             );
             let actual = sim
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -684,6 +694,7 @@ mod tests {
                 );
             }
             let dirty = sim
+                .map
                 .overlay_grid
                 .as_mut()
                 .unwrap()
@@ -721,10 +732,10 @@ mod tests {
             sim.playfield_bounds(),
             sim.playfield_size_height(),
             &mut sim.scenario_rng,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.crate_authority,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.crate_authority,
             &rules,
             registry,
             2,
@@ -758,10 +769,10 @@ mod tests {
             sim.playfield_bounds(),
             sim.playfield_size_height(),
             &mut sim.scenario_rng,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.crate_authority,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.crate_authority,
             &rules,
             registry,
             0,
@@ -781,10 +792,10 @@ mod tests {
             sim.playfield_bounds(),
             sim.playfield_size_height(),
             &mut sim.scenario_rng,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.crate_authority,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.crate_authority,
             &rules,
             registry,
             1,
@@ -813,7 +824,7 @@ mod tests {
         let tiberium = registry.id_for_name("TIB01").expect("TIB01 overlay");
 
         {
-            let grid = sim.overlay_grid.as_mut().expect("grid");
+            let grid = sim.map.overlay_grid.as_mut().expect("grid");
             grid.place_overlay(15, 15, wood, 0xFF);
             grid.place_overlay(16, 15, tiberium, 3);
             grid.cell_mut_for_test(15, 15).wall_owner =
@@ -825,9 +836,9 @@ mod tests {
             !remove_crate_overlay_from_cell(
                 sim.playfield_bounds(),
                 sim.playfield_size_height(),
-                sim.resolved_terrain.as_ref(),
-                &sim.shared_cell_dummy,
-                &mut sim.overlay_grid,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
                 &rules,
                 registry,
                 (16, 15)
@@ -835,21 +846,26 @@ mod tests {
             "a non-crate identity is never removed"
         );
         assert_eq!(
-            sim.overlay_grid.as_ref().unwrap().cell(16, 15).overlay_id,
+            sim.map
+                .overlay_grid
+                .as_ref()
+                .unwrap()
+                .cell(16, 15)
+                .overlay_id,
             Some(tiberium)
         );
 
         assert!(remove_crate_overlay_from_cell(
             sim.playfield_bounds(),
             sim.playfield_size_height(),
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
             &rules,
             registry,
             (15, 15)
         ));
-        let cleared = sim.overlay_grid.as_ref().unwrap().cell(15, 15);
+        let cleared = sim.map.overlay_grid.as_ref().unwrap().cell(15, 15);
         assert_eq!(cleared.overlay_id, None);
         assert_eq!(cleared.overlay_data, 0);
         assert_eq!(
@@ -858,7 +874,8 @@ mod tests {
             "removal writes CellClass+0x44 and +0x11E only"
         );
         assert_eq!(
-            sim.overlay_grid
+            sim.map
+                .overlay_grid
                 .as_mut()
                 .unwrap()
                 .take_removed_render_cells(),
@@ -876,7 +893,7 @@ mod tests {
         let registry = rules.overlay_registry();
         let wood = registry.id_for_name("WOOD").expect("WOOD overlay");
         {
-            let grid = sim.overlay_grid.as_mut().expect("grid");
+            let grid = sim.map.overlay_grid.as_mut().expect("grid");
             grid.place_overlay(5, 5, wood, 0xFF);
             let _ = grid.take_dirty_cells();
         }
@@ -884,15 +901,15 @@ mod tests {
         assert!(!remove_crate_overlay_from_cell(
             sim.playfield_bounds(),
             sim.playfield_size_height(),
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
             &rules,
             registry,
             (5, 5)
         ));
         assert_eq!(
-            sim.overlay_grid.as_ref().unwrap().cell(5, 5).overlay_id,
+            sim.map.overlay_grid.as_ref().unwrap().cell(5, 5).overlay_id,
             Some(wood),
             "In_Bounds rejects 5 + 5 <= size width before Get_CellClass"
         );
@@ -997,7 +1014,7 @@ mod tests {
         let wood = registry.id_for_name("WOOD").expect("WOOD overlay");
 
         {
-            let grid = sim.overlay_grid.as_mut().expect("grid");
+            let grid = sim.map.overlay_grid.as_mut().expect("grid");
             grid.place_overlay(15, 15, wood, 0xFF);
             let _ = grid.take_dirty_cells();
         }
@@ -1021,12 +1038,17 @@ mod tests {
             "fixture precondition: the replacement drew a different cell, so the              assertions below actually distinguish removal from a no-op"
         );
         assert_eq!(
-            sim.overlay_grid.as_ref().unwrap().cell(15, 15).overlay_id,
+            sim.map
+                .overlay_grid
+                .as_ref()
+                .unwrap()
+                .cell(15, 15)
+                .overlay_id,
             None,
             "the expired crate's overlay identity was erased"
         );
         assert_eq!(
-            crate_cells(sim.overlay_grid.as_ref(), registry),
+            crate_cells(sim.map.overlay_grid.as_ref(), registry),
             vec![(now.cell_x as u16, now.cell_y as u16)],
             "the expired crate overlay is gone and only the replacement remains"
         );
@@ -1049,7 +1071,8 @@ mod tests {
             for name in [wood, common, water] {
                 let mut sim = sim_with_grid(0x60);
                 let id = registry.id_for_name(name).expect("configured overlay");
-                sim.overlay_grid
+                sim.map
+                    .overlay_grid
                     .as_mut()
                     .expect("grid")
                     .place_overlay(15, 15, id, 0xFF);
@@ -1057,9 +1080,9 @@ mod tests {
                     remove_crate_overlay_from_cell(
                         sim.playfield_bounds(),
                         sim.playfield_size_height(),
-                        sim.resolved_terrain.as_ref(),
-                        &sim.shared_cell_dummy,
-                        &mut sim.overlay_grid,
+                        sim.map.resolved_terrain.as_ref(),
+                        &sim.map.shared_cell_dummy,
+                        &mut sim.map.overlay_grid,
                         &rules,
                         registry,
                         (15, 15)
@@ -1067,7 +1090,12 @@ mod tests {
                     "identity {name} is one of the three live Rules crate images"
                 );
                 assert_eq!(
-                    sim.overlay_grid.as_ref().unwrap().cell(15, 15).overlay_id,
+                    sim.map
+                        .overlay_grid
+                        .as_ref()
+                        .unwrap()
+                        .cell(15, 15)
+                        .overlay_id,
                     None
                 );
             }
@@ -1086,7 +1114,7 @@ mod tests {
         let registry = rules.overlay_registry();
         let wood = registry.id_for_name("WOOD").expect("WOOD overlay");
         {
-            let grid = sim.overlay_grid.as_mut().expect("grid");
+            let grid = sim.map.overlay_grid.as_mut().expect("grid");
             grid.place_overlay(15, 15, wood, 0xFF);
             let _ = grid.take_dirty_cells();
             let _ = grid.take_removed_render_cells();
@@ -1095,15 +1123,15 @@ mod tests {
         assert!(remove_crate_overlay_from_cell(
             sim.playfield_bounds(),
             sim.playfield_size_height(),
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
             &rules,
             registry,
             (15, 15)
         ));
 
-        let grid = sim.overlay_grid.as_mut().expect("grid");
+        let grid = sim.map.overlay_grid.as_mut().expect("grid");
         assert_eq!(
             grid.take_dirty_cells(),
             Vec::new(),

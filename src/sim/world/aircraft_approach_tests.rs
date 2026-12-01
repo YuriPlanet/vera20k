@@ -98,7 +98,7 @@ fn assert_flh(sim: &Simulation, rules: &RuleSet, row: &Value) {
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         rules,
         &fire_coord::FireSource::from(&snapshot),

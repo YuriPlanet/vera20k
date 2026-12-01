@@ -1758,7 +1758,7 @@ impl ReplayRunner {
                 );
             }
         }
-        install_fixture_path_grid(&mut sim.path_grid, path_grid);
+        install_fixture_path_grid(&mut sim.map.path_grid, path_grid);
         // Playback returns every frame's hash, so a test world hashes each one;
         // a recording compared with it must ask for the same.
         sim.hash_state_every(std::num::NonZeroU64::MIN);

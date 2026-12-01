@@ -100,6 +100,7 @@ impl<'a> SimulationMarkHost<'a> {
 
     fn terrain(&self) -> &ResolvedTerrainGrid {
         self.sim
+            .map
             .resolved_terrain
             .as_ref()
             .expect("runtime OverlayClass::Mark reveals on the live CellClass array")
@@ -129,14 +130,15 @@ impl<'a> SimulationMarkHost<'a> {
         let playfield_bounds = sim.playfield_bounds();
         let mut host = SimulationWallRuntimeHost {
             dirty_cells: &mut sim.dirty_cells,
-            zone_grid: &mut sim.zone_grid,
-            path_grid: &mut sim.path_grid,
-            bridge_state: sim.bridge_state.as_ref(),
+            zone_grid: &mut sim.map.zone_grid,
+            path_grid: &mut sim.map.path_grid,
+            bridge_state: sim.map.bridge_state.as_ref(),
             playfield_bounds,
         };
-        let (Some(grid), Some(terrain)) =
-            (sim.overlay_grid.as_mut(), sim.resolved_terrain.as_mut())
-        else {
+        let (Some(grid), Some(terrain)) = (
+            sim.map.overlay_grid.as_mut(),
+            sim.map.resolved_terrain.as_mut(),
+        ) else {
             return None;
         };
         Some(apply(grid, terrain, &mut host))
@@ -175,6 +177,7 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
         match self.real_coord(cell) {
             Some((x, y)) => self
                 .sim
+                .map
                 .overlay_grid
                 .as_ref()
                 .and_then(|grid| grid.cell(x, y).overlay_id)
@@ -192,6 +195,7 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
         match self.real_coord(cell) {
             Some((x, y)) => self
                 .sim
+                .map
                 .overlay_grid
                 .as_ref()
                 .map_or(0, |grid| grid.cell(x, y).overlay_data),
@@ -212,8 +216,8 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
         match self.real_coord(cell) {
             Some((x, y)) => {
                 if let (Some(grid), Some(terrain)) = (
-                    self.sim.overlay_grid.as_mut(),
-                    self.sim.resolved_terrain.as_mut(),
+                    self.sim.map.overlay_grid.as_mut(),
+                    self.sim.map.resolved_terrain.as_mut(),
                 ) {
                     grid.write_mark_identity(Some(terrain), self.registry, x, y, overlay_id);
                 }
@@ -233,7 +237,7 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
     ) -> Result<(), RuntimeOverlayError> {
         match self.real_coord(cell) {
             Some((x, y)) => {
-                if let Some(grid) = self.sim.overlay_grid.as_mut() {
+                if let Some(grid) = self.sim.map.overlay_grid.as_mut() {
                     grid.write_cell_data(x, y, data);
                 }
             }
@@ -258,9 +262,9 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
     ) -> Result<bool, RuntimeOverlayError> {
         Ok(mark_cell_passable(
             &self.sim.substrate.raw_cell_occupation,
-            self.sim.zone_grid.as_ref(),
-            self.sim.resolved_terrain.as_ref(),
-            self.sim.overlay_grid.as_ref(),
+            self.sim.map.zone_grid.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.map.overlay_grid.as_ref(),
             cell,
             speed,
             ignore_occupants,
@@ -298,7 +302,7 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
             let target = self.cell((x as i16, y as i16));
             match self.real_coord(target) {
                 Some((rx, ry)) => {
-                    if let Some(grid) = self.sim.overlay_grid.as_mut() {
+                    if let Some(grid) = self.sim.map.overlay_grid.as_mut() {
                         grid.write_crate_mark_data_field(rx, ry, data);
                     }
                 }
@@ -306,8 +310,8 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
             }
         }
         Simulation::apply_runtime_bridge_mark_stamp(
-            &mut self.sim.resolved_terrain,
-            &mut self.sim.real_cell_bridge_flags_0x1180,
+            &mut self.sim.map.resolved_terrain,
+            &mut self.sim.map.real_cell_bridge_flags_0x1180,
             stamp,
             family,
         );
@@ -331,8 +335,8 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
             &self.sim.session,
             &self.sim.debug_tools,
             &self.sim.houses,
-            self.sim.resolved_terrain.as_ref(),
-            self.sim.overlay_grid.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.map.overlay_grid.as_ref(),
             rules,
             Some(self.registry),
             anchor,
@@ -380,8 +384,8 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
         cell: NativeCellIdentity,
     ) -> Result<(), RuntimeOverlayError> {
         if let (Some(grid), Some(terrain)) = (
-            self.sim.overlay_grid.as_mut(),
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.overlay_grid.as_mut(),
+            self.sim.map.resolved_terrain.as_ref(),
         ) {
             grid.increment_retained_wall_neighbor_count(terrain, cell);
         }
@@ -408,10 +412,10 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
             &mut self.sim.sound_events,
             &mut self.sim.projectiles,
             &mut self.sim.waves,
-            &mut self.sim.resolved_terrain,
-            &self.sim.shared_cell_dummy,
-            &mut self.sim.overlay_grid,
-            &mut self.sim.smudge_grid,
+            &mut self.sim.map.resolved_terrain,
+            &self.sim.map.shared_cell_dummy,
+            &mut self.sim.map.overlay_grid,
+            &mut self.sim.map.smudge_grid,
             &mut self.sim.dirty_cells,
             &mut self.sim.alpha_shapes,
             rules,
@@ -439,8 +443,8 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
         // The shared dummy's derived attributes are not modeled.
         if let Some((x, y)) = self.real_coord(cell)
             && let (Some(grid), Some(terrain)) = (
-                self.sim.overlay_grid.as_mut(),
-                self.sim.resolved_terrain.as_mut(),
+                self.sim.map.overlay_grid.as_mut(),
+                self.sim.map.resolved_terrain.as_mut(),
             )
         {
             grid.recalculate_runtime_cell(terrain, self.registry, (x, y));
@@ -455,7 +459,7 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
         // The batch projects this cell (`recalculate_deferred_cell`); Mark's
         // Recalc (`0x005FD200`) still reads its CliffBack neighbours here.
         if let Some(coord) = self.real_coord(cell)
-            && let Some(terrain) = self.sim.resolved_terrain.as_ref()
+            && let Some(terrain) = self.sim.map.resolved_terrain.as_ref()
         {
             terrain.read_cliff_back_neighbours(coord, self.registry.cliff_back_impassability());
         }
@@ -573,10 +577,10 @@ impl Simulation {
             &mut self.sound_events,
             &mut self.projectiles,
             &mut self.waves,
-            &mut self.resolved_terrain,
-            &self.shared_cell_dummy,
-            &mut self.overlay_grid,
-            &mut self.smudge_grid,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
             &mut self.dirty_cells,
             &mut self.alpha_shapes,
             rules,

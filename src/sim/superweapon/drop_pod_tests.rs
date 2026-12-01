@@ -124,7 +124,7 @@ fn land(sim: &mut Simulation, rules: &RuleSet, ids: &[u64]) -> Vec<(u16, u16)> {
                 assert_eq!(
                     crate::sim::movement::air_movement::current_fly_height(
                         entity,
-                        sim.resolved_terrain.as_ref()
+                        sim.map.resolved_terrain.as_ref()
                     ),
                     0
                 );
@@ -169,7 +169,7 @@ fn drop_pod_lands_its_units_on_the_target_and_a_neighbour() {
         assert_eq!(
             crate::sim::movement::air_movement::current_fly_height(
                 entity,
-                sim.resolved_terrain.as_ref()
+                sim.map.resolved_terrain.as_ref()
             ),
             height
         );

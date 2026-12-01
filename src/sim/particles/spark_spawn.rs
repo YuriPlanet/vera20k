@@ -487,7 +487,7 @@ mod tests {
                 &mut sim.substrate,
                 &mut sim.scenario_rng,
                 &mut sim.native_unique_ids,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &mut sim.alpha_shapes,
                 &rules,
                 particle_type_id,
@@ -546,7 +546,7 @@ mod tests {
             &mut sim.substrate,
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.alpha_shapes,
             &rules,
             particle_type_id,
@@ -576,14 +576,14 @@ mod tests {
         let mut sim = super::super::spark_world::tests::one_cell_sim(
             super::super::spark_world::tests::terrain_cell(0, 0),
         );
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         terrain.test_set_dummy_cell_level_slope(2, 1);
 
         let particle = construct_spark_particle(
             &mut sim.substrate,
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.alpha_shapes,
             &rules,
             particle_type_id,
@@ -597,7 +597,8 @@ mod tests {
         );
         assert_ne!(particle.coords.z, 208, "the nonzero slope must be observed");
         assert_eq!(
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_ref()
                 .unwrap()
                 .shared_cell_dummy()
@@ -622,7 +623,7 @@ mod tests {
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
             &mut sim.combat_light_requests,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.alpha_shapes,
             &rules,
         )
@@ -677,7 +678,7 @@ mod tests {
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
             &mut sim.combat_light_requests,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.alpha_shapes,
             &rules,
         )
@@ -714,7 +715,7 @@ mod tests {
                 &mut sim.scenario_rng,
                 &mut sim.native_unique_ids,
                 &mut sim.combat_light_requests,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &mut sim.alpha_shapes,
                 &rules,
             )
@@ -733,7 +734,7 @@ mod tests {
                 &mut sim.scenario_rng,
                 &mut sim.native_unique_ids,
                 &mut sim.combat_light_requests,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &mut sim.alpha_shapes,
                 &rules,
             )
@@ -760,7 +761,7 @@ mod tests {
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
             &mut sim.combat_light_requests,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.alpha_shapes,
             &rules,
         )
@@ -791,7 +792,7 @@ mod tests {
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
             &mut sim.combat_light_requests,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.alpha_shapes,
             &rules,
         )
@@ -825,7 +826,7 @@ mod tests {
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
             &mut sim.combat_light_requests,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.alpha_shapes,
             &rules,
         )
@@ -851,7 +852,7 @@ mod tests {
                 &mut sim.scenario_rng,
                 &mut sim.native_unique_ids,
                 &mut sim.combat_light_requests,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &mut sim.alpha_shapes,
                 &rules,
             )

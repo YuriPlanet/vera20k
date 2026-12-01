@@ -104,8 +104,8 @@ pub(super) fn tick_particle(
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
                 &sim.interner,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 rules,
             )?
             .query(motion)
@@ -365,8 +365,8 @@ pub(crate) fn tick_particle_system(
             &mut sim.scenario_rng,
             &mut sim.lifecycle_outputs,
             &mut sim.combat_light_requests,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             rules,
         );
         sim.substrate.particle_systems.reinsert_after_tick(sys);
@@ -474,7 +474,7 @@ fn tick_spark(sys: &mut ParticleSystem, sim: &mut Simulation, rules: &RuleSet) {
         &mut sim.scenario_rng,
         &mut sim.native_unique_ids,
         &mut sim.combat_light_requests,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.alpha_shapes,
         rules,
     ) {
@@ -512,8 +512,8 @@ pub(crate) fn tick_spark_system_compat(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             rules,
         )?
         .query(motion)
@@ -597,8 +597,8 @@ mod tests {
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.resolved_terrain.as_ref(),
-            sim.smudge_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             rules.ps_type_id_by_name("S").unwrap(),
             origin,
@@ -657,7 +657,7 @@ mod tests {
             &mut sim.substrate,
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.alpha_shapes,
         );
         let old_rng = sim.main_rng.logical_state();
@@ -676,7 +676,7 @@ mod tests {
             &mut sim.substrate,
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.alpha_shapes,
         );
         assert_eq!(fire.draw_frame(rules.particle_type(fire_id)), 9);
@@ -714,8 +714,8 @@ mod tests {
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.resolved_terrain.as_ref(),
-            sim.smudge_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             rules.ps_type_id_by_name("HOST").unwrap(),
             IVec3::new(4608, 4608, 0),
@@ -735,7 +735,7 @@ mod tests {
             &mut sim.substrate,
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.alpha_shapes,
         );
         let system = sim.substrate.particle_systems.get_mut(host).unwrap();
@@ -793,8 +793,8 @@ mod tests {
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.resolved_terrain.as_ref(),
-            sim.smudge_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             rules.ps_type_id_by_name("HOST").unwrap(),
             IVec3::new(at.x, at.y, 0),
@@ -814,7 +814,7 @@ mod tests {
             &mut sim.substrate,
             &mut sim.scenario_rng,
             &mut sim.native_unique_ids,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.alpha_shapes,
         );
         let system = sim.substrate.particle_systems.get_mut(host).unwrap();
@@ -873,8 +873,8 @@ mod tests {
                     &mut sim.lifecycle_test_events,
                     &mut sim.projectiles,
                     &mut sim.waves,
-                    sim.resolved_terrain.as_ref(),
-                    sim.smudge_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.smudge_grid.as_ref(),
                     &mut sim.alpha_shapes,
                     rules.ps_type_id_by_name("HOST").unwrap(),
                     IVec3::ZERO,
@@ -904,7 +904,7 @@ mod tests {
                         &mut sim.substrate,
                         &mut sim.scenario_rng,
                         &mut sim.native_unique_ids,
-                        sim.resolved_terrain.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
                         &mut sim.alpha_shapes,
                     );
                     sim.substrate
@@ -1012,7 +1012,7 @@ mod tests {
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             fake_system(ParticleSystemTypeId(0), 1),
         );
 
@@ -1037,7 +1037,7 @@ mod tests {
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             fake_system(ParticleSystemTypeId(0), 1),
         );
         let successor = insert_live_system(
@@ -1046,7 +1046,7 @@ mod tests {
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             fake_system(ParticleSystemTypeId(0), 3),
         );
 
@@ -1077,7 +1077,7 @@ mod tests {
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             fake_system(ParticleSystemTypeId(0), -1),
         );
         // -1 → -2, never == 0; marked stays false; survives.
@@ -1124,7 +1124,7 @@ SpawnSparkPercentage=1
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             system,
         );
 
@@ -1153,7 +1153,7 @@ SpawnSparkPercentage=1
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             fake_system(ParticleSystemTypeId(0), 100),
         );
         tick_particle_systems(&mut sim, &rules);
@@ -1239,7 +1239,7 @@ SpawnSparkPercentage=1
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             system,
         );
         tick_particle_systems(&mut sim, rules);
@@ -1296,7 +1296,7 @@ SpawnSparkPercentage=1
                         &mut sim.substrate,
                         &mut sim.scenario_rng,
                         &mut sim.native_unique_ids,
-                        sim.resolved_terrain.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
                         &mut sim.alpha_shapes,
                     )
                 })
@@ -1312,7 +1312,7 @@ SpawnSparkPercentage=1
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             system,
         );
         // Each child through the one-particle owners, on the same seed.
@@ -1333,8 +1333,8 @@ SpawnSparkPercentage=1
             for p in expected.iter_mut().rev() {
                 move_dispatch(
                     p,
-                    alone.resolved_terrain.as_ref(),
-                    &alone.shared_cell_dummy,
+                    alone.map.resolved_terrain.as_ref(),
+                    &alone.map.shared_cell_dummy,
                     alone.session.binary_frame(),
                     &rules,
                 );
@@ -1362,13 +1362,14 @@ SpawnSparkPercentage=1
 
         let rules = spark_rules(0);
         let mut sim = Simulation::with_seed(789);
-        *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(
+        *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(
             1,
             1,
             vec![super::super::spark_world::tests::terrain_cell(0, 0)],
         ));
-        *sim.overlay_grid = None;
-        sim.resolved_terrain
+        *sim.map.overlay_grid = None;
+        sim.map
+            .resolved_terrain
             .as_ref()
             .unwrap()
             .shared_cell_dummy()
@@ -1393,8 +1394,8 @@ SpawnSparkPercentage=1
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &rules,
         )
         .unwrap()
@@ -1429,7 +1430,8 @@ SpawnSparkPercentage=1
             expected_rng.logical_view()
         );
         assert_eq!(
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_ref()
                 .unwrap()
                 .shared_cell_dummy()
@@ -1439,12 +1441,12 @@ SpawnSparkPercentage=1
         );
 
         let mut collision_sim = Simulation::with_seed(790);
-        *collision_sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(
+        *collision_sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(
             1,
             1,
             vec![super::super::spark_world::tests::terrain_cell(0, 0)],
         ));
-        *collision_sim.overlay_grid = None;
+        *collision_sim.map.overlay_grid = None;
         let mut collision_particle = spark_particle(256, 2);
         collision_particle.coords.z = -1;
         let motion = begin_particle_tick(
@@ -1456,8 +1458,8 @@ SpawnSparkPercentage=1
             &collision_sim.substrate.occupancy,
             &collision_sim.substrate.entities,
             &collision_sim.interner,
-            collision_sim.resolved_terrain.as_ref(),
-            collision_sim.overlay_grid.as_ref(),
+            collision_sim.map.resolved_terrain.as_ref(),
+            collision_sim.map.overlay_grid.as_ref(),
             &rules,
         )
         .unwrap()

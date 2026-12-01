@@ -367,7 +367,7 @@ fn all06_elapsed_enable_chain(with_enemy: bool) {
     install_authored_cell_trigger_tags(
         &sim.session,
         &mut sim.scenario_rng,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         &mut sim.trigger_runtime,
         &cropped,
     );
@@ -407,7 +407,7 @@ fn all06_elapsed_enable_chain(with_enemy: bool) {
         &mut sim.scenario_rng,
         &mut sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.trigger_runtime,
         typ,
         Some(owner),

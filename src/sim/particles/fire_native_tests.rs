@@ -126,7 +126,7 @@ fn fire_system_matches_native_sweep_spawns_particles_and_damage_to_retirement() 
                 .unwrap();
             let location = crate::sim::movement::ground_pose::object_location(
                 sim.substrate.entities.get(id).unwrap(),
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             );
             assert_eq!([location.x, location.y, location.z], at.to_array());
             id
@@ -149,7 +149,7 @@ fn fire_system_matches_native_sweep_spawns_particles_and_damage_to_retirement() 
             &mut sim.terrain_objects,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             Vec::new(),
         );
         *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1000));
@@ -164,8 +164,8 @@ fn fire_system_matches_native_sweep_spawns_particles_and_damage_to_retirement() 
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.resolved_terrain.as_ref(),
-            sim.smudge_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             type_id,
             xyz(&case["flh"]),

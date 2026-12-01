@@ -91,7 +91,7 @@ fn native_marked_foundation_entry_parking_and_retry_match_shared_owners() {
         }
         for entry in case["entry_cells"].as_array().unwrap() {
             let at = &entry["cell"];
-            let terrain = marked.sim.resolved_terrain.as_ref().unwrap();
+            let terrain = marked.sim.map.resolved_terrain.as_ref().unwrap();
             let result = foot_can_enter(
                 marked.sim.playfield_bounds(),
                 marked.sim.object_placement_scope_depth(),
@@ -106,8 +106,8 @@ fn native_marked_foundation_entry_parking_and_retry_match_shared_owners() {
                 &marked.sim.house_alliances,
                 &marked.sim.team_script_vm,
                 &marked.sim.houses,
-                marked.sim.resolved_terrain.as_ref(),
-                marked.sim.overlay_grid.as_ref(),
+                marked.sim.map.resolved_terrain.as_ref(),
+                marked.sim.map.overlay_grid.as_ref(),
                 &marked.sim.ares_firestorm,
                 marked.tank,
                 terrain.native_cell_identity((int(&at[0]) as i16, int(&at[1]) as i16)),
@@ -221,11 +221,11 @@ fn native_marked_foundation_entry_parking_and_retry_match_shared_owners() {
                         &mut scene.sim.sound_events,
                         &scene.sim.team_script_vm,
                         &scene.sim.houses,
-                        scene.sim.zone_grid.as_ref(),
-                        &scene.sim.path_grid,
-                        &scene.sim.resolved_terrain,
-                        &scene.sim.shared_cell_dummy,
-                        scene.sim.overlay_grid.as_ref(),
+                        scene.sim.map.zone_grid.as_ref(),
+                        &scene.sim.map.path_grid,
+                        &scene.sim.map.resolved_terrain,
+                        &scene.sim.map.shared_cell_dummy,
+                        scene.sim.map.overlay_grid.as_ref(),
                         &scene.sim.ares_firestorm,
                         &scene.sim.ares_tunnels,
                         &scene.sim.trigger_runtime,
@@ -286,7 +286,7 @@ fn native_actual_ally_entry_near_stop_preserves_pending_until_foundation_refusal
             .nav_com()
             .is_none()
     );
-    let terrain = scene.sim.resolved_terrain.as_ref().unwrap();
+    let terrain = scene.sim.map.resolved_terrain.as_ref().unwrap();
     let entry = foot_can_enter(
         scene.sim.playfield_bounds(),
         scene.sim.object_placement_scope_depth(),
@@ -301,8 +301,8 @@ fn native_actual_ally_entry_near_stop_preserves_pending_until_foundation_refusal
         &scene.sim.house_alliances,
         &scene.sim.team_script_vm,
         &scene.sim.houses,
-        scene.sim.resolved_terrain.as_ref(),
-        scene.sim.overlay_grid.as_ref(),
+        scene.sim.map.resolved_terrain.as_ref(),
+        scene.sim.map.overlay_grid.as_ref(),
         &scene.sim.ares_firestorm,
         scene.tank,
         terrain.native_cell_identity((8, 12)),

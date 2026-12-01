@@ -374,8 +374,8 @@ fn permanent_grant_scans_all_upgrade_slots_and_persists_without_the_building() {
         &mut restored.session,
         &mut restored.main_rng,
         &mut restored.mapgen_rng,
-        &mut restored.resolved_terrain,
-        &mut restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Live(&sim),
     );
     restored.restore_after_snapshot_load().unwrap();

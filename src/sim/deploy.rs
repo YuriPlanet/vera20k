@@ -118,7 +118,7 @@ pub(crate) fn issue_order(
     // state producer in this engine yet.
     if crate::sim::movement::ground_pose::event_hidden_flat_cell(
         &sim.substrate.entities,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         id,
     ) {
         return false;
@@ -165,7 +165,7 @@ pub(crate) fn issue_order(
         &sim.houses,
         &sim.ares_tunnels,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         &mut sim.lifecycle_test_events,
         id,
@@ -189,11 +189,11 @@ pub(crate) fn issue_order(
         &mut sim.sound_events,
         &sim.team_script_vm,
         &sim.houses,
-        sim.zone_grid.as_ref(),
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_firestorm,
         &sim.ares_tunnels,
         &sim.trigger_runtime,
@@ -276,11 +276,15 @@ impl Simulation {
         let mut bridge_changed = false;
         // Native always has a cell; without one VERA fires at nothing rather
         // than at a Target the unit held before.
-        let targeted = own_map_cell(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
-            .is_some_and(|(rx, ry)| {
-                self.assign_target_represented(id, Some(TargetKind::Cell(rx, ry)), rules, effects)
-                    .is_ok()
-            });
+        let targeted = own_map_cell(
+            &self.substrate.entities,
+            self.map.resolved_terrain.as_ref(),
+            id,
+        )
+        .is_some_and(|(rx, ry)| {
+            self.assign_target_represented(id, Some(TargetKind::Cell(rx, ry)), rules, effects)
+                .is_ok()
+        });
         let shot = targeted
             .then(|| self.substrate.entities.get(id))
             .flatten()
@@ -297,8 +301,8 @@ impl Simulation {
                     alliances: &self.house_alliances,
                     active_wave_links: &self.active_wave_links,
                     houses: &self.houses,
-                    terrain: self.resolved_terrain.as_ref(),
-                    overlays: self.overlay_grid.as_ref(),
+                    terrain: self.map.resolved_terrain.as_ref(),
+                    overlays: self.map.overlay_grid.as_ref(),
                     power_states: &self.power_states,
                     rules,
                     fog: None,
@@ -369,7 +373,7 @@ impl Simulation {
             &self.substrate.entities,
             &self.interner,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             id,
             rules,
@@ -615,11 +619,11 @@ impl Simulation {
             &mut self.sound_events,
             &self.team_script_vm,
             &self.houses,
-            self.zone_grid.as_ref(),
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             &self.trigger_runtime,
             id,
@@ -658,11 +662,11 @@ impl Simulation {
             &mut self.sound_events,
             &self.team_script_vm,
             &self.houses,
-            self.zone_grid.as_ref(),
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             &self.trigger_runtime,
             id,
@@ -792,11 +796,11 @@ impl Simulation {
             &mut self.sound_events,
             &self.team_script_vm,
             &self.houses,
-            self.zone_grid.as_ref(),
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             &self.trigger_runtime,
             id,
@@ -892,11 +896,11 @@ impl Simulation {
                     &mut self.sound_events,
                     &self.team_script_vm,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
                     &self.ares_firestorm,
                     &self.trigger_runtime,
                     id,
@@ -945,11 +949,12 @@ impl Simulation {
                 } else {
                     let coord = foot_navigation_coordinate(
                         &self.substrate.entities,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         id,
                     )?;
                     let requested = ((coord.x / 256) as i16, (coord.y / 256) as i16);
                     let terrain = self
+                        .map
                         .resolved_terrain
                         .as_ref()
                         .ok_or("AreaFire Unload requires map cells")?;

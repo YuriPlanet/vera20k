@@ -314,7 +314,7 @@ fn far_native_rows_through_the_process_corridor() {
             .snap(0x4000, 0);
         order(&mut sim, &rules, id, (13, 10));
         sim.session.set_binary_frame_for_test(101);
-        let grid = sim.path_grid.clone();
+        let grid = sim.map.path_grid.clone();
         sim.process_ground_locomotor_for_test(id, Some(&rules), grid.as_deref(), Some(&registry))
             .unwrap();
         compare(&sim, id, &row, None);
@@ -404,10 +404,10 @@ fn post_warp_rows_refuse_the_own_cell_search() {
             sim.playfield_bounds(),
             sim.playfield_size_height(),
             &mut sim.substrate,
-            &sim.path_grid,
-            &sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            sim.overlay_grid.as_ref(),
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            sim.map.overlay_grid.as_ref(),
             id,
             -1,
             own,
@@ -416,7 +416,7 @@ fn post_warp_rows_refuse_the_own_cell_search() {
         ));
         sim.session.set_binary_frame_for_test(101);
         let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
-        let grid = sim.path_grid.clone();
+        let grid = sim.map.path_grid.clone();
         sim.process_ground_locomotor_for_test(id, Some(&rules), grid.as_deref(), Some(&registry))
             .unwrap();
         compare(&sim, id, &row, None);
@@ -865,7 +865,7 @@ fn first_process_request_waits_for_the_movement_timer_and_keeps_power() {
             .path_runtime_mut()
             .start_movement(100, input["delay"].as_i64().unwrap() as i32);
         sim.session.set_binary_frame_for_test(100);
-        let grid = sim.path_grid.clone();
+        let grid = sim.map.path_grid.clone();
         sim.process_ground_locomotor_for_test(id, Some(&rules), grid.as_deref(), Some(&registry))
             .unwrap();
         let e = sim.substrate.entities.get(id).unwrap();
@@ -898,7 +898,7 @@ fn visit(
         .unwrap()
         .mission_leaf
         .set_foot_idle_entry_latch(0);
-    let grid = sim.path_grid.clone();
+    let grid = sim.map.path_grid.clone();
     sim.process_ground_locomotor_for_test(id, Some(rules), grid.as_deref(), Some(registry))
         .unwrap();
 }
@@ -931,10 +931,10 @@ fn forced_track_end_requests_its_own_cell_in_the_same_process() {
         sim.playfield_bounds(),
         sim.playfield_size_height(),
         &mut sim.substrate,
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        sim.overlay_grid.as_ref(),
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
         id,
         0x47,
         head,
@@ -1129,8 +1129,8 @@ fn after_active_rows_gate_the_same_call_continuation() {
                 &sim.session,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 id,
                 family,
                 &rules,
@@ -1427,7 +1427,7 @@ fn track_end_frame_spends_one_speed_budget() {
             .body_facing
             .snap(0x4000, 0);
         order(&mut sim, &rules, id, (20, 10));
-        let grid = sim.path_grid.clone();
+        let grid = sim.map.path_grid.clone();
         let progress = |sim: &Simulation| {
             let e = sim.substrate.entities.get(id).unwrap();
             let residual = if family == "drive" {

@@ -114,10 +114,10 @@ fn scene(recruitable: bool, tagged: bool) -> Option<Scene> {
     let ore = overlays.id_for_name("TIB01").expect("retail ore overlay");
     for y in 10..=16 {
         for x in 17..=21 {
-            let grid = sim.overlay_grid.as_mut().unwrap();
+            let grid = sim.map.overlay_grid.as_mut().unwrap();
             grid.place_overlay(x, y, ore, 11);
             grid.recalculate_runtime_cell(
-                sim.resolved_terrain.as_mut().unwrap(),
+                sim.map.resolved_terrain.as_mut().unwrap(),
                 &overlays,
                 (x, y),
             );
@@ -184,7 +184,7 @@ fn scene(recruitable: bool, tagged: bool) -> Option<Scene> {
 impl Scene {
     fn frame(&mut self) {
         let commands = take_due_commands(&self.sim.session, &mut self.sim.pending_commands);
-        let grid = path_grid_snapshot(&self.sim.path_grid);
+        let grid = path_grid_snapshot(&self.sim.map.path_grid);
         self.sim.advance_tick(
             &commands,
             Some(&self.rules),

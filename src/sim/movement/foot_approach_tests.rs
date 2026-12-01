@@ -326,7 +326,7 @@ fn tank_rules() -> RuleSet {
 /// Stamps the test catalog's DestroyableCliffs A tile (6x4, its four corners
 /// without image, so no cell holds them) with its top-left cell at (8, 9).
 fn stamp_destroyable_cliff(sim: &mut Simulation) {
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     terrain.test_install_destroyable_cliff_catalog(100);
     for row in 0..4u8 {
         for column in 0..6u8 {
@@ -365,7 +365,7 @@ fn the_destroyable_cliff_redirect_takes_the_nearest_imaged_cell() {
         assert_eq!(
             destroyable_cliff_nearest_cell(
                 sim.playfield_bounds(),
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 target,
                 own
             ),

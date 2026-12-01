@@ -193,7 +193,7 @@ fn armed_teleport_destination_requires_the_current_cell_inputs() {
     assert_eq!(super::super::motion_query::is_moving(actor), Some(true));
     let before = serde_json::to_value(&*actor).unwrap();
     let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
-    assert!(sim.resolved_terrain.is_none());
+    assert!(sim.map.resolved_terrain.is_none());
     assert!(
         !infantry_destination_inputs_available(
             &sim.substrate.entities,
@@ -202,8 +202,8 @@ fn armed_teleport_destination_requires_the_current_cell_inputs() {
             &sim.terrain_objects,
             &sim.session,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             id,
             NavTargetRef::cell(13, 10),
             &rules,

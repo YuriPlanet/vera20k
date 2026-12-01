@@ -72,7 +72,7 @@ fn ares_common_launch_constructs_hidden_anim_and_sound_only_on_admitted_fire() {
             .any(|name| name == "INVOKE")
     );
     let (mut sim, rules, owner, typ, _) = fixture_with_rules(rules, "Russians");
-    let ground = crate::sim::superweapon::deck_coords(sim.resolved_terrain.as_ref(), (15, 15));
+    let ground = crate::sim::superweapon::deck_coords(sim.map.resolved_terrain.as_ref(), (15, 15));
     assert!(fire(&mut sim, &rules, owner, typ, (15, 15)));
     let animations: Vec<_> = sim
         .anims()
@@ -401,7 +401,7 @@ fn designation_requires_own_unit_and_includes_the_range_boundary() {
             &sim.fog,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.power_states,
             &sim.super_weapons,
             &rules,
@@ -430,7 +430,7 @@ fn designation_requires_own_unit_and_includes_the_range_boundary() {
             &sim.fog,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.power_states,
             &sim.super_weapons,
             &rules,
@@ -450,7 +450,7 @@ fn designation_requires_own_unit_and_includes_the_range_boundary() {
             &sim.fog,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.power_states,
             &sim.super_weapons,
             &rules,
@@ -499,7 +499,7 @@ fn hostile_building_inhibits_only_while_powered_and_within_range() {
             &sim.fog,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.power_states,
             &sim.super_weapons,
             &rules,
@@ -519,7 +519,7 @@ fn hostile_building_inhibits_only_while_powered_and_within_range() {
             &sim.fog,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.power_states,
             &sim.super_weapons,
             &rules,
@@ -556,7 +556,7 @@ fn hostile_building_inhibits_only_while_powered_and_within_range() {
             &sim.fog,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.power_states,
             &sim.super_weapons,
             &rules,
@@ -773,7 +773,7 @@ fn mono_invalid_preflight_preserves_charge_health_and_observable_effects() {
                 &sim.fog,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
                 &sim.super_weapons,
                 &rules,
@@ -820,7 +820,7 @@ fn generic_warhead_range_requires_the_existing_provider_prerequisites() {
             &sim.fog,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.power_states,
             &sim.super_weapons,
             &rules,
@@ -845,7 +845,7 @@ fn generic_warhead_range_requires_the_existing_provider_prerequisites() {
             &sim.fog,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.power_states,
             &sim.super_weapons,
             &rules,
@@ -891,7 +891,7 @@ fn mono_player_and_ai_queries_keep_independent_requirements() {
             &sim.fog,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.power_states,
             &sim.super_weapons,
             &rules,

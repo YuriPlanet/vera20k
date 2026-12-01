@@ -847,6 +847,7 @@ mod tests {
             // Retain the arena's actual Clear speed costs and allocation;
             // only this supplied bridge cell differs from its initial map.
             let bridge_cell = sim
+                .map
                 .resolved_terrain
                 .as_mut()
                 .unwrap()
@@ -858,9 +859,9 @@ mod tests {
             bridge_cell.has_bridge_deck = supplied.has_bridge_deck;
             bridge_cell.bridge_walkable = supplied.bridge_walkable;
             bridge_cell.bridge_deck_level = supplied.bridge_deck_level;
-            *sim.bridge_state = Some(
+            *sim.map.bridge_state = Some(
                 crate::sim::bridge_state::BridgeRuntimeState::from_resolved_terrain(
-                    sim.resolved_terrain.as_ref().unwrap(),
+                    sim.map.resolved_terrain.as_ref().unwrap(),
                     true,
                     1500,
                 ),
@@ -870,12 +871,12 @@ mod tests {
                     sim.playfield_bounds(),
                     &sim.substrate.entities,
                     &sim.interner,
-                    &mut sim.zone_grid,
-                    &mut sim.path_grid,
-                    &mut sim.structure_navigation_cells,
-                    sim.resolved_terrain.as_ref(),
-                    sim.bridge_state.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    &mut sim.map.zone_grid,
+                    &mut sim.map.path_grid,
+                    &mut sim.map.structure_navigation_cells,
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.bridge_state.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     &rules
                 )
             );
@@ -942,8 +943,8 @@ mod tests {
                 alliances: &sim.house_alliances,
                 active_wave_links: &sim.active_wave_links,
                 houses: &sim.houses,
-                terrain: sim.resolved_terrain.as_ref(),
-                overlays: sim.overlay_grid.as_ref(),
+                terrain: sim.map.resolved_terrain.as_ref(),
+                overlays: sim.map.overlay_grid.as_ref(),
                 power_states: &sim.power_states,
                 rules: &rules,
                 fog: None,
@@ -983,9 +984,9 @@ mod tests {
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.house_alliances,
-                sim.resolved_terrain.as_ref(),
-                &sim.shared_cell_dummy,
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
             );
             // A deliberately supplied later committed position on clear
@@ -1025,7 +1026,8 @@ mod tests {
         };
         let rules = fixture.rules;
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 1);
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_mut()
             .unwrap()
             .cell_mut_for_test(10, 20)
@@ -1044,7 +1046,8 @@ mod tests {
         let id = sim.terrain_objects.cell_index()[&(10, 20)];
         let coord = sim.terrain_objects.objects()[&id].world_coord();
         assert_eq!(coord.z, 624);
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_mut()
             .unwrap()
             .cell_mut_for_test(10, 20)
@@ -1056,9 +1059,9 @@ mod tests {
             &sim.interner,
             &sim.terrain_objects,
             &sim.house_alliances,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
         );
         collision.rules = &rules;
@@ -1118,9 +1121,9 @@ mod tests {
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.house_alliances,
-                sim.resolved_terrain.as_ref(),
-                &sim.shared_cell_dummy,
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
             );
             collision.rules = &rules;
@@ -1288,9 +1291,9 @@ mod tests {
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.house_alliances,
-                sim.resolved_terrain.as_ref(),
-                &sim.shared_cell_dummy,
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
             )
             .ordinary_tail(
@@ -1375,10 +1378,10 @@ mod tests {
             }
             let mut terrain = ResolvedTerrainGrid::from_cells(8, 8, cells);
             terrain.test_set_native_allocated_cells(&allocated);
-            terrain.bind_shared_cell_dummy((*sim.shared_cell_dummy).clone());
+            terrain.bind_shared_cell_dummy((*sim.map.shared_cell_dummy).clone());
             terrain.set_projectile_water_set_base(row["water_base"].as_i64().unwrap_or(100) as i32);
-            *sim.resolved_terrain = Some(terrain);
-            *sim.overlay_grid = Some(overlays);
+            *sim.map.resolved_terrain = Some(terrain);
+            *sim.map.overlay_grid = Some(overlays);
             if row["source"].as_bool().unwrap_or(true) {
                 place(
                     &mut sim,
@@ -1494,9 +1497,9 @@ mod tests {
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.house_alliances,
-                sim.resolved_terrain.as_ref(),
-                &sim.shared_cell_dummy,
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
             );
             world.rules = &rules;
@@ -1506,7 +1509,7 @@ mod tests {
                 "original shared row {index}: {row}"
             );
             assert_eq!(
-                sim.shared_cell_dummy.snapshot().coord,
+                sim.map.shared_cell_dummy.snapshot().coord,
                 (
                     row["dummy_coord"][0].as_i64().unwrap() as i32,
                     row["dummy_coord"][1].as_i64().unwrap() as i32
@@ -1582,9 +1585,9 @@ mod tests {
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.house_alliances,
-                sim.resolved_terrain.as_ref(),
-                &sim.shared_cell_dummy,
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
             );
             world.rules = &rules;
@@ -1620,9 +1623,9 @@ mod tests {
                 &mut sim.lifecycle_test_events,
                 &mut sim.projectiles,
                 &mut sim.waves,
-                sim.resolved_terrain.as_ref(),
-                &sim.shared_cell_dummy,
-                sim.smudge_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
+                sim.map.smudge_grid.as_ref(),
                 sim.session.binary_frame(),
                 id,
                 spawn,
@@ -1637,8 +1640,8 @@ mod tests {
                 &sim.interner,
                 &sim.house_alliances,
                 &sim.projectiles,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 100,
                 placement,
                 &rules
@@ -1652,8 +1655,8 @@ mod tests {
                 &sim.interner,
                 &sim.house_alliances,
                 &sim.projectiles,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 101,
                 placement,
                 &rules
@@ -1723,9 +1726,9 @@ mod tests {
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.house_alliances,
-                sim.resolved_terrain.as_ref(),
-                &sim.shared_cell_dummy,
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
             );
             world.rules = &rules;
@@ -1786,18 +1789,21 @@ mod tests {
                 &mut sim.terrain_objects,
                 &mut sim.houses,
                 &mut sim.movement_pass_cache,
-                &mut sim.resolved_terrain,
-                &mut sim.shared_cell_dummy,
-                &mut sim.real_cell_bridge_flags_0x1180,
-                &mut sim.dynamic_terrain_cells,
-                &mut sim.ice_cracks,
+                &mut sim.map.resolved_terrain,
+                &mut sim.map.shared_cell_dummy,
+                &mut sim.map.real_cell_bridge_flags_0x1180,
+                &mut sim.map.dynamic_terrain_cells,
+                &mut sim.map.ice_cracks,
                 ResolvedTerrainGrid::from_cells(32, 32, cells),
             );
             let target = if row["dummy"].as_bool().unwrap() {
-                sim.shared_cell_dummy
+                sim.map
+                    .shared_cell_dummy
                     .stamp_coord(i32::from(cell_x), i32::from(cell_y));
-                sim.shared_cell_dummy.set_level_slope(level, slope);
-                sim.shared_cell_dummy.test_set_retained_bridge_flags(flags);
+                sim.map.shared_cell_dummy.set_level_slope(level, slope);
+                sim.map
+                    .shared_cell_dummy
+                    .test_set_retained_bridge_flags(flags);
                 ProjectileTarget::DummyCell
             } else {
                 ProjectileTarget::Cell {
@@ -1825,9 +1831,9 @@ mod tests {
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.house_alliances,
-                sim.resolved_terrain.as_ref(),
-                &sim.shared_cell_dummy,
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
             )
             .impact_ladder(projectile, location);
@@ -1862,9 +1868,9 @@ mod tests {
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            sim.smudge_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            sim.map.smudge_grid.as_ref(),
             sim.session.binary_frame(),
             100,
             shot,
@@ -1937,15 +1943,15 @@ mod tests {
             install_native_size_terrain(
                 &mut sim.playfield_bounds,
                 &mut sim.playfield_size_height,
-                &mut sim.resolved_terrain,
-                &sim.shared_cell_dummy,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
                 &mut sim.playfield_revision,
                 8,
                 8,
             );
             let mut overlays = crate::sim::overlay_grid::OverlayGrid::new(24, 24);
             overlays.place_overlay(5, 5, 0, 0);
-            *sim.overlay_grid = Some(overlays);
+            *sim.map.overlay_grid = Some(overlays);
             if source_present {
                 place(
                     &mut sim,
@@ -1989,6 +1995,7 @@ mod tests {
             assert_eq!(
                 runtime
                     .simulation
+                    .map
                     .overlay_grid
                     .as_ref()
                     .unwrap()
@@ -2027,28 +2034,28 @@ mod tests {
             install_native_size_terrain(
                 &mut sim.playfield_bounds,
                 &mut sim.playfield_size_height,
-                &mut sim.resolved_terrain,
-                &sim.shared_cell_dummy,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
                 &mut sim.playfield_revision,
                 16,
                 16,
             );
-            let terrain = sim.resolved_terrain.as_ref().unwrap().clone();
+            let terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
             crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map(
                 &mut sim.terrain_objects,
                 &mut sim.houses,
                 &mut sim.movement_pass_cache,
-                &mut sim.resolved_terrain,
-                &mut sim.shared_cell_dummy,
-                &mut sim.real_cell_bridge_flags_0x1180,
-                &mut sim.dynamic_terrain_cells,
-                &mut sim.ice_cracks,
+                &mut sim.map.resolved_terrain,
+                &mut sim.map.shared_cell_dummy,
+                &mut sim.map.real_cell_bridge_flags_0x1180,
+                &mut sim.map.dynamic_terrain_cells,
+                &mut sim.map.ice_cracks,
                 terrain.clone(),
             );
             let mut overlays =
                 crate::sim::overlay_grid::OverlayGrid::new(terrain.width(), terrain.height());
             overlays.place_overlay(12, 12, 0, 0);
-            *sim.overlay_grid = Some(overlays);
+            *sim.map.overlay_grid = Some(overlays);
             let source = sim.substrate.allocate_stable_id();
             place(
                 &mut sim,
@@ -2085,9 +2092,9 @@ mod tests {
                 &mut sim.lifecycle_test_events,
                 &mut sim.projectiles,
                 &mut sim.waves,
-                sim.resolved_terrain.as_ref(),
-                &sim.shared_cell_dummy,
-                sim.smudge_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
+                sim.map.smudge_grid.as_ref(),
                 sim.session.binary_frame(),
                 id,
                 shot,
@@ -2166,8 +2173,8 @@ mod tests {
             crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load(
                 &mut restored.interner,
                 &restored.terrain_objects,
-                &mut restored.resolved_terrain,
-                &restored.shared_cell_dummy,
+                &mut restored.map.resolved_terrain,
+                &restored.map.shared_cell_dummy,
                 &mut restored.bridge_explosions,
                 &mut restored.metallic_debris,
                 &mut restored.terrain_speed_config,
@@ -2223,6 +2230,7 @@ mod tests {
                 assert_eq!(
                     resumed
                         .simulation
+                        .map
                         .overlay_grid
                         .as_ref()
                         .unwrap()
@@ -2238,6 +2246,7 @@ mod tests {
                 assert_eq!(
                     runtime
                         .simulation
+                        .map
                         .overlay_grid
                         .as_ref()
                         .unwrap()
@@ -2248,6 +2257,7 @@ mod tests {
                 assert_eq!(
                     resumed
                         .simulation
+                        .map
                         .overlay_grid
                         .as_ref()
                         .unwrap()
@@ -2273,8 +2283,8 @@ mod tests {
                 install_native_size_terrain(
                     &mut sim.playfield_bounds,
                     &mut sim.playfield_size_height,
-                    &mut sim.resolved_terrain,
-                    &sim.shared_cell_dummy,
+                    &mut sim.map.resolved_terrain,
+                    &sim.map.shared_cell_dummy,
                     &mut sim.playfield_revision,
                     16,
                     16,
@@ -2384,25 +2394,25 @@ mod tests {
             install_native_size_terrain(
                 &mut sim.playfield_bounds,
                 &mut sim.playfield_size_height,
-                &mut sim.resolved_terrain,
-                &sim.shared_cell_dummy,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
                 &mut sim.playfield_revision,
                 16,
                 16,
             );
-            let terrain_template = sim.resolved_terrain.as_ref().unwrap().clone();
+            let terrain_template = sim.map.resolved_terrain.as_ref().unwrap().clone();
             crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map(
                 &mut sim.terrain_objects,
                 &mut sim.houses,
                 &mut sim.movement_pass_cache,
-                &mut sim.resolved_terrain,
-                &mut sim.shared_cell_dummy,
-                &mut sim.real_cell_bridge_flags_0x1180,
-                &mut sim.dynamic_terrain_cells,
-                &mut sim.ice_cracks,
+                &mut sim.map.resolved_terrain,
+                &mut sim.map.shared_cell_dummy,
+                &mut sim.map.real_cell_bridge_flags_0x1180,
+                &mut sim.map.dynamic_terrain_cells,
+                &mut sim.map.ice_cracks,
                 terrain_template.clone(),
             );
-            *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(
+            *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(
                 terrain_template.width(),
                 terrain_template.height(),
             ));
@@ -2561,8 +2571,8 @@ mod tests {
             crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load(
                 &mut restored.interner,
                 &restored.terrain_objects,
-                &mut restored.resolved_terrain,
-                &restored.shared_cell_dummy,
+                &mut restored.map.resolved_terrain,
+                &restored.map.shared_cell_dummy,
                 &mut restored.bridge_explosions,
                 &mut restored.metallic_debris,
                 &mut restored.terrain_speed_config,
@@ -2641,8 +2651,8 @@ mod tests {
         install_native_size_terrain(
             &mut sim.playfield_bounds,
             &mut sim.playfield_size_height,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
             &mut sim.playfield_revision,
             2,
             3,
@@ -2728,7 +2738,7 @@ mod tests {
 
         let mut sim = Simulation::new();
         install_common_raw_terrain(&mut sim, 8, 8, 0, None);
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         let anchor = terrain.native_cell_identity((2, 2));
         terrain.write_native_cell_flags(anchor, BRIDGE_FLAG_ANCHOR_SELF | BRIDGE_FLAG_STRUCTURAL);
         terrain.set_authored_high_bridge_deck(anchor, 8);
@@ -2752,9 +2762,9 @@ mod tests {
             &sim.interner,
             &sim.terrain_objects,
             &sim.house_alliances,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
         )
         .ordinary_geometry(sim.projectiles.get(100).unwrap(), motion);
@@ -2764,7 +2774,7 @@ mod tests {
             ProjectileCoord::new(770, 640, 832)
         );
 
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         terrain.set_authored_high_bridge_deck(anchor, 4);
         terrain.cell_mut_for_test(3, 2).unwrap().level = 4;
         let (resolved, impact) = world(
@@ -2773,9 +2783,9 @@ mod tests {
             &sim.interner,
             &sim.terrain_objects,
             &sim.house_alliances,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
         )
         .ordinary_geometry(sim.projectiles.get(100).unwrap(), motion);
@@ -2797,7 +2807,8 @@ mod tests {
             let mut sim = Simulation::new();
             install_common_raw_terrain(&mut sim, 8, 8, 0, None);
             let cell = &row["cells"]["2,2"];
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_mut()
                 .unwrap()
                 .cell_mut_for_test(2, 2)
@@ -2808,7 +2819,7 @@ mod tests {
             if overlay >= 0 {
                 let mut grid = crate::sim::overlay_grid::OverlayGrid::new(8, 8);
                 grid.place_overlay(2, 2, overlay as u8, 0);
-                *sim.overlay_grid = Some(grid);
+                *sim.map.overlay_grid = Some(grid);
             }
             if row["source"].as_bool().unwrap_or(true) {
                 place(
@@ -2874,9 +2885,9 @@ mod tests {
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.house_alliances,
-                sim.resolved_terrain.as_ref(),
-                &sim.shared_cell_dummy,
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
             );
             world.rules = &rules;

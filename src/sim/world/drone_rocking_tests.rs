@@ -596,12 +596,12 @@ fn stock_terror_drone_internal_restore_keeps_rock_and_restarts_its_bite_timer() 
     rebuild_caches_after_load(
         &mut loaded.interner,
         &loaded.terrain_objects,
-        &mut loaded.resolved_terrain,
-        &loaded.shared_cell_dummy,
+        &mut loaded.map.resolved_terrain,
+        &loaded.map.shared_cell_dummy,
         &mut loaded.bridge_explosions,
         &mut loaded.metallic_debris,
         &mut loaded.terrain_speed_config,
-        (*scene.sim.resolved_terrain).clone().unwrap(),
+        (*scene.sim.map.resolved_terrain).clone().unwrap(),
         (*scene.sim.terrain_speed_config).clone(),
         &scene.rules,
     );
@@ -610,12 +610,12 @@ fn stock_terror_drone_internal_restore_keeps_rock_and_restarts_its_bite_timer() 
         loaded.playfield_bounds(),
         &loaded.substrate.entities,
         &loaded.interner,
-        &mut loaded.zone_grid,
-        &mut loaded.path_grid,
-        &mut loaded.structure_navigation_cells,
-        loaded.resolved_terrain.as_ref(),
-        loaded.bridge_state.as_ref(),
-        loaded.overlay_grid.as_ref(),
+        &mut loaded.map.zone_grid,
+        &mut loaded.map.path_grid,
+        &mut loaded.map.structure_navigation_cells,
+        loaded.map.resolved_terrain.as_ref(),
+        loaded.map.bridge_state.as_ref(),
+        loaded.map.overlay_grid.as_ref(),
         &scene.rules
     ));
     scene.sim = loaded;
@@ -916,7 +916,7 @@ fn stock_drone_monotonic_bites_match_native_state_rng_spark_births_and_flh() {
     assert!(parasite_can_infect(
         &scene.sim.substrate.entities,
         &scene.sim.interner,
-        scene.sim.resolved_terrain.as_ref(),
+        scene.sim.map.resolved_terrain.as_ref(),
         scene.drone,
         Some(scene.tank),
         &scene.rules
@@ -1051,7 +1051,7 @@ fn stock_drone_monotonic_bites_match_native_state_rng_spark_births_and_flh() {
                 &scene.sim.substrate.entities,
                 &scene.sim.interner,
                 &scene.sim.terrain_objects,
-                scene.sim.resolved_terrain.as_ref(),
+                scene.sim.map.resolved_terrain.as_ref(),
                 scene.sim.session.binary_frame(),
                 &scene.rules,
                 &crate::sim::combat::fire_coord::FireSource::of_entity(target),

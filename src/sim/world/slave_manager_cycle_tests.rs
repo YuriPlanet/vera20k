@@ -23,7 +23,7 @@ use crate::sim::world::world_commands::can_issue_local_command;
 use crate::sim::world::world_commands::takes_rally_point;
 
 fn frame(s: &mut SlaveScene) {
-    let grid = path_grid_snapshot(&s.scene.sim.path_grid);
+    let grid = path_grid_snapshot(&s.scene.sim.map.path_grid);
     let commands = take_due_commands(&s.scene.sim.session, &mut s.scene.sim.pending_commands);
     s.scene.sim.advance_tick(
         &commands,
@@ -303,8 +303,8 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
         &s.scene.sim.interner,
         &s.scene.sim.session,
         &s.scene.sim.houses,
-        s.scene.sim.resolved_terrain.as_ref(),
-        s.scene.sim.overlay_grid.as_ref(),
+        s.scene.sim.map.resolved_terrain.as_ref(),
+        s.scene.sim.map.overlay_grid.as_ref(),
         &move_order,
         &s.scene.rules
     ));
@@ -318,8 +318,8 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
         &s.scene.sim.interner,
         &s.scene.sim.session,
         &s.scene.sim.houses,
-        s.scene.sim.resolved_terrain.as_ref(),
-        s.scene.sim.overlay_grid.as_ref(),
+        s.scene.sim.map.resolved_terrain.as_ref(),
+        s.scene.sim.map.overlay_grid.as_ref(),
         &move_order,
         &s.scene.rules
     ));
@@ -885,9 +885,9 @@ fn a_player_cell_order_relocates_a_refinery_with_its_existing_slave_manager() {
             &s.scene.sim.terrain_objects,
             &s.scene.sim.session,
             &s.scene.sim.houses,
-            s.scene.sim.zone_grid.as_ref(),
-            s.scene.sim.resolved_terrain.as_ref(),
-            s.scene.sim.overlay_grid.as_ref(),
+            s.scene.sim.map.zone_grid.as_ref(),
+            s.scene.sim.map.resolved_terrain.as_ref(),
+            s.scene.sim.map.overlay_grid.as_ref(),
             old,
             (24, 13),
             &s.scene.rules,

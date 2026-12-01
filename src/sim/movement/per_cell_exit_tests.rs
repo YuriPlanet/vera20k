@@ -91,7 +91,7 @@ fn a_promoted_grizzly_leaving_the_playfield_uninitializes_and_expires_targets() 
     assert!(!crate::sim::cell_rect::cell_is_in_playfield_height_aware(
         (20, 20),
         sim.playfield_bounds(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     ));
     let health = sim.substrate.entities.get(id).unwrap().health.current();
     // Native PointerExpired7079D1..707A0D shortens a targeter's still-long
@@ -324,7 +324,7 @@ fn a_retail_grizzly_team_walks_out_and_retires_through_the_production_tick() {
         },
     );
     sim.team_script_vm.seek_line_for_test(team, 0);
-    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+    let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     let mut moved = false;
     let mut last = None;
     for _ in 0..600 {

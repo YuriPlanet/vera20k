@@ -502,8 +502,8 @@ pub(super) mod tests {
 
     pub(in crate::sim::particles) fn one_cell_sim(cell: ResolvedTerrainCell) -> Simulation {
         let mut sim = Simulation::new();
-        *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(1, 1, vec![cell]));
-        *sim.overlay_grid = Some(OverlayGrid::new(1, 1));
+        *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(1, 1, vec![cell]));
+        *sim.map.overlay_grid = Some(OverlayGrid::new(1, 1));
         sim
     }
 
@@ -577,7 +577,8 @@ pub(super) mod tests {
         let mut cell = terrain_cell(0, 0);
         cell.level = 2;
         let sim = one_cell_sim(cell);
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_ref()
             .unwrap()
             .shared_cell_dummy()
@@ -587,8 +588,8 @@ pub(super) mod tests {
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &rules,
         )
         .unwrap()
@@ -596,7 +597,8 @@ pub(super) mod tests {
         .unwrap();
         assert_eq!(aliased.ground_z, 208);
         assert_eq!(
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_ref()
                 .unwrap()
                 .shared_cell_dummy()
@@ -615,12 +617,12 @@ pub(super) mod tests {
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &rules,
         )
         .unwrap();
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         let motion = motion_between(IVec3::new(0, 0, 200), IVec3::new(256, 0, 200));
         let mut transcript = Vec::new();
 
@@ -654,12 +656,12 @@ pub(super) mod tests {
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &rules,
         )
         .unwrap();
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         let motion = motion_between(IVec3::new(0, 0, 20), IVec3::new(256, 0, -100));
         let mut transcript = Vec::new();
 
@@ -686,15 +688,15 @@ pub(super) mod tests {
     #[test]
     fn gsi_04_03_dummy_collision_uses_exact_nonzero_slope_and_candidate_restamp() {
         let sim = one_cell_sim(terrain_cell(0, 0));
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         terrain.test_set_dummy_cell_level_slope(0, 5);
         let rules = empty_rules();
         let world = SparkCollisionWorld::new(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &rules,
         )
         .unwrap();
@@ -726,12 +728,12 @@ pub(super) mod tests {
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &rules,
         )
         .unwrap();
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         let motion = motion_between(IVec3::new(512, 0, 200), IVec3::new(256, 0, 200));
         let mut transcript = Vec::new();
 
@@ -762,12 +764,12 @@ pub(super) mod tests {
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &rules,
         )
         .unwrap();
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         let motion = motion_between(IVec3::new(256, 0, 200), IVec3::new(0, 0, 200));
         let mut transcript = Vec::new();
 
@@ -804,7 +806,8 @@ pub(super) mod tests {
             1,
             "Solid",
         );
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_mut()
             .unwrap()
             .cell_mut_for_test(0, 0)
@@ -813,12 +816,12 @@ pub(super) mod tests {
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &rules,
         )
         .unwrap();
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         let motion = motion_between(IVec3::new(0, 0, 100), IVec3::new(256, 0, 100));
         let (facts, transcript) = world.query_with_transcript(motion).unwrap();
 
@@ -839,7 +842,8 @@ pub(super) mod tests {
     #[test]
     fn gsi_04_03_candidate_real_keeps_wall_after_old_dummy_restamp() {
         let mut sim = one_cell_sim(terrain_cell(0, 0));
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_mut()
             .unwrap()
             .cell_mut_for_test(0, 0)
@@ -849,12 +853,12 @@ pub(super) mod tests {
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &rules,
         )
         .unwrap();
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         let motion = motion_between(IVec3::new(256, 0, 100), IVec3::new(0, 0, 100));
         let (facts, transcript) = world.query_with_transcript(motion).unwrap();
 
@@ -876,8 +880,8 @@ pub(super) mod tests {
     #[test]
     fn gsi_04_03_dummy_structural_no_crossing_skips_old_and_slope_selection() {
         let mut sim = one_cell_sim(terrain_cell(0, 0));
-        *sim.overlay_grid = None;
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        *sim.map.overlay_grid = None;
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         terrain
             .shared_cell_dummy()
             .set_bridge_flags_0x1180(BRIDGE_FLAG_STRUCTURAL);
@@ -886,8 +890,8 @@ pub(super) mod tests {
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &rules,
         )
         .unwrap();
@@ -918,14 +922,14 @@ pub(super) mod tests {
     #[test]
     fn gsi_04_03_overlay_and_slope_dependencies_are_lazy() {
         let mut sim = one_cell_sim(terrain_cell(0, 0));
-        *sim.overlay_grid = None;
+        *sim.map.overlay_grid = None;
         let rules = empty_rules();
         let world = SparkCollisionWorld::new(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &rules,
         )
         .unwrap();
@@ -957,13 +961,13 @@ pub(super) mod tests {
             None,
             CellListInsertion::AppendBuilding,
         );
-        *corrupt.overlay_grid = None;
+        *corrupt.map.overlay_grid = None;
         let world = SparkCollisionWorld::new(
             &corrupt.substrate.occupancy,
             &corrupt.substrate.entities,
             &corrupt.interner,
-            corrupt.resolved_terrain.as_ref(),
-            corrupt.overlay_grid.as_ref(),
+            corrupt.map.resolved_terrain.as_ref(),
+            corrupt.map.overlay_grid.as_ref(),
             &rules,
         )
         .unwrap();
@@ -985,13 +989,13 @@ pub(super) mod tests {
             1,
             "Solid",
         );
-        *accepted.overlay_grid = None;
+        *accepted.map.overlay_grid = None;
         let facts = SparkCollisionWorld::new(
             &accepted.substrate.occupancy,
             &accepted.substrate.entities,
             &accepted.interner,
-            accepted.resolved_terrain.as_ref(),
-            accepted.overlay_grid.as_ref(),
+            accepted.map.resolved_terrain.as_ref(),
+            accepted.map.overlay_grid.as_ref(),
             &rules,
         )
         .unwrap()
@@ -1015,15 +1019,15 @@ pub(super) mod tests {
         let anchor = terrain.native_cell_identity((0, 0));
         terrain.set_authored_high_bridge_deck(anchor, 10);
         let mut sim = Simulation::new();
-        *sim.resolved_terrain = Some(terrain);
+        *sim.map.resolved_terrain = Some(terrain);
         let rules = empty_rules();
         let motion = motion_between(IVec3::new(255, 0, 1050), IVec3::new(256, 0, 1030));
         let world = SparkCollisionWorld::new(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &rules,
         )
         .unwrap();
@@ -1035,8 +1039,8 @@ pub(super) mod tests {
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
                 &sim.interner,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &rules,
                 motion.old_coords,
                 motion.candidate_coords
@@ -1044,7 +1048,7 @@ pub(super) mod tests {
             .unwrap()
         );
         assert_eq!(
-            smoke_bridge_deck(sim.resolved_terrain.as_ref(), motion.old_coords).unwrap(),
+            smoke_bridge_deck(sim.map.resolved_terrain.as_ref(), motion.old_coords).unwrap(),
             Some(1040)
         );
     }
@@ -1062,14 +1066,14 @@ pub(super) mod tests {
             None,
             CellListInsertion::AppendBuilding,
         );
-        *sim.overlay_grid = None;
+        *sim.map.overlay_grid = None;
         let rules = empty_rules();
         let world = SparkCollisionWorld::new(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &rules,
         )
         .unwrap();
@@ -1099,14 +1103,14 @@ pub(super) mod tests {
             ResolvedTerrainGrid::from_cells(2, 1, vec![terrain_cell(0, 0), terrain_cell(1, 0)]);
         terrain.test_set_native_allocated_cells(&[(0, 0)]);
         let mut sim = Simulation::new();
-        *sim.resolved_terrain = Some(terrain);
+        *sim.map.resolved_terrain = Some(terrain);
         let rules = empty_rules();
         let world = SparkCollisionWorld::new(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &rules,
         )
         .unwrap();
@@ -1136,13 +1140,13 @@ pub(super) mod tests {
         );
         // Original62C88A branches on a null Building, not on its later virtual80
         // answer. A nonnull excluded Building must suppress even a wall read.
-        *sim.overlay_grid = None;
+        *sim.map.overlay_grid = None;
         let facts = SparkCollisionWorld::new(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &rules,
         )
         .unwrap()
@@ -1184,8 +1188,8 @@ pub(super) mod tests {
             &ordered.substrate.occupancy,
             &ordered.substrate.entities,
             &ordered.interner,
-            ordered.resolved_terrain.as_ref(),
-            ordered.overlay_grid.as_ref(),
+            ordered.map.resolved_terrain.as_ref(),
+            ordered.map.overlay_grid.as_ref(),
             &rules,
         )
         .unwrap();
@@ -1203,8 +1207,8 @@ pub(super) mod tests {
             &solid.substrate.occupancy,
             &solid.substrate.entities,
             &solid.interner,
-            solid.resolved_terrain.as_ref(),
-            solid.overlay_grid.as_ref(),
+            solid.map.resolved_terrain.as_ref(),
+            solid.map.overlay_grid.as_ref(),
             &rules,
         )
         .unwrap();
@@ -1222,8 +1226,8 @@ pub(super) mod tests {
             &fence.substrate.occupancy,
             &fence.substrate.entities,
             &fence.interner,
-            fence.resolved_terrain.as_ref(),
-            fence.overlay_grid.as_ref(),
+            fence.map.resolved_terrain.as_ref(),
+            fence.map.overlay_grid.as_ref(),
             &rules,
         )
         .unwrap();

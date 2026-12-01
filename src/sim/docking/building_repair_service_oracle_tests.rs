@@ -193,7 +193,7 @@ impl Scene {
         let archive = unit.archive_target().map(NavTargetRef::from);
         let at = crate::sim::movement::ground_pose::object_get_coords(
             unit,
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
         );
         let destination = unit
             .locomotor
@@ -261,16 +261,16 @@ impl Scene {
             .as_building()
             .unwrap()
             .repair_progress();
-        let terrain = self.sim.resolved_terrain.as_ref().unwrap().clone();
-        let path = path_grid_snapshot(&self.sim.path_grid);
+        let terrain = self.sim.map.resolved_terrain.as_ref().unwrap().clone();
+        let path = path_grid_snapshot(&self.sim.map.path_grid);
         let bytes = GameSnapshot::save(&self.sim, 0, 0, "repair progress continuation", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
         restored.restore_after_snapshot_load().unwrap();
         rebuild_caches_after_load(
             &mut restored.interner,
             &restored.terrain_objects,
-            &mut restored.resolved_terrain,
-            &restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &restored.map.shared_cell_dummy,
             &mut restored.bridge_explosions,
             &mut restored.metallic_debris,
             &mut restored.terrain_speed_config,
@@ -278,7 +278,7 @@ impl Scene {
             crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
             &self.rules,
         );
-        install_fixture_path_grid(&mut restored.path_grid, path.as_deref());
+        install_fixture_path_grid(&mut restored.map.path_grid, path.as_deref());
         assert_eq!(
             *restored
                 .substrate
@@ -339,7 +339,7 @@ fn scene(golden: &Value, row: &Value) -> Scene {
         }
     }
     let path = PathGrid::from_resolved_terrain(&terrain);
-    *sim.zone_grid = Some(
+    *sim.map.zone_grid = Some(
         crate::sim::pathfinding::zone_map::ZoneGrid::build_with_native_map_context(
             &path,
             &terrain,
@@ -349,17 +349,17 @@ fn scene(golden: &Value, row: &Value) -> Scene {
         )
         .into(),
     );
-    *sim.path_grid = Some(Arc::new(path));
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    *sim.map.path_grid = Some(Arc::new(path));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
     install_resolved_terrain_for_new_map(
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         terrain,
     );
     // Native scenes supply an existing human House and empty storage before
@@ -409,7 +409,7 @@ fn scene(golden: &Value, row: &Value) -> Scene {
         // and then this raw current-cell prior. In high_bridge_current_cell,
         // bit100 at8,10 lies inside the depot's6,9 3x3 foundation and must not
         // be misused as an input to a new Building CanPlaceAt transaction.
-        let mut terrain = sim.resolved_terrain.take().unwrap();
+        let mut terrain = sim.map.resolved_terrain.take().unwrap();
         let identity = terrain.native_cell_identity((int(&cell[0]) as i16, int(&cell[1]) as i16));
         terrain
             .write_native_cell_flags(identity, row["raw_current_flags"].as_u64().unwrap() as u32);
@@ -417,11 +417,11 @@ fn scene(golden: &Value, row: &Value) -> Scene {
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
             terrain,
         );
     }
@@ -692,11 +692,11 @@ fn native_pending_entry_and_radio_lifecycle_use_shared_command_owners() {
                     &mut scene.sim.sound_events,
                     &scene.sim.team_script_vm,
                     &scene.sim.houses,
-                    scene.sim.zone_grid.as_ref(),
-                    &scene.sim.path_grid,
-                    &scene.sim.resolved_terrain,
-                    &scene.sim.shared_cell_dummy,
-                    scene.sim.overlay_grid.as_ref(),
+                    scene.sim.map.zone_grid.as_ref(),
+                    &scene.sim.map.path_grid,
+                    &scene.sim.map.resolved_terrain,
+                    &scene.sim.map.shared_cell_dummy,
+                    scene.sim.map.overlay_grid.as_ref(),
                     &scene.sim.ares_firestorm,
                     &scene.sim.ares_tunnels,
                     &scene.sim.trigger_runtime,
@@ -1068,11 +1068,11 @@ fn native_unit_destination_power_tail_uses_raw_cell_and_shared_setters() {
                 &mut scene.sim.sound_events,
                 &scene.sim.team_script_vm,
                 &scene.sim.houses,
-                scene.sim.zone_grid.as_ref(),
-                &scene.sim.path_grid,
-                &scene.sim.resolved_terrain,
-                &scene.sim.shared_cell_dummy,
-                scene.sim.overlay_grid.as_ref(),
+                scene.sim.map.zone_grid.as_ref(),
+                &scene.sim.map.path_grid,
+                &scene.sim.map.resolved_terrain,
+                &scene.sim.map.shared_cell_dummy,
+                scene.sim.map.overlay_grid.as_ref(),
                 &scene.sim.ares_firestorm,
                 &scene.sim.ares_tunnels,
                 &scene.sim.trigger_runtime,

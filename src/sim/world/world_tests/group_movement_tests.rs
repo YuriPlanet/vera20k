@@ -40,20 +40,20 @@ fn stacking_navigation_world(rules: RuleSet, size: u16) -> (Simulation, RuleSet,
         off_108: 512,
     });
     *sim.playfield_size_height = Some(i32::from(size));
-    *sim.resolved_terrain = Some(gsi_04_10_clear_terrain(size, size));
+    *sim.map.resolved_terrain = Some(gsi_04_10_clear_terrain(size, size));
     assert!(rebuild_dynamic_navigation(
         sim.playfield_bounds(),
         &sim.substrate.entities,
         &sim.interner,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        sim.resolved_terrain.as_ref(),
-        sim.bridge_state.as_ref(),
-        sim.overlay_grid.as_ref(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &rules
     ));
-    let grid = PathGrid::clone(&path_grid_snapshot(&sim.path_grid).expect("navigation built"));
+    let grid = PathGrid::clone(&path_grid_snapshot(&sim.map.path_grid).expect("navigation built"));
     (sim, rules, grid)
 }
 
@@ -328,7 +328,7 @@ fn parked_friendly_on_the_route_is_scattered_out_of_the_way() {
             hover: Some(crate::util::native_x87::NativeF32Bits::POSITIVE_ZERO),
             winged: Some(crate::util::native_x87::NativeF32Bits::ONE),
         };
-        let terrain = sim.resolved_terrain.as_mut().expect("stacking terrain");
+        let terrain = sim.map.resolved_terrain.as_mut().expect("stacking terrain");
         for ry in (0..24).filter(|&ry| ry != PARKED_AT.1) {
             let cell = terrain
                 .cell_mut_for_test(PARKED_AT.0, ry)
@@ -347,15 +347,16 @@ fn parked_friendly_on_the_route_is_scattered_out_of_the_way() {
         sim.playfield_bounds(),
         &sim.substrate.entities,
         &sim.interner,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        sim.resolved_terrain.as_ref(),
-        sim.bridge_state.as_ref(),
-        sim.overlay_grid.as_ref(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &rules
     ));
-    let grid = PathGrid::clone(&path_grid_snapshot(&sim.path_grid).expect("navigation rebuilt"));
+    let grid =
+        PathGrid::clone(&path_grid_snapshot(&sim.map.path_grid).expect("navigation rebuilt"));
 
     let mover = sim
         .spawn_object("MTNK", "Americans", 6, 8, 64, &rules)
@@ -457,7 +458,7 @@ fn unit_route_beside_building(
         let e = sim.substrate.entities.get_mut(tank).unwrap();
         e.seldom.radio_contacts.insert(building_id);
     }
-    let grid = PathGrid::clone(&path_grid_snapshot(&sim.path_grid).expect("navigation built"));
+    let grid = PathGrid::clone(&path_grid_snapshot(&sim.map.path_grid).expect("navigation built"));
     sim.substrate
         .mission_assign_exact(tank, MissionId::from_known(MissionType::Move), 0)
         .unwrap();
@@ -1087,9 +1088,9 @@ fn repro_group_move_of_eight_vehicles_to_one_cell() {
         &sim.house_alliances,
         &sim.team_script_vm,
         &sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_firestorm,
         &mut staged,
         &rules,
@@ -1261,9 +1262,9 @@ fn repro_group_move_short_range_traces_every_tick() {
         &sim.house_alliances,
         &sim.team_script_vm,
         &sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_firestorm,
         &mut staged,
         &rules,
@@ -1362,7 +1363,7 @@ fn stacking_cell_entry_verdict(
     rx: u16,
     ry: u16,
 ) -> String {
-    let Some(terrain) = sim.resolved_terrain.as_ref() else {
+    let Some(terrain) = sim.map.resolved_terrain.as_ref() else {
         return "<no terrain>".to_string();
     };
     let cell = terrain.native_cell_identity((rx as i16, ry as i16));
@@ -1381,8 +1382,8 @@ fn stacking_cell_entry_verdict(
         &sim.house_alliances,
         &sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_firestorm,
         mover,
         cell,
@@ -1434,9 +1435,9 @@ fn repro_two_moving_vehicles_pass_through_each_other() {
         &sim.house_alliances,
         &sim.team_script_vm,
         &sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_firestorm,
         &mut staged,
         &rules,
@@ -1966,9 +1967,9 @@ fn group_spread(sim: &Simulation, rules: &RuleSet, ids: &[u64]) -> Vec<(u16, u16
         &sim.house_alliances,
         &sim.team_script_vm,
         &sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_firestorm,
         &mut staged,
         rules,
@@ -1999,7 +2000,8 @@ fn a_group_spread_asks_each_members_can_enter_cell_at_the_target_height() {
     let Some((mut sim, rules, _)) = stacking_world(32) else {
         return;
     };
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .cell_mut_for_test(20, 20)
@@ -2077,6 +2079,7 @@ fn a_group_spread_asks_infantry_with_a_flagged_targets_deck_height() {
         return;
     };
     let target = sim
+        .map
         .resolved_terrain
         .as_mut()
         .unwrap()

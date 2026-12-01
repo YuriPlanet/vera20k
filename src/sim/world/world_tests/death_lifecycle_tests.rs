@@ -115,8 +115,8 @@ fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
 
         let mut overlays = crate::sim::overlay_grid::OverlayGrid::new(16, 16);
         overlays.place_overlay(8, 5, 0, 0);
-        *sim.overlay_grid = Some(overlays);
-        *sim.resolved_terrain = Some(crate::sim::tiberium::test_support::flat_terrain(16, 16));
+        *sim.map.overlay_grid = Some(overlays);
+        *sim.map.resolved_terrain = Some(crate::sim::tiberium::test_support::flat_terrain(16, 16));
         let detonation = crate::sim::projectile::ProjectileDetonation {
             projectile_id: 1,
             source_id: 99,
@@ -204,7 +204,13 @@ fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
             .is_empty()
     );
     assert_eq!(
-        fatal.overlay_grid.as_ref().unwrap().cell(8, 5).overlay_id,
+        fatal
+            .map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(8, 5)
+            .overlay_id,
         None
     );
     assert_eq!(
@@ -273,6 +279,7 @@ fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
     );
     assert_eq!(
         boundary
+            .map
             .overlay_grid
             .as_ref()
             .unwrap()
@@ -319,12 +326,12 @@ fn gsi_04_11_bullet_ore_reduction_precedes_outer_crater_anim_start() {
         cell.accepts_smudge = true;
         cell.allows_tiberium = true;
     }
-    *sim.resolved_terrain = Some(terrain);
-    *sim.smudge_grid = Some(crate::sim::smudge_grid::SmudgeGrid::new(10, 10));
+    *sim.map.resolved_terrain = Some(terrain);
+    *sim.map.smudge_grid = Some(crate::sim::smudge_grid::SmudgeGrid::new(10, 10));
     *sim.ore_growth_state = crate::sim::ore_growth::OreGrowthState::new(10, 10);
     let mut overlay = crate::sim::overlay_grid::OverlayGrid::new(10, 10);
     overlay.place_overlay(5, 5, ore_id, 9);
-    *sim.overlay_grid = Some(overlay);
+    *sim.map.overlay_grid = Some(overlay);
     let detonation = crate::sim::projectile::ProjectileDetonation {
         projectile_id: 1,
         source_id: crate::sim::combat::RAD_NO_ATTACKER,
@@ -350,7 +357,7 @@ fn gsi_04_11_bullet_ore_reduction_precedes_outer_crater_anim_start() {
     );
 
     assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(5, 5).overlay_id,
+        sim.map.overlay_grid.as_ref().unwrap().cell(5, 5).overlay_id,
         None,
         "Apply_area_damage must clear ten-density ore before Bullet impact AnimClass::Start"
     );
@@ -375,7 +382,8 @@ fn gsi_04_11_bullet_ore_reduction_precedes_outer_crater_anim_start() {
         &mut crate::sim::world::FrameEffects::default(),
     );
     assert!(
-        sim.smudge_grid
+        sim.map
+            .smudge_grid
             .as_ref()
             .unwrap()
             .cell(5, 5)
@@ -426,12 +434,12 @@ fn gsi_04_11_missile_outer_anim_precedes_per_cell_ore_reduction() {
         cell.accepts_smudge = true;
         cell.allows_tiberium = true;
     }
-    *sim.resolved_terrain = Some(terrain);
-    *sim.smudge_grid = Some(crate::sim::smudge_grid::SmudgeGrid::new(10, 10));
+    *sim.map.resolved_terrain = Some(terrain);
+    *sim.map.smudge_grid = Some(crate::sim::smudge_grid::SmudgeGrid::new(10, 10));
     *sim.ore_growth_state = crate::sim::ore_growth::OreGrowthState::new(10, 10);
     let mut overlay = crate::sim::overlay_grid::OverlayGrid::new(10, 10);
     overlay.place_overlay(5, 5, ore_id, 9);
-    *sim.overlay_grid = Some(overlay);
+    *sim.map.overlay_grid = Some(overlay);
     // A cruising missile on the ground of the ore cell detonates at once.
     let mut missile = GameEntity::test_default_of_category(
         1,
@@ -466,11 +474,12 @@ fn gsi_04_11_missile_outer_anim_precedes_per_cell_ore_reduction() {
         "Detonate UnInits the missile"
     );
     assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(5, 5).overlay_id,
+        sim.map.overlay_grid.as_ref().unwrap().cell(5, 5).overlay_id,
         None
     );
     assert!(
-        sim.smudge_grid
+        sim.map
+            .smudge_grid
             .as_ref()
             .unwrap()
             .cell(5, 5)
@@ -770,8 +779,8 @@ fn gsi_05_14_death_debris_joins_the_live_order_the_hash_and_the_snapshot() {
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            &sim.resolved_terrain,
-            sim.smudge_grid.as_ref(),
+            &sim.map.resolved_terrain,
+            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             tire,
             voxel_type,
@@ -852,7 +861,7 @@ fn gsi_05_14_death_debris_joins_the_live_order_the_hash_and_the_snapshot() {
         &restored.terrain_objects,
         &restored.projectiles,
         &restored.waves,
-        restored.smudge_grid.as_ref(),
+        restored.map.smudge_grid.as_ref(),
     );
     assert_eq!(
         native_identity_cursor(restored.native_unique_ids.as_ref()),
@@ -921,6 +930,6 @@ fn gsi_05_14_death_debris_joins_the_live_order_the_hash_and_the_snapshot() {
         &sim.terrain_objects,
         &sim.projectiles,
         &sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
     );
 }

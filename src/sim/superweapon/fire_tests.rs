@@ -73,7 +73,7 @@ fn sim(rules: &RuleSet, human: bool, levels: &[((u16, u16), u8)]) -> Simulation 
     sim.houses
         .register(HouseState::new(owner, 0, None, human, 0, 10));
     sim.session.game_options_mut_for_test().super_weapons = true;
-    *sim.resolved_terrain = Some(test_grid(64, 64, |x, y| ResolvedTerrainCell {
+    *sim.map.resolved_terrain = Some(test_grid(64, 64, |x, y| ResolvedTerrainCell {
         level: levels
             .iter()
             .find(|(at, _)| *at == (x, y))
@@ -146,7 +146,7 @@ fn click_fire_matches_native() {
                 &mut sim.sound_events,
                 &mut sim.lighting_sources,
                 &mut sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &mut sim.power_states,
                 &mut sim.lightning_storm,
                 &sim.psychic_dominator,
@@ -343,7 +343,7 @@ fn the_launch_alert_matches_native() {
                 .unwrap();
             let at = crate::sim::movement::ground_pose::object_get_coords(
                 sim.substrate.entities.get(id).unwrap(),
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             );
             assert_eq!(
                 [at.x, at.y, at.z],
@@ -385,7 +385,7 @@ fn the_launch_alert_matches_native() {
             &mut sim.scenario_rng,
             &sim.substrate,
             &mut sim.houses,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             &rules,
             house_id,
             &sw,
@@ -483,7 +483,7 @@ fn default_build_refuses_forged_extension_launches_before_mutation_or_ai_rng() {
                 &sim.fog,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
                 &sim.super_weapons,
                 &rules,

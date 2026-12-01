@@ -573,8 +573,8 @@ impl Simulation {
         };
         if Self::defer_path_search(
             &mut self.path_batch,
-            &self.resolved_terrain,
-            &self.overlay_grid,
+            &self.map.resolved_terrain,
+            &self.map.overlay_grid,
             &self.substrate.entities,
             request.entity_id,
             waiting,
@@ -655,9 +655,9 @@ impl Simulation {
             &self.house_alliances,
             &self.team_script_vm,
             &self.houses,
-            self.zone_grid.as_ref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             id,
             request.destination,
@@ -681,10 +681,10 @@ impl Simulation {
             &self.house_alliances,
             &self.team_script_vm,
             &self.houses,
-            self.zone_grid.as_ref(),
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            self.map.path_grid.as_deref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             id,
             request.destination,
             answer,
@@ -731,11 +731,11 @@ impl Simulation {
                     &mut self.sound_events,
                     &self.team_script_vm,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
                     &self.ares_firestorm,
                     &self.trigger_runtime,
                     id,
@@ -751,7 +751,7 @@ impl Simulation {
                     &mut self.team_script_vm,
                     &self.houses,
                     &mut self.trigger_runtime,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     id,
                     goal,
                 );
@@ -786,11 +786,11 @@ impl Simulation {
             &mut self.sound_events,
             &self.team_script_vm,
             &self.houses,
-            self.zone_grid.as_ref(),
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             &self.trigger_runtime,
             id,
@@ -908,7 +908,7 @@ impl Simulation {
     ) -> Result<Result<(), CoreRefusal>, String> {
         let id = request.entity_id;
         let frame = self.session.binary_frame();
-        if self.path_grid.is_none() {
+        if self.map.path_grid.is_none() {
             return Err("Find_Path core requires PathGrid; no native failure inferred".into());
         }
         foot_mark_remove(
@@ -916,11 +916,11 @@ impl Simulation {
             &mut self.substrate,
             &self.interner,
             &mut self.lifecycle_test_events,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            &mut self.overlay_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            &mut self.map.overlay_grid,
             id,
             rules,
             registry,
@@ -938,7 +938,7 @@ impl Simulation {
             &self.session,
             &self.team_script_vm,
             &mut self.path_batch,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             request,
             goal,
             rules,
@@ -948,14 +948,14 @@ impl Simulation {
                 //The blocker plane must see Mark0, including the actor's
                 //removal: the kept plane follows it through the touch log
                 //instead of a whole-world rebuild per request.
-                let snapshot = path_grid_snapshot(&self.path_grid);
+                let snapshot = path_grid_snapshot(&self.map.path_grid);
                 let grid = snapshot.as_deref().expect("checked above");
                 self.movement_pass_cache.blocker_plane(
                     &mut self.substrate.entities,
                     grid,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     &self.terrain_objects,
-                    self.overlay_grid.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     &self.interner,
                     rules,
                 );
@@ -966,7 +966,7 @@ impl Simulation {
                 empty_entry_facts(
                     &self.substrate.entities,
                     &mut self.path_batch,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     false,
                 );
                 let counts = self.movement_pass_cache.current_blocker_plane();
@@ -997,9 +997,9 @@ impl Simulation {
                         &self.house_alliances,
                         &self.team_script_vm,
                         &self.houses,
-                        self.zone_grid.as_ref(),
-                        self.resolved_terrain.as_ref(),
-                        self.overlay_grid.as_ref(),
+                        self.map.zone_grid.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
                         &self.ares_firestorm,
                         request,
                         goal,
@@ -1056,11 +1056,11 @@ impl Simulation {
             &self.fog,
             &mut self.lifecycle_test_events,
             &mut self.houses,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            &mut self.overlay_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            &mut self.map.overlay_grid,
             &mut self.power_states,
             &self.trigger_runtime,
             id,
@@ -1207,7 +1207,8 @@ impl Simulation {
             }
             destination = {
                 let cells = NativeCellQuery::canonical(
-                    self.resolved_terrain
+                    self.map
+                        .resolved_terrain
                         .as_ref()
                         .ok_or("Find_Path followers require map cells")?,
                 );
@@ -1229,7 +1230,7 @@ impl Simulation {
                         &self.substrate.entities,
                         &self.substrate.voxel_anims,
                         &self.terrain_objects,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         Some((rules, &self.interner)),
                     )?) == destination
                 }
@@ -1252,8 +1253,8 @@ impl Simulation {
                     &self.session,
                     &self.house_alliances,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     id,
                     destination,
                     rules,
@@ -1570,7 +1571,7 @@ impl Simulation {
             &mut self.team_script_vm,
             &self.houses,
             &mut self.trigger_runtime,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             id,
             goal,
         );
@@ -1619,11 +1620,11 @@ impl Simulation {
             &mut self.sound_events,
             &self.team_script_vm,
             &self.houses,
-            self.zone_grid.as_ref(),
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             &self.ares_tunnels,
             &self.trigger_runtime,
@@ -1652,7 +1653,7 @@ impl Simulation {
             &mut self.substrate.entities,
             &self.interner,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             id,
             MissionId::from_known(mission),
@@ -1675,10 +1676,10 @@ impl Simulation {
                 &self.terrain_objects,
                 &mut self.scenario_rng,
                 &self.houses,
-                self.zone_grid.as_ref(),
-                self.path_grid.as_deref(),
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                self.map.path_grid.as_deref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 self.session.binary_frame(),
                 owner,
                 id,
@@ -1794,10 +1795,10 @@ impl Simulation {
             &self.house_alliances,
             &self.team_script_vm,
             &self.houses,
-            self.zone_grid.as_ref(),
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            self.map.path_grid.as_deref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             id,
             destination,
             answer,
@@ -2697,10 +2698,10 @@ mod tests {
             &sim.terrain_objects,
             &sim.team_script_vm,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.path_grid.as_deref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             sim.session.binary_frame(),
             id,
             destination,
@@ -2756,7 +2757,7 @@ mod tests {
             let mover = sim.substrate.entities.get_mut(id).unwrap();
             mover.set_in_playfield(in_playfield);
             mover.body_facing.snap(0x4000, frame); // east, toward the goal
-            let mut split = sim.path_grid.as_deref().unwrap().clone();
+            let mut split = sim.map.path_grid.as_deref().unwrap().clone();
             for y in 0..split.height() {
                 split.set_blocked(15, y, true);
             }
@@ -2768,7 +2769,7 @@ mod tests {
                 goal_cell,
                 MovementLayer::Ground,
             ));
-            *sim.zone_grid = Some(zones.into());
+            *sim.map.zone_grid = Some(zones.into());
             let goal = DriveCoord::cell(goal_cell.0, goal_cell.1, 0);
             let request = FootPathRequest::track(
                 &sim.substrate.entities,
@@ -2910,10 +2911,10 @@ mod tests {
                 &twin.terrain_objects,
                 &mut twin.scenario_rng,
                 &twin.houses,
-                twin.zone_grid.as_ref(),
-                twin.path_grid.as_deref(),
-                twin.resolved_terrain.as_ref(),
-                twin.overlay_grid.as_ref(),
+                twin.map.zone_grid.as_ref(),
+                twin.map.path_grid.as_deref(),
+                twin.map.resolved_terrain.as_ref(),
+                twin.map.overlay_grid.as_ref(),
                 twin.session.binary_frame(),
                 owner,
                 twin_id,

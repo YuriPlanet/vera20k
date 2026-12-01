@@ -41,15 +41,15 @@ impl WallScene {
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
             terrain,
         );
         crate::sim::arena_fixture::supply_native_map(&mut sim);
-        *sim.overlay_grid = Some(OverlayGrid::new(32, 32));
+        *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
         for (name, side) in [("Americans", 0), ("Russians", 1)] {
             let owner = sim.intern(name);
             sim.houses
@@ -96,6 +96,7 @@ impl WallScene {
             .expect("stock wall placement");
         assert_eq!(
             self.sim
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()

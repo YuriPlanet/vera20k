@@ -31,7 +31,7 @@ fn retained_cell_virtuals_read_dummy_without_relooking_up_its_live_coordinate() 
     // A lookup at either the command (0,0) or the live (3,3) is incorrect.
     terrain.shared_cell_dummy().stamp_coord(3, 3);
     sim.install_resolved_terrain_for_new_map(terrain);
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
     let expected = DriveCoord {
         x: 896,
@@ -252,8 +252,8 @@ fn walk_rules() -> RuleSet {
 fn walk_tick(sim: &mut Simulation, terrain: &ResolvedTerrainGrid, grid: &PathGrid, frame: u32) {
     let rules = walk_rules();
     let (width, height) = (terrain.width(), terrain.height());
-    *sim.resolved_terrain = Some(terrain.clone());
-    *sim.zone_grid = Some(
+    *sim.map.resolved_terrain = Some(terrain.clone());
+    *sim.map.zone_grid = Some(
         crate::sim::pathfinding::zone_map::ZoneGrid::build_with_native_bridge_geometry(
             grid,
             terrain,
@@ -265,7 +265,7 @@ fn walk_tick(sim: &mut Simulation, terrain: &ResolvedTerrainGrid, grid: &PathGri
         .into(),
     );
     crate::sim::arena_fixture::supply_native_map(sim);
-    install_fixture_path_grid(&mut sim.path_grid, Some(grid));
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(grid));
     sim.session.set_tick_for_test(u64::from(frame));
     sim.session.set_binary_frame_for_test(frame);
     sim.process_ground_locomotor_stats_for_test(1, Some(&rules), None)
@@ -283,8 +283,8 @@ fn tick_with_rules(
     frame: u32,
     rules: Option<&RuleSet>,
 ) {
-    *sim.resolved_terrain = Some(terrain.clone());
-    install_fixture_path_grid(&mut sim.path_grid, Some(grid));
+    *sim.map.resolved_terrain = Some(terrain.clone());
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(grid));
     sim.session.set_tick_for_test(u64::from(frame));
     sim.session.set_binary_frame_for_test(frame);
     sim.process_ground_locomotor_stats_for_test(1, rules, None)
@@ -551,7 +551,7 @@ fn moving_ramp_snapshot_continues_residual_bridge_crossing_through_paid_points()
                 .count_on_layer(3, 2, MovementLayer::Bridge),
             1
         );
-        let restored_terrain = (*restored.resolved_terrain)
+        let restored_terrain = (*restored.map.resolved_terrain)
             .clone()
             .expect("restored terrain cache");
 
@@ -968,15 +968,15 @@ fn forced_track_terminal_samples_full_head_xy_before_relink() {
     let mut sim = Simulation::new();
     let entity = mover(&mut sim, LocomotorKind::Drive);
     insert(&mut sim, entity);
-    *sim.resolved_terrain = Some(terrain.clone());
+    *sim.map.resolved_terrain = Some(terrain.clone());
     assert!(force_track(
         sim.playfield_bounds(),
         sim.playfield_size_height(),
         &mut sim.substrate,
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        sim.overlay_grid.as_ref(),
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
         1,
         0x47,
         DriveCoord {
@@ -987,8 +987,8 @@ fn forced_track_terminal_samples_full_head_xy_before_relink() {
         crate::rules::ruleset::RuleSet::empty_for_test(),
         None,
     ));
-    if sim.path_grid.is_none() {
-        *sim.path_grid = Some(std::sync::Arc::new(grid.clone()));
+    if sim.map.path_grid.is_none() {
+        *sim.map.path_grid = Some(std::sync::Arc::new(grid.clone()));
     }
     for frame in 0..64 {
         sim.session.set_binary_frame_for_test(frame);
@@ -1297,7 +1297,7 @@ fn a_building_on_a_ramp_is_targeted_at_its_floor() {
         "[BuildingTypes]\n0=TEST\n[TEST]\nFoundation=1x1\n",
     ))
     .unwrap();
-    *sim.resolved_terrain = Some(terrain);
+    *sim.map.resolved_terrain = Some(terrain);
     let mut building = GameEntity::test_default_of_category(
         1,
         "TEST",
@@ -1327,7 +1327,7 @@ fn a_building_on_a_ramp_is_targeted_at_its_floor() {
         &sim.substrate.entities,
         &sim.substrate.voxel_anims,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         Some((&rules, &sim.interner)),
     )
     .unwrap();
@@ -1361,11 +1361,11 @@ fn two_marked_units() -> Simulation {
             &sim.fog,
             &mut sim.lifecycle_test_events,
             &mut sim.houses,
-            &mut sim.zone_grid,
-            &mut sim.path_grid,
-            &sim.structure_navigation_cells,
-            &mut sim.resolved_terrain,
-            &mut sim.overlay_grid,
+            &mut sim.map.zone_grid,
+            &mut sim.map.path_grid,
+            &sim.map.structure_navigation_cells,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.overlay_grid,
             &mut sim.power_states,
             &sim.trigger_runtime,
             id,
@@ -1383,7 +1383,7 @@ fn next_in_cell(sim: &Simulation, id: u64) -> Option<crate::sim::occupancy::Cell
         &sim.substrate.occupancy,
         &sim.substrate.entities,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         crate::sim::occupancy::CellObjectMember::Entity(id),
     )
 }
@@ -1414,7 +1414,7 @@ fn set_height_on_a_marked_object_re_marks_it_at_the_head_of_its_cell() {
 fn set_height_on_an_unmarked_object_writes_z_without_marking_it() {
     use crate::sim::occupancy::CellObjectMember::Entity;
     let mut sim = two_marked_units();
-    Simulation::set_object_height_unmarked(&mut sim.substrate, &sim.resolved_terrain, 1, 30);
+    Simulation::set_object_height_unmarked(&mut sim.substrate, &sim.map.resolved_terrain, 1, 30);
     assert_eq!(next_in_cell(&sim, 2), Some(Entity(1)));
     assert_eq!(
         sim.substrate

@@ -156,7 +156,7 @@ fn fixture(row: &Value) -> Scene {
         // FNPC's NULL answer is a declared external input in this one control.
         // Allocate the actor first, then deny every real candidate through the
         // shared raw occupation plane; this does not test a land-cost producer.
-        let terrain = s.sim.resolved_terrain.as_ref().unwrap();
+        let terrain = s.sim.map.resolved_terrain.as_ref().unwrap();
         let (width, height) = (terrain.width(), terrain.height());
         for y in 0..height {
             for x in 0..width {
@@ -296,8 +296,10 @@ fn fixture(row: &Value) -> Scene {
 fn compare(s: &Scene, native: &Value, context: &str) {
     let e = s.sim.substrate.entities.get(s.miner).unwrap();
     let b = s.sim.substrate.entities.get(s.refinery).unwrap();
-    let at =
-        crate::sim::movement::ground_pose::object_get_coords(e, s.sim.resolved_terrain.as_ref());
+    let at = crate::sim::movement::ground_pose::object_get_coords(
+        e,
+        s.sim.map.resolved_terrain.as_ref(),
+    );
     let archive = e.archive_target().map(NavTargetRef::from);
     let pending = e
         .pending_entry()
@@ -433,7 +435,7 @@ fn step(s: &mut Scene, step: &Value, context: &str) {
                 &mut s.sim.substrate.entities,
                 &s.sim.interner,
                 &s.sim.houses,
-                s.sim.resolved_terrain.as_ref(),
+                s.sim.map.resolved_terrain.as_ref(),
                 s.sim.session.binary_frame(),
                 s.miner,
                 now,
@@ -495,8 +497,8 @@ fn step(s: &mut Scene, step: &Value, context: &str) {
                 &s.sim.house_alliances,
                 &mut s.sim.lifecycle_test_events,
                 &s.sim.houses,
-                s.sim.zone_grid.as_ref(),
-                s.sim.resolved_terrain.as_ref(),
+                s.sim.map.zone_grid.as_ref(),
+                s.sim.map.resolved_terrain.as_ref(),
                 &s.sim.ares_tunnels,
                 &s.rules,
                 s.miner,
@@ -628,11 +630,11 @@ fn step(s: &mut Scene, step: &Value, context: &str) {
                 &mut s.sim.sound_events,
                 &s.sim.team_script_vm,
                 &s.sim.houses,
-                s.sim.zone_grid.as_ref(),
-                &s.sim.path_grid,
-                &s.sim.resolved_terrain,
-                &s.sim.shared_cell_dummy,
-                s.sim.overlay_grid.as_ref(),
+                s.sim.map.zone_grid.as_ref(),
+                &s.sim.map.path_grid,
+                &s.sim.map.resolved_terrain,
+                &s.sim.map.shared_cell_dummy,
+                s.sim.map.overlay_grid.as_ref(),
                 &s.sim.ares_firestorm,
                 &s.sim.ares_tunnels,
                 &s.sim.trigger_runtime,
@@ -665,7 +667,7 @@ fn step(s: &mut Scene, step: &Value, context: &str) {
             let e = s.sim.substrate.entities.get(s.refinery).unwrap();
             let at = crate::sim::movement::ground_pose::object_get_coords(
                 e,
-                s.sim.resolved_terrain.as_ref(),
+                s.sim.map.resolved_terrain.as_ref(),
             );
             let owner = e.owner();
             s.sim.notify_entity_pointer_expired(

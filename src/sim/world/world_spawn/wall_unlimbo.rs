@@ -64,7 +64,7 @@ impl Simulation {
             return rejected;
         };
         let coord = ground_pose::position_world_coord(&requested);
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
+        let Some(terrain) = self.map.resolved_terrain.as_ref() else {
             return rejected;
         };
         let cells = NativeCellQuery::canonical(terrain);
@@ -86,8 +86,8 @@ impl Simulation {
                 &self.house_alliances,
                 &self.team_script_vm,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 &self.ares_firestorm,
                 rules,
                 CellObjectMember::Entity(id),
@@ -110,7 +110,7 @@ impl Simulation {
             return rejected;
         }
         self.sell_owned_walls_before_building_unlimbo(id, (rx, ry), rules, registry, effects);
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
+        let Some(terrain) = self.map.resolved_terrain.as_ref() else {
             return rejected;
         };
         let cells = NativeCellQuery::canonical(terrain);
@@ -130,8 +130,8 @@ impl Simulation {
                 &self.house_alliances,
                 &self.team_script_vm,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 &self.ares_firestorm,
                 rules,
                 CellObjectMember::Entity(id),
@@ -151,6 +151,7 @@ impl Simulation {
             return rejected;
         };
         if !self
+            .map
             .overlay_grid
             .as_ref()
             .is_some_and(|grid| rx < grid.width() && ry < grid.height())
@@ -173,7 +174,7 @@ impl Simulation {
                 && !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
                     (i32::from(rx), i32::from(ry)),
                     *self.playfield_bounds,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                 ))
         {
             self.load_objects
@@ -245,7 +246,8 @@ impl Simulation {
             .get(id)
             .expect("pending wall constructor retained")
             .owner();
-        self.overlay_grid
+        self.map
+            .overlay_grid
             .as_mut()
             .unwrap()
             .set_wall_owner(rx, ry, owner);
@@ -256,7 +258,7 @@ impl Simulation {
             &self.houses,
             &self.ares_tunnels,
             &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             &mut self.lifecycle_test_events,
             id,
@@ -286,8 +288,8 @@ impl Simulation {
             );
             let heights = sight_height_grid(
                 &self.fog,
-                &self.path_grid,
-                self.resolved_terrain.as_ref(),
+                &self.map.path_grid,
+                self.map.resolved_terrain.as_ref(),
                 &config,
             );
             let clients = fog_viewers(&self.session, &self.houses, &self.reveal_viewers);
@@ -359,7 +361,7 @@ impl Simulation {
         if !(wall_tower || ty.to_overlay.is_some() || ty.gate || ty.laser_fence_post) {
             return;
         }
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
+        let Some(terrain) = self.map.resolved_terrain.as_ref() else {
             return;
         };
         let cells = NativeCellQuery::canonical(terrain);
@@ -380,8 +382,8 @@ impl Simulation {
                 &self.house_alliances,
                 &self.team_script_vm,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 &self.ares_firestorm,
                 rules,
                 CellObjectMember::Entity(id),
@@ -503,7 +505,7 @@ impl Simulation {
                 continue;
             };
             // Off the map `cell` answers an empty cell, which no house owns.
-            let owned = self.overlay_grid.as_ref().is_some_and(|grid| {
+            let owned = self.map.overlay_grid.as_ref().is_some_and(|grid| {
                 let cell = grid.cell(x, y);
                 cell.wall_owner == Some(owner)
                     && if any_wall {

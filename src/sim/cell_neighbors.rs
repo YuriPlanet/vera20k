@@ -283,7 +283,7 @@ mod tests {
 
     fn fixture(width: u16, seed: u8) -> Simulation {
         let mut sim = Simulation::with_seed(31);
-        *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(
+        *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(
             width,
             width,
             (0..width)
@@ -292,9 +292,10 @@ mod tests {
         ));
         let mut grid = OverlayGrid::new(width, width);
         grid.seed_neighbor_counts_for_tests(seed);
-        *sim.overlay_grid = Some(grid);
+        *sim.map.overlay_grid = Some(grid);
         for _ in 0..seed {
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_ref()
                 .unwrap()
                 .shared_cell_dummy()
@@ -367,8 +368,8 @@ mod tests {
                     foot_neighbors_after_unlimbo(
                         &mut sim.substrate,
                         &sim.interner,
-                        &sim.resolved_terrain,
-                        &mut sim.overlay_grid,
+                        &sim.map.resolved_terrain,
+                        &mut sim.map.overlay_grid,
                         1,
                         rules
                             .as_ref()
@@ -377,20 +378,20 @@ mod tests {
                 }
                 "per_cell" => Simulation::foot_neighbors_at_per_cell(
                     &mut sim.substrate,
-                    &sim.resolved_terrain,
-                    &mut sim.overlay_grid,
+                    &sim.map.resolved_terrain,
+                    &mut sim.map.overlay_grid,
                     1,
                 ),
                 "limbo" => Simulation::foot_neighbors_before_limbo(
                     &sim.substrate,
-                    &sim.resolved_terrain,
-                    &mut sim.overlay_grid,
+                    &sim.map.resolved_terrain,
+                    &mut sim.map.overlay_grid,
                     1,
                 ),
                 "owner_change" => foot_neighbors_after_owner_change(
                     &mut sim.substrate,
                     &sim.interner,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     1,
                     rules
                         .as_ref()
@@ -412,6 +413,7 @@ mod tests {
                 "{input}"
             );
             let changed: Vec<_> = sim
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -424,7 +426,8 @@ mod tests {
             assert_eq!(serde_json::json!(changed), row["changed"], "{input}");
             assert_eq!(
                 u64::from(
-                    sim.resolved_terrain
+                    sim.map
+                        .resolved_terrain
                         .as_ref()
                         .unwrap()
                         .shared_cell_dummy()
@@ -459,6 +462,7 @@ mod tests {
             (3, 3)
         );
         let before = sim
+            .map
             .overlay_grid
             .as_ref()
             .unwrap()
@@ -467,7 +471,8 @@ mod tests {
         assert_eq!(before.iter().map(|v| u32::from(*v)).sum::<u32>(), 8);
         sim.reveal(1);
         assert_eq!(
-            sim.overlay_grid
+            sim.map
+                .overlay_grid
                 .as_ref()
                 .unwrap()
                 .retained_neighbor_counts(),
@@ -496,6 +501,7 @@ mod tests {
         );
         assert_eq!(
             restored
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -504,6 +510,7 @@ mod tests {
         );
         assert_eq!(
             restored
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -532,10 +539,11 @@ mod tests {
             .navigation
             .neighbor_state_mut()
             .cell = (3, 3);
-        *restored.resolved_terrain = (*sim.resolved_terrain).clone();
+        *restored.map.resolved_terrain = (*sim.map.resolved_terrain).clone();
         restored.techno_limbo(1);
         assert!(
             restored
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -546,6 +554,7 @@ mod tests {
         restored.techno_limbo(1);
         assert!(
             restored
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -591,17 +600,19 @@ mod tests {
             );
             sim.substrate.entities.insert(entity);
             let seed = row["input"]["neighbor_seed"].as_u64().unwrap_or(0) as u8;
-            sim.overlay_grid
+            sim.map
+                .overlay_grid
                 .as_mut()
                 .unwrap()
                 .seed_neighbor_counts_for_tests(seed);
             Simulation::foot_neighbors_after_fly_landing(
                 &mut sim.substrate,
-                &sim.resolved_terrain,
-                &mut sim.overlay_grid,
+                &sim.map.resolved_terrain,
+                &mut sim.map.overlay_grid,
                 1,
             );
             let plane = sim
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()

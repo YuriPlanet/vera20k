@@ -89,8 +89,8 @@ impl Simulation {
             &mut self.lifecycle_test_events,
             &mut self.projectiles,
             &mut self.waves,
-            self.resolved_terrain.as_ref(),
-            self.smudge_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.smudge_grid.as_ref(),
             &mut self.alpha_shapes,
             rules,
         )
@@ -193,8 +193,8 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                self.resolved_terrain.as_ref(),
-                self.smudge_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.smudge_grid.as_ref(),
                 &mut self.alpha_shapes,
                 rules,
             ),
@@ -211,6 +211,7 @@ impl Simulation {
                 continue;
             };
             let Some((level, slope_type)) = self
+                .map
                 .resolved_terrain
                 .as_ref()
                 .and_then(|terrain| terrain.cell(rx, ry))
@@ -218,7 +219,7 @@ impl Simulation {
             else {
                 continue;
             };
-            let Some(grid) = self.overlay_grid.as_ref() else {
+            let Some(grid) = self.map.overlay_grid.as_ref() else {
                 break;
             };
             let cell = grid.cell(rx, ry);
@@ -277,10 +278,10 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 rules,

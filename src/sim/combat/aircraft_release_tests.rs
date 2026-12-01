@@ -121,7 +121,7 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         vec![1],
     );
     (sim, rules)
@@ -198,8 +198,8 @@ fn shared_fireat_refuses_positive_health_limbo_objects_before_emission() {
             &sim.interner,
             &sim.terrain_objects,
             &sim.house_alliances,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             sim.session.binary_frame(),
             &rules,
             1,
@@ -434,7 +434,7 @@ fn aircraft_release_runs_through_advance_tick() {
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         vec![1],
     );
     sim.advance_tick(&[], Some(&rules), None, None, 67);
@@ -474,7 +474,7 @@ fn a_strike_fires_before_a_later_unit_in_the_same_pass() {
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         vec![1, 3],
     );
     sim.advance_tick(&[], Some(&rules), None, None, 67);
@@ -674,7 +674,7 @@ fn a_human_aircraft_shooting_over_shroud_maps_the_cells_around_it() {
     for human in [false, true] {
         let (mut sim, mut rules) = fixture(&serde_json::json!({"burst": 1}));
         rules.general.attacking_aircraft_sight_range = 2;
-        *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
+        *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
             64,
             64,
             crate::map::resolved_terrain::test_flat_cell,
@@ -710,7 +710,7 @@ fn a_human_aircraft_shooting_over_shroud_maps_the_cells_around_it() {
 fn a_campaign_ally_aircraft_shooting_over_shroud_maps_the_players_cells() {
     let (mut sim, mut rules) = fixture(&serde_json::json!({"burst": 1}));
     rules.general.attacking_aircraft_sight_range = 2;
-    *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
+    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
         64,
         64,
         crate::map::resolved_terrain::test_flat_cell,

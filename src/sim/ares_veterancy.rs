@@ -127,7 +127,7 @@ impl Simulation {
                         &self.substrate.entities,
                         &mut self.interner,
                         &mut self.sound_events,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         id,
                         sound,
                         eva,

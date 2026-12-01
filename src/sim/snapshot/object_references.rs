@@ -94,7 +94,7 @@ impl RestoredObjectIndex {
                     }
                 }
                 ObjectKind::Smudge => {
-                    for (id, object) in sim.smudge_grid.iter().flat_map(|grid| grid.objects()) {
+                    for (id, object) in sim.map.smudge_grid.iter().flat_map(|grid| grid.objects()) {
                         Self::register(registry, "SmudgeGrid", id, object.stable_id())?;
                     }
                 }

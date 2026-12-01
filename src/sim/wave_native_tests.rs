@@ -381,7 +381,7 @@ fn original_fire_at_births_match_the_production_magnetic_commit() {
         for (id, key) in [(source, "source"), (target, "target")] {
             let location = crate::sim::movement::ground_pose::object_location(
                 sim.substrate.entities.get(id).unwrap(),
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             );
             assert_eq!(
                 ProjectileCoord::new(location.x, location.y, location.z),
@@ -405,7 +405,7 @@ fn original_fire_at_births_match_the_production_magnetic_commit() {
             &sim.substrate.entities,
             &sim.interner,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             rules,
             &crate::sim::combat::fire_coord::FireSource::of_entity(firer),

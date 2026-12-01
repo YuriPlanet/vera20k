@@ -167,7 +167,7 @@ impl Simulation {
         if !rules.ares_tiberium_globals().damage_enabled()
             || !at_tiberium_height(
                 &self.substrate.entities,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 id,
                 rules,
             )
@@ -196,7 +196,7 @@ impl Simulation {
         }
         let Some(tiberium) = tiberium_under(
             &self.substrate.entities,
-            self.overlay_grid.as_ref(),
+            self.map.overlay_grid.as_ref(),
             id,
             rules,
         ) else {
@@ -220,7 +220,7 @@ impl Simulation {
             .tiberium_transmogrify(rules.general.tiberium_transmogrify);
         let coord = crate::sim::movement::ground_pose::object_get_coords(
             entity,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         );
         let warhead_ref = self.interner.intern(&warhead.id);
         let receiver = EntityDamageEvent::direct_receiver(
@@ -450,12 +450,17 @@ impl Simulation {
         } else {
             max / 2
         };
-        let Some(center) =
-            coords_cell(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
-        else {
+        let Some(center) = coords_cell(
+            &self.substrate.entities,
+            self.map.resolved_terrain.as_ref(),
+            id,
+        ) else {
             return;
         };
-        if !ares_tiberium_batch_ready(self.resolved_terrain.as_ref(), self.overlay_grid.as_ref()) {
+        if !ares_tiberium_batch_ready(
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+        ) {
             return;
         }
         let mut placed = Vec::new();
@@ -465,12 +470,12 @@ impl Simulation {
             self.object_placement_scope_depth(),
             &self.substrate.entities,
             &self.interner,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &mut self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            self.bridge_state.as_ref(),
-            &mut self.overlay_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &mut self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            self.map.bridge_state.as_ref(),
+            &mut self.map.overlay_grid,
             &mut self.dirty_cells,
             rules,
             &placed,
@@ -537,12 +542,17 @@ impl Simulation {
     /// neighbours (directions 0, 2, 4, 6) and the centre (8) of the cell of
     /// the dying techno's GetCoords.
     pub(crate) fn ares_tiberium_remains(&mut self, id: u64, rules: &RuleSet) {
-        let Some(center) =
-            coords_cell(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
-        else {
+        let Some(center) = coords_cell(
+            &self.substrate.entities,
+            self.map.resolved_terrain.as_ref(),
+            id,
+        ) else {
             return;
         };
-        if !ares_tiberium_batch_ready(self.resolved_terrain.as_ref(), self.overlay_grid.as_ref()) {
+        if !ares_tiberium_batch_ready(
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+        ) {
             return;
         }
         let mut placed = Vec::new();
@@ -552,12 +562,12 @@ impl Simulation {
             self.object_placement_scope_depth(),
             &self.substrate.entities,
             &self.interner,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &mut self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            self.bridge_state.as_ref(),
-            &mut self.overlay_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &mut self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            self.map.bridge_state.as_ref(),
+            &mut self.map.overlay_grid,
             &mut self.dirty_cells,
             rules,
             &placed,
@@ -685,7 +695,7 @@ impl Simulation {
         }
         let coord = crate::sim::movement::ground_pose::object_get_coords(
             entity,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         );
         let globals = rules.ares_tiberium_globals();
         if let Some(warhead) = globals
@@ -721,10 +731,10 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 rules,
@@ -768,7 +778,7 @@ impl Simulation {
             (impact.0 as i16).wrapping_add(offset.0),
             (impact.1 as i16).wrapping_add(offset.1),
         );
-        let cell = match self.resolved_terrain.as_ref() {
+        let cell = match self.map.resolved_terrain.as_ref() {
             Some(terrain) => {
                 let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
                 match cells.lookup(requested) {
@@ -838,10 +848,11 @@ impl Simulation {
         let Some(registry) = registry else {
             return;
         };
-        if !overlay_chain_reacts(self.overlay_grid.as_ref(), cell, Some(registry)) {
+        if !overlay_chain_reacts(self.map.overlay_grid.as_ref(), cell, Some(registry)) {
             return;
         }
         let Some(view) = self
+            .map
             .overlay_grid
             .as_ref()
             .and_then(|grid| ares_cell_view(grid, registry, rules, cell))
@@ -860,12 +871,12 @@ impl Simulation {
         let was_full_grown = density >= 11;
         let delta = density / 2;
         let damage = tiberium.power.wrapping_mul(i32::from(delta));
-        if let Some(grid) = self.overlay_grid.as_mut() {
+        if let Some(grid) = self.map.overlay_grid.as_mut() {
             grid.set_overlay_data(cell.0, cell.1, density - delta);
         }
         self.dirty_cells.mark_tactical_once(cell);
 
-        let coord = cell_get_coords(self.resolved_terrain.as_ref(), cell);
+        let coord = cell_get_coords(self.map.resolved_terrain.as_ref(), cell);
         let impact = crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z);
         let anim_coord = crate::sim::anim_class::AnimWorldCoord {
             x: coord.x,
@@ -879,15 +890,15 @@ impl Simulation {
             .and_then(|name| rules.warhead(name))
         {
             let land = crate::sim::combat::detonation_anim::land_at(
-                self.resolved_terrain.as_ref(),
-                &self.shared_cell_dummy,
+                self.map.resolved_terrain.as_ref(),
+                &self.map.shared_cell_dummy,
                 impact,
             );
             if let Some(anim) = crate::sim::combat::detonation_anim::select(
                 &mut self.interner,
                 &mut self.scenario_rng,
-                self.resolved_terrain.as_ref(),
-                &self.shared_cell_dummy,
+                self.map.resolved_terrain.as_ref(),
+                &self.map.shared_cell_dummy,
                 &self.lightning_storm,
                 rules,
                 warhead,
@@ -910,10 +921,10 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     rules,
@@ -943,7 +954,7 @@ impl Simulation {
             let center = (i32::from(cell.0), i32::from(cell.1));
             for direction in 0..8 {
                 let neighbour = neighbour_cell(center, direction);
-                let dense = self.overlay_grid.as_ref().is_some_and(|grid| {
+                let dense = self.map.overlay_grid.as_ref().is_some_and(|grid| {
                     ares_cell_view(grid, registry, rules, neighbour)
                         .is_some_and(|view| view.overlay_data > 2)
                 });
@@ -951,7 +962,7 @@ impl Simulation {
                     continue;
                 }
                 let delay = self.scenario_rng.next_range_i32_inclusive(15, 120) as u16;
-                let at = cell_get_coords(self.resolved_terrain.as_ref(), neighbour);
+                let at = cell_get_coords(self.map.resolved_terrain.as_ref(), neighbour);
                 spawn_named_anim(
                     self.object_placement_scope_depth(),
                     &mut self.substrate,
@@ -966,10 +977,10 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     rules,
@@ -987,12 +998,12 @@ impl Simulation {
         }
 
         if was_full_grown
-            && let Some(grid) = self.overlay_grid.as_ref()
+            && let Some(grid) = self.map.overlay_grid.as_ref()
             && let Err(error) = self.ore_growth_state.add_native_growth_queue_cell(
                 grid,
                 registry,
                 &rules.tiberium_types,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 self.ore_growth_config.grows(),
                 view.tiberium_type,
                 cell.0,

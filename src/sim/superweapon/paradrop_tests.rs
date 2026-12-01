@@ -119,7 +119,8 @@ fn retail_list_rules(radius: i32) -> RuleSet {
 /// so the test grid's tile 0 is land.
 fn paradrop_world(rules: RuleSet) -> (RuleSet, Simulation, InternedId) {
     let (rules, mut sim, americans) = world(rules);
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .set_projectile_water_set_base(WATER_SET);
@@ -128,7 +129,8 @@ fn paradrop_world(rules: RuleSet) -> (RuleSet, Simulation, InternedId) {
 
 /// Gives `cell` the WaterSet base's tile plus `offset`.
 fn set_tile(sim: &mut Simulation, cell: (u16, u16), offset: i32) {
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .cell_mut_for_test(cell.0, cell.1)
@@ -451,7 +453,7 @@ fn a_water_target_moves_as_native_does() {
                 tile => set_tile(&mut sim, at, int(tile)),
             }
         }
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         let cells = NativeCellQuery::canonical(terrain);
         assert!(terrain.native_cell_is_water_set_tile(cells.lookup((40, 40))));
 
@@ -472,6 +474,7 @@ fn a_water_click_sends_the_plane_to_land_beside_it() {
     let (rules, mut sim, americans) = paradrop_world(retail_list_rules(1024));
     set_tile(&mut sim, TARGET, 3);
     let cell = sim
+        .map
         .resolved_terrain
         .as_mut()
         .unwrap()
@@ -710,7 +713,7 @@ fn mission_plane(sim: &mut Simulation, rules: &RuleSet, row: &Value, target: (u1
                 &sim.substrate.entities,
                 &sim.terrain_objects,
                 &sim.projectiles,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             ) == Some(distance)
             {
                 placed = true;

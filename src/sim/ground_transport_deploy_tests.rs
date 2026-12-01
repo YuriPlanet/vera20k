@@ -173,7 +173,7 @@ fn ground_transport_deploy_event_and_empty_unload_match_native_state_and_rng() {
             &mut sim.substrate.entities,
             &sim.interner,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             id,
             now,

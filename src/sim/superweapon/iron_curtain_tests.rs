@@ -69,7 +69,7 @@ fn rules(extra: &str) -> RuleSet {
 fn waypoint_curtain_uses_ground_spread_order_including_warped_foot() {
     for waypoint_cell in [(40, 40), (552, 39)] {
         let (rules, mut sim, _) = world_with(rules(""), 64, &[((40, 40), 2)]);
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         let index = terrain.index(40, 40).unwrap();
         terrain.cells_mut_for_test()[index].bridge_facts.raw_flags = BRIDGE_FLAG_STRUCTURAL;
         let offsets = [
@@ -159,7 +159,7 @@ fn waypoint_curtain_uses_ground_spread_order_including_warped_foot() {
 #[test]
 fn waypoint_curtain_on_a_slope_past_the_table_plays_at_ground_zero() {
     let (rules, mut sim, _) = world_with(rules(""), 64, &[]);
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     let index = terrain.index(40, 40).unwrap();
     terrain.cells_mut_for_test()[index].slope_type = 21;
     sim.session
@@ -349,7 +349,7 @@ fn the_launch_matches_native() {
         let (rules, mut sim, owner) = world_with(rules, 64, &levels);
         for bridge in rows(row, "bridges") {
             let (x, y) = at(bridge);
-            let terrain = sim.resolved_terrain.as_mut().unwrap();
+            let terrain = sim.map.resolved_terrain.as_mut().unwrap();
             let index = terrain.index(x as u16, y as u16).unwrap();
             terrain.cells_mut_for_test()[index].bridge_facts.raw_flags = BRIDGE_FLAG_STRUCTURAL;
         }

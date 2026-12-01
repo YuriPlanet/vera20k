@@ -91,7 +91,7 @@ pub(super) fn approach(
         &sim.substrate.entities,
         &sim.terrain_objects,
         &sim.projectiles,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         id,
         target,
     );
@@ -124,8 +124,8 @@ pub(super) fn approach(
                     &mut sim.sound_events,
                     &mut sim.houses,
                     &sim.reveal_viewers,
-                    &sim.path_grid,
-                    &sim.resolved_terrain,
+                    &sim.map.path_grid,
+                    &sim.map.resolved_terrain,
                     &mut sim.dirty_cells,
                     &mut sim.power_states,
                     &sim.trigger_runtime,
@@ -152,7 +152,7 @@ pub(super) fn approach(
             &mut sim.substrate.call_follow_ups,
             &mut sim.scenario_rng,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             id,
         );
         sim.apply_call_follow_ups(rules, frame_effects);

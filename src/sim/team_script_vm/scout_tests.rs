@@ -31,8 +31,8 @@ fn recruited_scout_keeps_its_selected_shrouded_cell_after_reload_then_finishes()
             &scene.runtime.simulation.session,
             &mut scene.runtime.simulation.fog,
             &mut scene.runtime.simulation.houses,
-            &scene.runtime.simulation.path_grid,
-            scene.runtime.simulation.resolved_terrain.as_ref(),
+            &scene.runtime.simulation.map.path_grid,
+            scene.runtime.simulation.map.resolved_terrain.as_ref(),
             &mut scene.runtime.simulation.dirty_cells,
             &mut scene.runtime.simulation.power_states,
             &scene.runtime.simulation.trigger_runtime,
@@ -57,7 +57,7 @@ fn recruited_scout_keeps_its_selected_shrouded_cell_after_reload_then_finishes()
         &sim.substrate.entities,
         &sim.substrate.voxel_anims,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         target,
     )
     .unwrap();
@@ -100,7 +100,7 @@ fn recruited_scout_keeps_its_selected_shrouded_cell_after_reload_then_finishes()
             &sim.substrate.entities,
             &sim.substrate.voxel_anims,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             member,
             target.target_kind()
         )
@@ -269,8 +269,8 @@ pub(super) fn campaign_scene(
         &sim.house_alliances,
         &mut sim.houses,
         &sim.reveal_viewers,
-        &sim.path_grid,
-        &sim.resolved_terrain,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,

@@ -396,7 +396,7 @@ pub(crate) fn place_tiberium(
     if i32::from(amount) >= ty.image().density_levels() {
         return Ok(None);
     }
-    let Some(grid) = sim.overlay_grid.as_ref() else {
+    let Some(grid) = sim.map.overlay_grid.as_ref() else {
         return Ok(None);
     };
     if cell.0 >= grid.width() || cell.1 >= grid.height() {
@@ -409,7 +409,7 @@ pub(crate) fn place_tiberium(
     if !sim.ore_growth_config.grows() {
         return Ok(None);
     }
-    let flat = sim.resolved_terrain.as_ref().is_none_or(|terrain| {
+    let flat = sim.map.resolved_terrain.as_ref().is_none_or(|terrain| {
         terrain
             .cell(cell.0, cell.1)
             .is_some_and(|cell| cell.slope_type == 0)
@@ -426,7 +426,7 @@ pub(crate) fn place_tiberium(
         return Ok(None);
     }
     let data = i32::from(view.overlay_data.wrapping_add(amount)).min(limit) as u8;
-    let grid = sim.overlay_grid.as_mut().expect("read live overlay grid");
+    let grid = sim.map.overlay_grid.as_mut().expect("read live overlay grid");
     grid.set_overlay_data(cell.0, cell.1, data);
     sim.dirty_cells.mark_tactical_once(cell);
     let objects =
@@ -436,7 +436,7 @@ pub(crate) fn place_tiberium(
         grid,
         registry,
         &rules.tiberium_types,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.terrain_objects.spawning_cells(),
         Some(objects),
         cell.0,
@@ -467,12 +467,12 @@ pub(crate) fn place_new_tiberium(
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         rules,
     )
     .and_then(|admission| {
         admit_new_tiberium_target(
-            sim.overlay_grid.as_ref()?,
+            sim.map.overlay_grid.as_ref()?,
             sim.terrain_objects.spawning_cells(),
             admission,
             requested,
@@ -509,14 +509,14 @@ pub(crate) fn place_new_tiberium(
         OverlayRecalc::DeferOrdinary,
     )?;
     let grid = sim
-        .overlay_grid
+        .map.overlay_grid
         .as_mut()
         .expect("admitted live overlay grid");
     sim.ore_growth_state.add_native_growth_queue_cell(
         grid,
         registry,
         &rules.tiberium_types,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.ore_growth_config.grows(),
         type_id,
         cell.0,
@@ -548,7 +548,7 @@ pub(crate) fn spread_tiberium(
     forced: bool,
     spawner: Option<SpawnerSpread>,
 ) -> Result<Option<TiberiumPlacement>, RuntimeOverlayError> {
-    let Some(grid) = sim.overlay_grid.as_ref() else {
+    let Some(grid) = sim.map.overlay_grid.as_ref() else {
         return Ok(None);
     };
     let source_type = match (spawner, forced) {
@@ -570,7 +570,7 @@ pub(crate) fn spread_tiberium(
                 grid,
                 registry,
                 &rules.tiberium_types,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 crate::sim::ore_growth::cell_has_native_object(
                     sim.terrain_objects.spawning_cells(),
                     Some(NativeCellObjectView::new(
@@ -603,12 +603,12 @@ pub(crate) fn spread_tiberium(
             &sim.substrate.entities,
             &sim.interner,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             rules,
         )
         .and_then(|admission| {
             admit_new_tiberium_target(
-                sim.overlay_grid.as_ref()?,
+                sim.map.overlay_grid.as_ref()?,
                 sim.terrain_objects.spawning_cells(),
                 admission,
                 requested,
@@ -685,12 +685,12 @@ fn spawner_cell_spread(
             &sim.substrate.entities,
             &sim.interner,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             rules,
         )
         .and_then(|admission| {
             admit_new_tiberium_target(
-                sim.overlay_grid.as_ref()?,
+                sim.map.overlay_grid.as_ref()?,
                 sim.terrain_objects.spawning_cells(),
                 admission,
                 requested,
@@ -714,10 +714,10 @@ fn spawner_cell_spread(
             );
             sim.ore_growth_state.add_native_spread_queue_cell(
                 type_id,
-                sim.overlay_grid.as_ref().expect("placed overlay grid"),
+                sim.map.overlay_grid.as_ref().expect("placed overlay grid"),
                 registry,
                 &rules.tiberium_types,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.terrain_objects.spawning_cells(),
                 Some(objects),
                 target.0,
@@ -1039,7 +1039,7 @@ mod tests {
         let registry = rules.overlay_registry().clone();
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 31);
         sim.install_resolved_terrain_for_new_map(test_support::flat_terrain(32, 32));
-        *sim.overlay_grid = Some(OverlayGrid::new(32, 32));
+        *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
         *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(4000));
         *sim.ore_growth_config =
             crate::sim::ore_growth::OreGrowthConfig::for_test(true, true, false);
@@ -1049,7 +1049,7 @@ mod tests {
         super::place_tiberium(&mut sim, &rules, &registry, (10, 10), TiberiumTypeId(0), 3)
             .unwrap()
             .expect("admitted numeric overlay placement");
-        let stored = sim.overlay_grid.as_ref().unwrap().cell(10, 10);
+        let stored = sim.map.overlay_grid.as_ref().unwrap().cell(10, 10);
         let selected = stored.overlay_id.unwrap();
         assert!(registry.name(selected).unwrap().starts_with("FOREIGN"));
         assert!(!registry.flags(selected).unwrap().tiberium);
@@ -1127,13 +1127,13 @@ mod tests {
             0
         );
         let mut blocked = Simulation::new();
-        *blocked.overlay_grid = Some(OverlayGrid::new(32, 32));
+        *blocked.map.overlay_grid = Some(OverlayGrid::new(32, 32));
         blocked
-            .overlay_grid
+            .map.overlay_grid
             .as_mut()
             .unwrap()
             .place_overlay(10, 10, 0, 0);
-        *blocked.resolved_terrain = Some(test_support::flat_terrain(32, 32));
+        *blocked.map.resolved_terrain = Some(test_support::flat_terrain(32, 32));
         *blocked.ore_growth_config =
             crate::sim::ore_growth::OreGrowthConfig::for_test(false, true, false);
         let rng = blocked.scenario_rng.clone();
@@ -1226,8 +1226,8 @@ mod tests {
         ));
         let rules = RuleSet::from_ini(&ini).unwrap();
         let mut sim = Simulation::new();
-        *sim.overlay_grid = Some(OverlayGrid::new(8, 8));
-        *sim.resolved_terrain = Some(test_support::flat_terrain(8, 8));
+        *sim.map.overlay_grid = Some(OverlayGrid::new(8, 8));
+        *sim.map.resolved_terrain = Some(test_support::flat_terrain(8, 8));
         let spawner = SpawnerSpread {
             tiberium_type: 1,
             range: 1,
@@ -1799,7 +1799,7 @@ SpreadPercentage=.06
         );
 
         let mut sim = Simulation::new();
-        *sim.overlay_grid = Some(grid);
+        *sim.map.overlay_grid = Some(grid);
         // Native in-scenario load restarts Scenario RNG from Seed0; isolate
         // packed-overlay persistence on that same post-load cursor.
         *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
@@ -1810,18 +1810,18 @@ SpreadPercentage=.06
             .sim;
         assert_eq!(restored.state_hash(), expected_hash);
         let restored_grid = restored
-            .overlay_grid
+            .map.overlay_grid
             .as_ref()
             .expect("restored overlay grid");
         for rx in 0..6 {
             assert_eq!(
                 restored_grid.cell(rx, 0),
-                sim.overlay_grid.as_ref().unwrap().cell(rx, 0)
+                sim.map.overlay_grid.as_ref().unwrap().cell(rx, 0)
             );
         }
 
         let mut raw_changed = restored;
-        *raw_changed.overlay_grid = Some(build_grid(0xA6));
+        *raw_changed.map.overlay_grid = Some(build_grid(0xA6));
         assert_ne!(
             raw_changed.state_hash(),
             expected_hash,
@@ -1984,10 +1984,10 @@ SpreadPercentage=.06
             0,
         ));
         overlay.take_dirty_cells();
-        *sim.overlay_grid = Some(overlay);
-        *sim.resolved_terrain = Some(terrain);
+        *sim.map.overlay_grid = Some(overlay);
+        *sim.map.resolved_terrain = Some(terrain);
         assert!(sim.rebuild_dynamic_navigation(&rules));
-        let before = crate::sim::world::path_grid_snapshot(&sim.path_grid).unwrap();
+        let before = crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap();
 
         let outcome = crate::sim::world::Simulation::reduce_tiberium_at_with_native_context(
             &sim.terrain_objects,
@@ -1996,8 +1996,8 @@ SpreadPercentage=.06
             &sim.session,
             &mut sim.scenario_rng,
             &sim.substrate,
-            &mut sim.resolved_terrain,
-            &mut sim.overlay_grid,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.overlay_grid,
             &mut sim.dirty_cells,
             (0, 0),
             4,
@@ -2007,7 +2007,7 @@ SpreadPercentage=.06
         .unwrap();
         assert!(outcome.fully_removed);
         assert_eq!(
-            sim.resolved_terrain
+            sim.map.resolved_terrain
                 .as_ref()
                 .unwrap()
                 .cell(0, 0)
@@ -2017,7 +2017,7 @@ SpreadPercentage=.06
             "full reduction projects terrain synchronously"
         );
         assert_eq!(
-            sim.resolved_terrain
+            sim.map.resolved_terrain
                 .as_ref()
                 .unwrap()
                 .cell(0, 0)
@@ -2027,8 +2027,8 @@ SpreadPercentage=.06
             Some(crate::rules::terrain_rules::test_speed_percent(37)),
             "the restored land row is the cell's own, read without publication"
         );
-        let repeated = sim.overlay_grid.as_mut().unwrap().recalculate_runtime_cell(
-            sim.resolved_terrain.as_mut().unwrap(),
+        let repeated = sim.map.overlay_grid.as_mut().unwrap().recalculate_runtime_cell(
+            sim.map.resolved_terrain.as_mut().unwrap(),
             overlay_registry,
             (0, 0),
         );
@@ -2044,12 +2044,12 @@ SpreadPercentage=.06
             )
             .expect("fixture frame must complete");
         assert!(deferred.overlay_updates.is_empty());
-        let published = crate::sim::world::path_grid_snapshot(&sim.path_grid).unwrap();
+        let published = crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap();
         assert!(
             Arc::ptr_eq(&before, &published),
             "the walkable path cell is current; only its land row changes"
         );
-        let mut pending = sim.overlay_grid.as_ref().unwrap().clone();
+        let mut pending = sim.map.overlay_grid.as_ref().unwrap().clone();
         assert_eq!(
             pending.take_dirty_cells(),
             vec![(0, 0)],
@@ -2066,7 +2066,7 @@ SpreadPercentage=.06
                 &mut crate::sim::world::FrameEffects::default(),
             )
             .expect("fixture frame must complete");
-        assert!(sim.zone_grid.is_some());
+        assert!(sim.map.zone_grid.is_some());
         assert!(
             first.overlay_updates.is_empty(),
             "erased tiberium has no overlay upsert"
@@ -2074,9 +2074,9 @@ SpreadPercentage=.06
         assert_eq!(first.tick.state_hash, Some(sim.state_hash()));
         assert!(Arc::ptr_eq(
             &published,
-            &crate::sim::world::path_grid_snapshot(&sim.path_grid).unwrap()
+            &crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap()
         ));
-        let mut pending = sim.overlay_grid.as_ref().unwrap().clone();
+        let mut pending = sim.map.overlay_grid.as_ref().unwrap().clone();
         assert!(pending.take_dirty_cells().is_empty());
         assert!(pending.take_synchronous_navigation_cells().is_empty());
         let second = sim
@@ -2092,7 +2092,7 @@ SpreadPercentage=.06
         assert!(
             Arc::ptr_eq(
                 &published,
-                &crate::sim::world::path_grid_snapshot(&sim.path_grid).unwrap()
+                &crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap()
             ),
             "no duplicate navigation publication"
         );

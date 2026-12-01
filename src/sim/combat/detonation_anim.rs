@@ -648,8 +648,8 @@ mod tests {
         .unwrap();
         let mut world = Simulation::new();
         let dummy = crate::sim::world::effective_shared_cell_dummy(
-            world.resolved_terrain.as_ref(),
-            &world.shared_cell_dummy,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
         );
         let rows = native["dummy_land_controls"].as_array().unwrap();
         assert_eq!(dummy.land_type(), rows[0]["land"].as_i64().unwrap() as i32);
@@ -658,8 +658,8 @@ mod tests {
             dummy.test_set_land_type(row["supplied_land"].as_i64().unwrap() as i32);
             assert_eq!(
                 land_at(
-                    world.resolved_terrain.as_ref(),
-                    &world.shared_cell_dummy,
+                    world.map.resolved_terrain.as_ref(),
+                    &world.map.shared_cell_dummy,
                     ProjectileCoord::new(1_000_000, 0, 0)
                 ),
                 row["land"].as_i64().unwrap() as i32
@@ -678,8 +678,8 @@ mod tests {
         crate::sim::world::reconstruct_cellclass_dummy_for_map_resize(
             &mut world.substrate.raw_cell_occupation,
             &mut world.substrate.base_reservations,
-            world.resolved_terrain.as_ref(),
-            &world.shared_cell_dummy,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
             &mut world.trigger_runtime,
         );
         assert_eq!(dummy.land_type(), rows[4]["land"].as_i64().unwrap() as i32);
@@ -771,8 +771,8 @@ mod tests {
                 &world.substrate.entities,
                 &world.interner,
                 &world.terrain_objects,
-                world.resolved_terrain.as_ref(),
-                &world.shared_cell_dummy,
+                world.map.resolved_terrain.as_ref(),
+                &world.map.shared_cell_dummy,
                 &rules,
                 coordinate,
                 on_bridge,
@@ -788,8 +788,8 @@ mod tests {
             let selected = select(
                 &mut world.interner,
                 &mut world.scenario_rng,
-                world.resolved_terrain.as_ref(),
-                &world.shared_cell_dummy,
+                world.map.resolved_terrain.as_ref(),
+                &world.map.shared_cell_dummy,
                 &world.lightning_storm,
                 &rules,
                 rules.warhead("HE").unwrap(),
@@ -843,8 +843,8 @@ mod tests {
                         &world.substrate.entities,
                         &world.interner,
                         &world.terrain_objects,
-                        world.resolved_terrain.as_ref(),
-                        &world.shared_cell_dummy,
+                        world.map.resolved_terrain.as_ref(),
+                        &world.map.shared_cell_dummy,
                         &rules,
                         coordinate,
                         on_bridge,
@@ -869,8 +869,8 @@ mod tests {
                         &world.substrate.entities,
                         &world.interner,
                         &world.terrain_objects,
-                        world.resolved_terrain.as_ref(),
-                        &world.shared_cell_dummy,
+                        world.map.resolved_terrain.as_ref(),
+                        &world.map.shared_cell_dummy,
                         &rules,
                         coordinate,
                         on_bridge,
@@ -897,8 +897,8 @@ mod tests {
                             &world.substrate.entities,
                             &world.interner,
                             &world.terrain_objects,
-                            world.resolved_terrain.as_ref(),
-                            &world.shared_cell_dummy,
+                            world.map.resolved_terrain.as_ref(),
+                            &world.map.shared_cell_dummy,
                             &rules,
                             probe,
                             false,
@@ -948,8 +948,8 @@ mod tests {
                         &world.substrate.entities,
                         &world.interner,
                         &world.terrain_objects,
-                        world.resolved_terrain.as_ref(),
-                        &world.shared_cell_dummy,
+                        world.map.resolved_terrain.as_ref(),
+                        &world.map.shared_cell_dummy,
                         &rules,
                         coordinate,
                         input["on_bridge"].as_bool().unwrap(),
@@ -971,8 +971,8 @@ mod tests {
                 select(
                     &mut world.interner,
                     &mut world.scenario_rng,
-                    world.resolved_terrain.as_ref(),
-                    &world.shared_cell_dummy,
+                    world.map.resolved_terrain.as_ref(),
+                    &world.map.shared_cell_dummy,
                     &world.lightning_storm,
                     &rules,
                     &warhead,

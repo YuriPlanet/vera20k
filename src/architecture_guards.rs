@@ -2650,6 +2650,7 @@ fn macro_arguments<'a>(source: &'a str, code: &str, start: usize) -> &'a str {
 const ROOTS: &[(&str, &str)] = &[
     ("sim/world/mod.rs", "Simulation"),
     ("sim/world/substrate.rs", "ObjectSubstrate"),
+    ("sim/world/world_map.rs", "WorldMap"),
     ("sim/game_entity.rs", "GameEntity"),
 ];
 
@@ -2670,6 +2671,18 @@ fn composition_root_slots_are_owner_types() {
             "Simulation",
             "substrate",
             "the object root, whose own slots are checked as ObjectSubstrate",
+        ),
+        (
+            "Simulation",
+            "map",
+            "the map root, whose own slots are checked as WorldMap; the object pass counts \
+             it as one owner",
+        ),
+        (
+            "WorldMap",
+            "ice_cracks",
+            "Firestorm's cracked-ice list, private to `sim::world` as it was on the world: \
+             `pub(super)` reaches only that module, whose `ice` part changes it",
         ),
         (
             "GameEntity",

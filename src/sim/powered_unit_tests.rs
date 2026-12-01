@@ -76,8 +76,8 @@ fn offline_sparks_match_original_execution() {
             &mut sim.projectiles,
             &mut sim.waves,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.smudge_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             sim.session.binary_frame(),
             1,
@@ -190,17 +190,17 @@ fn arena(rules: &RuleSet) -> (Simulation, PathGrid) {
     // collision query reads it: without one every spark is refused and
     // retired at once, so an offline tank's spark system is never seen.
     let (width, height) = {
-        let terrain = sim.resolved_terrain.as_ref().expect("arena terrain");
+        let terrain = sim.map.resolved_terrain.as_ref().expect("arena terrain");
         (terrain.width(), terrain.height())
     };
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(width, height));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(width, height));
     intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
     sim.session
         .set_current_house_for_test(sim.interner.get("Americans"));
-    let grid = path_grid_snapshot(&sim.path_grid)
+    let grid = path_grid_snapshot(&sim.map.path_grid)
         .map(|grid| (*grid).clone())
         .unwrap();
     (sim, grid)
@@ -292,7 +292,7 @@ fn cell(sim: &Simulation, id: u64) -> (u16, u16) {
 fn height(sim: &Simulation, id: u64) -> i32 {
     crate::sim::movement::air_movement::current_fly_height(
         sim.substrate.entities.get(id).unwrap(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     )
 }
 
@@ -691,6 +691,7 @@ fn losing_robot_power_drops_water_hover_and_keeps_land_hover_alive() {
         // Change only the terrain under an already established hover. This
         // fixture does not invent altitude, spring offset or locomotor state.
         let terrain_cell = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -766,7 +767,7 @@ fn losing_robot_power_drops_water_hover_and_keeps_land_hover_alive() {
         assert_eq!(
             crate::sim::movement::air_movement::current_fly_height(
                 land_tank,
-                sim.resolved_terrain.as_ref()
+                sim.map.resolved_terrain.as_ref()
             ),
             0
         );

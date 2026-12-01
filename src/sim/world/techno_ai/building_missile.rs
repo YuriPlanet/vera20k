@@ -138,10 +138,10 @@ pub(super) fn mission_missile(
             &mut sim.projectiles,
             &mut sim.waves,
             &sim.houses,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             rules,
@@ -171,7 +171,7 @@ pub(super) fn mission_missile(
             &mut sim.substrate.entities,
             &sim.interner,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             id,
             rules,
@@ -303,7 +303,7 @@ fn emp_cannon(
                     &mut sim.substrate.entities,
                     &sim.interner,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     sim.session.binary_frame(),
                     id,
                     rules,
@@ -317,7 +317,7 @@ fn emp_cannon(
                 &mut sim.substrate.entities,
                 &sim.interner,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 id,
                 rules,
@@ -341,7 +341,7 @@ fn emp_cannon(
                 &sim.substrate.entities,
                 &sim.interner,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 rules,
                 entity,
                 TargetKind::Cell(cell.0, cell.1),
@@ -354,7 +354,7 @@ fn emp_cannon(
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 rules,
                 id,
                 cell,
@@ -397,7 +397,7 @@ fn emp_cannon(
                 &sim.substrate.entities,
                 &sim.interner,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 rules,
                 &FireSource::of_entity(entity),
@@ -422,10 +422,10 @@ fn emp_cannon(
                     &mut sim.sound_events,
                     &mut sim.projectiles,
                     &mut sim.waves,
-                    &mut sim.resolved_terrain,
-                    &sim.shared_cell_dummy,
-                    &mut sim.overlay_grid,
-                    &mut sim.smudge_grid,
+                    &mut sim.map.resolved_terrain,
+                    &sim.map.shared_cell_dummy,
+                    &mut sim.map.overlay_grid,
+                    &mut sim.map.smudge_grid,
                     &mut sim.dirty_cells,
                     &mut sim.alpha_shapes,
                     rules,
@@ -447,8 +447,8 @@ fn emp_cannon(
                 &sim.session,
                 &mut sim.native_unique_ids,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                &sim.shared_cell_dummy,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
                 rules,
                 id,
                 cell,
@@ -475,7 +475,7 @@ fn emp_cannon(
                 &mut sim.substrate.entities,
                 &sim.interner,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 id,
                 rules,
@@ -512,7 +512,7 @@ impl Simulation {
         };
         let impact = crate::sim::movement::ground_pose::object_get_coords(
             entity,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         );
         let payload = ProjectilePayload::new(
             weapon.damage,
@@ -1102,7 +1102,7 @@ fn launch_missile(
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         rules,
         &FireSource::of_entity(entity),
@@ -1140,7 +1140,7 @@ fn launch_missile(
     };
     // The target is the CellClass `Map[NukeTarget]` gives (`0x0044CAB0..0x0044CAB5`,
     // then CreateBullet at `0x0044CAED`): the shared dummy for a cell off the map.
-    let target = ProjectileTarget::looked_up_cell(sim.resolved_terrain.as_ref(), rx, ry);
+    let target = ProjectileTarget::looked_up_cell(sim.map.resolved_terrain.as_ref(), rx, ry);
     let payload = ProjectilePayload::new(
         weapon.damage,
         sim.interner.intern(&warhead.id),
@@ -1165,8 +1165,8 @@ fn launch_missile(
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
         rules,
         native_unique_id,
         id,
@@ -1203,10 +1203,10 @@ fn launch_missile(
             &mut sim.sound_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             rules,
@@ -1400,7 +1400,7 @@ mod tests {
         let owner = sim.interner.intern("Russians");
         sim.houses
             .register(HouseState::new(owner, 1, None, true, 0, 10));
-        *sim.resolved_terrain = Some(test_grid(80, 220, |x, y| ResolvedTerrainCell {
+        *sim.map.resolved_terrain = Some(test_grid(80, 220, |x, y| ResolvedTerrainCell {
             level: if (x, y) == target { target_level } else { 0 },
             ..test_flat_cell(x, y)
         }));
@@ -1556,7 +1556,7 @@ mod tests {
                 let coord = crate::sim::anim_class::anim_absolute_coord(
                     &sim.substrate.entities,
                     &sim.substrate.anims,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     id,
                 )
                 .unwrap();
@@ -1680,7 +1680,7 @@ mod tests {
         let rules = rules();
         let target = (50, 60);
         let (mut sim, silo) = world(&rules, "NAMISL", target, 0);
-        let grid = sim.resolved_terrain.as_mut().unwrap();
+        let grid = sim.map.resolved_terrain.as_mut().unwrap();
         grid.cell_mut_for_test(target.0, target.1)
             .unwrap()
             .bridge_facts
@@ -1699,7 +1699,7 @@ mod tests {
             &mut false,
         );
         let (_, bullet) = sim.projectiles.iter().next().unwrap();
-        let ground = cell_ground_coord(sim.resolved_terrain.as_ref(), target.0, target.1);
+        let ground = cell_ground_coord(sim.map.resolved_terrain.as_ref(), target.0, target.1);
         assert_eq!(
             [
                 bullet.launch_target().x,

@@ -53,7 +53,7 @@ fn retail_signed_terrain_dummy_suffix_survives_save_and_limbo_without_replacemen
         (4, 4),
     ]);
     sim.install_resolved_terrain_for_new_map(grid.clone());
-    *sim.overlay_grid = Some(OverlayGrid::from_overlay_entries(
+    *sim.map.overlay_grid = Some(OverlayGrid::from_overlay_entries(
         &[OverlayEntry {
             rx: 0,
             ry: 0,
@@ -65,7 +65,12 @@ fn retail_signed_terrain_dummy_suffix_survives_save_and_limbo_without_replacemen
     ));
     *sim.native_unique_ids =
         Some(crate::sim::native_identity::NativeUniqueIdCursor::for_synthetic_simulation());
-    let dummy = sim.resolved_terrain.as_ref().unwrap().shared_cell_dummy();
+    let dummy = sim
+        .map
+        .resolved_terrain
+        .as_ref()
+        .unwrap()
+        .shared_cell_dummy();
     dummy.write_overlay_identity_state(i32::from(ore), 9);
     let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     let objects = crate::map::overlay::parse_terrain_objects(
@@ -99,7 +104,7 @@ fn retail_signed_terrain_dummy_suffix_survives_save_and_limbo_without_replacemen
     );
     assert_eq!(dummy.overlay_identity_state(), (-1, 0));
     assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(0, 0).overlay_id,
+        sim.map.overlay_grid.as_ref().unwrap().cell(0, 0).overlay_id,
         Some(ore),
         "Dummy resource clearing must not write a real slot"
     );
@@ -128,7 +133,7 @@ fn retail_signed_terrain_dummy_suffix_survives_save_and_limbo_without_replacemen
         &sim.projectiles,
         &sim.waves,
         &sim.houses,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         sim.session.binary_frame(),
     )
     .unwrap();
@@ -138,9 +143,9 @@ fn retail_signed_terrain_dummy_suffix_survives_save_and_limbo_without_replacemen
         &sim.substrate.entities,
         8,
         8,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &sim.terrain_objects,
-        sim.overlay_grid.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.interner,
         &rules,
     );
@@ -161,8 +166,8 @@ fn retail_signed_terrain_dummy_suffix_survives_save_and_limbo_without_replacemen
     reconstruct_cellclass_dummy_for_map_resize(
         &mut loaded.substrate.raw_cell_occupation,
         &mut loaded.substrate.base_reservations,
-        loaded.resolved_terrain.as_ref(),
-        &loaded.shared_cell_dummy,
+        loaded.map.resolved_terrain.as_ref(),
+        &loaded.map.shared_cell_dummy,
         &mut loaded.trigger_runtime,
     );
     loaded.restore_after_snapshot_load().unwrap();
@@ -178,6 +183,7 @@ fn retail_signed_terrain_dummy_suffix_survives_save_and_limbo_without_replacemen
     );
     assert_eq!(loaded.terrain_objects.cell_index().len(), 1);
     let dummy = loaded
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -272,6 +278,7 @@ fn bridge_neighbor_terrain_retains_native_surface_coords_through_damage_and_rest
         assert_ne!(hash(&higher), hash(&sim.terrain_objects.objects()[&id]));
 
         let cell = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -289,7 +296,7 @@ fn bridge_neighbor_terrain_retains_native_surface_coords_through_damage_and_rest
             row["after_ground_change"],
             "{input}"
         );
-        let changed_grid = sim.resolved_terrain.as_ref().unwrap().clone();
+        let changed_grid = sim.map.resolved_terrain.as_ref().unwrap().clone();
         let bytes = GameSnapshot::save(&sim, 0, 0, "terrain-coordinate", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
         restored.restore_after_snapshot_load().unwrap();
@@ -320,7 +327,7 @@ fn bridge_neighbor_terrain_retains_native_surface_coords_through_damage_and_rest
             (crate::sim::combat::RAD_NO_ATTACKER, None, warhead_ref),
             AoELayerContext {
                 occupancy: Some(&occupancy),
-                terrain: restored.resolved_terrain.as_mut(),
+                terrain: restored.map.resolved_terrain.as_mut(),
                 air_impact: Some(AoEAirImpact {
                     sub_x: CELL_CENTER_LEPTON,
                     sub_y: CELL_CENTER_LEPTON,

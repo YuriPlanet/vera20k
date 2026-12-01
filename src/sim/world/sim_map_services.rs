@@ -341,7 +341,7 @@ impl Simulation {
         looping_sound_owner_coord(
             &self.substrate.entities,
             &self.substrate.anims,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             id,
         )
     }
@@ -514,9 +514,10 @@ impl Simulation {
         let native_growth_ready = !rules.tiberium_types.is_empty()
             && self.ore_growth_state.native_tiberium_state().classes.len()
                 == rules.tiberium_types.len()
-            && self.overlay_grid.is_some();
+            && self.map.overlay_grid.is_some();
         if native_growth_ready && let Some(registry) = overlay_registry {
             let dirty_start = self
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -544,9 +545,10 @@ impl Simulation {
             // CellAnim Mark paths have already completed synchronously. The
             // tail is walked by index: a deferred Recalc writes the cell's
             // terrain and navigation receipts, never this dirty list.
-            if let (Some(grid), Some(terrain)) =
-                (self.overlay_grid.as_mut(), self.resolved_terrain.as_mut())
-            {
+            if let (Some(grid), Some(terrain)) = (
+                self.map.overlay_grid.as_mut(),
+                self.map.resolved_terrain.as_mut(),
+            ) {
                 for index in dirty_start..grid.pending_dirty_cells().len() {
                     let cell = grid.pending_dirty_cells()[index];
                     recalculate_tiberium_cell(grid, terrain, registry, cell);
@@ -557,12 +559,12 @@ impl Simulation {
                 &self.substrate.entities,
                 &self.interner,
                 *self.object_placement_scope_depth,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &mut self.structure_navigation_cells,
-                self.resolved_terrain.as_ref(),
-                self.bridge_state.as_ref(),
-                &mut self.overlay_grid,
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &mut self.map.structure_navigation_cells,
+                self.map.resolved_terrain.as_ref(),
+                self.map.bridge_state.as_ref(),
+                &mut self.map.overlay_grid,
                 &mut self.dirty_cells,
                 rules,
                 &[],
@@ -587,12 +589,12 @@ impl Simulation {
             &self.substrate.entities,
             &self.interner,
             *self.object_placement_scope_depth,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &mut self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            self.bridge_state.as_ref(),
-            &mut self.overlay_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &mut self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            self.map.bridge_state.as_ref(),
+            &mut self.map.overlay_grid,
             &mut self.dirty_cells,
             rules,
             registry,
@@ -776,11 +778,11 @@ impl Simulation {
             &self.house_alliances,
             &mut self.houses,
             &mut self.reveal_viewers,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &mut self.resolved_terrain,
-            self.bridge_state.as_ref(),
-            self.overlay_grid.as_ref(),
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &mut self.map.resolved_terrain,
+            self.map.bridge_state.as_ref(),
+            self.map.overlay_grid.as_ref(),
             &mut self.playfield_revision,
             &mut self.dirty_cells,
             &mut self.power_states,

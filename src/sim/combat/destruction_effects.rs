@@ -752,10 +752,10 @@ impl Simulation {
                 &mut self.waves,
                 &mut self.houses,
                 &self.effect_anims,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 rules,
@@ -793,10 +793,10 @@ impl Simulation {
                 &mut self.waves,
                 &mut self.houses,
                 &self.effect_anims,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 rules,
@@ -921,10 +921,10 @@ impl Simulation {
             &mut self.projectiles,
             &mut self.waves,
             &mut self.expiry_listeners,
-            &mut self.resolved_terrain,
-            &self.shared_cell_dummy,
-            &mut self.overlay_grid,
-            &mut self.smudge_grid,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
             &mut self.dirty_cells,
             &self.power_states,
             &mut self.alpha_shapes,
@@ -998,8 +998,8 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.houses,
                 &self.reveal_viewers,
-                &self.path_grid,
-                self.resolved_terrain.as_ref(),
+                &self.map.path_grid,
+                self.map.resolved_terrain.as_ref(),
                 &mut self.dirty_cells,
                 &mut self.power_states,
                 &self.trigger_runtime,
@@ -1048,7 +1048,7 @@ impl Simulation {
                     cell_grid(
                         self.playfield_bounds(),
                         self.playfield_size_height(),
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                     ),
                     &mut self.scenario_rng,
                     i32::from(cell_rx) * 256 + 0x80,
@@ -1075,10 +1075,10 @@ impl Simulation {
                     &mut self.waves,
                     &mut self.houses,
                     &self.effect_anims,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     rules,
@@ -1108,6 +1108,7 @@ impl Simulation {
                 let (x, y) = (location.x.wrapping_add(dx), location.y.wrapping_add(dy));
                 // Without terrain or for a slope past the table, the Z stays.
                 let z = self
+                    .map
                     .resolved_terrain
                     .as_ref()
                     .and_then(|terrain| {
@@ -1129,12 +1130,12 @@ impl Simulation {
                     })
                     .unwrap_or(location.z);
                 let coord = AnimWorldCoord { x, y, z };
-                let explosive = self.resolved_terrain.as_ref().is_some_and(|terrain| {
+                let explosive = self.map.resolved_terrain.as_ref().is_some_and(|terrain| {
                     let cell = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain)
                         .lookup_world(coord.x, coord.y);
                     cell_overlay(
-                        self.resolved_terrain.as_ref(),
-                        self.overlay_grid.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
                         cell,
                     )
                     .overlay_id
@@ -1167,10 +1168,10 @@ impl Simulation {
                         &mut self.waves,
                         &mut self.houses,
                         &self.effect_anims,
-                        &mut self.resolved_terrain,
-                        &self.shared_cell_dummy,
-                        &mut self.overlay_grid,
-                        &mut self.smudge_grid,
+                        &mut self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        &mut self.map.overlay_grid,
+                        &mut self.map.smudge_grid,
                         &mut self.dirty_cells,
                         &mut self.alpha_shapes,
                         rules,
@@ -1267,10 +1268,10 @@ impl Simulation {
                 &mut self.waves,
                 &mut self.houses,
                 &self.effect_anims,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 rules,
@@ -1290,8 +1291,8 @@ impl Simulation {
             &mut self.lifecycle_test_events,
             &mut self.projectiles,
             &mut self.waves,
-            &self.resolved_terrain,
-            self.smudge_grid.as_ref(),
+            &self.map.resolved_terrain,
+            self.map.smudge_grid.as_ref(),
             &mut self.alpha_shapes,
             building_id,
             rules,

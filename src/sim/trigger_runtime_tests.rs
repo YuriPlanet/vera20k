@@ -633,8 +633,8 @@ fn retail_sov01_closeout_queues_matching_triggers_without_detaching_them() {
         &sim.waves,
         &sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         &sim.trigger_runtime,
         rules.ares_form(),
     )
@@ -680,7 +680,7 @@ fn delete_tag_returns_safely_through_its_active_dispatcher() {
                 &mut sim.trigger_runtime,
                 other_type,
             );
-            let cell = Simulation::trigger_cell_identity(&sim.resolved_terrain, (15, 15));
+            let cell = Simulation::trigger_cell_identity(&sim.map.resolved_terrain, (15, 15));
             sim.trigger_runtime
                 .replace_cell_trigger_tag(cell, Some(active));
             assert_eq!(sim.trigger_runtime.tag(active).unwrap().refs, 1);
@@ -714,8 +714,8 @@ fn delete_tag_returns_safely_through_its_active_dispatcher() {
                 &sim.waves,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.smudge_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.smudge_grid.as_ref(),
                 &sim.trigger_runtime,
                 rules.ares_form(),
             )
@@ -766,7 +766,7 @@ fn retail_sov01_boris_tag_delete_is_immediate_and_releases_attachments() {
         &mut sim.trigger_runtime,
         unrelated_type,
     );
-    let cell = Simulation::trigger_cell_identity(&sim.resolved_terrain, (50, 60));
+    let cell = Simulation::trigger_cell_identity(&sim.map.resolved_terrain, (50, 60));
     sim.trigger_runtime
         .replace_cell_trigger_tag(cell, Some(first));
     let linked = sim.trigger_runtime.tag(first).unwrap().triggers.clone();
@@ -815,8 +815,8 @@ fn retail_sov01_boris_tag_delete_is_immediate_and_releases_attachments() {
         &sim.waves,
         &sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.smudge_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         &sim.trigger_runtime,
         rules.ares_form(),
     )
@@ -1363,7 +1363,7 @@ fn scenario_timer_retail_sov01_actions_reach_the_expiry_predicate() {
                 &sim.session,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
                 &mut sim.trigger_runtime,
                 0,
@@ -1594,7 +1594,7 @@ fn action128_retail_foots_use_reverse_shared_sweep_and_finish_the_warp() {
     assert_eq!(action.entry.waypoint_index, Some(15));
     let before_other = crate::sim::movement::ground_pose::object_get_coords(
         sim.substrate.entities.get(other).unwrap(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     );
     assert!(sim.apply_live_trigger_action(
         &action,
@@ -1650,7 +1650,7 @@ fn action128_retail_foots_use_reverse_shared_sweep_and_finish_the_warp() {
     assert_eq!(
         crate::sim::movement::ground_pose::object_get_coords(
             sim.substrate.entities.get(other).unwrap(),
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         ),
         before_other
     );
@@ -2238,7 +2238,7 @@ pub(super) fn install_event_ingress_map(
     install_authored_cell_trigger_tags(
         &sim.session,
         &mut sim.scenario_rng,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         &mut sim.trigger_runtime,
         &map,
     );
@@ -3047,7 +3047,7 @@ fn line_arrival_rereads_later_cell_attachments_after_real_tag_cleanup() {
          [Actions]\nLINE=1,28,0,26,0,0,0,0,A\n\
          [CellTags]\n2003=TAG\n3003=TAG\n",
     );
-    let mut terrain = sim.resolved_terrain.take().unwrap();
+    let mut terrain = sim.map.resolved_terrain.take().unwrap();
     let bounds =
         crate::sim::scenario_bootstrap::NativeStartBounds::from_session(sim.session(), &terrain);
     sim.trigger_runtime.initialize_cell_trigger_lines(
@@ -3055,8 +3055,8 @@ fn line_arrival_rereads_later_cell_attachments_after_real_tag_cleanup() {
         &mut terrain,
         (1..5).flat_map(|y| (1..5).map(move |x| (x, y))),
     );
-    *sim.resolved_terrain = Some(terrain);
-    let first = Simulation::trigger_cell_identity(&sim.resolved_terrain, (3, 2));
+    *sim.map.resolved_terrain = Some(terrain);
+    let first = Simulation::trigger_cell_identity(&sim.map.resolved_terrain, (3, 2));
     let tag = sim.trigger_runtime.cell_tags[&first];
     sim.per_cell_process(
         actor,
@@ -3072,9 +3072,10 @@ fn line_arrival_rereads_later_cell_attachments_after_real_tag_cleanup() {
         sim.trigger_runtime.cell_tags.is_empty(),
         "repeat0 removes every attachment of the shared Tag while the row scan is active"
     );
-    let later = Simulation::trigger_cell_identity(&sim.resolved_terrain, (3, 3));
+    let later = Simulation::trigger_cell_identity(&sim.map.resolved_terrain, (3, 3));
     assert_ne!(
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_ref()
             .unwrap()
             .native_cell_flags(later)
@@ -3104,7 +3105,7 @@ fn advance_trigger_frame(
 ) -> Vec<TriggerEffect> {
     sim.session.set_binary_frame_for_test(current_frame);
     sim.session.install_waypoints(waypoints);
-    if sim.resolved_terrain.is_none()
+    if sim.map.resolved_terrain.is_none()
         && sim
             .trigger_runtime
             .definitions
@@ -3118,7 +3119,7 @@ fn advance_trigger_frame(
     {
         // Supply native Cell storage for camera actions. Unset valid waypoints
         // retain the original(0,0) cell; no diagnostic waypoint shadow is used.
-        *sim.resolved_terrain = Some(flat_trigger_playfield_terrain(32, 32));
+        *sim.map.resolved_terrain = Some(flat_trigger_playfield_terrain(32, 32));
     }
     sim.advance_triggers(
         rules.unwrap_or(crate::rules::ruleset::RuleSet::empty_for_test()),
@@ -3249,8 +3250,8 @@ fn create_building_type10_reaches_placement_and_house_publication() {
         &sim.session,
         &sim.debug_tools,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &rules,
         Some(&overlays),
         rules.object("GTGCAN").unwrap(),
@@ -3259,7 +3260,7 @@ fn create_building_type10_reaches_placement_and_house_publication() {
         None,
         None,
     ));
-    assert!(trigger_waypoint_coord(&sim.session, sim.resolved_terrain.as_ref(), 139).is_some());
+    assert!(trigger_waypoint_coord(&sim.session, sim.map.resolved_terrain.as_ref(), 139).is_some());
     let ini = IniFile::from_str("[Actions]\nRESTORE=1,125,10,GTGCAN,0,0,0,0,EJ\n");
     let entry = crate::map::actions::parse_actions(&ini)
         .remove("RESTORE")
@@ -3390,7 +3391,7 @@ fn destroyed_house_predicates_match_original_independent_signed_counters() {
                 &sim.session,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
                 &mut sim.trigger_runtime,
                 0,
@@ -3447,7 +3448,7 @@ fn damage_at_waypoint_reaches_the_shared_building_receiver() {
     let mut sim = Simulation::with_seed(31);
     intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
-    *sim.resolved_terrain = Some(flat_trigger_playfield_terrain(32, 32));
+    *sim.map.resolved_terrain = Some(flat_trigger_playfield_terrain(32, 32));
     let owner = sim.interner.intern("Neutral");
     sim.houses
         .register(HouseState::new(owner, 0, None, false, 0, 10));
@@ -3559,7 +3560,7 @@ fn parsed_event_records_match_native_list_and_production_predicates() {
                 &mut sim.trigger_runtime,
                 crate::rules::ruleset::RuleSet::empty_for_test(),
             );
-            *sim.resolved_terrain = Some(flat_trigger_playfield_terrain(32, 32));
+            *sim.map.resolved_terrain = Some(flat_trigger_playfield_terrain(32, 32));
             sim.trigger_runtime.globals_set.insert(7);
             sim.trigger_runtime.locals_set.insert(9);
             let result = sim
@@ -3685,7 +3686,7 @@ fn parsed_map_trigger_flags_gate_production_frames_and_survive_restore() {
     );
     let mut original = Simulation::new();
     install_map_triggers(&mut original, &map);
-    *original.resolved_terrain = Some(flat_trigger_playfield_terrain(32, 32));
+    *original.map.resolved_terrain = Some(flat_trigger_playfield_terrain(32, 32));
     // Classify before saving.
     classify_map_triggers(
         &original.interner,
@@ -3712,7 +3713,7 @@ fn parsed_map_trigger_flags_gate_production_frames_and_survive_restore() {
     for sim in [&mut original, &mut restored] {
         // Terrain is a resource-derived authority restored separately from
         // GameSnapshot. Supply the same canonical fixture to both candidates.
-        *sim.resolved_terrain = Some(flat_trigger_playfield_terrain(32, 32));
+        *sim.map.resolved_terrain = Some(flat_trigger_playfield_terrain(32, 32));
         let frame = sim
             .advance_app_frame(
                 &[],
@@ -3750,7 +3751,7 @@ fn master_frame_polls_triggers_before_logic_houses_commit_and_delete() {
          [Tags]\nTRIG_A_TAG=0,Frame Zero,TRIG_A\n",
     );
     let mut sim = Simulation::new();
-    *sim.resolved_terrain = Some(flat_trigger_playfield_terrain(32, 32));
+    *sim.map.resolved_terrain = Some(flat_trigger_playfield_terrain(32, 32));
     install_map_triggers(&mut sim, &map);
     classify_map_triggers(
         &sim.interner,
@@ -4200,8 +4201,8 @@ fn retail_hills_forced_trigger_does_not_inherit_the_outer_bridge_cell() {
         );
     }
     let bridge = |sim: &Simulation| {
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
-        let grid = sim.overlay_grid.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+        let grid = sim.map.overlay_grid.as_ref().unwrap();
         let overlays: Vec<_> = terrain
             .cells()
             .iter()
@@ -4633,7 +4634,7 @@ fn cell_tags_split_by_ini_format_and_keep_the_first_tag_per_cell() {
         )
         .unwrap();
         let mut sim = Simulation::new();
-        *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
+        *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
             16,
             16,
             crate::map::resolved_terrain::test_clear_cell,
@@ -4650,11 +4651,11 @@ fn cell_tags_split_by_ini_format_and_keep_the_first_tag_per_cell() {
         install_authored_cell_trigger_tags(
             &sim.session,
             &mut sim.scenario_rng,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             &mut sim.trigger_runtime,
             &map,
         );
-        let identity = Simulation::trigger_cell_identity(&sim.resolved_terrain, (5, 6));
+        let identity = Simulation::trigger_cell_identity(&sim.map.resolved_terrain, (5, 6));
         let tag = sim.trigger_runtime.cell_tags[&identity];
         let type_index = sim.trigger_runtime.tag(tag).unwrap().type_index;
         let definitions = &sim.trigger_runtime.definitions;

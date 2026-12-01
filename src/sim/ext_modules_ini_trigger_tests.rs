@@ -94,7 +94,7 @@ fn spawn_e1(scene: &mut HeadlessScenario) -> u64 {
         if !walkable || !empty {
             continue;
         }
-        let z = terrain_cell_level(sim.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
+        let z = terrain_cell_level(sim.map.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
         if let Some(id) = sim.spawn_object_at_height("E1", owner.as_str(), rx, ry, 0, z, rules) {
             return id;
         }

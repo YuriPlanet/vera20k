@@ -1262,18 +1262,20 @@ impl Simulation {
             if threshold < heap_count {
                 let cells = native_rebuild_cells(
                     self.ore_growth_state.native_rect,
-                    self.overlay_grid
+                    self.map
+                        .overlay_grid
                         .as_ref()
                         .expect("ore driver has a live grid"),
                 );
                 self.ore_growth_state.rebuild_growth_queue_for_type(
                     type_id,
-                    self.overlay_grid
+                    self.map
+                        .overlay_grid
                         .as_ref()
                         .expect("ore driver has a live grid"),
                     overlay_registry,
                     tiberium_types,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     growth_enabled,
                     &cells,
                 )?;
@@ -1295,7 +1297,8 @@ impl Simulation {
         let mut processed: i32 = 0;
         while let Some(entry) = pending.take() {
             let current_type = current_tiberium_type(
-                self.overlay_grid
+                self.map
+                    .overlay_grid
                     .as_ref()
                     .expect("ore driver has a live grid"),
                 overlay_registry,
@@ -1334,6 +1337,7 @@ impl Simulation {
                 // `AddToSpreadQueue` (a no-op when the `PlaceTiberium` feed
                 // already set the spread flag).
                 let post_data = self
+                    .map
                     .overlay_grid
                     .as_ref()
                     .expect("ore driver has a live grid")
@@ -1355,12 +1359,13 @@ impl Simulation {
                     stats.reinserted_entries += 1;
                     self.ore_growth_state.add_native_spread_queue_cell(
                         type_id,
-                        self.overlay_grid
+                        self.map
+                            .overlay_grid
                             .as_ref()
                             .expect("ore driver has a live grid"),
                         overlay_registry,
                         tiberium_types,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         self.terrain_objects.spawning_cells(),
                         Some(NativeCellObjectView::new(
                             &self.substrate.occupancy,
@@ -1507,13 +1512,15 @@ impl Simulation {
             if i64::from(class.spread.capacity()) - SPREAD_PROCESSOR_REBUILD_SLACK < heap_count {
                 let cells = native_rebuild_cells(
                     self.ore_growth_state.native_rect,
-                    self.overlay_grid
+                    self.map
+                        .overlay_grid
                         .as_ref()
                         .expect("ore driver has a live grid"),
                 );
                 let occupied_cells = native_occupied_cells(
                     self.terrain_objects.spawning_cells(),
-                    self.resolved_terrain
+                    self.map
+                        .resolved_terrain
                         .as_ref()
                         .map(|terrain| {
                             NewTiberiumAdmission::runtime(
@@ -1532,12 +1539,13 @@ impl Simulation {
                 );
                 self.ore_growth_state.rebuild_spread_queue_for_type(
                     type_id,
-                    self.overlay_grid
+                    self.map
+                        .overlay_grid
                         .as_ref()
                         .expect("ore driver has a live grid"),
                     overlay_registry,
                     tiberium_types,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     &occupied_cells,
                     spread_enabled,
                     &cells,
@@ -1558,11 +1566,12 @@ impl Simulation {
         let mut processed_sources: i32 = 0;
         while let Some(entry) = pending.take() {
             let valid_targets = count_native_spread_targets(
-                self.overlay_grid
+                self.map
+                    .overlay_grid
                     .as_ref()
                     .expect("ore driver has a live grid"),
                 self.terrain_objects.spawning_cells(),
-                self.resolved_terrain.as_ref().map(|terrain| {
+                self.map.resolved_terrain.as_ref().map(|terrain| {
                     NewTiberiumAdmission::runtime(
                         terrain,
                         TiberiumPlacementObjectContext::new(

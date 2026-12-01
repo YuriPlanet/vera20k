@@ -56,8 +56,8 @@ fn starting_role_alliances_follow_admitted_rules_without_replacing_teams() {
         &mut sim.house_alliances,
         &mut sim.houses,
         &mut sim.reveal_viewers,
-        &sim.path_grid,
-        &sim.resolved_terrain,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,
@@ -91,8 +91,8 @@ fn starting_role_alliances_follow_admitted_rules_without_replacing_teams() {
         &mut sim.house_alliances,
         &mut sim.houses,
         &mut sim.reveal_viewers,
-        &sim.path_grid,
-        &sim.resolved_terrain,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &sim.trigger_runtime,
@@ -901,7 +901,7 @@ fn scripted_result_network_views_keep_both_humans_and_local_exit_consistent() {
             &mut sim.scenario_rng,
             &mut sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.trigger_runtime,
             ty,
             Some(owner),
@@ -1316,8 +1316,8 @@ fn network_trigger_and_reveal_to_all_lifecycle_update_both_logical_maps() {
             &sim.session,
             &mut sim.fog,
             &mut sim.houses,
-            &sim.path_grid,
-            sim.resolved_terrain.as_ref(),
+            &sim.map.path_grid,
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.dirty_cells,
             &mut sim.power_states,
             &sim.trigger_runtime,
@@ -1507,7 +1507,7 @@ fn network_defeated_viewer_and_storm_keep_shared_maps_and_radar() {
             &mut runtime.simulation.sound_events,
             &mut runtime.simulation.lighting_sources,
             &mut runtime.simulation.houses,
-            runtime.simulation.resolved_terrain.as_ref(),
+            runtime.simulation.map.resolved_terrain.as_ref(),
             &mut runtime.simulation.power_states,
             &mut runtime.simulation.lightning_storm,
             &runtime.simulation.psychic_dominator,
@@ -3810,7 +3810,7 @@ fn gsi_04_12_generated_trace_continues_into_starting_techno_and_post_map_crate()
 
     let terrain = techno_constructor_flat_start_terrain(SIZE);
     sim.install_resolved_terrain_for_new_map(terrain.clone());
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(SIZE, SIZE));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(SIZE, SIZE));
     sim.install_playfield_from_map_header(&map.header);
     let house_roster = HouseRoster::default();
     initialize_skirmish_launch_houses(&mut sim, &house_roster, &rules, &launch);
@@ -3887,8 +3887,8 @@ fn gsi_04_12_generated_trace_continues_into_starting_techno_and_post_map_crate()
         &mut sim.ore_growth_config,
         &mut sim.ore_growth_state,
         &sim.session,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &map.basic,
         &rules,
         &overlays,
@@ -3923,6 +3923,7 @@ fn gsi_04_12_generated_trace_continues_into_starting_techno_and_post_map_crate()
     );
     let wood = overlays.id_for_name("WOOD").expect("WOOD crate overlay");
     let crate_cells = sim
+        .map
         .overlay_grid
         .as_ref()
         .expect("post-map overlay authority")

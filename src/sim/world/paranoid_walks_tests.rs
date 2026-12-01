@@ -102,7 +102,7 @@ fn paranoid_counts_reveal_to_all_sight_in_every_bracket() {
 fn paranoid_leaves_a_held_dummy_cell_where_native_does() {
     walks(|rules, sim| {
         // Only the Size64x64 diamond is real, as a map load leaves it.
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         let diamond: Vec<_> = terrain
             .native_cell_iterator(64)
             .map(|cell| (cell.rx, cell.ry))

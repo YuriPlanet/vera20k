@@ -95,7 +95,7 @@ fn magnetron_ground_release_change_house_at_touchdown() {
         install_authored_cell_trigger_tags(
             &sim.session,
             &mut sim.scenario_rng,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             &mut sim.trigger_runtime,
             &map,
         );
@@ -118,7 +118,7 @@ fn magnetron_ground_release_change_house_at_touchdown() {
         assert_eq!(
             crate::sim::movement::air_movement::current_fly_height(
                 entity(&sim, tank),
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             ),
             0,
             "release before the tank rises"
@@ -154,7 +154,7 @@ fn arena(rules: &RuleSet) -> (Simulation, PathGrid) {
     sim.set_input_delay_ticks(0);
     intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
-    let grid = path_grid_snapshot(&sim.path_grid)
+    let grid = path_grid_snapshot(&sim.map.path_grid)
         .map(|grid| (*grid).clone())
         .unwrap();
     (sim, grid)
@@ -200,7 +200,7 @@ fn climb(sim: &mut Simulation, rules: &RuleSet, grid: &PathGrid, tank: u64) {
         run_until(sim, rules, grid, 200, |sim| {
             crate::sim::movement::air_movement::current_fly_height(
                 entity(sim, tank),
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             ) > 200
         }),
         "the tank climbs"
@@ -310,7 +310,7 @@ fn pull_sensor_ship_across_cell(
             && at != origin
             && crate::sim::movement::air_movement::is_high_flying(
                 held,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 Some((&runtime.resources.rules, &sim.interner)),
             )
         {
@@ -501,6 +501,7 @@ fn retail_controller_death_restores_a_lifted_ships_current_sensor_circle() {
     assert_eq!(
         runtime
             .simulation
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -755,6 +756,7 @@ fn retail_magnetron_lifts_a_docked_aircraft_through_its_attack_order() {
         // frames; saved overlay/bridge authority is reapplied during restore.
         let restore_terrain = runtime
             .simulation
+            .map
             .resolved_terrain
             .as_ref()
             .expect("loaded retail terrain")
@@ -796,7 +798,7 @@ fn retail_magnetron_lifts_a_docked_aircraft_through_its_attack_order() {
                     .seldom
                     .radio_contacts
                     .contains(aircraft)
-                && air_movement::current_fly_height(plane, sim.resolved_terrain.as_ref()) == 0;
+                && air_movement::current_fly_height(plane, sim.map.resolved_terrain.as_ref()) == 0;
             if entered
                 && on_pad
                 && ammo.current() == ammo.max()
@@ -912,7 +914,7 @@ fn retail_magnetron_lifts_a_docked_aircraft_through_its_attack_order() {
             )),
             "{aircraft_type}: NavCom follows the Jumpjet's chosen destination cell"
         );
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         assert!(
             check_cell_passability(
                 &canonical_cell_ref(
@@ -933,9 +935,9 @@ fn retail_magnetron_lifts_a_docked_aircraft_through_its_attack_order() {
                 },
                 &cell_passability_map(
                     &sim.substrate.raw_cell_occupation,
-                    sim.zone_grid.as_ref(),
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref()
+                    sim.map.zone_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref()
                 ),
             )
             .admits(),
@@ -1003,16 +1005,16 @@ fn retail_magnetron_lifts_a_docked_aircraft_through_its_attack_order() {
             &mut restored.session,
             &mut restored.main_rng,
             &mut restored.mapgen_rng,
-            &mut restored.resolved_terrain,
-            &mut restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
             crate::sim::world::SnapshotProcessState::Live(&runtime.simulation),
         );
         restored.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
         reconstruct_cellclass_dummy_for_map_resize(
             &mut restored.substrate.raw_cell_occupation,
             &mut restored.substrate.base_reservations,
-            restored.resolved_terrain.as_ref(),
-            &restored.shared_cell_dummy,
+            restored.map.resolved_terrain.as_ref(),
+            &restored.map.shared_cell_dummy,
             &mut restored.trigger_runtime,
         );
         restored
@@ -1049,12 +1051,12 @@ fn retail_magnetron_lifts_a_docked_aircraft_through_its_attack_order() {
         // Commit the same process identities as PreparedLoad: retained tile
         // catalogs may share Main and the live fallback Cell with the map.
         let live_dummy = effective_shared_cell_dummy(
-            runtime.simulation.resolved_terrain.as_ref(),
-            &runtime.simulation.shared_cell_dummy,
+            runtime.simulation.map.resolved_terrain.as_ref(),
+            &runtime.simulation.map.shared_cell_dummy,
         );
         live_dummy.adopt_prepared_load_state(&effective_shared_cell_dummy(
-            restored.resolved_terrain.as_ref(),
-            &restored.shared_cell_dummy,
+            restored.map.resolved_terrain.as_ref(),
+            &restored.map.shared_cell_dummy,
         ));
         restored.bind_shared_cell_dummy(live_dummy);
         // No app process cell here: the install writes a stand-in nothing reads.
@@ -1137,7 +1139,10 @@ fn retail_magnetron_lifts_a_docked_aircraft_through_its_attack_order() {
         assert_eq!(active.active_kind(), LocomotorKind::Fly);
         assert!(active.piggyback().is_none());
         assert_eq!(
-            air_movement::current_fly_height(plane, runtime.simulation.resolved_terrain.as_ref()),
+            air_movement::current_fly_height(
+                plane,
+                runtime.simulation.map.resolved_terrain.as_ref()
+            ),
             0,
             "{aircraft_type}: Fly is restored after touchdown"
         );
@@ -1160,6 +1165,7 @@ fn spawn_retail_lift_participant(
     };
     let mut cells: Vec<_> = runtime
         .simulation
+        .map
         .resolved_terrain
         .iter()
         .flat_map(|terrain| terrain.iter().map(|cell| (cell.rx, cell.ry)))

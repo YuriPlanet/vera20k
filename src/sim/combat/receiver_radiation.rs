@@ -58,7 +58,7 @@ pub(crate) fn apply_foot_radiation(
         )
         || crate::sim::movement::air_movement::is_high_flying(
             entity,
-            world.resolved_terrain.as_ref(),
+            world.map.resolved_terrain.as_ref(),
             Some((rules, &world.interner)),
         )
         || entity.lifecycle.in_limbo()
@@ -69,7 +69,7 @@ pub(crate) fn apply_foot_radiation(
         &world.substrate.entities,
         &world.substrate.voxel_anims,
         &world.terrain_objects,
-        world.resolved_terrain.as_ref(),
+        world.map.resolved_terrain.as_ref(),
         stable_id,
     )?;
     #[cfg(not(feature = "phobos"))]

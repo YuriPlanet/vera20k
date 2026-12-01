@@ -64,7 +64,7 @@ fn order(sim: &mut Simulation, owner: &str, command: Command) {
 
 fn step(sim: &mut Simulation, rules: &RuleSet) {
     let commands = sim.take_due_commands();
-    let grid = path_grid_snapshot(&sim.path_grid);
+    let grid = path_grid_snapshot(&sim.map.path_grid);
     sim.advance_tick(&commands, Some(rules), grid.as_deref(), None, 33);
 }
 
@@ -403,8 +403,8 @@ fn an_area_guarding_rhino_approaches_its_target_and_stops_in_range() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.zone_grid.as_ref(),
-        &sim.resolved_terrain,
+        sim.map.zone_grid.as_ref(),
+        &sim.map.resolved_terrain,
         rhino,
         &rules
     ));
@@ -441,8 +441,8 @@ fn an_area_guarding_chrono_legionnaire_approaches_through_the_foot_body() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.zone_grid.as_ref(),
-        &sim.resolved_terrain,
+        sim.map.zone_grid.as_ref(),
+        &sim.map.resolved_terrain,
         legionnaire,
         &rules
     ));
@@ -547,8 +547,8 @@ fn a_rocketeer_flies_to_a_cell_in_range_of_the_tank_he_attacks() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.zone_grid.as_ref(),
-        &sim.resolved_terrain,
+        sim.map.zone_grid.as_ref(),
+        &sim.map.resolved_terrain,
         rocketeer,
         &rules
     ));
@@ -576,8 +576,8 @@ fn a_night_hawks_approach_picks_a_cell_in_range() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.zone_grid.as_ref(),
-        &sim.resolved_terrain,
+        sim.map.zone_grid.as_ref(),
+        &sim.map.resolved_terrain,
         hawk,
         &rules
     ));
@@ -718,8 +718,8 @@ fn an_area_guarding_gi_approaches_his_target_and_stops_in_range() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.zone_grid.as_ref(),
-        &sim.resolved_terrain,
+        sim.map.zone_grid.as_ref(),
+        &sim.map.resolved_terrain,
         gi,
         &rules
     ));
@@ -944,8 +944,8 @@ fn a_brute_beside_a_tank_takes_the_spot_in_his_cell_nearer_it() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.zone_grid.as_ref(),
-        &sim.resolved_terrain,
+        sim.map.zone_grid.as_ref(),
+        &sim.map.resolved_terrain,
         brute,
         &rules
     ));
@@ -1087,8 +1087,8 @@ fn a_brutes_approach_picks_a_cell_beside_the_tank() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.zone_grid.as_ref(),
-        &sim.resolved_terrain,
+        sim.map.zone_grid.as_ref(),
+        &sim.map.resolved_terrain,
         brute,
         &rules
     ));
@@ -1180,7 +1180,7 @@ fn a_hunting_kirov_closes_on_a_building_and_drops_bombs() {
     let kirov = spawn(&mut sim, &rules, "ZEP", "Russians", (4, 10));
     let goal = crate::sim::movement::ground_pose::object_get_coords(
         sim.substrate.entities.get(victim).unwrap(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     );
     let health = sim.substrate.entities.get(victim).unwrap().health.current();
     start_mission(&mut sim, kirov, MissionType::Hunt);

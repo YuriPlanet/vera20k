@@ -352,11 +352,11 @@ fn fixture(rules: &RuleSet, ini: &IniFile) -> Fixture {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         ResolvedTerrainGrid::from_cells(128, 128, cells),
     );
     *sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds {
@@ -1050,10 +1050,10 @@ fn stock_naval_unload_leaves_match_original_mission_door_slots_and_rng() {
                 &mut sim.projectiles,
                 &mut sim.waves,
                 &mut sim.expiry_listeners,
-                &mut sim.resolved_terrain,
-                &sim.shared_cell_dummy,
-                &mut sim.overlay_grid,
-                &mut sim.smudge_grid,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
                 &mut sim.dirty_cells,
                 &sim.power_states,
                 &mut sim.alpha_shapes,
@@ -1636,7 +1636,7 @@ fn a_chrono_miner_leaves_the_war_factory_on_the_bay_track() {
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
     sim.session
         .set_current_house_for_test(sim.interner.get("Americans"));
-    let grid = path_grid_snapshot(&sim.path_grid)
+    let grid = path_grid_snapshot(&sim.map.path_grid)
         .map(|grid| (*grid).clone())
         .unwrap();
     let factory = sim
@@ -1758,7 +1758,7 @@ fn a_factory_product_reconnects_to_its_ordered_transport_after_clearance() {
         .register(HouseState::new(rival, 1, Some(rival), false, 0, 10));
     sim.session.set_current_house_for_test(Some(owner));
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
     for (kind, x, y) in [
         ("GACNST", 10, 14),
         ("GAPOWR", 16, 12),
@@ -2011,7 +2011,7 @@ fn a_factory_captured_while_its_door_opens_still_lets_the_product_out() {
         sim.session
             .set_current_house_for_test(sim.interner.get("Americans"));
         sim.session.game_options_mut_for_test().short_game = false;
-        let grid = path_grid_snapshot(&sim.path_grid)
+        let grid = path_grid_snapshot(&sim.map.path_grid)
             .map(|grid| (*grid).clone())
             .unwrap();
         let factory = sim

@@ -73,7 +73,7 @@ fn gsi_04_12_common_raw_occupation_structural_deck_unit_tracks_live_collapse_fla
 
     {
         // The collapse setter 47E040 clears bit100 before any later receiver.
-        let terrain = sim.resolved_terrain.as_mut().expect("resolved terrain");
+        let terrain = sim.map.resolved_terrain.as_mut().expect("resolved terrain");
         let cell = terrain.native_cell_identity((3, 4));
         terrain.write_native_cell_flags(
             cell,
@@ -306,8 +306,8 @@ fn hover_limbo_releases_actual_head_claim_and_repeated_limbo_preserves_a_new_res
         let current = DriveCoord::cell(2, 3, 0);
         Simulation::object_raw_receiver_at(
             &mut sim.substrate,
-            &sim.path_grid,
-            &sim.resolved_terrain,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
             1,
             current,
             false,
@@ -324,8 +324,8 @@ fn hover_limbo_releases_actual_head_claim_and_repeated_limbo_preserves_a_new_res
             .set_head(head);
         Simulation::object_raw_receiver_at(
             &mut sim.substrate,
-            &sim.path_grid,
-            &sim.resolved_terrain,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
             1,
             head.unwrap_or(current),
             true,
@@ -361,8 +361,8 @@ fn hover_limbo_releases_actual_head_claim_and_repeated_limbo_preserves_a_new_res
         insert_entity(&mut sim, 2, EntityCategory::Unit);
         Simulation::object_raw_receiver_at(
             &mut sim.substrate,
-            &sim.path_grid,
-            &sim.resolved_terrain,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
             2,
             head.unwrap_or(current),
             true,
@@ -653,7 +653,7 @@ fn gsi_04_12_object_raw_occupation_deck_clear_rechecks_live_structural_state() {
 
     {
         // The collapse setter 47E040 clears bit100 before any later receiver.
-        let terrain = sim.resolved_terrain.as_mut().expect("resolved terrain");
+        let terrain = sim.map.resolved_terrain.as_mut().expect("resolved terrain");
         let cell = terrain.native_cell_identity((3, 4));
         terrain.write_native_cell_flags(
             cell,
@@ -703,7 +703,7 @@ fn gsi_04_12_object_raw_occupation_production_fly_tick_unmarks_takeoff_and_marks
     assert!(
         crate::sim::movement::air_movement::current_fly_height(
             aircraft,
-            sim.resolved_terrain.as_ref()
+            sim.map.resolved_terrain.as_ref()
         ) > 0
     );
     assert!(
@@ -744,7 +744,7 @@ fn gsi_04_12_object_raw_occupation_production_fly_tick_unmarks_takeoff_and_marks
     assert_eq!(
         crate::sim::movement::air_movement::current_fly_height(
             aircraft,
-            sim.resolved_terrain.as_ref()
+            sim.map.resolved_terrain.as_ref()
         ),
         0
     );
@@ -789,7 +789,7 @@ fn gsi_05_05_fly_takeoff_commits_absolute_z_after_remove_process() {
     let aircraft = sim.substrate.entities.get(1).unwrap();
     let altitude = crate::sim::movement::air_movement::current_fly_height(
         aircraft,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     );
     assert!(altitude > 0);
     assert_eq!(aircraft.position.exact_z_leptons(), Some(208 + altitude));
@@ -843,7 +843,7 @@ fn gsi_05_05_fly_landing_on_bridge_uses_absolute_z_for_deck_put() {
     assert_eq!(
         crate::sim::movement::air_movement::current_fly_height(
             aircraft,
-            sim.resolved_terrain.as_ref()
+            sim.map.resolved_terrain.as_ref()
         ),
         0
     );
@@ -862,7 +862,8 @@ fn gsi_05_05_fly_landing_on_bridge_uses_absolute_z_for_deck_put() {
 fn gsi_05_05_object_raw_occupation_uses_exact_sloped_ground_z_for_put_and_remove() {
     let mut sim = Simulation::new();
     install_common_raw_terrain(&mut sim, 8, 8, 1, Some((3, 4)));
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .cell_mut_for_test(3, 4)
@@ -920,7 +921,7 @@ fn gsi_05_05_mapless_fly_uses_dummy_ground_then_bridge_height() {
     let _ = sim.try_reveal_entity(1, common_raw_request(3, 4, 2, 128, 128));
     // A mapless reveal keeps no exact Z; SetHeight writes one over the Dummy
     // cell's ground zero and the OnBridge deck.
-    Simulation::set_object_height_unmarked(&mut sim.substrate, &sim.resolved_terrain, 1, 100);
+    Simulation::set_object_height_unmarked(&mut sim.substrate, &sim.map.resolved_terrain, 1, 100);
     assert_eq!(
         sim.substrate
             .entities

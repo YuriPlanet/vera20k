@@ -193,7 +193,7 @@ fn original_can_auto_cloak_matches_retail_inputs_and_retained_target_controls() 
         let input = &row["input"];
         let label = input["name"].as_str().unwrap();
         let mut sim = crate::sim::arena_fixture::rival_water_arena(rules, 31, 64);
-        let mut terrain = sim.resolved_terrain.take().unwrap();
+        let mut terrain = sim.map.resolved_terrain.take().unwrap();
         for y in 0..64 {
             for x in 0..64 {
                 terrain.cell_mut_for_test(x, y).unwrap().level =
@@ -206,23 +206,23 @@ fn original_can_auto_cloak_matches_retail_inputs_and_retained_target_controls() 
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
             terrain,
         );
         assert!(rebuild_dynamic_navigation(
             sim.playfield_bounds(),
             &sim.substrate.entities,
             &sim.interner,
-            &mut sim.zone_grid,
-            &mut sim.path_grid,
-            &mut sim.structure_navigation_cells,
-            sim.resolved_terrain.as_ref(),
-            sim.bridge_state.as_ref(),
-            sim.overlay_grid.as_ref(),
+            &mut sim.map.zone_grid,
+            &mut sim.map.path_grid,
+            &mut sim.map.structure_navigation_cells,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.bridge_state.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             rules
         ));
         for house in sim.houses.values_mut() {
@@ -288,8 +288,8 @@ fn original_can_auto_cloak_matches_retail_inputs_and_retained_target_controls() 
             &sim.fog,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.power_states,
             source,
             rules,
@@ -309,8 +309,8 @@ fn original_can_auto_cloak_matches_retail_inputs_and_retained_target_controls() 
                     &sim.interner,
                     &sim.terrain_objects,
                     &sim.house_alliances,
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     sim.session.binary_frame(),
                     source,
                     TargetKind::Entity(target),

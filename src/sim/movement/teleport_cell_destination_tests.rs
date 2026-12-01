@@ -148,7 +148,7 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, u64, InternedId) {
         assert_eq!(native["land"], 0, "fixture has only native land0");
     }
     sim.install_resolved_terrain_for_new_map(ResolvedTerrainGrid::from_cells(32, 32, cells));
-    *sim.overlay_grid = Some(overlays);
+    *sim.map.overlay_grid = Some(overlays);
     let owner = sim.interner.intern("Americans");
     let mut house = HouseState::new(owner, 0, None, input["human"].as_bool().unwrap(), 0, 10);
     house.set_player_control_for_test(
@@ -330,7 +330,7 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, u64, InternedId) {
         assert_eq!(
             foot_navigation_coordinate(
                 &sim.substrate.entities,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 target
             )
             .unwrap(),
@@ -917,7 +917,7 @@ fn stop_does_not_touch_a_stashed_native_cleg_request() {
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         id,
         crate::rules::ruleset::RuleSet::empty_for_test()
@@ -991,13 +991,13 @@ fn native_cleg_reservation_survives_snapshot_and_is_hashed() {
             &mut restored.session,
             &mut restored.main_rng,
             &mut restored.mapgen_rng,
-            &mut restored.resolved_terrain,
-            &mut restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
             crate::sim::world::SnapshotProcessState::Live(&sim),
         );
         restored.restore_after_snapshot_load().unwrap();
         restored.rebuild_caches_after_load(
-            sim.resolved_terrain.as_ref().unwrap().clone(),
+            sim.map.resolved_terrain.as_ref().unwrap().clone(),
             sim.terrain_speed_config().clone(),
             &rules,
         );
@@ -1060,7 +1060,7 @@ fn native_cleg_reservation_survives_snapshot_and_is_hashed() {
                     &mut world.substrate.entities,
                     &world.interner,
                     &world.houses,
-                    world.resolved_terrain.as_ref(),
+                    world.map.resolved_terrain.as_ref(),
                     world.session.binary_frame(),
                     id,
                     crate::rules::ruleset::RuleSet::empty_for_test()
@@ -1174,8 +1174,8 @@ fn a_deferred_restore_keeps_a_cleg_object_navcom() {
         &sim.session,
         &sim.house_alliances,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         id,
         &rules,
     );
@@ -1262,7 +1262,8 @@ fn overlay_destination_without_registered_inputs_is_atomic() {
     let row = row_named(&data, "guard_two_distinct_cells");
     for missing in [None, Some(&empty)] {
         let (mut sim, id, _) = fixture(row, &rules);
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_mut()
             .unwrap()
             .place_overlay(12, 10, ore, 0);
@@ -1280,8 +1281,8 @@ fn overlay_destination_without_registered_inputs_is_atomic() {
                 &sim.terrain_objects,
                 &sim.session,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 id,
                 target,
                 &rules,
@@ -1322,7 +1323,8 @@ fn teleport_admission_input_error_restores_physical_occupation() {
     let data = corpus();
     let row = row_named(&data, "guard_two_distinct_cells");
     let (mut sim, id, _) = fixture(row, &rules);
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .cell_mut_for_test(12, 10)

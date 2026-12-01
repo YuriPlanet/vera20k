@@ -329,7 +329,7 @@ fn the_superweapon_script_actions_match_native() {
                     &sim.substrate.entities,
                     &sim.substrate.voxel_anims,
                     &sim.terrain_objects,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     TeamTarget::Object(plant)
                 ),
                 Some(TeamTarget::Cell { x: 20, y: 21 }),

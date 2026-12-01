@@ -95,7 +95,7 @@ fn a_building_with_no_die_sound_falls_back_to_the_global_building_die_sound() {
             .unwrap();
         let location = crate::sim::movement::ground_pose::object_location(
             sim.entities().get(building).unwrap(),
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         );
         sim.take_sound_events_for_test();
         let before = sim.main_rng.state();

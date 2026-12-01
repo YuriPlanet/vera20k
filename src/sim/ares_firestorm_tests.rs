@@ -107,7 +107,7 @@ fn a_raised_firestorm_powers_its_sections_which_then_block_and_cannot_be_sold() 
         "east and west neighbours"
     );
     let entry = |sim: &Simulation| {
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
         foot_can_enter(
             sim.playfield_bounds(),
@@ -123,8 +123,8 @@ fn a_raised_firestorm_powers_its_sections_which_then_block_and_cannot_be_sold() 
             &sim.house_alliances,
             &sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             man,
             cells.lookup((10, 10)),
@@ -257,7 +257,7 @@ fn a_powered_section_of_another_house_takes_a_shot_across_it() {
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.ares_firestorm,
             origin,
             target,
@@ -273,7 +273,7 @@ fn a_powered_section_of_another_house_takes_a_shot_across_it() {
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.ares_firestorm,
             origin,
             target,
@@ -287,7 +287,7 @@ fn a_powered_section_of_another_house_takes_a_shot_across_it() {
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.ares_firestorm,
             origin,
             target,
@@ -306,7 +306,7 @@ fn a_powered_section_of_another_house_takes_a_shot_across_it() {
         &sim.interner,
         &sim.terrain_objects,
         &mut sim.projectiles,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &sim.ares_firestorm,
         bullet,
         origin,
@@ -346,7 +346,7 @@ fn a_placed_section_fills_the_gap_to_a_linked_section() {
         .unwrap();
     let owner = house(&sim, "Americans");
     let object = rules.object("FSWALL").unwrap();
-    let terrain = (*sim.resolved_terrain).clone().unwrap();
+    let terrain = (*sim.map.resolved_terrain).clone().unwrap();
     let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(&terrain);
     assert_eq!(
         ares_firestorm_placement_shadow(
@@ -360,8 +360,8 @@ fn a_placed_section_fills_the_gap_to_a_linked_section() {
             &sim.session,
             &sim.debug_tools,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             object,
             (13, 10),
             owner,
@@ -489,9 +489,10 @@ fn a_powered_section_cell_takes_the_impassable_zone_class() {
         .spawn_object("FSWALL", "Americans", 10, 10, 0, &rules)
         .unwrap();
     let class = |sim: &Simulation, cell: (u16, u16)| {
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         let cached = terrain.cell(cell.0, cell.1).unwrap().zone_type;
         let retained = sim
+            .map
             .zone_grid
             .as_ref()
             .unwrap()

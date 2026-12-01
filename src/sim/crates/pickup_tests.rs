@@ -91,7 +91,8 @@ fn place_actor(
 
 fn place_crate(sim: &mut Simulation, registry: &OverlayTypeRegistry, cell: (i16, i16), slot: u8) {
     let wood = registry.id_for_name("WOOD").unwrap();
-    sim.overlay_grid
+    sim.map
+        .overlay_grid
         .as_mut()
         .unwrap()
         .place_overlay(cell.0 as u16, cell.1 as u16, wood, slot);
@@ -120,7 +121,8 @@ fn place_registered_crate(
 }
 
 fn overlay_at(sim: &Simulation, cell: (i16, i16)) -> Option<u8> {
-    sim.overlay_grid
+    sim.map
+        .overlay_grid
         .as_ref()
         .unwrap()
         .cell(cell.0 as u16, cell.1 as u16)
@@ -255,7 +257,7 @@ fn original_pickup_rows_match_through_the_dispatcher() {
             } else {
                 wood
             };
-            sim.overlay_grid.as_mut().unwrap().place_overlay(
+            sim.map.overlay_grid.as_mut().unwrap().place_overlay(
                 cell.0 as u16,
                 cell.1 as u16,
                 image,
@@ -378,11 +380,11 @@ fn solo_money_pays_saved_current_house_for_foreign_controlled_collector() {
     let frames = crate::assets::shp_file::ShpFile::frame_count_from_bytes(&bytes).unwrap();
     rules.bind_anim_frame_count_for_test("MONEY", i32::from(frames));
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 31);
-    let terrain = sim.resolved_terrain.as_ref().unwrap().clone();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
     let terrain_speed = sim.terrain_speed_config().clone();
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Campaign);
-    *sim.overlay_grid = Some(OverlayGrid::new(32, 32));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
     let current = sim.intern("Americans");
     let collector = sim.intern("Russians");
     for (id, name) in [(current, "Americans"), (collector, "Russians")] {
@@ -422,9 +424,9 @@ fn solo_money_pays_saved_current_house_for_foreign_controlled_collector() {
         super::super::read_crate_mark_fields(
             sim.playfield_bounds(),
             sim.playfield_size_height(),
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            sim.map.overlay_grid.as_ref(),
             CELL
         ),
         (overlay_at(&sim, CELL), 0)
@@ -511,7 +513,7 @@ fn multiplayer_pickup_places_one_replacement_crate() {
         &mut crate::sim::world::FrameEffects::default()
     ));
 
-    let cells = crate_cells(sim.overlay_grid.as_ref(), &registry);
+    let cells = crate_cells(sim.map.overlay_grid.as_ref(), &registry);
     assert_eq!(cells.len(), 1, "one replacement crate: {cells:?}");
     assert!(!sim.crate_authority().slots()[0].is_empty());
     let (x, y) = cells[0];
@@ -615,7 +617,7 @@ fn cloak_crate_grants_foot_stealth_inside_the_strict_radius_and_then_falls_back(
     );
     assert!(sounds(&rules, &sim).is_empty());
     assert!(eva_events(&sim).is_empty());
-    let grid = path_grid_snapshot(&sim.path_grid);
+    let grid = path_grid_snapshot(&sim.map.path_grid);
     sim.advance_tick(&[], Some(&rules), grid.as_deref(), Some(&registry), 22);
     assert_eq!(
         sim.entities().get(actor).unwrap().cloak().unwrap().state(),
@@ -951,7 +953,7 @@ fn arena() -> (Simulation, RuleSet, OverlayTypeRegistry, InternedId, u64) {
     .unwrap();
     let mut sim = Simulation::new();
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    *sim.overlay_grid = Some(OverlayGrid::new(32, 32));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
     sim.session.game_options_mut_for_test().crates = false;
@@ -1021,7 +1023,7 @@ fn unit_crate_places_a_goodie_vehicle_and_returns_false() {
 fn unit_crate_under_its_picker_lands_the_goodie_on_the_first_ring_at_any_level() {
     let (mut sim, rules, registry, owner, actor) = arena();
     let at = (20u16, 22u16);
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     for y in 0..32 {
         for x in 0..32 {
             if (x, y) != at {
@@ -1238,7 +1240,7 @@ fn heal_base_reaches_mobile_logic_members_and_the_zero_damage_receiver() {
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         logic.clone(),
     );
     place_registered_crate(&mut sim, &registry, (21, 22), POWERUP_HEAL_BASE as u8);
@@ -1287,7 +1289,7 @@ fn a_moving_tank_picks_up_the_crate_on_its_path() {
     let (mut sim, rules, registry, owner, actor) = arena();
     place_registered_crate(&mut sim, &registry, (22, 22), POWERUP_MONEY as u8);
     let credits = sim.houses[&owner].economy().credits();
-    let grid = path_grid_snapshot(&sim.path_grid);
+    let grid = path_grid_snapshot(&sim.map.path_grid);
     let order = CommandEnvelope::new(
         owner,
         sim.session.tick() + 1,
@@ -1336,7 +1338,7 @@ fn a_moving_tank_collects_heal_base_for_its_house() {
             .set_for_test(25);
     }
     place_registered_crate(&mut sim, &registry, (22, 22), POWERUP_HEAL_BASE as u8);
-    let grid = path_grid_snapshot(&sim.path_grid);
+    let grid = path_grid_snapshot(&sim.map.path_grid);
     let order = CommandEnvelope::new(
         owner,
         sim.session.tick() + 1,
@@ -1375,10 +1377,10 @@ fn force_track_onto_a_unit_crate_keeps_the_head() {
         sim.playfield_bounds(),
         sim.playfield_size_height(),
         &mut sim.substrate,
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        sim.overlay_grid.as_ref(),
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
         actor,
         -1,
         DriveCoord::cell(21, 22, 0),
@@ -1427,7 +1429,7 @@ fn a_walking_soldier_picks_up_the_crate_on_his_path() {
         .expect("the soldier spawns");
     place_registered_crate(&mut sim, &registry, (12, 10), POWERUP_MONEY as u8);
     let credits = sim.houses[&owner].economy().credits();
-    let grid = path_grid_snapshot(&sim.path_grid);
+    let grid = path_grid_snapshot(&sim.map.path_grid);
     let order = CommandEnvelope::new(
         owner,
         sim.session.tick() + 1,
@@ -1656,10 +1658,10 @@ fn retained_powerup_ordinal_keeps_a_late_duplicate_anim_constructor() {
         &mut sim.sound_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &mut sim.alpha_shapes,
         &rules,
@@ -1734,7 +1736,7 @@ fn retail_cash_pickup_does_not_rebind_a_failed_animation_until_reread() {
     bind(&mut rules);
     let pickup = |rules: &RuleSet| {
         let mut sim = crate::sim::arena_fixture::rival_arena(rules, 31);
-        *sim.overlay_grid = Some(OverlayGrid::new(32, 32));
+        *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
         sim.session.set_game_mode(
             crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
         );
@@ -1830,7 +1832,7 @@ fn retail_cash_crate_matches_native_replacement_reward_anim_and_cleanup() {
         );
         let mut sim = Simulation::with_seed(input["placement_seed"].as_u64().unwrap());
         crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-        *sim.overlay_grid = Some(OverlayGrid::new(32, 32));
+        *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
         let size = &input["geometry"]["size"];
         let local = &input["geometry"]["raw_local_size"];
         // This is the corpus's supplied geometry, not a full Pack5 map load.
@@ -2286,10 +2288,10 @@ fn tiberium_crate_with_the_drawn_type_one_clamps_to_type_zero_and_places_anyway(
         })
         .expect("a seed whose first draw is 1");
     *sim.scenario_rng = crate::sim::rng::SimRng::new(seed);
-    let receiver = sim.resolved_terrain.as_ref().map(|terrain| {
+    let receiver = sim.map.resolved_terrain.as_ref().map(|terrain| {
         crate::map::resolved_terrain::NativeCellQuery::canonical(terrain).lookup(CELL)
     });
-    let base = crate_center(sim.resolved_terrain.as_ref(), CELL, receiver);
+    let base = crate_center(sim.map.resolved_terrain.as_ref(), CELL, receiver);
 
     // The clamp spends nothing: exactly the drawn-0 arm's replay.
     let mut probe = sim.scenario_rng.clone();
@@ -2338,6 +2340,7 @@ fn tiberium_crate_with_the_drawn_type_one_clamps_to_type_zero_and_places_anyway(
         "{count} jitter passes over {expected_cells:?}"
     );
     let pickup = sim
+        .map
         .overlay_grid
         .as_ref()
         .unwrap()
@@ -2459,9 +2462,9 @@ fn napalm_crate_burns_at_the_midpoint_with_the_flame_warhead_without_rng() {
         "Napalm spends no draw"
     );
     let centre = crate_center(
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         CELL,
-        sim.resolved_terrain.as_ref().map(|terrain| {
+        sim.map.resolved_terrain.as_ref().map(|terrain| {
             crate::map::resolved_terrain::NativeCellQuery::canonical(terrain).lookup(CELL)
         }),
     );
@@ -2602,7 +2605,7 @@ fn tiberium_fixture() -> (Simulation, RuleSet, OverlayTypeRegistry, InternedId, 
 
 /// Ore bales (density bytes) over every tiberium overlay on the grid.
 fn total_bales(sim: &Simulation, registry: &OverlayTypeRegistry) -> u32 {
-    let grid = sim.overlay_grid.as_ref().unwrap();
+    let grid = sim.map.overlay_grid.as_ref().unwrap();
     let mut total = 0;
     for ry in 0..grid.height() {
         for rx in 0..grid.width() {

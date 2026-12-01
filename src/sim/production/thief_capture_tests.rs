@@ -76,11 +76,11 @@ fn thief_capture_normal_ai_changes_owner_and_retains_captor_type() {
     approach(&mut sim, &rules, actor, target);
     let from = crate::sim::movement::ground_pose::object_get_coords(
         sim.substrate.entities.get(actor).unwrap(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     );
     let to = crate::sim::movement::ground_pose::object_get_coords(
         sim.substrate.entities.get(target).unwrap(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     );
     assert_eq!([to.x - from.x, to.y - from.y, to.z - from.z], [70, 0, 0]);
     let rng = sim.scenario_rng.state();
@@ -265,7 +265,7 @@ fn thief_capture_keeps_the_original_role_alliance_and_distance_gates() {
     approach(&mut sim, &rules, actor, target);
     let to = crate::sim::movement::ground_pose::object_get_coords(
         sim.substrate.entities.get(target).unwrap(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     );
     let retained = DriveCoord {
         x: to.x + 128,
@@ -317,7 +317,7 @@ fn thief_capture_keeps_the_original_role_alliance_and_distance_gates() {
         crate::sim::movement::motion_query::destination(actor),
         Some(crate::sim::movement::ground_pose::object_get_coords(
             actor,
-            sim.resolved_terrain.as_ref()
+            sim.map.resolved_terrain.as_ref()
         ),),
         "a stopped Teleport destination is Location, not NullCoord"
     );

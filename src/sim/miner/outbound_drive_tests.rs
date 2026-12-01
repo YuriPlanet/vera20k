@@ -189,33 +189,40 @@ fn install_world(
     // Map-load authority retains Size height beside the bounds (the shared
     // Foot zone precheck reads both).
     sim.set_playfield_size_height_for_test(Some(i32::from(terrain.height())));
-    *sim.resolved_terrain = Some(terrain);
-    *sim.overlay_grid = Some(OverlayGrid::new(GRID_SIZE, GRID_SIZE));
+    *sim.map.resolved_terrain = Some(terrain);
+    *sim.map.overlay_grid = Some(OverlayGrid::new(GRID_SIZE, GRID_SIZE));
     for &(rx, ry) in ore_cells {
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_mut()
             .expect("overlay grid")
             .place_overlay(rx, ry, oracle.tib01, 0);
     }
     // Map load publishes the canonical PathGrid the frame and the Drive
     // destination search read.
-    *sim.path_grid = Some(std::sync::Arc::new(grid.clone()));
+    *sim.map.path_grid = Some(std::sync::Arc::new(grid.clone()));
     if install_zones {
         rebuild_zone_grid(
             sim.playfield_bounds(),
-            &mut sim.zone_grid,
-            &mut sim.path_grid,
-            sim.resolved_terrain.as_ref(),
-            sim.bridge_state.as_ref(),
-            sim.overlay_grid.as_ref(),
+            &mut sim.map.zone_grid,
+            &mut sim.map.path_grid,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.bridge_state.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             grid,
         );
-        assert!(sim.zone_grid.is_some());
+        assert!(sim.map.zone_grid.is_some());
     } else {
-        *sim.zone_grid = None;
+        *sim.map.zone_grid = None;
     }
     for &(rx, ry) in ore_cells {
-        let cell = sim.resolved_terrain.as_ref().unwrap().cell(rx, ry).unwrap();
+        let cell = sim
+            .map
+            .resolved_terrain
+            .as_ref()
+            .unwrap()
+            .cell(rx, ry)
+            .unwrap();
         assert_eq!(
             cell.speed_costs.cost_for_speed_type(SpeedType::Track),
             Some(crate::rules::terrain_rules::test_speed_percent(70))
@@ -251,6 +258,7 @@ fn rock_where_grid_blocks(sim: &mut Simulation, grid: &PathGrid) {
                 continue;
             }
             let cell = sim
+                .map
                 .resolved_terrain
                 .as_mut()
                 .and_then(|terrain| terrain.cell_mut_for_test(rx, ry))
@@ -422,6 +430,7 @@ fn position_tuple(sim: &Simulation, entity_id: u64) -> (u16, u16, SimFixed, SimF
 
 fn assert_ore_intact(sim: &Simulation, oracle: &OutboundContractOracle, target: (u16, u16)) {
     let overlay = sim
+        .map
         .overlay_grid
         .as_ref()
         .expect("overlay grid")
@@ -928,12 +937,12 @@ fn gsi_04_07_placement_miner_return_threads_live_wall_neighbor_authority() {
         let miner_id = spawn_stock_miner(&mut sim, &oracle, "HARV", MinerKind::War);
         arm_full_ore_return(&mut sim, miner_id, &oracle.rules);
 
-        let overlays = sim.overlay_grid.as_mut().expect("live overlay grid");
+        let overlays = sim.map.overlay_grid.as_mut().expect("live overlay grid");
         overlays.place_overlay(30, 33, overlay_id, 0);
         if overlay_id == wall_id {
             // A placed wall's `OverlayClass::Mark` increments its eight
             // neighbours (`0x005FC762..0x005FC775`); a rock contributes none.
-            let terrain = sim.resolved_terrain.as_ref().expect("live terrain");
+            let terrain = sim.map.resolved_terrain.as_ref().expect("live terrain");
             for (dx, dy) in crate::util::direction::DIRECTION_DELTAS {
                 let neighbor = terrain.native_cell_identity((30 + dx as i16, 33 + dy as i16));
                 overlays.increment_retained_wall_neighbor_count(terrain, neighbor);
@@ -959,7 +968,8 @@ fn gsi_04_07_placement_miner_return_threads_live_wall_neighbor_authority() {
         }
         level0.push_edge(1, ZoneEdgeRecord::new(2, 0));
         level0.push_edge(2, ZoneEdgeRecord::new(1, 0));
-        sim.zone_grid
+        sim.map
+            .zone_grid
             .as_mut()
             .expect("zone grid")
             .set_hierarchy(ZoneHierarchy::new(level0, level1, level2));
@@ -1237,7 +1247,7 @@ fn production_harv_navcom_defers_removed_target_revalidation() {
     // The owned target is mined out and a nearer cell takes its place. Retail
     // ore is the overlay, so depletion and replacement are overlay edits.
     {
-        let overlay_grid = sim.overlay_grid.as_mut().expect("overlay grid");
+        let overlay_grid = sim.map.overlay_grid.as_mut().expect("overlay grid");
         overlay_grid.clear_overlay(original.0, original.1);
         overlay_grid.place_overlay(replacement.0, replacement.1, oracle.tib01, 0);
     }
@@ -1486,7 +1496,8 @@ fn cmin_second_cycle_leaves_the_pad_and_reharvests() {
     // extracts). Reduce_Tiberium reads the overlay density byte, so give the
     // patch real density or harvesting yields zero bales.
     for &(rx, ry) in ore {
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_mut()
             .expect("overlay grid")
             .set_overlay_data(rx, ry, 11);

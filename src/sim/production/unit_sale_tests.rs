@@ -39,7 +39,7 @@ fn scene(depot: &str, tank: &str, general: &str, dx: i32) -> (Simulation, RuleSe
         &sim.substrate.entities,
         depot,
         Some(tank),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &rules,
         &sim.interner,
     )
@@ -64,7 +64,7 @@ fn a_unit_on_a_depot_can_be_sold_within_0x80_leptons_of_its_dock() {
             foot_can_be_sold(
                 &sim.substrate.entities,
                 &sim.interner,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &rules,
                 tank
             ),
@@ -95,7 +95,7 @@ fn unit_sell_and_unsellable_decide_whether_the_unit_sells() {
             foot_can_be_sold(
                 &sim.substrate.entities,
                 &sim.interner,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &rules,
                 tank
             ),
@@ -165,7 +165,7 @@ fn retail_sell_events_refuse_units_the_sell_cursor_never_offers() {
             .unwrap();
         let at = crate::sim::movement::ground_pose::object_get_coords(
             sim.substrate.entities.get(building_id).unwrap(),
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         );
         sim.substrate
             .entities

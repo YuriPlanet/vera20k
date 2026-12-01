@@ -579,10 +579,10 @@ fn projectile_shrapnel_is_refused_in_a_missing_cell() {
     );
     let mut terrain = super::impact_height_tests::terrain_at_level(0);
     terrain.test_set_native_allocated_cells(&[(5, 5)]);
-    *sim.resolved_terrain = Some(terrain.clone());
+    *sim.map.resolved_terrain = Some(terrain.clone());
     assert_eq!(commit_shrapnel_at_5_5(&mut sim, &rules).len(), 1);
     terrain.test_set_native_allocated_cells(&[(2, 2)]);
-    *sim.resolved_terrain = Some(terrain);
+    *sim.map.resolved_terrain = Some(terrain);
     assert!(commit_shrapnel_at_5_5(&mut sim, &rules).is_empty());
 }
 

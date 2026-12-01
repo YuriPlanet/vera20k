@@ -454,7 +454,7 @@ fn the_passengers_are_sent_aboard_one_per_update_and_leave_the_team() {
         &f.sim.type_tech_levels,
         &f.sim.house_alliances,
         &f.sim.houses,
-        f.sim.resolved_terrain.as_ref(),
+        f.sim.map.resolved_terrain.as_ref(),
         &f.sim.ares_tunnels,
         &f.rules,
         first,

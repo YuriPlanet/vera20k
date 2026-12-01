@@ -93,7 +93,7 @@ impl PatrolHost for Recorder<'_> {
             &self.sim.substrate.entities,
             &self.sim.substrate.voxel_anims,
             &self.sim.terrain_objects,
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
             Some((self.rules, &self.sim.interner)),
         )
         .unwrap();
@@ -151,7 +151,7 @@ impl PatrolHost for Recorder<'_> {
             &self.sim.substrate.voxel_anims,
             &self.sim.interner,
             &self.sim.terrain_objects,
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
             OWNER,
             self.rules,
         )
@@ -449,8 +449,8 @@ fn patrol_initialization_updates_the_team_through_its_target_owner() {
         &sim.house_alliances,
         &mut sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         team,
         Some(old),
         &rules,

@@ -1508,7 +1508,7 @@ mod retail_construction_tests {
         let terrain = loaded.resolved_terrain().unwrap();
         assert!(terrain.native_fixed_cell_index(26, 101).is_none());
         assert!(terrain.native_fixed_cell_index(101, 96).is_some());
-        let zones = loaded.zone_grid.as_mut().unwrap();
+        let zones = loaded.map.zone_grid.as_mut().unwrap();
         let width = usize::from(zones.width());
         let target = 96 * width + 101;
         let base = zones.base_topology_mut_for_test();
@@ -1525,6 +1525,7 @@ mod retail_construction_tests {
         loaded.uninit_with_context(hole_id, UninitContext::new(rules));
         assert_eq!(
             loaded
+                .map
                 .zone_grid
                 .as_mut()
                 .unwrap()
@@ -1679,6 +1680,7 @@ mod retail_construction_tests {
         );
         assert_eq!(
             late.sim()
+                .map
                 .resolved_terrain
                 .as_ref()
                 .unwrap()
@@ -1689,6 +1691,7 @@ mod retail_construction_tests {
         );
         let control_cell = control
             .sim()
+            .map
             .overlay_grid
             .as_ref()
             .unwrap()
@@ -1697,6 +1700,7 @@ mod retail_construction_tests {
         assert_eq!(control_cell.overlay_data, source.frame);
         let cleared = late
             .sim()
+            .map
             .overlay_grid
             .as_ref()
             .unwrap()
@@ -1774,15 +1778,15 @@ mod retail_construction_tests {
             "map-roster houses must be constructed before objects"
         );
         assert!(
-            a.sim().overlay_grid.is_some(),
+            a.sim().map.overlay_grid.is_some(),
             "overlay authority must be installed by the shared finalization"
         );
         assert!(
-            a.sim().smudge_grid.is_some(),
+            a.sim().map.smudge_grid.is_some(),
             "smudge authority must be installed by the shared finalization"
         );
         assert!(
-            a.sim().bridge_state.is_some(),
+            a.sim().map.bridge_state.is_some(),
             "bridge runtime state must be constructed by the funnel"
         );
         assert!(
@@ -2987,7 +2991,7 @@ mod retail_construction_tests {
                     .map(|jumpjet| jumpjet.phase()),
                 crate::sim::movement::air_movement::current_fly_height(
                     entity,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                 ),
                 entity.is_deployed(),
                 entity.mission.current().known(),

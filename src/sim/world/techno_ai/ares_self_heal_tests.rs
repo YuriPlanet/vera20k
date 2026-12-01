@@ -38,7 +38,7 @@ fn pulse(sim: &mut Simulation, rules: &RuleSet, health: i32) -> i32 {
         &sim.interner,
         &sim.session,
         &mut sim.substrate,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         1,
         rules,
     );

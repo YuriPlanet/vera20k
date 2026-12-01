@@ -53,8 +53,8 @@ fn build_sim() -> (Simulation, RuleSet) {
     let rules = bridge_repair_test_rules();
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let terrain = dummy_resolved_terrain();
-    *sim.overlay_grid = Some(OverlayGrid::new(terrain.width(), terrain.height()));
-    *sim.resolved_terrain = Some(terrain);
+    *sim.map.overlay_grid = Some(OverlayGrid::new(terrain.width(), terrain.height()));
+    *sim.map.resolved_terrain = Some(terrain);
     (sim, rules)
 }
 
@@ -77,13 +77,14 @@ fn build_ordinary_c4_sim(
     // A raw ordinary three-cell width, with resident TMP/navigation owners.
     // Overlay families do not imply structural/deck geometry.
     for y in [14, 15, 16] {
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_mut()
             .unwrap()
             .place_overlay(17, y, overlay, 0);
     }
-    *sim.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
-        sim.resolved_terrain.as_ref().unwrap(),
+    *sim.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
+        sim.map.resolved_terrain.as_ref().unwrap(),
         true,
         300,
         (16, 16),
@@ -167,20 +168,21 @@ const BRIDGE_CELLS: &[(u16, u16)] = &[(10, 9), (10, 10), (10, 11), (10, 12), (10
 /// Collapsed ordinary high identities (CellClass+44) on the span cells.
 fn seed_destroyed_bridge(sim: &mut Simulation) {
     let overlays = sim
+        .map
         .overlay_grid
         .as_mut()
         .expect("bridge tests require an overlay grid");
     for &(rx, ry) in BRIDGE_CELLS {
         overlays.cell_mut_for_test(rx, ry).overlay_id = Some(0xE7);
     }
-    *sim.bridge_state = Some(BridgeRuntimeState::default());
+    *sim.map.bridge_state = Some(BridgeRuntimeState::default());
 }
 
 /// Make `cell` the fallback's ramp: a concrete BridgeMiddle1 tile at sub-tile
 /// 4, which `MapClass::IsBridgeRampTile` (`0x005746C0`) accepts and
 /// ApplyDamageToCell (`0x00587180`) reads to select the High state machine.
 fn stamp_concrete_middle_tile(sim: &mut Simulation, cell: (u16, u16)) {
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     terrain.test_set_high_bridge_set_starts(Some(100), Some(200));
     terrain.test_set_high_bridge_rim_tiles(
         crate::map::bridge_rim_tiles::HighBridgeRimTiles::from_ini(
@@ -197,12 +199,18 @@ fn stamp_concrete_middle_tile(sim: &mut Simulation, cell: (u16, u16)) {
 const FALLBACK_ANCHOR_STATE: u8 = 15;
 
 fn fallback_anchor_state(sim: &Simulation) -> u8 {
-    sim.overlay_grid.as_ref().unwrap().cell(13, 10).overlay_data
+    sim.map
+        .overlay_grid
+        .as_ref()
+        .unwrap()
+        .cell(13, 10)
+        .overlay_data
 }
 
 fn seed_hut_fallback_bridgehead_layout(sim: &mut Simulation) {
-    *sim.bridge_state = Some(BridgeRuntimeState::default());
+    *sim.map.bridge_state = Some(BridgeRuntimeState::default());
     let terrain = sim
+        .map
         .resolved_terrain
         .as_mut()
         .expect("bridge fallback tests require resolved terrain");
@@ -221,7 +229,8 @@ fn seed_hut_fallback_bridgehead_layout(sim: &mut Simulation) {
         .unwrap()
         .bridge_facts
         .raw_flags = 0;
-    sim.overlay_grid
+    sim.map
+        .overlay_grid
         .as_mut()
         .unwrap()
         .cell_mut_for_test(13, 10)
@@ -231,13 +240,19 @@ fn seed_hut_fallback_bridgehead_layout(sim: &mut Simulation) {
 
 fn seed_terminal_overlay_with_fallback_trap(sim: &mut Simulation, overlay_byte: u8) {
     seed_hut_fallback_bridgehead_layout(sim);
-    overlay_cell_mut_for_test(sim.resolved_terrain.as_ref(), &mut sim.overlay_grid, 10, 10)
-        .overlay_id = Some(overlay_byte);
+    overlay_cell_mut_for_test(
+        sim.map.resolved_terrain.as_ref(),
+        &mut sim.map.overlay_grid,
+        10,
+        10,
+    )
+    .overlay_id = Some(overlay_byte);
 }
 
 fn seed_hut_fallback_without_starter(sim: &mut Simulation) {
     seed_hut_fallback_bridgehead_layout(sim);
     let terrain = sim
+        .map
         .resolved_terrain
         .as_mut()
         .expect("bridge fallback tests require resolved terrain");
@@ -434,7 +449,8 @@ fn queued_hut_capture_survives_repair_before_event_execution() {
                 .insert("SOVIETS".into());
         }
         seed_destroyed_bridge(&mut sim);
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_mut()
             .unwrap()
             .test_set_high_bridge_set_starts(Some(100), Some(200));
@@ -453,8 +469,8 @@ fn queued_hut_capture_survives_repair_before_event_execution() {
         ));
         for &(rx, ry) in BRIDGE_CELLS {
             overlay_cell_mut_for_test(
-                sim.resolved_terrain.as_ref(),
-                &mut sim.overlay_grid,
+                sim.map.resolved_terrain.as_ref(),
+                &mut sim.map.overlay_grid,
                 rx,
                 ry,
             )
@@ -564,7 +580,12 @@ fn c4_on_cabhut_collapses_bridge_and_hut_survives() {
         if (sim.session.binary_frame() as u64) < plant_start + delay {
             for y in [14, 15, 16] {
                 assert_eq!(
-                    sim.overlay_grid.as_ref().unwrap().cell(17, y).overlay_id,
+                    sim.map
+                        .overlay_grid
+                        .as_ref()
+                        .unwrap()
+                        .cell(17, y)
+                        .overlay_id,
                     Some(0xD4),
                     "damaged concrete strip must remain unchanged before C4Delay expires"
                 );
@@ -604,7 +625,12 @@ fn c4_on_cabhut_collapses_bridge_and_hut_survives() {
     // changes the raw overlay authority, without structural runtime cells.
     for y in [14, 15, 16] {
         assert_eq!(
-            sim.overlay_grid.as_ref().unwrap().cell(17, y).overlay_id,
+            sim.map
+                .overlay_grid
+                .as_ref()
+                .unwrap()
+                .cell(17, y)
+                .overlay_id,
             Some(0xE7),
             "CABHUT C4 must collapse concrete cell (17, {y})"
         );
@@ -647,13 +673,14 @@ fn plant_c4(sim: &mut Simulation, rules: &RuleSet, target: u64, seal: u64) {
 fn c4_on_cabhut_without_a_collapsible_bridge_changes_nothing() {
     let cases: [(&str, &dyn Fn(&mut Simulation)); 4] = [
         ("no bridge", &|sim: &mut Simulation| {
-            *sim.bridge_state = Some(BridgeRuntimeState::default());
+            *sim.map.bridge_state = Some(BridgeRuntimeState::default());
         }),
         (
             "anchor or direction flags alone",
             &|sim: &mut Simulation| {
                 seed_hut_fallback_bridgehead_layout(sim);
                 let starter = sim
+                    .map
                     .resolved_terrain
                     .as_mut()
                     .unwrap()
@@ -738,16 +765,32 @@ fn c4_on_cabhut_collapses_concrete_and_wooden_strips_even_when_invulnerable() {
         );
         assert!(changed, "overlay {overlay:#x}");
         for y in [14, 15, 16] {
-            let cell = sim.resolved_terrain.as_ref().unwrap().cell(17, y).unwrap();
+            let cell = sim
+                .map
+                .resolved_terrain
+                .as_ref()
+                .unwrap()
+                .cell(17, y)
+                .unwrap();
             assert_eq!(
-                sim.overlay_grid.as_ref().unwrap().cell(17, y).overlay_id,
+                sim.map
+                    .overlay_grid
+                    .as_ref()
+                    .unwrap()
+                    .cell(17, y)
+                    .overlay_id,
                 Some(collapsed),
                 "overlay {overlay:#x}"
             );
             if overlay == 0x4A {
                 assert!(!cell.bridge_facts.has_structural_bridge());
                 assert_eq!(
-                    sim.overlay_grid.as_ref().unwrap().cell(17, y).overlay_id,
+                    sim.map
+                        .overlay_grid
+                        .as_ref()
+                        .unwrap()
+                        .cell(17, y)
+                        .overlay_id,
                     Some(100)
                 );
             }
@@ -771,6 +814,7 @@ fn ordinary_engineer_overlay_repair_does_not_clear_neighbor_pavement() {
     // pavement clear would reach it from the adjacent span cell.
     for &(rx, ry) in LIVE_REPAIR_STRIP.iter().chain(&[(17, 17)]) {
         let cell = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -783,10 +827,15 @@ fn ordinary_engineer_overlay_repair_does_not_clear_neighbor_pavement() {
     assert!(repair_frame(&mut sim, &rules, &registry).bridge_state_changed);
     assert!(sim.substrate.entities.get(engineer).is_none());
 
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     for &(rx, ry) in LIVE_REPAIR_STRIP {
         assert_eq!(
-            sim.overlay_grid.as_ref().unwrap().cell(rx, ry).overlay_id,
+            sim.map
+                .overlay_grid
+                .as_ref()
+                .unwrap()
+                .cell(rx, ry)
+                .overlay_id,
             Some(0xce)
         );
         assert!(
@@ -819,7 +868,7 @@ fn live_repair_fixture() -> (
         .unwrap();
     let owner = sim.substrate.entities.get(engineer).unwrap().owner();
     for (index, &(x, y)) in LIVE_REPAIR_STRIP.iter().enumerate() {
-        let overlays = sim.overlay_grid.as_mut().unwrap();
+        let overlays = sim.map.overlay_grid.as_mut().unwrap();
         overlays.place_overlay(x, y, 231, 0xA0 + index as u8);
         overlays.cell_mut_for_test(x, y).wall_owner = Some(owner);
     }
@@ -829,7 +878,7 @@ fn live_repair_fixture() -> (
 fn assert_live_repair_strip(sim: &Simulation, engineer: u64, expected_overlay: u8) {
     let owner = sim.substrate.entities.get(engineer).unwrap().owner();
     for (index, &(x, y)) in LIVE_REPAIR_STRIP.iter().enumerate() {
-        let overlay = sim.overlay_grid.as_ref().unwrap().cell(x, y);
+        let overlay = sim.map.overlay_grid.as_ref().unwrap().cell(x, y);
         assert_eq!(overlay.overlay_id, Some(expected_overlay));
         assert_eq!(overlay.overlay_data, 0xA0 + index as u8);
         assert_eq!(overlay.wall_owner, Some(owner));
