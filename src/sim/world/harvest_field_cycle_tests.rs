@@ -353,8 +353,7 @@ fn retail_war_miner_attacks_without_cutting_ore_and_resumes_its_idle_mission() {
                     .entities
                     .get(s.miner)
                     .unwrap()
-                    .miner
-                    .as_ref()
+                    .miner()
                     .unwrap()
                     .cargo()
                     .is_empty()
@@ -368,8 +367,7 @@ fn retail_war_miner_attacks_without_cutting_ore_and_resumes_its_idle_mission() {
             .entities
             .get(s.miner)
             .unwrap()
-            .miner
-            .as_ref()
+            .miner()
             .unwrap()
             .cargo()
             .len();
@@ -466,8 +464,7 @@ fn retail_war_miner_attacks_without_cutting_ore_and_resumes_its_idle_mission() {
                     .entities
                     .get(s.miner)
                     .unwrap()
-                    .miner
-                    .as_ref()
+                    .miner()
                     .unwrap()
                     .cargo()
                     .len()

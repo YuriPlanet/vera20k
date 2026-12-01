@@ -175,7 +175,7 @@ pub(super) fn build_miner_snapshot(entities: &EntityStore, id: u64) -> Option<Mi
     if !entity.is_harvester() {
         return None;
     }
-    let miner = sim.substrate.miner(id)?;
+    let miner = entity.miner()?;
     let cursor = MinerState::from_cursor(entity.mission.handler_state());
     debug_assert!(
         cursor.is_some(),

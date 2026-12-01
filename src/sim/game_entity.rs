@@ -391,12 +391,12 @@ pub struct GameEntity {
     miner: Option<Box<Miner>>,
     /// `SlaveManagerClass` of an `Enslaves=` master (`TechnoClass+0x2D8`).
     #[serde(default)]
-    slave_manager: Option<Box<crate::sim::slave_manager::SlaveManager>>,
+    pub slave_manager: Option<Box<crate::sim::slave_manager::SlaveManager>>,
     /// The cloak state, progress and timers, a [`CloakRuntime`] that
     /// `sim::cloak_disguise` owns; the cloak AI installs it for a cloakable
     /// object.
     #[serde(default)]
-    cloak: Option<Box<CloakRuntime>>,
+    pub cloak: Option<Box<CloakRuntime>>,
     /// Instance stealth grant; sim::cloak_disguise owns its mutations.
     #[serde(default)]
     pub(crate) stealth_ability: StealthAbility,
@@ -410,12 +410,12 @@ pub struct GameEntity {
     /// authoritative runtime state; they cannot be reconstructed from the
     /// victims' back-links.
     #[serde(default)]
-    capture_manager: Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
+    pub capture_manager: Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
     /// Spawn-manager pool carried by a `Spawns=` parent (V3 Launcher,
     /// Dreadnought, Boomer, Aircraft Carrier, Destroyer). Mirrors the native
     /// `TechnoClass+0x2D0` manager pointer: present iff `Spawns=` resolved.
     #[serde(default)]
-    spawn_manager: Option<Box<crate::sim::spawn_manager::SpawnManagerState>>,
+    pub spawn_manager: Option<Box<crate::sim::spawn_manager::SpawnManagerState>>,
     /// Object-level fall state, shared by Paradrop and DropAsBomb.
     #[serde(default)]
     fall: ObjectFallState,
@@ -443,7 +443,7 @@ pub struct GameEntity {
     /// The Crazy Ivan bomb it carries (`ObjectClass+0x38` and its
     /// `BombClass`), written only by `bomb`.
     #[serde(default)]
-    bomb: Option<Box<crate::sim::bomb::Bomb>>,
+    pub bomb: Option<Box<crate::sim::bomb::Bomb>>,
     /// Psychedelic/chaos runtime, separate from reversible mind control: a
     /// [`BerserkState`] that `combat::receiver_health` owns.
     ///

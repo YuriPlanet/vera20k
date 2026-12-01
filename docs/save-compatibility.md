@@ -109,7 +109,7 @@ The `3d1927ff9` writer's layout `0xD9EF86C1` adds VERA's
 (`GameOptions::no_harvester_auto_attack`). Every older save converts with it
 off, as those matches played.
 
-The sparse building-facts writer's layout `0x00000000` nests the six
+The sparse building-facts writer's layout `0xE0334F41` nests the six
 structure-only building facts at the same positional bytes, so every older
 writer's saves convert with no field edits and the six facts keep their order.
 

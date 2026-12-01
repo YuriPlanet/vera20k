@@ -93,12 +93,7 @@ const SHARED_WARP_OUT: u32 = 0xC0BB_86C8;
 // NPatch's branch writer stores the NPatch key reads, the player's launch
 // setting, the modules and the image swap, without main's later fields.
 const NPATCH_SETTING: u32 = 0xA4F1_2FAC;
-// Main's last writer stored the six BuildingTypeFacts inline in TypeFacts.
-// The sparse-state writer nests them in `TypeFacts::building` at the same
-// positional bytes, so an old save decodes with no field edits.
-const INLINE_BUILDING_FACTS: u32 = 0xC347_5E7D;
 // The merged writer stores main's shared warp-out flag beside the NPatch
-<<<<<<< HEAD
 // launch setting and every field above. v0.4.3 shipped it.
 const NPATCH_SETTING_AND_SHARED_WARP_OUT: u32 = 0xC347_5E7D;
 // After v0.4.3, RFC 0001 0.3.0 (#5410) stores what modules set on each
@@ -118,7 +113,7 @@ const NO_HARVESTER_AUTO_ATTACK: u32 = 0xD9EF_86C1;
 // The sparse building-facts writer nests the six structure-only TypeFacts
 // fields at the same positional bytes as the inline writers above, so their
 // saves convert with no field edits.
-const SPARSE_BUILDING_FACTS: u32 = 0x0000_0000;
+const SPARSE_BUILDING_FACTS: u32 = 0xE033_4F41;
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
@@ -823,7 +818,8 @@ mod tests {
         use crate::map::entities::EntityCategory;
         use crate::sim::world::TypeFacts;
 
-        let previous = previous_layout(INLINE_BUILDING_FACTS).expect("main's last writer");
+        let previous =
+            previous_layout(NO_HARVESTER_AUTO_ATTACK).expect("the last inline-facts writer");
         assert!(previous.absent_fields.is_empty());
         // A Building stamps all six facts; nesting them one struct deeper
         // writes the same positional bytes.
