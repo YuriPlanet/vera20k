@@ -4287,6 +4287,11 @@ impl ShpRasterWork {
 
     /// Draw on a worker thread, which sends the output once and ends; the
     /// receiver may be dropped at any time.
+    ///
+    /// A console at its memory ceiling cannot create the thread (`ENOMEM` from
+    /// `pthread_create`), and the growth would then be dropped with the sprites
+    /// missing from the picture. Fall back to drawing here: the frame pays for
+    /// it, the atlas still lands.
     pub(crate) fn spawn(self) -> std::io::Result<std::sync::mpsc::Receiver<ShpRasterOutput>> {
         let (sender, receiver) = std::sync::mpsc::channel();
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -4294,11 +4299,27 @@ impl ShpRasterWork {
             let _ = sender.send(self.render());
         }
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        std::thread::Builder::new()
-            .name("shp-atlas-raster".into())
-            .spawn(move || {
-                let _ = sender.send(self.render());
-            })?;
+        {
+            let work = std::sync::Arc::new(std::sync::Mutex::new(Some(self)));
+            let worker = std::sync::Arc::clone(&work);
+            let worker_sender = sender.clone();
+            let spawned = std::thread::Builder::new()
+                .name("shp-atlas-raster".into())
+                .spawn(move || {
+                    let work = worker.lock().expect("raster slot").take();
+                    if let Some(work) = work {
+                        let _ = worker_sender.send(work.render());
+                    }
+                })
+                .is_ok();
+            if !spawned {
+                log::warn!("No thread for the sprite atlas growth; rasterizing it here");
+                let work = work.lock().expect("raster slot").take();
+                if let Some(work) = work {
+                    let _ = sender.send(work.render());
+                }
+            }
+        }
         Ok(receiver)
     }
 }
