@@ -93,6 +93,7 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::particles::spawn::construct_destroy_smoke;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::sensor_lifecycle::ares_sensor_array_dispatch;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::wave::WaveStore;
@@ -940,7 +941,16 @@ impl Simulation {
         // Ares Destroy_SensorArray10016CA0 (hook4416A2) removes an active
         // sensor array ahead of the gap and RevealToAll steps.
         if rules.ares() {
-            self.ares_sensor_array_dispatch(
+            ares_sensor_array_dispatch(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &mut self.fog,
+                &mut self.lifecycle_outputs,
+                &self.houses,
+                &self.power_states,
                 building_id,
                 false,
                 rules,

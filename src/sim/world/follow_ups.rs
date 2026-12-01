@@ -16,6 +16,7 @@ use crate::sim::intern::InternedId;
 
 use super::{FrameEffects, Simulation};
 use crate::sim::anim_class::AnimStore;
+use crate::sim::building_art::set_building_stuff_enabled;
 use crate::sim::combat::EntityDamageEvent;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::movement::DestinationTiming;
@@ -1316,7 +1317,21 @@ impl Simulation {
                     );
                 }
                 CallFollowUp::BuildingStuff { id, enabled } => {
-                    self.set_building_stuff_enabled(id, enabled, rules);
+                    set_building_stuff_enabled(
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.session,
+                        &mut self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_outputs,
+                        &mut self.lighting_sources,
+                        &self.houses,
+                        &self.resolved_terrain,
+                        &self.power_states,
+                        id,
+                        enabled,
+                        rules,
+                    );
                 }
                 CallFollowUp::ReleaseLift { id } => {
                     self.release_locomotor(

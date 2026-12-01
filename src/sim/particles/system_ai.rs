@@ -33,6 +33,7 @@ use crate::sim::wave::WaveStore;
 use crate::sim::world::ObjectSubstrate;
 #[cfg(all(test, tests_sim_p_s))]
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::logic_objects::retire_particle;
 use crate::sim::world::particle_rng;
 use crate::sim::world::particle_stream;
 
@@ -369,7 +370,7 @@ pub(crate) fn tick_particle_system(
             rules,
         );
         sim.substrate.particle_systems.reinsert_after_tick(sys);
-        finish_system_visit(sim, id);
+        finish_system_visit(&mut sim.substrate, id);
         sim.apply_call_follow_ups(rules, context.effects());
         return true;
     }
@@ -391,7 +392,7 @@ pub(crate) fn tick_particle_system(
         tick_one_system(&mut sys, sim, rules);
         sim.substrate.particle_systems.reinsert_after_tick(sys);
     }
-    finish_system_visit(sim, id);
+    finish_system_visit(&mut sim.substrate, id);
     sim.apply_call_follow_ups(rules, context.effects());
     true
 }
@@ -407,8 +408,8 @@ pub(super) fn apply_fire_link_release(object_substrate: &mut ObjectSubstrate, id
 
 /// The tail of `ParticleSystemClass::AI @ 0x0062FD60` after the subtype AI:
 /// the lifetime count and the done-and-empty retirement.
-pub(super) fn finish_system_visit(sim: &mut Simulation, id: u64) {
-    let substrate = &mut sim.substrate;
+pub(super) fn finish_system_visit(object_substrate: &mut ObjectSubstrate, id: u64) {
+    let substrate = &mut *object_substrate;
     let Some(sys) = substrate.particle_systems.get_mut(id) else {
         return;
     };
@@ -430,7 +431,7 @@ pub(super) fn finish_system_visit(sim: &mut Simulation, id: u64) {
     // this returns.
     let retires = sys.done_spawning && sys.holds_no_particles();
     if retires {
-        sim.substrate
+        object_substrate
             .call_follow_ups
             .push(crate::sim::world::CallFollowUp::RetireParticleSystem { id });
     }
@@ -560,7 +561,11 @@ where
             let particle = sys
                 .remove_expired_child(sys.particles[index].stable_id())
                 .expect("the current child is present");
-            sim.retire_particle(particle);
+            retire_particle(
+                &mut sim.substrate.call_follow_ups,
+                &mut sim.substrate.particle_systems,
+                particle,
+            );
             sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
         }
     }

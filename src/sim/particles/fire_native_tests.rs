@@ -197,7 +197,7 @@ fn fire_system_matches_native_sweep_spawns_particles_and_damage_to_retirement() 
                 .is_some_and(|system| system.in_logic_vector())
             {
                 super::fire::tick_system_with(&mut sim, rules, id, &mut world);
-                super::system_ai::finish_system_visit(&mut sim, id);
+                super::system_ai::finish_system_visit(&mut sim.substrate, id);
                 sim.apply_call_follow_ups_for_test(rules);
             }
             assert_eq!(

@@ -44,6 +44,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::first_ground_cell_object;
 use crate::sim::world::foot_can_enter;
 use crate::sim::world::gated::DebugTools;
@@ -290,81 +291,81 @@ fn wander_cell_admits(
     .is_ok_and(|code| code == 0)
 }
 
-impl Simulation {
-    /// Ares 3.0 `UnitClass_UpdatePosition_Visceroid @ 1004C530` (hook
-    /// `0x00739F21`, Per_Cell_Process's arrival arm right after
-    /// Contact_With_Whom): a small visceroid whose NavCom (`+0x5A4`) is
-    /// another small visceroid Unit, arriving in that one's cell (both
-    /// GetCoords), makes it the `[General] LargeVisceroid=` type at that
-    /// type's Strength ([`Self::store_techno_type`]), refreshes its cell's
-    /// threat (`TechnoClass::UpdateThreatInCell`) and leaves the game itself
-    /// (UnInit, no death or kill; left for the world caller, which applies
-    /// it when this returns); Per_Cell_Process ends there (`0x0073B0A5`).
-    /// Answers whether it merged.
-    pub(crate) fn ares_visceroid_merge(&mut self, id: u64, rules: &RuleSet) -> bool {
-        let small = |sim: &Self, entity: &crate::sim::game_entity::GameEntity| {
-            entity.category() == EntityCategory::Unit
-                && sim
-                    .object_type(entity.type_ref(), rules)
-                    .is_some_and(|object| object.small_visceroid)
-        };
-        let Some(entity) = self.substrate.entities.get(id).filter(|e| small(self, e)) else {
-            return false;
-        };
-        let Some(large) = rules.general.large_visceroid.as_deref().and_then(|name| {
-            rules.object_in_category(crate::rules::object_type::ObjectCategory::Vehicle, name)
-        }) else {
-            return false;
-        };
-        let Some(other) = entity
-            .navigation
-            .nav_com()
-            .and_then(NavTargetRef::object_id)
-            .filter(|&other| {
-                self.substrate
-                    .entities
-                    .get(other)
-                    .is_some_and(|e| small(self, e))
-            })
-        else {
-            return false;
-        };
-        let terrain = self.resolved_terrain.as_ref();
-        let cell = |id: u64| {
-            self.substrate.entities.get(id).map(|entity| {
-                let coord = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
-                (coord.x >> 8, coord.y >> 8)
-            })
-        };
-        if cell(id) != cell(other) {
-            return false;
-        }
-        store_techno_type(
-            &mut self.substrate.entities,
-            &mut self.interner,
-            other,
-            large,
-            rules,
-        );
-        // Health at the new type's Strength (`+0x6C`).
-        if let Some(entity) = self.substrate.entities.get_mut(other) {
-            entity.health.set(large.strength);
-        }
-        refresh_spatial_threat(
-            &mut self.substrate,
-            &self.interner,
-            &self.house_alliances,
-            &mut self.houses,
-            self.resolved_terrain.as_ref(),
-            other,
-            rules,
-            None,
-        );
-        self.substrate
-            .call_follow_ups
-            .push(crate::sim::world::CallFollowUp::UnInit { id, effects: true });
-        true
+/// Ares 3.0 `UnitClass_UpdatePosition_Visceroid @ 1004C530` (hook
+/// `0x00739F21`, Per_Cell_Process's arrival arm right after
+/// Contact_With_Whom): a small visceroid whose NavCom (`+0x5A4`) is
+/// another small visceroid Unit, arriving in that one's cell (both
+/// GetCoords), makes it the `[General] LargeVisceroid=` type at that
+/// type's Strength ([`Self::store_techno_type`]), refreshes its cell's
+/// threat (`TechnoClass::UpdateThreatInCell`) and leaves the game itself
+/// (UnInit, no death or kill; left for the world caller, which applies
+/// it when this returns); Per_Cell_Process ends there (`0x0073B0A5`).
+/// Answers whether it merged.
+pub(crate) fn ares_visceroid_merge(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    alliances: &HouseAlliances,
+    houses: &mut Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let small = |interner: &StringInterner, entity: &crate::sim::game_entity::GameEntity| {
+        entity.category() == EntityCategory::Unit
+            && interner
+                .object_type(entity.type_ref(), rules)
+                .is_some_and(|object| object.small_visceroid)
+    };
+    let Some(entity) = substrate.entities.get(id).filter(|e| small(&*interner, e)) else {
+        return false;
+    };
+    let Some(large) = rules.general.large_visceroid.as_deref().and_then(|name| {
+        rules.object_in_category(crate::rules::object_type::ObjectCategory::Vehicle, name)
+    }) else {
+        return false;
+    };
+    let Some(other) = entity
+        .navigation
+        .nav_com()
+        .and_then(NavTargetRef::object_id)
+        .filter(|&other| {
+            substrate
+                .entities
+                .get(other)
+                .is_some_and(|e| small(&*interner, e))
+        })
+    else {
+        return false;
+    };
+    let terrain = resolved_terrain;
+    let cell = |id: u64| {
+        substrate.entities.get(id).map(|entity| {
+            let coord = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
+            (coord.x >> 8, coord.y >> 8)
+        })
+    };
+    if cell(id) != cell(other) {
+        return false;
     }
+    store_techno_type(&mut substrate.entities, &mut *interner, other, large, rules);
+    // Health at the new type's Strength (`+0x6C`).
+    if let Some(entity) = substrate.entities.get_mut(other) {
+        entity.health.set(large.strength);
+    }
+    refresh_spatial_threat(
+        &mut *substrate,
+        &*interner,
+        alliances,
+        &mut *houses,
+        resolved_terrain,
+        other,
+        rules,
+        None,
+    );
+    substrate
+        .call_follow_ups
+        .push(crate::sim::world::CallFollowUp::UnInit { id, effects: true });
+    true
 }
 
 fn set_idle_wander(entities: &mut EntityStore, id: u64, direction: i32) {

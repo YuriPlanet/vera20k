@@ -727,6 +727,7 @@ pub(crate) use sim_house_ownership::house_by_country_index;
 pub(crate) use sim_house_ownership::house_by_trigger_selector;
 pub(crate) use sim_house_ownership::owner_is_human;
 pub(crate) use sim_map_services::cell_grid;
+pub(crate) use sim_map_services::commit_smudge_request_inline;
 pub(crate) use sim_map_services::map_cell_in_bounds;
 pub(crate) use sim_map_services::map_rect;
 pub(crate) use sim_map_services::map_size_diamond;

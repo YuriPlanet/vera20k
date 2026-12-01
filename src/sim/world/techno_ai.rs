@@ -1633,7 +1633,20 @@ fn techno_ai_shell(
             // Ares BuildingClass_Update_SensorArray10016E30 (hook43FE69),
             // after Update's IsAlive test.
             if rules.ares() && ai_alive(&sim.substrate, id) {
-                sim.update_ares_sensor_array(id, rules, ctx.overlay_registry);
+                update_ares_sensor_array(
+                    &sim.substrate.occupancy,
+                    &mut sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.interner,
+                    &sim.session,
+                    &mut sim.fog,
+                    &mut sim.lifecycle_outputs,
+                    &sim.houses,
+                    &sim.power_states,
+                    id,
+                    rules,
+                    ctx.overlay_registry,
+                );
                 sim.apply_call_follow_ups(rules, &mut ctx.effects);
             }
             building_missions::gattling_idle(
@@ -1980,6 +1993,7 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::powered_unit::deactivated_unit_sparks;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::sensor_lifecycle::update_ares_sensor_array;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;

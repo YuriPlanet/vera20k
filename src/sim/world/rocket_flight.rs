@@ -26,6 +26,7 @@ use crate::sim::projectile::ProjectileCoord;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::lifecycle::logic_objects::destroy_unfired_projectile;
 use crate::sim::world::sim_map_services::map_cell_in_bounds;
 use crate::sim::world::sim_object_admission::construct_projectile;
 use crate::util::retail_trig::TrigTable;
@@ -417,7 +418,13 @@ impl RocketHost for RocketProcessHost<'_> {
             &mut self.frame_effects,
         );
         // UnInit (vtable +0xF8) of the never-Fired Bullet.
-        self.sim.destroy_unfired_projectile(bullet_id);
+        destroy_unfired_projectile(
+            &self.sim.substrate.display,
+            &mut self.sim.substrate.call_follow_ups,
+            &mut self.sim.substrate.pending_delete,
+            &self.sim.projectiles,
+            bullet_id,
+        );
         self.sim
             .apply_call_follow_ups(self.rules, &mut self.frame_effects);
     }

@@ -1630,7 +1630,16 @@ pub(super) fn techno_after_acquisition(
         // A target the Unit's later Fire_At_Target hands its manager waits
         // until the next visit (Unit73647B/7365E1).
         crate::sim::spawn_manager::spawn_manager_ai(sim, rules, id, &mut ctx.effects);
-        super::techno_ai_cloak::cloak_field_ai_step(sim, id, ctx.overlay_registry);
+        super::techno_ai_cloak::cloak_field_ai_step(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.session,
+            &sim.fog,
+            &mut sim.lifecycle_outputs,
+            &sim.houses,
+            id,
+            ctx.overlay_registry,
+        );
         sim.apply_call_follow_ups(rules, &mut ctx.effects);
     }
     healer_target_drop_step(sim, id, rules);

@@ -55,6 +55,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::aircraft_move::aircraft_find_attack_cell;
@@ -278,7 +279,13 @@ impl Simulation {
         {
             self.complete_fly_phase(id, rules, registry, frame_effects);
         }
-        self.fly_playfield_latch(id);
+        fly_playfield_latch(
+            self.playfield_bounds(),
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            self.resolved_terrain.as_ref(),
+            id,
+        );
         self.apply_call_follow_ups(rules, frame_effects);
         stats
     }
@@ -1009,44 +1016,45 @@ impl Simulation {
         );
         distance
     }
+}
 
-    /// `0x004CD510`, after the phase transitions: a Location in the playfield
-    /// (`MapClass::IsCoordInPlayfield @ 0x005785F0`) sets `+0x3D5`. Outside
-    /// it, a retreating owner (vt+0x184 Retreat) leaves the map
-    /// ([`Self::fly_retreat_teardown`]), which is left for the world caller
-    /// ([`CallFollowUp::FlyRetreatTeardown`](super::CallFollowUp)); Process
-    /// returns right after this. Without MapClass authority (headless
-    /// fixtures) nothing happens.
-    fn fly_playfield_latch(&mut self, id: u64) {
-        let Some(bounds) = *self.playfield_bounds else {
-            return;
-        };
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let location = ground_pose::object_location(entity, self.resolved_terrain.as_ref());
-        let retreat = entity.mission.effective() == MissionId::from_known(MissionType::Retreat);
-        if crate::sim::cell_rect::cell_is_in_playfield_leptons(
-            (location.x, location.y, location.z),
-            Some(bounds),
-            self.resolved_terrain.as_ref(),
-        ) {
-            // `0x004CD5F0`.
-            self.substrate
-                .entities
-                .get_mut(id)
-                .unwrap()
-                .in_playfield
-                .enter();
-            return;
-        }
-        if retreat {
-            self.substrate
-                .call_follow_ups
-                .push(super::CallFollowUp::FlyRetreatTeardown { id });
-        }
+/// `0x004CD510`, after the phase transitions: a Location in the playfield
+/// (`MapClass::IsCoordInPlayfield @ 0x005785F0`) sets `+0x3D5`. Outside
+/// it, a retreating owner (vt+0x184 Retreat) leaves the map
+/// ([`Self::fly_retreat_teardown`]), which is left for the world caller
+/// ([`CallFollowUp::FlyRetreatTeardown`](super::CallFollowUp)); Process
+/// returns right after this. Without MapClass authority (headless
+/// fixtures) nothing happens.
+fn fly_playfield_latch(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+) {
+    let Some(bounds) = playfield_bounds else {
+        return;
+    };
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    let location = ground_pose::object_location(entity, terrain);
+    let retreat = entity.mission.effective() == MissionId::from_known(MissionType::Retreat);
+    if crate::sim::cell_rect::cell_is_in_playfield_leptons(
+        (location.x, location.y, location.z),
+        Some(bounds),
+        terrain,
+    ) {
+        // `0x004CD5F0`.
+        entities.get_mut(id).unwrap().in_playfield.enter();
+        return;
     }
+    if retreat {
+        call_follow_ups.push(super::CallFollowUp::FlyRetreatTeardown { id });
+    }
+}
 
+impl Simulation {
     /// A retreating Fly object past the playfield's edge leaves the map
     /// (`0x004CD580..0x004CD5E8`): each passenger, taken from the head
     /// (`CargoClass::RemoveFirstPassenger @ 0x00473430`), marks its team

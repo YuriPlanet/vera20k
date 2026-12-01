@@ -10,6 +10,7 @@ use crate::map::playfield::PlayfieldBounds;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::leave_map::aircraft_may_leave_map;
+use crate::sim::aircraft::leave_map::remove_aircraft_off_map;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::NavTargetRef;
 use crate::sim::game_entity::GameEntity;
@@ -121,7 +122,19 @@ fn removal_past_the_map_matches_native() {
             continue;
         }
         let mut sim = world(&row);
-        let removed = sim.remove_aircraft_off_map(1, &rules);
+        let removed = remove_aircraft_off_map(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.team_script_vm,
+            sim.resolved_terrain.as_ref(),
+            1,
+            &rules,
+        );
         sim.apply_call_follow_ups_for_test(&rules);
         assert_eq!(removed, flag(&row, "removed"), "{row}");
         // UnInit: dead, and deleted at the frame's end.
@@ -175,7 +188,19 @@ fn removal_releases_the_planes_sounds() {
         sim.resolved_terrain.as_ref(),
         1
     ));
-    assert!(sim.remove_aircraft_off_map(1, &rules));
+    assert!(remove_aircraft_off_map(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.team_script_vm,
+        sim.resolved_terrain.as_ref(),
+        1,
+        &rules
+    ));
     sim.apply_call_follow_ups_for_test(&rules);
     assert!(
         sim.sound_events

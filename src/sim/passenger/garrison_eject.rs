@@ -33,6 +33,7 @@ use crate::sim::team_script_vm::leave_team;
 use crate::sim::temporal::occupant_port_coord;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::infantry_can_enter;
 use crate::sim::world::unlimbo_class_entry;
@@ -163,11 +164,15 @@ fn garrison_inside_foundation_fallback(rx: u16, ry: u16, width: u16, height: u16
 /// (vtable `+0xF8`, `0x004585F3`), last first, with no RecordKill and no
 /// Health store. The UnInit is left for the world caller
 /// ([`CallFollowUp::UnInit`]), which applies it before the next occupant.
-pub(crate) fn uninit_garrison_passenger_without_exit(sim: &mut Simulation, passenger_id: u64) {
-    if let Some(pax) = sim.substrate.entities.get_mut(passenger_id) {
+pub(crate) fn uninit_garrison_passenger_without_exit(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    passenger_id: u64,
+) {
+    if let Some(pax) = entities.get_mut(passenger_id) {
         pax.passenger_role_mut().clear_carrier_relation();
     }
-    sim.substrate.call_follow_ups.push(CallFollowUp::UnInit {
+    call_follow_ups.push(CallFollowUp::UnInit {
         id: passenger_id,
         effects: true,
     });
@@ -457,7 +462,11 @@ fn eject_garrison_passengers_at_edges(
                     index as i32,
                 );
                 //458193..458197: failed Unlimbo is followed by UnInit.
-                uninit_garrison_passenger_without_exit(sim, pax_id);
+                uninit_garrison_passenger_without_exit(
+                    &mut sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    pax_id,
+                );
                 sim.apply_call_follow_ups(rules, uninit_context.effects());
             }
         }
@@ -572,7 +581,11 @@ pub(crate) fn kill_building_occupants(
             id,
             index as i32,
         );
-        uninit_garrison_passenger_without_exit(sim, id);
+        uninit_garrison_passenger_without_exit(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            id,
+        );
         sim.apply_call_follow_ups(context.rules(), context.effects());
     }
     if let Some(building) = sim.substrate.entities.get_mut(building_id) {

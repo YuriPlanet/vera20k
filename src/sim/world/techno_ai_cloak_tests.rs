@@ -293,7 +293,16 @@ fn sensor_deposit_alone_never_force_cloaks_an_eligible_unit() {
         .unwrap();
     sim.fog.mark_visible_for_owner(owner, cell.0, cell.1);
 
-    sensor_reevaluate_stock_cloak(&mut sim, cloaker, None);
+    sensor_reevaluate_stock_cloak(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_outputs,
+        &sim.houses,
+        cloaker,
+        None,
+    );
     sim.apply_call_follow_ups_for_test(&rules);
 
     assert_eq!(
@@ -460,7 +469,16 @@ fn already_cloaked_object_is_refused_by_can_auto_cloak_step_two() {
         .clone();
     let hash_before = sim.state_hash();
 
-    sensor_reevaluate_stock_cloak(&mut sim, cloaker, None);
+    sensor_reevaluate_stock_cloak(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_outputs,
+        &sim.houses,
+        cloaker,
+        None,
+    );
     sim.apply_call_follow_ups_for_test(&rules);
 
     assert!(sim.sound_events.is_empty());

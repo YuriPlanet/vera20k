@@ -12,6 +12,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::sensor_lifecycle::update_ares_sensor_array;
 use crate::sim::vision::FogState;
 use crate::sim::vision::RevealViewers;
 use crate::sim::world::FrameEffects;
@@ -351,7 +352,20 @@ impl Simulation {
         // Ares hook4549F8 (10016E30) updates a sensor array on the on edge
         // right after that arm.
         if rules.ares() && operational {
-            self.update_ares_sensor_array(id, rules, registry);
+            update_ares_sensor_array(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &mut self.fog,
+                &mut self.lifecycle_outputs,
+                &self.houses,
+                &self.power_states,
+                id,
+                rules,
+                registry,
+            );
             self.apply_call_follow_ups(rules, frame_effects);
         }
         // The `0x004549B0` off edge frees a Psychic Tower's captives
@@ -365,7 +379,20 @@ impl Simulation {
             self.free_all_captures(id, rules, registry, frame_effects);
             // Ares hook454B5F (10016E30) on the off edge.
             if rules.ares() {
-                self.update_ares_sensor_array(id, rules, registry);
+                update_ares_sensor_array(
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &mut self.lifecycle_outputs,
+                    &self.houses,
+                    &self.power_states,
+                    id,
+                    rules,
+                    registry,
+                );
                 self.apply_call_follow_ups(rules, frame_effects);
             }
         }

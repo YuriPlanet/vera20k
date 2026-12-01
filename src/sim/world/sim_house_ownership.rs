@@ -45,6 +45,9 @@ use crate::sim::production::production_spawn::is_weapons_factory;
 use crate::sim::radar_jammer::clear_registered_jammers;
 use crate::sim::radar_jammer::unjam_all;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::sensor_lifecycle::add_unit_sensors_at_current;
+use crate::sim::sensor_lifecycle::ares_sensor_array_dispatch;
+use crate::sim::sensor_lifecycle::remove_unit_sensors_at_current;
 use crate::sim::team_script_vm::leave_team;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::gap_generator::reapply_building_gap_after_owner_change;
@@ -777,12 +780,36 @@ impl Simulation {
         );
         // FootChangeOwner4DBEFB removes at the current cell before its
         // Techno delegate, including the same-owner refusal at7014A0.
-        self.remove_unit_sensors_at_current(stable_id, rules, registry);
+        remove_unit_sensors_at_current(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &mut self.lifecycle_outputs,
+            &self.houses,
+            stable_id,
+            rules,
+            registry,
+        );
         self.apply_call_follow_ups(rules, effects);
         if old_owner == new_owner {
             // Foot4DBFB7 restores the current owner's circle on failure;
             // it does not replace LastMapCoords in this arm.
-            self.add_unit_sensors_at_current(stable_id, rules, registry);
+            add_unit_sensors_at_current(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &mut self.fog,
+                &mut self.lifecycle_outputs,
+                &self.houses,
+                stable_id,
+                rules,
+                registry,
+            );
             self.apply_call_follow_ups(rules, effects);
             return;
         }
@@ -839,7 +866,21 @@ impl Simulation {
         // Ares ChangeOwnership_SensorArrayA10016CA0 (hook448B70) removes an
         // active sensor array for the old owner before the gap removal.
         if rules.ares() && category == EntityCategory::Structure {
-            self.ares_sensor_array_dispatch(stable_id, false, rules, registry);
+            ares_sensor_array_dispatch(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &mut self.fog,
+                &mut self.lifecycle_outputs,
+                &self.houses,
+                &self.power_states,
+                stable_id,
+                false,
+                rules,
+                registry,
+            );
             self.apply_call_follow_ups(rules, effects);
         }
         if category == EntityCategory::Structure {
@@ -1449,7 +1490,21 @@ impl Simulation {
             // Ares ChangeOwnership_SensorArrayB10016CD0 (hook448C3E) adds the
             // array for the new owner before448C69's primary factory.
             if rules.ares() {
-                self.ares_sensor_array_dispatch(stable_id, true, rules, registry);
+                ares_sensor_array_dispatch(
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &mut self.lifecycle_outputs,
+                    &self.houses,
+                    &self.power_states,
+                    stable_id,
+                    true,
+                    rules,
+                    registry,
+                );
                 self.apply_call_follow_ups(rules, effects);
             }
             crate::sim::production::initialize_factory_primary(
@@ -1502,7 +1557,19 @@ impl Simulation {
         );
         // Foot4DBF81 samples the live type, new owner and current cell only
         // after Techno/leave-team/history callbacks. High flight keeps +55C.
-        self.add_unit_sensors_at_current(stable_id, rules, registry);
+        add_unit_sensors_at_current(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &mut self.lifecycle_outputs,
+            &self.houses,
+            stable_id,
+            rules,
+            registry,
+        );
         self.apply_call_follow_ups(rules, effects);
         reapply_building_gap_after_owner_change(
             &mut self.substrate,

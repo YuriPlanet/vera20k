@@ -1,6 +1,7 @@
 //! Building+660 online state and its explicit map/trigger and Temporal writers.
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::building_art::set_building_stuff_enabled;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
@@ -123,7 +124,21 @@ impl Simulation {
             .toggle(false, rules.ares_form());
         Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, true);
         self.houses.request_house_tech_tree_recheck(owner);
-        self.set_building_stuff_enabled(id, false, rules);
+        set_building_stuff_enabled(
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_outputs,
+            &mut self.lighting_sources,
+            &self.houses,
+            &self.resolved_terrain,
+            &self.power_states,
+            id,
+            false,
+            rules,
+        );
         self.apply_call_follow_ups(rules, effects);
         //4523DE speaks before509140; the online arm reverses that order.
         if house_is_human_player(&self.session, &self.houses, owner) {
@@ -169,7 +184,21 @@ impl Simulation {
             .toggle(true, rules.ares_form());
         Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, true);
         self.houses.request_house_tech_tree_recheck(owner);
-        self.set_building_stuff_enabled(id, true, rules);
+        set_building_stuff_enabled(
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_outputs,
+            &mut self.lighting_sources,
+            &self.houses,
+            &self.resolved_terrain,
+            &self.power_states,
+            id,
+            true,
+            rules,
+        );
         self.apply_call_follow_ups(rules, effects);
         if let Some(category) = factory {
             crate::sim::production::update_factory_queue(self, rules, owner, category, effects);

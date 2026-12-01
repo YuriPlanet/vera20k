@@ -55,6 +55,7 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::secret_lab::ares_update_secret_lab;
+use crate::sim::sensor_lifecycle::add_building_sensor_circles_at_opening;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
@@ -71,6 +72,7 @@ use crate::sim::world::reveal_sight_to_current_house;
 pub(crate) use admission::HasEngineer;
 pub(crate) use admission::disable_returned_tech_building;
 pub(crate) use admission::enable_building_after_owner_change;
+pub(crate) use admission::set_building_stuff_enabled;
 pub(crate) use admission::update_building_absorb_anim;
 pub(crate) use admission::update_depot_raise_anim;
 pub(crate) use power::update_building_anim_power;
@@ -685,7 +687,20 @@ impl Simulation {
         // 0x0044678B..0x004467C3: the sensor arm, last in the first-opening
         // block before the ready latch.
         if first_opening {
-            self.add_building_sensor_circles_at_opening(id, rules, registry);
+            add_building_sensor_circles_at_opening(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &mut self.fog,
+                &mut self.lifecycle_outputs,
+                &self.houses,
+                &self.power_states,
+                id,
+                rules,
+                registry,
+            );
             self.apply_call_follow_ups(rules, effects);
         }
         if first_opening && let Some(entity) = self.substrate.entities.get_mut(id) {

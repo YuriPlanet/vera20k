@@ -63,6 +63,7 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::logic_objects::destroy_unfired_projectile;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::lifecycle::unmark_entity_remove;
 use crate::sim::world::sim_map_services::map_cell_in_bounds;
@@ -695,7 +696,13 @@ impl Simulation {
                 );
                 // Release7462E2/74637A destroys this Bullet before the next
                 // constructor, including its common pointer-expiry broadcast.
-                self.destroy_unfired_projectile(bullet_id);
+                destroy_unfired_projectile(
+                    &self.substrate.display,
+                    &mut self.substrate.call_follow_ups,
+                    &mut self.substrate.pending_delete,
+                    &self.projectiles,
+                    bullet_id,
+                );
                 self.apply_call_follow_ups(rules, effects);
             }
         }
