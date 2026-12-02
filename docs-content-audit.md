@@ -35,6 +35,7 @@
 - 术语表统一：德语 399 处（`Staffel`→`Relay-Server`、`Bewegungsapparat`→`Locomotor`、`Häkchen`→`Tick`、`Veranstaltung`→`Ereignis`、`Unterschrift`→`Signatur`、`Repräsentantenhaus`→`Haus` 等），中文 742 处（零售／库存／股票→原版、客串／浮雕→图标、接力→中继、刻度→tick、播放器／球员→玩家、计算机房→电脑阵营 等）；代码跨度内不动。
 - 德文分号大小写：119 篇 652 处句中小写。
 - 第三轮术语与分号：德语 9 篇（`Staaten`→`Zustände`、`pro Rahmen`→`pro Frame`、5 处分号后非名词小写），中文 9 篇（`技术类型`→`TechnoType`）。
+- 第一百五十一轮：`de/ares-emp.md`（3 句）与 `de/ghidra-workflow.md`（1 句）。EMP 首击效果段拆三句，把 `Feuerwerfer` 误译改回 `Schützen`，并给 `Harmless`／`Hunt` 补代码标记；`DisableEMPEffect100627F0` 的 Fuß-Zweig 段拆五句，分清「fahrerlos／Harvester 或 ResourceGatherer／sonstiger Foot」三种排队行为；`Deployer=` 段拆三句，修「der Klick löst aus es」为「Der Klick führt ihn aus」，补「online wie offline」。ghidra 页把「Jeder zeigt an, was der native Code anzeigt」改为「Jeder dieser Aufrufe gibt an, was der native Code weitergibt」，拆两句并去掉双重否定「was nichts davon … nicht übereinstimmt」；顺修「Jedes ist `__thiscall`」→「Jeder …」，重写「Ein Aufruf „none of this settle“ …」残句。复核两页 >60 词句 4→0。
 - 第一百五十轮：`de/spawn.md`（4 句）与 `de/scale-benchmark.md`（3 句）。spawn 的探测报告段拆三句；`files` 分项拆四句；`settings` 段拆两句，修掉被「z. B.」截断后残留的 `B.` 残句，并把「die Optionen wechseln die Spielabläufe」改为「die das Spiel ausführt」。scale 页：client frame 段拆三句，修「der Schwanz des Ticks und der Frame und die Welt kopieren die Blätter」为「der Schwanz des Ticks sowie die Kopie von Frame und Welt, die der nächste Tick zum Zeichnen hinterlässt」；仅图片粒子段拆四句；团队回合段拆两句。复核两页 >60 词句 7→0。
 - 第一百四十九轮：`de/ares-superweapon-types.md`（3 句）与 `de/ares.md`（2 句）超长句拆写。Dominator 段拆四句，区分 Zustandsmaschine、Schlag 与 Capture 三层，补回「den die SW-Filter und … zulassen」；Chrono 段拆三句，把「Andernfalls kehrt es dorthin zurück, wo es stand」改为「Findet sich keine solche Zelle …」；DropPod 段拆六句，重写被压成一句的「RandomRanged(radius, 2 * radius) … entlang einer Verkleidung Ein roher Draw」，明确半径夹取、朝向夹取与 Foot-Zelle 的选择顺序；`ares.md` 首段拆三句，修 `Saitentabellen`→`String-Tabellen`、`Scharmützelgranate`→`Scharmützel-Shell`、`ein späteres Schlüsselgewinnen`→`der spätere Schlüssel gewinnt`；libi 条目由 106 词拆四句，保留全部类型名与钩子链。复核两页 >60 词句 5→0。
 - 第一百四十八轮：`de/lobby-protocol.md` 的 8 个超长句与 `de/gui-library-api.md` 的截断表格单元。lobby 页按英文源拆写：`start_rejected` 四条消息改为「Jede zeigen sie in der Sprache des Spielers」，并修掉「jedes andere sagt, dass das Spiel eines anderen Spielers …」把「自己的游戏」误作「别人的游戏」；VO2C 证书段拆三句，保留 Bit 0/1/2 与 HMAC 域；`start_hash` 段拆两句并补「für das Match」；`ReleaseMismatch` 段拆三句；`Vera-Changes` 条目由 92 词拆成六句，补回 `files` 的 32 个文件名；`GET /v1/matches` 的准入条件拆两句，明确「ein einzelner Mensch 仅在 Bit 1 时计入」；房间摘要与 Matchbot 回复各拆三句。gui 页：`§8.4/§8.6` 冲突表第二格只剩「festgelegt」，补回「Fokus nur im obersten Dialogfeld oder in einem `Edit`, das `set_focus` setzt (§8.4)」；`Tabs` 行第三格「überein」补回「Von der Bibliothek erzeugt; die Reihenfolge der Tabs entspricht `interface-layout.md`」；首段重复的 `Gui` 合并为一句。复核：该页代码 token 对照仅余 4 处本地化差异（`文件:行号`→`Datei:Zeile`、`[名字]`→`[Name]`、`[名字.部件]`→`[Name.Teil]`、`Command = Tab:<名>`→`…<Name>`），lobby 页 >60 词句 8→0。
@@ -3636,7 +3637,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 结构差异 · 行内代码 · L5
   - 结构差异 · 标题层级 · L7
   - 标题层级不同：源文 5 个，译文 4 个
-  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`[VERA] ColorVisionMode=`、`SuperWeaponPerBuilding=`
+  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`SuperWeaponPerBuilding=`、`[VERA] ColorVisionMode=`
   - 译文缺少源文链接目标：Networking.md、ai-nearest-enemy.md、auto-repair.md、color-vision-config.md、dormant-stock-rules.md
 - 说明：
   - 标题与源文相同（可能是术语/专名）：vera20k
@@ -3689,7 +3690,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 结构差异 · 行内代码 · L5
   - 结构差异 · 标题层级 · L7
   - 标题层级不同：源文 5 个，译文 4 个
-  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`[VERA] ColorVisionMode=`、`SuperWeaponPerBuilding=`
+  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`SuperWeaponPerBuilding=`、`[VERA] ColorVisionMode=`
   - 译文缺少源文链接目标：Networking.md、ai-nearest-enemy.md、auto-repair.md、color-vision-config.md、dormant-stock-rules.md
 - 说明：
   - 标题与源文相同（可能是术语/专名）：vera20k
@@ -3709,7 +3710,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 结构差异 · 行内代码 · L5
   - 结构差异 · 标题层级 · L7
   - 标题层级不同：源文 5 个，译文 4 个
-  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`[VERA] ColorVisionMode=`、`SuperWeaponPerBuilding=`
+  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`SuperWeaponPerBuilding=`、`[VERA] ColorVisionMode=`
   - 译文缺少源文链接目标：Networking.md、ai-nearest-enemy.md、auto-repair.md、color-vision-config.md、dormant-stock-rules.md
 - 说明：
   - 标题与源文相同（可能是术语/专名）：vera20k、determinism
@@ -3729,7 +3730,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 结构差异 · 行内代码 · L5
   - 结构差异 · 标题层级 · L7
   - 标题层级不同：源文 5 个，译文 4 个
-  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`[VERA] ColorVisionMode=`、`SuperWeaponPerBuilding=`
+  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`SuperWeaponPerBuilding=`、`[VERA] ColorVisionMode=`
   - 译文缺少源文链接目标：Networking.md、ai-nearest-enemy.md、auto-repair.md、color-vision-config.md、dormant-stock-rules.md
 - 说明：
   - 标题与源文相同（可能是术语/专名）：vera20k
@@ -3749,7 +3750,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 结构差异 · 行内代码 · L5
   - 结构差异 · 标题层级 · L7
   - 标题层级不同：源文 5 个，译文 4 个
-  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`[VERA] ColorVisionMode=`、`SuperWeaponPerBuilding=`
+  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`SuperWeaponPerBuilding=`、`[VERA] ColorVisionMode=`
   - 译文缺少源文链接目标：Networking.md、ai-nearest-enemy.md、auto-repair.md、color-vision-config.md、dormant-stock-rules.md
 - 说明：
   - 标题与源文相同（可能是术语/专名）：vera20k
