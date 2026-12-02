@@ -36,7 +36,7 @@ Die oben genannten b36-Namen ersetzen die älteren `BuildingPlacementGrid.Transl
 
 ## Bild und Palette
 
-`PlacementPreview.Shape` benennt ein SHP; `~~~` im Namen wird durch die aktive Theatererweiterung ersetzt und `.shp` wird angehängt, wenn es fehlt, passend zu `TheaterSpecificSHP::Read`. Ohne eine nutzbare Form wird das `Buildup=` SHP des Gebäudes bei `Frames / 2 - 1` (dem letzten Aufbaurahmen vor seiner Schattenhälfte) verwendet; ohne Aufbau wird der Rahmen 0 der Karosserie SHP verwendet. `PlacementPreview.ShapeFrame=` überschreibt diesen Frame.
+`PlacementPreview.Shape` benennt ein SHP; `~~~` im Namen wird durch die aktive Theatererweiterung ersetzt und `.shp` wird angehängt, wenn es fehlt, passend zu `TheaterSpecificSHP::Read`. Ohne eine nutzbare Form wird das `Buildup=` SHP des Gebäudes bei `Frames / 2 - 1` (dem letzten Aufbaurahmen vor seiner Schattenhälfte) verwendet; ohne Aufbau wird der Frame 0 der Karosserie-SHP verwendet. `PlacementPreview.ShapeFrame=` überschreibt diesen Frame.
 
 `Remap=yes` (Standard) zeichnet mit der Theatereinheitspalette plus dem Farbverlauf des platzierenden Hauses, wie die Gebäudeschublade. `Remap=no` verwendet beim Laden `PlacementPreview.Palette=`, ansonsten die Einheitenpalette. Eine fehlende Form oder Palette fällt genau wie oben zurück.
 
@@ -65,4 +65,4 @@ Der Geist wird nach den PLACE-Zellen im Platzierungsdurchgang durch das vorhande
 - Der Geist zeichnet nur das Körper-/Aufbaubild; Startnummern, Aufbauanimationen, Schatten und eingebettete Schatten sind nicht Teil der Platzierungsvorschau.
 - Der Client-Switch folgt standardmäßig der Quelle (`yes`); im UI-Dokument steht `no`. Die globalen Regeln sind weiterhin standardmäßig auf `no` eingestellt, daher müssen beide aktiviert sein.
 - gamemd zeichnet die automatischen Wandfüllmarkierungen (`0x6D5730`/`0x6D59D0`/`0x6D5C50`) nach dem `0x6D528A`-Hook; VERA zeichnet die Vorschau nach jeder PLACE-Zelle, die sich nur beim Platzieren von Wänden unterscheidet.
-- Noch gibt es keinen Test, der die Vorschaubild-, Rahmen- oder Palettenauswahl mit Retail-Ressourcen oder nativer Ausgabe vergleicht.
+- Noch gibt es keinen Test, der die Vorschaubild-, Frame- oder Palettenauswahl mit Retail-Ressourcen oder nativer Ausgabe vergleicht.

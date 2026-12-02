@@ -26,7 +26,7 @@ OreGathering.Tiberiums=0           ; integer list, [Tiberiums] indices
 - die eigene Zelle des Harvesters antwortet `CellClass::GetContainedTiberiumIndex @ 0x00485010`; eine Zelle, die über keine Ressource verfügt, übernimmt die Originalziehung.
 - `OreGathering.Tiberiums=` wird nach diesem Index durchsucht und eine leere Liste bedeutet Slot 0 für jede Ressource;
 - Der Slot wählt das Animationsbild von `OreGathering.Anims=` und die Anzahl von `OreGathering.FramesPerDir=` aus. Der Standardwert ist `OREGATH.SHP` und 15, wenn die entsprechende Liste leer ist.
-- Der Rahmen ist `frames * facingRow + (Foot+0x538 + CurrentFrame) % frames`, die gleiche Zeile und der vorzeichenbehaftete Rest des Originals werden bei `0x0073D1E2..0x0073D273` mit `frames` anstelle des Literals 15 berechnet.
+- Der Frame ist `frames * facingRow + (Foot+0x538 + CurrentFrame) % frames`, die gleiche Zeile und der vorzeichenbehaftete Rest des Originals werden bei `0x0073D1E2..0x0073D273` mit `frames` anstelle des Literals 15 berechnet.
 
 Die Listen sind durch den Index parallel, und Phobos behält keine Längenbeziehung zwischen ihnen bei: ein `Tiberiums=`, der länger als `Anims=` ist, indiziert über den Animationsvektor hinaus, und ein `FramesPerDir=`, der kürzer als der Slot ist, nach dem er gefragt wird, indiziert über sich selbst hinaus. VERA behält das Standardbild und die Standard-15 Frames für jeden Slot bei, den seine Liste nicht enthält, und für eine Frame-Anzahl, die nicht positiv ist, bei der der native `%` fehlerhaft ist.
 

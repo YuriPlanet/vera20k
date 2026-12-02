@@ -35,6 +35,7 @@
 - 术语表统一：德语 399 处（`Staffel`→`Relay-Server`、`Bewegungsapparat`→`Locomotor`、`Häkchen`→`Tick`、`Veranstaltung`→`Ereignis`、`Unterschrift`→`Signatur`、`Repräsentantenhaus`→`Haus` 等），中文 742 处（零售／库存／股票→原版、客串／浮雕→图标、接力→中继、刻度→tick、播放器／球员→玩家、计算机房→电脑阵营 等）；代码跨度内不动。
 - 德文分号大小写：119 篇 652 处句中小写。
 - 第三轮术语与分号：德语 9 篇（`Staaten`→`Zustände`、`pro Rahmen`→`pro Frame`、5 处分号后非名词小写），中文 9 篇（`技术类型`→`TechnoType`）。
+- 第十五轮：德语约 30 处时间/动画帧 `Rahmen`→`Frame`（`Frame-Reihenfolge`、`Frame-Schreiben`、`Frame-Budget`、`30-Häuser-Frame`、`SHP-Frames` 等），保留边框、窗口和 `im Rahmen` 语境。
 - 第十四轮：补齐 3 个被截断的德文表格单元（`color-vision-config` 的 i18n 行、`ares-building-house-hooks` 的 `452287` 行、`behavior-rule-engine-roadmap` 的移动与命令行）；重写中文 color-vision i18n 行；修正德语 index 两处用词。
 - 第十三轮：恢复 `de/index` 与 `zh-CN/index` 缺失的两 crate 说明、架构图、逐帧同步校验和段落及 32 条功能文档；修正 9 组页面标题（Tiberian-Sun 系列、Jumpjet、血条、主工厂轮换等）。
 - 第十二轮：补齐译文中丢失的原生地址与截断表格行（`de/ares-building-house-hooks` 的 `4F645F` 行、`de/ares-country-paradrop` 的 `0x1001C530`、`zh-CN/ares-cursors` 的 `0x653B3A`），并理顺中文 paradrop 读取器句。
@@ -2568,7 +2569,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 第 6 个代码块内容与源文不同
   - 第 7 个代码块内容与源文不同
   - 第 8 个代码块内容与源文不同
-  - 译文缺少行内代码：`vera_behaviors() == false`、`MyTakenDamageAmount + 114`、`AttachEffectClass::AI()`、`EntityRecorderSlot`、`AllOf(latch_mask)`
+  - 译文缺少行内代码：`MyTakenDamageAmount + 114`、`vera_behaviors() == false`、`AttachEffectClass::AI()`、`EntityRecorderSlot`、`AllOf(latch_mask)`
   - 译文缺少源文链接目标：../.github/workflows/wasm.yml、../AGENTS.md、../src/Cargo.toml、../src/architecture_guards.rs、../src/bin/sim-bench.rs
   - 1 段疑似残留英文正文：| `AffectTypes`、`IgnoreTypes`、`AffectsTarget`、`Groups`、`AllowTransfer*` | `attach_condition` + `grou
 - 人工阅读发现：

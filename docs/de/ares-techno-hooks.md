@@ -75,7 +75,7 @@ InfantryElectrocuted=         ; Find only; unset: ELECTRO, else AnimTypes[1]
 - `sim/team_script_vm/actions.rs`: Skriptaktion 54 gruppiert sein Argument plus `AIFriendlyDistance` (sonst `AISafeDistance`) Zellen aus der Basis (`1003A2A0`, Hook `0x6EFB69`); Aktion 53 sammelt ihr Argument plus `AISafeDistance` von der feindlichen Basis (`1003A270`, Haken `0x6EF8A1`).
 - `sim/scenario_bootstrap.rs`: Ein Satz `StartInMultiplayerUnitCost` Preise für jede Starteinheit (`1001EE10`, Haken `0x5D6D9A`).
 - `sim/world/disk_laser.rs`: Der Treffer eines Scheibenlasers lässt seinen Sprengkopf aufblitzen und spielt mit `DiskLaserAnimEnabled` seine Schadensanimation ab (`1004CFF0`, Haken `0x4A76ED`).
-- `app/presentation/ui_overlays.rs`: `EnemyWrench`, die Warp-Tests, Rahmen und Versatz des Reparaturschlüssels und die Abschaltmarkierung über einem Gebäude, dessen Besitzer es ausgeschaltet hat, für diesen Spieler und Beobachter (`10049FE0`, Haken `0x6F526C`; es gilt nur für Gebäude, nicht für deaktivierte Einheiten). Die Passagier-Pips (`1004A280`, Hook `0x709D38`) nehmen TechnoExt::GetPassengerPips (`10044C90`): nur einen Typ `PipScale=Passengers`, der letzte Passagier zuerst, jeder an den linken Pips befestigt, einen Lückenschritt nach dem ersten Pips eines Schützen, `Passengers.BySize`, und das Netzwerk eines Tunnels; ein anderer PipScale zeichnet stattdessen seine eigene Skala.
+- `app/presentation/ui_overlays.rs`: `EnemyWrench`, die Warp-Tests, Frame und Versatz des Reparaturschlüssels und die Abschaltmarkierung über einem Gebäude, dessen Besitzer es ausgeschaltet hat, für diesen Spieler und Beobachter (`10049FE0`, Haken `0x6F526C`; es gilt nur für Gebäude, nicht für deaktivierte Einheiten). Die Passagier-Pips (`1004A280`, Hook `0x709D38`) nehmen TechnoExt::GetPassengerPips (`10044C90`): nur einen Typ `PipScale=Passengers`, der letzte Passagier zuerst, jeder an den linken Pips befestigt, einen Lückenschritt nach dem ersten Pips eines Schützen, `Passengers.BySize`, und das Netzwerk eines Tunnels; ein anderer PipScale zeichnet stattdessen seine eigene Skala.
 
 ### Nicht abgedeckt
 
@@ -150,7 +150,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `6F3283` | TechnoClass_CanScatter_KillDriver | `10049F90` | früher portiert |
 | `6F407D` | TechnoClass_Init_1 | `1004A530` | früher portiert: Zeitlicher Slot; Capture Manager und Parasit eines beliebigen Slots sind Rest |
 | `6F4103` | TechnoClass_Init_2 | `1004A870` | Äquivalent: überspringt die Lagerverwalter; Init_1 ersetzt sie |
-| `6F526C` | TechnoClass_DrawExtras_PowerOff | `10049FE0` | portiert: das Schlüsseltor, Rahmen und Versatz und die Ausschaltmarkierung (`app/presentation/ui_overlays.rs`) |
+| `6F526C` | TechnoClass_DrawExtras_PowerOff | `10049FE0` | portiert: das Schlüsseltor, Frame und Versatz und die Ausschaltmarkierung (`app/presentation/ui_overlays.rs`) |
 | `6F6A58` | TechnoClass_DrawHealthBar_HidePips_KillDriver | `1004A260` | früher portiert |
 | `6F6AC9` | TechnoClass_Remove | `1004B140` | früher portiert |
 | `6F826E` | TechnoClass_CanAutoTargetObject_CivilianEnemy | `10049D00` | früher portiert |

@@ -54,7 +54,7 @@ Der Host lebt so lange wie der Prozess, wie der Thread, zu dem er wird. Mehrere 
 
 Das Verschieben aller Client-Besitzer auf den Host funktioniert nicht: Der Soundplayer, der Netzwerktransport und der Eingabestatus werden mit Menüs, der Lobby und der Benutzeroberfläche geteilt. Stattdessen übernimmt ein Tick, der im Simulationsthread ausgeführt wird, vor dem Start das, was er von diesen Eigentümern liest. Es zeichnet auf, was es schreibt, und der Hauptthread wendet den Datensatz anschließend in der folgenden Befehl an (`app/match_runtime/deferred_effects.rs`):
 
-- **Ton** wird nicht mitten im Tick geliefert. Das Rahmenende spielt bereits alle Sounds ab, die der Tick nicht geliefert hat, und aktualisiert die Loop-Soundpositionen.
+- **Ton** wird nicht mitten im Tick geliefert. Das Frame-Ende spielt bereits alle Sounds ab, die der Tick nicht geliefert hat, und aktualisiert die Loop-Soundpositionen.
 - **Der Radarverfügbarkeitshinweis, die Freigabeanforderung des Produktionsstreifens und der Ares-Kopfgeldtext** werden aufgezeichnet und dann der Reihe nach nach dem Tick angewendet.
 - **Planungsmodus**: Die Flagge wird vor dem Tick genommen. Beim Verlassen wird das gleiche PLANCOMMIT (`planning_mode::plan_commit_command`) ausgegeben, und der Hauptthread verlässt nach dem Tick seinen eigenen Planer.
 - **Die Ergebnis-Stimme-Wartezeit** fragt eine Kopie der Wartezeit mit dem Sprachstatus ab, der vor dem Tick eingenommen wurde. Es bewegt sich nur die Wandzeit.
@@ -109,7 +109,7 @@ Ein Spielerbefehl wartet daher auf den Tick im Flug, höchstens einen Tick. Schw
 
 - die Vorbereitung im Hauptthread: Client-Lesevorgänge, fällige Befehle und die verzögerten Effekte;
 - `run_deferred_tick`, das nichts von der App übernimmt;
-- `finish_simulation_frame`, das Rahmenende im Hauptthread.
+- `finish_simulation_frame`, das Frame-Ende im Hauptthread.
 
 Ein gewöhnlicher Offline-Frame auf dem verzögerten Pfad kann an den Simulationsthread ausgeliehen werden, anstatt ihn inline auszuführen. Der Thread hat keinen Schalter: Jeder Desktop-Build verwendet ihn (`sim_host::sim_thread_available`). Kein Pass wartet auf einen verliehenen Tick (`SimHost::pass_may_run`). Ein Durchgang, bei dem er läuft, lässt kein Bild zu und nimmt nichts von der Welt, als Durchgang lässt der Schrittmacher nicht zu (`sim_tick::service_beside_tick`): Die Kamera führt die Bildlaufschritte durch, die ihre eigene Uhr schuldet, die Präsentationsdienste pro Durchgang laufen, und sie zeichnet den für den Tick veröffentlichten Rahmen. Wenn der Tick endet, weckt der Simulationsthread die Ereignisschleife (`SimHost::set_wake`, ein `EventLoopProxy`) und `about_to_wait` bedient das Match sofort, ohne ein Unentschieden, sodass der nächste Tick ohne Warten auf ein erneutes Zeichnen beendet wird. Ein Pass, der weitergeht:
 
@@ -143,7 +143,7 @@ Restbestände:
 - Der Simulationsthread führt immer noch einen Tick pro Übergabe aus: Der Hauptthread führt den Schwanz jedes Ticks aus und sendet den nächsten. Das Kielwasser hält diese Lücke auf Kosten des Schwanzes, kein Bild.
 - Zu den gehaltenen Fensterereignissen gehören `Resized` und `ScaleFactorChanged`: Ein Fenster, dessen Größe geändert wird, während einen Tick aus ist, konfiguriert seine Oberfläche neu, wenn der Tick zurück ist (`follow_window_size` deckt die Ziehungen dazwischen ab). Während Ereignisse gehalten werden, können die Pfeiltasten nicht scrollen, da eine gehaltene Tastenfreigabe sie noch nicht erreicht hat.
 - Bei GameSpeed 0 ist die Tickrate durch das Catch-up-Budget begrenzt, acht Frames oder acht Millisekunden pro Bild, wie vor dem Thread. Um diese Frames hintereinander im Simulationsthread auszuführen, müssen die Client-Eingaben jedes Frames und sein Ende den Durchgang des Hauptthreads verlassen.
-- Bei 20.000 Einheiten und 30 Häusern (`sim-bench --scenario march --presentation-frame`) erhöht sich die mittlere Tick-Zeit von 54,0 ms auf 64,6 ms, wenn bei jedem Tick ein Frame beibehalten wird. Der endgültige Hash bleibt unverändert. Ein verliehener Tick gewinnt daher nur dann, wenn der Draw, neben dem er läuft, mehr kostet als sein Rahmen.
+- Bei 20.000 Einheiten und 30 Häusern (`sim-bench --scenario march --presentation-frame`) erhöht sich die mittlere Tick-Zeit von 54,0 ms auf 64,6 ms, wenn bei jedem Tick ein Frame beibehalten wird. Der endgültige Hash bleibt unverändert. Ein verliehener Tick gewinnt daher nur dann, wenn der Draw, neben dem er läuft, mehr kostet als sein Frame.
 - Ein Tick, dessen Ende nicht ausgeführt wurde, wenn ein Debug-Tool oder ein Ladevorgang die Laufzeit zurücknimmt, behält sein Ergebnis bis zum nächsten Durchgang oder verwirft es, wenn ein Szenario installiert wird.
 
 <a id="the-browser"></a>
@@ -176,9 +176,9 @@ Nicht erledigt:
 - `sim-bench --frame-hashes` bleibt vor und nach jeder Phase identisch: 1v29 auf der 30-Start-Karte und Retail `xmp34u4.map` für Brücken.
 - Wiedergabesdeterminismustests bestehen.
 - Browser (Multithread-Paket): Ein Offline-1v29-Gefecht mit `set_simulation_thread("always")` erfordert kein vorzeitiges Zurücksetzen und akzeptiert Eingaben, und `tools/spawn/run.sh browser` mit `SIM_THREAD=always,0` und `always` endet ohne Desynchronisation.
-- Messen Sie vor Phase 2 die CPU-Auslastung des Clients bei 2.000 Einheiten. Übersteigt die Zeichnung allein das Rahmenbudget, bedarf es eigener Arbeit.
+- Messen Sie vor Phase 2 die CPU-Auslastung des Clients bei 2.000 Einheiten. Übersteigt die Zeichnung allein das Frame-Budget, bedarf es eigener Arbeit.
 
-## Wohin ein 30-Häuser-Rahmen gehört
+## Wohin ein 30-Häuser-Frame gehört
 
 Gemessen auf der 30-Häuser-Match-Karte (`python -m tools.scale_map target/scale/match30.map --starts 30`, dann `sim-bench --scenario match --map target/scale/match30.map --houses 30 --ticks 300`): 22.142 Live-Objekte, 21.059 KI-Besuche und 18.114 Bodenprozesse pro Frame. Der Release-Build benötigt 52,2 ms pro Frame; der 45-fps-Schritt benötigt 22 ms.
 
@@ -195,7 +195,7 @@ Die folgende Aufteilung ergibt sich aus Spannen pro Objekt in einem Probe-Build,
 
 Innerhalb des Prozesses: Schleife für ausstehende Arbeiten 16.2, Gleis-/Wendetor 5.9, Gehzugang 2.2, Pfadanforderung 1.0, Ende 2.3; die 6,2 ms der Inline-Pfadsuche werden innerhalb dieser Teile gezählt, nicht daneben. Innerhalb des Post-Process-Schwanzes: Feuern 3,0, Trittfrequenz des Fußes 1,2, Fußgeräusche 0,7, Leerlauf-Scatter/Huckepack/ausstehender Eintrag 0,7, Verkleidung/Sinken/Anhänger 2,1.
 
-Keine einzelne Site kostet 5 ms. Um den Rahmen zu halbieren, ist entweder der Sharding-Durchgang unten oder ein allgemeiner Schnitt in der Arbeit pro Objekt erforderlich. Keine Zeile erreicht alleine den 22-ms-Schritt.
+Keine einzelne Site kostet 5 ms. Um den Frame zu halbieren, ist entweder der Sharding-Durchgang unten oder ein allgemeiner Schnitt in der Arbeit pro Objekt erforderlich. Keine Zeile erreicht alleine den 22-ms-Schritt.
 
 ### Inline-Pfadsuchen
 

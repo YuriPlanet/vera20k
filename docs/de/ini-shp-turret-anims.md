@@ -23,15 +23,15 @@ TurretAnimYSort=0
 
 All dies ist dem Abschnitt über die Gebäudeordnung zu entnehmen. `TurretAnim` in der Grafikdatei wird nicht gelesen. Ein Name, der nicht in `[Animations]` aufgeführt ist oder dessen SHP kein Archiv enthält, verlässt das Gebäude ohne Turmbild.
 
-## Rahmenreihenfolge
+## Frame-Reihenfolge
 
-Die Animation wird nicht abgespielt. In jedem Rahmen schreibt das Gebäude den Rahmen für seine Überschrift hinein und stoppt seinen Rahmenschritt. Mit `bucket` der 32-stufigen Überschrift (0 = Norden, 8 = Osten, 16 = Süden, 24 = Westen):
+Die Animation wird nicht abgespielt. In jedem Frame schreibt das Gebäude den Frame für seine Überschrift hinein und stoppt seinen Frame-Schritt. Mit `bucket` der 32-stufigen Überschrift (0 = Norden, 8 = Osten, 16 = Süden, 24 = Westen):
 
 ```
 frame = (28 - bucket) & 31
 ```
 
-Bild 0 zeigt also nach Nordwesten (gerade nach oben auf dem Bildschirm) und der Ring verläuft gegen den Uhrzeigersinn: 28 ist Norden, 20 Osten, 12 Süden, 4 Westen. Schattenrahmen folgen, sofern das SHP vorhanden ist, den 32 gegenüberliegenden Rahmen.
+Bild 0 zeigt also nach Nordwesten (gerade nach oben auf dem Bildschirm) und der Ring verläuft gegen den Uhrzeigersinn: 28 ist Norden, 20 Osten, 12 Süden, 4 Westen. Schattenrahmen folgen, sofern das SHP vorhanden ist, den 32 gegenüberliegenden Frames.
 
 ## Native Websites
 
@@ -39,7 +39,7 @@ Bild 0 zeigt also nach Nordwesten (gerade nach oben auf dem Bildschirm) und der 
 - Grand_Opening `0x00446580..0x004466D5` erstellt die Slot-9-Animation beim ersten Öffnen eines Gebäudes, für ein Gebäude, das einen Turm hat und nicht `TurretAnimIsVoxel` ist.
 - Der Frame stammt aus der Tabelle bei `0x007F4890`, geschrieben bei `0x004466BE` (Grand_Opening), `0x0045127F` (jeder Frame) und `0x0044FE10` (Kartenladen).
 
-In VERA20K ist die Zeile `rules::art_data::building_turret_anim_config`, die Öffnung ist `Simulation::open_turret_anim` und das Rahmenschreiben ist `Simulation::aim_building_turret_anim`.
+In VERA20K ist die Zeile `rules::art_data::building_turret_anim_config`, die Öffnung ist `Simulation::open_turret_anim` und das Frame-Schreiben ist `Simulation::aim_building_turret_anim`.
 
 ## Nicht erledigt
 
