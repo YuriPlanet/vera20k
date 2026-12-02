@@ -242,6 +242,14 @@ The sections follow the behavior chains of #3024.
   0 (`0x0070202E`), so a soldier dying to an `InfDeath=1/2` warhead inside a
   radiation field ran the death ladder a second time. Under NPatch the
   radiation step returns before its cell read.
+- #2957 (NPExt changelog item 26): a parasite whose aircraft host dies in
+  flight ejects at the host's air coordinate and crashes there. Native's
+  `CanPlaceAtVictim` refuses an airborne victim (`0x0062AB52`) and
+  `GetReleaseCoords` (`0x0062AC30`) snaps the eject to the ground cell under
+  the kill, so a Terror Drone left an aircraft at ground level. Under NPatch
+  the release keeps the victim's world coordinate, Z included, and the
+  placed owner runs `FootClass::Crash` instead of standing orders; the Ares
+  bomb-drop arm yields to it. Stock keeps the ground snap.
 - #2952 (NPExt changelog item 92): an unforced attack click on a target the
   selected warhead cannot affect gets no Attack action. GetFireError tests
   Verses and mind control, not ReceiveDamage's `Radiation=`/
