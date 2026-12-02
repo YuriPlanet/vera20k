@@ -393,7 +393,12 @@ pub(crate) fn tick_particle_system(
     } else if behavior == ParticleSystemBehavesLike::Smoke {
         super::smoke::tick_system(sim, rules, id);
     } else if behavior == ParticleSystemBehavesLike::Fire {
-        super::fire::tick_system(sim, rules, id, context.reborrow());
+        super::fire::tick_system_with(
+            sim,
+            rules,
+            id,
+            &mut super::fire::LiveFire(context.reborrow()),
+        );
     } else {
         let mut sys = sim.substrate.particle_systems.take_for_tick(id).unwrap();
         // AI_Spark and AI_Railgun end with their per-particle half, which
@@ -409,7 +414,18 @@ pub(crate) fn tick_particle_system(
             &sim.map,
             &mut sim.alpha_shapes,
             rules,
-        ) && let Err(error) = tick_spark_system_compat(&mut sys, sim, rules)
+        ) && let Err(error) =
+            tick_spark_system_with_query(&mut sys, sim, rules, |sim, rules, motion| {
+                SparkCollisionWorld::new(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
+                    rules,
+                )?
+                .query(motion)
+            })
         {
             log::warn!(
                 "particles: {behavior:?} system {} particle pass failed: {error}",
@@ -475,7 +491,7 @@ pub fn tick_particle_systems(sim: &mut Simulation, rules: &RuleSet) {
 }
 
 /// The subtype AI of a system whose body leaves the store for it. Answers
-/// whether its per-particle half ([`tick_spark_system_compat`]), which
+/// whether its per-particle half ([`tick_spark_system_with_query`]), which
 /// AI_Spark and AI_Railgun end with, is due: the caller runs it next.
 fn tick_one_system(
     sys: &mut ParticleSystem,
@@ -570,27 +586,9 @@ fn tick_spark(
 /// over every particle, then the backward destroy walk at `0x0062ED0E`.
 ///
 /// Production dispatch reaches this through [`tick_particle_system`] after
-/// [`tick_spark`] or AI_Railgun's spawn half; parity tests call the kernel
-/// directly so both use the same begin/query/finish ownership boundary.
-pub(crate) fn tick_spark_system_compat(
-    sys: &mut ParticleSystem,
-    sim: &mut Simulation,
-    rules: &RuleSet,
-) -> Result<(), SparkSystemTickError> {
-    tick_spark_system_with_query(sys, sim, rules, |sim, rules, motion| {
-        SparkCollisionWorld::new(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &sim.interner,
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            rules,
-        )?
-        .query(motion)
-    })
-}
-
-// Shared kernel behind both the production dispatch and the parity tests.
+/// [`tick_spark`] or AI_Railgun's spawn half, with the live world as `query`
+/// ([`SparkCollisionWorld`]); parity tests pass their own, so both use the
+/// same begin/query/finish ownership boundary.
 fn tick_spark_system_with_query<F>(
     sys: &mut ParticleSystem,
     sim: &mut Simulation,

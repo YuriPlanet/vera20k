@@ -3,7 +3,8 @@
 //! `world_receiver`.
 
 use super::world_receiver::{
-    ReceiverRun, callbacks_enabled, commit_area, commit_smudges, fog_enabled_in, sound_enabled_in,
+    ReceiverRun, callbacks_enabled, commit_area_with_dispatch, commit_smudges, fog_enabled_in,
+    sound_enabled_in,
 };
 #[cfg(test)]
 use super::world_receiver::{commit_projectile_detonations_inline, radiation_enabled};
@@ -3667,7 +3668,7 @@ impl FireCommitBoundary {
         } = self;
         let outer_explosion_effects = emit.effects.explosion_effects.split_off(explosion_start);
         let outer_anim_requests = emit.effects.smudge_spawn_requests.split_off(smudge_start);
-        let inline_death = commit_area(
+        let (inline_death, _) = commit_area_with_dispatch(
             world,
             run,
             &emit.damage_events[damage_start..],

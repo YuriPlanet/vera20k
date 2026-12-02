@@ -843,11 +843,22 @@ impl Simulation {
                 .entities
                 .get_mut(id)
                 .is_some_and(|entity| entity.building_art.take_free_units());
-        if free_units && !captured && !scenario_initialization {
-            if crate::sim::production::spawn_building_free_unit(self, id, rules, registry, effects)
-            {
-                self.note_mission_spawned_entities();
-            }
+        if free_units
+            && !captured
+            && !scenario_initialization
+            && let Some(site) = crate::sim::production::building_free_unit_site(
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.houses,
+                id,
+                rules,
+            )
+            && crate::sim::production::try_spawn_building_free_unit(
+                self, rules, site, registry, effects,
+            )
+        {
+            self.note_mission_spawned_entities();
         }
         // Ares 3.0 BuildingClass_Place_InitialPayload (10048EB0, hook
         // 0x446EE2), where every reached opening resumes past the free unit:

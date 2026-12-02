@@ -160,6 +160,10 @@ impl HouseFactoryAbandonment {
 /// receiver refuses silently): no factory is `Prerequisite`, the busy
 /// building factory and a refused append `QueueFull`, a module's
 /// `ProductionQueued` refusal `Vetoed`.
+///
+/// For tests: the PRODUCE executor resolves the selection
+/// ([`production_selection`]) and enqueues it ([`enqueue_selected`]) itself.
+#[cfg(any(test, feature = "test-support"))]
 pub fn enqueue_by_type<'k>(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -168,13 +172,21 @@ pub fn enqueue_by_type<'k>(
     effects: &mut FrameEffects<'_>,
     force: bool,
 ) -> Result<(), CommandRefusal> {
-    let Some(obj) = sim.interner.key_object_type(type_id.into(), rules) else {
-        return Err(CommandRefusal::Other);
-    };
-    let Some(selection) = super::ProductionSelection::for_type(rules, obj) else {
-        return Err(CommandRefusal::Other);
-    };
+    let selection = production_selection(&sim.interner, rules, type_id)?;
     enqueue_selected(sim, rules, owner, selection, effects, force)
+}
+
+/// The PRODUCE event's type as a production selection; `Other` for a type
+/// with none.
+pub(crate) fn production_selection<'k>(
+    interner: &StringInterner,
+    rules: &RuleSet,
+    type_id: impl Into<InternKey<'k>>,
+) -> Result<super::ProductionSelection, CommandRefusal> {
+    interner
+        .key_object_type(type_id.into(), rules)
+        .and_then(|object| super::ProductionSelection::for_type(rules, object))
+        .ok_or(CommandRefusal::Other)
 }
 
 /// Shared BeginProduction4FA350 body. The native selector is independent

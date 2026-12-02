@@ -11,10 +11,14 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{KillCallback, KillSource};
 use crate::sim::components::DriveCoord;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::scatter_cell_objects;
 use crate::sim::movement::{ScatterFlags, ground_pose, locomotor::MovementLayer, walk_head};
 use crate::sim::passenger::clear_all_in_open_transport;
 use crate::sim::passenger::{DepartureRoute, depart_cargo_head};
+use crate::sim::rng::SimRng;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::foot_can_enter;
 use crate::sim::world::owner_is_human;
@@ -22,53 +26,46 @@ use crate::sim::world::techno_select;
 use crate::sim::world::{FrameEffects, SimSoundEvent, UninitContext};
 use crate::util::fixed_math::SimFixed;
 
-impl Simulation {
-    ///100445E0 picks one Scenario direction, then CellPlace481180(0,0,0).
-    /// The wrapper passes returned XY and the original Z to10044690.
-    pub(crate) fn place_ares_survivor(
-        &mut self,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        id: u64,
-        mut point: DriveCoord,
-        radius: i32,
-        selected: bool,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let direction = self.scenario_rng.next_range_u32_inclusive(0, 7) as usize;
-        let (dx, dy) = crate::util::direction::DIRECTION_DELTAS[direction];
-        point.x = point.x.wrapping_add(dx.wrapping_mul(radius));
-        point.y = point.y.wrapping_add(dy.wrapping_mul(radius));
-        let spot = Self::place_infantry_in_ground_cell(
-            &self.interner,
-            &mut self.scenario_rng,
-            &self.substrate,
-            &self.map.resolved_terrain,
-            rules,
-            point,
-        );
-        point = spot.map_or(
-            DriveCoord {
-                x: 0,
-                y: 0,
-                z: point.z,
-            },
-            |spot| walk_head::selected_head(point, spot, point.z, false),
-        );
-        self.ares_survivor_unlimbo(
-            rules,
-            registry,
-            id,
-            point,
-            spot.unwrap_or(0),
-            selected,
-            effects,
-        )
-    }
+///100445E0 picks one Scenario direction, then CellPlace481180(0,0,0).
+/// It answers the returned XY with the original Z, and the spot, which its
+/// callers pass to `10044690` ([`Simulation::ares_survivor_unlimbo`]).
+#[must_use = "unlimbo the survivor there (ares_survivor_unlimbo)"]
+pub(crate) fn ares_survivor_spot(
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    rng: &mut SimRng,
+    map: &WorldMap,
+    rules: &RuleSet,
+    mut point: DriveCoord,
+    radius: i32,
+) -> (DriveCoord, u8) {
+    let direction = rng.next_range_u32_inclusive(0, 7) as usize;
+    let (dx, dy) = crate::util::direction::DIRECTION_DELTAS[direction];
+    point.x = point.x.wrapping_add(dx.wrapping_mul(radius));
+    point.y = point.y.wrapping_add(dy.wrapping_mul(radius));
+    let spot = crate::sim::world::Simulation::place_infantry_in_ground_cell(
+        interner,
+        rng,
+        substrate,
+        &map.resolved_terrain,
+        rules,
+        point,
+    );
+    point = spot.map_or(
+        DriveCoord {
+            x: 0,
+            y: 0,
+            z: point.z,
+        },
+        |spot| walk_head::selected_head(point, spot, point.z, false),
+    );
+    (point, spot.unwrap_or(0))
+}
 
+impl Simulation {
     ///10044690: nullable fixed-stride cell lookup, bridge/floor, class Unlimbo
     /// or SpawnParachuted, retained cell, Scatter/mission, seek clear, Select.
-    fn ares_survivor_unlimbo(
+    pub(crate) fn ares_survivor_unlimbo(
         &mut self,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
@@ -324,12 +321,21 @@ impl Simulation {
                             pilot.health.set(saved.health().max(10) / 2);
                             pilot.veterancy.inherit_raw(saved.experience());
                         }
-                        if self.place_ares_survivor(
+                        let (point, spot) = ares_survivor_spot(
+                            &self.substrate,
+                            &self.interner,
+                            &mut self.scenario_rng,
+                            &self.map,
+                            rules,
+                            origin,
+                            144,
+                        );
+                        if self.ares_survivor_unlimbo(
                             rules,
                             registry,
                             id,
-                            origin,
-                            144,
+                            point,
+                            spot,
                             dying.selected_by_player,
                             effects,
                         ) {
@@ -424,12 +430,21 @@ impl Simulation {
                                 pilot.veterancy.inherit_raw(raw);
                             }
                         }
-                        if self.place_ares_survivor(
+                        let (point, spot) = ares_survivor_spot(
+                            &self.substrate,
+                            &self.interner,
+                            &mut self.scenario_rng,
+                            &self.map,
+                            rules,
+                            origin,
+                            144,
+                        );
+                        if self.ares_survivor_unlimbo(
                             rules,
                             registry,
                             id,
-                            origin,
-                            144,
+                            point,
+                            spot,
                             dying.selected_by_player,
                             effects,
                         ) {
@@ -481,17 +496,27 @@ impl Simulation {
                         } else {
                             false
                         };
-                    if !admitted
-                        || !sim.place_ares_survivor(
+                    let placed = admitted && {
+                        let (point, spot) = ares_survivor_spot(
+                            &sim.substrate,
+                            &sim.interner,
+                            &mut sim.scenario_rng,
+                            &sim.map,
+                            rules,
+                            origin,
+                            128,
+                        );
+                        sim.ares_survivor_unlimbo(
                             rules,
                             registry,
                             id,
-                            origin,
-                            128,
+                            point,
+                            spot,
                             dying.selected_by_player,
                             effects,
                         )
-                    {
+                    };
+                    if !placed {
                         sim.record_kill_and_uninit(
                             id,
                             dying.attacker,

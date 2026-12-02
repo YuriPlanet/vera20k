@@ -35,8 +35,11 @@ use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
+use crate::sim::world::lifecycle::shorten_passive_scan_timer;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// Techno `+0x2A4`, a deployed infantryman's crush immunity, which the crush
@@ -776,87 +779,108 @@ pub(crate) fn infantry_request_deploy(
     Ok(())
 }
 
-impl Simulation {
-    /// Admitted completion arms of DoType_Sequencer520AE0. Its owner tests
-    /// signed Stage/count before entering here. The suffix is independent of
-    /// Do_Action's return:27→28 then2A4/timer70F770;31→0 then2A4 only.
-    /// Original controls: tools/spatial_oracle/infantry_deploy_action.json.
-    pub(crate) fn infantry_deploy_completion(
-        &mut self,
-        id: u64,
-        completed_doing: i32,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
-        let next = match completed_doing {
-            27 => 28,
-            31 => 0,
-            other => return Err(format!("deployment completion received Doing{other}")),
-        };
-        let answer = infantry_do_action(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &self.team_script_vm,
-            &self.houses,
-            self.map.zone_grid.as_ref(),
-            &self.map.path_grid,
-            &self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            &self.trigger_runtime,
-            id,
-            next,
-            true,
-            rules,
-        );
-        // Sim-scale deviation (notes wait for the world caller): what the
-        // receiver leaves (a zero-health re-entry's notes, a Wasm
-        // `DeployAllowed` deploy) applies after this body, where gamemd runs it
-        // before 0x00520B3B: the crush flag, the scan timer and the `Deployed`
-        // event come first.
-        answer?;
-        //520B3B/520B9A re-read the type AFTER the concrete action receiver.
-        let actor = self
-            .substrate
+/// Admitted completion arms of DoType_Sequencer520AE0. Its owner tests
+/// signed Stage/count before entering here. The suffix is independent of
+/// Do_Action's return:27→28 then2A4/timer70F770;31→0 then2A4 only.
+/// Original controls: tools/spatial_oracle/infantry_deploy_action.json.
+/// Answers whether the infantry deployed (27) rather than undeployed (31),
+/// for the caller's Wasm module `Deployed` event
+/// ([`Simulation::raise_module_deployed`]).
+pub(crate) fn infantry_deploy_completion(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    id: u64,
+    completed_doing: i32,
+    rules: &RuleSet,
+) -> Result<bool, String> {
+    let next = match completed_doing {
+        27 => 28,
+        31 => 0,
+        other => return Err(format!("deployment completion received Doing{other}")),
+    };
+    let answer = infantry_do_action(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope.depth(),
+        substrate,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        rng,
+        fog,
+        alliances,
+        lifecycle_test_events,
+        sounds,
+        teams,
+        houses,
+        map.zone_grid.as_ref(),
+        &map.path_grid,
+        &map.resolved_terrain,
+        &map.shared_cell_dummy,
+        map.overlay_grid.as_ref(),
+        ares_firestorm,
+        triggers,
+        id,
+        next,
+        true,
+        rules,
+    );
+    // Sim-scale deviation (notes wait for the world caller): what the
+    // receiver leaves (a zero-health re-entry's notes, a Wasm
+    // `DeployAllowed` deploy) applies after this body, where gamemd runs it
+    // before 0x00520B3B: the crush flag, the scan timer and the `Deployed`
+    // event come first.
+    answer?;
+    //520B3B/520B9A re-read the type AFTER the concrete action receiver.
+    let actor = substrate
+        .entities
+        .get(id)
+        .ok_or("deployment completion receiver retired")?;
+    let crushable = interner
+        .object_type(actor.type_ref(), rules)
+        .ok_or("deployment completion requires the Infantry type")?
+        .deployed_crushable;
+    if !crushable {
+        let actor = substrate
             .entities
-            .get(id)
-            .ok_or("deployment completion receiver retired")?;
-        let crushable = self
-            .object_type(actor.type_ref(), rules)
-            .ok_or("deployment completion requires the Infantry type")?
-            .deployed_crushable;
-        if !crushable {
-            let actor = self
-                .substrate
-                .entities
-                .get_mut(id)
-                .expect("same deployment completion receiver");
-            if completed_doing == 27 {
-                actor.seldom.native_crush_immunity.grant();
-            } else {
-                actor.seldom.native_crush_immunity.revoke();
-            }
-        }
+            .get_mut(id)
+            .expect("same deployment completion receiver");
         if completed_doing == 27 {
-            self.shorten_passive_scan_timer(id);
+            actor.seldom.native_crush_immunity.grant();
+        } else {
+            actor.seldom.native_crush_immunity.revoke();
         }
-        // Wasm module `Deployed` (1 deployed, 0 undeployed).
-        self.raise_module_deployed(rules, effects, id, None, completed_doing == 27);
-        Ok(())
     }
+    if completed_doing == 27 {
+        shorten_passive_scan_timer(
+            &mut substrate.entities,
+            object_placement_scope.depth(),
+            rng,
+            session.binary_frame(),
+            id,
+        );
+    }
+    Ok(completed_doing == 27)
+}
 
+impl Simulation {
     /// Original Infantry Mission_Unload51F6E0. Action admission does not gate
     /// the subsequent weapon, direct Mission::Assign(Guard), or NULL class
     /// destination effects. FootUnload4DA2B0→Mission5B2EF0 returns450.

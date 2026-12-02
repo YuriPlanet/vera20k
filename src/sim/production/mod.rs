@@ -38,11 +38,12 @@ pub use self::factory::{
 };
 pub(crate) use self::factory::AbandonedObject;
 pub(crate) use self::factory_lifecycle::enqueue_selected;
+#[cfg(any(test, feature = "test-support"))]
+pub use self::factory_lifecycle::enqueue_by_type;
+pub(crate) use self::factory_lifecycle::production_selection;
 pub(crate) use self::factory_lifecycle::settle_abandoned;
 pub use self::factory_lifecycle::{FactoryRestoreError, ready_building_entity_for_owner};
-pub use self::factory_lifecycle::{
-    ProductionCancellation, cancel_production_for_owner, enqueue_by_type,
-};
+pub use self::factory_lifecycle::{ProductionCancellation, cancel_production_for_owner};
 pub(crate) use self::factory_lifecycle::{suspend_production, validate_restored_factory_state};
 pub use self::live_rules::{LiveProductionRules, LiveWrite};
 pub(crate) use self::production_placement::cycle_active_producer_for_owner_category;
@@ -60,7 +61,7 @@ pub use self::production_queue::{
 pub use self::production_queue::{
     dispatch_production_changes_for_tests, publish_production_changes_for_tests,
 };
-pub(crate) use self::production_refinery::spawn_building_free_unit;
+pub(crate) use self::production_refinery::{building_free_unit_site, try_spawn_building_free_unit};
 pub(crate) use self::production_repair::toggle_repair;
 pub use self::production_repair::{RepairControl, repair_remaining, repair_step_cost};
 pub use self::production_repair::{
@@ -81,7 +82,7 @@ pub use self::production_sell::{
 };
 pub(crate) use self::production_sell::{
     archive_less_sale, sell_after_owner_change, sell_complete, sell_stage_one,
-    sell_useless_repair_contact, type_refund, undeploy_target,
+    sells_useless_repair_contact, type_refund, undeploy_target,
 };
 pub(crate) use self::production_spawn::is_weapons_factory;
 pub use self::production_tech::{

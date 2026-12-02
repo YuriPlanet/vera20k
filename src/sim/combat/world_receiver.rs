@@ -804,6 +804,8 @@ impl<'a> ReceiverRun<'a> {
     }
 }
 
+/// For tests: [`commit_area_with_dispatch`]'s death effects.
+#[cfg(test)]
 pub(crate) fn commit_area(
     world: &mut Simulation,
     run: &mut ReceiverRun,
