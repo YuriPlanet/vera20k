@@ -469,7 +469,7 @@ impl Simulation {
                         locomotor.store_ground_layer(false);
                     }
                 }
-                if let Some(landed) = chrono_update_position(
+                chrono_update_position(
                     self.playfield_bounds(),
                     self.playfield_size_height(),
                     &mut self.substrate,
@@ -481,19 +481,11 @@ impl Simulation {
                     warp.destination(),
                     ChronoAnswer::WarpOut,
                     rules,
-                ) {
-                    chrono_answer(
-                        &mut self.substrate,
-                        id,
-                        ChronoAnswer::WarpOut,
-                        landed,
-                        rules,
-                    );
-                }
+                );
                 self.apply_call_follow_ups(rules, &mut ctx.effects);
             }
             3 => {
-                if let Some(landed) = chrono_update_position(
+                chrono_update_position(
                     self.playfield_bounds(),
                     self.playfield_size_height(),
                     &mut self.substrate,
@@ -505,9 +497,7 @@ impl Simulation {
                     warp.destination(),
                     ChronoAnswer::Retry,
                     rules,
-                ) {
-                    chrono_answer(&mut self.substrate, id, ChronoAnswer::Retry, landed, rules);
-                }
+                );
                 self.apply_call_follow_ups(rules, &mut ctx.effects);
             }
             4 => {
@@ -888,7 +878,7 @@ pub(crate) struct ChronoWalk {
 /// The calling state's use of Update_Position's answer `landed`
 /// ([`ChronoAnswer`]): states 2 and 3 of `TeleportLocomotionClass::Process`
 /// after their calls (`0x0071991D`, `0x00719967`).
-pub(crate) fn chrono_answer(
+fn chrono_answer(
     substrate: &mut crate::sim::world::ObjectSubstrate,
     id: u64,
     answer: ChronoAnswer,
@@ -1024,13 +1014,12 @@ pub(crate) fn chrono_place(
 /// [`ares_chrono_make_room`]) reads it before. Then the tail
 /// ([`chrono_walk_tail`]) answers whether the owner landed.
 ///
-/// A kill's notes, which gamemd makes inside the call, make the rest of
-/// the walk, the tail and what the calling state does with the answer
-/// (`answer`, [`chrono_answer`]) wait behind them as
-/// [`CallFollowUp::ChronoWalk`](crate::sim::world::CallFollowUp::ChronoWalk):
-/// this then answers `None`. Otherwise it answers, and the caller does
-/// what `answer` names. The caller applies the notes right after the
-/// call either way.
+/// Then the calling state does what `answer` names with the answer
+/// ([`chrono_answer`]). A kill's notes, which gamemd makes inside the
+/// call, make the rest of the walk, the tail and that answer wait behind
+/// them as
+/// [`CallFollowUp::ChronoWalk`](crate::sim::world::CallFollowUp::ChronoWalk).
+/// The caller applies the notes right after the call either way.
 pub(crate) fn chrono_update_position(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -1043,8 +1032,11 @@ pub(crate) fn chrono_update_position(
     coord: DriveCoord,
     answer: ChronoAnswer,
     rules: &RuleSet,
-) -> Option<bool> {
-    let owner_infantry = substrate.entities.get(id)?.category() == EntityCategory::Infantry;
+) {
+    let Some(owner) = substrate.entities.get(id) else {
+        return;
+    };
+    let owner_infantry = owner.category() == EntityCategory::Infantry;
     let target = (coord.x / 256, coord.y / 256);
     let member = crate::sim::superweapon::cell_grid::selected_cell_list(
         map.resolved_terrain.as_ref(),
@@ -1055,7 +1047,7 @@ pub(crate) fn chrono_update_position(
     .and_then(|(cell, layer)| {
         cell_objects(&substrate.occupancy, terrain_objects, cell, layer).next()
     });
-    chrono_walk(
+    chrono_walk_resume(
         playfield_bounds,
         playfield_size_height,
         substrate,
@@ -1097,9 +1089,10 @@ impl Simulation {
     }
 }
 
-/// The rest of Update_Position after a kill's notes
-/// ([`CallFollowUp::ChronoWalk`](crate::sim::world::CallFollowUp::ChronoWalk)),
-/// then the calling state's use of the answer.
+/// Update_Position's walk from `walk.member` and the calling state's use
+/// of the answer: from the first object for [`chrono_update_position`],
+/// after a kill's notes for
+/// [`CallFollowUp::ChronoWalk`](crate::sim::world::CallFollowUp::ChronoWalk).
 pub(crate) fn chrono_walk_resume(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,

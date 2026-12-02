@@ -1306,7 +1306,7 @@ impl Simulation {
                 CallFollowUp::ChronoWalk(walk) => self.chrono_walk_resume(walk, rules),
                 CallFollowUp::FailedWalkTail { id, stage } => {
                     if let Err(cause) = self.finish_failed_walk_tail(id, stage, rules) {
-                        log::debug!("{id} failed Walk tail: {cause}");
+                        log::warn!("{id} failed Walk tail from {stage:?}: {cause}");
                     }
                 }
                 CallFollowUp::TechRecheck { house } => {

@@ -487,9 +487,14 @@ pub(crate) enum FailedWalkStage {
 /// otherwise the failed path's receiver, then [`FailedWalkStage::AfterReceiver`];
 /// either way [`FailedWalkStage::Stop`]. When a call leaves notes, which
 /// gamemd makes inside the call, the rest waits behind them as
-/// [`CallFollowUp::FailedWalkTail`](crate::sim::world::CallFollowUp::FailedWalkTail),
-/// which reports its errors in the log. The caller applies the notes
-/// right after the call.
+/// [`CallFollowUp::FailedWalkTail`](crate::sim::world::CallFollowUp::FailedWalkTail).
+/// The caller applies the notes right after the call.
+///
+/// RESIDUAL: an error in a stage that waited (only a structural one: no
+/// locomotor, a cell or zone the map lacks) goes to the log, as
+/// [`CallFollowUp::FindPathFailureTail`](crate::sim::world::CallFollowUp::FindPathFailureTail)'s
+/// does, where inline it stops the frame; the actor keeps what the stage
+/// had not reached (a failed retry returns before the Stop).
 fn finish_failed_walk_process(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,

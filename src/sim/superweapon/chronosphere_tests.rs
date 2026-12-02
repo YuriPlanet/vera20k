@@ -487,7 +487,7 @@ Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n";
             y: i32::from(TARGET.1) * 256 + 128,
             z: 0,
         };
-        let answer = chrono_update_position(
+        chrono_update_position(
             sim.playfield_bounds(),
             sim.playfield_size_height(),
             &mut sim.substrate,
@@ -500,7 +500,10 @@ Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n";
             ChronoAnswer::WarpOut,
             &rules,
         );
-        assert_eq!(answer, None, "the first kill's notes stop the walk");
+        assert!(
+            !sim.substrate.call_follow_ups.is_empty(),
+            "the first kill's notes stop the walk"
+        );
         sim.apply_call_follow_ups_for_test(&rules);
         assert!(dead(&sim, first));
         assert_eq!(dead(&sim, second), ares, "Ares {ares}");
@@ -705,9 +708,9 @@ fn retail_chrono_update_position_matches_native_rows() {
 
         let answer = if place {
             chrono_place(&mut sim.substrate, &sim.map, owner, target, &rules);
-            Some(true)
+            true
         } else {
-            let answer = chrono_update_position(
+            chrono_update_position(
                 sim.playfield_bounds(),
                 sim.playfield_size_height(),
                 &mut sim.substrate,
@@ -721,17 +724,17 @@ fn retail_chrono_update_position_matches_native_rows() {
                 &rules,
             );
             sim.apply_call_follow_ups_for_test(&rules);
-            // A walk that waited behind a kill answers through state 2's
-            // arm, which a removed owner no longer has.
-            answer.or_else(|| {
-                let warp = sim.substrate.entities.get(owner)?.chrono_warp()?;
-                Some(warp.state() == 4)
-            })
+            // State 2's arm takes the answer, inline or behind a kill's
+            // notes (`0x0071991D`): state 4 when the owner landed, else 3.
+            let warp = sim
+                .substrate
+                .entities
+                .get(owner)
+                .and_then(|entity| entity.chrono_warp());
+            warp.expect("the owner's warp").state() == 4
         };
 
-        if let Some(answer) = answer {
-            assert_eq!(u8::from(answer), int(&row["result"]) as u8, "{row}");
-        }
+        assert_eq!(u8::from(answer), int(&row["result"]) as u8, "{row}");
         let killed: Vec<&str> = row["events"]
             .as_array()
             .unwrap()
