@@ -1431,7 +1431,7 @@ impl Simulation {
             // NPATCH (#2969): an ordinary capture also drops the +2CC house
             // controller; a mind-control release (mind_control) keeps the
             // native write order for its own links.
-            if !mind_control && category == EntityCategory::Structure {
+            if !mind_control && category == EntityCategory::Structure && rules.npatch_fixes() {
                 entity.seldom.mind_control.clear_house_controller();
             }
         }
