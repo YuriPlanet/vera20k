@@ -41,7 +41,7 @@ asset campaign-check campaigns/broken-line/campaign.ini Opening 120 --ra2-dir "/
 
 Görev kimliğini ve pozitif bir kare sayısını kullanın. Araç hazırlanmış haritayı yükler ve başvurulan her fraksiyonu denetler. Görevi Normal zorlukta sabit tohumla çalıştırır, tanılama kaydından yeniden kurar ve istenen her kareyi denetler. Sonuç `stage`, `manifest_sha256`, `map_sha256`, `checked_frames` ve `final_state_hash` içeren JSON'dur. Denetimi, görevin ulaşabileceği bir kare sayısıyla her hedef için çalıştırın.
 
-Bildirim hatası dosyayı, bölümü, anahtarı, satır numarasını ve önerilen düzeltmeyi verir. **Bildirilmemiş bir rol için yetki adı** için noktadan önceki bölümü `[Roles <id>]` ile karşılaştırın. Bilinmeyen bir fraksiyon için haritanın gerçek `[Houses]` kimliklerini denetleyin. Odada dosya uyuşmazlığı varsa iki özeti karşılaştırın ve eklenen harita INI dosyalarını denetleyin. Gerçek rol seçimini, ara sahneleri ve güzergâh oylamalarını denetlemek için bir LAN oturumu çalıştırın.
+Bildirim hatası dosyayı, bölümü, anahtarı, satır numarasını ve önerilen düzeltmeyi verir. **Bildirilmemiş bir rolü adlandıran yetki** hatasında noktadan önceki bölümü `[Roles <id>]` ile karşılaştırın. Bilinmeyen bir fraksiyon için haritanın gerçek `[Houses]` kimliklerini denetleyin. Odada dosya uyuşmazlığı varsa iki özeti karşılaştırın ve eklenen harita INI dosyalarını denetleyin. Gerçek rol seçimini, ara sahneleri ve güzergâh oylamalarını denetlemek için bir LAN oturumu çalıştırın.
 
 ## Rol ve ikinci görev ekleyin
 
@@ -122,4 +122,4 @@ vera20k --replay replays/session.json --ra2-dir "/path/to/Yuri's Revenge"
 vera20k --replay-verify replays/session.json --ra2-dir "/path/to/Yuri's Revenge"
 ```
 
-İlk komut oynatmayı açar. İkincisi, pencere veya lobi bağlantısı olmadan doğrular ve son durum özetini yazdırır. Başsız doğrulayıcı retail kurallarını kullanır. Oyun uyumsuz bir sürüm bildirirse yeni bir tanılama kaydı oluşturun. [Tanılama oynatma biçimi](../Networking.md#diagnostic-replays)
+İlk komut oynatmayı açar. İkincisi, pencere veya lobi bağlantısı olmadan doğrular ve son durum özetini yazdırır. Başsız doğrulayıcı orijinal oyunun kurallarını kullanır. Oyun uyumsuz bir sürüm bildirirse yeni bir tanılama kaydı oluşturun. [Tanılama oynatma biçimi](../Networking.md#diagnostic-replays)

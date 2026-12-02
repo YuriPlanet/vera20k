@@ -41,7 +41,7 @@ asset campaign-check campaigns/broken-line/campaign.ini Opening 120 --ra2-dir "/
 
 Använd uppdrags-ID:t och ett positivt bildantal. Verktyget laddar den författade kartan och kontrollerar varje refererad fraktion. Det kör uppdraget på Normal med ett fast seed, bygger upp det från den diagnostiska inspelningen och kontrollerar varje begärd bild. Resultatet är JSON med `stage`, `manifest_sha256`, `map_sha256`, `checked_frames` och `final_state_hash`. Kör kontrollen för varje mål, med ett bildantal som uppdraget kan nå.
 
-Ett manifestfel anger fil, avsnitt, nyckel, radnummer och ett föreslaget fix. För **behörighetsnamn för en odeklarerad roll** kontrollerar du delen före punkten mot `[Roles <id>]`. För en okänd fraktion kontrollerar du kartans faktiska `[Houses]`-ID:n. Vid en filavvikelse i rummet jämför du de två digestarna och kontrollerar de inkluderade kartans INI-filer. Kör en LAN-session för att kontrollera faktiskt rollval, mellanspel och vägomröstningar.
+Ett manifestfel anger fil, avsnitt, nyckel, radnummer och ett föreslaget fix. För felet **ett beviljande namnger en odeklarerad roll** kontrollerar du delen före punkten mot `[Roles <id>]`. För en okänd fraktion kontrollerar du kartans faktiska `[Houses]`-ID:n. Vid en filavvikelse i rummet jämför du de två digestarna och kontrollerar de inkluderade kartans INI-filer. Kör en LAN-session för att kontrollera faktiskt rollval, mellanspel och vägomröstningar.
 
 ## Lägg till roller och ett andra uppdrag
 
@@ -122,4 +122,4 @@ vera20k --replay replays/session.json --ra2-dir "/path/to/Yuri's Revenge"
 vera20k --replay-verify replays/session.json --ra2-dir "/path/to/Yuri's Revenge"
 ```
 
-Det första kommandot öppnar uppspelningen. Det andra verifierar den utan fönster eller lobbyanslutning och skriver ut det slutliga tillståndets hash. Den huvudlösa verifieraren använder retail-regler. Skapa en ny diagnostisk inspelning om spelet rapporterar en inkompatibel version. [Format för diagnostisk uppspelning](../Networking.md#diagnostic-replays)
+Det första kommandot öppnar uppspelningen. Det andra verifierar den utan fönster eller lobbyanslutning och skriver ut det slutliga tillståndets hash. Den huvudlösa verifieraren använder originalets regler. Skapa en ny diagnostisk inspelning om spelet rapporterar en inkompatibel version. [Format för diagnostisk uppspelning](../Networking.md#diagnostic-replays)

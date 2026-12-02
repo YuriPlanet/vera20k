@@ -35,6 +35,7 @@
 - 术语表统一：德语 399 处（`Staffel`→`Relay-Server`、`Bewegungsapparat`→`Locomotor`、`Häkchen`→`Tick`、`Veranstaltung`→`Ereignis`、`Unterschrift`→`Signatur`、`Repräsentantenhaus`→`Haus` 等），中文 742 处（零售／库存／股票→原版、客串／浮雕→图标、接力→中继、刻度→tick、播放器／球员→玩家、计算机房→电脑阵营 等）；代码跨度内不动。
 - 德文分号大小写：119 篇 652 处句中小写。
 - 第三轮术语与分号：德语 9 篇（`Staaten`→`Zustände`、`pro Rahmen`→`pro Frame`、5 处分号后非名词小写），中文 9 篇（`技术类型`→`TechnoType`）。
+- 第一百三十四轮：长尾 `campaign-manifest.md` 五语复核——`retail` 一律未译，`ar`/`sv`/`th`/`tr` 分别改为「قواعد اللعبة الأصلية」「originalets regler」「กฎของเกมต้นฉบับ」「orijinal oyunun kuralları」；错误提示串 `grant names an undeclared role` 在五语里都被当成「权限名称」而非错误文案，统一改成「错误：某授权指向未声明的角色」（`ett beviljande namnger en odeklarerad roll`、`اسم منحة يشير إلى دور غير معلن`、`ชื่อสิทธิ์อ้างถึงบทบาทที่ไม่ได้ประกาศ`、`Bildirilmemiş bir rolü adlandıran yetki`、`разрешение ссылается на необъявленную роль`）。俄语正文另修三处：`переводы строк`（line breaks）→`окончания строк`（line endings）、`фиксированным зерном`→`фиксированным сидом`、`правила retail`→`правила оригинальной игры`。五语文档结构与英文一致（标题 7、围栏 5），链接锚点 0 错。
 - 第一百三十三轮：长尾五语首页补事实——`ar`/`ru`/`sv`/`th`/`tr` 的 `index.md` 仍写着 `net/`「尚无网络传输层」「仅确定性 lockstep」，与英文页早已更新的「LAN/在线 UDP 传输、可靠投递、同步命令交换」冲突；五页同步改正 `net/` 条目。英文页的「工作区两个 crate」段（`vera20k-core` 与 `vera20k` 的职责）在五语中缺失，一并补译；结尾确定性段也从「lockstep 将依赖原版每帧校验和」改为「多人每帧独立同步校验和，计算、交换与比较分属模拟、会话与网络命令所有者」。另 `de/index.md` 的架构图仍指向英文 `architecture.png`，改为已存在的 `architecture.de.png`。五语首页仍按原设计只链本语存在的三页，英文 feature-docs 长列表不搬入（本语无对应页，搬入即造断链）。链接锚点 0 错。
 - 第一百三十二轮：德语 engine 与 host 用词统一——27 处把游戏引擎译作 `Motor`（发动机）改为 `Engine`，含 `Engine-IR`、`Engine-Ziel`、`Engine-Gegenstück`、`Engine-Code`、`Engine-Version`、`Engine-Grenze`、`Engine-Schadenskernels`、`Engine-Standard`、`Engine-Quelle`、`Engine-Ort`、`Engine-Seite`、`Engine-Klemmen` 及性别切换（`Der Motor` → `Die Engine`、`des Motors` → `der Engine`）；`ares-subterranean.md` 里指移动器的 `Motor` 另改为 `Locomotor`；`ini-end-game-screens.md` 的曲目名 `Motorized` 保留。`Gastgeber`（host 的意译）11 个文件共 120 处统一为 `Host`（`Host-Unterstützung`、`des Hosts`），全库 `Host` 470 处、`Gastgeber` 0；顺带修 `unabhängig vom vom Motor bereitgestellten Kraftstoff` 的叠词与误译（→ `von der Engine bereitgestellten Budget`）。`Motor` 残留 1（曲目名）。链接锚点 0 错。
 - 第一百三十一轮：德语术语“电话化”误译清理——函数调用被机译成 `Anruf`（打电话），21 个文件共 82 处改为 `Aufruf`/`Aufrufer`（含 `Der Aufruf ist in diesem Kontext nicht verfügbar`、`Aufrufe liefern ihre Ergebnisse sofort zurück`、`Aufrufers`），`Caller` 作为 Ares 枚举值处保留原词；Wasm 的 trap 三处 `Falle` 改为 `Trap`（`Eine Panik oder ein Trap beim Simulationsarbeiter`、`Ein Trap, den der Hook nie sieht`、`Trap, Budget oder Tiefe überschritten`）；`Staat`（state 误作国家）两处改为 `Zustand`（`Zustandseigentümer`、`gegenüber dem Zustand zu diesem Zeitpunkt`）；`Wirt`（host 误作客栈老板）一处改为 `Host`；`nach der Begehung eines tödlichen Schadens` 改为 `nach dem Festschreiben tödlichen Schadens`。`Anruf` 残留 0，`Aufruf` 全库 294 处；链接锚点 0 错。
@@ -2732,7 +2733,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2752,7 +2753,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2778,7 +2779,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2795,7 +2796,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2812,7 +2813,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2828,7 +2829,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -4067,7 +4068,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 需复核：
   - 结构差异 · 行内代码 · L3
   - 结构差异 · 链接 · L5
-  - 译文缺少行内代码：`Battlefield`、`CommandBar`、`PowerBar`、`Image`、`Panel`
+  - 译文缺少行内代码：`Battlefield`、`CommandBar`、`PowerBar`、`Panel`、`Image`
   - 译文缺少源文链接目标：../src/ui/veraui_default.ini、examples/veraui.ini
   - 5 段疑似残留英文正文：| `Money` | The money number. Its `X` is measured from the middle of the plate | `Credits` | 0, 2 | 
 - 说明：
