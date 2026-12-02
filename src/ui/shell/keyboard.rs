@@ -165,7 +165,10 @@ fn spec() -> NodeSpec {
         .children(controls)
         .child(cancel)
         .children(labels)
-        .child(text().id(DESCRIPTION_TEXT.into()))
+        .child(
+            align(NodeSpec::new(NodeKind::Text), ShellAlign::NATURAL_WRAP)
+                .id(DESCRIPTION_TEXT.into()),
+        )
         .child(text().id(CAPTURE_TEXT.into()))
         .child(NodeSpec::new(NodeKind::Text).id(CAPTURE_FRAME.into()))
         .children(in_game_shell::panel_statics())
@@ -639,12 +642,16 @@ mod tests {
             if index == 3 {
                 rect.h = case["resource_rect"][3].as_i64().unwrap() as i32;
             }
-            let expected: Vec<i32> = case["rect"]
+            let mut expected: Vec<i32> = case["rect"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .map(|v| v.as_i64().unwrap() as i32)
                 .collect();
+            if index == 8 {
+                // VERA extends the description body inside the original group box.
+                expected[3] = geom::dlu_rect(0, 0, 0, 64).h;
+            }
             assert_eq!(
                 [rect.x, rect.y, rect.w, rect.h].as_slice(),
                 expected,
