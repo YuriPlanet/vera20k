@@ -117,7 +117,10 @@ fn a_floating_hover_draws_its_shadow_on_the_ground_below_its_body() {
     let hover = hover_on_ramp(&terrain, "LCRF", 80);
     assert!(has_lifted_unit_shadow(&ObjectRecord::of_test(&hover)));
     let pose = committed_unit_shadow(&terrain, &hover).unwrap();
-    let (x, y) = crate::render::locomotor_visual::screen_position(&hover);
+    let (x, y) = crate::render::locomotor_visual::screen_position(
+        &hover,
+        crate::render::locomotor_visual::HighTerrainLift::Native,
+    );
     let drop = crate::util::native_x87::adjust_for_z_standard(80);
     assert!(drop > 0);
     assert_eq!(pose.anchor, [x, y + drop as f32]);
@@ -196,7 +199,10 @@ fn a_falling_vehicle_draws_its_shadow_on_the_ground_below_its_body() {
     tank.set_falling_down_for_test(true);
     assert!(has_lifted_unit_shadow(&ObjectRecord::of_test(&tank)));
     let pose = committed_unit_shadow(&terrain, &tank).unwrap();
-    let (x, y) = crate::render::locomotor_visual::screen_position(&tank);
+    let (x, y) = crate::render::locomotor_visual::screen_position(
+        &tank,
+        crate::render::locomotor_visual::HighTerrainLift::Native,
+    );
     let drop = crate::util::native_x87::adjust_for_z_standard(80);
     assert_eq!(pose.anchor, [x, y + drop as f32]);
 }

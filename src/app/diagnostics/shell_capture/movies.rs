@@ -2512,6 +2512,7 @@ impl MoviesCapture {
                     process_assets,
                     sfx_player,
                     settings,
+                    config.high_terrain_building_lift(),
                 )?;
                 manifest["coverage"]["first_live"] =
                     json!("tick-zero installation observed before exact production steps");

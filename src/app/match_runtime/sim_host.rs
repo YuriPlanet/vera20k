@@ -32,6 +32,7 @@ use std::sync::{Arc, Condvar, PoisonError};
 
 use crate::app::presentation::frame::PresentationFrame;
 use crate::app::sidebar_projection::SidebarTypes;
+use crate::render::locomotor_visual::HighTerrainLift;
 use crate::sim::command_queue::{FrameChecksumState, MultiplayerChecksumHistory};
 use crate::sim::runtime::SimRuntime;
 use crate::util::sync::Mutex;
@@ -74,7 +75,6 @@ pub(crate) enum SimWrite {
 }
 
 /// The installed simulation, if any, and the state a tick needs beyond it.
-#[derive(Default)]
 pub(crate) struct SimHost {
     /// `None` while uninstalled or lent.
     runtime: Option<SimRuntime>,
@@ -136,13 +136,55 @@ pub(crate) struct SimHost {
     /// Whether frames capture the status templates' amounts
     /// ([`Self::capture_status_amounts`]).
     status_amounts: bool,
+    /// Where frames place buildings on high terrain: the config's
+    /// `[graphics] high_terrain_building_lift`, given at start-up
+    /// ([`Self::new`]) and never changed after. Each frame keeps it for the
+    /// draws that read the frame ([`PresentationFrame::high_terrain_lift`]).
+    high_terrain_lift: HighTerrainLift,
     /// Global B04474 and its comparison timer (`FrameChecksumState`):
     /// process state that launch and load retain, written and compared only
     /// inside a multiplayer tick.
     frame_checksums: FrameChecksumState,
 }
 
+/// A host whose frames place buildings as gamemd draws them.
+#[cfg(test)]
+impl Default for SimHost {
+    fn default() -> Self {
+        Self::new(HighTerrainLift::Native)
+    }
+}
+
 impl SimHost {
+    /// The process's host, with nothing installed. Its frames place
+    /// buildings on high terrain as `high_terrain_lift` says.
+    pub(crate) fn new(high_terrain_lift: HighTerrainLift) -> Self {
+        Self {
+            runtime: None,
+            dominator_ripples: Default::default(),
+            lent: false,
+            job_result: None,
+            lent_jobs: 0,
+            early_returns: 0,
+            worker: None,
+            ended: None,
+            simulation_thread_cpu: Duration::default(),
+            presentation: None,
+            spare: None,
+            snapshot_costs: Default::default(),
+            lend_cost: None,
+            copy_cost: Duration::default(),
+            wake: None,
+            frame: Default::default(),
+            sidebar_types: SidebarTypes::default(),
+            status_rows: false,
+            local_looks: Default::default(),
+            status_amounts: false,
+            high_terrain_lift,
+            frame_checksums: FrameChecksumState::default(),
+        }
+    }
+
     /// The installed scenario's runtime, for reading: the published frame
     /// while the runtime is lent.
     pub(crate) fn runtime(&self) -> Option<&SimRuntime> {
@@ -473,6 +515,7 @@ impl SimHost {
                 self.status_rows,
                 &self.local_looks,
                 self.status_amounts,
+                self.high_terrain_lift,
             ));
             let mut costs = self.snapshot_costs.get();
             costs.capture += started.elapsed();

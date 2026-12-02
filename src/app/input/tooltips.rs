@@ -262,6 +262,7 @@ fn tactical_world_tip_text(
         rules: Some(rules),
         translucent_viewer: None,
         unit_motion: None,
+        high_terrain: crate::render::locomotor_visual::HighTerrainLift::Native,
     };
     tactical_world_tip_text_for_viewer(view, source, csf, world, cursor_coordinates, None)
 }
@@ -1510,6 +1511,7 @@ mod tests {
         assert!(!entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked()));
         let world = crate::render::locomotor_visual::screen_position(
             sim.entities().get(entity_id).unwrap(),
+            crate::render::locomotor_visual::HighTerrainLift::Native,
         );
 
         let order =

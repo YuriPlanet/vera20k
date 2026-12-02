@@ -511,10 +511,15 @@ pub(crate) fn drawn_display_entities(
 /// is the screen-space image of X+Y.
 ///
 /// `height_lift_px` is therefore exactly the term needed to recover the Z-free
-/// row. Grounded infantry contribute zero lift, so their drawn and sort rows
-/// are identical.
-pub(crate) fn ground_sort_row(entity: &ObjectRecord, drawn_row_y: f32) -> f32 {
-    drawn_row_y + crate::render::locomotor_visual::height_lift_px(entity)
+/// row, with the high-terrain building lift (`high_terrain`) the entity was
+/// drawn with. Grounded infantry contribute zero lift, so their drawn and
+/// sort rows are identical.
+pub(crate) fn ground_sort_row(
+    entity: &ObjectRecord,
+    drawn_row_y: f32,
+    high_terrain: crate::render::locomotor_visual::HighTerrainLift,
+) -> f32 {
+    drawn_row_y + crate::render::locomotor_visual::height_lift_px(entity, high_terrain)
 }
 
 /// Compute depth for a sprite from screen position.

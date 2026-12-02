@@ -67,6 +67,7 @@ fn spawn(sim: &mut Simulation, sid: u64, rx: u16, ry: u16, owner: InternedId, ty
 fn double_click(world: &World, clicked: u64, screen_order: &[u64]) -> Option<SelectionMutation> {
     let (x, y) = crate::render::locomotor_visual::screen_position(
         world.sim.entities().get(clicked).unwrap(),
+        crate::render::locomotor_visual::HighTerrainLift::Native,
     );
     compute_double_click_type_select_with_playfield(
         &world.sim,

@@ -2,7 +2,7 @@
 //! mutates the simulation, fabricates a peer command, or advances a frame.
 
 use super::*;
-use crate::app::input::entity_pick::PickSource;
+use crate::app::input::entity_pick::ScreenPickSource;
 use crate::app::input::hotkeys::{HotkeyCommand, HotkeyResolution};
 use crate::app::input::{commands, dispatch, keyboard};
 use crate::app::match_runtime::sim_host::SimWrite;
@@ -4220,7 +4220,10 @@ mod identity_tests {
         );
         unit.lifecycle.set_object_alive_for_test(true);
         unit.lifecycle.set_in_limbo_for_test(false);
-        let point = crate::render::locomotor_visual::screen_position(&unit);
+        let point = crate::render::locomotor_visual::screen_position(
+            &unit,
+            crate::render::locomotor_visual::HighTerrainLift::Native,
+        );
         sim.entities_mut_for_test().insert(unit);
         sim.resubmit_entity_display_for_test(7);
         assert!(!empty_ground_point(&sim, point, "Human"));

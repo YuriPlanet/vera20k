@@ -629,10 +629,11 @@ pub(super) fn body_sort_depth(
     drawn_row_y: f32,
     z: u8,
     lift_correction: f32,
+    high_terrain: crate::render::locomotor_visual::HighTerrainLift,
 ) -> f32 {
     compute_sprite_depth(
         presentation,
-        ground_sort_row(entity, drawn_row_y) + lift_correction,
+        ground_sort_row(entity, drawn_row_y, high_terrain) + lift_correction,
         z,
     )
 }
@@ -698,6 +699,9 @@ pub(crate) fn unit_visitor<'a>(
     let sim = &runtime.simulation;
     let atlas = match_state.match_presentation.unit_atlas.as_ref()?;
     let frame = match_state.sim_runtime.frame()?;
+    // Where the frame placed its buildings on high terrain: every sort row
+    // and arm point below places them the same way.
+    let high_terrain = frame.high_terrain_lift();
     let z = match_state.input.zoom_level;
     // Presentation runs after the just-completed simulation frame; snapshot
     // the one binary frame used by every Drive/Ship Draw_Matrix in this pass.
@@ -1189,6 +1193,7 @@ pub(crate) fn unit_visitor<'a>(
                         },
                         shadow,
                         pieces,
+                        high_terrain,
                     );
                 } else if let BodyDraw::Pose(tilt) = body {
                     let key = UnitSpriteKey {
@@ -1244,6 +1249,7 @@ pub(crate) fn unit_visitor<'a>(
                         body_tint,
                         body_light,
                         draw_state,
+                        high_terrain,
                     );
                 } else if ground_pose.is_some() || matches!(body, BodyDraw::Turret { .. }) {
                     let (turret_facing, barrel_elevation) = match body {
@@ -1291,6 +1297,7 @@ pub(crate) fn unit_visitor<'a>(
                         band,
                         ground_pose,
                         pieces,
+                        high_terrain,
                     );
                 } else {
                     // A type with indexed gun models shares its bare hull key when
@@ -1331,6 +1338,7 @@ pub(crate) fn unit_visitor<'a>(
                             depth_y,
                             interp_z,
                             geometry.lift_correction,
+                            high_terrain,
                         );
                         let voxel_adjust = super::foot_depth::unit_z_adjust(
                             &match_state.sim_runtime,
@@ -1382,6 +1390,7 @@ pub(crate) fn unit_visitor<'a>(
                                 + dock_depth_y_offset,
                             interp_z,
                             geometry.lift_correction,
+                            high_terrain,
                         );
                         let bounds = composite_draw_bounds([(entry, body_center)]);
                         let (composite_rect, split) =
@@ -1467,6 +1476,7 @@ pub(crate) fn unit_visitor<'a>(
                         draw_state,
                         band,
                         pieces,
+                        high_terrain,
                     );
                 }
 
@@ -1483,8 +1493,11 @@ pub(crate) fn unit_visitor<'a>(
                         entity,
                         &overlay,
                         {
-                            let arm =
-                                harvest_arm_screen_position(entity, sim.session().binary_frame());
+                            let arm = harvest_arm_screen_position(
+                                entity,
+                                sim.session().binary_frame(),
+                                high_terrain,
+                            );
                             (
                                 arm.0 + render_pose.screen[0] - entity.pose.screen[0],
                                 arm.1 + render_pose.screen[1] - entity.pose.screen[1],
@@ -2133,6 +2146,7 @@ fn emit_pose_sprite(
     tint: [f32; 3],
     palette_light: crate::render::palette_light::PaletteLight,
     draw_state: DrawState,
+    high_terrain: crate::render::locomotor_visual::HighTerrainLift,
 ) {
     use crate::render::unit_pose_cache::LivePage;
     let Some(live) = DepthTestedImages::of(
@@ -2199,6 +2213,7 @@ fn emit_pose_sprite(
         depth_y,
         z,
         geometry.lift_correction,
+        high_terrain,
     );
     let voxel_adjust = super::foot_depth::unit_z_adjust(
         &match_state.sim_runtime,
@@ -2736,6 +2751,7 @@ fn emit_lifted_unit_shadow(
     draw_state: DrawState,
     band: EntityDrawBand,
     pieces: &mut Vec<ObjectPieceInstance>,
+    high_terrain: crate::render::locomotor_visual::HighTerrainLift,
 ) {
     use crate::render::unit_shadow::UnitShadowMask;
     if !has_lifted_unit_shadow(entity)
@@ -2851,6 +2867,7 @@ fn emit_lifted_unit_shadow(
         pose.anchor[1] + entry.offset_y + entry.pixel_size[1],
         entity.position.z(),
         geometry.lift_correction,
+        high_terrain,
     );
     let z_adjust = super::foot_depth::unit_z_adjust(
         &match_state.sim_runtime,
@@ -3251,6 +3268,7 @@ fn emit_turret_unit_sprites(
     band: EntityDrawBand,
     mut ground_pose: Option<crate::render::vxl_raster::GroundPose>,
     pieces: &mut Vec<ObjectPieceInstance>,
+    high_terrain: crate::render::locomotor_visual::HighTerrainLift,
 ) {
     let slope_type = stable_slope_for_key(slope_state);
     let voxel_adjust = super::foot_depth::unit_z_adjust(
@@ -3373,6 +3391,7 @@ fn emit_turret_unit_sprites(
         entity_depth_y,
         z,
         geometry.lift_correction,
+        high_terrain,
     );
 
     // Emit body first (always). Uses frame fallback for mismatched HVA counts.
@@ -3662,11 +3681,12 @@ fn oregath_frame(
 fn harvest_arm_screen_position(
     entity: &crate::app::presentation::frame::ObjectRecord,
     frame: u32,
+    high_terrain: crate::render::locomotor_visual::HighTerrainLift,
 ) -> (f32, f32) {
     let current = entity.body_facing_current(frame);
     // `MOVSX` takes the low word, so a heading from 0xF000 rounds up to north.
     let eighth = u16::from(crate::util::direction_tables::dir_from_facing16(current)) << 13;
-    crate::render::locomotor_visual::facing_step_screen_position(entity, eighth, 30)
+    crate::render::locomotor_visual::facing_step_screen_position(entity, eighth, 30, high_terrain)
 }
 
 /// Emit the harvest overlay sprite [`harvest_overlay`] selected (OREGATH.SHP,

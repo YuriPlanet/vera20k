@@ -4,6 +4,7 @@
 //! `App::initialize` loads it once at start-up and nothing changes it
 //! after.
 
+use crate::render::locomotor_visual::HighTerrainLift;
 use crate::util::config::GameConfig;
 
 /// The loaded `config.toml`, read-only after start-up.
@@ -32,6 +33,21 @@ impl Config {
         self.game_config
             .as_ref()
             .is_some_and(|config| config.graphics.translucent_fog)
+    }
+
+    /// Where buildings on high terrain draw and are picked (`[graphics]
+    /// high_terrain_building_lift`); as gamemd draws them without a config.
+    /// Client presentation preference; the simulation never reads it.
+    pub(crate) fn high_terrain_building_lift(&self) -> HighTerrainLift {
+        if self
+            .game_config
+            .as_ref()
+            .is_some_and(|config| config.graphics.high_terrain_building_lift)
+        {
+            HighTerrainLift::TileRow
+        } else {
+            HighTerrainLift::Native
+        }
     }
 
     /// Whether a match freezes while the window is not in front

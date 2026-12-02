@@ -13,6 +13,7 @@ use crate::app::state::PlatformState;
 use crate::map::houses::HouseColorMap;
 use crate::map::lighting::CellLightGrid;
 use crate::render::batch::{DepthAxis, SpriteInstance};
+use crate::render::locomotor_visual::HighTerrainLift;
 use crate::render::native_z::{self, ZGradient, pack_z_gradient};
 use crate::render::palette_light::PaletteLight;
 use crate::render::sprite_atlas::{ShpPaletteContext, ShpSpriteEntry, ShpSpriteKey, SpriteAtlas};
@@ -32,6 +33,7 @@ pub(crate) fn build_fogged_instances(
     screen: &GameScreen,
     match_state: &MatchState,
     settings: &RetailOptionsProfile,
+    high_terrain: HighTerrainLift,
 ) -> ObjectLayerPass {
     let (Some(runtime), Some(atlas)) = (
         match_state.sim_runtime.presentation(),
@@ -70,6 +72,7 @@ pub(crate) fn build_fogged_instances(
         .camera[0],
         zshape_skips: &presentation.zshape_skips,
         detail_level: presentation.in_game_options.detail_level as i32,
+        high_terrain,
     };
     // A saved picture far off the view puts no pixel on it: its cell passes
     // it by before its pieces are built and uploaded. DrawAll4D1890's order
@@ -177,6 +180,9 @@ struct FrozenDrawInputs<'a> {
     /// (`MatchPresentationState::zshape_skips`).
     zshape_skips: &'a std::cell::RefCell<crate::render::zshape_skips::ZShapeSkips>,
     detail_level: i32,
+    /// Where the saved pictures of buildings on high terrain draw, as the
+    /// live ones do (`[graphics] high_terrain_building_lift`).
+    high_terrain: HighTerrainLift,
 }
 
 /// FoggedObjectClass::DrawAll4D1890: body, shadow, bib, then saved anims.
@@ -212,7 +218,10 @@ fn frozen_building_pieces(
         location.y.wrapping_sub(128),
         location.z,
     );
-    let correction = crate::render::locomotor_visual::building_terrain_correction(frozen.level);
+    let correction = crate::render::locomotor_visual::building_terrain_correction(
+        frozen.level,
+        input.high_terrain,
+    );
     let y = y - correction as f32;
     let lift = crate::util::native_x87::adjust_for_z_standard(location.z) + correction;
     let depth = super::compute_sprite_depth_params_lifted(
@@ -509,6 +518,7 @@ mod tests {
             view_left: 0,
             zshape_skips: &zshape_skips,
             detail_level: 2,
+            high_terrain: HighTerrainLift::Native,
         };
         let record = FoggedObjectFootprintRecord {
             id: 1,
