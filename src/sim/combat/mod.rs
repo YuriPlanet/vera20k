@@ -112,6 +112,8 @@ mod electric_bolt_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod fire_particles_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
+mod fire_plan_tests;
+#[cfg(all(test, tests_sim_combat_d_z))]
 mod fireat_launch_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod garrison_oracle_tests;
