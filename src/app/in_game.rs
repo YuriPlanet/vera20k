@@ -584,7 +584,7 @@ impl App {
                 frontend,
                 match_state,
                 process_assets,
-                audio.launcher_audio_available,
+                audio.launcher_audio_available(),
                 &persistence.options_profile,
             );
         }

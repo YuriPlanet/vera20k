@@ -169,7 +169,7 @@ pub(crate) fn commit_open_sound(
     audio: &AppAudioRuntime,
 ) {
     let positions = crate::app::input::sound::volume_positions(options_profile);
-    let sliders_enabled = audio.launcher_audio_available;
+    let sliders_enabled = audio.launcher_audio_available();
     let Some(page) = page_mut(frontend.wol.as_mut()) else {
         return;
     };
@@ -354,7 +354,7 @@ pub(crate) fn sync_gui(
     let audio = modern(frontend.wol.as_ref()).then(|| {
         (
             crate::app::input::sound::volume_positions(options_profile),
-            audio.launcher_audio_available,
+            audio.launcher_audio_available(),
         )
     });
     let Some(WolPage::Options(page)) = frontend.wol.as_ref().map(|visit| &visit.page) else {

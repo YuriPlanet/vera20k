@@ -1177,12 +1177,6 @@ impl App {
                     .initialize_sfx_output
                     .then(|| SfxPlayer::on_output(&options_profile.audio_output))
                     .flatten();
-                let launcher_audio_available =
-                    crate::app::audio_runtime::derive_launcher_audio_available(
-                        startup_options.audio_enabled,
-                        music_player.is_some(),
-                        sfx_player.is_some(),
-                    );
                 // Player-supplied in-match music: read once at startup from
                 // <settings>/musics/music.ini. Any absence or error keeps the
                 // retail playlist; this is a VERA-only, data-gated extension.
@@ -1191,19 +1185,13 @@ impl App {
                     .and_then(|config| crate::audio::custom_music::load(&config.paths.musics_dir()));
                 let mut startup_theme = crate::audio::theme::ThemeRuntime::default();
                 startup_theme.set_custom_music(custom_music);
-                let mut startup_audio_runtime = crate::app::audio_runtime::AppAudioRuntime {
-                    theme: startup_theme,
-                    service_clock: crate::audio::arbiter::AudioServiceClock::default(),
+                let mut startup_audio_runtime = crate::app::audio_runtime::AppAudioRuntime::new(
+                    startup_theme,
                     music_player,
                     sfx_player,
-                    launcher_audio_available,
-                    theme_startup_suppressed: startup_options.theme_and_eva_quiet,
-                    master_groups: Default::default(),
-                    restore_muted: false,
-                };
-                if let Some(sfx) = startup_audio_runtime.sfx_player.as_mut() {
-                    sfx.set_eva_quiet(startup_options.theme_and_eva_quiet);
-                }
+                    startup_options.audio_enabled,
+                    startup_options.theme_and_eva_quiet,
+                );
                 if let Some(assets) = startup_asset_manager.as_ref() {
                     startup_audio_runtime.initialize_theme(assets);
                 }

@@ -972,7 +972,7 @@ impl App {
             &renderer.performance_overlay,
             frontend.shell_route,
             process_assets,
-            audio.launcher_audio_available,
+            audio.launcher_audio_available(),
             options_profile,
         );
         dialog.select_category(

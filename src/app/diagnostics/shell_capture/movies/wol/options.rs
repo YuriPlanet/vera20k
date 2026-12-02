@@ -185,7 +185,7 @@ impl WolCapture {
                 && state.audio.theme.saved_slots()[1] == crate::audio::theme::THEME_HOLD,
             "Play Music did not apply in place"
         );
-        if state.audio.launcher_audio_available {
+        if state.audio.launcher_audio_available() {
             let mut expected =
                 crate::app::input::sound::volume_positions(&state.persistence.options_profile);
             for (index, id) in SHELL_SOUND_SLIDERS.into_iter().enumerate() {
@@ -253,7 +253,7 @@ impl WolCapture {
                 && !vera.read_bool("TranslateMatches", true),
             "the active options did not save before Previous"
         );
-        if state.audio.launcher_audio_available {
+        if state.audio.launcher_audio_available() {
             let audio = ini.section_or_empty("Audio");
             for (key, expected) in [
                 ("ScoreVolume", 0.0),
@@ -313,7 +313,7 @@ impl WolCapture {
             }),
             "the reopened page does not show the saved settings"
         );
-        if state.audio.launcher_audio_available {
+        if state.audio.launcher_audio_available() {
             ensure!(
                 crate::app::shell_wol::options::sound_positions(&state.frontend)
                     == Some([0, 10, 0]),
