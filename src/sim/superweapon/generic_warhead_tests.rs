@@ -8,6 +8,7 @@ use crate::sim::building_art::open_super_weapon_anims;
 use crate::sim::building_art::update_super_weapon_anims;
 use crate::sim::command::Command;
 use crate::sim::superweapon::SuperWeaponInstance;
+use crate::sim::world::FrameEffects;
 use crate::sim::world::intern_rule_type_ids;
 
 const RULES: &str = "\

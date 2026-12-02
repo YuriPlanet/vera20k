@@ -75,6 +75,8 @@ pub(crate) use pointer_expiry::shorten_passive_scan_timer;
 pub(crate) use reveal::clear_lifecycle_test_events_for_test;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use reveal::trace_lifecycle_for_test;
+pub(crate) use uninit::begin_particle_system_retirement;
+pub(crate) use uninit::finish_particle_system_retirement;
 
 mod detach;
 mod discovery;

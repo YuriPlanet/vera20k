@@ -33,6 +33,7 @@ use crate::sim::building_art::enable_building_after_owner_change;
 use crate::sim::cell_neighbors::foot_neighbors_after_owner_change;
 #[cfg(feature = "debug-tools")]
 use crate::sim::cheats::debug_flags_for;
+use crate::sim::combat::TargetKind;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -1265,7 +1266,11 @@ impl Simulation {
         // garrison transfer both come through here, so a squad that was firing
         // at a building stops the instant the building changes hands instead of
         // shooting at what is now its own structure.
-        self.stop_all_targeting_on_detach(stable_id, rules, mark_context.effects());
+        self.stop_all_targeting_target(
+            TargetKind::Entity(stable_id),
+            rules,
+            mark_context.effects(),
+        );
         if on_map {
             self.mark_entity_put(stable_id, mark_context);
         }

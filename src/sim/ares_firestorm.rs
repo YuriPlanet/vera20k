@@ -32,6 +32,8 @@ use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::building_art::install_ares_firewall_anim;
 use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::combat::EntityDamageEvent;
+use crate::sim::components::DriveCoord;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
@@ -777,9 +779,41 @@ impl Simulation {
             let CellObjectMember::Entity(victim) = member else {
                 continue;
             };
-            if ares_firestorm_burns(&self.substrate.entities, &self.interner, victim, rules) {
-                bridge_changed |=
-                    self.ares_immolate_victim(owner, victim, rules, registry, effects);
+            if ares_firestorm_burns(&self.substrate.entities, &self.interner, victim, rules)
+                && let Some(immolation) = ares_immolation(
+                    &self.substrate.entities,
+                    &mut self.interner,
+                    self.map.resolved_terrain.as_ref(),
+                    owner,
+                    victim,
+                    rules,
+                )
+            {
+                if let Some(event) = immolation.event {
+                    bridge_changed |= self
+                        .commit_direct_damage_receiver(rules, registry, event, effects)
+                        .bridge_state_changed;
+                }
+                ares_immolation_anim(
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &self.object_placement_scope,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.map,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    immolation,
+                    rules,
+                );
             }
         }
         bridge_changed
@@ -805,86 +839,130 @@ fn ares_firestorm_burns(
     })
 }
 
-impl Simulation {
-    /// `BuildingExt::ExtData::ImmolateVictim` (destroy true, inlined in
-    /// `10013280` and called by `10014BA0`): a victim with Health above 0
-    /// takes its Health as `FirestormWarhead=` (else `C4Warhead=`) damage
-    /// with no attacker, ignoring defenses and keeping its passengers in,
-    /// credited to the wall's House (`ReceiveDamage(&Health, 0, warhead,
-    /// NULL, 1, 1, Owner)`), then `FirestormGroundAnim` (below 100 leptons,
-    /// GetHeight vt+0x1C8) or `FirestormAirAnim` burns at its GetCoords.
-    /// Returns whether a bridge changed.
-    ///
-    /// RESIDUAL: an explicit `FirestormWarhead=none` passes a null warhead
-    /// natively; VERA drops the hit (as for every null warhead, see
-    /// `combat::receiver_call`) and still shows the anim.
-    pub(crate) fn ares_immolate_victim(
-        &mut self,
-        owner: InternedId,
-        victim: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let Some(entity) = self.substrate.entities.get(victim) else {
-            return false;
-        };
-        let health = entity.health.current();
-        if health <= 0 {
-            return false;
-        }
-        let terrain = self.map.resolved_terrain.as_ref();
-        let coords = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
-        let height = crate::sim::movement::air_movement::current_fly_height(entity, terrain);
-        let globals = rules.ares_firestorm_globals();
-        let mut bridge_changed = false;
-        if let Some(warhead) = globals.warhead(&rules.bridge_warheads.c4_name) {
-            let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
+/// What `BuildingExt::ExtData::ImmolateVictim` (destroy true) reads of its
+/// victim before the burn ([`ares_immolation`]).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Immolation {
+    /// The burn, which the caller commits
+    /// ([`Simulation::commit_direct_damage_receiver`]); `None` for an
+    /// explicit `FirestormWarhead=none`.
+    pub(crate) event: Option<EntityDamageEvent>,
+    /// The victim's GetCoords, where the anim burns.
+    coords: DriveCoord,
+    /// The victim's GetHeight (vt+0x1C8), which picks the anim.
+    height: i32,
+}
+
+/// `BuildingExt::ExtData::ImmolateVictim` (destroy true, inlined in
+/// `10013280` and called by `10014BA0`) up to its burn: a victim with Health
+/// above 0 takes its Health as `FirestormWarhead=` (else `C4Warhead=`) damage
+/// with no attacker, ignoring defenses and keeping its passengers in,
+/// credited to the wall's House (`ReceiveDamage(&Health, 0, warhead, NULL, 1,
+/// 1, Owner)`). It answers that damage call and the victim's GetCoords and
+/// GetHeight, read before the burn, or `None` (no burn, no anim) for a victim
+/// gone or without Health above 0. Its callers commit the burn
+/// ([`Simulation::commit_direct_damage_receiver`], whose
+/// `bridge_state_changed` says whether a bridge changed), then show the anim
+/// ([`ares_immolation_anim`]).
+///
+/// RESIDUAL: an explicit `FirestormWarhead=none` passes a null warhead
+/// natively; VERA drops the hit (as for every null warhead, see
+/// `combat::receiver_call`) and still shows the anim.
+#[must_use = "commit its event (commit_direct_damage_receiver), then ares_immolation_anim"]
+pub(crate) fn ares_immolation(
+    entities: &EntityStore,
+    interner: &mut StringInterner,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    owner: InternedId,
+    victim: u64,
+    rules: &RuleSet,
+) -> Option<Immolation> {
+    let entity = entities.get(victim)?;
+    let health = entity.health.current();
+    if health <= 0 {
+        return None;
+    }
+    let coords = crate::sim::movement::ground_pose::object_get_coords(entity, resolved_terrain);
+    let height = crate::sim::movement::air_movement::current_fly_height(entity, resolved_terrain);
+    let globals = rules.ares_firestorm_globals();
+    let event = globals
+        .warhead(&rules.bridge_warheads.c4_name)
+        .map(|warhead| {
+            EntityDamageEvent::direct_receiver(
                 victim,
                 health,
                 0,
                 crate::sim::combat::RAD_NO_ATTACKER,
                 Some(owner),
-                self.interner.intern(warhead),
+                interner.intern(warhead),
                 crate::sim::combat::ReceiverCallFlags {
                     ignore_defenses: true,
                     arg6: true,
                 },
-            );
-            bridge_changed = self
-                .commit_direct_damage_receiver(rules, registry, event, effects)
-                .bridge_state_changed;
-        }
-        if let Some(name) = rules.ares_firestorm_globals().victim_anim(height) {
-            spawn_named_anim(
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &mut self.terrain_objects,
-                &self.ore_growth_config,
-                &mut self.ore_growth_state,
-                &self.session,
-                &mut self.scenario_rng,
-                &mut self.native_unique_ids,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &mut self.projectiles,
-                &mut self.waves,
-                &mut self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                &mut self.map.overlay_grid,
-                &mut self.map.smudge_grid,
-                &mut self.dirty_cells,
-                &mut self.alpha_shapes,
-                rules,
-                name,
-                coords.into(),
-                0,
-                ANIM_FLAGS,
-                ANIM_Z_ADJUST,
-            );
-        }
-        bridge_changed
+            )
+        });
+    Some(Immolation {
+        event,
+        coords,
+        height,
+    })
+}
+
+/// The end of `ImmolateVictim` (destroy true), after the burn its caller
+/// committed: `FirestormGroundAnim` (below 100 leptons) or
+/// `FirestormAirAnim` burns at the victim's GetCoords, both read before
+/// the burn ([`ares_immolation`]).
+pub(crate) fn ares_immolation_anim(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    immolation: Immolation,
+    rules: &RuleSet,
+) {
+    if let Some(name) = rules
+        .ares_firestorm_globals()
+        .victim_anim(immolation.height)
+    {
+        spawn_named_anim(
+            object_placement_scope.depth(),
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            &mut map.resolved_terrain,
+            &map.shared_cell_dummy,
+            &mut map.overlay_grid,
+            &mut map.smudge_grid,
+            dirty_cells,
+            alpha_shapes,
+            rules,
+            name,
+            immolation.coords.into(),
+            0,
+            ANIM_FLAGS,
+            ANIM_Z_ADJUST,
+        );
     }
 }
 

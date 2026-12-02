@@ -81,6 +81,8 @@ use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::EffectAnims;
 use crate::sim::anim_class::clear_building_damage_fire_slots;
 use crate::sim::anim_class::spawn_anim_at_world_with_constructor;
+use crate::sim::ares_tiberium::ares_tiberium_explosive_anim;
+use crate::sim::ares_tiberium::ares_unit_tiberium_explosive;
 use crate::sim::ares_tiberium_storage::ares_destroy_refinery_storage;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
@@ -771,8 +773,51 @@ impl Simulation {
             // (`sim::ares_tiberium`). It sits inside this block: with no
             // `Explosion=` entry, JLE `0x00738695` goes straight to
             // `0x00738801` and the hook never runs.
-            if rules.ares() {
-                self.ares_unit_tiberium_explosive(unit_id, rules, registry, effects);
+            if rules.ares()
+                && let Some(blast) = ares_unit_tiberium_explosive(
+                    &self.substrate.entities,
+                    &mut self.interner,
+                    &self.session,
+                    &self.map,
+                    unit_id,
+                    rules,
+                )
+            {
+                if let Some((warhead, warhead_ref)) = blast.warhead {
+                    // 1004BE4D..1004BE59: DamageArea(coord, sum, unit, warhead, 0, NULL).
+                    let coord = blast.coord;
+                    super::world_receiver::apply_area_damage(
+                        self,
+                        rules,
+                        registry,
+                        crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z),
+                        blast.damage,
+                        warhead,
+                        false,
+                        (unit_id, None, warhead_ref),
+                        effects,
+                    );
+                }
+                ares_tiberium_explosive_anim(
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &self.object_placement_scope,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.map,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    blast.coord,
+                    rules,
+                );
             }
         }
         if !object.destroy_anims.is_empty() {
