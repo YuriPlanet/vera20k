@@ -43,7 +43,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::types::{CursorFeedbackKind, CursorId};
-use crate::audio::sfx::SfxPlayer;
+use crate::app::ui_sound::UiSounds;
 use crate::render::radar::NativeRadarInputTarget;
 use winit::event::MouseButton;
 
@@ -560,7 +560,7 @@ pub(crate) fn finish_order_press(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     button: MouseButton,
 ) {
@@ -595,7 +595,7 @@ pub(crate) fn finish_order_press(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         LeftUp::Radar {
             target,

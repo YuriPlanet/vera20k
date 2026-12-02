@@ -8,6 +8,7 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_main_menu::ClientStep;
 use crate::app::shell_route::ShellRoute;
+use crate::app::ui_sound::{UiSound, UiSounds};
 use crate::map::skirmish_scenarios::{RANDMAP_PREVIEW, RANDMAP_SED};
 use crate::sim::rng::MainRng;
 use crate::ui::skirmish_shell::SkirmishShellState;
@@ -1770,15 +1771,14 @@ impl App {
         Ok(())
     }
 
-    /// The pointer on `0x105`'s widgets: their cues play; the button the
-    /// user activated.
+    /// The pointer on `0x105`'s widgets: their cues' sounds go in `sounds`;
+    /// the button the user activated.
     fn random_map_pointer(
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,
-        process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        sounds: &mut UiSounds,
         at: Pointer,
     ) -> Option<crate::ui::skirmish_shell::RandomMapSetupControl> {
         let layout = random_map_setup_layout(renderer, frontend);
@@ -1795,7 +1795,7 @@ impl App {
             x,
             y,
         );
-        Self::play_cues(frontend, match_state, process_assets, sfx_player, cues);
+        sounds.extend(cues.into_iter().map(UiSound::from));
         window.request_redraw();
         activated
     }
@@ -1805,8 +1805,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,
-        process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        sounds: &mut UiSounds,
     ) -> bool {
         use crate::app::frontend::preview_zoom;
         let preview = preview_zoom::over_box(
@@ -1830,8 +1829,7 @@ impl App {
                 renderer,
                 frontend,
                 match_state,
-                process_assets,
-                sfx_player,
+                sounds,
                 Pointer::Down,
             );
         }
@@ -1844,15 +1842,14 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        sounds: &mut UiSounds,
     ) {
         Self::random_map_pointer(
             window,
             renderer,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
+            sounds,
             Pointer::Move,
         );
         Self::update_random_map_status_help(window, frontend, process_assets);
@@ -1904,7 +1901,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        sounds: &mut UiSounds,
     ) -> Vec<ClientStep> {
         use crate::ui::skirmish_shell::RandomMapSetupControl as Control;
 
@@ -1921,8 +1918,7 @@ impl App {
             renderer,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
+            sounds,
             Pointer::Up,
         );
         if held {

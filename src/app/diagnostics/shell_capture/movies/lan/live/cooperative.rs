@@ -19,6 +19,7 @@
 use super::*;
 use crate::app::diagnostics::shell_capture::movies::abort_return::{AbortGoal, AbortReturnInput};
 use crate::app::match_runtime::sim_host::SimWrite;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 
 /// Both players open the menu at this committed frame, so each B6 still
 /// counts two live humans and offers Observe.
@@ -543,12 +544,20 @@ fn press_score_button(state: &mut AppState, control: u16) -> Result<()> {
         &mut state.match_state.input,
         rect,
     );
+    let mut sounds = UiSounds::default();
     crate::app::input::coop_score::cursor_moved(
         &state.renderer,
         &mut state.frontend,
         &state.match_state,
         &state.process_assets,
+        &mut sounds,
+    );
+    play_ui_sounds(
+        &state.frontend,
+        &state.match_state,
+        &state.process_assets,
         &mut state.audio.sfx_player,
+        sounds,
     );
     crate::app::input::coop_score::mouse(state, MouseButton::Left, true);
     crate::app::input::coop_score::mouse(state, MouseButton::Left, false);

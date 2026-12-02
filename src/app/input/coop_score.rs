@@ -6,8 +6,8 @@ use crate::app::frontend::{shell_layout, shell_transition};
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::app::{App, AppState};
-use crate::audio::sfx::SfxPlayer;
 use crate::render::gpu::GpuContext;
 use crate::ui::coop_score_shell::*;
 use crate::ui::shell::controller::DialogController;
@@ -237,7 +237,7 @@ fn pointer(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     layout: &CoopScoreLayout,
     down: Option<bool>,
 ) -> Option<u16> {
@@ -245,7 +245,7 @@ fn pointer(
     let (x, y) = match_state.input.cursor_px();
     let event = crate::app::input::dialog_page::event_at(x, y, down);
     frontend.shell_controller.on_input(event);
-    let events = App::shell_page_events(frontend, match_state, process_assets, sfx_player, false);
+    let events = App::shell_page_events(frontend, sounds, false);
     events.into_iter().rev().find_map(|event| match event {
         PageEvent::Activated(id) => Some(id),
         _ => None,
@@ -257,7 +257,7 @@ pub(crate) fn cursor_moved(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
 ) {
     let layout = layout(&renderer.gpu, frontend.wide_menus);
     pointer(
@@ -265,7 +265,7 @@ pub(crate) fn cursor_moved(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         &layout,
         None,
     );
@@ -296,15 +296,24 @@ pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
                 *id,
             )
         });
-    let action = match pointer(
+    let mut sounds = UiSounds::default();
+    let pressed = pointer(
         &state.renderer,
         &mut state.frontend,
         &state.match_state,
         &state.process_assets,
-        &mut state.audio.sfx_player,
+        &mut sounds,
         &layout,
         Some(pressed),
-    ) {
+    );
+    play_ui_sounds(
+        &state.frontend,
+        &state.match_state,
+        &state.process_assets,
+        &mut state.audio.sfx_player,
+        sounds,
+    );
+    let action = match pressed {
         Some(CONTINUE) => Some(CoopScoreAction::Continue),
         Some(QUIT) => Some(CoopScoreAction::Quit),
         _ => None,

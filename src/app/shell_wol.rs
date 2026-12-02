@@ -21,6 +21,7 @@ pub(crate) mod buddies;
 pub(crate) mod buddy;
 pub(crate) mod leaf;
 mod live_service;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 pub(crate) use live_service::{gallery_categories_get, lobby_get};
 pub(crate) mod lobby;
 mod lobby_phrases;
@@ -810,17 +811,23 @@ impl App {
                     leaf::Pointer::Down => Some(true),
                     leaf::Pointer::Up => Some(false),
                 };
-                if let Some(answer) = Self::shell_box_pointer(
+                let mut sounds = UiSounds::default();
+                let pressed = Self::shell_box_pointer(
                     &mut state.frontend,
                     &state.match_state,
-                    &state.process_assets,
-                    &mut state.audio.sfx_player,
+                    &mut sounds,
                     &shell_box,
                     &parts,
                     down,
-                )
-                .and_then(|id| shell_box.answer(id))
-                {
+                );
+                play_ui_sounds(
+                    &state.frontend,
+                    &state.match_state,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
+                if let Some(answer) = pressed.and_then(|id| shell_box.answer(id)) {
                     service::box_command(state, answer);
                 }
             }
@@ -843,22 +850,42 @@ impl App {
                 state.frontend.shell_status_line.repaint();
                 Vec::new()
             }
-            leaf::Pointer::Move => leaf::pointer(
-                &mut state.frontend,
-                &state.platform.window,
-                &state.match_state,
-                &state.process_assets,
-                &mut state.audio.sfx_player,
-                at,
-            ),
-            _ => leaf::pointer_quiet(
-                &mut state.frontend,
-                &state.platform.window,
-                &state.match_state,
-                &state.process_assets,
-                &mut state.audio.sfx_player,
-                at,
-            ),
+            leaf::Pointer::Move => {
+                let mut sounds = UiSounds::default();
+                let events = leaf::pointer(
+                    &mut state.frontend,
+                    &state.platform.window,
+                    &state.match_state,
+                    &mut sounds,
+                    at,
+                );
+                play_ui_sounds(
+                    &state.frontend,
+                    &state.match_state,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
+                events
+            }
+            _ => {
+                let mut sounds = UiSounds::default();
+                let result = leaf::pointer_quiet(
+                    &mut state.frontend,
+                    &state.platform.window,
+                    &state.match_state,
+                    &mut sounds,
+                    at,
+                );
+                play_ui_sounds(
+                    &state.frontend,
+                    &state.match_state,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
+                result
+            }
         };
         for event in events {
             let PageEvent::Activated(id) = event else {
@@ -924,81 +951,125 @@ impl App {
         let handlers: Option<Handlers> = match shown {
             _ if page::open(state.frontend.wol.as_ref()) => Some((
                 |state| {
+                    let mut sounds = UiSounds::default();
                     page::cursor_moved(
                         &mut state.frontend,
                         &state.platform.window,
                         &state.match_state,
-                        &state.process_assets,
                         &state.renderer,
+                        &mut sounds,
+                    );
+                    play_ui_sounds(
+                        &state.frontend,
+                        &state.match_state,
+                        &state.process_assets,
                         &mut state.audio.sfx_player,
-                    )
+                        sounds,
+                    );
                 },
                 |state, pressed| {
+                    let mut sounds = UiSounds::default();
                     page::mouse(
                         &mut state.frontend,
                         &mut state.platform,
                         &mut state.match_state,
                         &state.process_assets,
                         &state.renderer,
-                        &mut state.audio,
+                        &mut sounds,
                         pressed,
-                    )
+                    );
+                    play_ui_sounds(
+                        &state.frontend,
+                        &state.match_state,
+                        &state.process_assets,
+                        &mut state.audio.sfx_player,
+                        sounds,
+                    );
                 },
             )),
             Some(WolPage::Options(_)) => Some((options::cursor_moved, options::mouse)),
             Some(WolPage::AutoLoginQuery | WolPage::Locale(_) | WolPage::AddBuddyQuery(_)) => {
                 Some((
                     |state| {
+                        let mut sounds = UiSounds::default();
                         persona::cursor_moved(
                             &mut state.frontend,
                             &state.platform.window,
                             &state.match_state,
-                            &state.process_assets,
                             &state.renderer,
+                            &mut sounds,
+                        );
+                        play_ui_sounds(
+                            &state.frontend,
+                            &state.match_state,
+                            &state.process_assets,
                             &mut state.audio.sfx_player,
-                        )
+                            sounds,
+                        );
                     },
                     persona::mouse,
                 ))
             }
             Some(WolPage::MyInformation(_)) => Some((
                 |state| {
+                    let mut sounds = UiSounds::default();
                     my_info::cursor_moved(
                         &mut state.frontend,
                         &state.platform.window,
                         &state.match_state,
-                        &state.process_assets,
                         &state.renderer,
+                        &mut sounds,
+                    );
+                    play_ui_sounds(
+                        &state.frontend,
+                        &state.match_state,
+                        &state.process_assets,
                         &mut state.audio.sfx_player,
-                    )
+                        sounds,
+                    );
                 },
                 my_info::mouse,
             )),
             Some(WolPage::Buddy(_)) => Some((
                 |state| {
+                    let mut sounds = UiSounds::default();
                     buddy::cursor_moved(
                         &mut state.frontend,
                         &state.platform.window,
                         &state.match_state,
-                        &state.process_assets,
                         &state.renderer,
+                        &mut sounds,
+                    );
+                    play_ui_sounds(
+                        &state.frontend,
+                        &state.match_state,
+                        &state.process_assets,
                         &mut state.audio.sfx_player,
-                    )
+                        sounds,
+                    );
                 },
                 buddy::mouse,
             )),
             Some(WolPage::QuickMatch(_)) if !boxed => Some((
                 |state| {
+                    let mut sounds = UiSounds::default();
                     quick_match::cursor_moved(
                         &mut state.frontend,
                         &state.platform.window,
                         &state.match_state,
-                        &state.process_assets,
                         &state.renderer,
+                        &mut sounds,
+                    );
+                    play_ui_sounds(
+                        &state.frontend,
+                        &state.match_state,
+                        &state.process_assets,
                         &mut state.audio.sfx_player,
-                    )
+                        sounds,
+                    );
                 },
                 |state, pressed| {
+                    let mut sounds = UiSounds::default();
                     let step = quick_match::mouse(
                         &mut state.frontend,
                         &state.platform.window,
@@ -1007,8 +1078,15 @@ impl App {
                         &state.process_assets,
                         &state.renderer,
                         &state.persistence.options_profile,
-                        &mut state.audio.sfx_player,
+                        &mut sounds,
                         pressed,
+                    );
+                    play_ui_sounds(
+                        &state.frontend,
+                        &state.match_state,
+                        &state.process_assets,
+                        &mut state.audio.sfx_player,
+                        sounds,
                     );
                     if let Some(step) = step {
                         Self::apply_step(state, step);
@@ -1018,25 +1096,39 @@ impl App {
             Some(WolPage::Lobby) if !boxed => Some((lobby::cursor_moved, lobby::mouse)),
             Some(WolPage::Login(_)) => Some((
                 |state| {
+                    let mut sounds = UiSounds::default();
                     login::cursor_moved(
                         &mut state.frontend,
                         &state.platform.window,
                         &state.match_state,
-                        &state.process_assets,
                         &state.renderer,
+                        &mut sounds,
+                    );
+                    play_ui_sounds(
+                        &state.frontend,
+                        &state.match_state,
+                        &state.process_assets,
                         &mut state.audio.sfx_player,
-                    )
+                        sounds,
+                    );
                 },
                 |state, pressed| {
+                    let mut sounds = UiSounds::default();
                     let step = login::mouse(
                         &mut state.frontend,
                         &state.platform.window,
                         state.platform.game_config.as_ref(),
                         &state.match_state,
-                        &state.process_assets,
                         &state.renderer,
-                        &mut state.audio.sfx_player,
+                        &mut sounds,
                         pressed,
+                    );
+                    play_ui_sounds(
+                        &state.frontend,
+                        &state.match_state,
+                        &state.process_assets,
+                        &mut state.audio.sfx_player,
+                        sounds,
                     );
                     if let Some(step) = step {
                         Self::apply_step(state, step);

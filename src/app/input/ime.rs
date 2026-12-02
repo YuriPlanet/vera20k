@@ -595,26 +595,42 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
         }
         GuiScreen::Setups => {
             if state.frontend.skirmish_shell_state.setups_browser.is_some() {
+                let mut sounds = crate::app::ui_sound::UiSounds::default();
                 crate::app::App::handle_skirmish_setups_key(
                     &state.platform.window,
                     &state.renderer,
                     &mut state.frontend,
                     &state.match_state,
                     &state.process_assets,
-                    &mut state.audio.sfx_player,
+                    &mut sounds,
                     code,
                     text,
                 );
+                crate::app::ui_sound::play_ui_sounds(
+                    &state.frontend,
+                    &state.match_state,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
             } else {
+                let mut sounds = crate::app::ui_sound::UiSounds::default();
                 crate::app::App::handle_saved_seed_browser_key(
                     state.platform.game_config.as_ref(),
                     &state.renderer,
                     &mut state.frontend,
                     &mut state.match_state,
                     &mut state.process_assets,
-                    &mut state.audio.sfx_player,
+                    &mut sounds,
                     code,
                     text,
+                );
+                crate::app::ui_sound::play_ui_sounds(
+                    &state.frontend,
+                    &state.match_state,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    sounds,
                 );
             }
         }

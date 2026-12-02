@@ -25,6 +25,7 @@ use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::presentation::state::MatchPresentationState;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 
 #[cfg(all(test, tests_app_presentation_render))]
 mod anim_translucency_gpu_tests;
@@ -1286,12 +1287,19 @@ fn upload_to_gpu(
     if state.frontend.screen == crate::ui::game_screen::GameScreen::InGame {
         crate::app::input::messages::maybe_post_chat_hint(state);
     }
+    let mut sounds = UiSounds::default();
     crate::app::input::messages::advance_messages(
         &state.diag,
         &state.frontend,
         &mut state.match_state,
+        &mut sounds,
+    );
+    play_ui_sounds(
+        &state.frontend,
+        &state.match_state,
         &state.process_assets,
         &mut state.audio.sfx_player,
+        sounds,
     );
     let mut message_hud = std::mem::take(&mut state.match_state.match_presentation.message_hud);
     let (message_fill, message_text) = crate::app::input::messages::build_message_instances(

@@ -33,6 +33,7 @@ use vera20k_wasm_ext::{ActionParams, ClientEvent, Invalid, Order, Source, Status
 use super::Viewer;
 use super::reads::{self, ClientView};
 use crate::app::AppState;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::sim::command::Command;
 use crate::sim::ext_modules::{
     ClientOutbox, check_client_order, client_cell, client_cell_ref, client_object,
@@ -974,6 +975,7 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
                 }
             }
             LocalEffect::Select { objects, additive } => {
+                let mut sounds = UiSounds::default();
                 crate::app::input::dispatch::queue_selection_snapshot_command(
                     &state.platform,
                     &state.renderer,
@@ -981,10 +983,17 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
                     &state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
-                    &mut state.audio.sfx_player,
+                    &mut sounds,
                     &state.persistence,
                     objects,
                     additive,
+                );
+                play_ui_sounds(
+                    &state.frontend,
+                    &state.match_state,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    sounds,
                 );
             }
             LocalEffect::Flash { object, frames } => {
@@ -996,6 +1005,7 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
                 crate::app::input::messages::post_module_message(state, &text, rgb);
             }
             LocalEffect::BeginPlacement { tab } => {
+                let mut sounds = UiSounds::default();
                 crate::app::input::dispatch::place_ready_building_for_tab(
                     &state.platform,
                     &state.renderer,
@@ -1003,9 +1013,16 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
                     &state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
-                    &mut state.audio.sfx_player,
+                    &mut sounds,
                     &state.persistence,
                     tab,
+                );
+                play_ui_sounds(
+                    &state.frontend,
+                    &state.match_state,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    sounds,
                 );
             }
         }

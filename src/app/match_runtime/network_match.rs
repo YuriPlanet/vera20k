@@ -21,7 +21,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::ui_sound::UiSounds;
 use crate::net::live_commands::{LiveWaitInfo, LiveWaitKind, MatchSpeedChange, SpeedRefusal};
 use crate::sim::intern::InternedId;
 use crate::sim::world::Simulation;
@@ -247,7 +247,7 @@ pub(crate) fn post_connection_line(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     destroyed: ConnectionDestroyed,
 ) {
@@ -260,7 +260,7 @@ pub(crate) fn post_connection_line(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             destroyed.key,
             destroyed.owner,
@@ -274,7 +274,7 @@ pub(crate) fn post_connection_line(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             destroyed.key,
             destroyed.owner,
@@ -293,7 +293,7 @@ pub(crate) fn drain_departures(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     // A tick on the simulation thread stops a network frame at Queue_AI,
@@ -322,7 +322,7 @@ pub(crate) fn drain_departures(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             source,
             ConnectionError::Left,
@@ -349,7 +349,7 @@ pub(crate) fn drain_departures(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             source,
             ConnectionError::Lost,
@@ -369,7 +369,7 @@ pub(crate) fn post_speed_changes(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     let changes = match_state
@@ -402,7 +402,7 @@ pub(crate) fn post_speed_changes(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             &text,
         );
@@ -420,7 +420,7 @@ pub(crate) fn post_pause_changes(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     let changes = match_state
@@ -445,7 +445,7 @@ pub(crate) fn post_pause_changes(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             &text,
         );
@@ -465,7 +465,7 @@ pub(crate) fn post_connection_changes(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     let (connections, lags) = match_state
@@ -505,7 +505,7 @@ pub(crate) fn post_connection_changes(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             &text,
         );
@@ -564,7 +564,7 @@ pub(crate) fn post_caught_up(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     let reached = match_state.multiplayer_paused();
@@ -589,7 +589,7 @@ pub(crate) fn post_caught_up(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             &text,
         );
@@ -1005,7 +1005,7 @@ fn kick(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     source_index: usize,
     error: ConnectionError,
@@ -1027,7 +1027,7 @@ fn kick(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             destroyed,
         );
@@ -1228,7 +1228,7 @@ fn tally_votes(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     let votes = match match_state.network_wait.wait.as_ref() {
@@ -1243,7 +1243,7 @@ fn tally_votes(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             source,
             error,
@@ -1290,7 +1290,7 @@ pub(crate) fn service_wait(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     now_ms: u64,
 ) -> WaitPass {
@@ -1411,7 +1411,7 @@ pub(crate) fn service_wait(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
         );
     }
@@ -1467,7 +1467,7 @@ pub(crate) fn service_wait(
                 frontend,
                 match_state,
                 process_assets,
-                sfx_player,
+                sounds,
                 persistence,
                 source,
                 ConnectionError::Lost,

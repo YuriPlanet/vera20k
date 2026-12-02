@@ -19,7 +19,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::types::{HoverTargetKind, OrderMode};
-use crate::audio::sfx::SfxPlayer;
+use crate::app::ui_sound::UiSounds;
 use crate::map::entities::EntityCategory;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::{Command, CommandEnvelope};
@@ -611,7 +611,7 @@ pub(super) fn finish_order(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     mut queued: Vec<CommandEnvelope>,
     speaker_id: Option<u64>,
@@ -707,7 +707,7 @@ pub(super) fn finish_order(
                 frontend,
                 match_state,
                 process_assets,
-                sfx_player,
+                sounds,
                 persistence,
             );
         }

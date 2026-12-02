@@ -42,7 +42,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::sim::intern::InternedId;
 use crate::sim::skirmish_cheats::SkirmishCheat;
 use crate::ui::messages::{EditInput, EditKey};
@@ -548,6 +548,7 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                         &state.match_state,
                         local,
                     );
+                    let mut sounds = UiSounds::default();
                     crate::app::input::messages::post_chat_line(
                         &state.platform,
                         &state.renderer,
@@ -555,11 +556,18 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                         &state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
-                        &mut state.audio.sfx_player,
+                        &mut sounds,
                         &state.persistence,
                         &name,
                         &text,
                         rgb,
+                    );
+                    play_ui_sounds(
+                        &state.frontend,
+                        &state.match_state,
+                        &state.process_assets,
+                        &mut state.audio.sfx_player,
+                        sounds,
                     );
                 }
             }
@@ -645,6 +653,7 @@ fn apply_input(state: &mut AppState, key: EditKey) {
             let whole_line = state.match_state.match_presentation.chat.overflow.is_none();
             // The line goes to its recipients like any other, so a `/pause`
             // or `/resume` line tells them who asked before it asks.
+            let mut sounds = UiSounds::default();
             send(
                 &state.platform,
                 &state.renderer,
@@ -652,12 +661,20 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                 &state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
-                &mut state.audio.sfx_player,
+                &mut sounds,
                 &state.persistence,
                 target,
                 &text,
             );
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                sounds,
+            );
             if let Some(want) = pause_command(&text).filter(|_| whole_line) {
+                let mut sounds = UiSounds::default();
                 crate::app::input::pause_menu::chat_command(
                     &state.platform,
                     &state.renderer,
@@ -665,9 +682,16 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                     &state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
-                    &mut state.audio.sfx_player,
+                    &mut sounds,
                     &state.persistence,
                     want,
+                );
+                play_ui_sounds(
+                    &state.frontend,
+                    &state.match_state,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    sounds,
                 );
             }
             // 0x0055F1BD: result 3 clears the target.
@@ -676,6 +700,7 @@ fn apply_input(state: &mut AppState, key: EditKey) {
         EditInput::Overflowed(chunk) => {
             state.match_state.match_presentation.chat.overflow = Some(LineKind::Message);
             let target = state.match_state.match_presentation.chat.target;
+            let mut sounds = UiSounds::default();
             send(
                 &state.platform,
                 &state.renderer,
@@ -683,10 +708,17 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                 &state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
-                &mut state.audio.sfx_player,
+                &mut sounds,
                 &state.persistence,
                 target,
                 &chunk,
+            );
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                sounds,
             );
         }
         _ => {}
@@ -989,7 +1021,7 @@ pub(crate) fn send_to_all(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     text: &str,
 ) {
@@ -1000,7 +1032,7 @@ pub(crate) fn send_to_all(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         ChatTarget::All,
         text,
@@ -1015,7 +1047,7 @@ fn send(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     target: ChatTarget,
     text: &str,
@@ -1037,7 +1069,7 @@ fn send(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
         );
         match_state.match_presentation.chat.target = ChatTarget::None;
@@ -1059,7 +1091,7 @@ fn send(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         &name,
         text,
@@ -1183,7 +1215,7 @@ pub(crate) fn receive_packet(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     name: &str,
     color: i32,
@@ -1197,19 +1229,13 @@ pub(crate) fn receive_packet(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         name,
         text,
         rgb,
     );
-    crate::app::App::play_shell_rules_sound(
-        frontend,
-        match_state,
-        process_assets,
-        sfx_player,
-        |rules| rules.general.incoming_message_sound(),
-    );
+    sounds.push(UiSound::IncomingMessage);
     let units: Vec<u16> = text.encode_utf16().collect();
     crate::app::shell_wol::translation::received(
         frontend.wol.as_mut(),

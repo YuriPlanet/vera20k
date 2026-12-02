@@ -15,6 +15,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_route::ShellRoute;
+use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::audio::sfx::SfxPlayer;
 use crate::render::gpu::GpuContext;
 use crate::ui::campaign_shell::catalog;
@@ -25,7 +26,7 @@ use crate::ui::campaign_shell::{
 use crate::ui::movies_credits_shell::{family_list_selected, find_family_list};
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::menu_page;
-use crate::ui::shell::page::{PageCue, PageEvent};
+use crate::ui::shell::page::PageEvent;
 use vera20k_gui::Key;
 
 /// Owner id of the campaign voice handle `0x00A8F300`: a new voice stops the
@@ -206,21 +207,22 @@ impl App {
             frontend.shell_status_line.repaint();
         }
         let mut rest = Vec::new();
-        for event in
-            Self::shell_page_events(frontend, match_state, process_assets, sfx_player, true)
-        {
+        let mut sounds = UiSounds::default();
+        let events = Self::shell_page_events(frontend, &mut sounds, true);
+        play_ui_sounds(frontend, match_state, process_assets, sfx_player, sounds);
+        for event in events {
             match event {
                 PageEvent::Slid { value, .. } => {
                     let moved = (frontend.campaign.as_mut())
                         .is_some_and(|campaign| campaign.set_difficulty(value));
                     if moved {
                         // 0x0061E6DD: mouse-driven position changes click.
-                        Self::play_page_cue(
+                        play_ui_sounds(
                             frontend,
                             match_state,
                             process_assets,
                             sfx_player,
-                            PageCue::ListClick,
+                            UiSound::GenericClick.into(),
                         );
                     }
                 }

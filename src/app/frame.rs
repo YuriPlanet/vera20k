@@ -18,6 +18,7 @@ use super::{
     ActiveEventLoop, App, AppState, GameScreen, Instant, PlatformState, Result,
     frontend::startup_splash, render, sim_tick,
 };
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 
 fn match_screen_runs_while_hidden(
     screen: &GameScreen,
@@ -834,18 +835,26 @@ impl App {
             let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
             // Wait_For_Players runs inside the frame's network service, ahead
             // of the frame it holds back.
-            if crate::app::match_runtime::network_match::service_wait(
+            let mut sounds = UiSounds::default();
+            let pass = crate::app::match_runtime::network_match::service_wait(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &mut state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
-                &mut state.audio.sfx_player,
+                &mut sounds,
                 &state.persistence,
                 now_ms,
-            ) == crate::app::match_runtime::network_match::WaitPass::Leave
-            {
+            );
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                sounds,
+            );
+            if pass == crate::app::match_runtime::network_match::WaitPass::Leave {
                 Self::leave_network_wait_to_main_menu(state);
                 return RuntimeServiceResult {
                     main_tick_admitted,
@@ -1715,8 +1724,6 @@ impl App {
             _ if screen_page == ScreenPage::CreditsRoll => {
                 let step = Self::advance_credits_roll(
                     &mut state.frontend,
-                    &state.match_state,
-                    &state.process_assets,
                     &mut state.audio,
                     &mut state.persistence.options_profile,
                 );

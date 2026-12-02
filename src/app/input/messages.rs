@@ -18,7 +18,7 @@ use crate::app::presentation::state::MatchPresentationState;
 use crate::app::presentation::text_hud::{self, TextHud};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::render::batch::SpriteInstance;
 use crate::ui::game_screen::GameScreen;
 
@@ -53,7 +53,7 @@ pub(crate) fn post_trigger_message(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     csf_key: &str,
 ) {
@@ -67,7 +67,7 @@ pub(crate) fn post_trigger_message(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         &crate::ui::messages::MessagePost {
             prefix: None,
@@ -94,6 +94,7 @@ pub(crate) fn post_module_message(state: &mut crate::app::AppState, text: &str, 
         .and_then(|csf| csf.get(text))
         .unwrap_or(text)
         .to_owned();
+    let mut sounds = UiSounds::default();
     post_resolved_message(
         &state.platform,
         &state.renderer,
@@ -101,7 +102,7 @@ pub(crate) fn post_module_message(state: &mut crate::app::AppState, text: &str, 
         &state.frontend,
         &mut state.match_state,
         &state.process_assets,
-        &mut state.audio.sfx_player,
+        &mut sounds,
         &state.persistence,
         &crate::ui::messages::MessagePost {
             prefix: None,
@@ -110,6 +111,13 @@ pub(crate) fn post_module_message(state: &mut crate::app::AppState, text: &str, 
             timeout_ms: timeout,
             silent: false,
         },
+    );
+    play_ui_sounds(
+        &state.frontend,
+        &state.match_state,
+        &state.process_assets,
+        &mut state.audio.sfx_player,
+        sounds,
     );
 }
 
@@ -538,7 +546,7 @@ pub(crate) fn post_ares_superweapon_refusal(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     section: &str,
     refusal: crate::sim::superweapon::AresCameoRefusal,
@@ -558,7 +566,7 @@ pub(crate) fn post_ares_superweapon_refusal(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         section,
         message,
@@ -575,7 +583,7 @@ pub(crate) fn post_ares_superweapon_message(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     section: &str,
     message: crate::rules::superweapon_type::AresSuperWeaponMessage,
@@ -609,7 +617,7 @@ pub(crate) fn post_ares_superweapon_message(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         &post,
     );
@@ -627,7 +635,7 @@ pub(crate) fn post_hud_message(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     message: HudMessage,
 ) {
@@ -647,7 +655,7 @@ pub(crate) fn post_hud_message(
                 frontend,
                 match_state,
                 process_assets,
-                sfx_player,
+                sounds,
                 persistence,
                 &section,
                 crate::sim::superweapon::AresCameoRefusal::CannotFire,
@@ -676,7 +684,7 @@ pub(crate) fn post_hud_message(
                 frontend,
                 match_state,
                 process_assets,
-                sfx_player,
+                sounds,
                 persistence,
                 &section,
                 message,
@@ -716,7 +724,7 @@ pub(crate) fn post_hud_message(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             &post,
         );
@@ -731,7 +739,7 @@ pub(crate) fn post_hud_message(
                 frontend,
                 match_state,
                 process_assets,
-                sfx_player,
+                sounds,
                 persistence,
                 label,
                 &name,
@@ -747,7 +755,7 @@ pub(crate) fn post_hud_message(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             label,
         );
@@ -764,7 +772,7 @@ pub(crate) fn post_hud_message(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             key,
             house,
@@ -780,7 +788,7 @@ pub(crate) fn post_hud_message(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             key,
             &[owner, other],
@@ -804,7 +812,7 @@ pub(crate) fn post_hud_message(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             &post,
         );
@@ -859,7 +867,7 @@ pub(crate) fn post_eva_production_start(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     eva_line: &str,
     type_key: &str,
@@ -876,7 +884,7 @@ pub(crate) fn post_eva_production_start(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         label,
         type_key,
@@ -893,7 +901,7 @@ pub(crate) fn post_eva_cancel(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     type_key: &str,
     structure: bool,
@@ -910,7 +918,7 @@ pub(crate) fn post_eva_cancel(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         label,
         type_key,
@@ -924,7 +932,7 @@ fn post_eva_type_line(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     label: &str,
     type_key: &str,
@@ -944,7 +952,7 @@ fn post_eva_type_line(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         label,
         &name,
@@ -965,7 +973,7 @@ pub(crate) fn post_eva_new_construction(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     post_eva_plain_text(
@@ -975,7 +983,7 @@ pub(crate) fn post_eva_new_construction(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         "VERA:EvaNewConstruction",
     );
@@ -992,7 +1000,7 @@ fn post_eva_plain_text(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     label: &str,
 ) {
@@ -1018,7 +1026,7 @@ fn post_eva_plain_text(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         &crate::ui::messages::MessagePost {
             prefix: None,
@@ -1037,7 +1045,7 @@ fn post_eva_text(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     label: &str,
     name: &str,
@@ -1065,7 +1073,7 @@ fn post_eva_text(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         &crate::ui::messages::MessagePost {
             prefix: None,
@@ -1093,7 +1101,7 @@ pub(crate) fn post_eva_auto_loaded(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     count: usize,
 ) {
@@ -1119,7 +1127,7 @@ pub(crate) fn post_eva_auto_loaded(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         &crate::ui::messages::MessagePost {
             prefix: None,
@@ -1153,7 +1161,7 @@ pub(crate) fn post_house_line(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     key: &str,
     house: crate::sim::intern::InternedId,
@@ -1166,7 +1174,7 @@ pub(crate) fn post_house_line(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         key,
         &[house],
@@ -1183,7 +1191,7 @@ pub(crate) fn post_player_house_line(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     key: &str,
     house: crate::sim::intern::InternedId,
@@ -1197,7 +1205,7 @@ pub(crate) fn post_player_house_line(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         key,
         house,
@@ -1214,7 +1222,7 @@ fn post_house_names_line(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     key: &str,
     houses: &[crate::sim::intern::InternedId],
@@ -1244,7 +1252,7 @@ fn post_house_names_line(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         key,
         house,
@@ -1261,7 +1269,7 @@ fn post_named_house_line(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     key: &str,
     house: crate::sim::intern::InternedId,
@@ -1314,7 +1322,7 @@ fn post_named_house_line(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         &crate::ui::messages::MessagePost {
             prefix: None,
@@ -1371,7 +1379,7 @@ pub(crate) fn post_chat_line(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     name: &str,
     text: &str,
@@ -1388,7 +1396,7 @@ pub(crate) fn post_chat_line(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         &crate::ui::messages::MessagePost {
             prefix: Some(name),
@@ -1409,7 +1417,7 @@ pub(crate) fn post_movie_subtitle(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     text: &str,
     duration: u32,
@@ -1425,7 +1433,7 @@ pub(crate) fn post_movie_subtitle(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         &movie_subtitle_post(text, duration, rgb),
     );
@@ -1456,7 +1464,7 @@ pub(crate) fn post_observer_refusal(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     post_grey_row(
@@ -1466,7 +1474,7 @@ pub(crate) fn post_observer_refusal(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         "TXT_OBSERVER_CANT_SEND",
         true,
@@ -1484,7 +1492,7 @@ pub(crate) fn post_wol_row(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     text: &str,
 ) {
@@ -1495,7 +1503,7 @@ pub(crate) fn post_wol_row(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         text,
         false,
@@ -1513,7 +1521,7 @@ pub(crate) fn post_wol_connection_lost(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     post_grey_row(
@@ -1523,7 +1531,7 @@ pub(crate) fn post_wol_connection_lost(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         "TXT_WOL_CONNLOST",
         true,
@@ -1541,7 +1549,7 @@ pub(crate) fn post_cooperative_save_result(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     saved: bool,
 ) {
@@ -1557,7 +1565,7 @@ pub(crate) fn post_cooperative_save_result(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         key,
         true,
@@ -1587,7 +1595,7 @@ fn post_grey_row(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     text: &str,
     localize: bool,
@@ -1605,7 +1613,7 @@ fn post_grey_row(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         &crate::ui::messages::MessagePost {
             prefix: None,
@@ -1628,7 +1636,7 @@ pub(crate) fn post_relay_notice(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     text: &str,
 ) {
@@ -1639,7 +1647,7 @@ pub(crate) fn post_relay_notice(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         text,
         false,
@@ -1656,7 +1664,7 @@ pub(crate) fn post_chat_command_answer(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     text: &str,
 ) {
@@ -1667,7 +1675,7 @@ pub(crate) fn post_chat_command_answer(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         text,
         false,
@@ -1741,7 +1749,7 @@ pub(crate) fn post_layout_problem(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     let Some(place) = match_state
@@ -1761,7 +1769,7 @@ pub(crate) fn post_layout_problem(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         &text,
         false,
@@ -1785,7 +1793,7 @@ pub(crate) fn post_art_problems(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     let problems = crate::rules::art_problems::take();
@@ -1797,7 +1805,7 @@ pub(crate) fn post_art_problems(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             text,
             false,
@@ -1834,7 +1842,7 @@ pub(crate) fn post_layout_edit(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     line: LayoutEditLine,
 ) {
@@ -1850,7 +1858,7 @@ pub(crate) fn post_layout_edit(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         &crate::i18n::tr(key),
         false,
@@ -1868,7 +1876,7 @@ pub(crate) fn post_formation_lock(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     locked: bool,
     units: usize,
@@ -1885,7 +1893,7 @@ pub(crate) fn post_formation_lock(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         &text,
         false,
@@ -1903,7 +1911,7 @@ pub(crate) fn post_primary_rotation(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     factories: usize,
 ) {
@@ -1919,7 +1927,7 @@ pub(crate) fn post_primary_rotation(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         &text,
         false,
@@ -1936,7 +1944,7 @@ pub(crate) fn post_hd_art(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     on: Option<bool>,
 ) {
@@ -1952,7 +1960,7 @@ pub(crate) fn post_hd_art(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         &text,
         false,
@@ -1967,7 +1975,7 @@ pub(super) fn post_command_backpressure(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     post_grey_row(
@@ -1977,7 +1985,7 @@ pub(super) fn post_command_backpressure(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         &crate::i18n::tr("VERA:CommandsStillSending"),
         false,
@@ -1993,7 +2001,7 @@ fn post_localized_message(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     post: &crate::ui::messages::MessagePost<'_>,
 ) {
@@ -2004,7 +2012,7 @@ fn post_localized_message(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         post,
         true,
@@ -2019,7 +2027,7 @@ fn post_resolved_message(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     post: &crate::ui::messages::MessagePost<'_>,
 ) {
@@ -2030,7 +2038,7 @@ fn post_resolved_message(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         post,
         false,
@@ -2044,7 +2052,7 @@ fn post_message(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     post: &crate::ui::messages::MessagePost<'_>,
     localize: bool,
@@ -2060,13 +2068,7 @@ fn post_message(
         &|s| font.text_width(s) as i32,
     );
     if outcome.play_sound {
-        crate::app::App::play_shell_rules_sound(
-            frontend,
-            match_state,
-            process_assets,
-            sfx_player,
-            |rules| rules.general.incoming_message_sound(),
-        );
+        sounds.push(UiSound::IncomingMessage);
     }
 }
 
@@ -2288,7 +2290,7 @@ fn post_chat_hint(state: &mut AppState) {
 }
 
 /// Prepare one successful offline TextLabel paint, using raw wall time for
-/// typing and the existing sound owner for every MessageCharTyped request.
+/// typing and putting every MessageCharTyped request in `sounds`.
 /// Expiry uses the same wall clock, but is polled only by admitted Main_Tick passes.
 /// Each drawn frame's message step, before the messages are drawn:
 /// nonsilent TextLabel72A4A0 advances its raw-wall reveal and requests the
@@ -2298,8 +2300,7 @@ pub(crate) fn advance_messages(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
 ) {
     if frontend.screen != GameScreen::InGame {
         return;
@@ -2311,13 +2312,7 @@ pub(crate) fn advance_messages(
         .advance_reveal(wall_ms);
     if requests > 0 {
         for _ in 0..requests {
-            crate::app::App::play_shell_rules_sound(
-                frontend,
-                match_state,
-                process_assets,
-                sfx_player,
-                |rules| rules.general.message_char_typed_sound(),
-            );
+            sounds.push(UiSound::MessageCharTyped);
         }
     }
 }

@@ -12,7 +12,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::ui_sound::UiSounds;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::Command;
@@ -30,7 +30,7 @@ pub(crate) fn execute_command(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     if !crate::app::state::active_rules(frontend, match_state)
@@ -55,7 +55,7 @@ pub(crate) fn execute_command(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
         );
     }
@@ -139,7 +139,7 @@ pub(crate) fn click(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     let Some(entity_id) = building_under_cursor(platform, frontend, match_state) else {
@@ -163,7 +163,7 @@ pub(crate) fn click(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         &owner,
         Command::SetBuildingOnLine {

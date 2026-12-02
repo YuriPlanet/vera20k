@@ -6,7 +6,6 @@ use crate::app::match_runtime::session::MatchSession;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
 use crate::net::global::GlobalDestination;
 use crate::net::lan_messages::LanJoinRequest;
 use crate::net::lan_messages::LanMessage;
@@ -20,6 +19,7 @@ use super::{
     AppState, DepartureReason, PeerAdmission, compatibility, direct, endpoint_id, fresh_nonce,
     local_name, options, project_players, send,
 };
+use crate::app::ui_sound::UiSounds;
 
 /// The chat packet `0x005DE360` sends to every other node. The lobby
 /// (`0x005DDEB9`) and both setup rooms (host `0x005DE800`, guest `0x005E1FD5`)
@@ -66,7 +66,7 @@ pub(super) fn project_games(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
 ) {
     let Some(service) = match_state.lan_service.as_ref() else {
         return;
@@ -85,7 +85,7 @@ pub(super) fn project_games(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         super::shell_lan::LanServiceEvent::Games(games),
     );
 }
@@ -95,7 +95,7 @@ pub(super) fn drain_requests(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     now: u32,
 ) {
     let requests = frontend
@@ -109,7 +109,7 @@ pub(super) fn drain_requests(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             request,
         ) {
             log::warn!("LAN request failed: {error:#}");
@@ -130,10 +130,10 @@ pub(super) fn drain_requests(
         .retain(|peer| (now.wrapping_sub(peer.last_seen) as i32) <= 360);
     let players_changed = old_participants != service.observed_participants.len();
     if changed {
-        project_games(renderer, frontend, match_state, process_assets, sfx_player);
+        project_games(renderer, frontend, match_state, process_assets, sounds);
     }
     if players_changed {
-        project_players(renderer, frontend, match_state, process_assets, sfx_player);
+        project_players(renderer, frontend, match_state, process_assets, sounds);
     }
 }
 
@@ -142,7 +142,7 @@ fn lobby_request(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     request: super::shell_lan::LanServiceRequest,
 ) -> anyhow::Result<()> {
     use super::shell_lan::LanServiceRequest;
@@ -161,7 +161,7 @@ fn lobby_request(
                 .as_mut()
                 .ok_or_else(super::closed_visit)?;
             service.select_game(game_id, change);
-            project_players(renderer, frontend, match_state, process_assets, sfx_player);
+            project_players(renderer, frontend, match_state, process_assets, sounds);
         }
         LanServiceRequest::Join { game_id, observe } => {
             let peer = match_state
@@ -221,7 +221,7 @@ fn lobby_request(
                     frontend,
                     match_state,
                     process_assets,
-                    sfx_player,
+                    sounds,
                     super::shell_lan::LanServiceEvent::JoinCanceled { game_id },
                 );
             }

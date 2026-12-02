@@ -6,6 +6,7 @@ use crate::app::input::entity_pick::PickSource;
 use crate::app::input::hotkeys::{self, HotkeyCommand, HotkeyResolution};
 use crate::app::input::{commands, dispatch, keyboard};
 use crate::app::match_runtime::sim_host::SimWrite;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::sim::combat::TargetKind;
 use crate::sim::command::{
     ArchiveRecord, Command, MegaMissionOrder, MegaMissionRecord, MegaMissionTarget, ObjectAction,
@@ -503,6 +504,7 @@ impl BattleOpening {
                         self.yard.context("yard")?,
                         "GAPOWR",
                     )?;
+                    let mut sounds = UiSounds::default();
                     commands::place_ready_building_at_cell(
                         &state.platform,
                         &state.renderer,
@@ -510,10 +512,17 @@ impl BattleOpening {
                         &state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
-                        &mut state.audio.sfx_player,
+                        &mut sounds,
                         &state.persistence,
                         "GAPOWR",
                         cursor,
+                    );
+                    play_ui_sounds(
+                        &state.frontend,
+                        &state.match_state,
+                        &state.process_assets,
+                        &mut state.audio.sfx_player,
+                        sounds,
                     );
                     action = Some("complete GAPOWR cameo and tactical PLACE");
                     self.step = Step::Placing;
@@ -590,6 +599,7 @@ impl BattleOpening {
                         self.yard.context("yard")?,
                         "GAPILE",
                     )?;
+                    let mut sounds = UiSounds::default();
                     commands::place_ready_building_at_cell(
                         &state.platform,
                         &state.renderer,
@@ -597,10 +607,17 @@ impl BattleOpening {
                         &state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
-                        &mut state.audio.sfx_player,
+                        &mut sounds,
                         &state.persistence,
                         "GAPILE",
                         cursor,
+                    );
+                    play_ui_sounds(
+                        &state.frontend,
+                        &state.match_state,
+                        &state.process_assets,
+                        &mut state.audio.sfx_player,
+                        sounds,
                     );
                     self.step = Step::BarracksPlacing;
                     action = Some("ready GAPILE cameo and tactical PLACE");

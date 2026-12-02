@@ -25,6 +25,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::assets::asset_manager::AssetManager;
 use crate::assets::audio_bag::AudioIndex;
 use crate::audio::arbiter::HandleOwner;
@@ -651,6 +652,7 @@ fn play_head(
         });
     }
     for (text, duration) in due {
+        let mut sounds = UiSounds::default();
         crate::app::input::messages::post_movie_subtitle(
             platform,
             renderer,
@@ -658,10 +660,17 @@ fn play_head(
             frontend,
             match_state,
             process_assets,
-            &mut audio.sfx_player,
+            &mut sounds,
             persistence,
             &text,
             duration,
+        );
+        play_ui_sounds(
+            frontend,
+            match_state,
+            process_assets,
+            &mut audio.sfx_player,
+            sounds,
         );
     }
     if completed {

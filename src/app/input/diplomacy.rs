@@ -22,7 +22,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::presentation::house_ui::HouseUiSources;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;
@@ -470,19 +470,27 @@ pub(super) fn pointer(
     let view = view(frontend, match_state, process_assets);
     let rect = |id| view.rect(&layout, id);
     let sync = |gui: &mut vera20k_gui::Gui, root| view.sync(&layout, gui, root);
-    for event in DIALOG.route(
+    let mut sounds = UiSounds::default();
+    let events = DIALOG.route(
         platform,
         renderer,
         frontend,
         match_state,
-        process_assets,
-        &mut audio.sfx_player,
+        &mut sounds,
         persistence,
         down,
         diplomacy::spec,
         rect,
         sync,
-    ) {
+    );
+    play_ui_sounds(
+        frontend,
+        match_state,
+        process_assets,
+        &mut audio.sfx_player,
+        sounds,
+    );
+    for event in events {
         let (PageEvent::Activated(id) | PageEvent::Toggled(id, _)) = event else {
             continue;
         };
@@ -508,24 +516,38 @@ pub(super) fn pointer(
                 );
                 platform.window.request_redraw();
             }
-            Some(DiplomacyControl::Chat(row)) => toggle_chat_box(
-                frontend,
-                match_state,
-                process_assets,
-                &mut audio.sfx_player,
-                &view,
-                row,
-            ),
-            Some(DiplomacyControl::Allies(row)) => press_allies_box(
-                frontend,
-                match_state,
-                process_assets,
-                &mut audio.sfx_player,
-                &view,
-                row,
-            ),
+            Some(DiplomacyControl::Chat(row)) => {
+                let mut sounds = UiSounds::default();
+                toggle_chat_box(match_state, &mut sounds, &view, row);
+                play_ui_sounds(
+                    frontend,
+                    match_state,
+                    process_assets,
+                    &mut audio.sfx_player,
+                    sounds,
+                );
+            }
+            Some(DiplomacyControl::Allies(row)) => {
+                let mut sounds = UiSounds::default();
+                press_allies_box(match_state, &mut sounds, &view, row);
+                play_ui_sounds(
+                    frontend,
+                    match_state,
+                    process_assets,
+                    &mut audio.sfx_player,
+                    sounds,
+                );
+            }
             Some(DiplomacyControl::Taunts) => {
-                toggle_taunts_box(frontend, match_state, process_assets, &mut audio.sfx_player)
+                let mut sounds = UiSounds::default();
+                toggle_taunts_box(frontend, match_state, &mut sounds);
+                play_ui_sounds(
+                    frontend,
+                    match_state,
+                    process_assets,
+                    &mut audio.sfx_player,
+                    sounds,
+                );
             }
             _ => {}
         }
@@ -539,10 +561,8 @@ pub(super) fn pointer(
 /// so VERA, which draws the box from the mask, keeps no box state. A hidden
 /// or disabled box takes no click.
 fn press_allies_box(
-    frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     view: &DiplomacyView,
     row: usize,
 ) {
@@ -557,19 +577,8 @@ fn press_allies_box(
     }) else {
         return;
     };
-    play_checkbox_sound(frontend, match_state, process_assets, sfx_player);
+    sounds.push(UiSound::GuiCheckbox);
     ally(&mut match_state.sim_runtime, house);
-}
-
-fn play_checkbox_sound(
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-) {
-    App::play_shell_rules_sound(frontend, match_state, process_assets, sfx_player, |rules| {
-        rules.general.gui_checkbox_sound.as_deref()
-    });
 }
 
 /// `Ally 0x00731840`: queue EVENT_ALLY toward `house` for the player's
@@ -651,10 +660,8 @@ pub(crate) fn toggle_alliance_hotkey(frontend: &FrontendState, match_state: &mut
 /// (`0x0061670E..0x0061678B`); 0x73 writes it to the mask byte of the row's
 /// House (`0x0065827A..0x006582C3`). A hidden or disabled box takes no click.
 fn toggle_chat_box(
-    frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     view: &DiplomacyView,
     row: usize,
 ) {
@@ -674,7 +681,7 @@ fn toggle_chat_box(
         .match_presentation
         .chat
         .set_listens(index, !chat.checked);
-    play_checkbox_sound(frontend, match_state, process_assets, sfx_player);
+    sounds.push(UiSound::GuiCheckbox);
 }
 
 /// A press on the TauntsOn box: the checkbox proc flips it only for a press
@@ -685,8 +692,7 @@ fn toggle_chat_box(
 fn toggle_taunts_box(
     frontend: &mut FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
 ) {
     let mode = match_state.session_mode();
     let runtime = &mut frontend.multiplayer_shell_runtime;
@@ -694,7 +700,7 @@ fn toggle_taunts_box(
         return;
     };
     runtime.set_taunts_on(mode, !on);
-    play_checkbox_sound(frontend, match_state, process_assets, sfx_player);
+    sounds.push(UiSound::GuiCheckbox);
 }
 
 #[cfg(all(test, tests_app_input_d_z))]

@@ -26,6 +26,7 @@ use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::menu_page::MenuPageSpec;
 
 use crate::app::frontend::state::FrontendState;
+use crate::app::ui_sound::{UiSound, play_ui_sounds};
 use crate::render::gpu::GpuContext;
 pub(crate) use crate::ui::shell::slide::{
     ColumnDraw, PanelArt, ShellFrameWave, SlideColumn, WaveDirection,
@@ -433,11 +434,16 @@ pub(crate) fn drive_shell_entry(
             frontend.shell_status_line.reset();
             let wave = new_wave(&renderer.gpu, frontend, kind, WaveDirection::SlideIn);
             frontend.shell_first_paint_slide = Some(wave);
-            crate::app::App::play_shell_slide_in_sound(
+            // The first-paint slide-in cue ([AudioVisual] GUIMoveInSound,
+            // stock `MenuSlideIn`), once at the start of each allow-listed
+            // shell dialog's controls-reveal slide; silent while the key is
+            // empty or unset.
+            play_ui_sounds(
                 frontend,
                 match_state,
                 process_assets,
                 sfx_player,
+                UiSound::GuiMoveIn.into(),
             );
         }
     }
@@ -448,12 +454,17 @@ pub(crate) fn drive_shell_entry(
         return None;
     }
     frontend.shell_first_paint_slide = None;
-    // The slide-in's end cue precedes its SHOW completion (`0x00607F59`).
-    crate::app::App::play_shell_slide_completion_sound(
+    // The slide-in's end cue precedes its SHOW completion (`0x00607F59`):
+    // `ShellButtonSlideSound`, which the slide engine `0x006071E0` plays as
+    // a slide-in ends, before the dialog's SHOW completion `0x4EC`
+    // (`0x00607F46..0x00607F9B`); a slide-out ends with `0x4ED` and no
+    // sound. Stock rules leave the key empty, so this is silent there.
+    play_ui_sounds(
         frontend,
         match_state,
         process_assets,
         sfx_player,
+        UiSound::ShellButtonSlide.into(),
     );
     show_completion(
         renderer,

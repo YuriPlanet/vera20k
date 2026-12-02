@@ -12,6 +12,7 @@ use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::shell_lan::{self as lobby, LanJoinAcceptance, LanServiceEvent, LanServiceRequest};
 use crate::app::shell_network_setup::{self as setup, NetworkSetupEvent, NetworkSetupRequest};
 use crate::app::shell_route::ShellRoute;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::skirmish_launch::*;
 use crate::ui::lan_shell::{LanChatLine, LanGameRow, LanPlayerRow};
 use crate::ui::shell::geom::RectPx;
@@ -1259,17 +1260,25 @@ impl LanCapture {
                         self.settle(state);
                     }
                     target if target.guest() || target == LanTarget::Discovery => {
+                        let mut sounds = UiSounds::default();
                         lobby::service_event(
                             &state.renderer,
                             &mut state.frontend,
                             &mut state.match_state,
                             &state.process_assets,
-                            &mut state.audio.sfx_player,
+                            &mut sounds,
                             LanServiceEvent::Games(vec![LanGameRow {
                                 id: 1,
                                 name: self.human(true)?.name,
                                 open: true,
                             }]),
+                        );
+                        play_ui_sounds(
+                            &state.frontend,
+                            &state.match_state,
+                            &state.process_assets,
+                            &mut state.audio.sfx_player,
+                            sounds,
                         );
                         // The second row: 26 pixels down at 800x600.
                         let layout =
@@ -1277,12 +1286,13 @@ impl LanCapture {
                         let rect = layout.rect(crate::ui::lan_shell::GAMES).unwrap_or_default();
                         let down = (26.0 * layout.page.scale.factor()).round() as i32;
                         lobby_click(state, RectPx::new(rect.x + 8, rect.y + down, 4, 4));
+                        let mut sounds = UiSounds::default();
                         lobby::service_event(
                             &state.renderer,
                             &mut state.frontend,
                             &mut state.match_state,
                             &state.process_assets,
-                            &mut state.audio.sfx_player,
+                            &mut sounds,
                             LanServiceEvent::Players {
                                 game_id: Some(1),
                                 players: vec![LanPlayerRow {
@@ -1293,6 +1303,13 @@ impl LanCapture {
                                     accepted: true,
                                 }],
                             },
+                        );
+                        play_ui_sounds(
+                            &state.frontend,
+                            &state.match_state,
+                            &state.process_assets,
+                            &mut state.audio.sfx_player,
+                            sounds,
                         );
                         ensure!(
                             state
@@ -1352,16 +1369,24 @@ impl LanCapture {
                     self.target,
                     LanTarget::JoinDenied | LanTarget::JoinDeniedReturn
                 ) {
+                    let mut sounds = UiSounds::default();
                     lobby::service_event(
                         &state.renderer,
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
-                        &mut state.audio.sfx_player,
+                        &mut sounds,
                         LanServiceEvent::JoinDenied {
                             game_id: 1,
                             reason: 1,
                         },
+                    );
+                    play_ui_sounds(
+                        &state.frontend,
+                        &state.match_state,
+                        &state.process_assets,
+                        &mut state.audio.sfx_player,
+                        sounds,
                     );
                     self.event(frame, "controlled type8 reason1 after real Join");
                     self.phase = LanPhase::JoinDenied;
@@ -2483,25 +2508,41 @@ impl LanCapture {
                 } else {
                     state.match_state.input.cursor_x = 720.;
                     state.match_state.input.cursor_y = 556.;
+                    let mut sounds = UiSounds::default();
                     let (pressed, step) = App::handle_choose_map_modal_mouse_down(
                         &state.platform,
                         &state.renderer,
                         &mut state.frontend,
                         &state.match_state,
                         &state.process_assets,
+                        &mut sounds,
+                    );
+                    play_ui_sounds(
+                        &state.frontend,
+                        &state.match_state,
+                        &state.process_assets,
                         &mut state.audio.sfx_player,
+                        sounds,
                     );
                     if let Some(step) = step {
                         App::apply_step(state, step);
                     }
                     ensure!(pressed, "chooser Cancel press rejected");
+                    let mut sounds = UiSounds::default();
                     let step = App::handle_choose_map_modal_mouse_up(
                         &state.platform,
                         &state.renderer,
                         &mut state.frontend,
                         &state.match_state,
                         &state.process_assets,
+                        &mut sounds,
+                    );
+                    play_ui_sounds(
+                        &state.frontend,
+                        &state.match_state,
+                        &state.process_assets,
                         &mut state.audio.sfx_player,
+                        sounds,
                     );
                     if let Some(step) = step {
                         App::apply_step(state, step);
@@ -3124,12 +3165,20 @@ impl LanCapture {
                             &mut state.match_state.input,
                             rect,
                         );
+                        let mut sounds = UiSounds::default();
                         crate::app::input::coop_score::cursor_moved(
                             &state.renderer,
                             &mut state.frontend,
                             &state.match_state,
                             &state.process_assets,
+                            &mut sounds,
+                        );
+                        play_ui_sounds(
+                            &state.frontend,
+                            &state.match_state,
+                            &state.process_assets,
                             &mut state.audio.sfx_player,
+                            sounds,
                         );
                         crate::app::input::coop_score::mouse(state, MouseButton::Left, true);
                         crate::app::input::coop_score::mouse(state, MouseButton::Left, false);
@@ -3513,6 +3562,7 @@ impl LanCapture {
                     .and_then(|launch| launch.humans.get(1))
                     .map(|human| i32::from(human.slot.color_index))
                     .context("the peer's colour")?;
+                let mut sounds = UiSounds::default();
                 crate::app::input::chat::receive_packet(
                     &state.platform,
                     &state.renderer,
@@ -3520,11 +3570,18 @@ impl LanCapture {
                     &mut state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
-                    &mut state.audio.sfx_player,
+                    &mut sounds,
                     &state.persistence,
                     &peer,
                     color,
                     "gg",
+                );
+                play_ui_sounds(
+                    &state.frontend,
+                    &state.match_state,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    sounds,
                 );
                 let received = format!("{peer}:gg");
                 ensure!(
@@ -4187,36 +4244,52 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
     state.match_state.input.cursor_y = point.1 as f32;
     App::handle_skirmish_shell_mouse_move(state);
     if chooser {
+        let mut sounds = UiSounds::default();
         let (_, step) = App::handle_choose_map_modal_mouse_down(
             &state.platform,
             &state.renderer,
             &mut state.frontend,
             &state.match_state,
             &state.process_assets,
+            &mut sounds,
+        );
+        play_ui_sounds(
+            &state.frontend,
+            &state.match_state,
+            &state.process_assets,
             &mut state.audio.sfx_player,
+            sounds,
         );
         if let Some(step) = step {
             App::apply_step(state, step);
         }
+        let mut sounds = UiSounds::default();
         let step = App::handle_choose_map_modal_mouse_up(
             &state.platform,
             &state.renderer,
             &mut state.frontend,
             &state.match_state,
             &state.process_assets,
+            &mut sounds,
+        );
+        play_ui_sounds(
+            &state.frontend,
+            &state.match_state,
+            &state.process_assets,
             &mut state.audio.sfx_player,
+            sounds,
         );
         if let Some(step) = step {
             App::apply_step(state, step);
         }
     } else {
+        let mut sounds = UiSounds::default();
         App::handle_random_map_setup_mouse_down(
             &state.platform.window,
             &state.renderer,
             &mut state.frontend,
             &state.match_state,
-            &state.process_assets,
-            &mut state.audio.sfx_player,
+            &mut sounds,
         );
         let steps = App::handle_random_map_setup_mouse_up(
             &state.platform,
@@ -4224,7 +4297,14 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
             &mut state.frontend,
             &mut state.match_state,
             &mut state.process_assets,
+            &mut sounds,
+        );
+        play_ui_sounds(
+            &state.frontend,
+            &state.match_state,
+            &state.process_assets,
             &mut state.audio.sfx_player,
+            sounds,
         );
         for step in steps {
             App::apply_step(state, step);

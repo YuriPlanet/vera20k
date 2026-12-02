@@ -93,6 +93,7 @@ use reads::{ClientView, LocalFacts};
 use storage::Storage;
 use tree::UiTree;
 
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 pub(crate) use crate::sim::ext_modules::client_reads::Viewer;
 
 /// Module log lines shown in the console per module and render frame; the
@@ -873,6 +874,7 @@ fn post_lines(state: &mut AppState, lines: Vec<(String, bool)>) {
     for (line, fault) in lines {
         if fault {
             let text = crate::i18n::tr_fill("VERA:ModuleStopped", &[("reason", &line)]);
+            let mut sounds = UiSounds::default();
             crate::app::input::messages::post_chat_line(
                 &state.platform,
                 &state.renderer,
@@ -880,11 +882,19 @@ fn post_lines(state: &mut AppState, lines: Vec<(String, bool)>) {
                 &state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
-                &mut state.audio.sfx_player,
+                &mut sounds,
                 &state.persistence,
                 &name,
                 &text, [1.0, 0.4, 0.4]);
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                sounds,
+            );
         } else {
+            let mut sounds = UiSounds::default();
             crate::app::input::messages::post_chat_line(
                 &state.platform,
                 &state.renderer,
@@ -892,10 +902,17 @@ fn post_lines(state: &mut AppState, lines: Vec<(String, bool)>) {
                 &state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
-                &mut state.audio.sfx_player,
+                &mut sounds,
                 &state.persistence,
                 &name,
                 &line, [1.0, 0.8, 0.4]);
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                sounds,
+            );
         }
     }
 }

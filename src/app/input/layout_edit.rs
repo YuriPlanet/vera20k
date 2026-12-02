@@ -34,7 +34,7 @@ use crate::app::presentation::text_hud::{self, TextHud};
 use crate::app::presentation::{field_parts, layout_parts, sidebar_render};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::render::batch::SpriteInstance;
 use crate::ui::added_parts::{AddedKind, Holder};
 use crate::ui::field_layout::{Along, FieldPart, Hold};
@@ -150,6 +150,7 @@ pub(crate) fn toggle(
             false,
         );
     } else {
+        let mut sounds = UiSounds::default();
         start(
             platform,
             renderer,
@@ -157,8 +158,15 @@ pub(crate) fn toggle(
             frontend,
             match_state,
             process_assets,
-            &mut audio.sfx_player,
+            &mut sounds,
             persistence,
+        );
+        play_ui_sounds(
+            frontend,
+            match_state,
+            process_assets,
+            &mut audio.sfx_player,
+            sounds,
         );
     }
 }
@@ -172,7 +180,7 @@ pub(crate) fn start(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     if frontend.screen != crate::ui::game_screen::GameScreen::InGame
@@ -200,7 +208,7 @@ pub(crate) fn start(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         crate::app::input::messages::LayoutEditLine::On,
     );
@@ -264,6 +272,7 @@ fn finish(
             persistence,
         );
     }
+    let mut sounds = UiSounds::default();
     crate::app::input::messages::post_layout_edit(
         platform,
         renderer,
@@ -271,13 +280,20 @@ fn finish(
         frontend,
         match_state,
         process_assets,
-        &mut audio.sfx_player,
+        &mut sounds,
         persistence,
         if save {
             crate::app::input::messages::LayoutEditLine::Saved
         } else {
             crate::app::input::messages::LayoutEditLine::Cancelled
         },
+    );
+    play_ui_sounds(
+        frontend,
+        match_state,
+        process_assets,
+        &mut audio.sfx_player,
+        sounds,
     );
 }
 

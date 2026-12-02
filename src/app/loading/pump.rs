@@ -10,6 +10,7 @@
 //! in the private `tests` child.
 
 mod render;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 pub(crate) use render::push_progress_meter;
 
 #[cfg(all(test, tests_app))]
@@ -3446,6 +3447,7 @@ fn advance_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<
             log::debug!(target: "vera20k::loading_attempt", "install_begin show_progress={show_progress}");
             super::transitions::finish_fresh_scenario_read(state, *result);
             for destroyed in disconnected {
+                let mut sounds = UiSounds::default();
                 crate::app::match_runtime::network_match::post_connection_line(
                     &state.platform,
                     &state.renderer,
@@ -3453,9 +3455,16 @@ fn advance_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<
                     &state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
-                    &mut state.audio.sfx_player,
+                    &mut sounds,
                     &state.persistence,
                     destroyed,
+                );
+                play_ui_sounds(
+                    &state.frontend,
+                    &state.match_state,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    sounds,
                 );
             }
             log::debug!(target: "vera20k::loading_attempt", "install_end screen={:?} assets_available={} accepted={}", state.frontend.screen, state.process_assets.is_available(), state.match_state.startup.accepted().is_some());

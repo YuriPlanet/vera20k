@@ -9,6 +9,7 @@ use super::{
     wire,
 };
 use crate::app::shell_network_setup::NetworkSetupEvent;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::app::{App, AppState};
 use crate::i18n::tr;
 use crate::ui::wol_account::AccountSuccess;
@@ -559,6 +560,7 @@ pub(super) fn apply_response(
             if let Some((line, target, reply)) =
                 service.translations.reply(id, outcome, Instant::now())
             {
+                let mut sounds = UiSounds::default();
                 super::translation::show(
                     &mut state.frontend,
                     &state.platform,
@@ -566,11 +568,18 @@ pub(super) fn apply_response(
                     &state.process_assets,
                     &state.renderer,
                     &state.diag,
-                    &mut state.audio.sfx_player,
+                    &mut sounds,
                     &state.persistence,
                     line,
                     target,
                     &reply,
+                );
+                play_ui_sounds(
+                    &state.frontend,
+                    &state.match_state,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    sounds,
                 );
             }
         }

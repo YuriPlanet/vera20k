@@ -11,7 +11,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::ui_sound::UiSounds;
 use crate::map::entities::EntityCategory;
 use crate::sim::command::Command;
 use crate::sim::world::ControlProjection;
@@ -27,7 +27,7 @@ pub(super) fn queue_stop_for_selected(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     let sim = match_state.sim_runtime.runtime().map(|rt| &rt.simulation);
@@ -67,7 +67,7 @@ pub(super) fn queue_stop_for_selected(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         selected_ids.len(),
     ) {
@@ -157,7 +157,7 @@ pub(super) fn queue_guard_for_selected(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     if match_state.input.planning.active() {
@@ -192,7 +192,7 @@ pub(super) fn queue_guard_for_selected(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         selected.len(),
     ) {
@@ -223,7 +223,7 @@ pub(super) fn queue_scatter_for_selected(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     let selected = selected_stable_ids_in_order(
@@ -266,7 +266,7 @@ pub(super) fn queue_scatter_for_selected(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         selected.len(),
     ) {
@@ -379,7 +379,7 @@ pub(super) fn queue_deploy_undeploy_for_selected(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     let selected_ids = selected_stable_ids_in_order(
@@ -395,7 +395,7 @@ pub(super) fn queue_deploy_undeploy_for_selected(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         selected_ids.len(),
     ) {
@@ -461,7 +461,7 @@ pub(super) fn queue_deploy_undeploy_for_selected(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             &owner,
             cmd,

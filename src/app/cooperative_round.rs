@@ -30,6 +30,7 @@ use crate::app::match_runtime::network_match::participant_name;
 use crate::app::match_runtime::session::{
     CooperativeRoundEvent, CooperativeRoundStep, MatchSession, SessionMode,
 };
+use crate::app::ui_sound::UiSounds;
 use crate::app::{App, AppState, GameScreen};
 use crate::ui::coop_score_shell::{CoopScoreAction, CoopScoreModel, CoopScorePage};
 use crate::ui::lan_shell::LanChatLine;
@@ -72,7 +73,7 @@ pub(crate) fn mission_ended(
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
-    sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &crate::app::persistence::PersistenceState,
     elapsed_ticks: i32,
 ) {
@@ -122,7 +123,7 @@ pub(crate) fn mission_ended(
                 frontend,
                 match_state,
                 process_assets,
-                sfx_player,
+                sounds,
                 persistence,
                 saved,
             );

@@ -7,7 +7,6 @@
 
 use vera20k_gui::{Gui, InputEvent, MouseButton, NodeId, NodeKind, NodeSpec};
 
-use crate::app::App;
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
@@ -17,7 +16,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::ui_sound::UiSounds;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::descriptor::DialogResourceId;
@@ -145,16 +144,15 @@ impl InGameDialog {
     }
 
     /// One pointer message at the shell cursor (`down`: `None` moves),
-    /// [`route`]d on the dialog's controller, its cues played; returns the
-    /// rest.
+    /// [`route`]d on the dialog's controller, its cues' sounds put in
+    /// `sounds`; returns the rest.
     pub(crate) fn route(
         &self,
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &FrontendState,
         match_state: &mut MatchState,
-        process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        sounds: &mut UiSounds,
         persistence: &PersistenceState,
         down: Option<bool>,
         nodes: impl FnOnce() -> NodeSpec,
@@ -176,7 +174,7 @@ impl InGameDialog {
         if self.own_checkbox_sound {
             events.retain(|event| *event != PageEvent::Cue(page::PageCue::Checkbox));
         }
-        play_cues(frontend, match_state, process_assets, sfx_player, events)
+        take_cues(sounds, events)
     }
 }
 
@@ -295,21 +293,14 @@ pub(crate) fn in_game_pointer(
     }
 }
 
-/// Plays the cues among `events` (an enabled button's GUIMainButtonSound at
-/// mouse down, `0x0061374B`) and returns the rest.
-pub(crate) fn play_cues(
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    events: Vec<PageEvent>,
-) -> Vec<PageEvent> {
+/// Moves the sounds of the cues among `events` (an enabled button's
+/// GUIMainButtonSound at mouse down, `0x0061374B`) into `sounds` and returns
+/// the rest.
+pub(crate) fn take_cues(sounds: &mut UiSounds, events: Vec<PageEvent>) -> Vec<PageEvent> {
     let mut rest = Vec::with_capacity(events.len());
     for event in events {
         match event {
-            PageEvent::Cue(cue) => {
-                App::play_page_cue(frontend, match_state, process_assets, sfx_player, cue)
-            }
+            PageEvent::Cue(cue) => sounds.push(cue.into()),
             event => rest.push(event),
         }
     }

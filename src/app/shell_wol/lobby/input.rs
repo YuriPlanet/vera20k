@@ -13,6 +13,7 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_wol::WolVisit;
+use crate::app::ui_sound::{UiSound, play_ui_sounds};
 use crate::render::gpu::GpuContext;
 
 /// Puts `0x113`'s children and the open popup's on their layouts, the
@@ -101,12 +102,12 @@ pub(super) fn takes_input(frontend: &FrontendState) -> bool {
 fn apply(state: &mut AppState, effects: Vec<WolLobbyEffect>) {
     for effect in effects {
         match effect {
-            WolLobbyEffect::Cue(cue) => App::play_page_cue(
+            WolLobbyEffect::Cue(cue) => play_ui_sounds(
                 &state.frontend,
                 &state.match_state,
                 &state.process_assets,
                 &mut state.audio.sfx_player,
-                cue,
+                UiSound::from(cue).into(),
             ),
             WolLobbyEffect::Card(name) => super::player_card::opened(
                 state.frontend.wol.as_mut(),

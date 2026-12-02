@@ -18,6 +18,7 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::ui_sound::{UiSound, UiSounds};
 use crate::ui::shell::saved_file_input::{self, BrowserInputResult};
 use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::config::GameConfig;
@@ -443,7 +444,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        sounds: &mut UiSounds,
         results: Vec<BrowserInputResult<SavedSeedFile>>,
     ) {
         for result in results {
@@ -463,9 +464,7 @@ impl App {
                     process_assets,
                     answer,
                 ),
-                BrowserInputResult::Cue(cue) => {
-                    Self::play_page_cue(frontend, match_state, process_assets, sfx_player, cue)
-                }
+                BrowserInputResult::Cue(cue) => sounds.push(UiSound::from(cue)),
             }
         }
     }
@@ -476,7 +475,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        sounds: &mut UiSounds,
         code: Option<KeyCode>,
         text: Option<&str>,
     ) {
@@ -488,7 +487,7 @@ impl App {
                 frontend,
                 match_state,
                 process_assets,
-                sfx_player,
+                sounds,
                 results,
             );
         }
@@ -502,7 +501,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        sounds: &mut UiSounds,
         down: Option<bool>,
     ) -> bool {
         let Some(layout) = Self::saved_seed_layout(renderer, frontend) else {
@@ -521,7 +520,7 @@ impl App {
                 frontend,
                 match_state,
                 process_assets,
-                sfx_player,
+                sounds,
                 results,
             );
         }
@@ -536,7 +535,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        sounds: &mut UiSounds,
         pointer_moved: bool,
     ) {
         if pointer_moved {
@@ -546,7 +545,7 @@ impl App {
                 frontend,
                 match_state,
                 process_assets,
-                sfx_player,
+                sounds,
                 None,
             );
         }

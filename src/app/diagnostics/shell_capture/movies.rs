@@ -6,6 +6,7 @@
 use super::*;
 use crate::app::App;
 use crate::app::shell_route::ShellRoute;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::ui::campaign_shell::CampaignSide;
 use serde_json::{Value, json};
 
@@ -570,6 +571,7 @@ impl MoviesCapture {
                 .context("initial save control has no local player")?;
             // The ordinary Options producer queues this before the admitted
             // frame. The automatic file must contain its consumed value.
+            let mut sounds = UiSounds::default();
             crate::app::input::commands::schedule_command(
                 &state.platform,
                 &state.renderer,
@@ -577,10 +579,17 @@ impl MoviesCapture {
                 &state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
-                &mut state.audio.sfx_player,
+                &mut sounds,
                 &state.persistence,
                 &owner,
                 crate::sim::command::Command::SetGameSpeed { speed: 2 },
+            );
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                sounds,
             );
             crate::app::match_runtime::sim_tick::advance_in_game_runtime_exact_step(state)?;
             self.route.push(
@@ -1543,14 +1552,21 @@ impl MoviesCapture {
                     // The list's pointer handler, its step applied at the call
                     // as the routing applies it.
                     let list_mouse = |state: &mut AppState, down: Option<bool>| {
+                        let mut sounds = UiSounds::default();
                         let step = App::handle_movie_list_mouse(
                             &state.renderer.gpu,
                             &mut state.frontend,
                             &state.match_state,
-                            &state.process_assets,
-                            &mut state.audio.sfx_player,
+                            &mut sounds,
                             state.persistence.options_profile.wide_main_menu,
                             down,
+                        );
+                        play_ui_sounds(
+                            &state.frontend,
+                            &state.match_state,
+                            &state.process_assets,
+                            &mut state.audio.sfx_player,
+                            sounds,
                         );
                         if let Some(step) = step {
                             App::apply_step(state, step);

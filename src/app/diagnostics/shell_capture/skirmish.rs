@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::App;
 use crate::app::shell_route::ShellRoute;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::skirmish_launch::LaunchCountry;
 use serde_json::{Value, json};
 
@@ -748,7 +749,7 @@ impl SkirmishCapture {
         frontend: &FrontendState,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        sounds: &mut UiSounds,
         persistence: &PersistenceState,
         frame: u32,
     ) -> Result<()> {
@@ -789,7 +790,7 @@ impl SkirmishCapture {
                 frontend,
                 match_state,
                 process_assets,
-                sfx_player,
+                sounds,
                 persistence,
                 &owner,
                 crate::sim::command::Command::DeployMcv { entity_id: mcv },
@@ -808,7 +809,7 @@ impl SkirmishCapture {
                 frontend,
                 match_state,
                 process_assets,
-                sfx_player,
+                sounds,
                 persistence,
                 &owner,
                 crate::sim::command::Command::SellBuilding { entity_id: yard },
@@ -932,13 +933,14 @@ impl SkirmishCapture {
             )
             .back;
             Self::set_pointer(&mut state.match_state.input, centre(back));
+            let mut sounds = UiSounds::default();
             App::saved_seed_browser_pointer(
                 state.platform.game_config.as_ref(),
                 &state.renderer,
                 &mut state.frontend,
                 &mut state.match_state,
                 &mut state.process_assets,
-                &mut state.audio.sfx_player,
+                &mut sounds,
                 Some(true),
             );
             App::saved_seed_browser_pointer(
@@ -947,8 +949,15 @@ impl SkirmishCapture {
                 &mut state.frontend,
                 &mut state.match_state,
                 &mut state.process_assets,
-                &mut state.audio.sfx_player,
+                &mut sounds,
                 Some(false),
+            );
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                sounds,
             );
             Self::set_pointer(&mut state.match_state.input, self.rest_point());
             self.pointer_rested = true;
@@ -983,13 +992,13 @@ impl SkirmishCapture {
         if let Some((point, action)) = press {
             Self::set_pointer(&mut state.match_state.input, point);
             App::handle_skirmish_shell_mouse_move(state);
+            let mut sounds = UiSounds::default();
             App::handle_random_map_setup_mouse_down(
                 &state.platform.window,
                 &state.renderer,
                 &mut state.frontend,
                 &state.match_state,
-                &state.process_assets,
-                &mut state.audio.sfx_player,
+                &mut sounds,
             );
             let steps = App::handle_random_map_setup_mouse_up(
                 &state.platform,
@@ -997,7 +1006,14 @@ impl SkirmishCapture {
                 &mut state.frontend,
                 &mut state.match_state,
                 &mut state.process_assets,
+                &mut sounds,
+            );
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
+                &state.process_assets,
                 &mut state.audio.sfx_player,
+                sounds,
             );
             for step in steps {
                 App::apply_step(state, step);
@@ -1051,13 +1067,13 @@ impl SkirmishCapture {
         if let Some((point, action)) = press {
             Self::set_pointer(&mut state.match_state.input, point);
             App::handle_skirmish_shell_mouse_move(state);
+            let mut sounds = UiSounds::default();
             App::handle_random_map_setup_mouse_down(
                 &state.platform.window,
                 &state.renderer,
                 &mut state.frontend,
                 &state.match_state,
-                &state.process_assets,
-                &mut state.audio.sfx_player,
+                &mut sounds,
             );
             let steps = App::handle_random_map_setup_mouse_up(
                 &state.platform,
@@ -1065,7 +1081,14 @@ impl SkirmishCapture {
                 &mut state.frontend,
                 &mut state.match_state,
                 &mut state.process_assets,
+                &mut sounds,
+            );
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
+                &state.process_assets,
                 &mut state.audio.sfx_player,
+                sounds,
             );
             for step in steps {
                 App::apply_step(state, step);
@@ -1630,13 +1653,13 @@ impl SkirmishCapture {
                             RANDOM_MAP_TERRAIN_ARROW_POINT,
                         );
                         App::handle_skirmish_shell_mouse_move(state);
+                        let mut sounds = UiSounds::default();
                         App::handle_random_map_setup_mouse_down(
                             &state.platform.window,
                             &state.renderer,
                             &mut state.frontend,
                             &state.match_state,
-                            &state.process_assets,
-                            &mut state.audio.sfx_player,
+                            &mut sounds,
                         );
                         let steps = App::handle_random_map_setup_mouse_up(
                             &state.platform,
@@ -1644,7 +1667,14 @@ impl SkirmishCapture {
                             &mut state.frontend,
                             &mut state.match_state,
                             &mut state.process_assets,
+                            &mut sounds,
+                        );
+                        play_ui_sounds(
+                            &state.frontend,
+                            &state.match_state,
+                            &state.process_assets,
                             &mut state.audio.sfx_player,
+                            sounds,
                         );
                         for step in steps {
                             App::apply_step(state, step);
@@ -1682,13 +1712,13 @@ impl SkirmishCapture {
                         // Cancel through the dialog's production handlers.
                         Self::set_pointer(&mut state.match_state.input, RANDOM_MAP_CANCEL_POINT);
                         App::handle_skirmish_shell_mouse_move(state);
+                        let mut sounds = UiSounds::default();
                         App::handle_random_map_setup_mouse_down(
                             &state.platform.window,
                             &state.renderer,
                             &mut state.frontend,
                             &state.match_state,
-                            &state.process_assets,
-                            &mut state.audio.sfx_player,
+                            &mut sounds,
                         );
                         let steps = App::handle_random_map_setup_mouse_up(
                             &state.platform,
@@ -1696,7 +1726,14 @@ impl SkirmishCapture {
                             &mut state.frontend,
                             &mut state.match_state,
                             &mut state.process_assets,
+                            &mut sounds,
+                        );
+                        play_ui_sounds(
+                            &state.frontend,
+                            &state.match_state,
+                            &state.process_assets,
                             &mut state.audio.sfx_player,
+                            sounds,
                         );
                         for step in steps {
                             App::apply_step(state, step);
@@ -1921,17 +1958,28 @@ impl SkirmishCapture {
                     self.phase = Phase::Defeating;
                 }
             }
-            (Phase::Defeating, _) => self.lose_the_game(
-                &state.platform,
-                &state.renderer,
-                &state.diag,
-                &state.frontend,
-                &mut state.match_state,
-                &state.process_assets,
-                &mut state.audio.sfx_player,
-                &state.persistence,
-                frame,
-            )?,
+            (Phase::Defeating, _) => {
+                let mut sounds = UiSounds::default();
+                let lost = self.lose_the_game(
+                    &state.platform,
+                    &state.renderer,
+                    &state.diag,
+                    &state.frontend,
+                    &mut state.match_state,
+                    &state.process_assets,
+                    &mut sounds,
+                    &state.persistence,
+                    frame,
+                );
+                play_ui_sounds(
+                    &state.frontend,
+                    &state.match_state,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
+                lost?
+            }
             (Phase::Scoring, PresentedShell::Score) if Self::score_settled(&state.frontend) => {
                 if self.loading == Some(LoadingTarget::DefeatContinue) {
                     // Continue through the page's production handlers.
@@ -2441,24 +2489,40 @@ mod tests {
 pub(super) fn click_chooser(state: &mut AppState, point: (i32, i32)) {
     state.match_state.input.cursor_x = point.0 as f32;
     state.match_state.input.cursor_y = point.1 as f32;
+    let mut sounds = UiSounds::default();
     let (_, step) = App::handle_choose_map_modal_mouse_down(
         &state.platform,
         &state.renderer,
         &mut state.frontend,
         &state.match_state,
         &state.process_assets,
+        &mut sounds,
+    );
+    play_ui_sounds(
+        &state.frontend,
+        &state.match_state,
+        &state.process_assets,
         &mut state.audio.sfx_player,
+        sounds,
     );
     if let Some(step) = step {
         App::apply_step(state, step);
     }
+    let mut sounds = UiSounds::default();
     let step = App::handle_choose_map_modal_mouse_up(
         &state.platform,
         &state.renderer,
         &mut state.frontend,
         &state.match_state,
         &state.process_assets,
+        &mut sounds,
+    );
+    play_ui_sounds(
+        &state.frontend,
+        &state.match_state,
+        &state.process_assets,
         &mut state.audio.sfx_player,
+        sounds,
     );
     if let Some(step) = step {
         App::apply_step(state, step);

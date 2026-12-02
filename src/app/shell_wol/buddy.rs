@@ -25,11 +25,11 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_main_menu::ClientStep;
 use crate::app::shell_wol::WolVisit;
+use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::app::{App, AppState};
-use crate::audio::sfx::SfxPlayer;
 use crate::render::gpu::GpuContext;
 use crate::ui::shell::controller::DialogController;
-use crate::ui::shell::page::{PageCue, PageEvent};
+use crate::ui::shell::page::PageEvent;
 use crate::ui::wol_buddy::*;
 use crate::ui::wol_login::WolAccountGlobals;
 use crate::ui::wol_shell::WolMode;
@@ -635,23 +635,15 @@ pub(super) fn cursor_moved(
     frontend: &mut FrontendState,
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
     renderer: &RendererState,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
 ) {
     if add_open(frontend.wol.as_ref()) {
         sync_add(&mut frontend.shell_controller, renderer);
     } else {
         sync(frontend, renderer);
     }
-    leaf::pointer(
-        frontend,
-        window,
-        match_state,
-        process_assets,
-        sfx_player,
-        Pointer::Move,
-    );
+    leaf::pointer(frontend, window, match_state, sounds, Pointer::Move);
 }
 
 pub(super) fn mouse(state: &mut AppState, pressed: bool) {
@@ -661,14 +653,22 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
     let at = if pressed { Pointer::Down } else { Pointer::Up };
     if add_open(state.frontend.wol.as_ref()) {
         sync_add(&mut state.frontend.shell_controller, &state.renderer);
-        for event in leaf::pointer(
+        let mut sounds = UiSounds::default();
+        let events = leaf::pointer(
             &mut state.frontend,
             &state.platform.window,
             &state.match_state,
+            &mut sounds,
+            at,
+        );
+        play_ui_sounds(
+            &state.frontend,
+            &state.match_state,
             &state.process_assets,
             &mut state.audio.sfx_player,
-            at,
-        ) {
+            sounds,
+        );
+        for event in events {
             if let PageEvent::Activated(id) = event
                 && let Some(action) =
                     WolAddBuddy::activate(&mut state.frontend.shell_controller, id)
@@ -682,13 +682,20 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
         return;
     }
     present(&mut state.frontend, &state.process_assets, &state.renderer);
+    let mut sounds = UiSounds::default();
     let events = leaf::pointer(
         &mut state.frontend,
         &state.platform.window,
         &state.match_state,
+        &mut sounds,
+        at,
+    );
+    play_ui_sounds(
+        &state.frontend,
+        &state.match_state,
         &state.process_assets,
         &mut state.audio.sfx_player,
-        at,
+        sounds,
     );
     for event in events {
         let Some(ui) = page_mut(state.frontend.wol.as_mut()).map(|dialog| &mut dialog.ui) else {
@@ -696,12 +703,12 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
         };
         let (action, doubled) = match event {
             PageEvent::Cue(cue) => {
-                App::play_page_cue(
+                play_ui_sounds(
                     &state.frontend,
                     &state.match_state,
                     &state.process_assets,
                     &mut state.audio.sfx_player,
-                    cue,
+                    UiSound::from(cue).into(),
                 );
                 continue;
             }
@@ -712,12 +719,12 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
             _ => continue,
         };
         if doubled {
-            App::play_page_cue(
+            play_ui_sounds(
                 &state.frontend,
                 &state.match_state,
                 &state.process_assets,
                 &mut state.audio.sfx_player,
-                PageCue::ListClick,
+                UiSound::GenericClick.into(),
             );
         }
         if let Some(action) = action {

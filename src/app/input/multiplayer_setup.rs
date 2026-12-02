@@ -7,11 +7,12 @@ use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::app::{App, AppState};
 use crate::render::gpu::GpuContext;
 use crate::ui::multiplayer_setup::*;
 use crate::ui::shell::controller::DialogController;
-use crate::ui::shell::page::{PageCue, PageEvent};
+use crate::ui::shell::page::PageEvent;
 use crate::util::time::Instant;
 use winit::event::{KeyEvent, MouseButton};
 use winit::keyboard::{KeyCode, PhysicalKey};
@@ -475,13 +476,16 @@ fn handle_events(state: &mut AppState, view: &SetupView) {
     if state.frontend.multiplayer_setup.is_none() {
         return;
     }
-    for event in App::shell_page_events(
-        &mut state.frontend,
+    let mut sounds = UiSounds::default();
+    let events = App::shell_page_events(&mut state.frontend, &mut sounds, false);
+    play_ui_sounds(
+        &state.frontend,
         &state.match_state,
         &state.process_assets,
         &mut state.audio.sfx_player,
-        false,
-    ) {
+        sounds,
+    );
+    for event in events {
         match event {
             PageEvent::Activated(crate::ui::shell::modal::control::OK) => {
                 crate::app::shell_network_setup::acknowledge_notice(state)
@@ -505,12 +509,12 @@ fn handle_events(state: &mut AppState, view: &SetupView) {
                     .zip(header)
                     .and_then(|(row, header)| Some((row, view.drop_group(row, header)?)));
                 if let Some((row, group)) = group {
-                    App::play_page_cue(
+                    play_ui_sounds(
                         &state.frontend,
                         &state.match_state,
                         &state.process_assets,
                         &mut state.audio.sfx_player,
-                        PageCue::Button,
+                        UiSound::GuiMainButton.into(),
                     );
                     crate::app::shell_network_setup::apply_action(
                         state,
@@ -612,13 +616,20 @@ pub(crate) fn cursor_moved(state: &mut AppState) {
         return;
     }
     if crate::app::shell_wol::page::open(state.frontend.wol.as_ref()) {
+        let mut sounds = UiSounds::default();
         crate::app::shell_wol::page::cursor_moved(
             &mut state.frontend,
             &state.platform.window,
             &state.match_state,
-            &state.process_assets,
             &state.renderer,
+            &mut sounds,
+        );
+        play_ui_sounds(
+            &state.frontend,
+            &state.match_state,
+            &state.process_assets,
             &mut state.audio.sfx_player,
+            sounds,
         );
         return;
     }
@@ -670,14 +681,22 @@ pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
         return;
     }
     if crate::app::shell_wol::page::open(state.frontend.wol.as_ref()) {
+        let mut sounds = UiSounds::default();
         crate::app::shell_wol::page::mouse(
             &mut state.frontend,
             &mut state.platform,
             &mut state.match_state,
             &state.process_assets,
             &state.renderer,
-            &mut state.audio,
+            &mut sounds,
             pressed,
+        );
+        play_ui_sounds(
+            &state.frontend,
+            &state.match_state,
+            &state.process_assets,
+            &mut state.audio.sfx_player,
+            sounds,
         );
         return;
     }

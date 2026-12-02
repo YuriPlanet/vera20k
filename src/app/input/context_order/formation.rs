@@ -11,7 +11,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::ui_sound::UiSounds;
 use crate::map::entities::EntityCategory;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::CommandEnvelope;
@@ -102,7 +102,7 @@ pub(crate) fn queue_formation_line(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     path: &crate::app::input::formation_line::FormationPath,
 ) -> bool {
@@ -194,7 +194,7 @@ pub(crate) fn queue_formation_line(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         queued,
         current_objects.first().copied(),
@@ -223,7 +223,7 @@ pub(crate) fn toggle_formation_lock(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     let current_objects = selected_stable_ids_in_order(
@@ -261,7 +261,7 @@ pub(crate) fn toggle_formation_lock(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         locked,
         units.len(),
