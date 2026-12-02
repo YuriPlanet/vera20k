@@ -35,6 +35,7 @@
 - 术语表统一：德语 399 处（`Staffel`→`Relay-Server`、`Bewegungsapparat`→`Locomotor`、`Häkchen`→`Tick`、`Veranstaltung`→`Ereignis`、`Unterschrift`→`Signatur`、`Repräsentantenhaus`→`Haus` 等），中文 742 处（零售／库存／股票→原版、客串／浮雕→图标、接力→中继、刻度→tick、播放器／球员→玩家、计算机房→电脑阵营 等）；代码跨度内不动。
 - 德文分号大小写：119 篇 652 处句中小写。
 - 第三轮术语与分号：德语 9 篇（`Staaten`→`Zustände`、`pro Rahmen`→`pro Frame`、5 处分号后非名词小写），中文 9 篇（`技术类型`→`TechnoType`）。
+- 第一百五十二轮：`de/gui-library-impl.md`（3 句）与 `de/ares-tiberium.md`（3 句）。gui 页拖动段拆三句（阈值判定、关闭下拉并发 `DragStarted`、`DragMoved` 的 `target` 定义）；`WheelPicks` 段拆两句；列表条目拆两句并补回被截断的「kein Ereignis」。tiberium 页链式反应段拆三句，理清「verliert die Hälfte ihrer Dichte」与 `Apply_area_damage` 的关系；精炼厂支付段拆四句，把「mit **keine Punktzahl**」改为「ohne **Punktzahl**」；原版分支段拆两句，`Spend_Money's drain` 改 `Spend_Moneys Drain`。复核两页 >60 词句 6→0。
 - 第一百五十一轮：`de/ares-emp.md`（3 句）与 `de/ghidra-workflow.md`（1 句）。EMP 首击效果段拆三句，把 `Feuerwerfer` 误译改回 `Schützen`，并给 `Harmless`／`Hunt` 补代码标记；`DisableEMPEffect100627F0` 的 Fuß-Zweig 段拆五句，分清「fahrerlos／Harvester 或 ResourceGatherer／sonstiger Foot」三种排队行为；`Deployer=` 段拆三句，修「der Klick löst aus es」为「Der Klick führt ihn aus」，补「online wie offline」。ghidra 页把「Jeder zeigt an, was der native Code anzeigt」改为「Jeder dieser Aufrufe gibt an, was der native Code weitergibt」，拆两句并去掉双重否定「was nichts davon … nicht übereinstimmt」；顺修「Jedes ist `__thiscall`」→「Jeder …」，重写「Ein Aufruf „none of this settle“ …」残句。复核两页 >60 词句 4→0。
 - 第一百五十轮：`de/spawn.md`（4 句）与 `de/scale-benchmark.md`（3 句）。spawn 的探测报告段拆三句；`files` 分项拆四句；`settings` 段拆两句，修掉被「z. B.」截断后残留的 `B.` 残句，并把「die Optionen wechseln die Spielabläufe」改为「die das Spiel ausführt」。scale 页：client frame 段拆三句，修「der Schwanz des Ticks und der Frame und die Welt kopieren die Blätter」为「der Schwanz des Ticks sowie die Kopie von Frame und Welt, die der nächste Tick zum Zeichnen hinterlässt」；仅图片粒子段拆四句；团队回合段拆两句。复核两页 >60 词句 7→0。
 - 第一百四十九轮：`de/ares-superweapon-types.md`（3 句）与 `de/ares.md`（2 句）超长句拆写。Dominator 段拆四句，区分 Zustandsmaschine、Schlag 与 Capture 三层，补回「den die SW-Filter und … zulassen」；Chrono 段拆三句，把「Andernfalls kehrt es dorthin zurück, wo es stand」改为「Findet sich keine solche Zelle …」；DropPod 段拆六句，重写被压成一句的「RandomRanged(radius, 2 * radius) … entlang einer Verkleidung Ein roher Draw」，明确半径夹取、朝向夹取与 Foot-Zelle 的选择顺序；`ares.md` 首段拆三句，修 `Saitentabellen`→`String-Tabellen`、`Scharmützelgranate`→`Scharmützel-Shell`、`ein späteres Schlüsselgewinnen`→`der spätere Schlüssel gewinnt`；libi 条目由 106 词拆四句，保留全部类型名与钩子链。复核两页 >60 词句 5→0。
@@ -4599,7 +4600,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/Networking.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`, so each player reaches the other only `、`, then the host with`、`. Run the guest with`、`and the guest with`
+  - 译文缺少行内代码：`, so each player reaches the other only `、`. Run the guest with`、`, then the host with`、`and the guest with`
   - 译文缺少源文链接目标：../services/relay/README.md、../tools/spawn/README.md、wasm-net.en.md#lan-wasm-lan
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -4645,7 +4646,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/Networking.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`, so each player reaches the other only `、`, then the host with`、`. Run the guest with`、`and the guest with`
+  - 译文缺少行内代码：`, so each player reaches the other only `、`. Run the guest with`、`, then the host with`、`and the guest with`
   - 译文缺少源文链接目标：../services/relay/README.md、../tools/spawn/README.md、wasm-net.en.md#lan-wasm-lan
 - 说明：
   - 机器译；语义未逐句人工确认
