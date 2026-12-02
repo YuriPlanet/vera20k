@@ -16,12 +16,17 @@ En kort karta över koden. Om den säger emot koden är det koden som gäller. K
 
 ## Koden
 
+Sökvägarna nedan ligger under `src/`. Arbetsytan har två crates:
+
+- `vera20k-core` (`src/Cargo.toml`) innehåller tillgångar, regler, kartor, simulering, nätverk, delade hjälpfunktioner och headless- och skirmish-ingångarna.
+- `vera20k` (`Cargo.toml`) innehåller appen, renderaren, gränssnittet, ljudet, tillgångsverktygen och spelets körbara fil. Den exporterar corens moduler igen.
+
 - `sim/` — allt speltillstånd och den deterministiska spellogiken.
 - `render/` — renderaren, byggd på wgpu.
 - `app/` — fönster, inmatning, laddning och sparning; kopplar ihop sim, render, ui, audio och net.
 - `ui/` — menyer, dialogrutor, skärmar i spelet och sidopanelen.
 - `audio/` — ljudeffekter och musik.
-- `net/` — deterministisk lockstep. Det finns ingen nätverkstransport än.
+- `net/` — LAN och UDP-transport över nätet, tillförlitlig leverans och utbyte av synkroniserade kommandon.
 - `rules/` — originalspelets INI-filer och deras lager.
 - `map/` — kartor, miljöer (theaters), terräng, triggers och generatorn för slumpkartor.
 - `assets/` — tolkar för originalets filformat (`.mix`, `.shp`, `.vxl`, `.pal`, Bink-video med mera).
@@ -43,4 +48,4 @@ Samma tillstånd, inmatning och slumpfrö måste ge samma resultat på varje pla
 - Tre slumptalsströmmar motsvarar originalets tre generatorer. En dragning från fel ström ändrar varje senare dragning.
 - Objekten turas om i originalets ordning för aktiva objekt.
 
-Vanligt spel hashar hela tillståndet en gång var 15:e bildruta för sin diagnostiska replay-logg; tester och prestandamätningar kan hasha varje bildruta. Flerspelarläget med lockstep kommer i stället att bygga på originalets egen synkroniseringskontrollsumma, som beräknas varje bildruta.
+Vanligt spel hashar hela tillståndet en gång var 15:e bildruta för sin diagnostiska replay-logg; tester och prestandamätningar kan hasha varje bildruta. Flerspelarläget använder en egen synkroniseringskontrollsumma per bildruta; beräkning, utbyte och jämförelse sköts av ägarna för simuleringens tillstånd, sessionen och nätverkskommandona.

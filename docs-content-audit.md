@@ -35,6 +35,7 @@
 - 术语表统一：德语 399 处（`Staffel`→`Relay-Server`、`Bewegungsapparat`→`Locomotor`、`Häkchen`→`Tick`、`Veranstaltung`→`Ereignis`、`Unterschrift`→`Signatur`、`Repräsentantenhaus`→`Haus` 等），中文 742 处（零售／库存／股票→原版、客串／浮雕→图标、接力→中继、刻度→tick、播放器／球员→玩家、计算机房→电脑阵营 等）；代码跨度内不动。
 - 德文分号大小写：119 篇 652 处句中小写。
 - 第三轮术语与分号：德语 9 篇（`Staaten`→`Zustände`、`pro Rahmen`→`pro Frame`、5 处分号后非名词小写），中文 9 篇（`技术类型`→`TechnoType`）。
+- 第一百三十三轮：长尾五语首页补事实——`ar`/`ru`/`sv`/`th`/`tr` 的 `index.md` 仍写着 `net/`「尚无网络传输层」「仅确定性 lockstep」，与英文页早已更新的「LAN/在线 UDP 传输、可靠投递、同步命令交换」冲突；五页同步改正 `net/` 条目。英文页的「工作区两个 crate」段（`vera20k-core` 与 `vera20k` 的职责）在五语中缺失，一并补译；结尾确定性段也从「lockstep 将依赖原版每帧校验和」改为「多人每帧独立同步校验和，计算、交换与比较分属模拟、会话与网络命令所有者」。另 `de/index.md` 的架构图仍指向英文 `architecture.png`，改为已存在的 `architecture.de.png`。五语首页仍按原设计只链本语存在的三页，英文 feature-docs 长列表不搬入（本语无对应页，搬入即造断链）。链接锚点 0 错。
 - 第一百三十二轮：德语 engine 与 host 用词统一——27 处把游戏引擎译作 `Motor`（发动机）改为 `Engine`，含 `Engine-IR`、`Engine-Ziel`、`Engine-Gegenstück`、`Engine-Code`、`Engine-Version`、`Engine-Grenze`、`Engine-Schadenskernels`、`Engine-Standard`、`Engine-Quelle`、`Engine-Ort`、`Engine-Seite`、`Engine-Klemmen` 及性别切换（`Der Motor` → `Die Engine`、`des Motors` → `der Engine`）；`ares-subterranean.md` 里指移动器的 `Motor` 另改为 `Locomotor`；`ini-end-game-screens.md` 的曲目名 `Motorized` 保留。`Gastgeber`（host 的意译）11 个文件共 120 处统一为 `Host`（`Host-Unterstützung`、`des Hosts`），全库 `Host` 470 处、`Gastgeber` 0；顺带修 `unabhängig vom vom Motor bereitgestellten Kraftstoff` 的叠词与误译（→ `von der Engine bereitgestellten Budget`）。`Motor` 残留 1（曲目名）。链接锚点 0 错。
 - 第一百三十一轮：德语术语“电话化”误译清理——函数调用被机译成 `Anruf`（打电话），21 个文件共 82 处改为 `Aufruf`/`Aufrufer`（含 `Der Aufruf ist in diesem Kontext nicht verfügbar`、`Aufrufe liefern ihre Ergebnisse sofort zurück`、`Aufrufers`），`Caller` 作为 Ares 枚举值处保留原词；Wasm 的 trap 三处 `Falle` 改为 `Trap`（`Eine Panik oder ein Trap beim Simulationsarbeiter`、`Ein Trap, den der Hook nie sieht`、`Trap, Budget oder Tiefe überschritten`）；`Staat`（state 误作国家）两处改为 `Zustand`（`Zustandseigentümer`、`gegenüber dem Zustand zu diesem Zeitpunkt`）；`Wirt`（host 误作客栈老板）一处改为 `Host`；`nach der Begehung eines tödlichen Schadens` 改为 `nach dem Festschreiben tödlichen Schadens`。`Anruf` 残留 0，`Aufruf` 全库 294 处；链接锚点 0 错。
 - 第一百三十轮：德语 `body`/`frame` 误译分类清理——`jumpjet-smooth-facing.md` 11 处机体朝向的 `Körper` 改为 `Rumpf`（`die seines Rumpfs`、`auf den Rumpf kopiert`）；`Networking.md` 消息体的 4 处 `Körper` 改为 `Nachrichtenkörper`（`Der Nachrichtenkörper verwendet kind: 'stock'`、0x33 记录），动画帧的 `kleiner Rahmen` 改为 `kleiner Frame`；`scale-benchmark.md` 基准编队的 `Körperteam`/`Körper` 改为 `Haupttrupp`，表头 `Clientsrahmen` 改为 `Client-Frame`；`ghidra-workflow.md` 把栈帧的 `Rahmeninkongruenz`/`Rahmenkarte` 改为 `Frame-Inkongruenz`/`Frame-Karte`（`Rahmen` 只在窗口、边框、`im Rahmen des …` 习语处保留）。德文 `Körper` 由 33 处降到 15 处，`Rahmen` 由 18 处降到 15 处。链接锚点 0 错。
@@ -2715,7 +2716,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 第 6 个代码块内容与源文不同
   - 第 7 个代码块内容与源文不同
   - 第 8 个代码块内容与源文不同
-  - 译文缺少行内代码：`vera_behaviors() == false`、`MyTakenDamageAmount + 114`、`AttachEffectClass::AI()`、`EntityRecorderSlot`、`AllOf(latch_mask)`
+  - 译文缺少行内代码：`MyTakenDamageAmount + 114`、`vera_behaviors() == false`、`AttachEffectClass::AI()`、`EntityRecorderSlot`、`AllOf(latch_mask)`
   - 译文缺少源文链接目标：../.github/workflows/wasm.yml、../AGENTS.md、../src/Cargo.toml、../src/architecture_guards.rs、../src/bin/sim-bench.rs
   - 1 段疑似残留英文正文：| `AffectTypes`、`IgnoreTypes`、`AffectsTarget`、`Groups`、`AllowTransfer*` | `attach_condition` + `grou
 - 人工阅读发现：
@@ -2731,7 +2732,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`SpecialFlags`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2751,7 +2752,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`SpecialFlags`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2777,7 +2778,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`SpecialFlags`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2794,7 +2795,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`SpecialFlags`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2811,7 +2812,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`SpecialFlags`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2827,7 +2828,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`SpecialFlags`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：

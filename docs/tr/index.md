@@ -16,12 +16,17 @@ Bu sayfa kodun kısa bir haritasıdır. Kodla çelişirse doğru olan koddur. He
 
 ## Kod
 
+Aşağıdaki yollar `src/` altındadır. Çalışma alanında iki crate var:
+
+- `vera20k-core` (`src/Cargo.toml`): varlıklar, kurallar, haritalar, simülasyon, ağ, ortak yardımcılar ve headless ile skirmish giriş noktaları.
+- `vera20k` (`Cargo.toml`): uygulama, render, arayüz, ses, varlık araçları ve oyun çalıştırılabilir dosyası. Çekirdeğin modüllerini yeniden dışa aktarır.
+
 - `sim/` — tüm oyun durumu ve deterministik oyun mantığı.
 - `render/` — wgpu tabanlı render motoru.
 - `app/` — pencere, girdi, yükleme ve kaydetme; sim, render, ui, audio ve net'i birbirine bağlar.
 - `ui/` — menüler, iletişim kutuları, oyun içi ekranlar ve yan panel.
 - `audio/` — ses efektleri ve müzik.
-- `net/` — deterministik lockstep. Henüz ağ aktarım katmanı yok.
+- `net/` — LAN ve çevrimiçi UDP taşıması, güvenilir teslim ve eşzamanlı komut alışverişi.
 - `rules/` — orijinal oyunun INI dosyaları ve katmanları.
 - `map/` — haritalar, ortamlar (theaters), arazi, tetikleyiciler ve rastgele harita oluşturucu.
 - `assets/` — orijinal dosya biçimleri için ayrıştırıcılar (`.mix`, `.shp`, `.vxl`, `.pal`, Bink videoları ve daha fazlası).
@@ -43,4 +48,4 @@ Aynı durum, girdiler ve rastgele tohum her platformda ve her işlemcide aynı s
 - Üç rastgele sayı akışı, orijinaldeki üç üretece karşılık gelir. Yanlış akıştan yapılan bir çekiliş, sonraki tüm çekilişleri değiştirir.
 - Nesneler, orijinaldeki aktif nesne sırasına göre sırayla hareket eder.
 
-Normal oyun, tanılama amaçlı tekrar kaydı için tüm durumun hash'ini 15 karede bir alır; testler ve kıyaslamalar bunu her karede alabilir. Lockstep çok oyunculu mod ise bunun yerine orijinalin her karede hesapladığı kendi eşitleme sağlama toplamına dayanacak.
+Normal oyun, tanılama amaçlı tekrar kaydı için tüm durumun hash'ini 15 karede bir alır; testler ve kıyaslamalar bunu her karede alabilir. Çok oyunculu oyun kare başına ayrı bir eşitleme sağlama toplamı kullanır; hesaplama, alışveriş ve karşılaştırma simülasyon, oturum ve ağ komut sahiplerince yapılır.
