@@ -12,6 +12,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 
 impl App {
     /// Return the live Scenario cursor and header to the multiplayer shell.
@@ -861,6 +862,7 @@ impl App {
             return;
         }
         // Remote EXIT senders run DestroyConnection first (0x0064C9B1).
+        let mut sounds = UiSounds::default();
         crate::app::match_runtime::network_match::drain_departures(
             platform,
             renderer,
@@ -868,7 +870,7 @@ impl App {
             frontend,
             match_state,
             process_assets,
-            &mut audio.sfx_player,
+            &mut sounds,
             persistence,
         );
         crate::app::match_runtime::network_match::post_speed_changes(
@@ -878,7 +880,7 @@ impl App {
             frontend,
             match_state,
             process_assets,
-            &mut audio.sfx_player,
+            &mut sounds,
             persistence,
         );
         crate::app::match_runtime::network_match::post_pause_changes(
@@ -888,7 +890,7 @@ impl App {
             frontend,
             match_state,
             process_assets,
-            &mut audio.sfx_player,
+            &mut sounds,
             persistence,
         );
         crate::app::match_runtime::network_match::post_connection_changes(
@@ -898,7 +900,7 @@ impl App {
             frontend,
             match_state,
             process_assets,
-            &mut audio.sfx_player,
+            &mut sounds,
             persistence,
         );
         crate::app::match_runtime::network_match::post_caught_up(
@@ -908,8 +910,15 @@ impl App {
             frontend,
             match_state,
             process_assets,
-            &mut audio.sfx_player,
+            &mut sounds,
             persistence,
+        );
+        play_ui_sounds(
+            frontend,
+            match_state,
+            process_assets,
+            &mut audio.sfx_player,
+            sounds,
         );
         let local_owner = crate::app::input::commands::preferred_local_owner(match_state);
         let local_owner_id = local_owner.as_deref().and_then(|owner| {

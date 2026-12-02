@@ -16,10 +16,9 @@ use crate::app::frontend::fullscreen_movie::{FullscreenMovie, MovieReturn, movie
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::shell_main_menu::ClientStep;
 use crate::app::shell_route::ShellRoute;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::ui_sound::UiSounds;
 use crate::render::gpu::GpuContext;
 use crate::ui::movies_credits_shell::{
     MOVIE_LIST_DIALOG, MOVIES_CREDITS_PAGE, MovieCatalog, MoviesCreditsAction, family_list_node,
@@ -164,8 +163,7 @@ impl App {
         gpu: &GpuContext,
         frontend: &mut FrontendState,
         match_state: &MatchState,
-        process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        sounds: &mut UiSounds,
         wide_main_menu: bool,
         down: Option<bool>,
     ) -> Option<ClientStep> {
@@ -176,8 +174,7 @@ impl App {
         match Self::screen_page_pointer(
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
+            sounds,
             MOVIE_LIST_DIALOG,
             nodes,
             rect_of,
@@ -365,8 +362,6 @@ impl App {
     #[must_use]
     pub(super) fn advance_credits_roll(
         frontend: &mut FrontendState,
-        match_state: &MatchState,
-        process_assets: &ProcessAssets,
         audio: &mut AppAudioRuntime,
         options_profile: &mut RetailOptionsProfile,
     ) -> Option<ClientStep> {
@@ -376,13 +371,7 @@ impl App {
             .roll
             .advance(crate::app::frontend::credits_roll::wall_bucket(now_ms));
         if session.roll.finished() {
-            return Self::finish_credits_roll(
-                frontend,
-                match_state,
-                process_assets,
-                audio,
-                options_profile,
-            );
+            return Self::finish_credits_roll(frontend, audio, options_profile);
         }
         None
     }
@@ -477,15 +466,11 @@ impl App {
         state.audio.stop_theme();
         let saved_score_volume = state.persistence.options_profile.score_volume;
         if saved_score_volume == 0.0 {
-            crate::app::persistence::options::audio::apply_volume(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+            crate::app::persistence::options::audio::set_volume(
                 &mut state.audio,
                 &mut state.persistence.options_profile,
                 crate::app::persistence::options::audio::AudioVolume::Score,
                 CREDITS_SILENT_SCORE_VOLUME,
-                false,
             );
         }
         (state.audio).queue_theme(&ThemeRequest::Name(CREDITS_THEME.into()), now_ms);
@@ -518,22 +503,16 @@ impl App {
     #[must_use]
     pub(super) fn finish_credits_roll(
         frontend: &mut FrontendState,
-        match_state: &MatchState,
-        process_assets: &ProcessAssets,
         audio: &mut AppAudioRuntime,
         options_profile: &mut RetailOptionsProfile,
     ) -> Option<ClientStep> {
         let session = frontend.credits_roll.take()?;
         audio.stop_theme();
-        crate::app::persistence::options::audio::apply_volume(
-            frontend,
-            match_state,
-            process_assets,
+        crate::app::persistence::options::audio::set_volume(
             audio,
             options_profile,
             crate::app::persistence::options::audio::AudioVolume::Score,
             session.saved_score_volume,
-            false,
         );
         let return_to = session.return_to;
         Some(ClientStep::Now(Box::new(move |state: &mut AppState| {

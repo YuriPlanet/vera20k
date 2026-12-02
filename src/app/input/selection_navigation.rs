@@ -11,8 +11,8 @@ use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::types::CategoryNavigationKind;
+use crate::app::ui_sound::UiSounds;
 use crate::assets::csf_file::{CsfArg, format_csf};
-use crate::audio::sfx::SfxPlayer;
 use crate::map::entities::EntityCategory;
 use crate::sim::combat::health_category;
 
@@ -97,7 +97,7 @@ pub(super) fn execute_object_navigation(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     direction: ObjectDirection,
 ) {
@@ -136,7 +136,7 @@ pub(super) fn execute_object_navigation(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         SelectionMutation {
             clear: true,
@@ -254,7 +254,7 @@ pub(super) fn execute_combatant_selection(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     if match_state
@@ -301,7 +301,7 @@ pub(super) fn execute_combatant_selection(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         result.mutation,
         super::SelectionVoicePolicy::EveryAdded,
@@ -527,7 +527,7 @@ pub(super) fn execute_category_navigation(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     kind: CategoryNavigationKind,
 ) {
@@ -589,7 +589,7 @@ pub(super) fn execute_category_navigation(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         result.mutation,
         super::SelectionVoicePolicy::EveryAdded,

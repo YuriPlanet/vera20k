@@ -33,6 +33,7 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::frontend::{shell_layout, shell_transition};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::shell_wol::WolVisit;
+use crate::app::ui_sound::UiSounds;
 use crate::app::{App, AppState};
 use crate::ui::lan_shell::LanChatLine;
 use crate::ui::shell::page::{self, PageEvent};
@@ -426,7 +427,6 @@ use crate::app::shell_main_menu::ClientStep;
 use crate::app::shell_network_setup::agreement::{
     OriginalGameChange, changed_files_text, original_game_changes,
 };
-use crate::audio::sfx::SfxPlayer;
 use crate::render::gpu::GpuContext;
 use crate::util::config::GameConfig;
 
@@ -1876,19 +1876,11 @@ pub(super) fn cursor_moved(
     frontend: &mut FrontendState,
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
     renderer: &RendererState,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
 ) {
     sync(frontend, renderer);
-    leaf::pointer(
-        frontend,
-        window,
-        match_state,
-        process_assets,
-        sfx_player,
-        Pointer::Move,
-    );
+    leaf::pointer(frontend, window, match_state, sounds, Pointer::Move);
     let help = leaf::status_key(&frontend.shell_controller, DIALOG).map(str::to_owned);
     if let Some(dialog) = dialog_mut(frontend.wol.as_mut()) {
         dialog.help = help;
@@ -1905,7 +1897,7 @@ pub(super) fn mouse(
     process_assets: &ProcessAssets,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     pressed: bool,
 ) -> Option<ClientStep> {
     if shell_transition::blocks_shell_input(frontend) || sync(frontend, renderer).is_none() {
@@ -1915,8 +1907,7 @@ pub(super) fn mouse(
         frontend,
         window,
         match_state,
-        process_assets,
-        sfx_player,
+        sounds,
         if pressed { Pointer::Down } else { Pointer::Up },
     );
     if events.contains(&PageEvent::Activated(CANCEL)) {

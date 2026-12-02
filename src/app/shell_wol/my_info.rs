@@ -18,8 +18,8 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_main_menu::ClientStep;
 use crate::app::shell_wol::WolVisit;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::app::{App, AppState};
-use crate::audio::sfx::SfxPlayer;
 use crate::render::gpu::GpuContext;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::page::PageEvent;
@@ -416,33 +416,33 @@ pub(super) fn cursor_moved(
     frontend: &mut FrontendState,
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
     renderer: &RendererState,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
 ) {
     sync(&mut frontend.shell_controller, renderer);
-    leaf::pointer(
-        frontend,
-        window,
-        match_state,
-        process_assets,
-        sfx_player,
-        Pointer::Move,
-    );
+    leaf::pointer(frontend, window, match_state, sounds, Pointer::Move);
 }
 
 pub(super) fn mouse(state: &mut AppState, pressed: bool) {
     if sync(&mut state.frontend.shell_controller, &state.renderer).is_none() {
         return;
     }
-    for event in leaf::pointer(
+    let mut sounds = UiSounds::default();
+    let events = leaf::pointer(
         &mut state.frontend,
         &state.platform.window,
         &state.match_state,
+        &mut sounds,
+        if pressed { Pointer::Down } else { Pointer::Up },
+    );
+    play_ui_sounds(
+        &state.frontend,
+        &state.match_state,
         &state.process_assets,
         &mut state.audio.sfx_player,
-        if pressed { Pointer::Down } else { Pointer::Up },
-    ) {
+        sounds,
+    );
+    for event in events {
         // CBN_SELCHANGE, a box's BS_AUTOCHECKBOX flip, a released button.
         let action = with_page(
             &mut state.frontend,

@@ -8,7 +8,7 @@ use super::chat_notice as message;
 use super::*;
 use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::render::gpu::GpuContext;
 use crate::skirmish_launch::LaunchTeam;
 use crate::ui::lan_shell::LanChatLine;
@@ -168,12 +168,12 @@ pub(crate) fn user_joined(state: &mut AppState, name: String) -> anyhow::Result<
             .map(|row| (Some(row), false))
     };
     let Some((row, observer)) = place.filter(|_| !pending) else {
-        App::play_shell_rules_sound(
+        play_ui_sounds(
             &state.frontend,
             &state.match_state,
             &state.process_assets,
             &mut state.audio.sfx_player,
-            |rules| rules.general.player_joined_sound(),
+            UiSound::PlayerJoined.into(),
         );
         queue(
             &mut state.frontend.network_setup_protocol,
@@ -211,11 +211,12 @@ pub(crate) fn user_left(state: &mut AppState, name: &str, operator: bool) -> any
 }
 
 fn departed(state: &mut AppState, name: &str, operator: bool, tell: bool) -> anyhow::Result<()> {
-    play_player_left(
+    play_ui_sounds(
         &state.frontend,
         &state.match_state,
         &state.process_assets,
         &mut state.audio.sfx_player,
+        UiSound::PlayerLeft.into(),
     );
     if state
         .frontend
@@ -557,11 +558,12 @@ pub(crate) fn kicked_key(session: &MatchSession) -> &'static str {
 /// PlayerLeft (`0x785764`), then the dialog closes (`CloseAndPop`) and the
 /// lobby rejoins (`0x788A30`). No box.
 pub(crate) fn local_left(state: &mut AppState) {
-    play_player_left(
+    play_ui_sounds(
         &state.frontend,
         &state.match_state,
         &state.process_assets,
         &mut state.audio.sfx_player,
+        UiSound::PlayerLeft.into(),
     );
     if super::quick_match(state.frontend.network_setup_protocol.as_ref()) {
         // No dialog: the nodes go with the setup; the runner's stage
@@ -575,18 +577,6 @@ pub(crate) fn local_left(state: &mut AppState) {
         crate::app::frontend::shell_transition::ShellSlideKind::NetworkSetup(dialog),
         crate::app::shell_network_setup::commit_back,
     );
-}
-
-/// `0x750920(Rules+0x6BC)` while in a channel (`[0xB76B10]` != 0).
-pub(crate) fn play_player_left(
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-) {
-    App::play_shell_rules_sound(frontend, match_state, process_assets, sfx_player, |rules| {
-        rules.general.player_left_sound()
-    });
 }
 
 /// `005E9850`: clear every acceptance but the host's and enable Accept on C9.
@@ -849,13 +839,14 @@ pub(crate) fn verify_pointer(state: &mut AppState, down: Option<bool>) {
         return;
     };
     let events = verify.pointer(&layout, ok, at, down);
-    let events = App::play_page_cues(
+    let mut sounds = UiSounds::default();
+    let events = App::take_page_cues(&mut sounds, events, false);
+    play_ui_sounds(
         &state.frontend,
         &state.match_state,
         &state.process_assets,
         &mut state.audio.sfx_player,
-        events,
-        false,
+        sounds,
     );
     if events.contains(&PageEvent::Activated(crate::ui::wol_shell::BOX_OK)) {
         mismatch_ok(state);

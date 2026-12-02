@@ -3,6 +3,7 @@
 //! result. The shared shell controller owns button capture and keyboard routing.
 
 use crate::app::input::dialog_page;
+use crate::app::ui_sound::UiSounds;
 use crate::sim::world::NetworkInterruption;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::descriptor::DialogResourceId;
@@ -312,8 +313,7 @@ pub(crate) fn key(
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-    sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
+    sounds: &mut UiSounds,
     event: &KeyEvent,
 ) {
     show(platform, &mut frontend.shell_controller, match_state);
@@ -327,8 +327,7 @@ pub(crate) fn key(
                 renderer,
                 frontend,
                 match_state,
-                process_assets,
-                sfx_player,
+                sounds,
                 InputEvent::Key(key),
             );
         }
@@ -340,8 +339,7 @@ fn pointer(
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-    sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
+    sounds: &mut UiSounds,
     down: Option<bool>,
 ) {
     show(platform, &mut frontend.shell_controller, match_state);
@@ -350,8 +348,7 @@ fn pointer(
         renderer,
         frontend,
         match_state,
-        process_assets,
-        sfx_player,
+        sounds,
         dialog_page::event_at(x, y, down),
     );
 }
@@ -360,8 +357,7 @@ fn route(
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-    sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
+    sounds: &mut UiSounds,
     event: InputEvent,
 ) {
     let ok = ok_rect(
@@ -374,7 +370,7 @@ fn route(
         .expect("shown modal")
         .input(&mut frontend.shell_controller, event, ok);
     // The box's owner-draw OK plays GUIMainButtonSound (0x0061376B).
-    dialog_page::play_cues(frontend, match_state, process_assets, sfx_player, events);
+    dialog_page::take_cues(sounds, events);
 }
 
 pub(crate) fn cursor_moved(
@@ -382,18 +378,9 @@ pub(crate) fn cursor_moved(
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-    sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
+    sounds: &mut UiSounds,
 ) {
-    pointer(
-        platform,
-        renderer,
-        frontend,
-        match_state,
-        process_assets,
-        sfx_player,
-        None,
-    );
+    pointer(platform, renderer, frontend, match_state, sounds, None);
 }
 
 pub(crate) fn mouse(
@@ -401,8 +388,7 @@ pub(crate) fn mouse(
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-    sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
+    sounds: &mut UiSounds,
     button: MouseButton,
     pressed: bool,
 ) {
@@ -412,8 +398,7 @@ pub(crate) fn mouse(
             renderer,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
+            sounds,
             Some(pressed),
         );
     } else {

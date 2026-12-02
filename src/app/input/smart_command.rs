@@ -21,7 +21,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::ui_sound::UiSounds;
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
@@ -630,7 +630,7 @@ pub(crate) fn hotkey_pressed(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     if !match_state.session_mode().is_single_player() {
@@ -669,7 +669,7 @@ pub(crate) fn hotkey_pressed(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             &owner,
             order,
@@ -682,7 +682,7 @@ pub(crate) fn hotkey_pressed(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         count,
     );

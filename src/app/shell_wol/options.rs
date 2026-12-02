@@ -16,6 +16,7 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_main_menu::ClientStep;
 use crate::app::shell_wol::WolVisit;
+use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::app::{App, AppState};
 use crate::render::gpu::GpuContext;
 use crate::ui::chat_translation::ChatTranslation;
@@ -402,12 +403,12 @@ fn handle_events(state: &mut AppState) {
         let gui = state.frontend.shell_controller.gui();
         match event {
             PageEvent::Cue(cue) => {
-                App::play_page_cue(
+                play_ui_sounds(
                     &state.frontend,
                     &state.match_state,
                     &state.process_assets,
                     &mut state.audio.sfx_player,
-                    cue,
+                    UiSound::from(cue).into(),
                 );
                 if matches!(cue, PageCue::ComboOpen | PageCue::ComboClose) {
                     state.frontend.shell_status_line.repaint();
@@ -416,9 +417,6 @@ fn handle_events(state: &mut AppState) {
             PageEvent::Activated(id) if on_sound && id == SHELL_SOUND_PAGE.back.id => {
                 let positions = sound::shell_sound_positions(gui, root);
                 crate::app::input::sound::apply_back_volumes(
-                    &state.frontend,
-                    &state.match_state,
-                    &state.process_assets,
                     &mut state.audio,
                     &mut state.persistence.options_profile,
                     positions,
@@ -439,14 +437,20 @@ fn handle_events(state: &mut AppState) {
             }
             _ if on_sound => {
                 if let Some((id, volume)) = sound::shell_sound_volume(&event) {
+                    let mut sounds = UiSounds::default();
                     crate::app::input::sound::apply_slider_volume(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
                         &mut state.audio,
+                        &mut sounds,
                         &mut state.persistence.options_profile,
                         id,
                         volume,
+                    );
+                    play_ui_sounds(
+                        &state.frontend,
+                        &state.match_state,
+                        &state.process_assets,
+                        &mut state.audio.sfx_player,
+                        sounds,
                     );
                 }
             }
@@ -471,14 +475,20 @@ fn handle_events(state: &mut AppState) {
                         App::apply_step(state, step);
                     }
                 } else if modern && let Some((id, volume)) = sound::shell_sound_volume(&event) {
+                    let mut sounds = UiSounds::default();
                     crate::app::input::sound::apply_slider_volume(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
                         &mut state.audio,
+                        &mut sounds,
                         &mut state.persistence.options_profile,
                         id,
                         volume,
+                    );
+                    play_ui_sounds(
+                        &state.frontend,
+                        &state.match_state,
+                        &state.process_assets,
+                        &mut state.audio.sfx_player,
+                        sounds,
                     );
                     if let Some(config) = state.platform.game_config.as_ref()
                         && let Err(error) =

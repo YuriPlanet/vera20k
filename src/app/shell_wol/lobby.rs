@@ -31,6 +31,7 @@ use super::service::{self, WolServiceEvent, WolServiceRequest};
 use crate::app::frontend::{shell_layout, shell_transition};
 use crate::app::shell_main_menu::ClientStep;
 use crate::app::shell_network_setup as setup;
+use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::app::{App, AppState, PlatformState};
 use crate::ui::lan_shell::LanChatLine;
 use crate::ui::shell::modal::ShellBox;
@@ -59,7 +60,6 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
 use crate::render::gpu::GpuContext;
 use crate::ui::wol_login::WolAccountGlobals;
 #[cfg(test)]
@@ -2180,7 +2180,7 @@ fn left_channel(
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
 ) {
     let Some(current) = lobby_mut(frontend.wol.as_mut()).and_then(|lobby| {
         lobby.members.clear();
@@ -2190,7 +2190,7 @@ fn left_channel(
     };
     // 0x785764..0x785788: PlayerLeft in a channel of a nonzero type.
     if current.kind != 0 {
-        setup::play_player_left(frontend, match_state, process_assets, sfx_player);
+        sounds.push(UiSound::PlayerLeft);
     }
     if super::quick_match::mode_active(frontend.wol.as_ref()) {
         return;
@@ -2255,12 +2255,20 @@ fn setup_channel_left(state: &mut AppState) {
 /// The leave finished (the sink cleared `[0xB77DD0]`) or its 15 s ran out.
 fn leave_finished(state: &mut AppState, left: bool) {
     if left {
+        let mut sounds = UiSounds::default();
         left_channel(
             &mut state.frontend,
             &state.match_state,
             &state.process_assets,
             &state.renderer,
+            &mut sounds,
+        );
+        play_ui_sounds(
+            &state.frontend,
+            &state.match_state,
+            &state.process_assets,
             &mut state.audio.sfx_player,
+            sounds,
         );
     }
     let Some(lobby) = lobby_mut(state.frontend.wol.as_mut()) else {
@@ -3465,12 +3473,20 @@ pub(super) fn box_command(state: &mut AppState, answer: usize) -> Option<ClientS
             BoxThen::Kicked => {
                 // The next lobby pick moves on, then 0x00785740.
                 state.frontend.wol_lobby_globals.lobby_number += 1;
+                let mut sounds = UiSounds::default();
                 left_channel(
                     &mut state.frontend,
                     &state.match_state,
                     &state.process_assets,
                     &state.renderer,
+                    &mut sounds,
+                );
+                play_ui_sounds(
+                    &state.frontend,
+                    &state.match_state,
+                    &state.process_assets,
                     &mut state.audio.sfx_player,
+                    sounds,
                 );
                 if let Some(lobby) = lobby_mut(state.frontend.wol.as_mut()) {
                     lobby.step = Step::Ready;

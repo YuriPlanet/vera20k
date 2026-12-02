@@ -32,7 +32,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::ui_sound::UiSounds;
 
 /// SetPlaceBeaconMode's argument.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,7 +88,7 @@ pub(crate) fn set_place_beacon_mode(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     request: BeaconModeRequest,
 ) {
@@ -121,7 +121,7 @@ pub(crate) fn set_place_beacon_mode(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
         );
     }
@@ -136,7 +136,7 @@ pub(crate) fn execute_command(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     if beacons::feedback_mode(match_state.session_mode()) {
@@ -147,7 +147,7 @@ pub(crate) fn execute_command(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
         );
     }
@@ -162,7 +162,7 @@ pub(crate) fn enter_placement_mode(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     let defeated = match_state
@@ -177,7 +177,7 @@ pub(crate) fn enter_placement_mode(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             BeaconModeRequest::Toggle,
         );
@@ -222,7 +222,7 @@ pub(crate) fn place_at_cell(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     cell: (u16, u16),
 ) {
@@ -239,7 +239,7 @@ pub(crate) fn place_at_cell(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             house,
             coord,
@@ -253,7 +253,7 @@ pub(crate) fn place_at_cell(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         BeaconModeRequest::Off,
     );
@@ -267,7 +267,7 @@ pub(crate) fn select_at_cell(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     cell: (u16, u16),
 ) {
@@ -280,7 +280,7 @@ pub(crate) fn select_at_cell(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
         );
         match_state

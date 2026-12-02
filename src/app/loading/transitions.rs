@@ -15,6 +15,7 @@ use crate::ui::game_screen::GameScreen;
 use crate::ui::sidebar::SidebarTab;
 
 use crate::app::AppState;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 
 /// Background clear color for menu screens (dark blue).
 const CLEAR_COLOR: wgpu::Color = wgpu::Color {
@@ -889,6 +890,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         message_list.set_width(tactical_width as i32);
     }
     state.match_state.match_presentation.message_list = message_list;
+    let mut sounds = UiSounds::default();
     crate::app::input::messages::post_layout_problem(
         &state.platform,
         &state.renderer,
@@ -896,7 +898,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         &state.frontend,
         &mut state.match_state,
         &state.process_assets,
-        &mut state.audio.sfx_player,
+        &mut sounds,
         &state.persistence,
     );
     crate::app::input::messages::post_art_problems(
@@ -906,8 +908,15 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         &state.frontend,
         &mut state.match_state,
         &state.process_assets,
-        &mut state.audio.sfx_player,
+        &mut sounds,
         &state.persistence,
+    );
+    play_ui_sounds(
+        &state.frontend,
+        &state.match_state,
+        &state.process_assets,
+        &mut state.audio.sfx_player,
+        sounds,
     );
     state.match_state.match_presentation.chat = Default::default();
     // Clear_Scene6851F0 -> 534450 resets BeaconManagerClass (53499B).

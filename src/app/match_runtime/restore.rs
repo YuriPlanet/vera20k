@@ -2,6 +2,7 @@
 
 use crate::app::AppState;
 use crate::app::match_runtime::sim_host::SimWrite;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 
 /// Apply the validated world/resources and the already-prepared asset bundle.
 /// Recoverable preparation has finished before any outgoing state is cleared.
@@ -213,6 +214,7 @@ pub(crate) fn commit_prepared_load(
     let message_list = &mut state.match_state.match_presentation.message_list;
     *message_list = crate::ui::messages::MessageList::scenario();
     message_list.set_width(tactical_w);
+    let mut sounds = UiSounds::default();
     crate::app::input::messages::post_art_problems(
         &state.platform,
         &state.renderer,
@@ -220,8 +222,15 @@ pub(crate) fn commit_prepared_load(
         &state.frontend,
         &mut state.match_state,
         &state.process_assets,
-        &mut state.audio.sfx_player,
+        &mut sounds,
         &state.persistence,
+    );
+    play_ui_sounds(
+        &state.frontend,
+        &state.match_state,
+        &state.process_assets,
+        &mut state.audio.sfx_player,
+        sounds,
     );
     state
         .match_state

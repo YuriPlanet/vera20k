@@ -9,7 +9,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::ui_sound::UiSounds;
 use crate::ui::shell::connection::{self, ConnectionButton, ConnectionLayout, connection_layout};
 use crate::ui::shell::page::PageEvent;
 use winit::event::MouseButton;
@@ -80,7 +80,7 @@ fn pointer(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     down: Option<bool>,
 ) {
@@ -121,9 +121,7 @@ fn pointer(
     );
     // Owner-draw buttons play GUIMainButtonSound at button-down
     // (0x0061374B..0x00613771).
-    for event in
-        super::dialog_page::play_cues(frontend, match_state, process_assets, sfx_player, events)
-    {
+    for event in super::dialog_page::take_cues(sounds, events) {
         let PageEvent::Activated(id) = event else {
             continue;
         };
@@ -168,7 +166,7 @@ pub(crate) fn cursor_moved(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     pointer(
@@ -177,7 +175,7 @@ pub(crate) fn cursor_moved(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         None,
     );
@@ -189,7 +187,7 @@ pub(crate) fn mouse(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     button: MouseButton,
     pressed: bool,
@@ -201,7 +199,7 @@ pub(crate) fn mouse(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             Some(pressed),
         );

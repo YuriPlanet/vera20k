@@ -13,8 +13,8 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::ui_sound::UiSounds;
 use crate::audio::events::{GameSoundEvent, SoundEventQueue};
-use crate::audio::sfx::SfxPlayer;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::CommandEnvelope;
 use crate::sim::selection::SelectionState;
@@ -483,7 +483,7 @@ pub(crate) fn frame_pass(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     let empty = selected_planning_actors(frontend, match_state).is_empty();
@@ -495,7 +495,7 @@ pub(crate) fn frame_pass(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
         );
         refuse(

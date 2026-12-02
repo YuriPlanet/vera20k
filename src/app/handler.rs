@@ -23,6 +23,7 @@ use super::{
     Instant, KeyCode, KeyEventExtModifierSupplement, MouseButton, MouseScrollDelta, PhysicalKey,
     PhysicalSize, PlatformState, SfxPlayer, WindowEvent, WindowId,
 };
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::ui::pause_menu::InGameMenuState;
 use winit::event::{ElementState, KeyEvent};
 
@@ -483,14 +484,21 @@ impl App {
                 }
             },
             ScreenPage::MovieList if left => {
+                let mut sounds = UiSounds::default();
                 let step = Self::handle_movie_list_mouse(
                     &state.renderer.gpu,
                     &mut state.frontend,
                     &state.match_state,
-                    &state.process_assets,
-                    &mut state.audio.sfx_player,
+                    &mut sounds,
                     state.persistence.options_profile.wide_main_menu,
                     down,
+                );
+                play_ui_sounds(
+                    &state.frontend,
+                    &state.match_state,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    sounds,
                 );
                 if let Some(step) = step {
                     Self::apply_step(state, step);
@@ -535,13 +543,23 @@ impl App {
                 }
             }
             ScreenPage::CoopScore => match edge {
-                None => crate::app::input::coop_score::cursor_moved(
-                    &state.renderer,
-                    &mut state.frontend,
-                    &state.match_state,
-                    &state.process_assets,
-                    &mut state.audio.sfx_player,
-                ),
+                None => {
+                    let mut sounds = UiSounds::default();
+                    crate::app::input::coop_score::cursor_moved(
+                        &state.renderer,
+                        &mut state.frontend,
+                        &state.match_state,
+                        &state.process_assets,
+                        &mut sounds,
+                    );
+                    play_ui_sounds(
+                        &state.frontend,
+                        &state.match_state,
+                        &state.process_assets,
+                        &mut state.audio.sfx_player,
+                        sounds,
+                    );
+                }
                 Some((button, edge)) => {
                     crate::app::input::coop_score::mouse(state, button, edge.is_pressed())
                 }
@@ -612,14 +630,14 @@ impl App {
             (InputLayer::HouseOutcomeWait, _) => return,
             (InputLayer::Page(ModalPage::NetworkFailure), input) => {
                 use crate::app::match_runtime::network_failure;
+                let mut sounds = UiSounds::default();
                 match input {
                     Input::Key(event) => network_failure::key(
                         &state.platform,
                         &state.renderer,
                         &mut state.frontend,
                         &mut state.match_state,
-                        &state.process_assets,
-                        &mut state.audio.sfx_player,
+                        &mut sounds,
                         event,
                     ),
                     Input::Move => network_failure::cursor_moved(
@@ -627,21 +645,26 @@ impl App {
                         &state.renderer,
                         &mut state.frontend,
                         &mut state.match_state,
-                        &state.process_assets,
-                        &mut state.audio.sfx_player,
+                        &mut sounds,
                     ),
                     Input::Button(button, edge) => network_failure::mouse(
                         &state.platform,
                         &state.renderer,
                         &mut state.frontend,
                         &mut state.match_state,
-                        &state.process_assets,
-                        &mut state.audio.sfx_player,
+                        &mut sounds,
                         button,
                         edge.is_pressed(),
                     ),
                     Input::Wheel(_) => {}
                 }
+                play_ui_sounds(
+                    &state.frontend,
+                    &state.match_state,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
                 return;
             }
             _ => {}
@@ -701,15 +724,25 @@ impl App {
             InputLayer::Page(ModalPage::NetworkWait) => {
                 match input {
                     Input::Key(event) => release_held_key(&mut state.match_state.input, event),
-                    Input::Move => crate::app::input::connection::cursor_moved(
-                        &state.platform,
-                        &state.renderer,
-                        &state.frontend,
-                        &mut state.match_state,
-                        &state.process_assets,
-                        &mut state.audio.sfx_player,
-                        &state.persistence,
-                    ),
+                    Input::Move => {
+                        let mut sounds = UiSounds::default();
+                        crate::app::input::connection::cursor_moved(
+                            &state.platform,
+                            &state.renderer,
+                            &state.frontend,
+                            &mut state.match_state,
+                            &state.process_assets,
+                            &mut sounds,
+                            &state.persistence,
+                        );
+                        play_ui_sounds(
+                            &state.frontend,
+                            &state.match_state,
+                            &state.process_assets,
+                            &mut state.audio.sfx_player,
+                            sounds,
+                        );
+                    }
                     Input::Button(button, edge) => {
                         dispatch::handle_mouse_input(state, button, edge)
                     }
@@ -964,15 +997,23 @@ impl App {
                 return true;
             }
             // The saved setups page leaves on Escape (its Back).
+            let mut sounds = UiSounds::default();
             Self::handle_skirmish_setups_key(
                 &state.platform.window,
                 &state.renderer,
                 &mut state.frontend,
                 &state.match_state,
                 &state.process_assets,
-                &mut state.audio.sfx_player,
+                &mut sounds,
                 Some(KeyCode::Escape),
                 None,
+            );
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                sounds,
             );
             return true;
         }
@@ -1247,14 +1288,22 @@ impl App {
                     crate::app::shell_lan::key_press(state, Some(KeyCode::Escape), None);
                     return;
                 }
+                let mut sounds = UiSounds::default();
                 let step = crate::app::shell_lan::dispatch(
                     &state.platform,
                     &state.renderer,
                     &mut state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
-                    &mut state.audio.sfx_player,
+                    &mut sounds,
                     crate::ui::lan_shell::LanLobbyAction::Back,
+                );
+                play_ui_sounds(
+                    &state.frontend,
+                    &state.match_state,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    sounds,
                 );
                 if let Some(step) = step {
                     Self::apply_step(state, step);
@@ -1413,23 +1462,30 @@ impl App {
             // ChooseMap's loop has no IsDialogMessage. Only the existing
             // eject prompt consumes its default keys.
             ScreenPage::NetworkSetup => {
-                if fresh_press
-                    && let PhysicalKey::Code(code) = event.physical_key
-                    && !Self::route_validation_modal_key(
+                if fresh_press && let PhysicalKey::Code(code) = event.physical_key {
+                    let mut sounds = UiSounds::default();
+                    let taken = Self::route_validation_modal_key(
                         &state.platform.window,
                         &state.renderer,
                         &mut state.frontend,
+                        &mut sounds,
+                        code,
+                    );
+                    play_ui_sounds(
+                        &state.frontend,
                         &state.match_state,
                         &state.process_assets,
                         &mut state.audio.sfx_player,
-                        code,
-                    )
-                    && matches!(
-                        code,
-                        KeyCode::Escape | KeyCode::Enter | KeyCode::NumpadEnter
-                    )
-                {
-                    Self::answer_choose_map_prompt_key(state, code != KeyCode::Escape);
+                        sounds,
+                    );
+                    if !taken
+                        && matches!(
+                            code,
+                            KeyCode::Escape | KeyCode::Enter | KeyCode::NumpadEnter
+                        )
+                    {
+                        Self::answer_choose_map_prompt_key(state, code != KeyCode::Escape);
+                    }
                 }
                 return;
             }
@@ -1443,29 +1499,45 @@ impl App {
             let browser_key: Option<fn(&mut AppState, Option<KeyCode>, Option<&str>)> =
                 if shell.saved_seed_browser.is_some() {
                     Some(|state, code, text| {
+                        let mut sounds = UiSounds::default();
                         Self::handle_saved_seed_browser_key(
                             state.platform.game_config.as_ref(),
                             &state.renderer,
                             &mut state.frontend,
                             &mut state.match_state,
                             &mut state.process_assets,
-                            &mut state.audio.sfx_player,
+                            &mut sounds,
                             code,
                             text,
-                        )
+                        );
+                        play_ui_sounds(
+                            &state.frontend,
+                            &state.match_state,
+                            &state.process_assets,
+                            &mut state.audio.sfx_player,
+                            sounds,
+                        );
                     })
                 } else if shell.setups_browser.is_some() {
                     Some(|state, code, text| {
+                        let mut sounds = UiSounds::default();
                         Self::handle_skirmish_setups_key(
                             &state.platform.window,
                             &state.renderer,
                             &mut state.frontend,
                             &state.match_state,
                             &state.process_assets,
-                            &mut state.audio.sfx_player,
+                            &mut sounds,
                             code,
                             text,
-                        )
+                        );
+                        play_ui_sounds(
+                            &state.frontend,
+                            &state.match_state,
+                            &state.process_assets,
+                            &mut state.audio.sfx_player,
+                            sounds,
+                        );
                     })
                 } else {
                     None
@@ -1559,29 +1631,48 @@ impl App {
             }
             _ => {}
         }
-        if Self::handle_main_menu_dialog_key(state, code, pressed, event.repeat)
-            || Self::handle_main_menu_typed_code_key(
+        if Self::handle_main_menu_dialog_key(state, code, pressed, event.repeat) {
+            return;
+        }
+        let mut sounds = UiSounds::default();
+        let typed_code = Self::handle_main_menu_typed_code_key(
+            &mut state.frontend,
+            &mut sounds,
+            &mut state.persistence.options_profile,
+            event,
+        );
+        play_ui_sounds(
+            &state.frontend,
+            &state.match_state,
+            &state.process_assets,
+            &mut state.audio.sfx_player,
+            sounds,
+        );
+        if typed_code {
+            return;
+        }
+        if screen == ScreenPage::Skirmish && fresh_press {
+            let mut sounds = UiSounds::default();
+            let taken = Self::route_validation_modal_key(
+                &state.platform.window,
+                &state.renderer,
                 &mut state.frontend,
+                &mut sounds,
+                code,
+            );
+            play_ui_sounds(
+                &state.frontend,
                 &state.match_state,
                 &state.process_assets,
                 &mut state.audio.sfx_player,
-                &mut state.persistence.options_profile,
-                event,
-            )
-            || (screen == ScreenPage::Skirmish
-                && fresh_press
-                && (Self::route_validation_modal_key(
-                    &state.platform.window,
-                    &state.renderer,
-                    &mut state.frontend,
-                    &state.match_state,
-                    &state.process_assets,
-                    &mut state.audio.sfx_player,
-                    code,
-                ) || (enter_or_escape
-                    && Self::answer_choose_map_prompt_key(state, code != KeyCode::Escape))))
-        {
-            return;
+                sounds,
+            );
+            if taken
+                || (enter_or_escape
+                    && Self::answer_choose_map_prompt_key(state, code != KeyCode::Escape))
+            {
+                return;
+            }
         }
         let menu = state.match_state.match_presentation.in_game_menu;
         match screen {
@@ -3254,13 +3345,14 @@ impl ApplicationHandler for App {
             {
                 crate::app::input::ime::sync(state);
             }
+            let mut sounds = UiSounds::default();
             Self::update_saved_seed_browser_scroll(
                 state.platform.game_config.as_ref(),
                 &state.renderer,
                 &mut state.frontend,
                 &mut state.match_state,
                 &mut state.process_assets,
-                &mut state.audio.sfx_player,
+                &mut sounds,
                 false,
             );
             Self::update_skirmish_setups_scroll(
@@ -3269,8 +3361,15 @@ impl ApplicationHandler for App {
                 &mut state.frontend,
                 &state.match_state,
                 &state.process_assets,
-                &mut state.audio.sfx_player,
+                &mut sounds,
                 false,
+            );
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                sounds,
             );
             type Poll = fn(&mut AppState) -> Option<Instant>;
             let polls: &[Poll] = &[

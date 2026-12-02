@@ -14,7 +14,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::ui_sound::UiSounds;
 use crate::sim::command::Command;
 use std::collections::{HashSet, VecDeque};
 
@@ -404,7 +404,7 @@ pub(super) fn apply_selection_mutation(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     mutation: SelectionMutation,
     voice_policy: SelectionVoicePolicy,
@@ -488,7 +488,7 @@ pub(super) fn apply_selection_mutation(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         &owner,
         Command::Select {
@@ -699,7 +699,7 @@ pub(crate) fn queue_selection_snapshot_command(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     selected_ids: Vec<u64>,
     additive: bool,
@@ -711,7 +711,7 @@ pub(crate) fn queue_selection_snapshot_command(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         SelectionMutation {
             clear: !additive,

@@ -15,6 +15,7 @@ use super::{WolBoxThen, WolPage, WolVisit};
 use crate::app::frontend::state::FrontendState;
 use crate::app::persistence::wol_profile::{WolInfoFile, WolPersona};
 use crate::app::process_assets::ProcessAssets;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::app::{App, AppState};
 use crate::ui::shell::modal::ShellBox;
 use crate::ui::wol_chat::WolChatLine;
@@ -1061,6 +1062,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
             return;
         }
         WolServiceEvent::Page { from, text, ansi } => {
+            let mut sounds = UiSounds::default();
             super::lobby::page_received(
                 &mut state.frontend,
                 &state.platform,
@@ -1068,15 +1070,23 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
                 &state.process_assets,
                 &state.renderer,
                 &state.diag,
-                &mut state.audio.sfx_player,
+                &mut sounds,
                 &state.persistence,
                 from,
                 text,
                 ansi,
             );
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                sounds,
+            );
             return;
         }
         WolServiceEvent::PageResult(result) => {
+            let mut sounds = UiSounds::default();
             super::lobby::page_result(
                 &mut state.frontend,
                 &state.platform,
@@ -1084,9 +1094,16 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
                 &state.process_assets,
                 &state.renderer,
                 &state.diag,
-                &mut state.audio.sfx_player,
+                &mut sounds,
                 &state.persistence,
                 result,
+            );
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                sounds,
             );
             return;
         }
@@ -1154,6 +1171,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
             return;
         }
         WolServiceEvent::Located(result) => {
+            let mut sounds = UiSounds::default();
             super::lobby::located(
                 &mut state.frontend,
                 &state.platform,
@@ -1161,9 +1179,16 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
                 &state.process_assets,
                 &state.renderer,
                 &state.diag,
-                &mut state.audio.sfx_player,
+                &mut sounds,
                 &state.persistence,
                 result,
+            );
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                sounds,
             );
             return;
         }

@@ -11,6 +11,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::app::{App, AppState, PlatformState};
 use crate::ui::shell::keyboard::*;
 use crate::ui::shell::page::PageEvent;
@@ -152,21 +153,31 @@ pub(crate) fn in_game_key_edge(
             edge.state,
             edge.repeat,
         );
-        let consumed = planning_consumed
-            || crate::app::input::dispatch::handle_type_select_key_edge(
+        let consumed = planning_consumed || {
+            let mut sounds = UiSounds::default();
+            let consumed = crate::app::input::dispatch::handle_type_select_key_edge(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
-                &mut state.audio.sfx_player,
+                &mut sounds,
                 &state.persistence,
                 resolution,
                 edge.physical,
                 edge.state,
                 edge.repeat,
             );
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                sounds,
+            );
+            consumed
+        };
         // VERA formation line: its key is held, not run.
         if edge.state.is_pressed()
             && !consumed
@@ -658,13 +669,16 @@ fn activate(state: &mut AppState, id: KeyboardButton) {
 /// A3's control events, after their cues: a button's action, a command
 /// row's selection, a category pick.
 fn apply(state: &mut AppState, events: Vec<PageEvent>) {
-    for event in super::dialog_page::play_cues(
+    let mut sounds = UiSounds::default();
+    let events = super::dialog_page::take_cues(&mut sounds, events);
+    play_ui_sounds(
         &state.frontend,
         &state.match_state,
         &state.process_assets,
         &mut state.audio.sfx_player,
-        events,
-    ) {
+        sounds,
+    );
+    for event in events {
         match event {
             PageEvent::Activated(CANCEL) => close(state, KeyboardExit::Cancel),
             PageEvent::Activated(id) => {

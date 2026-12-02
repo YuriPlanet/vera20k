@@ -23,6 +23,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_route::ShellRoute;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::i18n::{tr, tr_fill};
 use crate::render::gpu::GpuContext;
 use crate::ui::mods_shell::{self, ModsLayout};
@@ -215,17 +216,25 @@ impl App {
             layout.rect_of(id)
         };
         let nodes = mods_shell::nodes;
-        match Self::screen_page_pointer(
+        let mut sounds = UiSounds::default();
+        let pressed = Self::screen_page_pointer(
             &mut state.frontend,
             &state.match_state,
-            &state.process_assets,
-            &mut state.audio.sfx_player,
+            &mut sounds,
             mods_shell::DIALOG,
             nodes,
             rect_of,
             &enabled,
             down,
-        ) {
+        );
+        play_ui_sounds(
+            &state.frontend,
+            &state.match_state,
+            &state.process_assets,
+            &mut state.audio.sfx_player,
+            sounds,
+        );
+        match pressed {
             #[cfg(target_os = "android")]
             Some(id)
                 if state.frontend.mods.name_dialog.is_some()

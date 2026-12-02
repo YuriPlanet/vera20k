@@ -10,7 +10,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::ui_sound::UiSounds;
 use crate::map::entities::EntityCategory;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::intern::InternedId;
@@ -46,7 +46,7 @@ pub(crate) fn queue_build_by_type(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     type_id: &str,
     repeat: u32,
@@ -63,7 +63,7 @@ pub(crate) fn queue_build_by_type(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             &owner,
             Command::QueueProduction {
@@ -86,7 +86,7 @@ pub(crate) fn suspend_build(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     type_id: &str,
 ) {
@@ -110,7 +110,7 @@ pub(crate) fn suspend_build(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             &owner,
             Command::SynchronizedRecord { record },
@@ -130,7 +130,7 @@ pub(crate) fn cancel_build_by_type(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     type_id: &str,
     all: bool,
@@ -146,7 +146,7 @@ pub(crate) fn cancel_build_by_type(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         &owner,
         Command::CancelProductionByType {
@@ -463,7 +463,7 @@ pub(crate) fn try_repair_sell_mode_click(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) -> bool {
     let repair = match_state
@@ -514,7 +514,7 @@ pub(crate) fn try_repair_sell_mode_click(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             &owner,
             payload,
@@ -552,7 +552,7 @@ pub(crate) fn try_repair_sell_mode_click(
                     frontend,
                     match_state,
                     process_assets,
-                    sfx_player,
+                    sounds,
                     persistence,
                     &command_owner,
                     payload,
@@ -573,7 +573,7 @@ pub(crate) fn place_ready_building_at_cell(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     type_id: &str,
     cursor_cell: (u16, u16),
@@ -658,7 +658,7 @@ pub(crate) fn place_ready_building_at_cell(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         &owner,
         Command::PlaceReadyBuilding {
@@ -1365,7 +1365,7 @@ pub(crate) fn schedule_command(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     owner: &str,
     payload: Command,
@@ -1383,7 +1383,7 @@ pub(crate) fn schedule_command(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
         );
     }
@@ -1396,7 +1396,7 @@ pub(super) fn selection_input_has_capacity(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     count: usize,
 ) -> bool {
@@ -1412,7 +1412,7 @@ pub(super) fn selection_input_has_capacity(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
         );
     }

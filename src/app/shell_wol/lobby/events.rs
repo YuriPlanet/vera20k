@@ -27,7 +27,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_wol::WolVisit;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::util::config::GameConfig;
 
 /// Lobby events of the service. Events nothing waits for are stale.
@@ -449,7 +449,7 @@ pub(in crate::app::shell_wol) fn located(
     process_assets: &ProcessAssets,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     result: Result<WolChannel, u32>,
 ) {
@@ -513,7 +513,7 @@ pub(in crate::app::shell_wol) fn located(
         process_assets,
         renderer,
         diag,
-        sfx_player,
+        sounds,
         persistence,
         line,
     ) {
@@ -536,7 +536,7 @@ pub(in crate::app::shell_wol) fn page_result(
     process_assets: &ProcessAssets,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     result: Result<(), u32>,
 ) {
@@ -560,7 +560,7 @@ pub(in crate::app::shell_wol) fn page_result(
             process_assets,
             renderer,
             diag,
-            sfx_player,
+            sounds,
             persistence,
             line,
         );
@@ -597,6 +597,7 @@ pub(in crate::app::shell_wol) fn net_status(state: &mut AppState, status: u32) {
             lobby.pending = None;
             lobby.members.clear();
         }
+        let mut sounds = UiSounds::default();
         crate::app::input::messages::post_wol_connection_lost(
             &state.platform,
             &state.renderer,
@@ -604,8 +605,15 @@ pub(in crate::app::shell_wol) fn net_status(state: &mut AppState, status: u32) {
             &state.frontend,
             &mut state.match_state,
             &state.process_assets,
-            &mut state.audio.sfx_player,
+            &mut sounds,
             &state.persistence,
+        );
+        play_ui_sounds(
+            &state.frontend,
+            &state.match_state,
+            &state.process_assets,
+            &mut state.audio.sfx_player,
+            sounds,
         );
         return;
     }
@@ -844,7 +852,7 @@ pub(in crate::app::shell_wol) fn page_received(
     process_assets: &ProcessAssets,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     from: WolMember,
     text: Vec<u16>,
@@ -880,7 +888,7 @@ pub(in crate::app::shell_wol) fn page_received(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             &row,
         );
@@ -908,7 +916,5 @@ pub(in crate::app::shell_wol) fn page_received(
     // 0x7A94ED..0x7A9510: with [0xB77E40] the pager gets the Quick Match
     // away text (API+0xEC).
     super::quick_match::page_reply(frontend.wol.as_mut(), &from.name);
-    App::play_shell_rules_sound(frontend, match_state, process_assets, sfx_player, |rules| {
-        rules.general.incoming_message_sound()
-    });
+    sounds.push(UiSound::IncomingMessage);
 }

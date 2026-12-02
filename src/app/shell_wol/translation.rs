@@ -14,7 +14,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_wol::WolVisit;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::ui_sound::UiSounds;
 use crate::ui::chat_translation::{ChatLanguage, ChatReply, MARKER, without_note};
 use crate::ui::lan_shell::LanChatLine;
 
@@ -81,7 +81,7 @@ pub(super) fn show(
     process_assets: &ProcessAssets,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     line: TranslatedLine,
     target: ChatLanguage,
@@ -134,7 +134,7 @@ pub(super) fn show(
                 frontend,
                 match_state,
                 process_assets,
-                sfx_player,
+                sounds,
                 persistence,
                 &name,
                 &format!("{MARKER}{translated}"),

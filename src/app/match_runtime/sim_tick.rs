@@ -26,6 +26,7 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 
 use crate::app::types::SIM_TICK_MS;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::map::terrain;
 use crate::sim::production;
 use crate::sim::replay::ReplayLog;
@@ -339,6 +340,7 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
     // 0x0055D0C5: the router runs the mode's +0xA0 before GameExit.
     let cooperative = crate::app::cooperative_round::applies(&state.match_state);
     if cooperative {
+        let mut sounds = UiSounds::default();
         crate::app::cooperative_round::mission_ended(
             &state.platform,
             &state.renderer,
@@ -346,9 +348,16 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
             &mut state.frontend,
             &mut state.match_state,
             &state.process_assets,
-            &mut state.audio.sfx_player,
+            &mut sounds,
             &state.persistence,
             elapsed_score_ticks,
+        );
+        play_ui_sounds(
+            &state.frontend,
+            &state.match_state,
+            &state.process_assets,
+            &mut state.audio.sfx_player,
+            sounds,
         );
     }
     // The match's own verdict presentation (`[EndGameScreens]`): the country's
@@ -1379,6 +1388,7 @@ fn advance_in_game_runtime_mode(
         return false;
     }
     if !replaying {
+        let mut sounds = UiSounds::default();
         crate::app::input::build_repeat::top_up(
             &state.platform,
             &state.renderer,
@@ -1386,8 +1396,15 @@ fn advance_in_game_runtime_mode(
             &state.frontend,
             &mut state.match_state,
             &state.process_assets,
-            &mut state.audio.sfx_player,
+            &mut sounds,
             &state.persistence,
+        );
+        play_ui_sounds(
+            &state.frontend,
+            &state.match_state,
+            &state.process_assets,
+            &mut state.audio.sfx_player,
+            sounds,
         );
     }
     let frame_stepping =
@@ -3055,6 +3072,7 @@ fn finish_simulation_frame(
                     deferred.apply(&mut state.match_state, &mut state.audio.sfx_player);
                 }
                 for message in hud_messages {
+                    let mut sounds = UiSounds::default();
                     crate::app::input::messages::post_hud_message(
                         &state.platform,
                         &state.renderer,
@@ -3062,9 +3080,16 @@ fn finish_simulation_frame(
                         &state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
-                        &mut state.audio.sfx_player,
+                        &mut sounds,
                         &state.persistence,
                         message,
+                    );
+                    play_ui_sounds(
+                        &state.frontend,
+                        &state.match_state,
+                        &state.process_assets,
+                        &mut state.audio.sfx_player,
+                        sounds,
                     );
                 }
                 return false;
@@ -3423,6 +3448,7 @@ fn finish_simulation_frame(
                     match_decided,
                 } => {
                     if Some(owner) == local_house {
+                        let mut sounds = UiSounds::default();
                         super::beacons::local_player_defeated(
                             &state.platform,
                             &state.renderer,
@@ -3430,8 +3456,15 @@ fn finish_simulation_frame(
                             &state.frontend,
                             &mut state.match_state,
                             &state.process_assets,
-                            &mut state.audio.sfx_player,
+                            &mut sounds,
                             &state.persistence,
+                        );
+                        play_ui_sounds(
+                            &state.frontend,
+                            &state.match_state,
+                            &state.process_assets,
+                            &mut state.audio.sfx_player,
+                            sounds,
                         );
                         let presentation = &mut state.match_state.match_presentation;
                         presentation
@@ -3542,6 +3575,7 @@ fn finish_simulation_frame(
         // Main_Tick runs PlanMgr_Process_Frame after the frame's events
         // (0x0055DEA4); its input tail follows their lifecycle outputs.
         if frame_committed {
+            let mut sounds = UiSounds::default();
             crate::app::input::planning_mode::frame_pass(
                 &state.platform,
                 &state.renderer,
@@ -3549,8 +3583,15 @@ fn finish_simulation_frame(
                 &state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
-                &mut state.audio.sfx_player,
+                &mut sounds,
                 &state.persistence,
+            );
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                sounds,
             );
             // VERA ferry: the routes' orders, as ordinary input for a later
             // frame.
@@ -3579,6 +3620,7 @@ fn finish_simulation_frame(
         }
 
         for message in hud_messages {
+            let mut sounds = UiSounds::default();
             crate::app::input::messages::post_hud_message(
                 &state.platform,
                 &state.renderer,
@@ -3586,9 +3628,16 @@ fn finish_simulation_frame(
                 &state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
-                &mut state.audio.sfx_player,
+                &mut sounds,
                 &state.persistence,
                 message,
+            );
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                sounds,
             );
         }
 
@@ -3860,6 +3909,7 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                 }
             }
             TriggerEffect::LocalizedMessage { csf_label } => {
+                let mut sounds = UiSounds::default();
                 crate::app::input::messages::post_trigger_message(
                     &state.platform,
                     &state.renderer,
@@ -3867,14 +3917,22 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                     &state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
-                    &mut state.audio.sfx_player,
+                    &mut sounds,
                     &state.persistence,
                     csf_label,
+                );
+                play_ui_sounds(
+                    &state.frontend,
+                    &state.match_state,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    sounds,
                 );
             }
             TriggerEffect::ExtModuleStopped { reason } => {
                 let text = crate::i18n::tr_fill("VERA:ModuleStopped", &[("reason", reason)]);
                 let name = crate::i18n::tr("VERA:ModuleSender");
+                let mut sounds = UiSounds::default();
                 crate::app::input::messages::post_chat_line(
                     &state.platform,
                     &state.renderer,
@@ -3882,15 +3940,23 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                     &state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
-                    &mut state.audio.sfx_player,
+                    &mut sounds,
                     &state.persistence,
                     &name,
                     &text,
                     [1.0, 0.4, 0.4],
                 );
+                play_ui_sounds(
+                    &state.frontend,
+                    &state.match_state,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
             }
             TriggerEffect::ExtModuleNotice { text } => {
                 let name = crate::i18n::tr("VERA:ModuleSender");
+                let mut sounds = UiSounds::default();
                 crate::app::input::messages::post_chat_line(
                     &state.platform,
                     &state.renderer,
@@ -3898,11 +3964,18 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                     &state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
-                    &mut state.audio.sfx_player,
+                    &mut sounds,
                     &state.persistence,
                     &name,
                     text,
                     [1.0, 0.8, 0.4],
+                );
+                play_ui_sounds(
+                    &state.frontend,
+                    &state.match_state,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    sounds,
                 );
             }
             TriggerEffect::SelectSidebarTab { index } => {

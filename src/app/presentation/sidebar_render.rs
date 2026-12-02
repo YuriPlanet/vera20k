@@ -15,6 +15,7 @@ use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::input::commands::preferred_local_owner_name;
 use crate::app::sidebar_projection::SidebarViewInputs;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::sim::production;
 use crate::ui::sidebar::{self, ArtKey, SidebarPart, SidebarView};
 
@@ -569,6 +570,7 @@ fn refresh_projection(
             &mut match_state.match_audio,
             crate::app::input::sidebar_eva::EVA_NEW_CONSTRUCTION_OPTIONS,
         );
+        let mut sounds = UiSounds::default();
         crate::app::input::messages::post_eva_new_construction(
             platform,
             renderer,
@@ -576,8 +578,15 @@ fn refresh_projection(
             frontend,
             match_state,
             process_assets,
-            &mut audio.sfx_player,
+            &mut sounds,
             persistence,
+        );
+        play_ui_sounds(
+            frontend,
+            match_state,
+            process_assets,
+            &mut audio.sfx_player,
+            sounds,
         );
     }
 

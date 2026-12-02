@@ -10,6 +10,7 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_network_setup::NetworkSetupProtocol;
 use crate::app::shell_route::ShellRoute;
+use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::skirmish_launch::{LaunchTeam, SkirmishLaunchSession, SkirmishLocalSlot};
 use crate::ui::lan_shell::LanChatLine;
 use crate::ui::shell::modal::ShellBox;
@@ -182,12 +183,12 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             )?;
             // Sink vt+0x28 plays [AudioVisual] PlayerJoined (0x750920) for a
             // remote game-channel join.
-            App::play_shell_rules_sound(
+            play_ui_sounds(
                 &state.frontend,
                 &state.match_state,
                 &state.process_assets,
                 &mut state.audio.sfx_player,
-                |rules| rules.general.player_joined_sound(),
+                UiSound::PlayerJoined.into(),
             );
             if dialog.host {
                 // VERA: the host may wait in another window, which hears no
@@ -262,12 +263,12 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             // Type3 admission5E0770 and accepted host type6 at5E1B32.
             // This adapter is the admitted setup (membership>=2); repeated
             // discovery packets never manufacture another participant/cue.
-            App::play_shell_rules_sound(
+            play_ui_sounds(
                 &state.frontend,
                 &state.match_state,
                 &state.process_assets,
                 &mut state.audio.sfx_player,
-                |rules| rules.general.player_joined_sound(),
+                UiSound::PlayerJoined.into(),
             );
             if dialog.host {
                 // VERA: as in a WOL room, the host may be in another window.
@@ -340,12 +341,12 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             // admitted setup (state2), not a participant-count predicate.
             // Host disappearance has already cleared native membership and
             // uses the separate silent HostLeft return below.
-            App::play_shell_rules_sound(
+            play_ui_sounds(
                 &state.frontend,
                 &state.match_state,
                 &state.process_assets,
                 &mut state.audio.sfx_player,
-                |rules| rules.general.player_left_sound(),
+                UiSound::PlayerLeft.into(),
             );
             super::cooperative::guest_left(
                 state.platform.game_config.as_ref(),
@@ -872,26 +873,42 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                     super::commit_back(state);
                     // VERA's notice belongs to the lobby opened after setup is retired.
                     if notice {
+                        let mut sounds = UiSounds::default();
                         crate::app::shell_lan::report_error(
                             &state.renderer,
                             &mut state.frontend,
                             &state.match_state,
                             &state.process_assets,
-                            &mut state.audio.sfx_player,
+                            &mut sounds,
                             HOST_LEFT_LABEL,
+                        );
+                        play_ui_sounds(
+                            &state.frontend,
+                            &state.match_state,
+                            &state.process_assets,
+                            &mut state.audio.sfx_player,
+                            sounds,
                         );
                     }
                 },
             );
         }
         NetworkSetupEvent::Kicked => {
+            let mut sounds = UiSounds::default();
             crate::app::shell_lan::report_error(
                 &state.renderer,
                 &mut state.frontend,
                 &state.match_state,
                 &state.process_assets,
-                &mut state.audio.sfx_player,
+                &mut sounds,
                 "TXT_REQUEST_DENIED",
+            );
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                sounds,
             );
             App::leave_shell_dialog(
                 state,

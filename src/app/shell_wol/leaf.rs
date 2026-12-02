@@ -15,7 +15,7 @@ use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::ui_sound::UiSounds;
 use crate::render::bit_font::BitFont;
 use crate::render::main_menu_shell_chrome::WolPageArt;
 use crate::ui::shell::controller::DialogController;
@@ -208,24 +208,17 @@ pub(super) enum Pointer {
     Up,
 }
 
-/// The pointer at the cursor into the top dialog's widgets: their cues play
-/// (a list row's GenericClick is the page's to play) and the rest returns.
+/// The pointer at the cursor into the top dialog's widgets: their cues'
+/// sounds go in `sounds` (a list row's GenericClick is the page's to cue)
+/// and the rest returns.
 pub(super) fn pointer(
     frontend: &mut FrontendState,
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     at: Pointer,
 ) -> Vec<PageEvent> {
-    let events = pointer_quiet(
-        frontend,
-        window,
-        match_state,
-        process_assets,
-        sfx_player,
-        at,
-    );
+    let events = pointer_quiet(frontend, window, match_state, sounds, at);
     frontend.shell_status_line.repaint();
     events
 }
@@ -236,8 +229,7 @@ pub(super) fn pointer_quiet(
     frontend: &mut FrontendState,
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     at: Pointer,
 ) -> Vec<PageEvent> {
     let (x, y) = match_state.input.cursor_px();
@@ -249,7 +241,7 @@ pub(super) fn pointer_quiet(
             controller.on_pointer_up(x, y);
         }
     }
-    let events = App::shell_page_events(frontend, match_state, process_assets, sfx_player, false);
+    let events = App::shell_page_events(frontend, sounds, false);
     window.request_redraw();
     events
 }

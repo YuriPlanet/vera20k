@@ -17,6 +17,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_route::ShellRoute;
+use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::audio::sfx::SfxPlayer;
 use crate::ui::main_menu_dialogs::options::LauncherParentResult;
 use crate::ui::main_menu_shell::MainMenuShellState;
@@ -527,17 +528,25 @@ impl App {
             .is_some_and(|page| page.page_count() > 1);
         let rect_of = |id| layout.node_rect(id, paged);
         let dialog = score::SCORE_DIALOG;
-        match Self::screen_page_pointer(
+        let mut sounds = UiSounds::default();
+        let pressed = Self::screen_page_pointer(
             &mut state.frontend,
             &state.match_state,
-            &state.process_assets,
-            &mut state.audio.sfx_player,
+            &mut sounds,
             dialog,
             score::nodes,
             rect_of,
             &[],
             down,
-        ) {
+        );
+        play_ui_sounds(
+            &state.frontend,
+            &state.match_state,
+            &state.process_assets,
+            &mut state.audio.sfx_player,
+            sounds,
+        );
+        match pressed {
             Some(score::CONTINUE_BUTTON) => Self::leave_shell_dialog(
                 state,
                 ShellSlideKind::Score,
@@ -571,18 +580,25 @@ impl App {
         (state.frontend.shell_controller).ensure_active(dialog.id());
         let rect_of = |id| layout.control_rect(id);
         let nodes = || dialog.nodes();
-        if Self::page_pointer(
+        let mut sounds = UiSounds::default();
+        let pressed = Self::page_pointer(
             &mut state.frontend,
             &state.match_state,
-            &state.process_assets,
-            &mut state.audio.sfx_player,
+            &mut sounds,
             dialog.id(),
             nodes,
             rect_of,
             &[],
             down,
-        ) != Some(dialog.continue_button())
-        {
+        );
+        play_ui_sounds(
+            &state.frontend,
+            &state.match_state,
+            &state.process_assets,
+            &mut state.audio.sfx_player,
+            sounds,
+        );
+        if pressed != Some(dialog.continue_button()) {
             return;
         }
         match dialog {
@@ -1023,51 +1039,6 @@ impl App {
         labels
     }
 
-    /// The sound of a shell control's cue (`ui::shell::page`): an owner-draw
-    /// button's GUIMainButtonSound (`Rules+0x188`), which the button procedure
-    /// `0x00612B70` plays on every admitted press (`0x0061374B..0x00613771`)
-    /// in shell and in-game dialogs alike, the checkbox and combo sounds, and
-    /// a list row's GenericClick.
-    /// RESIDUAL: a frame-type-0 (sliced PCX) text button also plays
-    /// GenericClick when it paints pressed after an unpressed type-0 paint
-    /// (`0x0061323C..0x00613289`); that paint-time cue is not ported. Every
-    /// in-game dialog button is type 2 or 3 (`0x0060A400`), so it is a shell
-    /// difference only.
-    pub(crate) fn play_page_cue(
-        frontend: &FrontendState,
-        match_state: &MatchState,
-        process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
-        cue: PageCue,
-    ) {
-        Self::play_rules_sound(
-            frontend,
-            match_state,
-            process_assets,
-            sfx_player,
-            |general| match cue {
-                PageCue::Button => general.gui_main_button_sound.as_deref(),
-                PageCue::ListClick => general.generic_click_sound.as_deref(),
-                PageCue::Checkbox => general.gui_checkbox_sound.as_deref(),
-                PageCue::ComboOpen => general.gui_combo_open_sound.as_deref(),
-                PageCue::ComboClose => general.gui_combo_close_sound.as_deref(),
-            },
-        );
-    }
-
-    /// Plays the rules' sound `pick` names; nothing while it is unset.
-    fn play_rules_sound(
-        frontend: &FrontendState,
-        match_state: &MatchState,
-        process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
-        pick: impl FnOnce(&crate::rules::ruleset::GeneralRules) -> Option<&str>,
-    ) {
-        Self::play_shell_rules_sound(frontend, match_state, process_assets, sfx_player, |rules| {
-            pick(&rules.general)
-        });
-    }
-
     pub(crate) fn native_launcher_options_active(frontend: &FrontendState) -> bool {
         frontend.screen == GameScreen::MainMenu
             && frontend.options_dialog.is_some()
@@ -1089,15 +1060,15 @@ impl App {
         events: Vec<crate::ui::main_menu_dialogs::options::LauncherOptionsEvent>,
     ) -> bool {
         use crate::ui::main_menu_dialogs::options::LauncherOptionsEvent;
-        for cue in cues {
-            Self::play_page_cue(
-                frontend,
-                match_state,
-                process_assets,
-                &mut audio.sfx_player,
-                cue,
-            );
-        }
+        let mut sounds = UiSounds::default();
+        sounds.extend(cues.into_iter().map(UiSound::from));
+        play_ui_sounds(
+            frontend,
+            match_state,
+            process_assets,
+            &mut audio.sfx_player,
+            sounds,
+        );
         let language = events
             .iter()
             .any(|event| matches!(event, LauncherOptionsEvent::LanguageSelected(_)));
@@ -1395,8 +1366,7 @@ impl App {
         gpu: &GpuContext,
         frontend: &mut FrontendState,
         match_state: &MatchState,
-        process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        sounds: &mut UiSounds,
         page: FamilyPage,
         wide_main_menu: bool,
         down: Option<bool>,
@@ -1411,8 +1381,7 @@ impl App {
         Self::screen_page_pointer(
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
+            sounds,
             page.dialog(),
             || page.nodes(&stock),
             |id| layout.button_rect(id),
@@ -1428,8 +1397,7 @@ impl App {
     pub(super) fn screen_page_pointer(
         frontend: &mut FrontendState,
         match_state: &MatchState,
-        process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        sounds: &mut UiSounds,
         dialog: crate::ui::shell::descriptor::DialogResourceId,
         nodes: impl FnOnce() -> vera20k_gui::NodeSpec,
         rect_of: impl Fn(u16) -> Option<crate::ui::shell::geom::RectPx>,
@@ -1440,8 +1408,7 @@ impl App {
         let activated = Self::page_pointer(
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
+            sounds,
             dialog,
             nodes,
             rect_of,
@@ -1456,14 +1423,14 @@ impl App {
 
     /// One pointer message (`down`: `None` moves) on the top dialog `dialog`,
     /// whose controls are `nodes`: builds them once, keeps them on `rect_of`
-    /// with the `enabled` overrides, routes the pointer and plays each
-    /// control's cue (an enabled button's GUIMainButtonSound on mouse DOWN,
-    /// `0x0061374B`). Returns the activated control.
+    /// with the `enabled` overrides, routes the pointer and puts each
+    /// control's cue sound in `sounds` (an enabled button's
+    /// GUIMainButtonSound on mouse DOWN, `0x0061374B`). Returns the activated
+    /// control.
     pub(crate) fn page_pointer(
         frontend: &mut FrontendState,
         match_state: &MatchState,
-        process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        sounds: &mut UiSounds,
         dialog: crate::ui::shell::descriptor::DialogResourceId,
         nodes: impl FnOnce() -> vera20k_gui::NodeSpec,
         rect_of: impl Fn(u16) -> Option<crate::ui::shell::geom::RectPx>,
@@ -1472,26 +1439,14 @@ impl App {
     ) -> Option<u16> {
         let (x, y) = match_state.input.cursor_px();
         let event = crate::app::input::dialog_page::event_at(x, y, down);
-        Self::page_input(
-            frontend,
-            match_state,
-            process_assets,
-            sfx_player,
-            dialog,
-            nodes,
-            rect_of,
-            enabled,
-            event,
-        )
+        Self::page_input(frontend, sounds, dialog, nodes, rect_of, enabled, event)
     }
 
     /// [`Self::page_pointer`] for any input: a key reaches the dialog's
     /// `Default`/`Cancel` buttons.
     pub(crate) fn page_input(
         frontend: &mut FrontendState,
-        match_state: &MatchState,
-        process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        sounds: &mut UiSounds,
         dialog: crate::ui::shell::descriptor::DialogResourceId,
         nodes: impl FnOnce() -> vera20k_gui::NodeSpec,
         rect_of: impl Fn(u16) -> Option<crate::ui::shell::geom::RectPx>,
@@ -1499,26 +1454,15 @@ impl App {
         event: vera20k_gui::InputEvent,
     ) -> Option<u16> {
         Self::page_input_cued(
-            frontend,
-            match_state,
-            process_assets,
-            sfx_player,
-            dialog,
-            nodes,
-            rect_of,
-            enabled,
-            event,
-            true,
+            frontend, sounds, dialog, nodes, rect_of, enabled, event, true,
         )
     }
 
-    /// [`Self::page_input`]; a list row's GenericClick plays only with
-    /// `list_click`.
+    /// [`Self::page_input`]; a list row's GenericClick goes in `sounds` only
+    /// with `list_click`.
     pub(crate) fn page_input_cued(
         frontend: &mut FrontendState,
-        match_state: &MatchState,
-        process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        sounds: &mut UiSounds,
         dialog: crate::ui::shell::descriptor::DialogResourceId,
         nodes: impl FnOnce() -> vera20k_gui::NodeSpec,
         rect_of: impl Fn(u16) -> Option<crate::ui::shell::geom::RectPx>,
@@ -1529,13 +1473,7 @@ impl App {
         let controller = &mut frontend.shell_controller;
         crate::ui::shell::menu_page::sync_nodes(controller, dialog, nodes, rect_of, enabled);
         controller.on_input(event);
-        let events = Self::shell_page_events(
-            frontend,
-            match_state,
-            process_assets,
-            sfx_player,
-            list_click,
-        );
+        let events = Self::shell_page_events(frontend, sounds, list_click);
         events.into_iter().rev().find_map(|event| match event {
             crate::ui::shell::page::PageEvent::Activated(id) => Some(id),
             _ => None,
@@ -1543,35 +1481,23 @@ impl App {
     }
 
     /// The shell controller's events of the last input, in order, after
-    /// [`Self::play_page_cues`].
+    /// [`Self::take_page_cues`].
     pub(crate) fn shell_page_events(
         frontend: &mut FrontendState,
-        match_state: &MatchState,
-        process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        sounds: &mut UiSounds,
         list_click: bool,
     ) -> Vec<crate::ui::shell::page::PageEvent> {
         let controller = &mut frontend.shell_controller;
         let raw = controller.drain_events();
         let events = crate::ui::shell::page::page_events(controller.gui(), raw);
-        Self::play_page_cues(
-            frontend,
-            match_state,
-            process_assets,
-            sfx_player,
-            events,
-            list_click,
-        )
+        Self::take_page_cues(sounds, events, list_click)
     }
 
-    /// Plays `events`' control cues in order and returns the other events. A
-    /// list row's GenericClick plays here only with `list_click`; otherwise
-    /// the page plays it where its list proc does.
-    pub(crate) fn play_page_cues(
-        frontend: &FrontendState,
-        match_state: &MatchState,
-        process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+    /// Moves the sounds of `events`' control cues, in order, into `sounds`
+    /// and returns the other events. A list row's GenericClick goes in only
+    /// with `list_click`; otherwise the page cues it where its list proc does.
+    pub(crate) fn take_page_cues(
+        sounds: &mut UiSounds,
         events: Vec<crate::ui::shell::page::PageEvent>,
         list_click: bool,
     ) -> Vec<crate::ui::shell::page::PageEvent> {
@@ -1580,9 +1506,7 @@ impl App {
         for event in events {
             match event {
                 PageEvent::Cue(PageCue::ListClick) if !list_click => {}
-                PageEvent::Cue(cue) => {
-                    Self::play_page_cue(frontend, match_state, process_assets, sfx_player, cue)
-                }
+                PageEvent::Cue(cue) => sounds.push(cue.into()),
                 event => rest.push(event),
             }
         }
@@ -1596,16 +1520,24 @@ impl App {
         page: FamilyPage,
         down: Option<bool>,
     ) {
-        let Some(id) = Self::family_page_pointer(
+        let mut sounds = UiSounds::default();
+        let pressed = Self::family_page_pointer(
             &state.renderer.gpu,
             &mut state.frontend,
             &state.match_state,
-            &state.process_assets,
-            &mut state.audio.sfx_player,
+            &mut sounds,
             page,
             state.persistence.options_profile.wide_main_menu,
             down,
-        ) else {
+        );
+        play_ui_sounds(
+            &state.frontend,
+            &state.match_state,
+            &state.process_assets,
+            &mut state.audio.sfx_player,
+            sounds,
+        );
+        let Some(id) = pressed else {
             return;
         };
         match page {
@@ -1703,14 +1635,21 @@ impl App {
         ))]
         super::shell_mod_import::sync(&state.renderer, &mut state.frontend);
         let parts = shell_layout::shell_box_parts(&state.renderer.gpu, &shell_box);
+        let mut sounds = UiSounds::default();
         let id = Self::shell_box_pointer(
             &mut state.frontend,
             &state.match_state,
-            &state.process_assets,
-            &mut state.audio.sfx_player,
+            &mut sounds,
             &shell_box,
             &parts,
             Some(down),
+        );
+        play_ui_sounds(
+            &state.frontend,
+            &state.match_state,
+            &state.process_assets,
+            &mut state.audio.sfx_player,
+            sounds,
         );
         // Add Mod's More and reorder buttons act inside the box.
         #[cfg(any(
@@ -1751,32 +1690,21 @@ impl App {
     pub(crate) fn shell_box_pointer(
         frontend: &mut FrontendState,
         match_state: &MatchState,
-        process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        sounds: &mut UiSounds,
         shell_box: &crate::ui::shell::modal::ShellBox,
         parts: &crate::ui::shell::modal::BoxParts,
         down: Option<bool>,
     ) -> Option<u16> {
         let (x, y) = match_state.input.cursor_px();
         let event = crate::app::input::dialog_page::event_at(x, y, down);
-        Self::shell_box_input(
-            frontend,
-            match_state,
-            process_assets,
-            sfx_player,
-            shell_box,
-            parts,
-            event,
-        )
+        Self::shell_box_input(frontend, sounds, shell_box, parts, event)
     }
 
     /// [`Self::shell_box_pointer`] for any input: Enter and Escape reach
     /// the box's hidden IDOK ([`crate::ui::shell::modal::ShellBox::nodes`]).
     pub(crate) fn shell_box_input(
         frontend: &mut FrontendState,
-        match_state: &MatchState,
-        process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        sounds: &mut UiSounds,
         shell_box: &crate::ui::shell::modal::ShellBox,
         parts: &crate::ui::shell::modal::BoxParts,
         event: vera20k_gui::InputEvent,
@@ -1791,16 +1719,7 @@ impl App {
             .is_some_and(|message_box| message_box.is_mod_import());
         let dialog = shell_box.dialog;
         Self::page_input_cued(
-            frontend,
-            match_state,
-            process_assets,
-            sfx_player,
-            dialog,
-            nodes,
-            rect_of,
-            &enabled,
-            event,
-            list_click,
+            frontend, sounds, dialog, nodes, rect_of, &enabled, event, list_click,
         )
     }
 
@@ -2020,24 +1939,6 @@ impl App {
         }
     }
 
-    /// Play the shell first-paint slide-in cue ([AudioVisual] GUIMoveInSound,
-    /// stock `MenuSlideIn`), once at the start of each allow-listed shell
-    /// dialog's controls-reveal slide. A no-op when the key is empty/unset.
-    pub(crate) fn play_shell_slide_in_sound(
-        frontend: &FrontendState,
-        match_state: &MatchState,
-        process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
-    ) {
-        Self::play_rules_sound(
-            frontend,
-            match_state,
-            process_assets,
-            sfx_player,
-            |general| general.gui_move_in_sound.as_deref(),
-        );
-    }
-
     /// Leave the showing family dialog `kind` with the result `then`: its
     /// teardown (`0x00622720`) slides the buttons out first (`0x00608070`),
     /// and the result runs when the slide has ended. A dialog that is not
@@ -2115,12 +2016,12 @@ impl App {
         ) {
             // GUIMoveOutSound (stock `MenuSlideOut`) as `0x00608070` starts.
             ShellExitStart::Sliding => {
-                Self::play_rules_sound(
+                play_ui_sounds(
                     &state.frontend,
                     &state.match_state,
                     &state.process_assets,
                     &mut state.audio.sfx_player,
-                    |general| general.gui_move_out_sound.as_deref(),
+                    UiSound::GuiMoveOut.into(),
                 );
             }
             ShellExitStart::Immediate(then) => then(state),
@@ -2139,25 +2040,6 @@ impl App {
         ) {
             then(state);
         }
-    }
-
-    /// `ShellButtonSlideSound`, which the slide engine `0x006071E0` plays as
-    /// a slide-in ends, before the dialog's SHOW completion `0x4EC`
-    /// (`0x00607F46..0x00607F9B`); a slide-out ends with `0x4ED` and no
-    /// sound. Stock rules leave the key empty, so this is silent there.
-    pub(crate) fn play_shell_slide_completion_sound(
-        frontend: &FrontendState,
-        match_state: &MatchState,
-        process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
-    ) {
-        Self::play_rules_sound(
-            frontend,
-            match_state,
-            process_assets,
-            sfx_player,
-            |general| general.shell_button_slide_sound.as_deref(),
-        );
     }
 
     pub(super) fn maintain_main_menu_intro(
@@ -2207,27 +2089,6 @@ impl App {
         }
     }
 
-    /// Plays a UI cue the active rules name: `sound` picks it from them where
-    /// it plays, so no caller copies the name. Nothing plays while the cue is
-    /// unset or there are no rules, no sound player or no audio catalog.
-    pub(crate) fn play_shell_rules_sound(
-        frontend: &FrontendState,
-        match_state: &MatchState,
-        process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
-        sound: impl for<'r> FnOnce(&'r crate::rules::ruleset::RuleSet) -> Option<&'r str>,
-    ) {
-        let rules = crate::app::state::active_rules(frontend, match_state);
-        let (Some(sound_id), Some(sfx), Some(catalog)) = (
-            rules.and_then(sound),
-            sfx_player,
-            process_assets.audio_catalog(),
-        ) else {
-            return;
-        };
-        sfx.play_sound(sound_id, catalog.sounds());
-    }
-
     /// `MainMenuDialog0xE2__Run` `0x00531CC0` reads the Keyboard queue while
     /// the bare 0xE2 runs, and only there: every other shell page runs its
     /// own loop. True when that loop owns the key.
@@ -2236,9 +2097,7 @@ impl App {
     /// (`blocks_shell_input`), and no mouse click reaches the buffer.
     pub(super) fn handle_main_menu_typed_code_key(
         frontend: &mut FrontendState,
-        match_state: &MatchState,
-        process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        sounds: &mut UiSounds,
         options_profile: &mut RetailOptionsProfile,
         event: &winit::event::KeyEvent,
     ) -> bool {
@@ -2270,13 +2129,7 @@ impl App {
             return true;
         }
         // 0x00531ECB..0x00531EDB: PlayGlobal(Rules->OptionsChanged, centre, 1.0).
-        Self::play_rules_sound(
-            frontend,
-            match_state,
-            process_assets,
-            sfx_player,
-            |general| general.options_changed_sound(),
-        );
+        sounds.push(UiSound::OptionsChanged);
         // RESIDUAL: 0x00531EE4..0x00531EFA paints the empty backdrop with
         // every right-panel tile shuttered (`Shell__DrawEmptyBackdrop
         // 0x0052FEC0`, DL=1) and nothing invalidates 0xE2 afterwards, so
@@ -2622,17 +2475,17 @@ impl App {
         }
         let parts = shell_layout::shell_box_parts(&state.renderer.gpu, &shell_box);
         let event = vera20k_gui::InputEvent::Key(key);
-        if let Some(answer) = Self::shell_box_input(
-            &mut state.frontend,
+        let mut sounds = UiSounds::default();
+        let pressed =
+            Self::shell_box_input(&mut state.frontend, &mut sounds, &shell_box, &parts, event);
+        play_ui_sounds(
+            &state.frontend,
             &state.match_state,
             &state.process_assets,
             &mut state.audio.sfx_player,
-            &shell_box,
-            &parts,
-            event,
-        )
-        .and_then(|id| shell_box.answer(id))
-        {
+            sounds,
+        );
+        if let Some(answer) = pressed.and_then(|id| shell_box.answer(id)) {
             Self::resolve_shell_message_box(state, answer);
         }
     }

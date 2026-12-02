@@ -12,7 +12,6 @@ use super::leaf::{self, Pointer};
 use super::service::WolServiceRequest;
 use crate::app::App;
 use crate::app::PlatformState;
-use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
@@ -20,7 +19,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_wol::WolVisit;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::ui_sound::{UiSound, UiSounds};
 use crate::ui::lan_shell::{LanChatLine, append_wrapped};
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::descriptor::DialogResourceId;
@@ -28,7 +27,7 @@ use crate::ui::shell::geom::RectPx;
 use crate::ui::shell::modal::{
     WolPageLayout, WolPageReceivedLayout, wol_page_layout, wol_page_received_layout,
 };
-use crate::ui::shell::page::{PageCue, PageEvent};
+use crate::ui::shell::page::PageEvent;
 use crate::ui::wol_chat::{self, WolChatLine};
 use crate::ui::wol_page::*;
 use vera20k_gui::{NodeId, Prop, Value};
@@ -287,7 +286,7 @@ pub(super) fn current_window_line(
     process_assets: &ProcessAssets,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     line: LanChatLine,
 ) -> bool {
@@ -310,7 +309,7 @@ pub(super) fn current_window_line(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             &text,
         );
@@ -573,22 +572,14 @@ pub(crate) fn cursor_moved(
     frontend: &mut FrontendState,
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
     renderer: &RendererState,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
 ) {
     if let Some(dialog) = top(frontend.wol.as_ref())
         && sync(frontend, renderer, dialog).is_some()
     {
         // The boxes' hit tests leave the status line under them alone.
-        leaf::pointer_quiet(
-            frontend,
-            window,
-            match_state,
-            process_assets,
-            sfx_player,
-            Pointer::Move,
-        );
+        leaf::pointer_quiet(frontend, window, match_state, sounds, Pointer::Move);
     }
 }
 
@@ -601,7 +592,7 @@ pub(crate) fn mouse(
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
-    audio: &mut AppAudioRuntime,
+    sounds: &mut UiSounds,
     pressed: bool,
 ) {
     let Some(dialog) = top(frontend.wol.as_ref()) else {
@@ -615,8 +606,7 @@ pub(crate) fn mouse(
         frontend,
         &platform.window,
         match_state,
-        process_assets,
-        &mut audio.sfx_player,
+        sounds,
         if pressed { Pointer::Down } else { Pointer::Up },
     );
     // Android: a press that lands on one of the page's edits arms the keyboard
@@ -661,13 +651,7 @@ pub(crate) fn mouse(
             _ => None,
         });
         if matches!(event, PageEvent::Selected(..)) {
-            App::play_page_cue(
-                frontend,
-                match_state,
-                process_assets,
-                &mut audio.sfx_player,
-                PageCue::ListClick,
-            );
+            sounds.push(UiSound::GenericClick);
         }
         apply_received(frontend, &platform.window, renderer, action.flatten());
     }

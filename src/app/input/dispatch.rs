@@ -30,6 +30,7 @@ use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::types::OrderMode;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 #[cfg(test)]
 use crate::sim::command::Command;
 use crate::sim::selection::SelectAction;
@@ -61,7 +62,6 @@ use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
 pub(crate) use control_groups::GroupPressAction;
 use control_groups::{GroupPress, handle_control_group_command, queue_control_group_assignment};
 #[cfg(all(test, tests_app_input_d_z))]
@@ -143,15 +143,22 @@ pub(crate) fn handle_mouse_input(
         &state.persistence,
     ) == Some(ModalPage::NetworkFailure)
     {
+        let mut sounds = UiSounds::default();
         crate::app::match_runtime::network_failure::mouse(
             &state.platform,
             &state.renderer,
             &mut state.frontend,
             &mut state.match_state,
-            &state.process_assets,
-            &mut state.audio.sfx_player,
+            &mut sounds,
             button,
             btn_state.is_pressed(),
+        );
+        play_ui_sounds(
+            &state.frontend,
+            &state.match_state,
+            &state.process_assets,
+            &mut state.audio.sfx_player,
+            sounds,
         );
         return;
     }
@@ -180,16 +187,24 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                 state.match_state.input.cancel_tactical_drag();
                 crate::app::input::chrome_input::cancel(&mut state.match_state.match_presentation);
             }
+            let mut sounds = UiSounds::default();
             crate::app::input::connection::mouse(
                 &state.platform,
                 &state.renderer,
                 &state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
-                &mut state.audio.sfx_player,
+                &mut sounds,
                 &state.persistence,
                 button,
                 pressed,
+            );
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                sounds,
             );
             return;
         }
@@ -297,30 +312,50 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         return;
     }
     match crate::app::input::chrome_input::mouse_button(state, button, pressed) {
-        ChromeRoute::Tactical => tactical_mouse(
-            &state.platform,
-            &state.renderer,
-            &state.diag,
-            &state.frontend,
-            &mut state.match_state,
-            &state.process_assets,
-            &mut state.audio.sfx_player,
-            &state.persistence,
-            button,
-            btn_state,
-        ),
-        ChromeRoute::Minimap => minimap_mouse(
-            &state.platform,
-            &mut state.renderer,
-            &state.diag,
-            &state.frontend,
-            &mut state.match_state,
-            &state.process_assets,
-            &mut state.audio.sfx_player,
-            &state.persistence,
-            button,
-            btn_state,
-        ),
+        ChromeRoute::Tactical => {
+            let mut sounds = UiSounds::default();
+            tactical_mouse(
+                &state.platform,
+                &state.renderer,
+                &state.diag,
+                &state.frontend,
+                &mut state.match_state,
+                &state.process_assets,
+                &mut sounds,
+                &state.persistence,
+                button,
+                btn_state,
+            );
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                sounds,
+            );
+        }
+        ChromeRoute::Minimap => {
+            let mut sounds = UiSounds::default();
+            minimap_mouse(
+                &state.platform,
+                &mut state.renderer,
+                &state.diag,
+                &state.frontend,
+                &mut state.match_state,
+                &state.process_assets,
+                &mut sounds,
+                &state.persistence,
+                button,
+                btn_state,
+            );
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                sounds,
+            );
+        }
         // Consumed (chrome/cameo/control button) → handled by the chrome.
         // NotConsumed → the click hit no live control; nothing to do (every
         // in-game surface is on the chrome).
@@ -415,7 +450,7 @@ pub(crate) fn tactical_mouse(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     button: MouseButton,
     btn_state: ElementState,
@@ -525,7 +560,7 @@ pub(crate) fn tactical_mouse(
                         frontend,
                         match_state,
                         process_assets,
-                        sfx_player,
+                        sounds,
                         persistence,
                         &path,
                     )
@@ -542,7 +577,7 @@ pub(crate) fn tactical_mouse(
                     frontend,
                     match_state,
                     process_assets,
-                    sfx_player,
+                    sounds,
                     persistence,
                     LeftUp::Tactical,
                 );
@@ -584,7 +619,7 @@ pub(crate) fn tactical_mouse(
                             frontend,
                             match_state,
                             process_assets,
-                            sfx_player,
+                            sounds,
                             persistence,
                         );
                     }
@@ -653,7 +688,7 @@ pub(crate) fn band_box_left_up(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     click: LeftUp,
 ) {
@@ -664,7 +699,7 @@ pub(crate) fn band_box_left_up(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         click,
     );
@@ -679,7 +714,7 @@ fn left_up_branches(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     click: LeftUp,
 ) {
@@ -701,7 +736,7 @@ fn left_up_branches(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             &type_id,
             cell,
@@ -721,7 +756,7 @@ fn left_up_branches(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
         );
         return;
@@ -736,7 +771,7 @@ fn left_up_branches(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             target.cell,
         );
@@ -764,7 +799,7 @@ fn left_up_branches(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         ContextOrderTarget::Radar(target),
         true,
@@ -794,7 +829,7 @@ fn tactical_left_up(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     // DetermineAction answers the armed superweapon's action only with
@@ -833,7 +868,7 @@ fn tactical_left_up(
                 frontend,
                 match_state,
                 process_assets,
-                sfx_player,
+                sounds,
                 persistence,
             );
             return;
@@ -846,7 +881,7 @@ fn tactical_left_up(
                 frontend,
                 match_state,
                 process_assets,
-                sfx_player,
+                sounds,
                 persistence,
             );
             return;
@@ -893,7 +928,7 @@ fn tactical_left_up(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             cell,
         );
@@ -991,7 +1026,7 @@ fn tactical_left_up(
                 frontend,
                 match_state,
                 process_assets,
-                sfx_player,
+                sounds,
                 persistence,
                 cell,
             );
@@ -1016,7 +1051,7 @@ fn tactical_left_up(
                 frontend,
                 match_state,
                 process_assets,
-                sfx_player,
+                sounds,
                 persistence,
                 ContextOrderTarget::ScreenPoint(sx, sy),
                 true,
@@ -1068,7 +1103,7 @@ fn tactical_left_up(
                 frontend,
                 match_state,
                 process_assets,
-                sfx_player,
+                sounds,
                 persistence,
                 mutation,
                 ORDINARY_SELECTION_VOICE_POLICY,
@@ -1268,7 +1303,7 @@ fn tactical_left_up(
                     frontend,
                     match_state,
                     process_assets,
-                    sfx_player,
+                    sounds,
                     persistence,
                     mutation,
                     ORDINARY_SELECTION_VOICE_POLICY,
@@ -1283,7 +1318,7 @@ fn tactical_left_up(
                     frontend,
                     match_state,
                     process_assets,
-                    sfx_player,
+                    sounds,
                     persistence,
                     mutation,
                     HELD_TYPE_SELECT_VOICE_POLICY,
@@ -1298,7 +1333,7 @@ fn tactical_left_up(
                 frontend,
                 match_state,
                 process_assets,
-                sfx_player,
+                sounds,
                 persistence,
                 mutation,
                 ORDINARY_SELECTION_VOICE_POLICY,
@@ -1372,7 +1407,7 @@ fn cancel_armed_pointer_mode(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) -> bool {
     if match_state
@@ -1390,7 +1425,7 @@ fn cancel_armed_pointer_mode(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             crate::app::input::beacon::BeaconModeRequest::Off,
         );
@@ -1407,7 +1442,7 @@ fn handle_tactical_right_click(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     if cancel_armed_pointer_mode(
@@ -1417,7 +1452,7 @@ fn handle_tactical_right_click(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
     ) {
         return;
@@ -1434,7 +1469,7 @@ fn handle_tactical_right_click(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
             ContextOrderTarget::ScreenPoint(match_state.input.cursor_x, match_state.input.cursor_y),
             true,
@@ -1449,7 +1484,7 @@ fn handle_tactical_right_click(
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             persistence,
         );
     }
@@ -1464,7 +1499,7 @@ pub(crate) fn unselect_all(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     queue_selection_snapshot_command(
@@ -1474,7 +1509,7 @@ pub(crate) fn unselect_all(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        sounds,
         persistence,
         Vec::new(),
         false,
@@ -1519,7 +1554,7 @@ pub(crate) fn minimap_mouse(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     button: MouseButton,
     btn_state: ElementState,
@@ -1582,7 +1617,7 @@ pub(crate) fn minimap_mouse(
                 frontend,
                 match_state,
                 process_assets,
-                sfx_player,
+                sounds,
                 persistence,
                 MouseButton::Left,
             );
@@ -1598,7 +1633,7 @@ pub(crate) fn minimap_mouse(
                 frontend,
                 match_state,
                 process_assets,
-                sfx_player,
+                sounds,
                 persistence,
             ) {
                 match_state.input.cancel_minimap_press();
@@ -1610,7 +1645,7 @@ pub(crate) fn minimap_mouse(
                     frontend,
                     match_state,
                     process_assets,
-                    sfx_player,
+                    sounds,
                     persistence,
                     MouseButton::Right,
                 );
@@ -1646,25 +1681,40 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
         &state.persistence,
     ) {
         Some(ModalPage::NetworkFailure) => {
+            let mut sounds = UiSounds::default();
             crate::app::match_runtime::network_failure::cursor_moved(
                 &state.platform,
                 &state.renderer,
                 &mut state.frontend,
                 &mut state.match_state,
+                &mut sounds,
+            );
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
                 &state.process_assets,
                 &mut state.audio.sfx_player,
+                sounds,
             );
             return;
         }
         Some(ModalPage::NetworkWait) => {
+            let mut sounds = UiSounds::default();
             crate::app::input::connection::cursor_moved(
                 &state.platform,
                 &state.renderer,
                 &state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
-                &mut state.audio.sfx_player,
+                &mut sounds,
                 &state.persistence,
+            );
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                sounds,
             );
             return;
         }

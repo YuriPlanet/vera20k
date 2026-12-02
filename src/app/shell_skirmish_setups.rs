@@ -11,6 +11,7 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::ui_sound::{UiSound, UiSounds};
 use crate::map::rmg::{SeedDescription, saved_seeds};
 use crate::ui::shell::saved_file_input::{self, BrowserInputResult};
 use crate::ui::skirmish_shell::SkirmishShellState;
@@ -232,9 +233,8 @@ impl App {
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
-        match_state: &MatchState,
         process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        sounds: &mut UiSounds,
         results: Vec<BrowserInputResult<String>>,
     ) {
         for result in results {
@@ -245,9 +245,7 @@ impl App {
                 BrowserInputResult::PromptAnswer(answer) => {
                     Self::resolve_skirmish_setups_prompt(renderer, frontend, process_assets, answer)
                 }
-                BrowserInputResult::Cue(cue) => {
-                    Self::play_page_cue(frontend, match_state, process_assets, sfx_player, cue)
-                }
+                BrowserInputResult::Cue(cue) => sounds.push(UiSound::from(cue)),
             }
         }
         window.request_redraw();
@@ -259,7 +257,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        sounds: &mut UiSounds,
         code: Option<KeyCode>,
         text: Option<&str>,
     ) {
@@ -272,9 +270,8 @@ impl App {
             window,
             renderer,
             frontend,
-            match_state,
             process_assets,
-            sfx_player,
+            sounds,
             results,
         );
         Self::update_skirmish_setups_scroll(
@@ -283,7 +280,7 @@ impl App {
             frontend,
             match_state,
             process_assets,
-            sfx_player,
+            sounds,
             false,
         );
     }
@@ -296,7 +293,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        sounds: &mut UiSounds,
         pointer_moved: bool,
     ) {
         if pointer_moved {
@@ -306,7 +303,7 @@ impl App {
                 frontend,
                 match_state,
                 process_assets,
-                sfx_player,
+                sounds,
                 None,
             );
         }
@@ -327,7 +324,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        sounds: &mut UiSounds,
         down: Option<bool>,
     ) {
         let layout = setups_layout(renderer, frontend);
@@ -344,9 +341,8 @@ impl App {
             window,
             renderer,
             frontend,
-            match_state,
             process_assets,
-            sfx_player,
+            sounds,
             results,
         );
     }

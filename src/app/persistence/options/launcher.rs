@@ -15,6 +15,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::ui::main_menu_dialogs::options::{
     LauncherCheckboxId as C, LauncherOptionsEvent, LauncherOptionsLabels, LauncherOptionsPacked,
     LauncherOptionsValues, LauncherParentResult, LauncherTrackbarId as S, OptionsDialogState, ROWS,
@@ -156,6 +157,8 @@ pub(crate) fn dispatch_launcher_preview_event(
     event: LauncherOptionsEvent,
 ) {
     use LauncherOptionsEvent as E;
+    // A preview's beep, played as its event ends.
+    let mut sounds = UiSounds::default();
     let profile = &mut persistence.options_profile;
     match event {
         E::ZoomSelected(zoom) => {
@@ -230,36 +233,34 @@ pub(crate) fn dispatch_launcher_preview_event(
         // atlas that reads them.
         E::HouseColorStrengthChanged(strength) => profile.house_color_strength = strength,
         E::ScorePreview(volume) => apply_volume(
-            frontend,
-            match_state,
-            process_assets,
             audio,
+            &mut sounds,
             &mut persistence.options_profile,
             AudioVolume::Score,
             volume,
-            true,
         ),
         E::SoundPreview(volume) => apply_volume(
-            frontend,
-            match_state,
-            process_assets,
             audio,
+            &mut sounds,
             &mut persistence.options_profile,
             AudioVolume::Sound,
             volume,
-            true,
         ),
         E::VoicePreview(volume) => apply_volume(
-            frontend,
-            match_state,
-            process_assets,
             audio,
+            &mut sounds,
             &mut persistence.options_profile,
             AudioVolume::Voice,
             volume,
-            true,
         ),
     }
+    play_ui_sounds(
+        frontend,
+        match_state,
+        process_assets,
+        &mut audio.sfx_player,
+        sounds,
+    );
 }
 
 /// A VERA box's change beyond the profile value it stores.

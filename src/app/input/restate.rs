@@ -26,6 +26,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::ui::pause_menu::InGameMenuState;
 use crate::ui::shell::page::PageEvent;
 use crate::ui::shell::restate::{self, RestateControl};
@@ -153,18 +154,25 @@ pub(super) fn pointer(
         return;
     };
     let rect = |id| layout.rect(id);
+    let mut sounds = UiSounds::default();
     let events = DIALOG.route(
         platform,
         renderer,
         frontend,
         match_state,
-        process_assets,
-        &mut audio.sfx_player,
+        &mut sounds,
         persistence,
         down,
         restate::spec,
         rect,
         super::dialog_page::no_sync,
+    );
+    play_ui_sounds(
+        frontend,
+        match_state,
+        process_assets,
+        &mut audio.sfx_player,
+        sounds,
     );
     if events.contains(&PageEvent::Activated(RestateControl::Return.id())) {
         // 0x0065F710 writes 0x423 to the result slot; State_Machine then

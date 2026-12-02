@@ -11,6 +11,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::ui_sound::{UiSound, play_ui_sounds};
 use crate::map::rmg::SeedDescription;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::pause_menu::InGameMenuState;
@@ -520,12 +521,12 @@ impl App {
                     }
                 }
                 // B7/2B4/2B5's action and Back are owner-draw (0x0061376B).
-                BrowserInputResult::Cue(cue) => Self::play_page_cue(
+                BrowserInputResult::Cue(cue) => play_ui_sounds(
                     &state.frontend,
                     &state.match_state,
                     &state.process_assets,
                     &mut state.audio.sfx_player,
-                    cue,
+                    UiSound::from(cue).into(),
                 ),
             }
         }
