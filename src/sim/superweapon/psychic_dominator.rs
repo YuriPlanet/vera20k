@@ -547,7 +547,7 @@ fn mind_control_area(
         let storm_house = if rules.npatch_fixes() {
             sim.psychic_dominator.owner
         } else {
-            sim.lightning_storm.owner()
+            sim.lightning_storm.first_owner()
         };
         let [x, y, z] = coords;
         bridge_changed = crate::sim::combat::world_receiver::apply_area_damage(

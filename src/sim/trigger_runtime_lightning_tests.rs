@@ -77,7 +77,7 @@ fn lightning_strike_action_creates_one_cloud_bolt_over_the_waypoint() {
         (cloud.world_coord().x, cloud.world_coord().y),
         (30 * 256 + 128, 31 * 256 + 128)
     );
-    assert!(!lightning_storm::has_deferment(&sim.lightning_storm));
+    assert_eq!(sim.lightning_storm.count_occupied(), 0);
 }
 
 #[test]
@@ -88,7 +88,7 @@ fn lightning_storm_action_starts_once_for_the_incoming_house() {
     assert!(run(&mut sim, &rules, &action(102, 7), Some(americans)));
     let (_, _, deferment, ..) = sim.lightning_storm.globals_for_test();
     assert_eq!(deferment, rules.general.lightning_deferment);
-    assert_eq!(sim.lightning_storm.owner(), Some(americans));
+    assert_eq!(sim.lightning_storm.first_owner(), Some(americans));
     // The storm counts down and starts through the shared owner.
     let mut frames = 0;
     while !lightning_storm::raging(&sim.lightning_storm) {
@@ -100,7 +100,7 @@ fn lightning_storm_action_starts_once_for_the_incoming_house() {
     assert_eq!(cell, (30, 31));
     // 6DDA98: a raging storm makes the action fail without a new Start.
     assert!(!run(&mut sim, &rules, &action(102, 7), None));
-    assert_eq!(sim.lightning_storm.owner(), Some(americans));
+    assert_eq!(sim.lightning_storm.first_owner(), Some(americans));
 }
 
 fn numeric_action(kind: i32, value: &str) -> RuntimeAction {
@@ -266,7 +266,7 @@ fn legacy_storm_stop_keeps_retail_clouds_until_production_process_finishes_them(
         (before.0.as_slice(), before.1.as_slice())
     );
     assert!(lightning_storm::raging(&sim.lightning_storm));
-    assert_eq!(sim.lightning_storm.owner(), Some(owner));
+    assert_eq!(sim.lightning_storm.first_owner(), Some(owner));
     assert_eq!(
         rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
         rng
@@ -287,7 +287,7 @@ fn legacy_storm_stop_keeps_retail_clouds_until_production_process_finishes_them(
         }
     }
     assert!(!lightning_storm::raging(&sim.lightning_storm));
-    assert_eq!(sim.lightning_storm.owner(), None);
+    assert_eq!(sim.lightning_storm.first_owner(), None);
     assert_eq!(sim.lightning_storm.globals_for_test().5, (0, 0));
     assert!(!sim.lightning_storm.globals_for_test().1);
     assert!(sim.lightning_storm.clouds_for_test().0.is_empty());

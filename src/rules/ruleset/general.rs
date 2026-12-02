@@ -1690,6 +1690,11 @@ pub struct GeneralRules {
     /// Manhattan distance in cells a scattered cloud keeps from every cloud
     /// present.
     pub lightning_separation: i32,
+    /// VERA `[General] LightningStormMaxConcurrent=` (default 1, clamped to
+    /// `1..=20`): how many storms may rage or count down at once. The retail
+    /// game keeps one set of storm globals, so `1` is the original behavior;
+    /// a higher value lets a mod run several at once.
+    pub lightning_storm_max_concurrent: i32,
     /// [General] LightningWarhead (+17B4), constructor null.
     /// Retained factory binding from General671053; empty string means null.
     pub lightning_warhead: String,
@@ -2303,6 +2308,7 @@ impl Default for GeneralRules {
             lightning_scatter_delay: 10,
             lightning_cell_spread: 10,
             lightning_separation: 3,
+            lightning_storm_max_concurrent: 1,
             lightning_warhead: String::new(),
             weather_con_bolt_explosion: String::new(),
             weapon_nullify_anim: String::new(),
@@ -3387,6 +3393,14 @@ impl GeneralRules {
                 .read_int("LightningCellSpread", defaults.lightning_cell_spread),
             lightning_separation: general
                 .read_int("LightningSeparation", defaults.lightning_separation),
+            // VERA option: an out-of-range value is clamped rather than
+            // refused, so a mod's typo cannot disable or unbound the storm.
+            lightning_storm_max_concurrent: general
+                .read_int(
+                    "LightningStormMaxConcurrent",
+                    defaults.lightning_storm_max_concurrent,
+                )
+                .clamp(1, 20),
             // The sole ordered AV reader supplies these after projection.
             #[cfg(feature = "phobos")]
             timer_blink_color_scheme: defaults.timer_blink_color_scheme,
