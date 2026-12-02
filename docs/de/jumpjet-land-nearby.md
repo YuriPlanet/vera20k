@@ -19,7 +19,7 @@ Das `rulesmd.ini` eines Mods oder eine Karte kann es festlegen. In einem Online-
 
 ## Was das Original macht
 
-Eine auf einen Platz bestellte Gruppe erhält bei der Befehl jeweils ein Feld. Ein Jumpjet landet dann auf seiner Zelle, und wenn bei seiner Ankunft etwas dort steht, wird die Landung verweigert und er stoppt und schwebt über der Zelle (`JumpjetLocomotionClass::State4_Descend`, `0x0054C550`). Es wird nicht nach einer anderen Zelle gesucht. Einheiten, die von den ersten Transportern oder anderen eingezogenen Einheiten abgesetzt wurden, lassen die späteren in der Luft.
+Eine auf einen Platz bestellte Gruppe erhält auf Befehl jeweils ein Feld. Ein Jumpjet landet dann auf seiner Zelle, und wenn bei seiner Ankunft etwas dort steht, wird die Landung verweigert und er stoppt und schwebt über der Zelle (`JumpjetLocomotionClass::State4_Descend`, `0x0054C550`). Es wird nicht nach einer anderen Zelle gesucht. Einheiten, die von den ersten Transportern oder anderen eingezogenen Einheiten abgesetzt wurden, lassen die späteren in der Luft.
 
 ## Was sich durch die Option ändert
 

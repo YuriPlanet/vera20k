@@ -32,7 +32,7 @@ SW_ParaDrop::LoadFromINI (`0x10073F70`) liest im Abschnitt der Superwaffe Flugze
 | `<base>[.PlaneN].Types=` | `ValueableVector<TechnoTypeClass*>`, Suchen, dann `remove_non_paradroppables`. |
 | `<base>[.PlaneN].Num=` | Nur lesen, wenn `.Types` einen Wert hat; ein fehlendes `.Num` oder eines mit einer anderen Länge leert beide Listen dieser Ebene. |
 
-Bei jedem Durchgang werden die gespeicherten Ebenen analysiert, sodass nicht gesetzte Schlüssel frühere Werte behalten. Initialisieren (`0x10073DC0`) gibt einem `AmerParaDrop` eine Standardebene von `[General] AmerParaDropInf=`/`AmerParaDropNum=`, da Rules sie beim ersten Lesen festhält. SendParadrop (`0x10074350`) fliegt so viele Flugzeuge wie die spezifischste der Länder-, Seiten- und Standardlisten hat; plane i beginnt mit den Fallbacks des Hauses (den Länderschlüsseln oben) und nimmt, von Ebene 1 und dann Ebene i der Standard-, Seiten- und Länderlisten in dieser Befehl, die Listen aller Flugzeuge, die beides haben, und die Flugzeuge aller Flugzeuge, die eines nennen. Jedes Flugzeug (SendPDPlane `0x100741A0`) trägt die Zählzeiten jedes aufgelisteten Infanterietyps und Einheitentyps. Die Flugzeuge leben im `AresSuperWeaponLaunch` der Superwaffe, das von den Metadaten der Superwaffe gehasht wird.
+Bei jedem Durchgang werden die gespeicherten Ebenen analysiert, sodass nicht gesetzte Schlüssel frühere Werte behalten. Initialisieren (`0x10073DC0`) gibt einem `AmerParaDrop` eine Standardebene von `[General] AmerParaDropInf=`/`AmerParaDropNum=`, da Rules sie beim ersten Lesen festhält. SendParadrop (`0x10074350`) fliegt so viele Flugzeuge wie die spezifischste der Länder-, Seiten- und Standardlisten hat; plane i beginnt mit den Fallbacks des Hauses (den Länderschlüsseln oben) und nimmt, von Ebene 1 und dann Ebene i der Standard-, Seiten- und Länderlisten in dieser Reihenfolge, die Listen aller Flugzeuge, die beides haben, und die Flugzeuge aller Flugzeuge, die eines nennen. Jedes Flugzeug (SendPDPlane `0x100741A0`) trägt die Zählzeiten jedes aufgelisteten Infanterietyps und Einheitentyps. Die Flugzeuge leben im `AresSuperWeaponLaunch` der Superwaffe, das von den Metadaten der Superwaffe gehasht wird.
 
 ## Verbraucher
 
@@ -40,7 +40,7 @@ Bei jedem Durchgang werden die gespeicherten Ebenen analysiert, sodass nicht ges
 
 - `sim::superweapon::paradrop::ares_launch` (SW_ParaDrop::Activate `0x10073CD0`, durch die Ares-Weiterleitung in `superweapon::fire`) löst die Flugzeuge der Superwaffe über den Länder-, Seiten- und `[General]`-Listen des amtierenden Hauses auf, und das Flugzeug des Landes vor dem SideExt-Flugzeug und `PDPLANE`.
 - `sim::aircraft::drop_payload` lässt einen Nicht-Infanterie-Passagier aus der Mitte der Zelle unter dem Flugzeug fallen (AircraftClass_Paradrop_Units `0x10048BA0`, Haken `0x415CA6`).
-- `sim::movement::parachute_descent::attach_parachute_anim` beantwortet den Baldachinnamen durch der Befehl Typ → Land → Seite → Regeln.
+- `sim::movement::parachute_descent::attach_parachute_anim` beantwortet den Baldachinnamen in der Reihenfolge Typ → Land → Seite → Regeln.
 
 ## Reste
 

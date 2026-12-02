@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Ares 3.0 registriert seine Tastaturbefehle dort, wo gamemd UnitTabs zuweist (CommandClassCallback_Register, Hook `0x533058`, Ares.dll `10002A80`, `Ares.Commands.cpp`), in dieser Befehl: AIControl (nur mit `-AI-CONTROL`), MapSnapshot, DumpTypes, DumpMemory, DumpAIBasePlan, FPSCounter und TogglePower. VERA registriert sie an der gleichen Stelle in ihrer Befehlsliste (`app::input::hotkeys::catalog`) und listet sie auf der Tastaturseite auf, während Ares spielt. Ihre Namen, Kategorien und Beschreibungen stammen aus dem CSF (`TXT_TOGGLE_POWER`, `TXT_INTERFACE`, `TXT_TOGGLE_POWER_DESC`, ...). Keiner hat einen Standardschlüssel.
+Ares 3.0 registriert seine Tastaturbefehle dort, wo gamemd UnitTabs zuweist (CommandClassCallback_Register, Hook `0x533058`, Ares.dll `10002A80`, `Ares.Commands.cpp`), in dieser Reihenfolge: AIControl (nur mit `-AI-CONTROL`), MapSnapshot, DumpTypes, DumpMemory, DumpAIBasePlan, FPSCounter und TogglePower. VERA registriert sie an der gleichen Stelle in ihrer Befehlsliste (`app::input::hotkeys::catalog`) und listet sie auf der Tastaturseite auf, während Ares spielt. Ihre Namen, Kategorien und Beschreibungen stammen aus dem CSF (`TXT_TOGGLE_POWER`, `TXT_INTERFACE`, `TXT_TOGGLE_POWER_DESC`, ...). Keiner hat einen Standardschlüssel.
 
 ## FPSCounter und die Versionshinweise
 

@@ -69,7 +69,7 @@ Werte außerhalb des Bereichs werden einmalig gewarnt und auf die Standardwerte 
 
 ### Feedback-Einträge
 
-`Entry<N>.*` ist eine Clip-Anfrage, gruppiert nach `N` und in aufsteigender Befehl gelesen.
+`Entry<N>.*` ist eine Clip-Anfrage, gruppiert nach `N` und in aufsteigender Reihenfolge gelesen.
 
 | Schlüssel | Wert | Standard |
 |---|---|---|

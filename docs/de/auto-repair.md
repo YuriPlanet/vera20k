@@ -19,7 +19,7 @@ Aktivieren Sie **Automatische Reparatur** auf der Gameplay-Seite der Optionen, i
 - Ein automatischer Start ist für Ihr Spiel geräuschlos: kein Klicken und keine „Reparatur“-Ansage. Ihre eigenen Schraubenschlüsselklicks machen immer noch beides. Die Spiele anderer Spieler können nicht erkennen, dass der Befehl automatisch erfolgte, sodass jemand, der sich in der Nähe Ihres Gebäudes befindet, das Klicken hört, wie es bei einem Schraubenschlüsselklick der Fall wäre.
 - Ein Gebäude bleibt in Ruhe, während es gebaut oder verkauft wird und sein Typ nicht durch einen Klick repariert werden kann.
 - Es werden nur so viele Reparaturen gestartet, wie Ihr Geld einen Schritt bezahlt, nachdem die Schritte der bereits laufenden Reparaturen abgeschlossen sind. Das Spiel stoppt eine Reparatur, die es nicht bezahlen kann; Auto Repair startet den Vorgang erneut, sobald Sie können.
-- Nach einem Befehl wartet ein Gebäude, bis der Befehl sicher eingetroffen ist, mindestens 90 Frames, bevor es eine weitere bekommen kann. Bei der Befehl handelt es sich um einen Schalter, daher würde eine zweite Befehl, die vor dem Eintreffen der ersten gesendet wurde, die Reparatur wieder ausschalten. Online kann es eine Weile dauern, bis der Befehl eintrifft, beispielsweise während Ihr Spiel aufholt.
+- Nach einem Befehl wartet ein Gebäude, bis der Befehl sicher eingetroffen ist, mindestens 90 Frames, bevor es eine weitere bekommen kann. Bei dem Befehl handelt es sich um einen Schalter, daher würde ein zweiter Befehl, der vor dem Eintreffen des ersten gesendet wurde, die Reparatur wieder ausschalten. Online kann es eine Weile dauern, bis der Befehl eintrifft, beispielsweise während Ihr Spiel aufholt.
 - Pro Look werden höchstens 16 Gebäude bestellt; der Rest folgt im nächsten Schritt.
 
 ## Was es ist und was nicht
@@ -31,4 +31,4 @@ Aktivieren Sie **Automatische Reparatur** auf der Gameplay-Seite der Optionen, i
 
 ## Code
 
-`src/app/input/auto_repair.rs`; welche Gebäude der Befehl haben wollen ist `buildings_wanting_repair` in `src/sim/production/production_repair.rs`; die übersprungenen Töne sind `QuietSounds` in `src/app/match_audio.rs`.
+`src/app/input/auto_repair.rs`; welche Gebäude den Befehl haben wollen, ist `buildings_wanting_repair` in `src/sim/production/production_repair.rs`; die übersprungenen Töne sind `QuietSounds` in `src/app/match_audio.rs`.

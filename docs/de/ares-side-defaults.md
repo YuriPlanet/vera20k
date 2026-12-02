@@ -41,7 +41,7 @@ Jeder Score-Name wird einzeln ersetzt, so wie `0x1002F270` jedes SideExt-Feld ü
 
 ## Lesersemantik
 
-`SideExt::constructor @ 0x1002D9F0` belässt die Felder auf ihren Null-/`-1` Mitgliedsstandardwerten. `SideExt::initialize @ 0x1002E190` wendet die oben genannten ID-Standardwerte auf den ersten erreichten Durchgang an. Der Reader bei `0x1002E450..0x1002EA4C` liest dann die aktuelle INI in nativer Befehl:
+`SideExt::constructor @ 0x1002D9F0` belässt die Felder auf ihren Null-/`-1` Mitgliedsstandardwerten. `SideExt::initialize @ 0x1002E190` wendet die oben genannten ID-Standardwerte auf den ersten erreichten Durchgang an. Der Reader bei `0x1002E450..0x1002EA4C` liest dann die aktuelle INI in nativer Reihenfolge:
 
 `AI.BaseDefenseCounts`, `AI.BaseDefenses`, `Crew`, `Engineer`, `Technician`, `DefaultDisguise`, `EVA.Tag`, `Parachute.Anim`, `ParaDrop.Aircraft`, `ParaDrop.Types`, `ParaDrop.Num`, `Sidebar.MixFileIndex`, `Sidebar.YuriFileNames`, `ToolTipColor`, `SurvivorDivisor`, `MessageTextColor`, `HunterSeeker`, dann die Noten-/Grafik-/Dialogtasten.
 

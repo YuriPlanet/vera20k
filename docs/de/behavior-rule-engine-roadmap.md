@@ -257,7 +257,7 @@ Die Bedingungen werden zum Zeitpunkt des Ladens in einen flachen booleschen Kurz
 
 ### 3.1 Platzierung in `master_frame.rs`
 
-Die Engine wird in einer festen Befehl an [master_frame.rs](../../src/sim/world/master_frame.rs) angeschlossen, ohne die relative Befehl des Lagerbestands `LOGIC_STEPS` zu ändern:
+Die Engine wird in einer festen Reihenfolge an [master_frame.rs](../../src/sim/world/master_frame.rs) angeschlossen, ohne die relative Reihenfolge des Lagerbestands `LOGIC_STEPS` zu ändern:
 
 ```mermaid
 flowchart TD

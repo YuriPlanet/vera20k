@@ -25,7 +25,7 @@ SW.NegTechnos=              ; List of TechnoTypes
 
 ## Native Identität
 
-`SWTypeExt::IsAvailable` (`src/Ext/SWType/SWHelpers.cpp`) ist die gesamte Kette, in dieser Befehl:
+`SWTypeExt::IsAvailable` (`src/Ext/SWType/SWHelpers.cpp`) ist die gesamte Kette, in dieser Reihenfolge:
 
 ```
 TechLevel → Shots → AllowPlayer/AllowAI → RequiredHouses/ForbiddenHouses

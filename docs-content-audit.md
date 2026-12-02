@@ -35,6 +35,7 @@
 - 术语表统一：德语 399 处（`Staffel`→`Relay-Server`、`Bewegungsapparat`→`Locomotor`、`Häkchen`→`Tick`、`Veranstaltung`→`Ereignis`、`Unterschrift`→`Signatur`、`Repräsentantenhaus`→`Haus` 等），中文 742 处（零售／库存／股票→原版、客串／浮雕→图标、接力→中继、刻度→tick、播放器／球员→玩家、计算机房→电脑阵营 等）；代码跨度内不动。
 - 德文分号大小写：119 篇 652 处句中小写。
 - 第三轮术语与分号：德语 9 篇（`Staaten`→`Zustände`、`pro Rahmen`→`pro Frame`、5 处分号后非名词小写），中文 9 篇（`技术类型`→`TechnoType`）。
+- 第一百四十五轮：`order`→`Befehl` 的带形容词残留。上一轮只清了 `in der Befehl`，本轮用 `(in|der|die|eine|einer) (+形容词) Befehl` 复扫，又抓出 25 处同根误译：`in nativer Befehl`、`in dieser Befehl`（7 页）、`in umgekehrter Befehl`、`in aufsteigender`、`in derselben`、`in beliebiger`、`in deterministischer`（2）、`in einer definierten`、`in einer festen`、`die relative Befehl des Lagerbestands`、`in der angezeigten/kanonischen/folgenden/richtigen Befehl`、`aus der älteren Befehl`、`die gespeicherte Befehl`（`cameo_order.rs` 语境）、`der Befehl und der Abstand der Zeichen`、`an der Befehl nichts ändert`、`behalten die alte Befehl bei`、`der Frame behält der Befehl von gamemd bei`、`der Befehl der Enum-Varianten`、`der Befehl der Präsentationszüge`、`durch der Befehl Typ → Land → Seite → Regeln`。全部改为 `Reihenfolge` 并修格。另三句重写：`gui-library-api.md` 的 `Siehe §6.4 für der Befehl von …` 整句改为「die Reihenfolge von `Dismissed` und `DialogClosed` …」；`0002-vscr` 的 `der Befehl ist der Befehl der Objekterstellung seriell` 按中文源「顺序按对象 creation serial」改为「die Reihenfolge folgt der Erstellungsserie der Objekte」；`auto-repair.md` 的 `Bei der Befehl … eine zweite Befehl, die …` 修为 `Bei dem Befehl … ein zweiter Befehl, der …`。复核后 `Befehl` 仅余命令义（`random-map` 子命令、自动修理指令、超级武器指令等），未再改。
 - 第一百四十四轮：名词性别与冠词一致性。按 `der/die/das/den/dem/des` × 常用名词做全库搭配统计，逐条回读判定：绝大多数 `der Engine`、`der Seitenleiste`、`der Karte` 是阴性第三格或复合词（`den Welt-Hash`、`des Relay-Laufs`、`ein Lobby-Ausfall`），不改。真错集中在 `Mod`：全库以阳性为主（`der Mod` 27、`einen Mod` 18、`des Mods` 10 页），`de/modding.md` 4 处、`de/Networking.md` 1 处仍作阴性，已改为 `den Mod`／`der Mod`／`mit dem Mod`／`des Mods`／`einen Mod … seinen`；`de/lobby-protocol.md` 的 `die die Host aktueller Spiele` 缺复数词尾，改 `die Hosts`。另核两件事：德文正文直引号 0 处（510 个直引号全在 YAML front matter 与代码块内），无需改排；五语 `index.md` 缺 `## Feature docs` 属第 133 轮既定决策（本语无对应页，搬入会造断链），不计缺陷。
 - 第一百四十三轮：句首大小写与 `order` 系统性误译。全库扫「句号后小写」，剔除 `z. B.` 类缩写后修 12 处真句首（`eine fehlende Werft`、`ein Zuschauer hat…`、`andernfalls läuft…`、`und die Computerspieler…`、`eine spätere Ausgabe`、ghidra 编号列表 1–3、地下单位步骤 2/3/5，以及 `ferry.md` 把「bis zu 8」错断成独立句，已合并为「um bis zu 8 Wegpunkte hinzuzufügen」）。重头是 `order`：`in der Befehl`（把「顺序」译成命令）共 23 处、18 页，全部改 `in der Reihenfolge`；`Der Befehlsleiste`（Bar 应为阴性）3 处改 `Die Befehlsleiste`；`behält seinen Rang bzw. seinen Rang` 重复 2 处改 `behält seinen Rang und seinen Erstellungsrang`。另修两句乱译：`de/ares-infiltration.md` 的 `StolenTech` 括号错位（`. ungleich Null),`）重建为「einmal gespeichert und gehasht, sobald er ungleich null ist」；`de/lobby-protocol.md` 尾部残句按英文源重写 CnCNet 比对与红字提示的关系。`Cell` 逐条判定：除 `CellClass`/`CellSpread`/`CellTag` 等标识符外，仅 `Build-Cell-Markierungen` 改「Markierungen der Bauzellen」，`Cell (top left)` 属 API 类型名保留；`Secondary Defensive Preferred Cell Writer` 一句整译。
 - 第一百四十二轮：同页一词多译清理。按术语对做全库同页冲突扫描（先剥代码段避免标识符噪声）：`Relay`／`Relais` 命中 4 页 28 处，`Relais` 全部指中继服务，统一为 `Relay`，并修格：`des Relais`→`des Relays`、`vom Relais`→`vom Relay`、`die markierten Relais`→`die markierten Relays`、`den gewöhnlichen zentralen Relais`→`das gewöhnliche zentrale Relay`、`Relaiskompatibilität`→`Relay-Kompatibilität`。`Zustand`／`Staat` 命中 `de/rfcs/0002-vscr-language.md` 3 处（state 被译成国家）：`**Staat**`→`**Zustand**`、`Staatsmodell`→`Zustandsmodell`、`Alle Staaten`→`Alle Zustände`。`Crate`／`Kiste` 命中 `de/ares-attach-effect.md`：同页既写 `Crate-Basislinie` 又写 `Kistenbasislinie`，补给箱义统一为 `Kiste`（`Speed-Crate-Empfänger`→`Empfänger der Speed-Kiste`、`Crate-Hooks`→`Kisten-Hooks`），代码标识符与 `Crates.cpp` 链接不动。`Frame`／`Rahmen` 仅余 `im Rahmen des …` 习语，保留。
@@ -2733,7 +2734,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2753,7 +2754,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2779,7 +2780,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2796,7 +2797,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2813,7 +2814,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2829,7 +2830,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：

@@ -80,7 +80,7 @@ Offen: ein Paar, dessen zwei Typen sich in TurretCount oder IsGattling untersche
 
 ## So geht es weiter
 
-Beweise, in dieser Befehl der Autorität: `ares-src/decompiled/functions/<addr>.c` (Ghidra C der echten 3.0-DLL), `ares-src/reference/gamemd_hooks/<addr>.c` (die Gamemd-Funktion um jeden Haken, markierte Hakenlinie), die mit Anmerkungen versehene Gamemd-Ghidra-Datenbank und `ares-src/src` (wiederhergestellte Quelle, zur Orientierung; wo sie und die DLL nicht übereinstimmen, gewinnt die DLL). Diese befinden sich nicht im Repository.
+Beweise, in dieser Reihenfolge der Autorität: `ares-src/decompiled/functions/<addr>.c` (Ghidra C der echten 3.0-DLL), `ares-src/reference/gamemd_hooks/<addr>.c` (die Gamemd-Funktion um jeden Haken, markierte Hakenlinie), die mit Anmerkungen versehene Gamemd-Ghidra-Datenbank und `ares-src/src` (wiederhergestellte Quelle, zur Orientierung; wo sie und die DLL nicht übereinstimmen, gewinnt die DLL). Diese befinden sich nicht im Repository.
 
 Für jeden Artikel:
 - Portieren Sie den INI-Lesevorgang genau (Abschnitt, Schlüssel, Konstruktorstandard, Valueable/Nullable, Parser, Find vs. FindOrAllocate, Lesereihenfolge) mit den `read_ares_*`-Helfern in den `src/rules/ares_*.rs`-Reader der Erweiterung.

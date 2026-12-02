@@ -14,7 +14,7 @@ Das Laden erfordert die vom Speichern verwendeten Ressourcen. Bei einer konverti
 
 ## Ändern des Speicherformats
 
-Vergleichen Sie Quelle und Ziel mit `snapshot-layout --describe`, um die gespeicherten Felder, Typen und der Befehl der Enum-Varianten anzuzeigen. Überprüfen Sie auch deren Bedeutung, da benachbarte Versionen sowohl die Layout-ID als auch die Beschreibung gemeinsam nutzen können. Eine Änderung am Regel-Digest erfordert keinen Konvertierungsschritt: Konvertierte Speicherungen tragen `CONVERTED_RULES_HASH` und überspringen den Vergleich.
+Vergleichen Sie Quelle und Ziel mit `snapshot-layout --describe`, um die gespeicherten Felder, Typen und die Reihenfolge der Enum-Varianten anzuzeigen. Überprüfen Sie auch deren Bedeutung, da benachbarte Versionen sowohl die Layout-ID als auch die Beschreibung gemeinsam nutzen können. Eine Änderung am Regel-Digest erfordert keinen Konvertierungsschritt: Konvertierte Speicherungen tragen `CONVERTED_RULES_HASH` und überspringen den Vergleich.
 
 Bewahren Sie die Eingaben der veröffentlichten Autoren im [release fixtures](../../tools/save_compatibility/fixtures/README.md) auf. Fügen Sie eine eingefrorene Datei vom neuen Writer hinzu, wenn sich der Envelope oder das Layout ändert. Notieren Sie die Versions- oder Vorabversionsrevision, die Build-Konfiguration und den Reproduktionsbefehl. Registrieren Sie diese Datei und ihre Drahtidentität in [the matrix](../../src/app/persistence/release_save_tests.rs). Behalten Sie die älteren Zeilen und vergleichen Sie sie jeweils mit dem neuen Build. Geben Sie jeder Veröffentlichung eine eigene Zeile, auch wenn der Autor das Layout mit einer früheren Veröffentlichung teilt.
 

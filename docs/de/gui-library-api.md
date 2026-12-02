@@ -281,7 +281,7 @@ pub enum PointerPhase { Down, Move, Up }
 ```
 
 - `Changed` von `final_` ist `false` für Zwischenwerte im Drag (höchstens einmal pro Frame, §5.7) und `true` für Endwerte. `Checkbox`, `Combo` immer `final_ = true`.
-- Siehe §6.4 für der Befehl von `Dismissed`, `DialogClosed`; der Befehl der Ereignisse stimmt immer mit der Befehl der Eingaben überein, die sie generiert haben.
+- Siehe §6.4 für die Reihenfolge von `Dismissed` und `DialogClosed`; die Reihenfolge der Ereignisse stimmt immer mit der Reihenfolge der Eingaben überein, die sie erzeugt haben.
 
 ### 3.2 Mapping mit RFC-Ereignissen
 

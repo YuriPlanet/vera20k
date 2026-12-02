@@ -12,7 +12,7 @@ Eine VERA-Funktion; das Originalspiel hat keine solche Befehl.
 
 Das Originalspiel verfügt über eine Primärfabrik jeder Art, aus der jede Einheit dieser Art hervorgeht. Zusätzliche Fabriken machen das Bauen nur schneller. Bei dieser Funktion wechseln sich mehrere Fabriken ab und sind die Hauptfabriken, sodass ihre Einheiten nacheinander aus jeder Fabrik hervorgehen.
 
-Wählen Sie zwei oder mehr Fabriken einer Art aus und drücken Sie die Taste **Primär drehen** (standardmäßig I). In einer Zeile steht, wie viele Fabriken sich jetzt abwechseln. Drücken Sie die Taste erneut, während dieselben Fabriken in beliebiger Befehl ausgewählt sind, um zu stoppen.
+Wählen Sie zwei oder mehr Fabriken einer Art aus und drücken Sie die Taste **Primär drehen** (standardmäßig I). In einer Zeile steht, wie viele Fabriken sich jetzt abwechseln. Drücken Sie die Taste erneut, während dieselben Fabriken in beliebiger Reihenfolge ausgewählt sind, um zu stoppen.
 
 - **Runden.** Jedes Mal, wenn Sie ein Objekt dieser Art fertigstellen, wird die nächste Fabrik der Gruppe in der Reihenfolge, in der Sie sie ausgewählt haben, zur primären Fabrik. Die Einheit kommt danach heraus. Die Runden sind ruhig: Das Spiel sagt für sie nicht „Primärgebäude ausgewählt“.
 - **Arten.** Kasernen, Kriegsfabriken, Marinewerften und Flugplätze haben jeweils eine eigene Gruppe. Durch die gleichzeitige Auswahl von Fabriken mehrerer Arten wird für jede eine Gruppe erstellt. Kriegsfabriken und Marinewerften zählen jeweils nur ihre eigenen Einheiten, obwohl das Spiel für beide eine Zählung beibehält. Bauhöfe werden in Ruhe gelassen: Ihr Vorgesetzter entscheidet, wo Gebäude platziert werden, nicht darüber, wo etwas herauskommt.

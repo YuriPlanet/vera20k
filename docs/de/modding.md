@@ -15,7 +15,7 @@ VERA20k ist eine neue Spiel-Engine, die dieselben Dateien wie Red Alert 2: Yuri'
 | | Originalspiel | VERA20k |
 | --- | --- | --- |
 | Programm | `gamemd.exe`, für Windows | Eine neue Engine für Windows, macOS und Linux |
-| Spieledateien | MIX, INI, SHP, VXL, CSF und Karten | Dieselben Dateien, in derselben Befehl durchsucht |
+| Spieledateien | MIX, INI, SHP, VXL, CSF und Karten | Dieselben Dateien, in derselben Reihenfolge durchsucht |
 | DLL-Mods und Exe-Patches | Im Spiel laufen | Kann nicht ausgeführt werden |
 | Kartengröße | Breite plus Höhe bis 512 | Bis 1024 |
 | Spieler | 8 | Bis zu 120 Spielerplätze im Offline-Skirmish und bis zu 30 in LAN- oder Online-Spielen, auf Karten mit genügend Starts |

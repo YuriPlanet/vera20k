@@ -19,7 +19,7 @@ OreGathering.FramesPerDir=15       ; integer list
 OreGathering.Tiberiums=0           ; integer list, [Tiberiums] indices
 ```
 
-`UnitTypeExt::LoadFromINI` liest die drei Vektoren in dieser Befehl am Ende des UnitType-Rumpfs. Jedes `ValueableVector::Read` ersetzt seine gesamte Liste, wenn der Schlüssel vorhanden ist, und behält sie bei, wenn der Schlüssel fehlt, sodass eine spätere Regel-, Modus- oder Kartenebene eine Liste entweder vollständig austauscht oder sie in Ruhe lässt. `Anims=` löst jedes durch Kommas getrennte Token anhand des registrierten `AnimType`-Arrays auf und löscht ein Token, das dieses Array nicht enthält; `Tiberiums=` und `FramesPerDir=` scannen jedes Token als `Parser<int>`-Wert und löschen diejenigen, die nicht konvertiert werden.
+`UnitTypeExt::LoadFromINI` liest die drei Vektoren in dieser Reihenfolge am Ende des UnitType-Rumpfs. Jedes `ValueableVector::Read` ersetzt seine gesamte Liste, wenn der Schlüssel vorhanden ist, und behält sie bei, wenn der Schlüssel fehlt, sodass eine spätere Regel-, Modus- oder Kartenebene eine Liste entweder vollständig austauscht oder sie in Ruhe lässt. `Anims=` löst jedes durch Kommas getrennte Token anhand des registrierten `AnimType`-Arrays auf und löscht ein Token, das dieses Array nicht enthält; `Tiberiums=` und `FramesPerDir=` scannen jedes Token als `Parser<int>`-Wert und löschen diejenigen, die nicht konvertiert werden.
 
 `UnitClass_DrawIt_OreGath @ 0x73D223` ersetzt den Zeichenpunkt des Gather-Overlays innerhalb von `UnitClass::DrawIt @ 0x0073CEC0`. Das Overlay erscheint unter den gleichen Toren wie das Standardmodell – ein `Harvester=`-Typ, der Ernteriegel ist angehoben, sein Locomotor bewegt sich jetzt nicht und es gibt keine zeitliche Verzerrung im Flug. Dann:
 
