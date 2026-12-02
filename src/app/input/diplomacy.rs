@@ -19,6 +19,7 @@ use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::house_ui::HouseUiSources;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -88,7 +89,8 @@ pub(crate) fn open(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
     request: DiplomacyRequest,
 ) {
@@ -112,6 +114,7 @@ pub(crate) fn open(
             strings,
             audio,
             persistence,
+            settings,
             startup,
         )
     {
@@ -129,6 +132,7 @@ pub(crate) fn open(
                 strings,
                 audio,
                 persistence,
+                settings,
                 startup,
                 InGameMenuState::Diplomacy,
             );
@@ -142,6 +146,7 @@ pub(crate) fn open(
             strings,
             audio,
             persistence,
+            settings,
             startup,
         ),
     }
@@ -425,14 +430,14 @@ pub(crate) fn layout(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Option<DiplomacyLayout> {
     super::dialog_page::layout(
         platform,
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
         diplomacy_layout,
     )
 }
@@ -446,9 +451,9 @@ pub(crate) fn sync(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Option<(DiplomacyLayout, DiplomacyView)> {
-    let layout = layout(platform, renderer, frontend, match_state, persistence)?;
+    let layout = layout(platform, renderer, frontend, match_state, settings)?;
     let view = view(frontend, match_state, strings);
     let rect = |id| view.rect(&layout, id);
     let sync = |gui: &mut vera20k_gui::Gui, root| view.sync(&layout, gui, root);
@@ -471,11 +476,12 @@ pub(super) fn pointer(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
     down: Option<bool>,
 ) {
-    let Some(layout) = layout(platform, renderer, frontend, match_state, persistence) else {
+    let Some(layout) = layout(platform, renderer, frontend, match_state, settings) else {
         return;
     };
     let view = view(frontend, match_state, strings);
@@ -488,7 +494,7 @@ pub(super) fn pointer(
         frontend,
         match_state,
         &mut sounds,
-        persistence,
+        settings,
         down,
         diplomacy::spec,
         rect,
@@ -517,6 +523,7 @@ pub(super) fn pointer(
                     strings,
                     audio,
                     persistence,
+                    settings,
                     startup,
                     InGameMenuState::Closed,
                 );

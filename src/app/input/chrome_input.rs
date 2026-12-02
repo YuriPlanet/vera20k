@@ -58,6 +58,7 @@ use crate::app::PlatformState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::sidebar_render::current_sidebar_view;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
@@ -499,12 +500,12 @@ fn places(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     view: &SidebarView,
 ) -> Places {
     let frame = crate::app::state::sidebar_frame(
         platform,
-        persistence,
+        settings,
         renderer,
         &frontend.screen,
         &match_state.match_presentation.sidebar_layout_spec,
@@ -528,7 +529,7 @@ fn places(
         renderer,
         &frontend.screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     // Minimap region rect = the live minimap screen rect; off when the radar
     // is offline or the minimap is absent (the gate `is_cursor_over_minimap`
@@ -541,7 +542,7 @@ fn places(
                 renderer,
                 frontend,
                 match_state,
-                persistence,
+                settings,
             ),
         )
     });
@@ -565,13 +566,13 @@ fn places(
             .iter()
             .map(|item| rect_px(frame, item.rect))
             .collect(),
-        command_bar: command_bar::places(platform, renderer, frontend, match_state, persistence),
+        command_bar: command_bar::places(platform, renderer, frontend, match_state, settings),
         timer: timer_rect(
             platform,
             renderer,
             &frontend.screen,
             &match_state.match_presentation,
-            persistence,
+            settings,
         ),
     }
 }
@@ -590,7 +591,7 @@ fn timer_rect(
     renderer: &RendererState,
     screen: &GameScreen,
     presentation: &MatchPresentationState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Option<Rect> {
     let rect = presentation.super_timer_dock.toggle_rect()?;
     let [left, top, _, _] = crate::app::presentation::field_parts::rect(
@@ -598,7 +599,7 @@ fn timer_rect(
         renderer,
         screen,
         presentation,
-        persistence,
+        settings,
         crate::ui::field_layout::FieldPart::Timers,
     );
     Some(Rect::new(rect.x + left, rect.y + top, rect.w, rect.h))
@@ -612,7 +613,7 @@ fn layout_rects(
     frontend: &FrontendState,
     match_state: &MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Vec<Option<Rect>> {
     crate::app::presentation::layout_parts::placed(
         platform,
@@ -620,7 +621,7 @@ fn layout_rects(
         frontend,
         match_state,
         strings,
-        persistence,
+        settings,
     )
     .iter()
     .take(LAYOUT_BUTTONS_MAX)
@@ -631,7 +632,7 @@ fn layout_rects(
                 renderer,
                 &frontend.screen,
                 &match_state.match_presentation,
-                persistence,
+                settings,
                 part,
             );
             Rect::new(x, y, w, h)
@@ -701,7 +702,7 @@ fn sync_key(
     frontend: &FrontendState,
     match_state: &MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> SyncKey {
     let presentation = &match_state.match_presentation;
     SyncKey {
@@ -709,7 +710,7 @@ fn sync_key(
         placement_revision: presentation.sidebar_projection.placement_revision(),
         frame: crate::app::state::sidebar_frame(
             platform,
-            persistence,
+            settings,
             renderer,
             &frontend.screen,
             &match_state.match_presentation.sidebar_layout_spec,
@@ -721,16 +722,9 @@ fn sync_key(
             renderer,
             &frontend.screen,
             &match_state.match_presentation,
-            persistence,
+            settings,
         ),
-        layout: layout_rects(
-            platform,
-            renderer,
-            frontend,
-            match_state,
-            strings,
-            persistence,
-        ),
+        layout: layout_rects(platform, renderer, frontend, match_state, strings, settings),
         layout_parts: layout_parts(&match_state.match_presentation),
     }
 }
@@ -744,7 +738,7 @@ fn sync(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     force: bool,
 ) -> bool {
     let Some(view) = match_state.match_presentation.sidebar_projection.view() else {
@@ -755,17 +749,10 @@ fn sync(
         .in_game_chrome
         .nodes(presentation.dialog_ui.gui())
         .is_some();
-    let key = sync_key(
-        platform,
-        renderer,
-        frontend,
-        match_state,
-        strings,
-        persistence,
-    );
+    let key = sync_key(platform, renderer, frontend, match_state, strings, settings);
     let changed = !built || presentation.in_game_chrome.key.as_ref() != Some(&key);
     if changed || force {
-        let places = places(platform, renderer, frontend, match_state, persistence, view);
+        let places = places(platform, renderer, frontend, match_state, settings, view);
         let presentation = &mut match_state.match_presentation;
         let gui = presentation.dialog_ui.gui_mut();
         let Some(nodes) = ensure(&mut presentation.in_game_chrome, gui) else {
@@ -990,7 +977,7 @@ pub(crate) fn mouse_button(
     // VERA's radar order owns one button. The retail gadget's sticky byte
     // releases on either button, so keep unrelated edges out of the chrome
     // until the owning release; otherwise capture can escape to the map.
-    if state.persistence.options_profile.right_click_orders
+    if state.settings.right_click_orders()
         && state
             .match_state
             .input
@@ -1005,7 +992,7 @@ pub(crate) fn mouse_button(
         &state.frontend,
         &mut state.match_state,
         &state.strings,
-        &state.persistence,
+        &state.settings,
         true,
     ) {
         return ChromeRoute::NotConsumed;
@@ -1054,7 +1041,8 @@ pub(crate) fn mouse_button(
             &state.process_assets,
             &state.strings,
             &mut state.audio,
-            &mut state.persistence,
+            &state.persistence,
+            &mut state.settings,
             &state.startup,
             node,
             right,
@@ -1077,7 +1065,7 @@ pub(crate) fn refresh(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> bool {
     sync(
         platform,
@@ -1085,7 +1073,7 @@ pub(crate) fn refresh(
         frontend,
         match_state,
         strings,
-        persistence,
+        settings,
         true,
     )
 }
@@ -1097,7 +1085,7 @@ pub(crate) fn refresh_pointer(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     if !crate::app::input::campaign_input::is_locked(match_state) {
         sync(
@@ -1106,7 +1094,7 @@ pub(crate) fn refresh_pointer(
             frontend,
             match_state,
             strings,
-            persistence,
+            settings,
             false,
         );
     }
@@ -1220,7 +1208,8 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
         &state.process_assets,
         &mut state.strings,
         &mut state.audio,
-        &mut state.persistence,
+        &state.persistence,
+        &mut state.settings,
         &state.startup,
         id,
         right,
@@ -1272,7 +1261,8 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &state.process_assets,
                 &state.strings,
                 &mut state.audio,
-                &mut state.persistence,
+                &state.persistence,
+                &mut state.settings,
                 &state.startup,
                 SidebarAction::SelectTab(tab),
             );
@@ -1296,7 +1286,8 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &state.process_assets,
                 &state.strings,
                 &mut state.audio,
-                &mut state.persistence,
+                &state.persistence,
+                &mut state.settings,
                 &state.startup,
                 SidebarAction::OpenDiplomacy,
             );
@@ -1311,7 +1302,8 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &state.process_assets,
                 &state.strings,
                 &mut state.audio,
-                &mut state.persistence,
+                &state.persistence,
+                &mut state.settings,
                 &state.startup,
                 SidebarAction::OpenPauseMenu,
             );
@@ -1326,7 +1318,8 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &state.process_assets,
                 &state.strings,
                 &mut state.audio,
-                &mut state.persistence,
+                &state.persistence,
+                &mut state.settings,
                 &state.startup,
                 SidebarAction::ToggleRepairMode,
             );
@@ -1350,7 +1343,8 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &state.process_assets,
                 &state.strings,
                 &mut state.audio,
-                &mut state.persistence,
+                &state.persistence,
+                &mut state.settings,
                 &state.startup,
                 SidebarAction::ToggleSellMode,
             );
@@ -1408,7 +1402,8 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                     &state.process_assets,
                     &state.strings,
                     &mut state.audio,
-                    &mut state.persistence,
+                    &state.persistence,
+                    &mut state.settings,
                     &state.startup,
                     action,
                 );
@@ -1432,7 +1427,8 @@ fn apply_sw(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut crate::app::audio_runtime::AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
     node: NodeId,
     right: bool,
@@ -1473,6 +1469,7 @@ fn apply_sw(
             strings,
             audio,
             persistence,
+            settings,
             startup,
             SidebarAction::SuperWeaponPress { section, right },
         );
@@ -1490,7 +1487,8 @@ fn apply_sw(
     _: &ProcessAssets,
     _: &Strings,
     _: &mut crate::app::audio_runtime::AppAudioRuntime,
-    _: &mut PersistenceState,
+    _: &PersistenceState,
+    _: &mut RetailOptionsProfile,
     _: &crate::app::startup::Startup,
     _: NodeId,
     _: bool,

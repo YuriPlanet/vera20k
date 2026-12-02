@@ -39,7 +39,7 @@ use crate::app::match_runtime::beacons::{self, BeaconTarget};
 use crate::app::match_runtime::session::SessionMode;
 use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
@@ -216,7 +216,7 @@ pub(crate) fn key_edge(state: &mut AppState, edge: &InGameKeyEdge<'_>) -> bool {
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
-                    &state.persistence,
+                    &state.settings,
                 )
             {
                 return true;
@@ -231,13 +231,13 @@ pub(crate) fn key_edge(state: &mut AppState, edge: &InGameKeyEdge<'_>) -> bool {
                     &state.frontend,
                     &mut state.match_state,
                     &state.strings,
-                    &state.persistence,
+                    &state.settings,
                     ChatTarget::Skirmish,
                 );
             }
             if edge.text == Some("/")
                 && !modifiers.super_key()
-                && state.persistence.options_profile.skirmish_cheats
+                && state.settings.skirmish_cheats()
                 && skirmish_input_available(&state.match_state)
             {
                 let presentation = &mut state.match_state.match_presentation;
@@ -250,7 +250,7 @@ pub(crate) fn key_edge(state: &mut AppState, edge: &InGameKeyEdge<'_>) -> bool {
                         &state.diag,
                         &state.frontend,
                         &mut state.match_state,
-                        &state.persistence,
+                        &state.settings,
                     );
                     apply_input(state, EditKey::Unit(u16::from(b'/')));
                     return true;
@@ -273,7 +273,7 @@ pub(crate) fn key_edge(state: &mut AppState, edge: &InGameKeyEdge<'_>) -> bool {
             &state.frontend,
             &mut state.match_state,
             &state.strings,
-            &state.persistence,
+            &state.settings,
             target,
         );
     }
@@ -396,7 +396,7 @@ pub(crate) fn open_touch_edit(state: &mut AppState) -> bool {
         &state.frontend,
         &mut state.match_state,
         &state.strings,
-        &state.persistence,
+        &state.settings,
         target,
     );
     #[cfg(target_os = "android")]
@@ -451,7 +451,7 @@ fn open_edit(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     target: ChatTarget,
 ) -> bool {
     let Some(local) = local_house(&match_state.sim_runtime) else {
@@ -480,7 +480,7 @@ fn open_edit(
         presentation.chat.target = target;
         presentation.chat.overflow = None;
         if target == ChatTarget::Skirmish {
-            cancel_skirmish_spawn(platform, renderer, diag, frontend, match_state, persistence);
+            cancel_skirmish_spawn(platform, renderer, diag, frontend, match_state, settings);
         }
     }
     true
@@ -549,7 +549,7 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                         &mut state.match_state,
                         &state.strings,
                         &mut sounds,
-                        &state.persistence,
+                        &state.settings,
                         &name,
                         &text,
                         rgb,
@@ -571,7 +571,7 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
-                    &state.persistence,
+                    &state.settings,
                     &reply,
                 );
             }
@@ -582,7 +582,7 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
-                    &state.persistence,
+                    &state.settings,
                     &crate::i18n::tr("VERA:CheatTooLong"),
                 );
             }
@@ -654,7 +654,7 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                 &mut state.match_state,
                 &state.strings,
                 &mut sounds,
-                &state.persistence,
+                &state.settings,
                 target,
                 &text,
             );
@@ -675,7 +675,7 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                     &mut state.match_state,
                     &state.strings,
                     &mut sounds,
-                    &state.persistence,
+                    &state.settings,
                     want,
                 );
                 play_ui_sounds(
@@ -701,7 +701,7 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                 &mut state.match_state,
                 &state.strings,
                 &mut sounds,
-                &state.persistence,
+                &state.settings,
                 target,
                 &chunk,
             );
@@ -779,7 +779,7 @@ fn ready_skirmish_cheats(state: &mut AppState) -> Result<(), &'static str> {
     if !skirmish_input_available(&state.match_state) {
         return Err("VERA:CheatUnavailable");
     }
-    if !state.persistence.options_profile.skirmish_cheats {
+    if !state.settings.skirmish_cheats() {
         return Err("VERA:CheatDisabled");
     }
     crate::app::match_runtime::sim_tick::finish_threaded_frame(state);
@@ -825,7 +825,7 @@ fn cancel_skirmish_spawn(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> bool {
     if match_state.input.skirmish_spawn.take().is_none() {
         return false;
@@ -837,7 +837,7 @@ fn cancel_skirmish_spawn(
         diag,
         frontend,
         match_state,
-        persistence,
+        settings,
         &crate::i18n::tr("VERA:CheatSpawnCancelled"),
     );
     true
@@ -862,7 +862,7 @@ pub(crate) fn skirmish_spawn_mouse(
                 &state.renderer,
                 &state.frontend.screen,
                 &state.match_state,
-                &state.persistence,
+                &state.settings,
             )
             .is_some()
             {
@@ -874,7 +874,7 @@ pub(crate) fn skirmish_spawn_mouse(
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
-                    &state.persistence,
+                    &state.settings,
                     &crate::i18n::tr("VERA:CheatPointAtMap"),
                 );
             }
@@ -890,7 +890,7 @@ pub(crate) fn skirmish_spawn_mouse(
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
-                &state.persistence,
+                &state.settings,
                 &result.unwrap_or_else(crate::i18n::tr),
             );
         }
@@ -909,7 +909,7 @@ pub(crate) fn skirmish_spawn_mouse(
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
-                &state.persistence,
+                &state.settings,
             );
         }
         (MouseButton::Left | MouseButton::Right, false) => {}
@@ -926,7 +926,7 @@ fn place_skirmish_spawn(state: &mut AppState) -> Result<String, &'static str> {
         &state.renderer,
         &state.frontend.screen,
         &state.match_state,
-        &state.persistence,
+        &state.settings,
     )
     .ok_or("VERA:CheatPointAtMap")?;
     ready_skirmish_cheats(state)?;
@@ -1014,7 +1014,7 @@ pub(crate) fn send_to_all(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     text: &str,
 ) {
     send(
@@ -1025,7 +1025,7 @@ pub(crate) fn send_to_all(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         ChatTarget::All,
         text,
     );
@@ -1040,7 +1040,7 @@ fn send(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     target: ChatTarget,
     text: &str,
 ) {
@@ -1062,7 +1062,7 @@ fn send(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
         );
         match_state.match_presentation.chat.target = ChatTarget::None;
     } else if !recipients.is_empty() {
@@ -1084,7 +1084,7 @@ fn send(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         &name,
         text,
         rgb,
@@ -1208,7 +1208,7 @@ pub(crate) fn receive_packet(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     name: &str,
     color: i32,
     text: &str,
@@ -1222,7 +1222,7 @@ pub(crate) fn receive_packet(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         name,
         text,
         rgb,
@@ -1231,7 +1231,7 @@ pub(crate) fn receive_packet(
     let units: Vec<u16> = text.encode_utf16().collect();
     crate::app::shell_wol::translation::received(
         frontend.wol.as_mut(),
-        &persistence.options_profile,
+        settings,
         &units,
         false,
         crate::app::shell_wol::translation::TranslatedLine::Match {

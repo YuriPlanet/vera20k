@@ -6,6 +6,7 @@ use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
@@ -92,7 +93,8 @@ pub(crate) fn open(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
 ) -> bool {
     let Some(start) = match_state.session.network_authored_start() else {
@@ -154,6 +156,7 @@ pub(crate) fn open(
         strings,
         audio,
         persistence,
+        settings,
         startup,
         InGameMenuState::MissionBriefing,
     );

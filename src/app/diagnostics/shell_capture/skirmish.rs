@@ -305,7 +305,7 @@ fn guard(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     chooser: Option<ChooserTarget>,
     loading: bool,
     expected_cursor: (f32, f32),
@@ -346,7 +346,7 @@ fn guard(
             renderer,
             frontend,
             match_state,
-            persistence,
+            settings,
         ),
         // The game moves the pointer; the quit route puts it back at rest
         // when the shell returns (and its readiness requires that).
@@ -635,7 +635,7 @@ impl SkirmishCapture {
         renderer: &RendererState,
         frontend: &FrontendState,
         match_state: &MatchState,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
     ) -> Result<()> {
         let rest = self.rest_point();
         guard(
@@ -643,7 +643,7 @@ impl SkirmishCapture {
             renderer,
             frontend,
             match_state,
-            persistence,
+            settings,
             self.chooser,
             matches!(
                 self.phase,
@@ -751,7 +751,7 @@ impl SkirmishCapture {
         match_state: &mut MatchState,
         strings: &Strings,
         sounds: &mut UiSounds,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
         frame: u32,
     ) -> Result<()> {
         if matches!(frontend.screen, GameScreen::MissionResult { .. }) {
@@ -792,7 +792,7 @@ impl SkirmishCapture {
                 match_state,
                 strings,
                 sounds,
-                persistence,
+                settings,
                 &owner,
                 crate::sim::command::Command::DeployMcv { entity_id: mcv },
             );
@@ -811,7 +811,7 @@ impl SkirmishCapture {
                 match_state,
                 strings,
                 sounds,
-                persistence,
+                settings,
                 &owner,
                 crate::sim::command::Command::SellBuilding { entity_id: yard },
             );
@@ -1364,20 +1364,21 @@ impl SkirmishCapture {
             &state.renderer,
             &state.frontend,
             &state.match_state,
-            &state.persistence,
+            &state.settings,
         )?;
         self.last_presented = Some(rendered);
         match (self.phase, rendered) {
             (Phase::MainMenu, PresentedShell::MainMenu) => {
-                if steady_main_menu_capture_ready(MainMenuCaptureSnapshot::from_state(
-                    &state.platform,
-                    &state.renderer,
-                    &state.frontend,
-                    &state.match_state,
-                    &state.persistence,
-                )
-                .scaled_as_reference())?
-                {
+                if steady_main_menu_capture_ready(
+                    MainMenuCaptureSnapshot::from_state(
+                        &state.platform,
+                        &state.renderer,
+                        &state.frontend,
+                        &state.match_state,
+                        &state.settings,
+                    )
+                    .scaled_as_reference(),
+                )? {
                     self.route
                         .push(json!({"dialog": 0xe2, "frame": frame, "action": "SinglePlayer"}));
                     App::handle_main_menu_shell_action(
@@ -1444,7 +1445,7 @@ impl SkirmishCapture {
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
-                    &state.persistence,
+                    &state.settings,
                 )? && self.selected_scene.is_none()
                 {
                     self.selected_scene = Some(selected_scene(&state.frontend)?);
@@ -1498,7 +1499,7 @@ impl SkirmishCapture {
                         &state.platform.window,
                         &mut state.frontend,
                         &state.strings,
-                        &state.persistence.options_profile,
+                        &state.settings,
                     );
                     if let Some(step) = step {
                         App::apply_step(state, step);
@@ -1871,7 +1872,8 @@ impl SkirmishCapture {
                         &state.process_assets,
                         &state.strings,
                         &mut state.audio,
-                        &mut state.persistence,
+                        &state.persistence,
+                        &mut state.settings,
                         &state.startup,
                         crate::ui::shell::abort::AbortButton::Leave,
                     );
@@ -1897,7 +1899,7 @@ impl SkirmishCapture {
                             &state.renderer,
                             &state.frontend,
                             &state.match_state,
-                            &state.persistence,
+                            &state.settings,
                         )
                         .context("Diplomacy has no loaded geometry")?;
                     let name = crate::ui::shell::diplomacy::diplomacy_layout(
@@ -1931,7 +1933,7 @@ impl SkirmishCapture {
                             &state.renderer,
                             &state.frontend,
                             &state.match_state,
-                            &state.persistence
+                            &state.settings
                         ),
                     "Diplomacy did not present with its required loaded artwork"
                 );
@@ -1984,7 +1986,7 @@ impl SkirmishCapture {
                     &mut state.match_state,
                     &state.strings,
                     &mut sounds,
-                    &state.persistence,
+                    &state.settings,
                     frame,
                 );
                 play_ui_sounds(
@@ -2057,7 +2059,7 @@ impl SkirmishCapture {
                         &state.renderer,
                         &state.frontend,
                         &state.match_state,
-                        &state.persistence
+                        &state.settings
                     ),
                 "{target:?} did not present with its required loaded artwork"
             );
@@ -2080,7 +2082,7 @@ impl SkirmishCapture {
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
-                    &state.persistence,
+                    &state.settings,
                 )
                 .context("B5 has no loaded hit geometry")?
                 .page_column()
@@ -2106,7 +2108,7 @@ impl SkirmishCapture {
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
-                    &state.persistence,
+                    &state.settings,
                 )
                 .context("Game Controls has no loaded page geometry")?
                 .button_rect(LauncherButton::InGameSound)
@@ -2124,7 +2126,7 @@ impl SkirmishCapture {
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
-                    &state.persistence,
+                    &state.settings,
                 )
                 .and_then(|layout| layout.button(PauseMenuButton::Keyboard))
                 {
@@ -2134,7 +2136,7 @@ impl SkirmishCapture {
                         &state.renderer,
                         &state.frontend,
                         &state.match_state,
-                        &state.persistence,
+                        &state.settings,
                     )
                     .and_then(|layout| layout.button_rect(LauncherButton::InGameKeyboard))
                     .context("B5 shows no Keyboard button")?,
@@ -2167,9 +2169,9 @@ impl SkirmishCapture {
         renderer: &RendererState,
         frontend: &FrontendState,
         match_state: &MatchState,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
     ) -> Result<bool> {
-        self.guard(platform, renderer, frontend, match_state, persistence)?;
+        self.guard(platform, renderer, frontend, match_state, settings)?;
         ensure!(
             frontend.shell_route == ShellRoute::Skirmish,
             "skirmish capture did not reach the Skirmish shell"
@@ -2193,9 +2195,9 @@ impl SkirmishCapture {
         renderer: &RendererState,
         frontend: &FrontendState,
         match_state: &MatchState,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
     ) -> Result<bool> {
-        self.guard(platform, renderer, frontend, match_state, persistence)?;
+        self.guard(platform, renderer, frontend, match_state, settings)?;
         if let Some(target) = self.entry_tick {
             return Ok(self.entry_held
                 && entry_wave_tick(frontend, ShellSlideKind::Skirmish) == Some(target));
@@ -2245,13 +2247,7 @@ impl SkirmishCapture {
                             && frontend.random_map_generation.is_none()
                             && frontend.skirmish_shell_state.choose_map_modal.is_none()
                             && self.last_presented == Some(PresentedShell::Skirmish)
-                            && self.settled(
-                                platform,
-                                renderer,
-                                frontend,
-                                match_state,
-                                persistence,
-                            )?
+                            && self.settled(platform, renderer, frontend, match_state, settings)?
                     }
                     RandomMapTarget::SeedBrowser => {
                         self.phase == Phase::RandomMap
@@ -2288,13 +2284,7 @@ impl SkirmishCapture {
                             && self.answer_rested
                             && frontend.skirmish_shell_state.choose_map_modal.is_none()
                             && self.last_presented == Some(PresentedShell::Skirmish)
-                            && self.settled(
-                                platform,
-                                renderer,
-                                frontend,
-                                match_state,
-                                persistence,
-                            )?
+                            && self.settled(platform, renderer, frontend, match_state, settings)?
                     }
                 });
             }
@@ -2302,7 +2292,7 @@ impl SkirmishCapture {
                 return Ok(self.phase == Phase::ChooserReturn
                     && frontend.skirmish_shell_state.choose_map_modal.is_none()
                     && self.last_presented == Some(PresentedShell::Skirmish)
-                    && self.settled(platform, renderer, frontend, match_state, persistence)?);
+                    && self.settled(platform, renderer, frontend, match_state, settings)?);
             }
             None => {}
         }
@@ -2316,7 +2306,7 @@ impl SkirmishCapture {
             return Ok(self.phase == Phase::Continuing
                 && frontend.screen == GameScreen::MainMenu
                 && self.last_presented == Some(PresentedShell::Skirmish)
-                && self.settled(platform, renderer, frontend, match_state, persistence)?);
+                && self.settled(platform, renderer, frontend, match_state, settings)?);
         }
         if self.loading == Some(LoadingTarget::Diplomacy) {
             return Ok(self.phase == Phase::Diplomacy && self.diplomacy_frames >= 2);
@@ -2339,7 +2329,7 @@ impl SkirmishCapture {
                 && (match_state.input.cursor_x, match_state.input.cursor_y)
                     == (EXPECTED_CURSOR_X as f32, EXPECTED_CURSOR_Y as f32)
                 && self.last_presented == Some(PresentedShell::Skirmish)
-                && self.settled(platform, renderer, frontend, match_state, persistence)?);
+                && self.settled(platform, renderer, frontend, match_state, settings)?);
         }
         if let Some(target) = self.loading {
             let next = match target {
@@ -2375,7 +2365,7 @@ impl SkirmishCapture {
         {
             return Ok(false);
         }
-        if !self.settled(platform, renderer, frontend, match_state, persistence)? {
+        if !self.settled(platform, renderer, frontend, match_state, settings)? {
             return Ok(false);
         }
         ensure!(

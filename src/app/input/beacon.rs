@@ -28,7 +28,7 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::beacons::{self, BeaconTarget};
 use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
@@ -89,7 +89,7 @@ pub(crate) fn set_place_beacon_mode(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     request: BeaconModeRequest,
 ) {
     let gadgets = &match_state.match_presentation.sidebar_gadget_state;
@@ -122,7 +122,7 @@ pub(crate) fn set_place_beacon_mode(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
         );
     }
 }
@@ -137,7 +137,7 @@ pub(crate) fn execute_command(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     if beacons::feedback_mode(match_state.session_mode()) {
         enter_placement_mode(
@@ -148,7 +148,7 @@ pub(crate) fn execute_command(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
         );
     }
 }
@@ -163,7 +163,7 @@ pub(crate) fn enter_placement_mode(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     let defeated = match_state
         .sim_runtime
@@ -178,7 +178,7 @@ pub(crate) fn enter_placement_mode(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             BeaconModeRequest::Toggle,
         );
     }
@@ -223,7 +223,7 @@ pub(crate) fn place_at_cell(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     cell: (u16, u16),
 ) {
     let defeated = match_state
@@ -240,7 +240,7 @@ pub(crate) fn place_at_cell(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             house,
             coord,
             None,
@@ -254,7 +254,7 @@ pub(crate) fn place_at_cell(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         BeaconModeRequest::Off,
     );
 }
@@ -268,7 +268,7 @@ pub(crate) fn select_at_cell(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     cell: (u16, u16),
 ) {
     let coord = cell_coord(&match_state.sim_runtime, cell);
@@ -281,7 +281,7 @@ pub(crate) fn select_at_cell(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
         );
         match_state
             .match_presentation

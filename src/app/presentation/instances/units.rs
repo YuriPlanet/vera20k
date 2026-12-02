@@ -11,7 +11,7 @@ use super::helpers::{
 };
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::frame::ObjectRecord;
 use crate::app::presentation::render::draw_plan_lowering::{
     NativeDisplayOrder, ObjectPieceInstance, ObjectTexture, PlannedObjects,
@@ -651,7 +651,7 @@ pub(crate) fn build_unit_instances(
     frontend: &FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     objects: &mut PlannedObjects,
     display_order: &NativeDisplayOrder,
 ) {
@@ -664,7 +664,7 @@ pub(crate) fn build_unit_instances(
         frontend,
         match_state,
         process_assets,
-        persistence,
+        settings,
         display_order,
     ) else {
         return;
@@ -684,7 +684,7 @@ pub(crate) fn unit_visitor<'a>(
     frontend: &'a FrontendState,
     match_state: &'a MatchState,
     process_assets: &'a ProcessAssets,
-    persistence: &'a PersistenceState,
+    settings: &'a RetailOptionsProfile,
     display_order: &'a NativeDisplayOrder,
 ) -> Option<
     impl FnMut(
@@ -714,7 +714,7 @@ pub(crate) fn unit_visitor<'a>(
         renderer,
         &frontend.screen,
         match_state,
-        persistence,
+        settings,
     );
     let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state);
     let local_owner_id = local_owner.as_deref().and_then(|o| sim.interner().get(o));
@@ -746,7 +746,7 @@ pub(crate) fn unit_visitor<'a>(
         renderer,
         &frontend.screen,
         match_state,
-        persistence,
+        settings,
     );
     // What every unit's draw asks by owner or by name, asked once per draw:
     // a house's colour, a type's voxel image flags, and a model's frame
@@ -1155,7 +1155,7 @@ pub(crate) fn unit_visitor<'a>(
                             renderer,
                             frontend,
                             match_state,
-                            persistence,
+                            settings,
                         },
                         declared,
                         super::model_units::ModelUnitPose {
@@ -1231,7 +1231,7 @@ pub(crate) fn unit_visitor<'a>(
                         frontend,
                         match_state,
                         process_assets,
-                        persistence,
+                        settings,
                         &geometry,
                         pieces,
                         entity,
@@ -1277,7 +1277,7 @@ pub(crate) fn unit_visitor<'a>(
                         frontend,
                         match_state,
                         process_assets,
-                        persistence,
+                        settings,
                         interp_z,
                         body_tint,
                         body_light,
@@ -1396,7 +1396,7 @@ pub(crate) fn unit_visitor<'a>(
                             renderer,
                             &frontend.screen,
                             match_state,
-                            persistence,
+                            settings,
                             entity,
                             draw_state,
                             bounds,
@@ -2120,7 +2120,7 @@ fn emit_pose_sprite(
     frontend: &FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     geometry: &VehicleGeometry,
     pieces: &mut Vec<ObjectPieceInstance>,
     entity: &crate::app::presentation::frame::ObjectRecord,
@@ -2226,7 +2226,7 @@ fn emit_pose_sprite(
                 renderer,
                 &frontend.screen,
                 match_state,
-                persistence,
+                settings,
                 entity,
                 draw_state,
                 bounds,
@@ -3160,7 +3160,7 @@ pub(super) fn unit_body_draw_state(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     entity: &crate::app::presentation::frame::ObjectRecord,
     draw_state: DrawState,
     bounds: CompositeDrawBounds,
@@ -3170,7 +3170,7 @@ pub(super) fn unit_body_draw_state(
         renderer,
         screen,
         match_state,
-        persistence,
+        settings,
         draw_state,
     );
     // The final parent rectangle is known only after all selected voxel parts
@@ -3192,7 +3192,7 @@ fn composite_draw_state(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     mut draw_state: DrawState,
 ) -> DrawState {
     // Only voxel body draws use this otherwise unused parameter. Shadows keep
@@ -3203,7 +3203,7 @@ fn composite_draw_state(
         renderer,
         screen,
         match_state,
-        persistence,
+        settings,
     );
     draw_state
 }
@@ -3237,7 +3237,7 @@ fn emit_turret_unit_sprites(
     frontend: &FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     z: u8,
     tint: [f32; 3],
     palette_light: crate::render::palette_light::PaletteLight,
@@ -3458,7 +3458,7 @@ fn emit_turret_unit_sprites(
         renderer,
         &frontend.screen,
         match_state,
-        persistence,
+        settings,
         entity,
         draw_state,
         bounds,

@@ -21,7 +21,7 @@
 
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
@@ -102,7 +102,7 @@ pub(crate) fn build_instances(
     frontend: &FrontendState,
     match_state: &MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> (Vec<SpriteInstance>, Vec<SpriteInstance>) {
     if !crate::app::state::active_rules(frontend, match_state).is_some_and(RuleSet::ares)
         || frontend.screen != GameScreen::InGame
@@ -122,7 +122,7 @@ pub(crate) fn build_instances(
         renderer,
         &frontend.screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     let lines = place_lines(release_note, fps, view_height as i32, |text| {
         let [_, _, width, height] = font.compute_text_rect(text, [0, 0], 0, [0, 0]);
@@ -135,7 +135,7 @@ pub(crate) fn build_instances(
         renderer,
         &frontend.screen,
         match_state,
-        persistence,
+        settings,
     );
     let mut fills = Vec::with_capacity(lines.len());
     let mut texts = Vec::new();

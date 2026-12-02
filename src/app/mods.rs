@@ -34,7 +34,7 @@ use anyhow::{Context, Result, ensure};
 use crate::app::PlatformState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
@@ -836,7 +836,7 @@ pub(crate) fn poll(
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
     exit: &crate::app::process_exit::ProcessExit,
 ) -> Option<Instant> {
@@ -849,7 +849,7 @@ pub(crate) fn poll(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
         startup,
         exit,
     ) {
@@ -874,7 +874,7 @@ pub(crate) fn poll(
             frontend,
             process_assets,
             strings,
-            &persistence.options_profile,
+            settings,
             text,
         );
     }

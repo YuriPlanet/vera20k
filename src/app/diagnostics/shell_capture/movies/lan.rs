@@ -1053,7 +1053,7 @@ impl LanCapture {
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
-                    &state.persistence
+                    &state.settings
                 ),
             );
         }
@@ -1138,7 +1138,7 @@ impl LanCapture {
                             &state.renderer,
                             &state.frontend,
                             &state.match_state,
-                            &state.persistence,
+                            &state.settings,
                         )
                         .scaled_as_reference(),
                     )? =>
@@ -2635,7 +2635,7 @@ impl LanCapture {
                         &state.renderer,
                         &state.frontend,
                         &state.match_state,
-                        &state.persistence,
+                        &state.settings,
                     ))? =>
             {
                 ensure!(
@@ -2935,7 +2935,7 @@ impl LanCapture {
                                 &state.renderer,
                                 &state.frontend,
                                 &state.match_state,
-                                &state.persistence,
+                                &state.settings,
                             )
                             .context("B6 geometry")?;
                             ensure!(
@@ -3017,7 +3017,7 @@ impl LanCapture {
                         &state.renderer,
                         &state.frontend,
                         &state.match_state,
-                        &state.persistence,
+                        &state.settings,
                     )
                     .context("B6 geometry after defeat")?;
                     ensure!(
@@ -3445,7 +3445,7 @@ impl LanCapture {
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
-                    &state.persistence,
+                    &state.settings,
                 )
                 .context("0x73 has no hit geometry")?;
                 let before = row(state).context("no Allies box on the peer row")?;
@@ -3582,7 +3582,7 @@ impl LanCapture {
                     &mut state.match_state,
                     &state.strings,
                     &mut sounds,
-                    &state.persistence,
+                    &state.settings,
                     &peer,
                     color,
                     "gg",
@@ -3611,7 +3611,7 @@ impl LanCapture {
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
-                    &state.persistence,
+                    &state.settings,
                 )
                 .context("0x73 has no hit geometry")?;
                 let checked = |state: &AppState| {
@@ -3814,7 +3814,7 @@ impl LanCapture {
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
-                    &state.persistence,
+                    &state.settings,
                 )
                 .context("0x73 has no hit geometry")?;
                 // A press on the caption is outside the 18x18 icon.

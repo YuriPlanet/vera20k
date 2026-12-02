@@ -21,7 +21,7 @@ use crate::app::match_runtime::session::SessionMode;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::movie_playback::{MovieActivity, MoviePlayback};
 use crate::app::movie_subtitles::{self, SubtitleTrack};
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -166,7 +166,7 @@ impl RadarMovies {
 /// before the asset check, source-preserving YR media resolution, then append.
 pub(crate) fn enqueue(
     match_state: &mut MatchState,
-    profile: &mut crate::app::persistence::options_profile::RetailOptionsProfile,
+    settings: &mut crate::app::persistence::options_profile::RetailOptionsProfile,
     process_assets: &ProcessAssets,
     renderer: &crate::app::renderer_state::RendererState,
     index: i32,
@@ -187,7 +187,7 @@ pub(crate) fn enqueue(
         return;
     };
     let stem = crate::app::frontend::fullscreen_movie::movie_stem(&name);
-    profile.note_movie_played(
+    settings.note_movie_played(
         crate::ui::movies_credits_shell::MovieCatalog::for_launch(),
         stem,
     );
@@ -287,7 +287,7 @@ pub(crate) fn service(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     wall_ms: u64,
 ) {
     if frontend.screen != crate::ui::game_screen::GameScreen::InGame {
@@ -306,7 +306,7 @@ pub(crate) fn service(
             process_assets,
             strings,
             audio,
-            persistence,
+            settings,
             wall_ms,
         );
         return;
@@ -320,7 +320,7 @@ pub(crate) fn service(
         process_assets,
         strings,
         audio,
-        persistence,
+        settings,
         wall_ms,
     );
 }
@@ -367,7 +367,7 @@ fn wind_down_retired(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     wall_ms: u64,
 ) {
     if !match_state
@@ -411,7 +411,7 @@ fn wind_down_retired(
             process_assets,
             strings,
             audio,
-            persistence,
+            settings,
             input,
         );
     }
@@ -543,7 +543,7 @@ fn play_head(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     wall_ms: u64,
 ) {
     let ready = match_state
@@ -581,12 +581,12 @@ fn play_head(
             process_assets,
             strings,
             audio,
-            persistence,
+            settings,
             input,
         );
     }
     reconcile_pause_clock(&frontend.screen, match_state, wall_ms);
-    let voice_volume = persistence.options_profile.voice_volume.clamp(0.0, 1.0);
+    let voice_volume = settings.voice_volume().clamp(0.0, 1.0);
     let activity = activity(
         platform,
         match_state.session_mode(),
@@ -669,7 +669,7 @@ fn play_head(
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
             &text,
             duration,
         );
@@ -703,7 +703,7 @@ fn play_head(
                 process_assets,
                 strings,
                 audio,
-                persistence,
+                settings,
                 input,
             );
         }
@@ -773,7 +773,7 @@ pub(crate) fn retire(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     wall_ms: u64,
 ) {
     let held = match_state.match_presentation.radar_movies.scenario_hold;
@@ -794,7 +794,7 @@ pub(crate) fn retire(
             process_assets,
             strings,
             audio,
-            persistence,
+            settings,
             ScenarioPauseInput::Resume,
         );
     }

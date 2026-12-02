@@ -1083,7 +1083,7 @@ impl WolCapture {
         welcome_click(state, list.popup.row_rect(row).context("the picked row")?);
         ensure!(countries(state).is_none(), "the pick left the list open");
         ensure!(
-            state.persistence.options_profile.online_locale == locale,
+            state.settings.online_locale() == locale,
             "VERA.INI did not keep {locale}"
         );
         let requests = self.requests(&mut state.frontend.wol, frame)?;

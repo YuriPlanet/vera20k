@@ -11,7 +11,7 @@ use super::{SHELL_LABEL_TEXT_RGB, SHELL_MODAL_PANEL_RGB};
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
@@ -241,12 +241,12 @@ pub(crate) fn render_saved_game_shell(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
     let frame = {
-        let mut paint = InGamePaint::new(platform, renderer, frontend, match_state, persistence);
+        let mut paint = InGamePaint::new(platform, renderer, frontend, match_state, settings);
         let (ime, bit_font) = (&platform.ime, &renderer.bit_font);
         let presentation = &match_state.match_presentation;
         let crate::ui::pause_menu::InGameMenuState::SavedGame(_) = presentation.in_game_menu else {
@@ -373,7 +373,7 @@ pub(crate) fn render_saved_game_shell(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
         encoder,
         destination,
         frame,

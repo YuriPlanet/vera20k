@@ -152,7 +152,7 @@ fn target(state: &AppState) -> Option<(ImeTarget, RectPx)> {
             &state.match_state,
             &state.process_assets,
             &state.strings,
-            &state.persistence,
+            &state.settings,
             &state.exit,
         )
     }
@@ -171,7 +171,7 @@ fn edit_target(
     match_state: &crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
-    persistence: &crate::app::persistence::PersistenceState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     exit: &crate::app::process_exit::ProcessExit,
 ) -> Option<(ImeTarget, RectPx)> {
     use crate::app::input::precedence::{InputLayer, ScreenPage};
@@ -194,7 +194,7 @@ fn edit_target(
             renderer,
             frontend,
             match_state,
-            persistence,
+            settings,
             exit,
         ) {
             InputLayer::Screen(ScreenPage::LoadSavedGame) => (
@@ -209,7 +209,7 @@ fn edit_target(
                     renderer,
                     frontend,
                     match_state,
-                    persistence,
+                    settings,
                     browser.mode,
                 )?,
             ),
@@ -223,7 +223,7 @@ fn edit_target(
             renderer,
             &frontend.screen,
             &match_state.match_presentation,
-            persistence,
+            settings,
             true,
         ) {
             Some(raster) => {
@@ -269,7 +269,7 @@ fn edit_target(
                 renderer,
                 frontend,
                 match_state,
-                persistence,
+                settings,
                 exit,
             ),
         ),
@@ -428,7 +428,7 @@ fn gui_screen(state: &AppState) -> Option<(GuiScreen, &vera20k_gui::Gui)> {
         &state.renderer,
         &state.frontend,
         &state.match_state,
-        &state.persistence,
+        &state.settings,
         &state.exit,
     ) {
         InputLayer::Screen(ScreenPage::LanLobby) => Some((GuiScreen::LanLobby, shell.gui())),
@@ -656,7 +656,7 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
                         &state.renderer,
                         &mut state.frontend,
                         &state.match_state,
-                        &state.persistence,
+                        &state.settings,
                         &state.exit,
                         text,
                     );
@@ -868,7 +868,7 @@ fn commit(state: &mut AppState, text: &str) {
                 &state.renderer,
                 &mut state.frontend,
                 &state.match_state,
-                &state.persistence,
+                &state.settings,
                 &state.exit,
                 text,
             );

@@ -17,7 +17,7 @@ pub(super) fn observe(
     frontend: &FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     output_prefix: &Path,
 ) -> Result<Value> {
     let sim = &match_state
@@ -32,7 +32,7 @@ pub(super) fn observe(
         frontend,
         match_state,
         process_assets,
-        persistence,
+        settings,
         &mut objects,
         &NativeDisplayOrder::from_world(sim, None),
     );
@@ -75,7 +75,7 @@ pub(super) fn observe(
                 renderer,
                 &frontend.screen,
                 &match_state.match_presentation,
-                persistence,
+                settings,
                 &pool,
                 pieces,
                 policy,
@@ -139,7 +139,7 @@ fn raster(
     renderer: &RendererState,
     screen: &GameScreen,
     match_presentation: &MatchPresentationState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     pool: &InstanceBufferPool,
     pieces: &[crate::app::presentation::render::draw_plan_lowering::ObjectPieceInstance],
     policy: RenderZPolicy,
@@ -204,7 +204,7 @@ fn raster(
             renderer,
             screen,
             match_presentation,
-            persistence,
+            settings,
         );
         pass.set_scissor_rect(x, y, w, h);
         for (index, piece) in pieces.iter().enumerate() {

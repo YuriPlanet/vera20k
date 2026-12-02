@@ -521,7 +521,7 @@ fn viewport(state: &AppState) -> (u32, u32, u32, u32) {
         &state.renderer,
         &state.frontend.screen,
         &state.match_state.match_presentation,
-        &state.persistence,
+        &state.settings,
     )
 }
 
@@ -882,7 +882,7 @@ fn post_lines(state: &mut AppState, lines: Vec<(String, bool)>) {
                 &mut state.match_state,
                 &state.strings,
                 &mut sounds,
-                &state.persistence,
+                &state.settings,
                 &name,
                 &text, [1.0, 0.4, 0.4]);
             play_ui_sounds(
@@ -902,7 +902,7 @@ fn post_lines(state: &mut AppState, lines: Vec<(String, bool)>) {
                 &mut state.match_state,
                 &state.strings,
                 &mut sounds,
-                &state.persistence,
+                &state.settings,
                 &name,
                 &line, [1.0, 0.8, 0.4]);
             play_ui_sounds(

@@ -11,7 +11,7 @@
 
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::state::PlatformState;
 use crate::rules::ini_parser::IniFile;
@@ -74,7 +74,7 @@ pub(crate) fn install(
     platform: &PlatformState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     mod_file: Option<IniFile>,
 ) {
     let player = read(platform);
@@ -82,7 +82,7 @@ pub(crate) fn install(
     presentation.mod_layout_ini = mod_file;
     presentation.player_layout_text = player;
     presentation.layout_edit = None;
-    rebuild(platform, frontend, match_state, persistence, true);
+    rebuild(platform, frontend, match_state, settings, true);
 }
 
 /// Read the two layers again into the layouts the match uses, and lay the
@@ -92,7 +92,7 @@ pub(crate) fn rebuild(
     platform: &PlatformState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     log: bool,
 ) {
     let presentation = &match_state.match_presentation;
@@ -135,7 +135,7 @@ pub(crate) fn rebuild(
             platform,
             frontend,
             match_state,
-            persistence,
+            settings,
         );
     crate::app::presentation::sidebar_render::refresh_added_parts(platform, frontend, match_state);
 }

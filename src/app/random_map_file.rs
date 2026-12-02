@@ -242,7 +242,7 @@ pub(crate) fn run_desktop(
     let mut config = crate::util::config::GameConfig::load()?;
     // RA2 Mode's theaters, as the game the launcher starts plays them.
     config.use_ra2_mode(
-        crate::app::spawn_probe::existing_profile(config.paths.settings_dir()).ra2_mode,
+        crate::app::spawn_probe::existing_profile(config.paths.settings_dir()).ra2_mode(),
     );
     let map = generate_from_game(
         &config,

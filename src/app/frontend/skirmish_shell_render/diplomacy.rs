@@ -12,7 +12,7 @@ use super::gui_paint::{ButtonArt, GuiStyle};
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::diplomacy::DIALOG;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
@@ -27,7 +27,7 @@ pub(crate) fn render_diplomacy_shell(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
@@ -37,7 +37,7 @@ pub(crate) fn render_diplomacy_shell(
         frontend,
         match_state,
         strings,
-        persistence,
+        settings,
     )
     .expect("active 0x73 geometry");
     let frame = super::in_game_shell::paint_dialog(
@@ -46,7 +46,7 @@ pub(crate) fn render_diplomacy_shell(
         frontend,
         match_state,
         strings,
-        persistence,
+        settings,
         &DIALOG,
         |paint, ui| {
             let (ime, bit_font) = (&platform.ime, &renderer.bit_font);
@@ -141,7 +141,7 @@ pub(crate) fn render_diplomacy_shell(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
         encoder,
         destination,
         frame,

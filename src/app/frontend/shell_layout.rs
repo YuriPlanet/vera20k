@@ -8,7 +8,6 @@
 
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_route::ShellRoute;
@@ -53,7 +52,7 @@ pub(crate) fn menu_cursor_scale(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> f32 {
     if frontend.screen == crate::ui::game_screen::GameScreen::InGame {
         return 1.0;
@@ -64,7 +63,7 @@ pub(crate) fn menu_cursor_scale(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
     )
     .is_some()
     {
@@ -257,8 +256,8 @@ pub(crate) fn sync_skirmish_wide(
     frontend: &mut FrontendState,
     options_profile: &RetailOptionsProfile,
 ) {
-    frontend.skirmish_shell_state.panel_map = options_profile.skirmish_panel_map;
-    let wide = options_profile.wide_main_menu
+    frontend.skirmish_shell_state.panel_map = options_profile.skirmish_panel_map();
+    let wide = options_profile.wide_main_menu()
         && shows_skirmish_pages(frontend.shell_route)
         && skirmish::compute_wide_layout(
             renderer.render_width(&frontend.screen),
@@ -466,7 +465,7 @@ pub(crate) fn launcher_options_layout(
         renderer.render_height(screen) as i32,
     );
     let wide = options_profile
-        .wide_main_menu
+        .wide_main_menu()
         .then(|| LauncherOptionsLayout::wide(width, height, category))
         .flatten();
     let layout = if let Some(wide) = wide {

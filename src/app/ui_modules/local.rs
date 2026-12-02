@@ -968,7 +968,7 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
                         &state.renderer,
                         &state.frontend.screen,
                         &mut state.match_state,
-                        &state.persistence,
+                        &state.settings,
                         coord,
                         velocity,
                     );
@@ -984,7 +984,7 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
                     &mut state.match_state,
                     &state.strings,
                     &mut sounds,
-                    &state.persistence,
+                    &state.settings,
                     objects,
                     additive,
                 );
@@ -1014,7 +1014,7 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
                     &mut state.match_state,
                     &state.strings,
                     &mut sounds,
-                    &state.persistence,
+                    &state.settings,
                     tab,
                 );
                 play_ui_sounds(

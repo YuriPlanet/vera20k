@@ -6,7 +6,7 @@ use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
@@ -52,7 +52,7 @@ pub(crate) fn apply_lock_effect(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     locked: bool,
     was_locked: bool,
 ) {
@@ -70,7 +70,7 @@ pub(crate) fn apply_lock_effect(
         process_assets,
         strings,
         audio,
-        persistence,
+        settings,
     );
 }
 

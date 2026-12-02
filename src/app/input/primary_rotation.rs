@@ -31,7 +31,7 @@ use crate::app::input::commands::{
 use crate::app::input::dispatch::selected_stable_ids_in_order;
 use crate::app::match_audio::QuietSound;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
@@ -359,7 +359,7 @@ pub(crate) fn hotkey_pressed(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     let Some(owner_name) = preferred_local_owner_name(match_state) else {
         return;
@@ -393,7 +393,7 @@ pub(crate) fn hotkey_pressed(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             rotating,
         );
     }

@@ -238,7 +238,7 @@ impl CampaignScoreCapture {
                         &state.renderer,
                         &state.frontend,
                         &state.match_state,
-                        &state.persistence,
+                        &state.settings,
                     )
                     .scaled_as_reference(),
                 )?
@@ -345,7 +345,7 @@ impl CampaignScoreCapture {
                         &state.renderer,
                         &state.frontend,
                         &state.match_state,
-                        &state.persistence,
+                        &state.settings,
                     ))?
                 {
                     App::open_campaign_score_page(
@@ -957,7 +957,7 @@ impl ScoreCapture {
                         &state.renderer,
                         &state.frontend,
                         &state.match_state,
-                        &state.persistence,
+                        &state.settings,
                     )
                     .scaled_as_reference(),
                 )?

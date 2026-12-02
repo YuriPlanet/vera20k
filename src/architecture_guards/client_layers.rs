@@ -722,7 +722,7 @@ const LAYER_PINS: &[(&str, Layer, usize)] = &[
     ("app/mods.rs", Layer::Pages, 1),
     ("app/movie_playback.rs", Layer::Entry, 1),
     ("app/persistence/autosave.rs", Layer::Entry, 2),
-    ("app/persistence/mod.rs", Layer::Entry, 3),
+    ("app/persistence/mod.rs", Layer::Entry, 2),
     ("app/persistence/mod.rs", Layer::Presentation, 2),
     ("app/persistence/mod.rs", Layer::Input, 1),
     ("app/persistence/options.rs", Layer::Presentation, 1),

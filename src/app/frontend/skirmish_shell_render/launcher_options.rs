@@ -10,7 +10,7 @@ use crate::app::frontend::menu_page_render::{PanelStatic, paint_panel_statics};
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
@@ -223,7 +223,7 @@ pub(crate) fn render_launcher_options(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
@@ -238,7 +238,7 @@ pub(crate) fn render_launcher_options(
         platform,
         renderer,
         &frontend.screen,
-        &persistence.options_profile,
+        settings,
         category,
     );
     if let Some(dialog) = frontend.options_dialog.as_mut() {
@@ -371,7 +371,7 @@ pub(crate) fn render_launcher_options(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
         encoder,
         destination,
         super::in_game_shell::InGameShellFrame {

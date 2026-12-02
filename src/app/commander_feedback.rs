@@ -62,7 +62,6 @@ use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
@@ -352,7 +351,7 @@ pub(crate) fn skip_verdict_clip(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     wall_ms: u64,
 ) {
     if !verdict_is_waiting_for_clip(&match_state.match_presentation) {
@@ -368,7 +367,7 @@ pub(crate) fn skip_verdict_clip(
         process_assets,
         strings,
         audio,
-        persistence,
+        settings,
         wall_ms,
     );
     let feedback = &mut match_state.match_presentation.commander_feedback;
@@ -420,7 +419,7 @@ pub(crate) fn may_speak(
     match_state: &MatchState,
     profile: &RetailOptionsProfile,
 ) -> bool {
-    profile.commander_feedback
+    profile.commander_feedback()
         && applies(frontend, match_state)
         && match_state.sim_runtime.runtime().is_some_and(|runtime| {
             runtime.simulation.session().game_mode() == ScenarioGameMode::Skirmish
@@ -441,7 +440,7 @@ pub(crate) fn holds_terminal_outcome(
     match_state: &MatchState,
     profile: &RetailOptionsProfile,
 ) -> bool {
-    profile.custom_end_game_movie && may_speak(frontend, match_state, profile)
+    profile.custom_end_game_movie() && may_speak(frontend, match_state, profile)
 }
 
 /// Whether this frame's sound delivery withholds the result's own EVA line
@@ -642,7 +641,7 @@ impl CommanderFeedback {
             self.retire();
             return;
         };
-        if !profile.commander_feedback {
+        if !profile.commander_feedback() {
             self.mute(&observed, &scans);
             return;
         }

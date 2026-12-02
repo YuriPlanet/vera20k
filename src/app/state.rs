@@ -39,6 +39,10 @@ pub(crate) struct AppState {
     pub(crate) audio: crate::app::audio_runtime::AppAudioRuntime,
     /// Save repository, cached listing, and last save/load metadata.
     pub(crate) persistence: crate::app::persistence::PersistenceState,
+    /// The player's saved options (`VERA.INI`'s Options/Video/Audio
+    /// profile). UI, window, render and audio state are projections of this
+    /// one retained value; it changes only through its own operations.
+    pub(crate) settings: crate::app::persistence::options_profile::RetailOptionsProfile,
     /// The process's random sources outside the simulation.
     pub(crate) random: crate::app::process_random::ProcessRandom,
     /// The start-up splash and intro, and the status card.
@@ -83,22 +87,6 @@ pub(crate) fn reset_scenario_exit_runtime(
             .match_presentation
             .screen_shake
             .reset_for_scenario();
-    }
-}
-
-/// The correction matrix for `[VERA] ColorVisionMode=`, or `None` for `Off`.
-/// Startup needs it before an `AppState` exists, so the mapping lives here
-/// rather than on the state: `render/` only ever sees a plain matrix.
-pub(crate) fn color_vision_matrix_for(
-    mode: crate::ui::main_menu_dialogs::options::ColorVisionMode,
-) -> Option<crate::render::color_vision::Mat3> {
-    use crate::render::color_vision as cv;
-    use crate::ui::main_menu_dialogs::options::ColorVisionMode as Mode;
-    match mode {
-        Mode::Off => None,
-        Mode::Generic | Mode::Deuteranopia => Some(cv::CORRECT_DEUTERANOPIA),
-        Mode::Protanopia => Some(cv::CORRECT_PROTANOPIA),
-        Mode::Tritanopia => Some(cv::CORRECT_TRITANOPIA),
     }
 }
 
@@ -163,12 +151,12 @@ pub(crate) fn main_menu_at_rest(
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
-    persistence: &crate::app::persistence::PersistenceState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
     exit: &crate::app::process_exit::ProcessExit,
 ) -> bool {
     use crate::app::input::precedence::{InputLayer, ScreenPage, input_layer};
-    input_layer(platform, renderer, frontend, match_state, persistence, exit)
+    input_layer(platform, renderer, frontend, match_state, settings, exit)
         == InputLayer::Screen(ScreenPage::MainMenu)
         && frontend.shell_route == ShellRoute::MainMenu
         && !startup.shows_splash()
@@ -201,7 +189,7 @@ pub(crate) fn use_software_cursor(
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
-    persistence: &crate::app::persistence::PersistenceState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) -> bool {
     platform.owns_pointer()
         && !(frontend.screen == crate::ui::game_screen::GameScreen::MainMenu
@@ -213,7 +201,7 @@ pub(crate) fn use_software_cursor(
                 renderer,
                 frontend,
                 match_state,
-                persistence,
+                settings,
             )
             || match_state
                 .match_presentation
@@ -238,7 +226,7 @@ pub(crate) fn ra2_dir<'a>(
 /// layout (`MatchPresentationState::sidebar_layout_spec`).
 pub(crate) fn sidebar_frame(
     platform: &PlatformState,
-    persistence: &crate::app::persistence::PersistenceState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     renderer: &crate::app::renderer_state::RendererState,
     screen: &crate::ui::game_screen::GameScreen,
     spec: &crate::ui::sidebar::SidebarChromeLayoutSpec,
@@ -248,13 +236,13 @@ pub(crate) fn sidebar_frame(
         .map_or(100, |pass| pass.geometry().percent);
     let capture = platform.capture.choices();
     let (width, height) = renderer.render_size(screen);
-    let frame = sidebar_frame_for(platform, persistence, spec, width, height).in_window(
+    let frame = sidebar_frame_for(platform, settings, spec, width, height).in_window(
         zoom,
-        persistence.hd_radar(capture) || persistence.smooth_sidebar(capture),
+        settings.draws_hd_radar(capture) || settings.draws_smooth_sidebar(capture),
     );
     // VERA's HD sidebar draws Normal at 2 and Large at 3 and halves them: its
     // pictures need a whole scale of 2 or more (`render::sidebar_smoothing`).
-    if hd_art_on(persistence).0 {
+    if hd_art_on(settings).0 {
         frame.with_whole_draw_scale()
     } else {
         frame
@@ -266,19 +254,20 @@ pub(crate) fn sidebar_frame(
 /// list and the HD art key (Page Up) set. Either way only with an HD art pack
 /// (`render::hd_art::pack_available`): without one the setting is kept but
 /// draws nothing.
-pub(crate) fn hd_art_on(persistence: &crate::app::persistence::PersistenceState) -> (bool, bool) {
+pub(crate) fn hd_art_on(
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+) -> (bool, bool) {
     if !crate::render::hd_art::pack_available() {
         return (false, false);
     }
-    crate::render::hd_switch::env_override()
-        .unwrap_or((persistence.options_profile.hd_art_on, false))
+    crate::render::hd_switch::env_override().unwrap_or((settings.hd_art_on(), false))
 }
 
 /// [`sidebar_frame`] for a frame of `width` x `height`. Captures take their
 /// own size (`CapturePresentation`), Normal unless the profile says.
 pub(crate) fn sidebar_frame_for(
     platform: &PlatformState,
-    persistence: &crate::app::persistence::PersistenceState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     spec: &crate::ui::sidebar::SidebarChromeLayoutSpec,
     width: u32,
     height: u32,
@@ -291,7 +280,7 @@ pub(crate) fn sidebar_frame_for(
     if let Some(percent) = crate::app::mobile_hud::sidebar_percent(platform, width) {
         return crate::ui::sidebar::SidebarFrame::for_layout(width, height, percent, spec);
     }
-    let size = persistence.sidebar_size(platform.capture.choices());
+    let size = settings.sidebar_size(platform.capture.choices());
     // The side's layout decides how wide the column is and where it and
     // the bar sit.
     crate::ui::sidebar::SidebarFrame::for_layout(width, height, size.percent(width, height), spec)
