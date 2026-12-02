@@ -421,8 +421,15 @@ pub(crate) enum CallFollowUp {
     /// asks Can_Add) of `id` to `team`: one its callee made as its last act,
     /// a released parasite's owner rejoining its team (`0x0062A759`,
     /// `0x0062A3BC`), or Change Team's join of each member behind its
-    /// removal's idle entry (script action 18, `0x006E96BD..0x006E972B`).
+    /// removal's idle entry (script action 18, `0x006E96BD..0x006E972B`),
+    /// before the old team's [`CallFollowUp::DestroyTeam`].
     TeamAdd { team: u64, id: u64 },
+    /// `TeamClass::~TeamClass @ 0x006E8DE0` (`vt+0x20(1)`,
+    /// [`Simulation::destroy_team`]) of `team`: Change Team's delete of the
+    /// old team after every member's join (script action 18,
+    /// `0x006E96BD..0x006E972B`), whose Tag test (`0x006E8E75..0x006E8EAB`)
+    /// reads the references the joins dropped.
+    DestroyTeam { team: u64 },
     /// The rest of `TeamClass::Add_Member @ 0x006EA500` after the old team's
     /// Remove_Member (`0x006EA53D..0x006EA603`,
     /// [`Simulation::team_join_member`]): `id` joins `team` for the TaskForce
@@ -808,6 +815,7 @@ impl CallFollowUp {
             | Self::TechRecheck { .. }
             | Self::RaidOver { .. }
             | Self::TeamRemove { .. }
+            | Self::DestroyTeam { .. }
             | Self::FactoryQueues { .. }
             | Self::ExitBibNeighbours { .. }
             | Self::SettleAbandoned { .. }
@@ -1273,6 +1281,9 @@ impl Simulation {
                 }
                 CallFollowUp::TeamAdd { team, id } => {
                     let _ = self.team_add_member(team, id, false, rules);
+                }
+                CallFollowUp::DestroyTeam { team } => {
+                    self.destroy_team(team, rules);
                 }
                 CallFollowUp::TeamJoin {
                     team,

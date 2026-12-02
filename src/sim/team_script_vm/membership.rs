@@ -1211,6 +1211,24 @@ impl Simulation {
         )
     }
 
+    /// The applier's call of [`destroy_team`]
+    /// ([`CallFollowUp::DestroyTeam`](crate::sim::world::CallFollowUp::DestroyTeam)),
+    /// out of line: its owners would widen the applier's frame, which the
+    /// 2 MB Tag chain test bounds in unoptimized builds.
+    #[inline(never)]
+    pub(crate) fn destroy_team(&mut self, team_id: u64, rules: &RuleSet) {
+        destroy_team(
+            &mut self.substrate,
+            &self.session,
+            &self.object_placement_scope,
+            &mut self.team_script_vm,
+            &self.houses,
+            &mut self.trigger_runtime,
+            team_id,
+            rules,
+        );
+    }
+
     /// TAction 5's call of [`destroy_teams_of_type`] (`0x006DEB9A`), out of
     /// line: its owners would widen the trigger executor's frame, which the
     /// 2 MB Tag chain test bounds in unoptimized builds.

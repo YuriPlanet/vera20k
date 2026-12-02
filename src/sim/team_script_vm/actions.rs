@@ -1344,7 +1344,6 @@ impl Simulation {
                     &mut self.trigger_runtime,
                     team_id,
                     action.argument,
-                    rules,
                 );
                 self.apply_call_follow_ups(rules, frame_effects);
             }
@@ -1486,13 +1485,16 @@ impl Simulation {
 /// TeamType without a definition) on this step instead.
 /// Each join waits as a
 /// [`CallFollowUp::TeamAdd`](crate::sim::world::CallFollowUp::TeamAdd)
-/// note behind its removal's idle entry, and the notes apply at
-/// `team_run_action`'s drain after this team is deleted. Sim-scale
-/// deviation (native joins each member before the next removal and the
-/// destructor) with the same outcome: a removal reads only this team
-/// and its own object, `Can_Add` still reads the mission the idle entry
-/// queued and the members joined before it, and the destructor reads
-/// only this team, whose Tag is its own (`0x006E8D76..0x006E8D99`).
+/// note behind its removal's idle entry, and the delete as a
+/// [`CallFollowUp::DestroyTeam`](crate::sim::world::CallFollowUp::DestroyTeam)
+/// note behind every join, so the destructor's Tag test
+/// (`0x006E8E75..0x006E8EAB`) reads the references the joins dropped (a
+/// human House's member keeps this team's Tag when it leaves,
+/// `0x006EA892..0x006EA8B5`). The notes apply at `team_run_action`'s
+/// drain. Sim-scale deviation (native joins each member before the next
+/// removal) with the same outcome: a removal reads only this team and
+/// its own object, and `Can_Add` still reads the mission the idle entry
+/// queued and the members joined before it.
 fn team_action_change_team(
     substrate: &mut ObjectSubstrate,
     interner: &StringInterner,
@@ -1505,7 +1507,6 @@ fn team_action_change_team(
     triggers: &mut TriggerRuntime,
     team_id: u64,
     argument: i32,
-    rules: &RuleSet,
 ) {
     let Some(owner) = teams.teams.get(&team_id).map(TeamScriptState::owner) else {
         return;
@@ -1571,16 +1572,9 @@ fn team_action_change_team(
                 id: member,
             });
     }
-    destroy_team(
-        &mut *substrate,
-        session,
-        object_placement_scope,
-        &mut *teams,
-        houses,
-        &mut *triggers,
-        team_id,
-        rules,
-    );
+    substrate
+        .call_follow_ups
+        .push(crate::sim::world::CallFollowUp::DestroyTeam { team: team_id });
 }
 
 /// Team script action 51: play an animation at every team member.
