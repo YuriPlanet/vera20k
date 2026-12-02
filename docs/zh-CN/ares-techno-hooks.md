@@ -35,7 +35,7 @@ ReceiveDamage 的报复会打开骑乘攻击者的敞篷运输载具（1004AD10�
 
 `TurretROT` 在单位和飞机构造时设置次要朝向的速率（1004BC40、0x735584；10048AC0、0x413FFA）。带 `DeployingAnim=` 的简单部署器会在动画开始前以八分之一圈转向其 `DeployDir`（否则用 `[AudioVisual]`）（1004C2D0、0x739B8A）；着陆的 jumpjet 只按 DeployingAnim 转向（100499F0、0x54C767）；没有 DeployToLand 的空中部署器就在原地部署（1004C380、0x739ADA）。每个 `HasSpotlight=` 的 Techno 都会在 TechnoClass::Unlimbo 处获得其 BuildingLight（1004EDE0、0x6F6D0E/0x6F6F20），替换建筑自身的构造（1004EA10、0x441163）。裂缝半径按整个 TechnoTypeExt 整数读取（1004D330、1004D250、1004D170、1004D1B0）。
 
-## VERA20K 拥有它的地方
+## VERA20K 的归属
 
 - `sim/combat/threat_mask.rs`、`greatest_threat.rs`：治疗单位类别与候选人；`sim/world/techno_ai.rs`：放弃盟友目标。
 - `sim/combat/fire_error.rs`和`fire_error_world.rs`：U6、U10、I2和T26/T27； `sim/combat/world_fire.rs`：非法射击状态。

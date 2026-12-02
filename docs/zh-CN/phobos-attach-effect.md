@@ -129,7 +129,7 @@ AttachEffect.IgnoreFromSameSource=no
 AttachEffect.SameSourceOnly=no            ; 只匹配同源实例
 ```
 
-## VERA20K 拥有它的地方
+## VERA20K 的归属
 
 - `rules/attach_effect.rs`：`[AttachEffectTypes]`目录（`AttachEffectTypeClass`，`Enumerable`，其条目在每个到达的规则传递上重新读取自己的部分，保留缺失键的先前值）。
 - `rules/phobos_crit.rs` 和`sim/combat/crit.rs`：`Crit.*` 块和每目标弹头通过；参见[critical hits](phobos-critical-hit.md)。

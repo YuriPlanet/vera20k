@@ -31,7 +31,7 @@ Cursor=SpyPlane                         ; 处理程序默认；构造函数为 A
 NoCursor=Disallowed                     ; 在它不能开火的格子上
 ```
 
-## VERA20K 拥有它的地方
+## VERA20K 的归属
 
 - `rules/ares_mouse_cursor.rs`：列表（`MouseCursorTypes`）。默认值 (`InitDefaults @ 10007130`) 是 Ares 名字下的 86 行，其中 6 行首先由 `YR_GameInit_Pre @ 1005D7F0` 动画（钩 `0x52BA78`：ParaDrop、Chronosphere、IronCurtain、Detonate、`0x36`、IvanBomb），然后是 Tote、EngineerDamage、TogglePower、NoTogglePower、InfantryHeal、UnitRepair、TakeVehicle、破坏和修复战壕 (`0x56..0x5E`)。每个规则传递都会附加其新键，并在同一传递的类型主体之前按列表顺序读取每个条目（`LoadBeforeTypeData @ 1002AEF0`、`MouseCursorTypeEntry::LoadFromINI @ 100075B0`）。类型键使用 `detail::read<MouseCursorType> @ 1000FB50`（TechnoTypeExt `1003DFB0`、BuildingTypeExt `1000DD40`、WeaponTypeExt `10055520`、SWTypeExt `10033370` 以及处理程序的初始化默认值）。该列表与规则注册表一起存在：保存，在破坏性重置时重建。
 - `render/cursor_atlas_ares.rs`：匹配光标是从列表构建的（钩子`0x5BDC8C`，`0x5BDADF`，`0x5BDDC8`，`0x5BDE64`，`0x5BDBC4`，`0x5BDC1B`，`0x5BDB90`）：每个原版光标都会绘制其行的条目，因此重新定义普通名称会改变它；雷达绘制条目的迷你集，或者在没有条目时绘制其主集。

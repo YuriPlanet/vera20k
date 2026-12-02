@@ -24,7 +24,7 @@ GatherWhenMCVDeploy=true  ; boolean
 
 来源： `0x4FD8F7` 处的 `src/Ext/House/Hooks.cpp` 钩子（`sell all and all in` 块）、`src/Ext/House/Body.h` 中的 `AIFireSaleDelayTimer` 以及 `0x739920` 处的 `src/Ext/Techno/Hooks.Misc.cpp` 钩子（`UnitClass::TryToDeploy`，跳过 `0x50C920` 调用）。延迟计时器使用与 YRpp 的 `TimerStruct<FrameTimer>` 相同的当前帧锚点和 `start + delay` 到期时间；它的`-1` 起始哨兵是VERA 的`None`。
 
-## VERA20K 拥有它的地方
+## VERA20K 的归属
 
 - `rules/ruleset.rs` — 四个 `[General]` 读取及其配置哈希。
 - `rules/phobos_switch.rs` — Phobos 是否播放 (`RuleSet::phobos`)，下面的每个消费者都会首先检查。

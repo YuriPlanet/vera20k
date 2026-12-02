@@ -28,7 +28,7 @@ AllowDamageOnSelf=            ; 布尔，默认取 [General]
 
 来源：`src/Ext/WarheadType/Hooks.cpp`、`src/Ext/WarheadType/Body.cpp`、`src/Ext/Rules/Body.cpp`（开关，由 Starkku 提供）和 `src/Misc/Hooks.BugFixes.cpp`（机载修复，由 NetsuNegi 提供）。
 
-## VERA20K 拥有它的地方
+## VERA20K 的归属
 
 - `rules/warhead_type.rs`：每个弹头`AllowDamageOnSelf`。
 - `rules/ruleset.rs`：`[General] AllowDamageOnSelf`和`RuleSet::allow_damage_on_self_for`，从弹头回落到全局。非 Phobos 版本的答案是否定的。

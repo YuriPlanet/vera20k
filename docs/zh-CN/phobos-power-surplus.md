@@ -23,7 +23,7 @@ PowerSurplus.ScaleToDrainAmount=0 ; integer
 
 来源：`RulesExt` 读取 `src/Ext/Rules/Body.cpp`（`LoadBeforeTypeData`，钩子 0x679A15）和 `src/Ext/House/Body.cpp` 中的 `HouseExt::CalculatePowerSurplus`，House 构造函数钩子（0x4F6532，同一文件）和 `HouseClass_UpdatePower_AfterBuildings`（0x508D8D，`src/Ext/House/Hooks.cpp`）运行。它写入原始`AI_Choose_Building`在0x4FE6FC..0x4FE71D处取下输出的House字段（+0x160B4）。
 
-## VERA20K 拥有它的地方
+## VERA20K 的归属
 
 - `rules/ruleset.rs` — 三个 `[AI]` 读取及其配置哈希。
 - `rules/phobos_switch.rs` — Phobos是否播放 (`RuleSet::phobos`)。

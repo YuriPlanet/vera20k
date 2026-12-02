@@ -28,7 +28,7 @@ Infiltrate=yes
 Saboteur=yes                            ; 放置 C4Delay 炸弹并消耗自身
 ```
 
-## VERA20K 拥有它的地方
+## VERA20K 的归属
 
 - `rules/ares_infiltration.rs`：每个`SpyEffect.*` 键和`ImmuneToSaboteurs`，按照DLL 的顺序传递的规则进行读取(Ares `1000DD40`) 和`IsSabotagable` (`1000D790`)。 `Saboteur=` 与 `rules/object_type.rs` 中的其他 TechnoType 扩展键一起读取。
 - `sim/spy_infiltration.rs`：`InfiltratedBy`（`10012000`，钩`0x004571E0`）：盟军的间谍没有任何改变，自定义类型采用每个Ares分支的按键名称（重新战争迷雾，断电，超级重置和授予，C4保险丝，金钱，退伍军人，透露生产），并且应用程序选择每个分支的EVA线。阵营的海军、飞机和建筑老兵住在`HouseState`；结构和侧边栏的精英图标读取它们（Ares `100237C0`，`10023600`，`100236D0`，`1003D800`）。

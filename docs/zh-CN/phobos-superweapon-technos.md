@@ -34,7 +34,7 @@ TechLevel → Shots → AllowPlayer/AllowAI → RequiredHouses/ForbiddenHouses
 
 Phobos将其安装在Ares的 `SuperWeaponTypeClass::IsAvailable` (`src/Misc/Hooks.Ares.cpp`) 上方，因此Ares之门保持在原位，而Phobos的门把它包住。技术向量是`ValueableVector<TechnoTypeClass*>`：每个令牌在每个技术系列（`TechnoTypeClass::Find`）中解析，未知名称被跳过，到达的列表替换保留的列表，并且不存在的键保留它。上文列出的建筑门控条件——原版 `AuxBuilding=` 和 Ares `SW.AuxBuildings`/`SW.NegBuildings`——仍由其现有所有者保留。
 
-## VERA20K 拥有它的地方
+## VERA20K 的归属
 
 - `rules/native_processing.rs` 读取与 Ares 键相同的有序每次传递主体中的三个键，因此稍后命名超级武器的 INI 层会再次替换其列表，并在键不存在时保持级别。
 - `rules/ruleset.rs`为每个注册定义投影一个`PhobosSuperWeaponAvailability`，在`phobos-super-availability-v1`下进行散列——该投影涵盖了效果体VERA20K尚未实现的类型。

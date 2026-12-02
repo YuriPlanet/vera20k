@@ -25,7 +25,7 @@ TargetZoneScanType=same  ; same、any 或 inrange
 
 来源：`TechnoTypeExt`读取键（`src/Ext/TechnoType/Body.cpp`），`TechnoExt::AllowedTargetByZone`（`src/Ext/Techno/Body.cpp`）从`src/Ext/Techno/Hooks.TargetEvaluation.cpp`中的钩子`TechnoClass_GreatestThreat_MapZoneSetContext`（0x6F9C67）和`TechnoClass_EvaluateObject_MapZone`（0x6F7E47）进行测试，替换了原来在0x6F7E47..0x6F7EA1处的测试`TechnoClass::Evaluate_Candidate`。
 
-## VERA20K 拥有它的地方
+## VERA20K 的归属
 
 - `rules/object_type.rs` — 每个类型的读取 (`TargetZoneScanType`)。
 - `rules/phobos_switch.rs` — Phobos是否播放 (`RuleSet::phobos`)。

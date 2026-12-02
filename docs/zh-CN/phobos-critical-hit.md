@@ -39,7 +39,7 @@ VeteranCritChance=0.05              ; 该等级能力的每级加成
 
 AttachEffectType自己的`Crit.Multiplier`、`Crit.ExtraChance`、`Crit.AllowWarheads`和`Crit.DisallowWarheads`在效果保持时缩放或控制机会；参见[AttachEffect](phobos-attach-effect.md)。
 
-## VERA20K 拥有它的地方
+## VERA20K 的归属
 
 - `rules/phobos_crit.rs`：弹头`Crit_*`块（`WarheadTypeExt::LoadFromINI`命令），`[CombatDamage]`/`[General]`默认值和等级能力解析（`ReadAdditionalAbilities`）。
 - `sim/combat/crit.rs`：`GetCritChance`/`ApplyCrit` (`Detonate.cpp:525..608, 735..778`) 在从`BulletClass_Detonate 0x46920B` 和`MapClass_DamageArea 0x489286` 调用的按目标弹头通道内。该通道在本地区域损坏之前运行，因此当主弹头发射时，它杀死的目标就消失了。

@@ -36,7 +36,7 @@ PrismForwarding.EliteSupportWeapon=     ; same, elite array
 - 被摧毁、出售、分离、断电、耗尽或扭曲的塔会立即离开其网络；被捕获的人会离开它，除非它是 `ToAllies` 支持者，并且其新所有者与该链保持结盟。
 - 每个`IsAnimDelayedFire=`建筑物的延迟射击都会经过相同的Update_Prism，并且上面的清理事件将其取消。
 
-## VERA20K 拥有它的地方
+## VERA20K 的归属
 
 - `rules/ares_prism_forwarding.rs`：键（Initialize `100105A0`、LoadFromINIFile `10010680`），保留在`BuildingTypeExtRules`中；支持武器的插槽，NeverUse和C4Warhead在`rules/native_processing.rs`中写入（`100103F0`）。
 - `sim/world/techno_ai/ares_prism_forwarding.rs`：网络状态（BuildingExt `+0x10`，保存并散列）、Mi_Attack_IsPrism `100167E0`（钩子`0x44B2FE`）、AcquireSlaves `100185B0`/`10018630`、ValidateSupportTower `10018F10`、SetChargeDelay `10018CD0`、Update_Prism `100169A0` (`0x4503F0`)、FireLaser `10016490` (`0x44ABD0`) 和RemoveFromNetwork `10018BB0`。

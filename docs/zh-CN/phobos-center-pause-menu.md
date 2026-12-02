@@ -1,31 +1,29 @@
 ---
 layout: default
-title: "可选的 Phobos 中心暂停菜单背景"
+title: "可选的 Phobos 居中暂停菜单背景"
 lang: zh-CN
 ---
 
-# 可选的 Phobos 中心暂停菜单背景
+# 可选的 Phobos 居中暂停菜单背景
 
-*本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
-使用`--features phobos`构建并在`uimd.ini`中设置`[Sidebar] CenterPauseMenuBackground=yes`，将活动场景模态背景以其自己的大小放置在战场的中心。默认为`no`，VERA 将艺术延伸到整个战场，因为 VERA 的外框可以采用任何尺寸 (`InGameShellLayout::with_battlefield_background`)。
+用 `--features phobos` 构建，并在 `uimd.ini` 中设 `[Sidebar] CenterPauseMenuBackground=yes`，即可把活动场景的模态背景按自身尺寸摆在战场正中。默认 `no`，此时 VERA 改为把美术拉伸铺满整个战场，因为 VERA 的外框可以取任意尺寸（`InGameShellLayout::with_battlefield_background`）。
 
 ```ini
 [Sidebar]
 CenterPauseMenuBackground=false  ; boolean, default no
 ```
 
-`0x0072FC60` 根据分辨率调整背景大小并将其作为`(0, 0, canvas)` 发布到`0x00B0FC30`。开关将该矩形的角移动到战场的中心：外框减去 168 像素的右列和 32 像素的底部条带。 Retail `BKGDSM/MD/LG[Y].SHP` 以 640x480、800x600 和 1024x768 精确填充该区域，因此原版尺寸既不会移动也不会拉伸；该开关在其他帧尺寸或艺术尺寸与帧不同的情况下很重要，其中画布保持其尺寸并在两侧均匀地被裁剪或用黑色框住。
+`0x0072FC60` 按分辨率算出背景尺寸，并以 `(0, 0, canvas)` 发布到 `0x00B0FC30`。开关把该矩形的角移到战场中心：战场即外框减去 168 像素宽的右列和 32 像素高的底部条带。原版 `BKGDSM/MD/LG[Y].SHP` 在 640x480、800x600 和 1024x768 下正好填满该区域，因此原版尺寸下既不移动也不拉伸；开关只对其他外框尺寸、或美术尺寸与外框不符时才有意义——此时画布保持自身尺寸，要么被裁掉，要么两侧均匀地衬上黑边。
 
-来源：`[Sidebar]` 读入`src/Phobos.INI.cpp`（默认`false`），`InitSideRectangles_CenterBackground` 钩子位于`0x72FCB5` (`src/Ext/Sidebar/Hooks.cpp`)。该地址是`mov [0x00B0FC30], eax`，它存储刚刚填充的矩形`0x0072FC60`；该钩子在存储运行之前重写 `eax` 所指向的矩形的 X/Y。
+来源：`src/Phobos.INI.cpp` 中对 `[Sidebar]` 的读取（默认 `false`）与 `0x72FCB5` 处的 `InitSideRectangles_CenterBackground` 钩子（`src/Ext/Sidebar/Hooks.cpp`）。该地址是 `mov [0x00B0FC30], eax`，负责存下 `0x0072FC60` 刚填好的矩形；钩子在存储执行前改写 `eax` 所指矩形的 X/Y。
 
-## VERA20K 拥有它的地方
+## VERA20K 的归属
 
-- `rules/phobos_pause_menu.rs` — 从加载的`UIMD.INI` 读取键。
-- `ui/shell/in_game_shell.rs` — `InGameShellLayout::with_centered_background`，钩子的算术，应用于`0x0072FC60` 生成的布局。
-- `app/loading/init_helpers.rs` — 从同一文件中读取超级武器侧边栏设置旁边的开关。
-- `app/frontend/skirmish_shell_render/in_game_shell.rs` - 当活动游戏 shell 布局时应用它，因此暂停菜单、游戏控制、中止和外交都共享放置 `0x72F540` 油漆。
+- `rules/phobos_pause_menu.rs` — 从加载的 `UIMD.INI` 读取该键。
+- `ui/shell/in_game_shell.rs` — `InGameShellLayout::with_centered_background`，即钩子的算术，作用在 `0x0072FC60` 生成的布局上。
+- `app/loading/init_helpers.rs` — 与超级武器侧边栏设置一起，从同一文件读取该开关。
+- `app/frontend/skirmish_shell_render/in_game_shell.rs` — 活动对局外框布局时应用，使暂停菜单、游戏控制、中止与外交共用 `0x72F540` 绘制出的位置。
 
 ## 残留
 
-- 背景仍然剪裁到整个外框，正如`0x72F540`绘制的那样：比战场更宽的艺术在右栏下方运行，在它之后绘制，而不是在栏的边缘被切割。
+- 背景仍按 `0x72F540` 的绘制方式裁剪到整个外框：比战场更宽的美术会压到右列下方（右列后画），而不是在列的边缘被切断。

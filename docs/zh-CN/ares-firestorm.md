@@ -49,7 +49,7 @@ DamageToFirestormDamageCoefficient=0.0 ; 每点伤害损失的抽干帧数
 - 每个更改以 `Update_Pathfinding_1`（RebuildZoneConnectivity `0x0056C510`，来自保留类）和 `Update_Pathfinding_2` (`0x00586990`) 结束于各个部分的单元格，其 Recalc 到达 RecalcZoneType 的建筑分支：火风暴爆发的阵营的一部分使其单元格无法通过（`0x00483D9E`、Ares `10014B70`、钩 `0x483D94`），因此区域层次结构不再通过供电墙连接；放下它可以使单位恢复其地形类别。恢复后的游戏在导航重建之前再次为供电部分的单位提供了类。
 - 放置一个区域（由玩家或电脑）可以填补与同一阵营或联盟区域之间的空白，在每个直线方向上最多`GuardRange`单元格，并建立新的区域；放置光标标记了人类阵营的一部分的这些单元格。
 
-## VERA20K 拥有它的地方
+## VERA20K 的归属
 
 - `rules/ares_firestorm.rs`：RulesExt `+0xF0..+0x108`（`1002AAF0`，`1002A800`）； `rules/ares_building_type.rs`：`Firestorm.Wall` (`+0x5D`) 和 `IsTrench` (`+0x84`)； `rules/object_type.rs` 和`rules/ares_bullet_type.rs`：原版`IgnoresFirestorm=` (`0x005F92D0`)； `rules/superweapon_type.rs`：和SW_Firewall::LoadFromINI (`10071620`)一样。
 - `sim/ares_firestorm.rs`：发生火灾的阵营（HouseClass+0x1FA，保存并散列）和每个部分的帧（Building+0x61C，保存并散列）； SetFirestormState `10022590`、UpdateFirewall `10013280`、UpdateFirewallLinks `10013630`、IsActiveFirestormWall `10012770`、ImmolateVictim、FindFirstFirestorm（`10014DF0`、钩子`0x5880A0`）、buildLines `100113D0`、放置阴影（钩子下的`0x006D59D0`） `0x6D5455`/`0x6D5A5C`) 和 SetFirestormState 对各部分单元格的区域批处理。

@@ -54,7 +54,7 @@ DigOut=...        ; 掘出时替换 Dig
 
 未设置的键保留 `[AudioVisual]` 值。Ares还将没有目的地的挖掘变成立即停止，而不是转向地图原点。
 
-## VERA20K 拥有它的地方
+## VERA20K 的归属
 
 - `rules/locomotor_type.rs`：隧道 CLSID (`0x007E9A50`) 和 Phobos 别名。 `rules/ruleset.rs`、`rules/rules_type_references.rs`：`TunnelSpeed`（`0x0066EDA9`，构造函数 1.0）和`Dig`（`0x0066A59B`）。 `map/theater.rs`：`AllowBurrowing` (`0x00546177`)。
 - `sim/movement/tunnel_movement.rs`：类状态、计时器、算术和两个绘制查询 — `Draw_Matrix 0x00729B40` (`draw_tilt`) 和 `Z_Adjust 0x00729E50`（`draw_z_adjust`：全深度的 45 个本机 Z 行加上屏幕行中地面以下的所有者深度）。 `app/presentation/instances/foot_depth.rs`将后者输入`FootClass::GetZAdjustment`的运动项，`app/presentation/instances/units.rs`将前者输入`GroundPose`。 `sim/movement/tunnel_process.rs`：Process (`0x00728E30`)、Move_To (`0x00728AF0`)、Stop_Moving (`0x00728C00`)、CellClass 的洞穴测试 (`0x00486FF0`)、Unit setter 的隧道分支 (`0x007427C0`) 和 `AStarAttempt` (`0x00746000`)。

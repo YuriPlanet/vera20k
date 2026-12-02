@@ -22,7 +22,7 @@ EVA.Lost=none              ; Foot 损失保持静默（默认 EVA_UnitLost）
 DontScore=yes              ; ……任何 DontScore/Insignificant 类型同样
 ```
 
-## VERA20K 拥有它的地方
+## VERA20K 的归属
 
 - `sim/game_entity/emp.rs`：`ares_cell_spread_items`，getCellSpreadItems (`10076660`) 和 includeInAir 的一个端口，其中 applyIronCurtain (`10052890`)、applyAttachedEffect (`10052700`) 和 CreateEMPulse (`10062240`) 都经过：单元格列表，然后是 Location 在 `CellSpread * 256` 内且 GetHeight 大于 0 的每个 FootClass 对象；最终的 GetCoords 测试将空中飞机的距离减半。
 - `sim/powered_by.rs`：EnableEMPEffect2（`10062980`）从其团队（`leave_team`，`0x006EA870`）中抽出一个 Foot，在Deactivate后重新选择选定的受害者，并运行updateSpawnManager（`10063070`）和从属管理器的SuspendWork； DisableEMPEffect2 (`10062650`) 运行 updateSpawnManager 和 ResumeWork。 updateSpawnManager 键位于 EMP 计数器 (Techno+0x504) 上，因此 PoweredBy 停用会单独恢复而不是暂停生成计时器，如Ares (Ares) 中那样。 TechnoExt::Destroy (`10044300`) 是`ares_techno_destroy`。

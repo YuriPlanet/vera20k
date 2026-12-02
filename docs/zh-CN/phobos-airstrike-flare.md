@@ -30,7 +30,7 @@ AirstrikeLineColor=           ; R,G,B, defaults to [AudioVisual]
 
 来源：`src/Ext/Techno/Hooks.Airstrike.cpp`、`src/Ext/TechnoType/Body.cpp`、`src/Ext/Rules/Body.cpp` 和 `src/Utilities/GeneralUtils.cpp`，作者：Starkku。
 
-## VERA20K 拥有它的地方
+## VERA20K 的归属
 
 - `rules/object_type.rs` 和`rules/ruleset.rs`：按键。
 - `sim/airstrike.rs`：`Simulation::airstrike_line_color` 和`Simulation::airstrike_laser_target_color`，从类型回退到`[AudioVisual]`。

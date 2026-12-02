@@ -27,7 +27,7 @@ ForbidParallelAIQueues=false       ; boolean
 
 源：`RulesExt` 读入 `src/Ext/Rules/Body.cpp`，TechnoType 读入 `src/Ext/TechnoType/Body.cpp`、`src/Ext/Building/Hooks.Production.cpp` (0x4401BB、0x4502F4、0x4CA07A、0x444119、0x444131、0x443CCA、0x44531F) 和 `HouseExt::OnDetach` `src/Ext/House/Body.cpp`，`AnnounceInvalidPointer` 钩子（0x7258D0，`src/Phobos.Ext.cpp`）到达已移除的建筑物。
 
-## VERA20K 拥有它的地方
+## VERA20K 的归属
 
 - `rules/phobos_parallel_ai_queues.rs` — `[GlobalControls]` 读取和类别查询。
 - `rules/phobos_switch.rs` — Phobos是否演奏 (`RuleSet::phobos`)，`RuleSet::parallel_ai_queues_act` 会为下面的每个钩子添加到Ares的大门。

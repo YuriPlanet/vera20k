@@ -1,14 +1,12 @@
 ---
 layout: default
-title: "可选的Phobos FlyNoWobbles"
+title: "可选的 Phobos FlyNoWobbles"
 lang: zh-CN
 ---
 
-# 可选的Phobos FlyNoWobbles
+# 可选的 Phobos FlyNoWobbles
 
-*本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
-使用`--features phobos` 进行构建，以决定`Locomotor=Fly` 上的技术是否会独立于`IsDropship` 摆动。
+用 `--features phobos` 构建后，可决定 `Locomotor=Fly` 的科技对象是否摆动，而不必连带 `IsDropship`。
 
 ```ini
 [AudioVisual]
@@ -18,18 +16,18 @@ FlyNoWobbles=          ; 布尔，未设置则保留原版规则
 FlyNoWobbles=          ; 布尔，默认取 [AudioVisual] FlyNoWobbles
 ```
 
-在原版中，摆动在`0x4CF8B1`、`FlyLocomotionClass::Draw_Point`内部的`TechnoType+C95` (`IsDropship`)上进行门控，因此模组只能通过采取所有其他`IsDropship`行为来停止摆动。 TechnoType 键获胜，然后是全局键，然后是原版规则：两者均未设置仍然意味着“除非该类型是 dropship，否则会摆动”，并且设置两者是 dropship 恢复摆动的方式。
+在原版中，摆动由 `0x4CF8B1` 处 `FlyLocomotionClass::Draw_Point` 内的 `TechnoType+C95`（`IsDropship`）门控，因此模组想停掉摆动，就只能连同 `IsDropship` 的其他所有行为一起接受。取值顺序是：先看科技对象类型的键，再看全局键，最后回落到那条原版规则——两个键都不设，仍是“除运输机外都摆动”；两个键都设，则是让运输机重新摆起来的方式。
 
-来源：`0x4CF8B1` (`src/Ext/Techno/Hooks.cpp`) 中的`FlyLocomotionClass_Draw_Point_NoWobbles`、`src/Ext/AircraftType/Body.cpp` 中的`AircraftTypeExt` 字段以及从`src/Ext/Rules/Body.cpp` 中的`[AudioVisual]` 读取的`RulesExt`。Phobos仅持有飞机类型的键，因此地面类型的重复键在这里也被忽略。
+来源：`0x4CF8B1` 处的 `FlyLocomotionClass_Draw_Point_NoWobbles`（`src/Ext/Techno/Hooks.cpp`）、`src/Ext/AircraftType/Body.cpp` 中的 `AircraftTypeExt` 字段，以及 `src/Ext/Rules/Body.cpp` 从 `[AudioVisual]` 读取的 `RulesExt`。Phobos 只在飞行器类型上保留该键，因此地面类型上重复的键在这里同样被忽略。
 
-## VERA20K 拥有它的地方
+## VERA20K 的归属
 
-- `rules/phobos_fly_wobble.rs` — 钩子执行的分辨率阶梯。
-- `rules/object_type.rs` — 每个类型的值，读取`AircraftTypes`。
-- `rules/ruleset.rs` — `[AudioVisual]` 值和`fly_no_wobbles_for`。
-- `render/locomotor_visual.rs` — `fly_draw_point_y`，其第一个门就是该分支。
-- `app/presentation/instances/units.rs` — 解析机身点加上 `Draw_Point` 增量的值。
+- `rules/phobos_fly_wobble.rs` — 钩子所执行的解析顺序。
+- `rules/object_type.rs` — 按类型的取值，仅对 `AircraftTypes` 读取。
+- `rules/ruleset.rs` — `[AudioVisual]` 的取值与 `fly_no_wobbles_for`。
+- `render/locomotor_visual.rs` — `fly_draw_point_y`，其第一道门控就是这个分支。
+- `app/presentation/instances/units.rs` — 在飞行器机身点叠加 `Draw_Point` 增量处解析该值。
 
 ## 残留
 
-- 摆动算法保持原版`Draw_Point` 1；只有其上的门是可配置的。
+- 摆动算法仍是原版 `Draw_Point` 的那一套；可配置的只是它上面的门控。

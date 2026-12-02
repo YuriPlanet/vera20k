@@ -27,7 +27,7 @@ PCX分支拉过原版手柄，因此需要`XXICON.SHP`来加载；没有它，�
 
 该键适用于 TechnoType 图标和 SuperWeaponType 图标； Phobos 钩子 `ReadINI`/`Load` 对。具有自己的图标艺术的类型不受影响。
 
-## VERA20K 拥有它的地方
+## VERA20K 的归属
 
 - `rules/native_processing.rs`：每个规则传递在其类型主体之前读取`MissingCameo`，就像`RulesExt::ExtData::LoadBeforeTypeData` (`0x679A15`) 一样，通过32 字节`PhobosFixedString` 缓冲区。值为空的后面的传递会保留较早的传递，而场景重置会保留该值。
 - `rules/ruleset.rs`：`GeneralRules::missing_cameo`，从保留标量发布并默认为`DEFAULT_MISSING_CAMEO`。公开为`RuleSet::missing_cameo`。
