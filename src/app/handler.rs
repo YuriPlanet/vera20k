@@ -2878,6 +2878,21 @@ impl ApplicationHandler for App {
                 state.match_state.input.reset_window_cursor_motion();
             }
             WindowEvent::Focused(active) => {
+                #[cfg(target_os = "linux")]
+                {
+                    state.platform.x11_focus_recheck = None;
+                    if !active
+                        && state.platform.window_active
+                        && state.platform.window.has_x11_input_focus()
+                    {
+                        // X11 global shortcuts grab the keyboard. Winit sends
+                        // Focused(false) for that grab and suppresses another
+                        // loss if real focus moves before the grab ends.
+                        state.platform.x11_focus_recheck =
+                            Some(Instant::now() + std::time::Duration::from_millis(100));
+                        return;
+                    }
+                }
                 #[cfg(target_os = "android")]
                 if !active {
                     self.android_pointer = Default::default();
@@ -3161,6 +3176,18 @@ impl ApplicationHandler for App {
                     && state.match_state.sim_runtime.pass_may_run(false)
             });
         self.release_held_events(event_loop);
+        #[cfg(target_os = "linux")]
+        if let Some(state) = self.state.as_mut()
+            && state
+                .platform
+                .x11_focus_recheck
+                .is_some_and(|deadline| deadline <= Instant::now())
+        {
+            // Use the normal focus handler, including deferral behind a tick.
+            state.platform.x11_focus_recheck = None;
+            let window = state.platform.window.id();
+            self.window_event(event_loop, window, WindowEvent::Focused(false));
+        }
         if tick_back
             && let Some(state) = self.state.as_mut()
             && !state.platform.window_hidden
@@ -3232,6 +3259,8 @@ impl ApplicationHandler for App {
             );
             type Poll = fn(&mut AppState) -> Option<Instant>;
             let polls: &[Poll] = &[
+                #[cfg(target_os = "linux")]
+                |state| state.platform.x11_focus_recheck,
                 |state| {
                     crate::app::input::keyboard::poll_scroll_repeat(
                         &state.platform.window,
