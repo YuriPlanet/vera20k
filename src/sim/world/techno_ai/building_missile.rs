@@ -64,6 +64,7 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::WorldMap;
@@ -522,56 +523,55 @@ fn emp_cannon(
     }
 }
 
-impl Simulation {
-    /// SW_EMPulse::Activate's `EMPulse.TargetSelf` arm (Ares 3.0
-    /// `0x100712B4..0x1007134A`): BulletTypeExt::CreateBullet of building
-    /// `id`'s weapon 0 (GetWeapon vt+0x3F8), the building its target and
-    /// owner, given the weapon, Removed, detonated at the building's
-    /// GetCoords (vt+0x48, `0x1007132B`) and Released. That is
-    /// Fire_Death_Weapon's bare `DetonateAtCoord`
-    /// (`ProjectileDetonationReason::DeathWeapon`). Nothing without a
-    /// weapon. Returns whether a bridge changed.
-    pub(crate) fn emp_cannon_detonate_self(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        overlays: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut crate::sim::world::FrameEffects<'_>,
-    ) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        let Some(weapon) = weapon_zero(&self.substrate.entities, &self.interner, rules, entity)
-        else {
-            return false;
-        };
-        let Some(warhead) = weapon.warhead.as_deref() else {
-            return false;
-        };
-        let impact = crate::sim::movement::ground_pose::object_get_coords(
-            entity,
-            self.map.resolved_terrain.as_ref(),
-        );
-        let payload = ProjectilePayload::new(
-            weapon.damage,
-            self.interner.intern(warhead),
-            weapon
-                .projectile
-                .as_deref()
-                .map(|id| self.interner.intern(id)),
-            weapon.bright,
-        )
-        .with_installed_weapon(Some(self.interner.intern(&weapon.id)));
-        let detonation = crate::sim::projectile::ProjectileDetonation {
-            projectile_id: id,
-            source_id: id,
-            target: ProjectileTarget::Entity(id),
-            impact: ProjectileCoord::new(impact.x, impact.y, impact.z),
-            payload,
-            reason: crate::sim::projectile::ProjectileDetonationReason::DeathWeapon,
-        };
-        self.commit_logic_projectile_detonations(rules, overlays, &[detonation], effects)
-    }
+/// SW_EMPulse::Activate's `EMPulse.TargetSelf` arm (Ares 3.0
+/// `0x100712B4..0x1007134A`): BulletTypeExt::CreateBullet of building
+/// `id`'s weapon 0 (GetWeapon vt+0x3F8), the building its target and
+/// owner, given the weapon, Removed, detonated at the building's
+/// GetCoords (vt+0x48, `0x1007132B`) and Released. That is
+/// Fire_Death_Weapon's bare `DetonateAtCoord`
+/// (`ProjectileDetonationReason::DeathWeapon`), as its last act
+/// ([`crate::sim::world::CallFollowUp::LogicDetonation`]), which the
+/// caller applies right after the call. Nothing without a weapon.
+/// `registry`: whether the caller passed the overlay types.
+pub(crate) fn emp_cannon_detonate_self(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &mut StringInterner,
+    map: &WorldMap,
+    id: u64,
+    rules: &RuleSet,
+    registry: bool,
+) {
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    let Some(weapon) = weapon_zero(entities, interner, rules, entity) else {
+        return;
+    };
+    let Some(warhead) = weapon.warhead.as_deref() else {
+        return;
+    };
+    let impact =
+        crate::sim::movement::ground_pose::object_get_coords(entity, map.resolved_terrain.as_ref());
+    let payload = ProjectilePayload::new(
+        weapon.damage,
+        interner.intern(warhead),
+        weapon.projectile.as_deref().map(|id| interner.intern(id)),
+        weapon.bright,
+    )
+    .with_installed_weapon(Some(interner.intern(&weapon.id)));
+    let detonation = crate::sim::projectile::ProjectileDetonation {
+        projectile_id: id,
+        source_id: id,
+        target: ProjectileTarget::Entity(id),
+        impact: ProjectileCoord::new(impact.x, impact.y, impact.z),
+        payload,
+        reason: crate::sim::projectile::ProjectileDetonationReason::DeathWeapon,
+    };
+    call_follow_ups.push(crate::sim::world::CallFollowUp::LogicDetonation {
+        detonation,
+        registry,
+    });
 }
 
 /// `TechnoClass::FireAt @ 0x006FDD50` with weapon 0 at the cell (vt+0x3CC

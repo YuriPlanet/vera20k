@@ -120,6 +120,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::team_add_member;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::foot_can_enter;
+use crate::sim::world::kill_passengers;
 use crate::sim::world::owner_is_human;
 use crate::sim::world::techno_select;
 use crate::sim::world::terrain_cell_level;
@@ -959,11 +960,13 @@ impl Simulation {
             clear_all_in_open_transport(&mut self.substrate.entities, unit_id);
         }
         if height > 0xD0 {
-            self.kill_passengers(
+            kill_passengers(
+                &mut self.substrate.call_follow_ups,
                 unit_id,
                 dying.attacker,
                 UninitContext::new(rules).with_effects(effects),
             );
+            self.apply_call_follow_ups(rules, effects);
         }
         // VERA fix of a gamemd bug, in every build (#2958, after NPExt's
         // changelog item 29): gamemd exits here for every `Crashable=` type

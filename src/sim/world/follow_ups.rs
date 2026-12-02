@@ -248,7 +248,8 @@ pub(crate) enum CallFollowUp {
     /// The aircraft's class setter (vt+0x480,
     /// [`Simulation::assign_aircraft_destination`]) its callee made on `id`
     /// as its last act, for an owner still stored: Fly's re-target
-    /// (`0x004CD0F7`, `0x004CD124`), Paradrop's Approach.
+    /// (`0x004CD0F7`, `0x004CD124`), Paradrop's Approach, Mission_Retreat
+    /// (`0x00415A50`).
     AircraftDestination {
         id: u64,
         target: Option<NavTargetRef>,
@@ -799,6 +800,44 @@ pub(crate) enum CallFollowUp {
         registry: bool,
         tail: crate::sim::vehicle_theft::AftermathTail,
     },
+    /// A bare `DetonateAtCoord` of `detonation`
+    /// ([`Simulation::commit_logic_projectile_detonations`]) that its callee
+    /// made as its last act: `TechnoClass::Fire_Death_Weapon @ 0x0070D690`
+    /// at a crash's impact, Ares AnimClass_Update_DamageDelay's `Weapon=`
+    /// arm (`1000B116..1000B169`) and SW_EMPulse's `EMPulse.TargetSelf`
+    /// arm (`0x100712B4..0x1007134A`). A collapsed bridge tells the frame's
+    /// end. `registry`: whether the caller passed the overlay types.
+    LogicDetonation {
+        detonation: crate::sim::projectile::ProjectileDetonation,
+        registry: bool,
+    },
+    /// The planes `owner`'s Super of type `sw_type` sends at `target` as its
+    /// launch's last act ([`crate::sim::superweapon::paradrop::Flight`]):
+    /// SendParadropPlanes (`0x0065E660`), SendSpyPlanes (`0x0065EAB0`) or
+    /// Ares SendPDPlane (`100741A0`), each plane through
+    /// [`crate::sim::superweapon::paradrop::send_planes`].
+    SendPlanes {
+        owner: InternedId,
+        sw_type: InternedId,
+        target: (u16, u16),
+        flight: crate::sim::superweapon::paradrop::Flight,
+    },
+    /// `FootClass::KillPassengers @ 0x00707CB0` (`by_self`) or Ares
+    /// `TechnoExt::KillCargo @ 100455E0` of `transport`'s cargo by
+    /// `attacker` ([`Simulation::kill_cargo_passengers`]), its caller's last
+    /// act. `facing`: the caller's reveal direction, which its lifecycle
+    /// context carried.
+    KillPassengers {
+        transport: u64,
+        attacker: Option<u64>,
+        by_self: bool,
+        facing: Option<u8>,
+    },
+    /// Ares `BuildingClass_Destroy_RubbleYell @ 10017160` (hook
+    /// `0x00441F12`) of the dying `building`: its `Rubble.Destroyed*` switch
+    /// ([`Simulation::ares_switch_rubble`]), the caller's last act once it
+    /// found one. `registry`: whether the caller passed the overlay types.
+    RubbleSwitch { building: u64, registry: bool },
 }
 
 /// A call that ends an object's life, which a callee leaves for its world
@@ -960,7 +999,8 @@ impl CallFollowUp {
     /// What the dead rule weighs: the object a note acts for or on, and the
     /// object it targets. `None` for a note that keeps books whoever lives
     /// (damage, light, a Tag, a refund, tech, a raid's end, a team's
-    /// removals and factory books) and for a bullet already fired; a Limbo,
+    /// removals and factory books) and for a bullet already fired or
+    /// detonating; a Limbo,
     /// owner change or team join acts on its object, and a [`Teardown`] as
     /// its own rule says.
     fn acted_on(&self) -> Option<(u64, Option<u64>)> {
@@ -1044,7 +1084,11 @@ impl CallFollowUp {
             | Self::AbandonTail { .. }
             | Self::BeginProduction { .. }
             | Self::FirestormState { .. }
-            | Self::KillDrivers { .. } => None,
+            | Self::KillDrivers { .. }
+            | Self::LogicDetonation { .. }
+            | Self::SendPlanes { .. }
+            | Self::KillPassengers { .. }
+            | Self::RubbleSwitch { .. } => None,
         }
     }
 }
@@ -1891,6 +1935,74 @@ impl Simulation {
                         &mut self.substrate,
                         target,
                     );
+                }
+                CallFollowUp::LogicDetonation {
+                    detonation,
+                    registry,
+                } => {
+                    let registry = registry.then(|| rules.overlay_registry());
+                    let _ = self.commit_logic_projectile_detonations(
+                        rules,
+                        registry,
+                        &[detonation],
+                        frame_effects,
+                    );
+                }
+                CallFollowUp::SendPlanes {
+                    owner,
+                    sw_type,
+                    target,
+                    flight,
+                } => {
+                    if let Some(plan) =
+                        flight.plan(&self.interner, &self.houses, rules, owner, sw_type)
+                    {
+                        for _ in 0..plan.planes {
+                            let took_off = crate::sim::superweapon::paradrop::send_planes(
+                                self,
+                                rules,
+                                owner,
+                                plan.plane,
+                                plan.mission,
+                                target,
+                                plan.payload(),
+                                frame_effects,
+                            );
+                            if !took_off && plan.stops_at_refusal {
+                                break;
+                            }
+                        }
+                    }
+                }
+                CallFollowUp::KillPassengers {
+                    transport,
+                    attacker,
+                    by_self,
+                    facing,
+                } => self.kill_cargo_passengers(
+                    transport,
+                    attacker,
+                    by_self,
+                    super::UninitContext::new(rules)
+                        .with_unlimbo_facing(facing)
+                        .with_effects(frame_effects),
+                ),
+                CallFollowUp::RubbleSwitch { building, registry } => {
+                    let registry = registry.then(|| rules.overlay_registry());
+                    if let Some(switch) = crate::sim::ares_rubble::rubble_destroyed_switch(
+                        &self.substrate.entities,
+                        &self.interner,
+                        building,
+                        rules,
+                    ) {
+                        let _ = self.ares_switch_rubble(
+                            building,
+                            &switch,
+                            rules,
+                            registry,
+                            frame_effects,
+                        );
+                    }
                 }
             }
             self.substrate

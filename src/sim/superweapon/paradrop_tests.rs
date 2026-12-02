@@ -314,16 +314,7 @@ fn launch_cases_five_and_six_match_native() {
         };
 
         assert_eq!(
-            launch(
-                &mut sim,
-                &rules,
-                americans,
-                cell.0,
-                cell.1,
-                kind,
-                sw_type,
-                &mut crate::sim::world::FrameEffects::default()
-            ),
+            stock_launch(&mut sim, &rules, americans, cell, kind, sw_type),
             charged,
             "{row}"
         );
@@ -439,15 +430,13 @@ fn a_water_click_sends_the_plane_to_land_beside_it() {
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     let sw_type = charge_super(&mut sim, americans, PARADROP);
 
-    assert!(launch(
+    assert!(stock_launch(
         &mut sim,
         &rules,
         americans,
-        TARGET.0,
-        TARGET.1,
+        TARGET,
         ParaDropKind::Generic,
-        sw_type,
-        &mut crate::sim::world::FrameEffects::default()
+        sw_type
     ));
 
     let [plane] = planes(&sim)[..] else {
@@ -692,8 +681,43 @@ fn spawn_parachuted_matches_native() {
     }
 }
 
+/// Launch case 5 or 6 ([`launch`]) for `owner`'s Super `sw_type` at `cell`,
+/// as the Super's launch makes it: the planes it leaves fly right after.
+fn stock_launch(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    cell: (u16, u16),
+    kind: ParaDropKind,
+    sw_type: InternedId,
+) -> bool {
+    let charged = launch(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.terrain_objects,
+        &mut sim.sound_events,
+        &sim.houses,
+        &sim.map,
+        &sim.super_weapons,
+        sim.session.binary_frame(),
+        rules,
+        owner,
+        cell.0,
+        cell.1,
+        kind,
+        sw_type,
+    );
+    sim.apply_call_follow_ups_for_test(rules);
+    charged
+}
+
 /// SW_ParaDrop::Activate (Ares.dll 10073CD0) for `owner`'s Super `sw_type`
-/// at [`TARGET`].
+/// at [`TARGET`], as the Super's launch makes it: the planes it leaves fly
+/// right after.
 fn ares_launch(
     rules: &RuleSet,
     sim: &mut Simulation,
@@ -701,15 +725,27 @@ fn ares_launch(
     sw_type: InternedId,
 ) -> bool {
     let name = sim.interner.resolve(sw_type).to_owned();
-    super::ares_launch(
-        sim,
+    let activated = super::ares_launch(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.houses,
+        &sim.map,
+        &sim.super_weapons,
+        sim.session.binary_frame(),
         rules,
         owner,
         sw_type,
         rules.super_weapon(&name).unwrap(),
         TARGET,
-        &mut crate::sim::world::FrameEffects::default(),
-    )
+    );
+    sim.apply_call_follow_ups_for_test(rules);
+    activated
 }
 
 /// Ares 3.0 `[Country] ParaDrop.Types/Num=` for the acting house's country.

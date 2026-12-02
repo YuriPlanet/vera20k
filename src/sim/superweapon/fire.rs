@@ -937,14 +937,15 @@ fn launch(
             }
             SuperWeaponKind::SpyPlane => {
                 super::spy_plane::ares_launch(
-                    sim,
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.super_weapons,
                     rules,
                     owner,
                     sw_type_id,
                     sw,
                     (rx, ry),
-                    frame_effects,
                 );
+                sim.apply_call_follow_ups(rules, frame_effects);
                 true
             }
             SuperWeaponKind::LightningStorm => super::lightning_storm::ares_launch(
@@ -969,15 +970,27 @@ fn launch(
                 (rx, ry),
             ),
             SuperWeaponKind::ParaDrop | SuperWeaponKind::AmerParaDrop => {
-                super::paradrop::ares_launch(
-                    sim,
+                let activated = super::paradrop::ares_launch(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.houses,
+                    &sim.map,
+                    &sim.super_weapons,
+                    sim.session.binary_frame(),
                     rules,
                     owner,
                     sw_type_id,
                     sw,
                     (rx, ry),
-                    frame_effects,
-                )
+                );
+                sim.apply_call_follow_ups(rules, frame_effects);
+                activated
             }
             SuperWeaponKind::GeneticConverter => {
                 super::genetic_converter::ares_launch(
@@ -1251,27 +1264,49 @@ fn launch(
         }
         SuperWeaponKind::ParaDrop => {
             super::paradrop::launch(
-                sim,
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.terrain_objects,
+                &mut sim.sound_events,
+                &sim.houses,
+                &sim.map,
+                &sim.super_weapons,
+                sim.session.binary_frame(),
                 rules,
                 owner,
                 rx,
                 ry,
                 ParaDropKind::Generic,
                 sw_type_id,
-                frame_effects,
             );
+            sim.apply_call_follow_ups(rules, frame_effects);
         }
         SuperWeaponKind::AmerParaDrop => {
             super::paradrop::launch(
-                sim,
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.terrain_objects,
+                &mut sim.sound_events,
+                &sim.houses,
+                &sim.map,
+                &sim.super_weapons,
+                sim.session.binary_frame(),
                 rules,
                 owner,
                 rx,
                 ry,
                 ParaDropKind::American,
                 sw_type_id,
-                frame_effects,
             );
+            sim.apply_call_follow_ups(rules, frame_effects);
         }
         SuperWeaponKind::ChronoSphere => {
             super::chronosphere::launch_source(
@@ -1344,7 +1379,16 @@ fn launch(
             );
         }
         SuperWeaponKind::SpyPlane => {
-            super::spy_plane::launch(sim, rules, owner, sw_type_id, (rx, ry), frame_effects);
+            super::spy_plane::launch(
+                &mut sim.substrate.call_follow_ups,
+                &mut sim.sound_events,
+                &sim.map,
+                rules,
+                owner,
+                sw_type_id,
+                (rx, ry),
+            );
+            sim.apply_call_follow_ups(rules, frame_effects);
         }
         // VERA's Tiberian Sun type: Firestorm 2.0 SuperClass::Place case 3
         // (0x60BE21), in every game, Ares or not.

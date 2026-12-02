@@ -35,6 +35,7 @@ use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::movement::air_movement::current_fly_height;
 use crate::sim::rocking::RockingState;
+use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameEffects;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::{NativeF64Bits, X87Chop53};
@@ -59,9 +60,11 @@ use crate::sim::team_script_vm::leave_team;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::WorldMap;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::logic_objects::destroy_unfired_projectile;
 use crate::sim::world::lifecycle::object_placement_scope_active;
@@ -242,11 +245,13 @@ impl Simulation {
             rules,
         );
         self.stun(id, UninitContext::new(rules).with_effects(frame_effects));
-        self.kill_passengers(
+        kill_passengers(
+            &mut self.substrate.call_follow_ups,
             id,
             attacker,
             UninitContext::new(rules).with_effects(frame_effects),
         );
+        self.apply_call_follow_ups(rules, frame_effects);
         // RTTI is read after the synchronous tail calls at 0x004DECA2.
         // Ares FootClass_Crash_Spin (Ares.dll 10049050, hook 0x4DECAE):
         // `CrashSpin=no` skips the spin and its draws.
@@ -391,16 +396,15 @@ impl Simulation {
     /// `Explodes=` gate, the impact cue by the impact cell's LandType
     /// (`0x004CD818..0x004CD891`), then UnInit (`0x004CD89B`). The object's
     /// own AI returns right after (`FootClass::AI 0x004DA87E`).
-    /// Returns whether the death weapon changed a bridge.
     pub(crate) fn fly_crash_impact(
         &mut self,
         id: u64,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) {
         if !self.substrate.entities.contains(id) {
-            return false;
+            return;
         }
         self.substrate.aircraft_tracker_remove(id);
         set_object_height(
@@ -428,8 +432,15 @@ impl Simulation {
             rules,
             frame_effects,
         );
-        let bridge_state_changed =
-            self.fire_death_weapon(id, rules, overlay_registry, frame_effects);
+        fire_death_weapon(
+            &mut self.substrate,
+            &mut self.interner,
+            &self.map,
+            id,
+            rules,
+            overlay_registry.is_some(),
+        );
+        self.apply_call_follow_ups(rules, frame_effects);
         Self::play_crash_impact_sound(
             &self.interner,
             &self.substrate,
@@ -439,7 +450,6 @@ impl Simulation {
             rules,
         );
         self.uninit_with_context(id, UninitContext::new(rules).with_effects(frame_effects));
-        bridge_state_changed
     }
 
     /// A crashed Jumpjet's impact: State 5's owner work (`AircraftTracker::
@@ -464,7 +474,7 @@ impl Simulation {
     ///
     /// An Infantry owner's notice (the Rocketeer's) keeps the infantryman
     /// instead: [`crate::sim::movement::infantry_action::infantry_crash_impact`].
-    /// Returns whether the death weapon changed a bridge.
+    /// Returns whether the falling damage changed a bridge.
     pub(crate) fn jumpjet_crash_impact(
         &mut self,
         id: u64,
@@ -525,8 +535,16 @@ impl Simulation {
                 rules,
                 frame_effects,
             );
-            let bridge_state_changed = if balloon_hover || rules.npatch_fixes() {
-                self.fire_death_weapon(id, rules, overlay_registry, frame_effects)
+            if balloon_hover || rules.npatch_fixes() {
+                fire_death_weapon(
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.map,
+                    id,
+                    rules,
+                    overlay_registry.is_some(),
+                );
+                self.apply_call_follow_ups(rules, frame_effects);
             } else {
                 self.unit_death_explosion(
                     rules,
@@ -535,10 +553,9 @@ impl Simulation {
                     overlay_registry,
                     frame_effects,
                 );
-                false
-            };
+            }
             self.uninit_with_context(id, UninitContext::new(rules).with_effects(frame_effects));
-            bridge_state_changed
+            false
         } else if self
             .substrate
             .entities
@@ -711,35 +728,39 @@ impl Simulation {
         }
         bridge_state_changed
     }
+}
 
-    /// `TechnoClass::Fire_Death_Weapon @ 0x0070D690` outside a damage
-    /// transaction, its detonation committed on its own. Returns whether it
-    /// changed a bridge.
-    fn fire_death_weapon(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        crate::sim::combat::death_weapon_detonation(
-            &mut self.interner,
-            &self.substrate,
-            &self.map.resolved_terrain,
-            id,
-            rules,
-            None,
-        )
-        .is_some_and(|detonation| {
-            self.commit_logic_projectile_detonations(
-                rules,
-                overlay_registry,
-                &[detonation],
-                frame_effects,
-            )
-        })
+/// `TechnoClass::Fire_Death_Weapon @ 0x0070D690` outside a damage
+/// transaction: its detonation is its last act
+/// ([`CallFollowUp::LogicDetonation`]), which the caller applies right
+/// after the call. `registry`: whether the caller passed the overlay
+/// types.
+fn fire_death_weapon(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    map: &WorldMap,
+    id: u64,
+    rules: &RuleSet,
+    registry: bool,
+) {
+    if let Some(detonation) = crate::sim::combat::death_weapon_detonation(
+        interner,
+        substrate,
+        &map.resolved_terrain,
+        id,
+        rules,
+        None,
+    ) {
+        substrate
+            .call_follow_ups
+            .push(CallFollowUp::LogicDetonation {
+                detonation,
+                registry,
+            });
     }
+}
 
+impl Simulation {
     /// `0x004CD818..0x004CD891`: over Water (LandType 2) the type's
     /// `ImpactWaterSound=` else `[AudioVisual] ImpactWaterSound=`, elsewhere
     /// `ImpactLandSound=` likewise, played at the object's Location with no
@@ -965,40 +986,59 @@ pub(crate) fn aircraft_crash_smoke(
     );
 }
 
+/// `FootClass::KillPassengers @ 0x00707CB0`: until the cargo is empty, the
+/// head passenger leaves its Team, is removed from the cargo, has its own
+/// passengers killed (credited to itself, `0x00707CF5`), records its kill
+/// by `attacker` (vtable `+0xE0`) and is UnInit. No Health store: the
+/// passenger keeps its Health through RecordKill and UnInit.
+///
+/// Callers: `ObjectClass::UnInit` with no attacker (`0x005F660D`, every
+/// Techno), `BuildingClass::DestructionEffects` (`0x00441F27`),
+/// `FootClass::Crash` (`0x004DEC99`), an exploding Techno's death arm
+/// (its loop inlined, `0x00702603..0x00702667`) and a dying unit too
+/// high to let its passengers out (`UnitClass::ReceiveDamage`,
+/// `0x00737FAB`).
+///
+/// The loop is the caller's last act ([`CallFollowUp::KillPassengers`]),
+/// which its world caller applies right after the call.
+pub(crate) fn kill_passengers(
+    call_follow_ups: &mut CallFollowUps,
+    transport: u64,
+    attacker: Option<u64>,
+    context: UninitContext<'_>,
+) {
+    call_follow_ups.push(CallFollowUp::KillPassengers {
+        transport,
+        attacker,
+        by_self: true,
+        facing: context.requested_facing(),
+    });
+}
+
+/// Ares `TechnoExt::KillCargo @ 100455E0` (3.0) for a Foot: the
+/// KillPassengers loop with `LiberateMember(-1, false)`, except that each
+/// passenger's own cargo dies with the same (here no) killer. Its
+/// Building arm, the occupants first, is reached only by the building
+/// chronoshift VERA does not port. The loop is the caller's last act
+/// ([`CallFollowUp::KillPassengers`]), which its world caller applies
+/// right after the call.
+pub(crate) fn ares_kill_cargo(
+    call_follow_ups: &mut CallFollowUps,
+    transport: u64,
+    context: UninitContext<'_>,
+) {
+    call_follow_ups.push(CallFollowUp::KillPassengers {
+        transport,
+        attacker: None,
+        by_self: false,
+        facing: context.requested_facing(),
+    });
+}
+
 impl Simulation {
-    /// `FootClass::KillPassengers @ 0x00707CB0`: until the cargo is empty, the
-    /// head passenger leaves its Team, is removed from the cargo, has its own
-    /// passengers killed (credited to itself, `0x00707CF5`), records its kill
-    /// by `attacker` (vtable `+0xE0`) and is UnInit. No Health store: the
-    /// passenger keeps its Health through RecordKill and UnInit.
-    ///
-    /// Callers: `ObjectClass::UnInit` with no attacker (`0x005F660D`, every
-    /// Techno), `BuildingClass::DestructionEffects` (`0x00441F27`),
-    /// `FootClass::Crash` (`0x004DEC99`), an exploding Techno's death arm
-    /// (its loop inlined, `0x00702603..0x00702667`) and a dying unit too
-    /// high to let its passengers out (`UnitClass::ReceiveDamage`,
-    /// `0x00737FAB`).
-    pub(crate) fn kill_passengers(
-        &mut self,
-        transport: u64,
-        attacker: Option<u64>,
-        context: UninitContext<'_>,
-    ) {
-        self.kill_cargo_passengers(transport, attacker, true, context);
-    }
-
-    /// Ares `TechnoExt::KillCargo @ 100455E0` (3.0) for a Foot: the
-    /// KillPassengers loop with `LiberateMember(-1, false)`, except that each
-    /// passenger's own cargo dies with the same (here no) killer. Its
-    /// Building arm, the occupants first, is reached only by the building
-    /// chronoshift VERA does not port.
-    pub(crate) fn ares_kill_cargo(&mut self, transport: u64, context: UninitContext<'_>) {
-        self.kill_cargo_passengers(transport, None, false, context);
-    }
-
     /// The shared passenger loop; `nested_by_self` credits each passenger's
     /// own cargo to that passenger (KillPassengers) instead of `attacker`.
-    fn kill_cargo_passengers(
+    pub(super) fn kill_cargo_passengers(
         &mut self,
         transport: u64,
         attacker: Option<u64>,

@@ -511,6 +511,12 @@ impl<'a> UninitContext<'a> {
         }
     }
 
+    /// The reveal direction this context carries
+    /// ([`Self::with_unlimbo_facing`]).
+    pub(crate) const fn requested_facing(&self) -> Option<u8> {
+        self.requested_facing
+    }
+
     /// Techno Unlimbo's direction for this synchronous reveal. The caller's
     /// raw Z stays in RevealPosition, through the existing type clamp before
     /// Mark; successful, alive Techno6F6DAA snaps the body before idle.

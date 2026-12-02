@@ -78,8 +78,11 @@ use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::object_type::ObjectCategory;
+use crate::rules::ruleset::ParadropList;
 use crate::rules::ruleset::RuleSet;
-use crate::rules::superweapon_type::{AresParaDropOwner, SuperWeaponType, TechnoTypeReference};
+use crate::rules::superweapon_type::{
+    AresParaDropOwner, AresParaDropPlane, SuperWeaponType, TechnoTypeReference,
+};
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
 use crate::sim::entity_store::EntityStore;
@@ -94,8 +97,13 @@ use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::superweapon::SuperWeapons;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::CallFollowUp;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::WorldMap;
 use crate::sim::world::edge_cell::{Edge, find_paradrop_edge_cell};
 use crate::sim::world::{PlacementEvidence, SimSoundEvent, Simulation};
 
@@ -139,51 +147,61 @@ pub(crate) fn house_paradrop_plane<'r>(
 /// Launch case 5 or 6 for `owner`'s Super of type `sw_type` at (target_rx,
 /// target_ry): see the module doc. Returns whether the Super was charged.
 pub(crate) fn launch(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    terrain_objects: &TerrainObjectStore,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    map: &WorldMap,
+    super_weapons: &SuperWeapons,
+    binary_frame: u32,
     rules: &RuleSet,
     owner: InternedId,
     target_rx: u16,
     target_ry: u16,
     kind: ParaDropKind,
     sw_type: InternedId,
-    frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
-    if !super::is_charged(&sim.super_weapons, owner, sw_type) {
+    if !super::is_charged(super_weapons, owner, sw_type) {
         return false;
     }
     // This case plays no positional cue: the target cell's centre, with no
     // Map lookup (a lookup off the map would stamp the shared Dummy).
     let world = crate::sim::components::DriveCoord::cell(target_rx, target_ry, 0).into();
-    sim.sound_events.emit(SimSoundEvent::SuperWeaponLaunched {
+    sounds.emit(SimSoundEvent::SuperWeaponLaunched {
         owner,
         sw_type,
         world,
     });
     let Some(cell) = drop_cell(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.terrain_objects,
-        sim.map.zone_grid.as_ref(),
-        sim.map.path_grid.as_deref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        sim.session.binary_frame(),
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        entities,
+        terrain_objects,
+        map.zone_grid.as_ref(),
+        map.path_grid.as_deref(),
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        binary_frame,
         (target_rx, target_ry),
     ) else {
         return true;
     };
-    let general = &rules.general;
-    let (lists, pairs_checked) = match kind {
-        ParaDropKind::American => (&general.amer_paradrop, true),
-        ParaDropKind::Generic => match sim.houses.get(&owner).map(|house| house.side_index()) {
-            Some(0) => (&general.ally_paradrop, true),
-            Some(2) => (&general.yuri_paradrop, true),
-            _ => (&general.sov_paradrop, false),
+    let (list, pairs_checked) = match kind {
+        ParaDropKind::American => (GeneralParadrop::American, true),
+        ParaDropKind::Generic => match houses.get(&owner).map(|house| house.side_index()) {
+            Some(0) => (GeneralParadrop::Allied, true),
+            Some(2) => (GeneralParadrop::Yuri, true),
+            _ => (GeneralParadrop::Soviet, false),
         },
     };
+    let lists = list.lists(rules);
     if pairs_checked && lists.infantry.len() != lists.counts.len() {
         return true;
     }
@@ -194,19 +212,14 @@ pub(crate) fn launch(
     if !plane_known {
         return true;
     }
-    for (index, infantry) in lists.infantry.iter().enumerate() {
-        // The counts RESIDUAL: past the list, or negative, sends it empty.
-        let count = lists.counts.get(index).copied().unwrap_or(0).max(0) as u32;
-        send_planes(
-            sim,
-            rules,
+    // Each plane is the launch's last act: the loop reads only the list.
+    for index in 0..lists.infantry.len() {
+        call_follow_ups.push(CallFollowUp::SendPlanes {
             owner,
-            PDPLANE,
-            MissionType::ParadropApproach,
-            cell,
-            Payload::Infantry(infantry, count),
-            frame_effects,
-        );
+            sw_type,
+            target: cell,
+            flight: Flight::Paradrop { list, index },
+        });
     }
     true
 }
@@ -219,100 +232,166 @@ pub(crate) fn launch(
 /// cell (SendParadrop's null cell), is refused, and the stock case that then
 /// runs sends nothing either.
 pub(super) fn ares_launch(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    houses: &Houses,
+    map: &WorldMap,
+    super_weapons: &SuperWeapons,
+    binary_frame: u32,
     rules: &RuleSet,
     owner: InternedId,
     sw_type: InternedId,
     sw: &SuperWeaponType,
     target: (u16, u16),
-    frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
-    if !super::is_charged(&sim.super_weapons, owner, sw_type) {
+    if !super::is_charged(super_weapons, owner, sw_type) {
         return false;
     }
     let Some(cell) = drop_cell(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.terrain_objects,
-        sim.map.zone_grid.as_ref(),
-        sim.map.path_grid.as_deref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        sim.session.binary_frame(),
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        entities,
+        terrain_objects,
+        map.zone_grid.as_ref(),
+        map.path_grid.as_deref(),
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        binary_frame,
         target,
     ) else {
         return false;
     };
-    send_paradrop(sim, rules, owner, sw, cell, frame_effects);
+    send_paradrop(
+        call_follow_ups,
+        interner,
+        houses,
+        rules,
+        owner,
+        sw_type,
+        sw,
+        cell,
+    );
     true
 }
 
-/// SW_ParaDrop::SendParadrop (Ares.dll `10074350`). The fallbacks are the
-/// house's: `HouseTypeExt::GetParadropContent @ 0x1001BC20` (the Country's
-/// lists while its type list is non-empty, else the Side's, which
-/// [`RuleSet::side_paradrop`] answers down to the `[General]` lists) and
-/// GetParadropPlane ([`house_paradrop_plane`]; an unregistered PDPLANE is
-/// null). The Super's lists are the default, the Side's and the Country's
-/// (AresSuperWeaponLaunch's `paradrop`); the most specific one present
-/// decides how many planes fly. Plane i starts from the fallbacks, then
-/// takes, from plane 0 and then plane i of the default, Side and Country
-/// lists in that order, the lists of any plane that has both and the
-/// aircraft of any plane that names one: the last such plane wins.
+/// SW_ParaDrop::SendParadrop (Ares.dll `10074350`): plane by plane
+/// ([`AresParadrop`]), each one with an aircraft a SendPDPlane
+/// ([`send_planes`]) that is the launch's last act
+/// ([`CallFollowUp::SendPlanes`]). The loop reads only the lists.
 fn send_paradrop(
-    sim: &mut Simulation,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    houses: &Houses,
     rules: &RuleSet,
     owner: InternedId,
+    sw_type: InternedId,
     sw: &SuperWeaponType,
     cell: (u16, u16),
-    frame_effects: &mut FrameEffects<'_>,
 ) {
-    let house = sim.houses.get(&owner);
-    let side = house.map_or(-1, |house| house.side_index());
-    let country = house
-        .and_then(|house| house.country())
-        .map(|country| sim.interner().resolve(country).to_owned());
-    let (types, counts) = country
-        .as_deref()
-        .and_then(|country| rules.country_paradrop_lists(country))
-        .or_else(|| rules.side_paradrop(side))
-        .unwrap_or_default();
-    let fallback_types: Vec<TechnoTypeReference> =
-        types.iter().map(|name| listed_type(rules, name)).collect();
-    let fallback_plane = Some(house_paradrop_plane(
-        &sim.interner,
-        &sim.houses,
-        rules,
-        owner,
-    ))
-    .filter(|plane| {
-        rules
-            .aircraft_ids
+    let drop = AresParadrop::new(interner, houses, rules, owner, sw);
+    for index in 0..drop.planes() {
+        // SendPDPlane's null plane type sends nothing.
+        if drop.plane(index).2.is_none() {
+            continue;
+        }
+        call_follow_ups.push(CallFollowUp::SendPlanes {
+            owner,
+            sw_type,
+            target: cell,
+            flight: Flight::AresParadrop { index },
+        });
+    }
+}
+
+/// SW_ParaDrop::SendParadrop's lists (Ares.dll `10074350`) for a House's
+/// Super. The fallbacks are the house's: `HouseTypeExt::GetParadropContent
+/// @ 0x1001BC20` (the Country's lists while its type list is non-empty, else
+/// the Side's, which [`RuleSet::side_paradrop`] answers down to the
+/// `[General]` lists) and GetParadropPlane ([`house_paradrop_plane`]; an
+/// unregistered PDPLANE is null). The Super's lists are the default, the
+/// Side's and the Country's (AresSuperWeaponLaunch's `paradrop`); the most
+/// specific one present decides how many planes fly. Plane i starts from
+/// the fallbacks, then takes, from plane 0 and then plane i of the default,
+/// Side and Country lists in that order, the lists of any plane that has
+/// both and the aircraft of any plane that names one: the last such plane
+/// wins.
+struct AresParadrop<'r> {
+    fallback_types: Vec<TechnoTypeReference>,
+    fallback_counts: &'r [i32],
+    fallback_plane: Option<&'r str>,
+    drops: [Option<&'r [AresParaDropPlane]>; 3],
+}
+
+impl<'r> AresParadrop<'r> {
+    fn new(
+        interner: &StringInterner,
+        houses: &Houses,
+        rules: &'r RuleSet,
+        owner: InternedId,
+        sw: &SuperWeaponType,
+    ) -> Self {
+        let house = houses.get(&owner);
+        let side = house.map_or(-1, |house| house.side_index());
+        let country = house
+            .and_then(|house| house.country())
+            .map(|country| interner.resolve(country).to_owned());
+        let (types, counts) = country
+            .as_deref()
+            .and_then(|country| rules.country_paradrop_lists(country))
+            .or_else(|| rules.side_paradrop(side))
+            .unwrap_or_default();
+        let fallback_types = types.iter().map(|name| listed_type(rules, name)).collect();
+        let fallback_plane =
+            Some(house_paradrop_plane(interner, houses, rules, owner)).filter(|plane| {
+                rules
+                    .aircraft_ids
+                    .iter()
+                    .any(|id| id.eq_ignore_ascii_case(plane))
+            });
+        let paradrop = rules
+            .super_weapon_metadata(&sw.id)
+            .map(|metadata| metadata.launch().paradrop());
+        let list = |owner: AresParaDropOwner| paradrop.and_then(|paradrop| paradrop.planes(&owner));
+        Self {
+            fallback_types,
+            fallback_counts: counts,
+            fallback_plane,
+            drops: [
+                list(AresParaDropOwner::Default),
+                list(AresParaDropOwner::Side(side)),
+                country.and_then(|country| list(AresParaDropOwner::Country(country))),
+            ],
+        }
+    }
+
+    /// How many planes fly.
+    fn planes(&self) -> usize {
+        self.drops
             .iter()
-            .any(|id| id.eq_ignore_ascii_case(plane))
-    });
-    let paradrop = rules
-        .super_weapon_metadata(&sw.id)
-        .map(|metadata| metadata.launch().paradrop());
-    let list = |owner: AresParaDropOwner| paradrop.and_then(|paradrop| paradrop.planes(&owner));
-    let drops = [
-        list(AresParaDropOwner::Default),
-        list(AresParaDropOwner::Side(side)),
-        country.and_then(|country| list(AresParaDropOwner::Country(country))),
-    ];
-    let count = drops
-        .iter()
-        .rev()
-        .flatten()
-        .next()
-        .map_or(0, |planes| planes.len());
-    for plane_index in 0..count {
-        let (mut types, mut counts, mut plane) =
-            (fallback_types.as_slice(), counts, fallback_plane);
+            .rev()
+            .flatten()
+            .next()
+            .map_or(0, |planes| planes.len())
+    }
+
+    /// Plane `plane_index`'s types, counts and aircraft.
+    fn plane(&self, plane_index: usize) -> (&[TechnoTypeReference], &[i32], Option<&'r str>) {
+        let (mut types, mut counts, mut plane) = (
+            self.fallback_types.as_slice(),
+            self.fallback_counts,
+            self.fallback_plane,
+        );
         for index in [0, plane_index] {
-            for entry in drops
+            for entry in self
+                .drops
                 .iter()
                 .flatten()
                 .filter_map(|planes| planes.get(index))
@@ -326,20 +405,138 @@ fn send_paradrop(
                 }
             }
         }
-        // SendPDPlane's null plane type sends nothing.
-        let Some(plane) = plane else {
-            continue;
-        };
-        send_planes(
-            sim,
-            rules,
-            owner,
-            plane,
-            MissionType::ParadropApproach,
-            cell,
-            Payload::Ares(types, counts),
-            frame_effects,
-        );
+        (types, counts, plane)
+    }
+}
+
+/// The `[General]` paradrop list a stock launch reads (cases 5 and 6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GeneralParadrop {
+    /// `AllyParaDropInf=` / `AllyParaDropNum=`.
+    Allied,
+    /// `YuriParaDropInf=` / `YuriParaDropNum=`.
+    Yuri,
+    /// `SovParaDropInf=` / `SovParaDropNum=`.
+    Soviet,
+    /// `AmerParaDropInf=` / `AmerParaDropNum=`.
+    American,
+}
+
+impl GeneralParadrop {
+    fn lists(self, rules: &RuleSet) -> &ParadropList {
+        let general = &rules.general;
+        match self {
+            Self::Allied => &general.ally_paradrop,
+            Self::Yuri => &general.yuri_paradrop,
+            Self::Soviet => &general.sov_paradrop,
+            Self::American => &general.amer_paradrop,
+        }
+    }
+}
+
+/// The planes one launch sends as its last act ([`CallFollowUp::SendPlanes`]),
+/// as the rules it read name them, so its world caller sends them
+/// ([`send_planes`]) right after the launch returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Flight {
+    /// Case 8 (`0x006CD6C2`): `planes` SPYP planes through SendSpyPlanes,
+    /// nothing aboard, each sent whatever the one before it did.
+    Spy { planes: usize },
+    /// SW_SpyPlane (Ares `10075780`): SendSpyPlanes (`0x0065EAB0`) of up to
+    /// `planes` of the Super's `SpyPlane.Type` in its `SpyPlane.Mission`,
+    /// which stops at the first plane it cannot build or put on the map.
+    AresSpy { planes: i32 },
+    /// Case 5 or 6: a SendParadropPlanes PDPLANE carrying entry `index` of
+    /// `list`.
+    Paradrop { list: GeneralParadrop, index: usize },
+    /// SendParadrop's plane `index` ([`AresParadrop`]) through SendPDPlane.
+    AresParadrop { index: usize },
+}
+
+/// A [`Flight`] read back from the rules: what [`send_planes`] sends, how
+/// many times, and whether a refused plane ends it.
+pub(crate) struct FlightPlan<'r> {
+    pub(crate) plane: &'r str,
+    pub(crate) mission: MissionType,
+    pub(crate) planes: usize,
+    pub(crate) stops_at_refusal: bool,
+    load: FlightLoad<'r>,
+}
+
+enum FlightLoad<'r> {
+    None,
+    Infantry(&'r str, u32),
+    Ares(AresParadrop<'r>, usize),
+}
+
+impl Flight {
+    /// The plan `owner`'s Super of type `sw_type` read for this flight; none
+    /// when the rules name no plane.
+    pub(crate) fn plan<'r>(
+        self,
+        interner: &StringInterner,
+        houses: &Houses,
+        rules: &'r RuleSet,
+        owner: InternedId,
+        sw_type: InternedId,
+    ) -> Option<FlightPlan<'r>> {
+        let sw = || rules.super_weapon(interner.resolve(sw_type));
+        Some(match self {
+            Self::Spy { planes } => FlightPlan {
+                plane: super::spy_plane::SPY_PLANE,
+                mission: MissionType::SpyplaneApproach,
+                planes,
+                stops_at_refusal: false,
+                load: FlightLoad::None,
+            },
+            Self::AresSpy { planes } => {
+                let spy_plane = rules.super_weapon_metadata(&sw()?.id)?.launch().spy_plane();
+                FlightPlan {
+                    plane: spy_plane.plane.as_deref()?,
+                    mission: spy_plane.mission,
+                    planes: usize::try_from(planes).unwrap_or(0),
+                    stops_at_refusal: true,
+                    load: FlightLoad::None,
+                }
+            }
+            Self::Paradrop { list, index } => {
+                let lists = list.lists(rules);
+                // The counts RESIDUAL: past the list, or negative, sends it
+                // empty.
+                let count = lists.counts.get(index).copied().unwrap_or(0).max(0) as u32;
+                FlightPlan {
+                    plane: PDPLANE,
+                    mission: MissionType::ParadropApproach,
+                    planes: 1,
+                    stops_at_refusal: false,
+                    load: FlightLoad::Infantry(lists.infantry.get(index)?, count),
+                }
+            }
+            Self::AresParadrop { index } => {
+                let drop = AresParadrop::new(interner, houses, rules, owner, sw()?);
+                FlightPlan {
+                    plane: drop.plane(index).2?,
+                    mission: MissionType::ParadropApproach,
+                    planes: 1,
+                    stops_at_refusal: false,
+                    load: FlightLoad::Ares(drop, index),
+                }
+            }
+        })
+    }
+}
+
+impl FlightPlan<'_> {
+    /// What each plane carries.
+    pub(crate) fn payload(&self) -> Payload<'_> {
+        match &self.load {
+            FlightLoad::None => Payload::None,
+            FlightLoad::Infantry(infantry, count) => Payload::Infantry(*infantry, *count),
+            FlightLoad::Ares(drop, index) => {
+                let (types, counts, _) = drop.plane(*index);
+                Payload::Ares(types, counts)
+            }
+        }
     }
 }
 
@@ -443,7 +640,7 @@ fn retarget(
 
 /// What a plane built by [`send_planes`] carries.
 #[derive(Clone, Copy)]
-pub(super) enum Payload<'a> {
+pub(crate) enum Payload<'a> {
     /// SendSpyPlanes: nothing.
     None,
     /// SendParadropPlanes: `count` of one InfantryType.
@@ -493,7 +690,7 @@ impl Payload<'_> {
 /// Put's answer, so a refused plane stays in limbo with its passengers; and
 /// every InfantryType and UnitType boards its count times (none when
 /// negative).
-pub(super) fn send_planes(
+pub(crate) fn send_planes(
     sim: &mut Simulation,
     rules: &RuleSet,
     owner: InternedId,

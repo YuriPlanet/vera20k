@@ -589,6 +589,8 @@ pub(crate) use cell_content::cell_overlay;
 pub(crate) use cell_content::first_ground_cell_object;
 pub(crate) use cell_content::native_cell_content;
 pub(crate) use cell_content::next_cell_object;
+pub(crate) use crash::ares_kill_cargo;
+pub(crate) use crash::kill_passengers;
 pub(crate) use death_frames::defer_unit_death;
 pub(crate) use display_registry::entity_display_layer;
 #[cfg(test)]
@@ -823,6 +825,7 @@ pub(crate) use techno_ai::batched_scans_used;
 pub(crate) use techno_ai::bounce_cell_is_water;
 pub(crate) use techno_ai::building_admits_target;
 pub(crate) use techno_ai::building_c4_alarm;
+pub(crate) use techno_ai::emp_cannon_detonate_self;
 pub(crate) use techno_ai::engage_check;
 pub(crate) use techno_ai::finish_batched_scans;
 pub(crate) use techno_ai::greatest_threat_represented;

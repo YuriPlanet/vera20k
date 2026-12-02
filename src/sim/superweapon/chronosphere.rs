@@ -77,6 +77,7 @@ use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::ares_kill_cargo;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
@@ -1241,7 +1242,8 @@ fn ares_chronoport(
     }
     if chrono.kill_cargo {
         let context = crate::sim::world::UninitContext::new(rules).with_effects(frame_effects);
-        sim.ares_kill_cargo(id, context);
+        ares_kill_cargo(&mut sim.substrate.call_follow_ups, id, context);
+        sim.apply_call_follow_ups(rules, frame_effects);
     }
     if category == EntityCategory::Structure {
         if let Some(building) =

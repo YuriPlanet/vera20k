@@ -407,7 +407,7 @@ impl KillSource {
 /// The Iron Curtain and Genetic Mutator infantry kills, aircraft
 /// self-destruct and a collapsing bridge's members reach it through
 /// ReceiveDamage; passengers dying with their transport through
-/// `Simulation::kill_passengers`.
+/// `Simulation::kill_cargo_passengers`.
 ///
 /// An absorbed passenger that cannot leave its building reaches it in
 /// `Simulation::eject_absorbed_passengers`.
