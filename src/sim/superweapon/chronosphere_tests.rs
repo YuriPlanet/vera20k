@@ -22,6 +22,8 @@ use crate::sim::components::DriveCoord;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::ChronoAnswer;
+use crate::sim::movement::chrono_place;
+use crate::sim::movement::chrono_update_position;
 use crate::sim::superweapon::cell_receiver_tests::test_terrain_cell;
 use crate::sim::world::Simulation;
 use crate::sim::world::intern_rule_type_ids;
@@ -485,7 +487,19 @@ Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n";
             y: i32::from(TARGET.1) * 256 + 128,
             z: 0,
         };
-        let answer = sim.chrono_update_position(owner, coord, ChronoAnswer::WarpOut, &rules);
+        let answer = chrono_update_position(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.terrain_objects,
+            &sim.map,
+            sim.session.binary_frame(),
+            owner,
+            coord,
+            ChronoAnswer::WarpOut,
+            &rules,
+        );
         assert_eq!(answer, None, "the first kill's notes stop the walk");
         sim.apply_call_follow_ups_for_test(&rules);
         assert!(dead(&sim, first));
@@ -589,17 +603,15 @@ fn retail_chrono_warp_frames_match_native_process() {
     assert_eq!(replayed, 4);
 }
 
-/// Update_Position (`Simulation::chrono_update_position` and
-/// `chrono_place`) against the native `chrono_update_position` rows, each
-/// rebuilt on the retail map: the owner armed by the two clicks, the row's
-/// levels, bridge flags, victims, Iron Curtain, OnBridge, Marked and
-/// `+0x288`; then the answer, who died, the new `+0x288`, Marked and
-/// OnBridge. A blocked row's nearby cell is the one
-/// VERA's search picks in that world on this frame (the search draws from
-/// its pool by frame), which the oracle's stub answers. Rows this map
-/// cannot build are left out: an object on the bridge list, two objects in
-/// one cell, a blocked bridge cell's search, and the MovementZone remap
-/// (the search's input).
+/// Update_Position (`chrono_update_position` and `chrono_place`) against the
+/// native `chrono_update_position` rows, each rebuilt on the retail map: the
+/// owner armed by the two clicks, the row's levels, bridge flags, victims, Iron
+/// Curtain, OnBridge, Marked and `+0x288`; then the answer, who died, the new
+/// `+0x288`, Marked and OnBridge. A blocked row's nearby cell is the one VERA's
+/// search picks in that world on this frame (the search draws from its pool by
+/// frame), which the oracle's stub answers. Rows this map cannot build are left
+/// out: an object on the bridge list, two objects in one cell, a blocked bridge
+/// cell's search, and the MovementZone remap (the search's input).
 #[test]
 #[ignore = "slow; run when changing what it covers"]
 fn retail_chrono_update_position_matches_native_rows() {
@@ -692,10 +704,22 @@ fn retail_chrono_update_position_matches_native_rows() {
         }
 
         let answer = if place {
-            sim.chrono_place(owner, target, &rules);
+            chrono_place(&mut sim.substrate, &sim.map, owner, target, &rules);
             Some(true)
         } else {
-            let answer = sim.chrono_update_position(owner, target, ChronoAnswer::WarpOut, &rules);
+            let answer = chrono_update_position(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.terrain_objects,
+                &sim.map,
+                sim.session.binary_frame(),
+                owner,
+                target,
+                ChronoAnswer::WarpOut,
+                &rules,
+            );
             sim.apply_call_follow_ups_for_test(&rules);
             // A walk that waited behind a kill answers through state 2's
             // arm, which a removed owner no longer has.

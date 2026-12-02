@@ -2006,11 +2006,7 @@ impl Simulation {
                 let Some(waypoint) = action.waypoint_index else {
                     return false;
                 };
-                let fired = crate::sim::superweapon::iron_curtain::at_waypoint(
-                    self,
-                    rules,
-                    waypoint as i32,
-                );
+                let fired = self.trigger_iron_curtain_at_waypoint(rules, waypoint as i32);
                 self.apply_call_follow_ups(rules, frame_effects);
                 return fired;
             }

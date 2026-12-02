@@ -40,7 +40,7 @@
 //!   VERA constructs nothing. Retail sets `IRONBLST`.
 //! TAction109 (`0x006E36E0`) shares the receiver overrides below, but its
 //! ground-only cell-spread walk, null house and unraised invoke animation
-//! differ from SuperClass::Launch; see [`at_waypoint`].
+//! differ from SuperClass::Launch; see [`trigger_iron_curtain_at_waypoint`].
 //!
 //! Ledger:
 //! - Scenario draws: the invoke anim constructor's own, and those of the
@@ -64,15 +64,29 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::combat::EntityDamageEvent;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::radar::{RadarEventRequest, RadarEventType};
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::cell_grid::{live_successor, native_cells_3x3, selected_cell_list};
 use crate::sim::superweapon::invulnerability::{InvulnKind, techno_iron_curtain};
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUp;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// What [`launch`] called, in the oracle's terms (observation only).
@@ -214,6 +228,40 @@ pub(crate) fn launch(
     true
 }
 
+impl Simulation {
+    /// TAction109's call of [`trigger_iron_curtain_at_waypoint`] (case 109 of
+    /// `execute_live_trigger_action`), out of line: its owners would widen
+    /// the action executor's frame, which the 2 MB Tag chain test bounds in
+    /// unoptimized builds.
+    #[inline(never)]
+    pub(crate) fn trigger_iron_curtain_at_waypoint(
+        &mut self,
+        rules: &RuleSet,
+        waypoint: i32,
+    ) -> bool {
+        trigger_iron_curtain_at_waypoint(
+            &mut self.substrate,
+            &mut self.interner,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.map,
+            &mut self.dirty_cells,
+            &mut self.alpha_shapes,
+            rules,
+            waypoint,
+        )
+    }
+}
+
 /// Execute109 -> IronCurtainAtWP6E36E0..6E37E4 (Steam gamemd).
 /// GetWaypoint68BCC0, Cell486840 GetCoords +5, then the first nine entries
 /// of CellSpread ABD490 (count7ED3D4), walked by [`curtain_walk_at_waypoint`].
@@ -223,15 +271,34 @@ pub(crate) fn launch(
 /// event and no action-value/House use. RNG, timers and detach calls remain in
 /// the shared anim/receiver owners. The walk can leave notes, which the caller
 /// applies right after the call; the answer (`0x006E37DE`) is true either way.
-pub(crate) fn at_waypoint(sim: &mut Simulation, rules: &RuleSet, waypoint: i32) -> bool {
-    let Some(cell) = sim.session.waypoint_cell(waypoint) else {
+pub(crate) fn trigger_iron_curtain_at_waypoint(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    waypoint: i32,
+) -> bool {
+    let Some(cell) = session.waypoint_cell(waypoint) else {
         return false;
     };
-    if sim.map.resolved_terrain.is_none() {
+    if map.resolved_terrain.is_none() {
         return false;
     }
     let coord = crate::sim::cell_rect::get_cellclass_fallback(
-        sim.map.resolved_terrain.as_ref(),
+        map.resolved_terrain.as_ref(),
         i32::from(cell.0),
         i32::from(cell.1),
     )
@@ -239,34 +306,34 @@ pub(crate) fn at_waypoint(sim: &mut Simulation, rules: &RuleSet, waypoint: i32) 
     // looked up by coordinate does, rather than stopping the game.
     .get_coords();
     super::spawn_super_anim(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &mut sim.map.resolved_terrain,
-        &sim.map.shared_cell_dummy,
-        &mut sim.map.overlay_grid,
-        &mut sim.map.smudge_grid,
-        &mut sim.dirty_cells,
-        &mut sim.alpha_shapes,
+        object_placement_scope.depth(),
+        &mut *substrate,
+        &mut *interner,
+        &mut *terrain_objects,
+        ore_growth_config,
+        &mut *ore_growth_state,
+        session,
+        &mut *rng,
+        &mut *native_unique_ids_slot,
+        &mut *lifecycle_test_events,
+        &mut *sounds,
+        &mut *projectiles,
+        &mut *waves,
+        &mut map.resolved_terrain,
+        &map.shared_cell_dummy,
+        &mut map.overlay_grid,
+        &mut map.smudge_grid,
+        &mut *dirty_cells,
+        &mut *alpha_shapes,
         rules,
         &rules.general.iron_curtain_invoke_anim,
         [coord.x, coord.y, coord.z.wrapping_add(5)],
     );
     curtain_walk_at_waypoint(
-        &mut sim.substrate,
-        &mut sim.interner,
-        sim.map.resolved_terrain.as_ref(),
-        sim.session.binary_frame(),
+        &mut *substrate,
+        &mut *interner,
+        map.resolved_terrain.as_ref(),
+        session.binary_frame(),
         rules,
         cell,
         0,

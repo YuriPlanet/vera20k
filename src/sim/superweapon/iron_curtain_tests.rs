@@ -63,7 +63,7 @@ fn rules(extra: &str) -> RuleSet {
 /// TAction109 at waypoint `waypoint`, with its notes applied right after the
 /// call, as the action's arm applies them.
 fn fire_at_waypoint(sim: &mut Simulation, rules: &RuleSet, waypoint: i32) -> bool {
-    let fired = super::at_waypoint(sim, rules, waypoint);
+    let fired = sim.trigger_iron_curtain_at_waypoint(rules, waypoint);
     sim.apply_call_follow_ups_for_test(rules);
     fired
 }
