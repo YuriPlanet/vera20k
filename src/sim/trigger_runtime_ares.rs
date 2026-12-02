@@ -366,7 +366,6 @@ impl Simulation {
         effects: &mut Vec<TriggerEffect>,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> Option<bool> {
         let value = action.value;
         Some(match action.entry.kind {
@@ -374,16 +373,17 @@ impl Simulation {
                 // ActivateFirestorm/DeactivateFirestorm: the trigger's House
                 // raises or drops its firestorm (SetFirestormState 10022590)
                 // unless it already is so; handled either way. Native reads
-                // a null House; VERA refuses.
+                // a null House; VERA refuses. The call is the action's last
+                // act, left for Execute's caller.
                 let Some(house) = context.incoming_house else {
                     return Some(false);
                 };
-                self.ares_set_firestorm_state(
-                    house,
-                    action.entry.kind == 92,
-                    rules,
-                    overlay_registry,
-                    frame_effects,
+                self.substrate.call_follow_ups.push(
+                    crate::sim::world::CallFollowUp::FirestormState {
+                        house,
+                        active: action.entry.kind == 92,
+                        registry: overlay_registry.is_some(),
+                    },
                 );
                 true
             }
@@ -409,13 +409,7 @@ impl Simulation {
                     .add_aux_power(action.entry.auxiliary_value());
                 true
             }
-            147 => self.ares_trigger_kill_drivers(
-                context,
-                value,
-                rules,
-                overlay_registry,
-                frame_effects,
-            ),
+            147 => self.ares_leave_kill_drivers(context, value, rules, overlay_registry.is_some()),
             148 => {
                 // The EVA voice: VoxClass::EVAIndex = max(Value, -1) when
                 // Value is below the voice count (3 + EVATypes). That
@@ -449,18 +443,19 @@ impl Simulation {
     }
 
     /// Action 147: kill the drivers of every Foot whose Tag holds this
-    /// Trigger: alive, positive Health, placed and not in Limbo, its driver
-    /// alive and CanKillDriver(1.0). They go to the House FindHouseByIndex
-    /// selects by Value, else to `Special`. A Foot whose owner changed is
-    /// visited again (the native index steps back), and the FootClass array
-    /// pass repeats until no owner changes. True when any Foot qualified.
-    fn ares_trigger_kill_drivers(
+    /// Trigger ([`kill_driver_eligible`]). They go to the House
+    /// FindHouseByIndex selects by Value, else to `Special`. True when any
+    /// Foot qualified, which this answers at once: the first pass finds the
+    /// first eligible Foot before any replacement. The passes are the
+    /// action's last act, left for Execute's caller
+    /// ([`crate::sim::world::CallFollowUp::KillDrivers`],
+    /// [`Self::ares_kill_tagged_drivers`]).
+    fn ares_leave_kill_drivers(
         &mut self,
         context: TriggerActionContext,
         value: Option<i32>,
         rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
+        registry: bool,
     ) -> bool {
         let Some(live) = context.live_index else {
             return false;
@@ -493,51 +488,112 @@ impl Simulation {
         else {
             return false;
         };
-        let mut any = false;
-        loop {
-            let mut changed = false;
-            let mut ordinal = 0;
-            while let Some(id) = self.substrate.entities.foot_registry_at(ordinal) {
-                let eligible = self.substrate.entities.get(id).is_some_and(|foot| {
-                    foot.health.current() > 0
-                        && foot.lifecycle.object_alive()
-                        && foot.lifecycle.cell_marked()
-                        && !foot.lifecycle.in_limbo()
-                        && !foot.driver_killed()
-                }) && tag_contains_live_trigger(
-                    &self.trigger_runtime,
-                    super::TagAttachment::Object(id),
-                    live,
-                ) && ares_can_kill_driver(
+        let frame = self.session.binary_frame();
+        let any = (0..)
+            .map_while(|ordinal| self.substrate.entities.foot_registry_at(ordinal))
+            .any(|id| {
+                kill_driver_eligible(
                     &self.substrate.occupancy,
                     &self.substrate.entities,
                     &self.interner,
                     self.map.resolved_terrain.as_ref(),
-                    self.session.binary_frame(),
+                    &self.trigger_runtime,
+                    frame,
+                    live,
                     id,
-                    crate::util::native_x87::NativeF64Bits::ONE,
                     rules,
-                );
-                if eligible {
-                    any = true;
-                    if self.ares_replace_driver(
-                        id,
-                        None,
-                        owner,
-                        false,
-                        rules,
-                        overlay_registry,
-                        frame_effects,
-                    ) {
-                        changed = true;
-                        continue;
-                    }
+                )
+            });
+        if any {
+            self.substrate
+                .call_follow_ups
+                .push(crate::sim::world::CallFollowUp::KillDrivers {
+                    live,
+                    owner,
+                    registry,
+                });
+        }
+        any
+    }
+
+    /// Action 147's FootClass passes for the live trigger `live`
+    /// (`100396C0`): each eligible Foot ([`kill_driver_eligible`]) loses its
+    /// driver to `owner` ([`Self::ares_replace_driver`]). A Foot whose owner
+    /// changed is visited again (the native index steps back), and the pass
+    /// repeats until no owner changes.
+    pub(crate) fn ares_kill_tagged_drivers(
+        &mut self,
+        live: usize,
+        owner: InternedId,
+        rules: &RuleSet,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        loop {
+            let mut changed = false;
+            let mut ordinal = 0;
+            while let Some(id) = self.substrate.entities.foot_registry_at(ordinal) {
+                if kill_driver_eligible(
+                    &self.substrate.occupancy,
+                    &self.substrate.entities,
+                    &self.interner,
+                    self.map.resolved_terrain.as_ref(),
+                    &self.trigger_runtime,
+                    self.session.binary_frame(),
+                    live,
+                    id,
+                    rules,
+                ) && self.ares_replace_driver(
+                    id,
+                    None,
+                    owner,
+                    false,
+                    rules,
+                    overlay_registry,
+                    frame_effects,
+                ) {
+                    changed = true;
+                    continue;
                 }
                 ordinal += 1;
             }
             if !changed {
-                return any;
+                return;
             }
         }
     }
+}
+
+/// Whether action 147 takes the driver of the Foot `id` (`100396C0`): alive,
+/// positive Health, placed and not in Limbo, its driver alive, its Tag
+/// holding the live trigger `live`, and CanKillDriver(1.0).
+#[allow(clippy::too_many_arguments)]
+fn kill_driver_eligible(
+    occupancy: &crate::sim::occupancy::OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    trigger_runtime: &super::TriggerRuntime,
+    binary_frame: u32,
+    live: usize,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    entities.get(id).is_some_and(|foot| {
+        foot.health.current() > 0
+            && foot.lifecycle.object_alive()
+            && foot.lifecycle.cell_marked()
+            && !foot.lifecycle.in_limbo()
+            && !foot.driver_killed()
+    }) && tag_contains_live_trigger(trigger_runtime, super::TagAttachment::Object(id), live)
+        && ares_can_kill_driver(
+            occupancy,
+            entities,
+            interner,
+            resolved_terrain,
+            binary_frame,
+            id,
+            crate::util::native_x87::NativeF64Bits::ONE,
+            rules,
+        )
 }

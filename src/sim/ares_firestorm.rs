@@ -72,6 +72,7 @@ use crate::sim::world::next_cell_object;
 use crate::sim::world::object_coords_cell;
 use crate::sim::world::publish_recalculated_cells;
 use crate::sim::world::rebuild_dynamic_navigation;
+use crate::sim::world::{CallFollowUp, Teardown};
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// Building+0x584 (Special) holds the powered anim, Building+0x588
@@ -814,7 +815,7 @@ impl Simulation {
     /// RESIDUAL: an explicit `FirestormWarhead=none` passes a null warhead
     /// natively; VERA drops the hit (as for every null warhead, see
     /// `combat::receiver_call`) and still shows the anim.
-    fn ares_immolate_victim(
+    pub(crate) fn ares_immolate_victim(
         &mut self,
         owner: InternedId,
         victim: u64,
@@ -965,26 +966,22 @@ fn ares_immolate_bullet(
 impl Simulation {
     /// Ares FootClass_Update (`10014BA0`, hook `0x4DA53E`), the firestorm
     /// arm ahead of the tiberium heal: while any firestorm is up, a live
-    /// Foot that burns ([`Self::ares_firestorm_burns`]) standing in the cell
-    /// of an active firestorm wall (of any House) is immolated. Returns
-    /// whether a bridge changed.
-    pub(crate) fn ares_foot_firestorm(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    /// Foot that burns ([`ares_firestorm_burns`]) standing in the cell of an
+    /// active firestorm wall (of any House) is immolated, the arm's last act,
+    /// left for the world caller ([`CallFollowUp::ImmolateVictim`]). A
+    /// bridge the burn changes reaches the frame's end through the damage
+    /// commit's navigation request.
+    pub(crate) fn ares_foot_firestorm(&mut self, id: u64, rules: &RuleSet, registry: bool) {
         if !self.ares_firestorm.any_active()
             || !ares_firestorm_burns(&self.substrate.entities, &self.interner, id, rules)
         {
-            return false;
+            return;
         }
         let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
+            return;
         };
         if !entity.is_object_alive() {
-            return false;
+            return;
         }
         let Some(wall) = ares_cell_building(
             &self.substrate.occupancy,
@@ -992,7 +989,7 @@ impl Simulation {
             i32::from(entity.position.rx()),
             i32::from(entity.position.ry()),
         ) else {
-            return false;
+            return;
         };
         if !ares_is_active_firestorm_wall(
             &self.substrate.entities,
@@ -1002,12 +999,18 @@ impl Simulation {
             None,
             rules,
         ) {
-            return false;
+            return;
         }
         let Some(owner) = self.substrate.entities.get(wall).map(GameEntity::owner) else {
-            return false;
+            return;
         };
-        self.ares_immolate_victim(owner, id, rules, registry, effects)
+        self.substrate
+            .call_follow_ups
+            .push(CallFollowUp::ImmolateVictim {
+                owner,
+                victim: id,
+                registry,
+            });
     }
 }
 
@@ -1260,9 +1263,9 @@ impl Simulation {
             at,
             rules,
         );
-        let retired =
-            self.retire_non_entity_object(bullet, crate::sim::world::UninitContext::new(rules));
-        debug_assert!(retired);
+        self.substrate
+            .call_follow_ups
+            .push(CallFollowUp::Teardown(Teardown::Retire { id: bullet }));
         true
     }
 }

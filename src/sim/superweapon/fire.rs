@@ -1453,13 +1453,13 @@ fn launch(
                 .get(&owner)
                 .is_some_and(|house| house.is_controlled_by_human(sim.session.rule_policy()));
             super::firewall::activate(
-                sim,
-                rules,
+                &mut sim.substrate.call_follow_ups,
+                &mut sim.houses,
                 owner,
                 is_player,
-                overlay_registry,
-                frame_effects,
+                overlay_registry.is_some(),
             );
+            sim.apply_call_follow_ups(rules, frame_effects);
             super::finish_ares_launch(
                 &sim.interner,
                 &mut sim.sound_events,

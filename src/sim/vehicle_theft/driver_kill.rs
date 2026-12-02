@@ -101,7 +101,11 @@ impl Simulation {
     /// A damaging hit first restarts the victim's self-heal combat timer with
     /// its type's `SelfHealing.CombatDelay`. Behind the EffectsRequireDamage/
     /// EffectsRequireVerses gates it applies KillDriver (10052B40), then
-    /// `Sonar.Duration`, `DisableWeapons.Duration` and `Flash.Duration`.
+    /// `Sonar.Duration`, `DisableWeapons.Duration` and `Flash.Duration`
+    /// ([`AftermathTail`]): a driver replacement KillDriver makes is left for
+    /// the world caller with that tail behind it
+    /// ([`crate::sim::world::CallFollowUp::KillDriver`]). `registry`: whether
+    /// the caller read the overlay types.
     pub(crate) fn ares_driver_kill_aftermath(
         &mut self,
         event: &EntityDamageEvent,
@@ -109,8 +113,7 @@ impl Simulation {
         initially_positive: bool,
         current_damage: i32,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
+        registry: bool,
     ) {
         //1004AB9C..1004ABC4: a nonzero result of an initially positive hit
         // starts SelfHealingCombatTimer (TechnoExt+5C) for a positive delay,
@@ -164,75 +167,54 @@ impl Simulation {
         {
             return;
         }
-        if settings.kill_driver().enabled() {
-            self.ares_apply_kill_driver(event, warhead, settings, rules, registry, effects);
-        }
-        // Sonar.Duration (WarheadExt+F8) and then DisableWeapons.Duration
-        // (+FC) restart SonarTimer (TechnoExt+44) and DisableWeaponTimer
-        // (+50) when longer than the timer's GetTimeLeft.
-        let frame = self.session.binary_frame() as i32;
-        if sonar > 0
-            && let Some(target) = self.substrate.entities.get_mut(event.target_id)
-            && target.seldom.ares.sonar_timer.remaining(frame) < sonar
+        let tail = AftermathTail {
+            sonar,
+            disable_weapons,
+            flash,
+        };
+        if settings.kill_driver().enabled()
+            && self.ares_apply_kill_driver(event, warhead, settings, rules, registry, tail)
         {
-            target.seldom.ares.sonar_timer.start(frame, sonar);
+            return;
         }
-        if disable_weapons > 0
-            && let Some(target) = self.substrate.entities.get_mut(event.target_id)
-            && target.seldom.ares.ares_disable_weapons.remaining(frame) < disable_weapons
-        {
-            target
-                .seldom
-                .ares
-                .ares_disable_weapons
-                .start(frame, disable_weapons);
-        }
-        // 1004AB50 last: a Flash.Duration above Flashing (+0xF0) calls vt+0x148.
-        if flash > 0
-            && self
-                .substrate
-                .entities
-                .get(event.target_id)
-                .is_some_and(|target| flash > target.flashing.frames())
-        {
-            Simulation::flash_object(
-                &self.interner,
-                &self.session,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.substrate,
-                event.target_id,
-                flash,
-            );
-        }
+        tail.apply(
+            &self.interner,
+            &self.session,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.substrate,
+            event.target_id,
+        );
     }
 
     /// WarheadTypeExt::applyKillDriver 10052B40 for an aftermath that passed
-    /// its gates.
+    /// its gates. Its driver replacement (KillDriver 100456D0) is its last
+    /// act, left for the world caller with the aftermath's `tail` behind it:
+    /// true when it left them.
     fn ares_apply_kill_driver(
         &mut self,
         event: &EntityDamageEvent,
         warhead: &crate::rules::warhead_type::WarheadType,
         settings: &crate::rules::ares_warhead::AresWarheadRules,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
+        registry: bool,
+        tail: AftermathTail,
+    ) -> bool {
         let Some(target) = self.substrate.entities.get(event.target_id) else {
-            return;
+            return false;
         };
         //10052B4D/5F: no invoker or non-Foot target never attempts the draw.
         let Some(invoker) = (event.attacker_id != RAD_NO_ATTACKER)
             .then(|| self.substrate.entities.get(event.attacker_id))
             .flatten()
         else {
-            return;
+            return false;
         };
         if !matches!(
             target.category(),
             EntityCategory::Unit | EntityCategory::Aircraft | EntityCategory::Infantry
         ) {
-            return;
+            return false;
         }
         let source_owner = self.houses.get(&invoker.owner()).map(|house| house.name());
         let target_owner = self.houses.get(&target.owner()).map(|house| house.name());
@@ -263,7 +245,7 @@ impl Simulation {
             settings.kill_driver().kill_below_percent(),
             rules,
         ) {
-            return;
+            return false;
         }
         //10052BF8..10052C2F: exactly one Scenario draw even at chance0/1.
         // The file-backed scale at100954C8 is binary64 2^-31.
@@ -273,7 +255,7 @@ impl Simulation {
             X::load_f64(NativeF64Bits::from_bits(0x3e00_0000_0000_0000)),
         );
         if X::compare(scaled, X::load_f64(settings.kill_driver().chance())) == Ordering::Greater {
-            return;
+            return false;
         }
         let owner = house_kind(
             &self.interner,
@@ -299,15 +281,76 @@ impl Simulation {
                 None,
             )
         });
-        if let Some(owner) = owner {
-            self.ares_replace_driver(
-                event.target_id,
-                Some(event.attacker_id),
+        let Some(owner) = owner else {
+            return false;
+        };
+        self.substrate
+            .call_follow_ups
+            .push(crate::sim::world::CallFollowUp::KillDriver {
+                target: event.target_id,
+                invoker: event.attacker_id,
                 owner,
-                settings.kill_driver().remove_veterancy(),
-                rules,
+                remove_veterancy: settings.kill_driver().remove_veterancy(),
                 registry,
-                effects,
+                tail,
+            });
+        true
+    }
+}
+
+/// The rest of the warhead aftermath (`1004AB50`) after applyKillDriver:
+/// `Sonar.Duration` (WarheadExt+F8) and then `DisableWeapons.Duration`
+/// (+FC) restart SonarTimer (TechnoExt+44) and DisableWeaponTimer (+50)
+/// when longer than the timer's GetTimeLeft; last, a `Flash.Duration` above
+/// Flashing (+0xF0) calls vt+0x148.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AftermathTail {
+    sonar: i32,
+    disable_weapons: i32,
+    flash: i32,
+}
+
+impl AftermathTail {
+    pub(crate) fn apply(
+        self,
+        interner: &StringInterner,
+        session: &ScenarioSession,
+        fog: &crate::sim::vision::FogState,
+        house_alliances: &HouseAlliances,
+        substrate: &mut crate::sim::world::ObjectSubstrate,
+        target: u64,
+    ) {
+        let frame = session.binary_frame() as i32;
+        if self.sonar > 0
+            && let Some(entity) = substrate.entities.get_mut(target)
+            && entity.seldom.ares.sonar_timer.remaining(frame) < self.sonar
+        {
+            entity.seldom.ares.sonar_timer.start(frame, self.sonar);
+        }
+        if self.disable_weapons > 0
+            && let Some(entity) = substrate.entities.get_mut(target)
+            && entity.seldom.ares.ares_disable_weapons.remaining(frame) < self.disable_weapons
+        {
+            entity
+                .seldom
+                .ares
+                .ares_disable_weapons
+                .start(frame, self.disable_weapons);
+        }
+        if self.flash > 0
+            && substrate
+                .entities
+                .get(target)
+                .is_some_and(|entity| self.flash > entity.flashing.frames())
+        {
+            Simulation::flash_object(
+                interner,
+                session,
+                fog,
+                house_alliances,
+                substrate,
+                target,
+                self.flash,
             );
         }
     }

@@ -2003,9 +2003,9 @@ fn commit_entity(
                 ares_initially_positive,
                 current_damage,
                 rules,
-                overlay_registry,
-                run.effects(),
+                overlay_registry.is_some(),
             );
+            world.apply_call_follow_ups(rules, run.effects());
         }
 
         //1004AB68..1004AB88 returns702823 for result0, skipping Uncloak

@@ -2141,7 +2141,13 @@ pub(super) fn deactivate_ares_handler(
             battery::deactivate(&mut sim.power_states, rules, owner, sw);
         }
         crate::rules::superweapon_type::SuperWeaponKind::Firestorm => {
-            firewall::deactivate(sim, rules, owner, is_player, effects);
+            firewall::deactivate(
+                &mut sim.substrate.call_follow_ups,
+                &mut sim.houses,
+                owner,
+                is_player,
+            );
+            sim.apply_call_follow_ups(rules, effects);
         }
         _ => {}
     }

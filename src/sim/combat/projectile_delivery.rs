@@ -509,6 +509,7 @@ fn admit_bullet(
         // the bullet before the obstacle walk.
         let placement = if rules.ares() {
             if world.ares_inviso_firestorm(bullet_id, placement, rules) {
+                world.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
                 return false;
             }
             ares_inviso_obstacle(

@@ -1869,12 +1869,8 @@ impl Simulation {
                 )
             })
         {
-            outcome.bridge_state_changed |= sim.ares_foot_firestorm(
-                stable_id,
-                rules,
-                overlay_registry,
-                &mut object_ctx.effects,
-            );
+            sim.ares_foot_firestorm(stable_id, rules, overlay_registry.is_some());
+            sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
             ares_foot_tiberium_heal(
                 &mut sim.substrate.entities,
                 &sim.interner,

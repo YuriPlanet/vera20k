@@ -355,14 +355,8 @@ impl Simulation {
         // own kinds before the stock switch.
         let ares = rules.ares_form();
         if ares
-            && let Some(handled) = self.ares_execute_action(
-                action,
-                context,
-                effects,
-                rules,
-                overlay_registry,
-                frame_effects,
-            )
+            && let Some(handled) =
+                self.ares_execute_action(action, context, effects, rules, overlay_registry)
         {
             return handled;
         }

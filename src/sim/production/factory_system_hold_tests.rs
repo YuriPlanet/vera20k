@@ -351,13 +351,8 @@ impl PaidHead {
             }
             "original_start_next_queued" => {
                 let next_id = sim.next_stable_object_id();
-                factory_lifecycle::start_next_queued(
-                    sim,
-                    rules,
-                    self.owner,
-                    CATEGORY,
-                    &mut FrameEffects::default(),
-                );
+                factory_lifecycle::start_next_queued(sim, rules, self.owner, CATEGORY);
+                sim.apply_call_follow_ups(rules, &mut FrameEffects::default());
                 let successor = sim
                     .production
                     .factories()

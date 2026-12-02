@@ -32,6 +32,7 @@ use super::UninitContext;
 use super::damage_consequences;
 #[cfg(any(test, feature = "test-support"))]
 use super::techno_ai;
+use super::{CallFollowUp, Teardown};
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::ares_tiberium::overlay_chain_reacts;
@@ -518,8 +519,9 @@ impl Simulation {
             // represents that same-frame deferred cleanup window.
             self.waves.spawn(stable_id, wave);
             self.active_wave_links.link(attacker_id, stable_id);
-            let retired = self.retire_non_entity_object(stable_id, UninitContext::new(rules));
-            debug_assert!(retired);
+            self.substrate
+                .call_follow_ups
+                .push(CallFollowUp::Teardown(Teardown::Retire { id: stable_id }));
             return;
         }
         // 75EAA4 calls Create_ID410230 only after the short-distance abort.
@@ -559,8 +561,9 @@ impl Simulation {
         );
         self.active_wave_links.link(attacker_id, stable_id);
         if terminal {
-            let retired = self.retire_non_entity_object(stable_id, UninitContext::new(rules));
-            debug_assert!(retired);
+            self.substrate
+                .call_follow_ups
+                .push(CallFollowUp::Teardown(Teardown::Retire { id: stable_id }));
         }
     }
 

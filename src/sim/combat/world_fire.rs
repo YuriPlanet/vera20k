@@ -2984,6 +2984,7 @@ pub(super) fn emit_admitted_fire(
         // Sonic6FF470 precedes the independent later-effect ladder.
         if weapon.is_sonic && callbacks_enabled(&world.receiver_fixture) {
             world.commit_fired_wave(rules, event, 0, selected.index);
+            world.apply_call_follow_ups(rules, effects);
         }
     }
     // 6FF4CC..6FF54B: successful FireAt only, after burst advance and before
@@ -3060,6 +3061,7 @@ pub(super) fn emit_admitted_fire(
         && let Some(event) = out.fire_events.last()
     {
         world.commit_fired_wave(rules, event, 3, selected.index);
+        world.apply_call_follow_ups(rules, effects);
     }
     // Ares 3.0 TechnoClass_Fire_OtherWaves (10056E60, hook 0x6FF5F5): a
     // weapon past the four earlier effects and without IsMagBeam creates a TS
@@ -3073,6 +3075,7 @@ pub(super) fn emit_admitted_fire(
         && let Some(event) = out.fire_events.last()
     {
         world.commit_fired_wave(rules, event, wave_type, selected.index);
+        world.apply_call_follow_ups(rules, effects);
     }
     // FireAt6FF65A: shared DecreaseAmmo70D670 (+390) debits only signed>0.
     // Aircraft's override is RET41B900; release/dock retain their own writes.

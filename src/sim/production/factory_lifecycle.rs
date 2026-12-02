@@ -332,7 +332,8 @@ pub(crate) fn enqueue_selected<'k>(
         && !building_production_queue
         && let Some(abandoned) = sim.production.factories().pending_abandonment(holder)
     {
-        settle_abandoned(sim, rules, owner_id, holder, abandoned, effects);
+        settle_abandoned(sim, rules, owner_id, holder, abandoned);
+        sim.apply_call_follow_ups(rules, effects);
     }
     let cost = cost_of(&sim.interner, &sim.houses, owner_id, obj, rules);
     let at_build_limit = check_build_limit(
@@ -516,15 +517,15 @@ fn publish_cameo_factory_link(
 /// let go: refund it ([`refund_abandoned`]); a house no human controls then
 /// forgets its choice of that kind (`0x004CA082..0x004CA0DD`: the building
 /// choice of `sim::ai_base_building`, or a choice of `sim::ai_unit_choice`);
-/// then the held limbo object is destroyed without rewinding RNG
-/// (`0x004CA0E0`).
+/// then the held limbo object's destruction without rewinding RNG and the
+/// factory's held=NULL (`0x004CA0E0..0x004CA109`), which it leaves for the
+/// world caller as its last act ([`crate::sim::world::CallFollowUp::AbandonTail`]).
 pub(crate) fn settle_abandoned(
     sim: &mut Simulation,
     rules: &RuleSet,
     owner_id: InternedId,
     holder: FactoryHolder,
     abandoned: AbandonedObject,
-    effects: &mut FrameEffects<'_>,
 ) {
     // NPSE 2.0 AbandonProduction C2EFB4..C2F06D releases the held
     // object's House before refund, even for human factories or while the
@@ -580,21 +581,12 @@ pub(crate) fn settle_abandoned(
             None => house.ai_production_mut().clear_building_choice(),
         }
     }
-    //4CA0E3..4CA109 brackets the scalar destructor AND final held=NULL.
-    // The authoritative Factory remains registered/held through the nested
-    // CanBuild/expiry callbacks; no constructor or RNG rewind occurs here.
-    let bracket = sim.object_placement_scope.open();
-    {
-        if let Some(entity_id) = abandoned.entity_id {
-            let discarded = sim.discard_constructed_limbo(entity_id, rules, effects);
-            debug_assert!(
-                discarded,
-                "AbandonProduction destroys the held limbo object"
-            );
-        }
-        sim.production.edit_factories().finish_abandon(holder);
-    }
-    sim.object_placement_scope.close(bracket);
+    sim.substrate
+        .call_follow_ups
+        .push(crate::sim::world::CallFollowUp::AbandonTail {
+            holder,
+            entity: abandoned.entity_id,
+        });
 }
 
 /// `HouseClass::AI_Manage_Build_Queue`'s factory loop (`0x004FE04F..
@@ -816,11 +808,12 @@ pub fn cancel_production_for_owner<'k>(
                     owner_id,
                     FactoryHolder::House(owner_id, category),
                     object,
-                    effects,
                 );
+                sim.apply_call_follow_ups(rules, effects);
             }
             abandonment.finish(&sim.session, &mut sim.lifecycle_outputs);
-            finish_house_abandon(sim, rules, owner_id, category, effects);
+            finish_house_abandon(sim, rules, owner_id, category);
+            sim.apply_call_follow_ups(rules, effects);
             true
         }
     }
@@ -835,7 +828,6 @@ fn finish_house_abandon(
     rules: &RuleSet,
     owner_id: InternedId,
     category: ProductionCategory,
-    effects: &mut FrameEffects<'_>,
 ) {
     let queued = sim
         .production
@@ -843,7 +835,7 @@ fn finish_house_abandon(
         .view(owner_id, category)
         .is_some_and(|factory| !factory.queue.is_empty());
     if queued {
-        start_next_queued(sim, rules, owner_id, category, effects);
+        start_next_queued(sim, rules, owner_id, category);
     } else {
         sim.production
             .delete_factory(FactoryHolder::House(owner_id, category));
@@ -851,14 +843,16 @@ fn finish_house_abandon(
 }
 
 /// FactoryStartNext4CA5A0 pops exactly one type, then calls the single
-/// HouseBeginProduction port with force1 (4CA60A). FindFactory admission
-/// precedes StartProduction and the constructor/RNG/identity allocation.
+/// HouseBeginProduction port with force1 (4CA60A), which it leaves for the
+/// world caller as its last act, unread
+/// ([`crate::sim::world::CallFollowUp::BeginProduction`]). FindFactory
+/// admission precedes StartProduction and the constructor/RNG/identity
+/// allocation.
 pub(super) fn start_next_queued(
     sim: &mut Simulation,
     rules: &RuleSet,
     owner: InternedId,
     category: ProductionCategory,
-    effects: &mut FrameEffects<'_>,
 ) {
     if let Some(type_id) = sim
         .production
@@ -871,7 +865,9 @@ pub(super) fn start_next_queued(
                 .object_type_in_category(type_id, category.object_category(), rules)
             && let Some(selection) = super::ProductionSelection::for_type(rules, object)
         {
-            let _ = enqueue_selected(sim, rules, owner, selection, effects, true);
+            sim.substrate
+                .call_follow_ups
+                .push(crate::sim::world::CallFollowUp::BeginProduction { owner, selection });
         }
     }
 }
@@ -1322,10 +1318,11 @@ pub(in crate::sim) fn update_factory_queue(
                 owner,
                 FactoryHolder::House(owner, category),
                 abandoned,
-                effects,
             );
+            sim.apply_call_follow_ups(rules, effects);
         }
-        start_next_queued(sim, rules, owner, category, effects);
+        start_next_queued(sim, rules, owner, category);
+        sim.apply_call_follow_ups(rules, effects);
     } else if let Some(type_id) = active
         && let Some(object) =
             sim.interner

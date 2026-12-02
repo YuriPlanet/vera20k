@@ -8,6 +8,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::projectile::ProjectileStore;
 
+use super::FrameEffects;
 use super::LifecycleOutput;
 #[cfg(any(test, feature = "test-support"))]
 use super::LifecycleTestEvent;
@@ -348,6 +349,7 @@ impl Simulation {
                     // Ares 1001A940 (hook 0x4688BD): a firestorm wall on the
                     // way burns the child before the obstacle walk.
                     if self.ares_inviso_firestorm(stable_id, placement, rules) {
+                        self.apply_call_follow_ups(rules, &mut FrameEffects::default());
                         continue;
                     }
                     let placement = ares_inviso_obstacle(

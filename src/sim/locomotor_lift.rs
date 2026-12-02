@@ -108,14 +108,6 @@ pub(crate) enum LocomotorShotTarget {
     None,
 }
 
-/// What a dropped object's impact found below it ([`Simulation::dropped_impact`]).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct DroppedImpact {
-    /// It came down on a Unit or a Building, which crashes it.
-    pub(crate) crash: bool,
-    pub(crate) bridge_state_changed: bool,
-}
-
 /// The Magnetron lift on both ends. On the held Foot: the swap latch
 /// (`Foot+0x6AD`, constructor `0x004D3414` zero), the end latch (`+0x6AE`,
 /// constructor `0x004D341A` zero) and its holder (`Techno+0x2B0`
@@ -1028,15 +1020,18 @@ impl Simulation {
     /// heads the list after State 5's relocation (AddContent prepends), so
     /// the walk meets it only after a fall that began outside the map, and
     /// a tree never shares a cell with infantry.
+    ///
+    /// Returns whether it came down on a Unit or a Building, which crashes
+    /// it. A bridge a hit changes reaches the frame's end through the damage
+    /// commit's navigation request.
     pub(crate) fn dropped_impact(
         &mut self,
         id: u64,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> DroppedImpact {
+    ) -> bool {
         let Some(entity) = self.substrate.entities.get(id) else {
-            return DroppedImpact::default();
+            return false;
         };
         let coords = crate::sim::movement::ground_pose::object_get_coords(
             entity,
@@ -1045,7 +1040,7 @@ impl Simulation {
         // A cell off the map is the dummy cell, which lists nothing.
         let (Ok(rx), Ok(ry)) = (u16::try_from(coords.x / 256), u16::try_from(coords.y / 256))
         else {
-            return DroppedImpact::default();
+            return false;
         };
         let mut first = cell_objects(
             &self.substrate.occupancy,
@@ -1066,7 +1061,7 @@ impl Simulation {
             );
         }
         let Some(first) = first else {
-            return DroppedImpact::default();
+            return false;
         };
         let category = match first {
             CellObjectMember::Entity(other) => self
@@ -1077,19 +1072,16 @@ impl Simulation {
             CellObjectMember::Terrain(_) => None,
         };
         match category {
-            Some(EntityCategory::Unit | EntityCategory::Structure) => DroppedImpact {
-                crash: true,
-                bridge_state_changed: false,
-            },
+            Some(EntityCategory::Unit | EntityCategory::Structure) => true,
             Some(EntityCategory::Infantry) => {
                 self.dropped_crush(id, first, rules, effects);
-                DroppedImpact::default()
+                false
             }
-            _ => DroppedImpact {
-                crash: false,
-                bridge_state_changed: self
-                    .dropped_crush_damage(id, first, rules, registry, effects),
-            },
+            _ => {
+                self.dropped_crush_damage(id, first, rules);
+                self.apply_call_follow_ups(rules, effects);
+                false
+            }
         }
     }
 
@@ -1158,19 +1150,13 @@ impl Simulation {
         }
     }
 
-    /// The `vt+0x16C` arm of [`Self::dropped_impact`]. Returns whether it
-    /// changed a bridge. `JumpjetLocomotionClass::State5_Crash` (`0x0054CA90`)
-    /// passes the target's own Health (`+0x6C`, `0x0054CDB5`) as the damage.
-    fn dropped_crush_damage(
-        &mut self,
-        id: u64,
-        target: CellObjectMember,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    /// The `vt+0x16C` arm of [`Self::dropped_impact`], its last act, left
+    /// for the world caller ([`crate::sim::world::DamageNote::Receiver`]).
+    /// `JumpjetLocomotionClass::State5_Crash` (`0x0054CA90`) passes the
+    /// target's own Health (`+0x6C`, `0x0054CDB5`) as the damage.
+    fn dropped_crush_damage(&mut self, id: u64, target: CellObjectMember, rules: &RuleSet) {
         let Some(owner) = self.substrate.entities.get(id) else {
-            return false;
+            return;
         };
         let (attacker, house) = match owner.seldom.drop_credit.manipulated_by() {
             Some(magnetron) => (magnetron, None),
@@ -1185,7 +1171,7 @@ impl Simulation {
                     .get(other)
                     .map(|entity| entity.health.current())
                 else {
-                    return false;
+                    return;
                 };
                 AreaDamageReceiver::Entity(EntityDamageEvent::direct_receiver(
                     other,
@@ -1202,7 +1188,7 @@ impl Simulation {
             }
             CellObjectMember::Terrain(tree) => {
                 let Some(tree) = self.terrain_objects.objects().get(&tree) else {
-                    return false;
+                    return;
                 };
                 AreaDamageReceiver::Terrain(TerrainDamageEvent {
                     damage_writeback: None,
@@ -1216,8 +1202,9 @@ impl Simulation {
                 })
             }
         };
-        self.commit_noncombat_aoe_receivers(rules, registry, &[receiver], effects)
-            .bridge_state_changed
+        self.substrate
+            .call_follow_ups
+            .damage(crate::sim::world::DamageNote::Receiver(receiver));
     }
 
     /// Jumpjet State 5's sink for a dropped object its own landing test

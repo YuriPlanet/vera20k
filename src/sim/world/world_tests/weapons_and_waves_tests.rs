@@ -52,6 +52,7 @@ fn admit_test_wave(sim: &mut Simulation, rules: &RuleSet, event: &SimFireEvent) 
     )
     .expect("wave prepared");
     sim.admit_fired_wave(event.attacker_id, wave, rules);
+    sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
 }
 
 fn sonic_fire_event(

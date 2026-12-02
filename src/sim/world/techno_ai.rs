@@ -1855,13 +1855,8 @@ fn techno_ai_shell(
                         &mut ctx.effects,
                     );
             }
-            crate::sim::production::update_repair_and_power(
-                sim,
-                rules,
-                id,
-                ctx.overlay_registry,
-                &mut ctx.effects,
-            );
+            crate::sim::production::update_repair_and_power(sim, rules, id, ctx.overlay_registry);
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
             // A `Factory=` type's own production (`0x004401BB..0x004401CD`).
             let has_factory = sim
                 .substrate

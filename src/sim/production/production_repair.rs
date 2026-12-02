@@ -49,10 +49,10 @@ use crate::rules::object_type::{FactoryType, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::credit_income::{available_money, spend_money};
 use crate::sim::intern::InternedId;
-use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
+use crate::sim::world::{SimSoundEvent, Simulation};
 use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF64Bits};
 
-use super::production_sell::{SellOrder, sell_back, undeploys};
+use super::production_sell::{SellOrder, leave_sell_back, undeploys};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::building_art::refresh_building_damage_state;
@@ -550,13 +550,14 @@ pub fn repair_remaining(
 /// ([`can_repair_building`]) takes the computer's low-credit sale while the
 /// owner's available money is below `[AI] CreditReserve=` (`0x00450781`),
 /// else the computer's auto-repair start (`0x004506B2`). Every building then
-/// takes the repair step (`0x00450813`).
+/// takes the repair step (`0x00450813`): a building the low-credit sale
+/// sells takes it behind the sale, both left for the world caller
+/// ([`crate::sim::world::CallFollowUp::SellBack`]).
 pub(crate) fn update_repair_and_power(
     sim: &mut Simulation,
     rules: &RuleSet,
     id: u64,
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    effects: &mut FrameEffects<'_>,
 ) {
     let Some(entity) = sim.substrate.entities.get(id) else {
         return;
@@ -570,7 +571,10 @@ pub(crate) fn update_repair_and_power(
         && can_repair_building(&sim.substrate.entities, &sim.interner, rules, id);
     if admitted {
         if available_money(&sim.houses, owner) < rules.general.credit_reserve {
-            low_credit_sale(sim, rules, id, registry, effects);
+            // A sale it ordered carries the repair step behind it.
+            if low_credit_sale(sim, rules, id, registry) {
+                return;
+            }
         } else {
             auto_repair_start(
                 &mut sim.substrate,
@@ -614,6 +618,22 @@ pub(crate) fn update_repair_and_power(
     );
 }
 
+/// [`update_repair_and_power`] as its world caller makes it, with the sale
+/// and repair step it left applied right after.
+#[cfg(test)]
+impl Simulation {
+    pub(crate) fn update_repair_and_power(
+        &mut self,
+        rules: &RuleSet,
+        id: u64,
+        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) {
+        update_repair_and_power(self, rules, id, registry);
+        self.apply_call_follow_ups(rules, effects);
+    }
+}
+
 /// The computer's low-credit sale (`0x00450781..0x0045080D`): a campaign
 /// building carries its AI sale byte (`+0x6DC`); an enemy has hit it
 /// (`+0x3D1`); the owner's authored IQ (`+0x1D0`, unsigned) reaches
@@ -624,30 +644,31 @@ pub(crate) fn update_repair_and_power(
 /// (`Object+0x34`, `0x004507D7..0x004507DC`), a construction yard
 /// (`Factory=BuildingType`, `Type+0xEB8 == 7`, `0x004507DE`) and one at or
 /// above ConditionRed (`0x004507ED`) stay. The rest take [`sell_back`]'s
-/// computer order (`0x0045080D`).
+/// computer order (`0x0045080D`), which this leaves for the world caller
+/// with the repair step that follows it (`0x00450813`,
+/// [`crate::sim::world::CallFollowUp::SellBack`]): true when it left them.
 fn low_credit_sale(
     sim: &mut Simulation,
     rules: &RuleSet,
     id: u64,
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    effects: &mut FrameEffects<'_>,
-) {
+) -> bool {
     let Some(entity) = sim.substrate.entities.get(id) else {
-        return;
+        return false;
     };
     let Some(house) = sim.houses.get(&entity.owner()) else {
-        return;
+        return false;
     };
     if !((sim.session.rule_policy().uses_ai_economy()
         || entity.seldom.ai_sell_repair.ai_sellable())
         && entity.seldom.ai_sell_repair.was_attacked_by_enemy()
         && house.authored_iq() as u32 >= rules.general.iq_sell_back as u32)
     {
-        return;
+        return false;
     }
     let tech_level = house.tech_level();
     let Some(object) = sim.object_type(entity.type_ref(), rules) else {
-        return;
+        return false;
     };
     let yard = object.factory_type() == Some(FactoryType::BuildingType);
     // 4507F7..450805 tests x87 C0: less and unordered both sell.
@@ -665,9 +686,19 @@ fn low_credit_sale(
         || yard
         || !below_red
     {
-        return;
+        return false;
     }
-    let _ = sell_back(sim, rules, id, SellOrder::Computer, registry, effects);
+    leave_sell_back(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.interner,
+        rules,
+        id,
+        SellOrder::Computer,
+        registry.is_some(),
+        true,
+    )
+    .is_some()
 }
 
 /// The computer's auto-repair start (`0x004506B2..0x0045077C`). The owner's
@@ -747,7 +778,7 @@ fn auto_repair_start(
 /// and the repair stops. Then the damage state follows the new health
 /// (`0x004508D7`) and a building back above ConditionYellow retires its
 /// damage smoke (`0x0045096C`).
-fn repair_step(
+pub(crate) fn repair_step(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
     interner: &mut StringInterner,

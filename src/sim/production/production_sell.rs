@@ -74,7 +74,7 @@ use crate::sim::components::BuildingDown;
 use crate::sim::crew_survival::building_survivor_count;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
-use crate::sim::intern::StringInterner;
+use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::scenario_session::ScenarioSession;
@@ -466,6 +466,86 @@ pub(crate) fn sell_after_owner_change(
     let _ = sell_back(sim, rules, id, SellOrder::Computer, registry, frame_effects);
 }
 
+/// What [`sell_back`] reads before any of its effects
+/// (`0x00447110..0x004471C5`): the building's owner, its bound Buildup
+/// (`+0x6E9`), `FirestormWall=` (`Type+0x16C0`), whether it is Selling
+/// (Get_Mission, `vt+0x184`: the current mission, else the queued one) and
+/// its planted C4 (`+0x6DF`). `None` for an object that is not a building.
+#[derive(Debug, Clone, Copy)]
+struct SellBackGates {
+    owner: InternedId,
+    buildup: bool,
+    firestorm_wall: bool,
+    selling: bool,
+    c4: bool,
+}
+
+impl SellBackGates {
+    fn read(
+        entities: &EntityStore,
+        interner: &StringInterner,
+        rules: &RuleSet,
+        id: u64,
+    ) -> Option<Self> {
+        let entity = entities.get(id)?;
+        if entity.category() != EntityCategory::Structure {
+            return None;
+        }
+        let type_id = interner.resolve(entity.type_ref());
+        Some(Self {
+            owner: entity.owner(),
+            buildup: rules.has_buildup(type_id),
+            firestorm_wall: rules
+                .object(type_id)
+                .is_some_and(|object| object.firestorm_wall),
+            selling: entity.mission.effective().known() == Some(MissionType::Selling),
+            c4: entity.building.pending_c4_detonation.pending().is_some(),
+        })
+    }
+
+    /// Whether [`sell_back`] takes `order`: what it returns, decided by
+    /// these reads alone. Without a Buildup only a `FirestormWall=` type
+    /// takes it (also when Ares's sale bomb destroys it first); the
+    /// computer's order stands down while Selling or carrying C4.
+    fn takes(self, order: SellOrder) -> bool {
+        if !self.buildup {
+            return self.firestorm_wall;
+        }
+        !(order == SellOrder::Computer && (self.c4 || self.selling))
+    }
+}
+
+/// Answer `Sell_Back` with `order` on the building `id` now and leave the
+/// call itself for the world caller
+/// ([`crate::sim::world::CallFollowUp::SellBack`]), which makes it right
+/// after this caller returns: its answer comes from the reads it makes
+/// before any effect ([`SellBackGates::takes`]). The call is left even when
+/// the answer is no: under Ares the Hospital/Armory kick-out and the Prism
+/// removal come first. `then_repair`: the caller's repair step follows the
+/// sale (`UpdateRepairAndPower`, `0x0045080D` -> `0x00450813`). Nothing is
+/// left for an object that is not a building, which Sell_Back refuses
+/// before its effects.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn leave_sell_back(
+    entities: &EntityStore,
+    call_follow_ups: &mut crate::sim::world::CallFollowUps,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    id: u64,
+    order: SellOrder,
+    registry: bool,
+    then_repair: bool,
+) -> Option<bool> {
+    let gates = SellBackGates::read(entities, interner, rules, id)?;
+    call_follow_ups.push(crate::sim::world::CallFollowUp::SellBack {
+        id,
+        order,
+        registry,
+        then_repair,
+    });
+    Some(gates.takes(order))
+}
+
 /// `BuildingClass::Sell_Back @ 0x00447110` (vt+0x1A0). A building whose
 /// Buildup SHP is bound (`+0x6E9`) sells: a player's order starts the
 /// Selling mission unless the building is already on it; the computer's
@@ -486,24 +566,13 @@ pub(crate) fn sell_back(
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
-    let Some((owner, buildup, firestorm_wall, selling, c4)) =
-        sim.substrate.entities.get(id).and_then(|entity| {
-            if entity.category() != EntityCategory::Structure {
-                return None;
-            }
-            let type_id = sim.interner.resolve(entity.type_ref());
-            Some((
-                entity.owner(),
-                rules.has_buildup(type_id),
-                rules
-                    .object(type_id)
-                    .is_some_and(|object| object.firestorm_wall),
-                // Get_Mission (`vt+0x184`): the current mission, else the
-                // queued one.
-                entity.mission.effective().known() == Some(MissionType::Selling),
-                entity.building.pending_c4_detonation.pending().is_some(),
-            ))
-        })
+    let Some(SellBackGates {
+        owner,
+        buildup,
+        firestorm_wall,
+        selling,
+        c4,
+    }) = SellBackGates::read(&sim.substrate.entities, &sim.interner, rules, id)
     else {
         return false;
     };
