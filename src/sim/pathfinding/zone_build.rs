@@ -278,6 +278,67 @@ pub(crate) fn rebuild_base_zone_topology(
     }
 }
 
+/// Base topology plus one already-derived MovementZone row, for callers that
+/// classify their own grid and do not carry a `ResolvedTerrainGrid`.
+pub(crate) struct BaseZoneComponents {
+    pub(crate) zone_ids: Vec<ZoneId>,
+    pub(crate) derived: Vec<ZoneId>,
+    /// Strictly largest base component; lowest id wins ties.
+    pub(crate) largest: ZoneId,
+}
+
+/// Run `RebuildZoneConnectivity @ 0x0056C510` and its flood `0x0056CB90` over
+/// caller-supplied classes and levels, then derive the requested row.
+/// Bridges are absent from this entry: the RMG starts stage runs before any
+/// bridge record exists.
+pub(crate) fn build_base_zone_components(
+    movement_classes: &[u8],
+    levels: &[u8],
+    width: u16,
+    height: u16,
+    movement_zone: MovementZone,
+) -> BaseZoneComponents {
+    assert_eq!(
+        movement_classes.len(),
+        usize::from(width) * usize::from(height)
+    );
+    assert_eq!(levels.len(), movement_classes.len());
+
+    let (zone_ids, zone_count, edge_buckets) =
+        rebuild_node_indices(movement_classes, levels, false, width, height);
+    let adjacency = edge_buckets.into_adjacency(zone_count);
+    let grid = crate::map::cell_index::CellGrid::for_extent(width, height);
+    let node_classes = node_movement_classes(movement_classes, &zone_ids, zone_count);
+    let derived = rebuild_zone_ids_for_movement_zone(
+        &node_classes,
+        zone_count,
+        &adjacency,
+        movement_zone,
+        grid,
+    );
+
+    let mut sizes = vec![0usize; zone_count as usize + 1];
+    for &zone in &zone_ids {
+        if zone != ZONE_INVALID {
+            sizes[zone as usize] += 1;
+        }
+    }
+    let mut largest = 0 as ZoneId;
+    let mut largest_size = 0usize;
+    for zone in 1..=zone_count {
+        if sizes[zone as usize] > largest_size {
+            largest_size = sizes[zone as usize];
+            largest = zone;
+        }
+    }
+
+    BaseZoneComponents {
+        zone_ids,
+        derived,
+        largest,
+    }
+}
+
 /// Project the shared base topology through one exact MovementZone matrix row.
 pub(crate) fn build_zone_map_from_base_topology(
     base: &BaseZoneTopology,
