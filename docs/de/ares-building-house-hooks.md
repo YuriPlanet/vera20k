@@ -70,7 +70,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `444D26` | BuildingClass_KickOutUnit_ArmoryExitBug | `10014100` | ported: an Armory's exit takes the Hospital post (`production_queue::ExitProducer`) |
 | `445A72` | BuildingClass_Remove_AIBaseNormal | `10014580` | früher portiert |
 | `4467D6` | BuildingClass_Place_NeedsEngineer | `100143C0` | portiert: unengineered NeedsEngineer zählt bei der Eröffnung als Powered (`anim_power_policy`) |
-| `446E9F` | BuildingClass_Place_FreeUnit_Mission | `10014390` | geboren |
+| `446E9F` | BuildingClass_Place_FreeUnit_Mission | `10014390` | portiert: Eine FreeUnit ohne `Harvester=` wird auf Area_Guard geboren (`production_refinery`) |
 | `447A63` | BuildingClass_QueueImageAnim_Sell | `100144E0` | früher portiert |
 | `4482BD` | BuildingClass_ChangeOwnership_ProduceCash | `10013D40` | ported: `credit_income::produce_cash_on_owner_change` |
 | `44840B` | BuildingClass_ChangeOwnership_Tech | `10013E40` | früher portiert |
@@ -337,7 +337,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `6CC0EA` | SuperClass_AnnounceQuantity | `10035070` | früher portiert |
 | `6CC2B0` | SuperClass_NameReadiness | `100356A0` | früher portiert |
 | `6CC390` | SuperClass_Launch | `100355C0` | früher portiert |
-| `6CEE96` | SuperWeaponTypeClass_FindIndex | `10035A20` | aufgelöst |
+| `6CEE96` | SuperWeaponTypeClass_FindIndex | `10035A20` | äquivalent: benutzerdefinierte SW-`Type=`-Namen werden im SuperWeaponType-Leser aufgelöst |
 | `6CEEB0` | SuperWeaponTypeClass_FindFirstOfAction | `100359A0` | Rest: Die Interkontinentalraketenkiste nimmt auch einen Ares-Nuke-Typ-SW auf (ruhend: Retail-NukeSpecial hat Action=Nuke) |
 | `6CEF84` | SuperWeaponTypeClass_GetAction | `10035A40` | früher portiert |
 | `6D49D1` | TacticalClass_Draw_TimerVisibility | `10035A80` | ported: `SW.TimerVisibility` (`AresSuperWeaponPresentation`) through IsTimerVisible `10032E80` (`sim::superweapon::ares_timer_visible`), asked before the timer lines (`app/presentation/super_timers.rs`) |

@@ -35,6 +35,7 @@
 - 术语表统一：德语 399 处（`Staffel`→`Relay-Server`、`Bewegungsapparat`→`Locomotor`、`Häkchen`→`Tick`、`Veranstaltung`→`Ereignis`、`Unterschrift`→`Signatur`、`Repräsentantenhaus`→`Haus` 等），中文 742 处（零售／库存／股票→原版、客串／浮雕→图标、接力→中继、刻度→tick、播放器／球员→玩家、计算机房→电脑阵营 等）；代码跨度内不动。
 - 德文分号大小写：119 篇 652 处句中小写。
 - 第三轮术语与分号：德语 9 篇（`Staaten`→`Zustände`、`pro Rahmen`→`pro Frame`、5 处分号后非名词小写），中文 9 篇（`技术类型`→`TechnoType`）。
+- 第一百三十九轮：续修同类断表与丢失标识符。`de/gui-library-api.md` 输入表头原为 4 格 `| Eigenschaften | Geben Sie | ein Bedeutung |`（应为 3 列），`Buttons`／`PressActivates`／`Passthrough` 三行正文被截成 `weitergegeben`／`freigeben`／`an den Host zurückgegeben`，现按源表补全（含 `Activated`／`RightActivated`／`InputResult.passthrough = Some(node)`／`consumed = false`）。`de/rfcs/0002-vscr-language.md` 类型表头 `| Geben Sie | ein Darstellung | Semantik |` 修为 `| Typ | Darstellung | Semantik |`。代码标识符回填：`production_refinery`、`Type=`（building-house-hooks 两行被截成 `geboren`／`aufgelöst`）、`effect_asset_catalog::anim_class_roots`（ares-emp）、`[1,length]`（phobos-shields 把夹取区间写成了公式）、`min(free slots, occupants)`（building-hooks 沟渠整段重写）；`fonts_ready(` 丢右括号改回 `fonts_ready()`。
 - 第一百三十八轮：全量结构复检（145 页标题层级／表格行数／代码块／行内代码多重集）后修德语断表与丢标识符。`de/gui-library-api.md` 属性表整体重写（60 行 4 列）：表头原为 5 列残句 `| Prop | Geben Sie | ein Anwendbare Kategorie |`，类型与适用种类被译成日常词（`Node`→`Knoten`、`Result`→`Ergebnis`、`Items`→`Artikel`、`Flags`→`Flaggen`、`Anchor`→`Anker`、`Custom`→`Benutzerdefiniert`、`Edit`→`Bearbeiten`、`List`→`Liste`、`Combo`→`Kombination`），`Hold` 一行写成 `Halten Sie`，另有 3 行被截成 `bestimmt`／`“ angezeigt wird`／`ersetzen`；现按源表逐行还原类型名、节点名与说明。`de/interface-layout.md` 补回 `Type` 行的 16 个部件名与 `Parts`／`Frames` 两句被截断的说明，修 `Ein Wert, der keine ganze Zahl ist | bei` 与半英文 `@ and a word that is not`；`de/campaign-manifest-keys.md` 按五语同批补 `MaxPlayers=2`、`Globals=Yes`、`SpecialFlags`、`NetworkDiplomacyBriefing` 与 `Globals` 的“传递”语义；`de/ares-bugfixes.md` 恢复被截成 `spielt` 的 `object_type`／`SuperWeaponSidebar.*Houses` 残留说明；roadmap 的 `zu Ehren von Hides` 改为 `unter Berücksichtigung von`。
 - 第一百三十七轮：德语 `Relay` 被批量误插成 `Relay-Server`（115 处 / 8 页，Networking 74、lobby-protocol 29、spawn 7），逐句还原为 `das Relay`／`Relays` 并修好被连带破坏的格与冠词（`durch der Relay-Server`→`über das Relay`、`nach des Relay-Serverszulassung`→`nach der Relay-Zulassung`、`seinen Relay-Serverroute`→`seine Relay-Route`、`eine Relay-Server, deren`→`ein Relay, dessen` 等）；`seasons`/`running` 两处把 `season` 误当 relay，改回 `Saisons`／`Saison`；`Relay-Serverung` 是 `stagger` 的误切，改为 `Staffelung`／`Relay-Staffelung`。同批修 Rust 术语被日常义覆盖：Rust crate 语境的 `Kiste`→`Crate`（android、capabilities、behavior-roadmap 的 `Kistenebene`→`Crate-Ebene`、vscr 的 `Standardpfad der Kiste`）、`Rost`→`Rust`（2 处）、`box` 被译成 `Kiste`→`Box`（interface-layout）。
 - 第一百三十六轮：德语 `Körper` 长尾清零（15→0），逐处按英文 `body` 语境分流：SHP 图、模块代码用 `SHP-Grafiken`／`Codekörper`／`Body/MAKE-Paar`，单位与炮塔用 `Rumpf`（`Rumpf-Buckets`、`Rumpf-Frame`、`Rumpfausrichtung`、`Fuß-Rumpf`），Ares 源码实现用 `Ares-3.0-Implementierungen`，`AirRate` 的计数字段用 `Body-Zähler`；`Körperschaufeln` 是把 `body buckets` 误读成铲斗，已还原。`Rahmen` 15→13，逐页判定后余下 13 处均为正确用法（提示框/卡图/建造图边框、`im Rahmen des …` 习语、暂停菜单外框），不再改。另修 `rfcs/0001` 限额表三处机译：`Ladezeitform`→`Form zur Ladezeit`、`1.024 Native pro Ereignis`→`1.024 lokale Variablen pro Funktion`（英文为 locals，非 natives）、末列祈使改不定式。
@@ -411,7 +412,6 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/ares-building-hooks.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`min(free slots, occupants)`
   - 正文段落数量差异：源文 11，译文 1
   - 2 段疑似残留英文正文：| `0x440709` | `100156F0` | BuildingClass_Put | ported: in the `Gate=` arm of `BuildingClass::Unlimb
 - 说明：
@@ -454,7 +454,6 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/ares-building-house-hooks.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`production_refinery`、`Type=`
   - 3 段疑似残留英文正文：| `4409F4` | BuildingClass_Put_ProduceCash | `10014490` | ported: the upgrade's cash timer starts at
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -898,7 +897,6 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/ares-emp.md`
 - 需复核：
   - 结构差异 · 行内代码 · L7
-  - 译文缺少行内代码：`effect_asset_catalog::anim_class_roots`
   - 译文缺少源文链接目标：../src/sim/game_entity/emp_building_tests.rs、../src/sim/game_entity/emp_victim_tests.rs、../tools/mcv_deploy_oracle.py、../tools/rules_oracle/ares_emp.json、../tools/rules_oracle/ares_emp.meta.json
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -2721,7 +2719,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 第 6 个代码块内容与源文不同
   - 第 7 个代码块内容与源文不同
   - 第 8 个代码块内容与源文不同
-  - 译文缺少行内代码：`vera_behaviors() == false`、`MyTakenDamageAmount + 114`、`AttachEffectClass::AI()`、`EntityRecorderSlot`、`AllOf(latch_mask)`
+  - 译文缺少行内代码：`MyTakenDamageAmount + 114`、`vera_behaviors() == false`、`AttachEffectClass::AI()`、`EntityRecorderSlot`、`AllOf(latch_mask)`
   - 译文缺少源文链接目标：../.github/workflows/wasm.yml、../AGENTS.md、../src/Cargo.toml、../src/architecture_guards.rs、../src/bin/sim-bench.rs
   - 1 段疑似残留英文正文：| `AffectTypes`、`IgnoreTypes`、`AffectsTarget`、`Groups`、`AllowTransfer*` | `attach_condition` + `grou
 - 人工阅读发现：
@@ -2737,7 +2735,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2757,7 +2755,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2783,7 +2781,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2800,7 +2798,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2817,7 +2815,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2833,7 +2831,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -3439,7 +3437,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 第 21 个代码块内容与源文不同
   - 第 22 个代码块内容与源文不同
   - 第 25 个代码块内容与源文不同
-  - 译文缺少行内代码：`InputResult.passthrough = Some(node)`、`Command = Tab:<名>`、`consumed = false`、`RightActivated`、`[名字.部件]`
+  - 译文缺少行内代码：`Command = Tab:<名>`、`[名字.部件]`、`文件:行号`、`[名字]`
   - 译文缺少源文链接目标：../gui/src/chrome_tests.rs、../gui/src/lib.rs、../gui/src/status.rs、../src/app/input/chrome_input.rs、../src/app/presentation/health_templates.rs
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -6343,7 +6341,6 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/phobos-shields.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`[1,length]`
   - 正文段落数量差异：源文 36，译文 10
 - 说明：
   - 机器译；语义未逐句人工确认

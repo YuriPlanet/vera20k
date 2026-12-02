@@ -41,7 +41,7 @@ Die Karte kann auch ein Segment mit demselben Namen schreiben, `File=` ist relat
 
 ## 3. Eingabe
 
-| Geben Sie | ein Darstellung | Semantik |
+| Typ | Darstellung | Semantik |
 |---|---|---|
 | `int` | i64 | Zweierkomplement, Umbruch bei Überlauf (OK, keine Panik) |
 | `Fixed` | `SimFixed` (I16F16, siehe `util::fixed_math`) | Simulation Fixpunkt; Multiplikation und Division verwenden die vorhandene Verpackung und Rundung dieses Moduls, Überlaufsättigung |

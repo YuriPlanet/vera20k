@@ -689,13 +689,13 @@ pub enum UiEvent { /* … */ RightActivated { node: NodeId }, /* … */ }
 
 Eigenschaften, die nur für die Chromschicht `Button` verwendet werden:
 
-| Eigenschaften | Geben Sie | ein Bedeutung |
+| Eigenschaft | Typ | Bedeutung |
 |---|---|---|
-| `Buttons` | Int | weitergegeben |
-| `PressActivates` | Bool | freigeben |
-| `Passthrough` | Bool | an den Host zurückgegeben |
-| `ToggleOnRelease` | Int | Wenn der Zeiger losgelassen und innerhalb des Rechtecks aktiviert wird: 1 dreht `Toggled`, 2 setzt auf |
-| `Opaque` | Bool | Drücken oder Loslassen, die es nicht verarbeitet (unzensierte Tasten, nicht abgefangene Freigaben), werden von ihm verschluckt und die folgenden Knoten können es nicht sehen |
+| `Buttons` | Int | Empfangene Maustasten: Bit 1 links, Bit 2 rechts; ohne Angabe nur links. Nicht empfangene Tasten gehen an den nächsten Knoten |
+| `PressActivates` | Bool | Beim Drücken aktivieren (links `Activated`, rechts `RightActivated`), nicht abfangen; das Loslassen geht durch |
+| `Passthrough` | Bool | Empfangsbereich, den der Host selbst behandelt: fängt wie eine Schaltfläche ab, aktiviert aber nicht; die aufgenommenen Eingaben gehen mit `InputResult.passthrough = Some(node)`, `consumed = false` an den Host zurück |
+| `ToggleOnRelease` | Int | Wenn der Zeiger losgelassen und innerhalb des Rechtecks aktiviert wird: 1 dreht `Toggled`, 2 setzt auf an |
+| `Opaque` | Bool | Drücken oder Loslassen, die es nicht verarbeitet (nicht empfangene Tasten, nicht abgefangene Freigaben), werden von ihm verschluckt und die folgenden Knoten können es nicht sehen |
 
 Routing (nur wenn kein Dialog die Chrome-Ebene überschreibt):
 

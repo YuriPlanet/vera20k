@@ -91,7 +91,7 @@ Der von Phobos installierte Hook `0x701900+0x6` läuft am Eingang von `TechnoCla
 - Ein Gebäude zeichnet `num_pips` Schildspitzen am Anker der oberen Halterung abzüglich `(6,3)` und setzt `(-4,+2)` fort; Gefüllte Pips verwenden den Schildrahmen, der Rest den leeren Frame (`Pips.Building.Empty`, Standard `0`).
 - Ein mobiles Objekt zieht bis zu seinen 17 (8 für Infanterie) Punkte am Fuß der linken/oberen Klammer heran und tritt `+2` X. Ein ausgewähltes Objekt zeichnet auch den Schildhintergrund `PIPBRD.SHP` bei `length+1` (`+length+1` mehr für Infanterie).
 - `Pips`/`Pips.Building` Wählen Sie den grün/gelb/roten PIPS.SHP-Frames über die Abschirmungszustandsschwellen aus; ein Eintrag, dessen X `-1` ist, fällt auf `[AudioVisual] Pips.Shield`/`Pips.Shield.Building` zurück, dann auf das native 16/5.
-- `Pips.HideIfNoStrength` unterdrückt die Leiste eines defekten Schildes und die gefüllte Zählung wird im aktiven Zustand auf `round(hp / Strength * length)` und im Offline-Zustand auf `0` begrenzt.
+- `Pips.HideIfNoStrength` unterdrückt die Leiste eines defekten Schildes und die gefüllte Zählung wird im aktiven Zustand auf `[1,length]` begrenzt (Grundlage `round(hp / Strength * length)`), im Offline-Zustand auf `0`.
 
 Benutzerdefinierte `Pips.Background`-Namen und der Hintergrund pro Typ werden analysiert, aber die Zeichnung verwendet weiterhin den Standard-PIPBRD-Streifen; das Laden des benutzerdefinierten Hintergrunds bleibt geöffnet.
 
