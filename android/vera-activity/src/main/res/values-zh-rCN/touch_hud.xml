@@ -48,4 +48,10 @@
     <string name="hud_send">发送</string>
     <string name="hud_camera">移动视野</string>
     <string name="hud_money">资金 %1$,d</string>
+    <string name="hud_menu_build_1">建造 1 个</string>
+    <string name="hud_menu_build_5">建造 5 个</string>
+    <string name="hud_menu_build_10">建造 10 个</string>
+    <string name="hud_menu_endless">无限建造</string>
+    <string name="hud_menu_hold">暂停</string>
+    <string name="hud_menu_cancel">全部取消</string>
 </resources>

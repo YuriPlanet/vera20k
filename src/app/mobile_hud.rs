@@ -224,6 +224,12 @@ enum Command {
         #[serde(default)]
         assign: bool,
     },
+    /// A choice of a card's quantity menu (`input::cameo_menu`): `action`
+    /// is `1`, `5`, `10`, `endless`, `hold` or `cancel`.
+    CameoMenu {
+        id: String,
+        action: String,
+    },
     SelectType {
         id: String,
     },
@@ -491,6 +497,23 @@ fn apply(state: &mut AppState, command: Command) {
             },
         ),
         Command::Group { .. } => {}
+        Command::CameoMenu { id, action } => {
+            use crate::app::input::cameo_menu::{CameoMenuAction, apply};
+            let action = match action.as_str() {
+                "1" => CameoMenuAction::Build(1),
+                "5" => CameoMenuAction::Build(5),
+                "10" => CameoMenuAction::Build(10),
+                "endless" => CameoMenuAction::Endless,
+                "hold" => CameoMenuAction::Hold,
+                "cancel" => CameoMenuAction::Cancel,
+                _ => return,
+            };
+            // The cameo's strip must be the one shown: the press reads it.
+            if let Some(tab) = cameo_tab(state, &id) {
+                sidebar(state, SidebarAction::SelectTab(tab));
+            }
+            apply(state, &id, action);
+        }
         Command::SelectType { id } => select_type(state, &id),
         Command::Deselect => {
             hud(|hud| hud.lock = None);
@@ -1235,7 +1258,7 @@ fn aim_at(
 }
 
 fn snapshot(state: &mut AppState) -> Value {
-    let (items, supers) = strip_items(state);
+    let (mut items, supers) = strip_items(state);
     let frontend = &state.frontend;
     let match_state = &state.match_state;
     let input = &match_state.input;
@@ -1313,6 +1336,27 @@ fn snapshot(state: &mut AppState) -> Value {
         out["radar"] = json!(radar);
     }
 
+    // A card's quantity menu: whether it builds endlessly, and whether it
+    // may build more than one at a time (`input::cameo_menu`).
+    for item in &mut items {
+        let Some(id) = item["id"].as_str().map(str::to_owned) else {
+            continue;
+        };
+        item["endless"] = json!(match_state.input.build_repeat.is_repeating(&id));
+        item["many"] = json!(
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen),
+                &state.shell_rules,
+                &match_state.sim_runtime,
+            )
+            .and_then(|rules| rules.object(&id))
+                .map(crate::sim::production::category_for_object)
+                .is_some_and(|category| crate::app::input::cameo_menu::offers(
+                    category,
+                    crate::app::input::cameo_menu::CameoMenuAction::Endless
+                ))
+        );
+    }
     out["items"] = Value::Array(items);
     out["supers"] = Value::Array(supers);
 
