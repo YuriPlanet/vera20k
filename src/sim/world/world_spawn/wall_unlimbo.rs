@@ -354,7 +354,7 @@ impl Simulation {
     ///   `0x00440E2F` in `lifecycle.rs`).
     ///
     /// No RNG draw and no timer write on either arm. Residual: an upgrade
-    /// type is consumed before this (`unlimbo_constructed_upgrade`), where
+    /// type is consumed before this (`constructed_upgrade_host`), where
     /// native walks the sell arms first; only an upgrade that is also the
     /// WallTower, a ToOverlay or a Gate type could tell the two apart.
     fn clear_site_before_building_unlimbo(

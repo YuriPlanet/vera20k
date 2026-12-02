@@ -28,12 +28,14 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUp;
 use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::WorldMap;
 use crate::sim::world::gated::LifecycleTestEvents;
-use crate::sim::world::{FrameEffects, Simulation, UninitContext};
+use crate::sim::world::{Simulation, UninitContext};
 use std::collections::BTreeMap;
 
 /// Mutable BuildingType normal animation names changed by Unlimbo44099B.
@@ -276,7 +278,7 @@ mod tests {
                     row["initial_count"].as_i64().unwrap() as i8,
                     types,
                 );
-            sim.power_down_building_upgrade(host, &rules, &mut Default::default());
+            sim.power_down_building_upgrade_for_test(host, &rules);
             let actual = sim
                 .substrate
                 .entities
@@ -376,7 +378,7 @@ mod tests {
                     .anim_slots_mut_for_test()[slot] = Some(anim);
                 sentinels.push((slot, anim));
             }
-            sim.power_down_building_upgrade(host, &rules, &mut Default::default());
+            sim.power_down_building_upgrade_for_test(host, &rules);
             let actual = sim.entities().get(host).unwrap();
             assert_eq!(
                 i64::from(actual.building_upgrades().count()),
@@ -827,51 +829,88 @@ fn power_up_building_upgrade(
     true
 }
 
+/// Original BuildingClass::PowerDown451690, called after the sale refund. A
+/// null final type still removes that level; callers must validate their
+/// refund object before starting a sale of malformed sparse state. A
+/// removed Super provider's owned-Super refresh is its last act
+/// ([`CallFollowUp::OwnedSupers`]), which its world caller applies right
+/// after the call.
+pub(crate) fn power_down_building_upgrade(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    fog: &mut FogState,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    map: &WorldMap,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<InternedId> {
+    let entity = substrate.entities.get(id)?;
+    let slot = usize::try_from(i32::from(entity.building_upgrades().count()) - 1).ok()?;
+    let removed = *entity.building_upgrades().types().get(slot)?;
+    let removed_type = removed
+        .and_then(|ty| interner.object_type_in_category(ty, ObjectCategory::Building, rules));
+    // The removed type's own CA1 flag selects this branch, not the host
+    // or Building HasTurret's scan of the entire installed prefix.
+    let removed_turret = removed_type.is_some_and(|ty| ty.has_turret);
+    let refresh_supers = removed_type.is_some_and(|ty| ty.super_weapon.is_some());
+    clear_building_anim_slot(
+        substrate,
+        terrain_objects,
+        fog,
+        sounds,
+        projectiles,
+        waves,
+        expiry_listeners,
+        map.smudge_grid.as_ref(),
+        alpha_shapes,
+        id,
+        if removed_turret { 9 } else { slot as u8 },
+    );
+    //451690 re-reads the live count after scalar deletion before changing
+    // the prefix; its turret branch also resets variant5FC to -1 (4516EE).
+    let entity = substrate.entities.get_mut(id)?;
+    entity.remove_building_upgrade_level(removed_turret)?;
+    if removed_turret {
+        entity.building_art.reset_wall_tower_variant();
+    }
+    if refresh_supers {
+        let owner = substrate.entities.get(id)?.owner();
+        substrate
+            .call_follow_ups
+            .push(CallFollowUp::OwnedSupers { owner });
+    }
+    removed
+}
+
 impl Simulation {
-    /// Original BuildingClass::PowerDown451690, called after the sale refund. A
-    /// null final type still removes that level; callers must validate their
-    /// refund object before starting a sale of malformed sparse state.
-    pub(crate) fn power_down_building_upgrade(
+    /// For a test: [`power_down_building_upgrade`] as a sale makes it, with
+    /// its owned-Super refresh applied right after.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn power_down_building_upgrade_for_test(
         &mut self,
         id: u64,
         rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
     ) -> Option<InternedId> {
-        let entity = self.substrate.entities.get(id)?;
-        let slot = usize::try_from(i32::from(entity.building_upgrades().count()) - 1).ok()?;
-        let removed = *entity.building_upgrades().types().get(slot)?;
-        let removed_type = removed.and_then(|ty| {
-            self.interner
-                .object_type_in_category(ty, ObjectCategory::Building, rules)
-        });
-        // The removed type's own CA1 flag selects this branch, not the host
-        // or Building HasTurret's scan of the entire installed prefix.
-        let removed_turret = removed_type.is_some_and(|ty| ty.has_turret);
-        let refresh_supers = removed_type.is_some_and(|ty| ty.super_weapon.is_some());
-        clear_building_anim_slot(
+        let removed = power_down_building_upgrade(
             &mut self.substrate,
+            &self.interner,
             &mut self.terrain_objects,
             &mut self.fog,
             &mut self.sound_events,
             &mut self.projectiles,
             &mut self.waves,
             &mut self.expiry_listeners,
-            self.map.smudge_grid.as_ref(),
+            &self.map,
             &mut self.alpha_shapes,
             id,
-            if removed_turret { 9 } else { slot as u8 },
+            rules,
         );
-        //451690 re-reads the live count after scalar deletion before changing
-        // the prefix; its turret branch also resets variant5FC to -1 (4516EE).
-        let entity = self.substrate.entities.get_mut(id)?;
-        entity.remove_building_upgrade_level(removed_turret)?;
-        if removed_turret {
-            entity.building_art.reset_wall_tower_variant();
-        }
-        if refresh_supers {
-            let owner = self.substrate.entities.get(id)?.owner();
-            crate::sim::superweapon::update_owned_supers(self, rules, owner, effects);
-        }
+        self.apply_call_follow_ups_for_test(rules);
         removed
     }
 }

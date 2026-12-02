@@ -678,12 +678,17 @@ impl Simulation {
                     let Ok(carrier) = u64::try_from(event.entity_id) else {
                         return Err(CommandRefusal::Other);
                     };
-                    return CommandRefusal::Other.unless(self.execute_detonate_event(
+                    let armed = prepare_detonate_event(
+                        &self.substrate.entities,
+                        &self.session,
+                        &self.houses,
+                        &mut self.planning,
                         carrier,
-                        rules,
-                        overlay_registry,
-                        frame_effects,
-                    ));
+                    );
+                    if armed {
+                        self.bomb_detonate(carrier, rules, overlay_registry, frame_effects);
+                    }
+                    return CommandRefusal::Other.unless(armed);
                 }
                 if rules.ares()
                     && let Some(event) =
@@ -2335,6 +2340,31 @@ fn set_rally_point_for_producers(
     // SetRallyPoint 0x00443A69` speaks inside the click handler, after the
     // rally EventClass is pushed and before it executes — the app owns it.
     true
+}
+
+/// The DETONATE arm of `EventClass::Execute @ 0x004C6CB0`
+/// (`0x004C7823..0x004C7850`) up to its Detonate: the event's object as a
+/// Techno (`TargetClass::As_Techno`) drops its planning tokens
+/// (`TechnoClass::ClearPlanningTokens`, [`planning_detach_actor`]). Answers
+/// whether it carries a bomb, which the executor then sets off
+/// ([`Simulation::bomb_detonate`]). The event's house and the carrier's owner
+/// are not asked here; online, the VERA network gate
+/// (`network_command_actor_foreign`) has already refused another House's
+/// bomb.
+fn prepare_detonate_event(
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    houses: &Houses,
+    planning: &mut PlanningState,
+    carrier: u64,
+) -> bool {
+    // Every entity in the store is a Techno.
+    let Some(entity) = entities.get(carrier) else {
+        return false;
+    };
+    let armed = entity.bomb().is_some();
+    planning_detach_actor(entities, session, houses, planning, carrier);
+    armed
 }
 
 /// `EventClass::Execute @ 0x004C6DAA`'s event 0x1E (ARCHIVE) for

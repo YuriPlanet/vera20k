@@ -67,9 +67,10 @@ and `SelectClass::Action`'s busy structure check is skipped at `0x6AB689`
   detach (`0x0044EE9E..0x0044EEC3`: `all = false` with the held type's index)
   changes in a Phobos build: where a queued copy of the held type exists, it
   now removes that copy and keeps the held product. The mobile delivery and
-  `refund_failed_delivery` callers have no BuildCat and already took this arm,
-  and `abandon_after_placement` runs after `complete_placement` cleared the held
-  product, so Phobos' own null-held skip keeps vanilla there. Only the sidebar
+  failed-delivery refund (`0x004FB663`) callers have no BuildCat and already
+  took this arm, and the abandon after a placement (`abandon_after_placement`)
+  runs after `complete_placement` cleared the held product, so Phobos' own
+  null-held skip keeps vanilla there. Only the sidebar
   right-click path is covered by tests here.
 - The structure cancel order comes from the static decode of
   `0x004FAAC4..0x004FAB2F`. `factory::tests` now executes the structure

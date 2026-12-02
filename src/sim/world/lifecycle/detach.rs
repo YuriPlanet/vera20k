@@ -17,6 +17,7 @@ use crate::sim::team_script_vm::leave_team;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::object_placement_scope_active;
+use crate::sim::world::lifecycle::pointer_expiry::announce_detach_all;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::lifecycle::reveal::trace_lifecycle_for_test;
 use crate::sim::world::world_commands::object_deselect;
@@ -236,7 +237,13 @@ impl Simulation {
         if all {
             self.notify_pointer_expired(stable_id, context);
         } else {
-            self.announce_detach_all(stable_id, context);
+            announce_detach_all(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                stable_id,
+                context.requested_facing(),
+            );
+            self.apply_call_follow_ups(context.rules(), context.effects());
         }
     }
 

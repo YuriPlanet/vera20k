@@ -1070,19 +1070,6 @@ pub(super) fn record_last_built(
     }
 }
 
-/// HousePlace4FB663 forwards its original selector after terminal mobile failure.
-/// The shared Abandon owner decides whether it matches; a matching finished
-/// object refunds its whole Cost_Of and may start a successor.
-pub(super) fn refund_failed_delivery(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    owner: InternedId,
-    cancellation: ProductionCancellation<'_>,
-    effects: &mut FrameEffects<'_>,
-) {
-    let _ = cancel_production_for_owner(sim, rules, owner, cancellation, false, effects);
-}
-
 /// Matching identity captured by a successful placement admission. The caller
 /// cannot combine an entity ID with another owner's type or factory category.
 pub(super) struct ReadyFactoryObject {
@@ -1111,24 +1098,16 @@ impl ReadyFactoryObject {
 
     /// HousePlace4FB2C7 abandons only AFTER radio C4FB2AD. A consumed upgrade
     /// or wall still follows this tail; its pending object stays resolvable.
+    /// The owner and request its caller passes to
+    /// [`cancel_production_for_owner`]: HousePlace4FB2C7 retains its original
+    /// nonnegative index, and HouseAbandon's shared BuildCat0/NULL-held
+    /// admission decides retention, including a consumed wall whose entity
+    /// has already expired.
     pub(super) fn abandon_after_placement(
         self,
-        sim: &mut Simulation,
-        rules: &RuleSet,
         selection: super::ProductionSelection,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        // HousePlace4FB2C7 retains its original nonnegative index. Let
-        // HouseAbandon's shared BuildCat0/NULL-held admission decide retention,
-        // including a consumed wall whose entity has already expired.
-        let _ = cancel_production_for_owner(
-            sim,
-            rules,
-            self.owner,
-            ProductionCancellation::Selected(selection),
-            false,
-            effects,
-        );
+    ) -> (InternedId, ProductionCancellation<'static>) {
+        (self.owner, ProductionCancellation::Selected(selection))
     }
 }
 

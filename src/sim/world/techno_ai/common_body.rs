@@ -1591,8 +1591,10 @@ fn update_attached_managers<'sim>(
     ctx: &mut ObjectAiCtx<'_>,
     outcome: &mut ObjectAiOutcome,
 ) -> Option<&'sim GameEntity> {
-    outcome.bridge_state_changed |=
-        sim.bomb_fuse_step(id, rules, ctx.overlay_registry, &mut ctx.effects);
+    if crate::sim::bomb::bomb_fuse_expired(&sim.substrate.entities, &sim.session, id) {
+        outcome.bridge_state_changed |=
+            sim.bomb_detonate(id, rules, ctx.overlay_registry, &mut ctx.effects);
+    }
     if let Err(error) = sim.slave_manager_ai(id, rules, ctx.overlay_registry, &mut ctx.effects) {
         outcome.frame_error = Some(super::FrameAdvanceError::new(
             sim.session.tick(),

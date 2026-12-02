@@ -12,6 +12,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::projectile::ProjectileTarget;
+use crate::sim::world::CallFollowUp;
 use crate::sim::world::expiry_listeners::{ExpiryListeners, ListenerStores};
 use crate::sim::world::substrate::ObjectKind;
 use crate::sim::world::{FrameEffects, Simulation};
@@ -35,6 +36,7 @@ use crate::sim::spawn_manager::SpawnManagerStore;
 use crate::sim::temporal::temporal_pointer_expired;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::wave::WaveStore;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::alpha_shape::AlphaShapes;
 use crate::sim::world::disk_laser::detach_disk_lasers;
@@ -991,52 +993,73 @@ impl Simulation {
         self.broadcast_pointer_expired(expired_id, PointerExpiryControl::Uninit, context);
     }
 
-    /// `DispatchPointerExpiredCleanup @ 0x007258D0` with control **0**, as
-    /// `FootClass::Crash` calls it directly (`0x004DED4F`). `Detach_All(false)`
-    /// ([`Self::detach_all`]) ends with the same announcement. It runs the same
-    /// `TechnoClass::PointerExpired` body as the UnInit path over the same
-    /// registered-object roster. The detaching object survives, so no
-    /// House-side BuildConst removal happens here.
-    ///
-    /// **The non-Techno listeners on that roster are control-INSENSITIVE**, read
-    /// this session and no longer a residual:
-    ///
-    /// * `WaveClass::PointerExpired @ 0x0075F610` (vtable `0x007F6BF4 + 0x28`)
-    ///   and `ParticleSystemClass::PointerExpired @ 0x0062FE90` branch on the
-    ///   control only inside the inherited `ObjectClass` call.
-    /// * `AnimClass`'s `+0x28` override is `0x00425150` (vtable
-    ///   `0x007E3354 + 0x28`; its only xref is that slot). It too forwards the
-    ///   control to `ObjectClass::PointerExpired` and takes no further branch on
-    ///   it.
-    /// * `BulletClass::PointerExpired @ 0x004684E0` branches on the control only
-    ///   for its trailing global-vector erase; the `+0x10C` target repair that
-    ///   substitutes `Get_CellClass` at the expired object's last cell — the arm
-    ///   `ProjectileStore::pointer_expired` receives — is unguarded.
-    /// * `ObjectClass::PointerExpired @ 0x005F5230` gates the `+0x30`
-    ///   successor relink on a nonzero control. Terrain's retained cell
-    ///   subsequence follows that gate through the same listener index.
-    ///
-    /// So a torpedo already in flight at a diving submarine falling to the sub's
-    /// last cell instead of tracking it is native behavior, not an approximation.
-    ///
-    /// The victim's FootClass parasite forward is control-insensitive too, so a
-    /// cloaking host releases its parasite; the rules place the released owner.
+    /// For a test: the control-0 announcement ([`announce_detach_all`]) as
+    /// `FootClass::Crash` makes it, applied right after.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn detach_all_pointer_expired(
         &mut self,
         expired_id: u64,
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) {
-        self.announce_detach_all(expired_id, UninitContext::new(rules).with_effects(effects));
+        announce_detach_all(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            expired_id,
+            None,
+        );
+        self.apply_call_follow_ups(rules, effects);
     }
+}
 
-    /// [`Self::detach_all_pointer_expired`] under a caller's context.
-    pub(super) fn announce_detach_all(&mut self, expired_id: u64, context: UninitContext<'_>) {
-        if self.substrate.entities.contains(expired_id) {
-            self.broadcast_pointer_expired(expired_id, PointerExpiryControl::DetachAll, context);
-        }
+/// `DispatchPointerExpiredCleanup @ 0x007258D0` with control **0**, as
+/// `FootClass::Crash` calls it directly (`0x004DED4F`), for a stored
+/// object. `Detach_All(false)` ([`Simulation::detach_all`]) ends with the same
+/// announcement. It runs the same `TechnoClass::PointerExpired` body as
+/// the UnInit path over the same registered-object roster. The detaching
+/// object survives, so no House-side BuildConst removal happens here. The
+/// broadcast is the caller's last act ([`CallFollowUp::DetachAllExpired`]),
+/// which its world caller applies right after the call.
+///
+/// **The non-Techno listeners on that roster are control-INSENSITIVE**, read
+/// this session and no longer a residual:
+///
+/// * `WaveClass::PointerExpired @ 0x0075F610` (vtable `0x007F6BF4 + 0x28`)
+///   and `ParticleSystemClass::PointerExpired @ 0x0062FE90` branch on the
+///   control only inside the inherited `ObjectClass` call.
+/// * `AnimClass`'s `+0x28` override is `0x00425150` (vtable
+///   `0x007E3354 + 0x28`; its only xref is that slot). It too forwards the
+///   control to `ObjectClass::PointerExpired` and takes no further branch on
+///   it.
+/// * `BulletClass::PointerExpired @ 0x004684E0` branches on the control only
+///   for its trailing global-vector erase; the `+0x10C` target repair that
+///   substitutes `Get_CellClass` at the expired object's last cell — the arm
+///   `ProjectileStore::pointer_expired` receives — is unguarded.
+/// * `ObjectClass::PointerExpired @ 0x005F5230` gates the `+0x30`
+///   successor relink on a nonzero control. Terrain's retained cell
+///   subsequence follows that gate through the same listener index.
+///
+/// So a torpedo already in flight at a diving submarine falling to the sub's
+/// last cell instead of tracking it is native behavior, not an approximation.
+///
+/// The victim's FootClass parasite forward is control-insensitive too, so a
+/// cloaking host releases its parasite; the rules place the released owner.
+/// `facing`: the reveal direction the caller's lifecycle context carries.
+pub(in crate::sim::world) fn announce_detach_all(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    expired_id: u64,
+    facing: Option<u8>,
+) {
+    if entities.contains(expired_id) {
+        call_follow_ups.push(CallFollowUp::DetachAllExpired {
+            id: expired_id,
+            facing,
+        });
     }
+}
 
+impl Simulation {
     /// Teleport Process7193CC..7193F4 calls Bullet::LoseTarget468430 on every
     /// matching Bullet in reverse construction order, including non-Logic
     /// bullets. Stable IDs retain that construction order in the store.
@@ -1278,7 +1301,7 @@ fn expiry_listener_index<'w>(
 }
 
 impl Simulation {
-    fn broadcast_pointer_expired(
+    pub(in crate::sim::world) fn broadcast_pointer_expired(
         &mut self,
         expired_id: u64,
         control: PointerExpiryControl,

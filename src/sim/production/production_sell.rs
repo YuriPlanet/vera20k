@@ -68,6 +68,8 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::clear_building_damage_fire_slots;
 use crate::sim::ares_tiberium_storage::ares_sale_storage_payout;
 use crate::sim::ares_transports::ares_kick_out_hospital_armory;
+use crate::sim::bomb::bomb_detonates_on_sell;
+use crate::sim::building_upgrades::power_down_building_upgrade;
 use crate::sim::combat::gattling::gattling_stop_sale_loop;
 use crate::sim::combat::{KillCallback, KillSource};
 use crate::sim::components::BuildingDown;
@@ -239,10 +241,18 @@ pub(crate) fn foot_on_sold(
     // RESIDUAL: a blast that destroys the unit ends the sale here; native
     // runs the rest of On_Sold on the destroyed unit. Only Ares sells a
     // Foot, so this whole function runs only while Ares plays.
-    if rules.ares_form()
-        && !sim.bomb_detonate_on_sell(id, rules, context.registry(), context.effects())
-    {
-        return true;
+    if rules.ares_form() {
+        if bomb_detonates_on_sell(&sim.substrate.entities, &sim.interner, id, rules) {
+            sim.bomb_detonate(id, rules, context.registry(), context.effects());
+        }
+        if !sim
+            .substrate
+            .entities
+            .get(id)
+            .is_some_and(|entity| entity.is_object_alive())
+        {
+            return true;
+        }
     }
     let Some(owner) = sim.substrate.entities.get(id).map(|entity| entity.owner()) else {
         return false;
@@ -459,7 +469,21 @@ pub(crate) fn sell_after_owner_change(
             true,
         );
         crate::sim::credit_income::add_credits(&mut sim.houses, owner, refund);
-        let _ = sim.power_down_building_upgrade(id, rules, frame_effects);
+        let _ = power_down_building_upgrade(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.fog,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &sim.map,
+            &mut sim.alpha_shapes,
+            id,
+            rules,
+        );
+        sim.apply_call_follow_ups(rules, frame_effects);
         Simulation::invalidate_house_power(&sim.houses, &mut sim.power_states, owner, true);
     }
     // Literal1 keeps Sell_Back's existing Selling/C4 and Buildup gates.
@@ -589,9 +613,17 @@ pub(crate) fn sell_back(
     if !gates.buildup {
         // Ares BuildingClass_Sell_DetonateNoBuildup (hook 0x4471D5) before
         // the wall's removal; a wall its blast destroys is not removed twice.
-        let destroyed = rules.ares_form()
-            && gates.firestorm_wall
-            && !sim.bomb_detonate_on_sell(id, rules, registry, frame_effects);
+        let mut destroyed = false;
+        if rules.ares_form() && gates.firestorm_wall {
+            if bomb_detonates_on_sell(&sim.substrate.entities, &sim.interner, id, rules) {
+                sim.bomb_detonate(id, rules, registry, frame_effects);
+            }
+            destroyed = !sim
+                .substrate
+                .entities
+                .get(id)
+                .is_some_and(|entity| entity.is_object_alive());
+        }
         if gates.firestorm_wall && !destroyed {
             let mut context = UninitContext::new(rules).with_effects(frame_effects);
             let _ = sim.techno_limbo_with_context(id, context.reborrow());
@@ -988,7 +1020,21 @@ pub fn sell_stage_zero(
         if refund.is_none() {
             return;
         }
-        sim.power_down_building_upgrade(id, rules, frame_effects);
+        power_down_building_upgrade(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.fog,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &sim.map,
+            &mut sim.alpha_shapes,
+            id,
+            rules,
+        );
+        sim.apply_call_follow_ups(rules, frame_effects);
         //44AB0E/44AB1B: only the upgrade arm sets both dirty bytes here.
         Simulation::invalidate_house_power(&sim.houses, &mut sim.power_states, owner, true);
         //44AB22..44AB36: the existing app receiver applies +41A's local-owner
@@ -1277,8 +1323,18 @@ pub(crate) fn sell_complete(
     // Ares BuildingClass_Mi_Selling_DetonatePostBuildup (hook 0x44A1FF),
     // after vt+0xE0. RESIDUAL: a blast that destroys the building ends the
     // sale with no refund; native runs the refund and UnInit on it.
-    if rules.ares_form() && !sim.bomb_detonate_on_sell(id, rules, registry, context.effects()) {
-        return false;
+    if rules.ares_form() {
+        if bomb_detonates_on_sell(&sim.substrate.entities, &sim.interner, id, rules) {
+            sim.bomb_detonate(id, rules, registry, context.effects());
+        }
+        if !sim
+            .substrate
+            .entities
+            .get(id)
+            .is_some_and(|entity| entity.is_object_alive())
+        {
+            return false;
+        }
     }
     sim.lighting_sources.set_building_light_active(id, false);
     //44A215 queries the live receiver's refund;44A21B re-reads its owner.

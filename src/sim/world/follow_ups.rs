@@ -838,6 +838,35 @@ pub(crate) enum CallFollowUp {
     /// ([`Simulation::ares_switch_rubble`]), the caller's last act once it
     /// found one. `registry`: whether the caller passed the overlay types.
     RubbleSwitch { building: u64, registry: bool },
+    /// `DispatchPointerExpiredCleanup @ 0x007258D0` with control 0 for the
+    /// surviving `id` ([`Simulation::broadcast_pointer_expired`]): the last
+    /// act of `Detach_All(false)` and of `FootClass::Crash` (`0x004DED4F`).
+    /// `facing`: the caller's reveal direction, which its lifecycle context
+    /// carried.
+    DetachAllExpired { id: u64, facing: Option<u8> },
+    /// `HouseClass::UpdateOwnedSupers @ 0x0050AF10` for `owner`
+    /// ([`crate::sim::superweapon::update_owned_supers`]), its caller's last
+    /// act: `BuildingClass::PowerDown @ 0x00451690` once a removed upgrade
+    /// provided a Super, and the Building destructor's provider recheck
+    /// (`0x0043BE47..0x0043BEF0`).
+    OwnedSupers { owner: InternedId },
+    /// `UnitClass::Deploy` (`0x007393C0`, [`Simulation::deploy_mcv`]) of the
+    /// MCV `id` whose deploy is pending, the last act of the MCV receiver in
+    /// `UnitClass::Per_Cell_Process` (`0x00739EEC..0x00739EF8`). `registry`:
+    /// whether the caller passed the overlay types.
+    McvDeploy { id: u64, registry: bool },
+    /// A Building's Mission_Attack FireAt (`0x0044B6D0`) of `weapon` at
+    /// `target` ([`Simulation::commit_fire_visit`]), its callee's last act.
+    /// With no `target`, a shot of the upgrade loop (`0x0044B2BC..0x0044B2F7`),
+    /// which reloads the TarCom for each FireAt (`0x0044B2DD`, `0x0044B6C7`):
+    /// the note reads it when it applies and fires nothing without one.
+    /// `registry`: whether the caller passed the overlay types.
+    BuildingFireAt {
+        id: u64,
+        weapon: i32,
+        target: Option<crate::sim::combat::TargetKind>,
+        registry: bool,
+    },
 }
 
 /// A call that ends an object's life, which a callee leaves for its world
@@ -1088,7 +1117,11 @@ impl CallFollowUp {
             | Self::LogicDetonation { .. }
             | Self::SendPlanes { .. }
             | Self::KillPassengers { .. }
-            | Self::RubbleSwitch { .. } => None,
+            | Self::RubbleSwitch { .. }
+            | Self::DetachAllExpired { .. }
+            | Self::OwnedSupers { .. }
+            | Self::McvDeploy { .. }
+            | Self::BuildingFireAt { .. } => None,
         }
     }
 }
@@ -1998,6 +2031,45 @@ impl Simulation {
                         let _ = self.ares_switch_rubble(
                             building,
                             &switch,
+                            rules,
+                            registry,
+                            frame_effects,
+                        );
+                    }
+                }
+                CallFollowUp::DetachAllExpired { id, facing } => self.broadcast_pointer_expired(
+                    id,
+                    super::lifecycle::PointerExpiryControl::DetachAll,
+                    super::UninitContext::new(rules)
+                        .with_unlimbo_facing(facing)
+                        .with_effects(frame_effects),
+                ),
+                CallFollowUp::OwnedSupers { owner } => {
+                    crate::sim::superweapon::update_owned_supers(self, rules, owner, frame_effects);
+                }
+                CallFollowUp::McvDeploy { id, registry } => {
+                    let registry = registry.then(|| rules.overlay_registry());
+                    let _ = self.deploy_mcv(id, rules, registry, frame_effects);
+                }
+                CallFollowUp::BuildingFireAt {
+                    id,
+                    weapon,
+                    target,
+                    registry,
+                } => {
+                    let target = target.or_else(|| {
+                        self.substrate
+                            .entities
+                            .get(id)
+                            .and_then(|entity| entity.attack_target.target())
+                    });
+                    if let Some(target) = target {
+                        let registry = registry.then(|| rules.overlay_registry());
+                        let _ = self.commit_fire_visit(
+                            crate::sim::combat::world_fire::FireVisit::Building {
+                                id,
+                                shot: crate::sim::combat::BuildingShot::Mission { weapon, target },
+                            },
                             rules,
                             registry,
                             frame_effects,
