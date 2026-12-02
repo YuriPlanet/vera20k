@@ -38,7 +38,7 @@ DontScore=yes              ; ... as does any DontScore/Insignificant type
 |---|---|---|---|
 | （助手） | `10076660` | Helpers::Alex::getCellSpreadItems | 移植：空中 FootClass 传球和半距离 |
 | （助手） | `10062980` | EMPulse::EnableEMPEffect2 | 移植：团队、重选、重生和奴隶更新 |
-| （助手） | `10062650` | EMPulse::DisableEMPEffect2 | 移植：生成和从属更新；它的 Foot 恢复是EMP尾部的主人 |
+| （助手） | `10062650` | EMPulse::DisableEMPEffect2 | 移植：生成和从属更新；它的 Foot 恢复是 EMP 尾部的所有者 |
 | （助手） | `10063070` | EMPulse::updateSpawnManager | 移植 |
 | `6EB432` | `1003A180` | TeamClass_AttackedBy_Retaliate | 移植 |
 | `506306` | `10023860` | HouseClass_FindPlaceToBuild_Evaluate | 移植（没有 Ares 的游戏保留 `CloakGenerator=` 的普通键） |

@@ -53,7 +53,7 @@ SuperWeapon=ExampleStrike
 
 共享解析器可识别已安装的 Ares 表的 21 种模式名称。这并不是说每个选择器都已实现：Stealth、Base、MultiMissile、EnemyBase 和 LightningRandom 仍然拒绝选择。二级防守首选单位作家也正在等待中。原版重定向的超级武器保留其现有调度，直到其 Ares 依赖项被移植。生产路径重点关注 PsychicDominator 选择，包括第一最大联系、指定/禁止和排队拒绝。
 
-## 港口来源
+## 移植来源
 
 最初的实现和报告的 ra2-mono 端口由 **baixiong443** 完成。贡献者将早期来源标识为 `src/Ra2.Logic/Domains/SupportSuperweapons/SuperweaponTargetPreflight.cs`，在 ra2-mono commit `299548d1` 处使用 SHA-256 `CEF5E67CE6EE0B8D09CEB193D474A5C23F36CDBA619249D791DD262C99ECF4D7`，并在 VERA 的 GPLv3 下贡献了此更改。该捐助者储存库在审查期间不可用；其内容、哈希值和历史记录尚未经过独立验证。下面的映射记录了贡献者的归属。审查使用了提交的 Rust、其生产消费者和可用的官方 Ares 来源。
 

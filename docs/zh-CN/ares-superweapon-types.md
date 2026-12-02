@@ -233,5 +233,5 @@ CreateWithDroppod 提供了 Foot gamemd 的 DropPod 运动，搭载在它自己�
 
 - 负的 DropPod 计数本机会循环约 2^32 次尝试；维拉什么也没做。
 - CreateWithDroppod 的 SetDestination 仅运行 Foot tail（NavCom 和 pod 的 Move_To），而不运行类 setter 的序言； `Teleporter=` 单位的设定分支未被占用。它的 See(0, 0) 重复了 Unlimbo 的揭示。
-- 当吊舱飞行时，Is_Moving、层和任务的 Move_To 到达 Foot 自己的Locomotor，该Locomotor本身保持悬浮状态并且未被询问；发现空中目标的守卫可以留下驾驶目的地。
+- 当吊舱飞行时，Is_Moving、层和任务的 Move_To 到达 Foot 自己的Locomotor，该Locomotor本身保持悬浮状态并且未被询问；发现空中目标的守卫可以留下 `Drive` 目的地。
 - 超过 `DropPod=` 末尾的着陆（没有项目 0，或者远端条目没有项目 1）本身读取超出范围； VERA 显示没有 pod。

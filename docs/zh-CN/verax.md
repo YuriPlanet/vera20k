@@ -14,7 +14,7 @@ VeraX 是 VERA20K 自己的第一方扩展命名空间，独立于 Ares、Phobos
 cargo run --release --bin vera20k --features verax
 ```
 
-`verax` 功能目前仅编译冲突地图热重载。 Ctrl+D 智能命令（以前称为 AutoLoad）现在是每个版本中的第一方便利功能。 “起源和相关的第一方作品”中的半透明雾和高地势建筑电梯选项以及人行道覆盖是相邻的 VERA 作品，而不是 VeraX 功能。
+`verax` 功能目前仅编译冲突地图热重载。 Ctrl+D 智能命令（以前称为 AutoLoad）现在是每个版本中的第一方便利功能。 “起源和相关的第一方作品”中的半透明雾和高地势建筑抬升选项以及人行道覆盖是相邻的 VERA 作品，而不是 VeraX 功能。
 
 ## AutoLoad（已移出 VeraX）
 

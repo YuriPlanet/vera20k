@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-游戏外的启动器以 `-SPAWN` 和 `spawn.ini` 开始比赛。在此之前，无头命令会回答该启动所需的内容：版本说明这是哪个版本，探针说明该安装的启动要检查什么，而 random-map 命令会创建随机地图房间的文件。探针和随机映射命令在 `config.toml` 命名为游戏文件夹的文件夹中运行；该版本不需要。每个都不打开窗口，在 stdout 上打印一行 JSON 并退出 0；失败时，它会以非零值退出，原因在 stderr 上。浏览器包将它们导出为函数 ([Wasm guide](../wasm.md))。
+游戏外的启动器以 `-SPAWN` 和 `spawn.ini` 开始比赛。在此之前，无头命令会回答该启动所需的内容：版本说明这是哪个版本，探针说明该安装的启动要检查什么，而 random-map 命令会创建随机地图房间的文件。探针和随机地图命令在 `config.toml` 命名为游戏文件夹的文件夹中运行；该版本不需要。每个都不打开窗口，在 stdout 上打印一行 JSON 并退出 0；失败时，它会以非零值退出，原因在 stderr 上。浏览器包将它们导出为函数 ([Wasm guide](../wasm.md))。
 
 ## 版本 <a id="version"></a>
 
@@ -34,7 +34,7 @@ vera20k --probe --version
 vera20k --probe [--ra2-dir <dir>] [--map <map-file>] [--mod <folder> | --no-mod] [--ares Auto|On|Off]
 ```
 
-它报告多人游戏 `version` (`[Settings] ExpectedVersion`) 及其部分（`build_identity`，[Version](#version) 打印它）、默认模式的 `rules_digest` (`ExpectedRulesDigest`) 以及 `game_modes` 中每个加载模式的摘要、给定的 `map` (`file`、`byte_length`、`source_sha256` ) `ExpectedMapDigest`、`effective_digest`)及其`max_start_waypoints`、`Side=`值(`countries`)、`Color=`值(`colors`)、`campaigns`单人游戏启动可能会启动，以及`"generate_map": true`（当构建具有下面的随机映射命令时）。没有它的构建缺少该字段，并且会为 `--generate-map` 启动游戏，因此请先检查它。 `max_offline_houses` 是最多容纳 1 人且没有 `[Relay]` 区域座位的发射，120 个，就像离线遭遇战一样：`AIPlayers` 最多 119 个，AI 排 `Multi2` 到 `Multi120`，开始 (`[SpawnLocations]`) 和 `[HouseTeams]` 数字 0 到 119。其他发射座位最多 30 个阵营，开始和团队 0 到29. 每次发射时缺乏现场座位的构建 30。 `"shared_starts": true` 表示构建读取[shared starts](#shared-starts)；没有它的构建缺乏领域并且拒绝共享开始。游戏文件夹来自`config.toml`除非`--ra2-dir`命名一个，mod来自`config.toml`除非`--mod`或`--no-mod`选择，Ares设置来自VERA.INI除非`--ares`命名一个`spawn.ini`的`[Settings] Ares=`将，[RA2 Mode](ra2-mode.md)来自VERA.INI或`-ra2`作为游戏接受它； `--generate-map` 以同样的方式采用 RA2 模式。在浏览器中，`probe(map_name)` 返回相同的 JSON 文本。
+它报告多人游戏 `version` (`[Settings] ExpectedVersion`) 及其部分（`build_identity`，[Version](#version) 打印它）、默认模式的 `rules_digest` (`ExpectedRulesDigest`) 以及 `game_modes` 中每个加载模式的摘要、给定的 `map` (`file`、`byte_length`、`source_sha256` ) `ExpectedMapDigest`、`effective_digest`)及其`max_start_waypoints`、`Side=`值(`countries`)、`Color=`值(`colors`)、`campaigns`单人游戏启动可能会启动，以及`"generate_map": true`（当构建具有下面的随机地图命令时）。没有它的构建缺少该字段，并且会为 `--generate-map` 启动游戏，因此请先检查它。 `max_offline_houses` 是最多容纳 1 人且没有 `[Relay]` 区域座位的发射，120 个，就像离线遭遇战一样：`AIPlayers` 最多 119 个，AI 排 `Multi2` 到 `Multi120`，开始 (`[SpawnLocations]`) 和 `[HouseTeams]` 数字 0 到 119。其他发射座位最多 30 个阵营，开始和团队 0 到29. 每次发射时缺乏现场座位的构建 30。 `"shared_starts": true` 表示构建读取[shared starts](#shared-starts)；没有它的构建缺乏领域并且拒绝共享开始。游戏文件夹来自`config.toml`除非`--ra2-dir`命名一个，mod来自`config.toml`除非`--mod`或`--no-mod`选择，Ares设置来自VERA.INI除非`--ares`命名一个`spawn.ini`的`[Settings] Ares=`将，[RA2 Mode](ra2-mode.md)来自VERA.INI或`-ra2`作为游戏接受它； `--generate-map` 以同样的方式采用 RA2 模式。在浏览器中，`probe(map_name)` 返回相同的 JSON 文本。
 
 模式目录是所选模组的`[Files] Modes`，默认为`MPModesMD.ini`。当探测器的类支持遭遇战时，探测器的默认值为加载模式 1，否则首先加载遭遇战模式。对于选择另一个`GameMode` 的启动，请使用来自`game_modes` 的该行摘要。自定义 ID 也会被报告；如果目录没有模式 1，启动器必须在 `spawn.ini` 中显式命名其选择的 id。
 
@@ -86,7 +86,7 @@ vera20k --generate-map (--code <VR1-…> | --sed <file>) --output <map-file> [--
 | `VeraFair` | `yes` 公平开始 |
 | `Ruggedness`, `WaterAmount`, `Tiberium`, `TiberiumLayout`, `Vegetation`, `Resources`, `Time`, `Accessibility`, `RegionSize` | 可选，作为对话框的滑块 |
 
-当对话框限制超出范围的数字时，它们也会被限制。另一个地形，Urban Presence (`VeraUrban`) 和[Extras](random-map-extras.md) 目前被拒绝，一张无法放置所有玩家的地图也是如此。生成使用与探测相同的默认模式及其规则。如果该模式不允许随机映射，则生成报告模式 ID 并拒绝请求。
+当对话框限制超出范围的数字时，它们也会被限制。另一个地形，Urban Presence (`VeraUrban`) 和[Extras](random-map-extras.md) 目前被拒绝，一张无法放置所有玩家的地图也是如此。生成使用与探测相同的默认模式及其规则。如果该模式不允许随机地图，则生成报告模式 ID 并拒绝请求。
 
 它将地图写入`--output`，仅在新文件完成后替换该文件：名为`Random Map <seed>` 的多人游戏地图及其预览和开始标题。然后它打印
 
@@ -96,7 +96,7 @@ vera20k --generate-map (--code <VR1-…> | --sed <file>) --output <map-file> [--
 
 `code` 是此构建编写的选项代码，`sha256` 小写十六进制的文件摘要，`seed` 选项的种子（Fair Starts 可能从较晚的版本构建了地图），`players` 地图保存的起始位置，这是选项的玩家数量。
 
-该文件仅取决于选项、此构建的生成器和游戏文件，因此相同的输入在 Windows、macOS、Linux 和浏览器中生成相同的字节。模组的文件会改变它：房间通过`--no-mod`。 VERA.INI 的 Ares 设置和选项开关不会被读取。另一个 VERA 版本可能会从相同的代码创建另一个映射，然后摘要检查会报告该映射。
+该文件仅取决于选项、此构建的生成器和游戏文件，因此相同的输入在 Windows、macOS、Linux 和浏览器中生成相同的字节。模组的文件会改变它：房间通过`--no-mod`。 VERA.INI 的 Ares 设置和选项开关不会被读取。另一个 VERA 版本可能会从相同的代码创建另一张地图，然后摘要检查会报告该地图。
 
 在浏览器中，`generate_map(input)` 获取代码或 `.SED` 文本并返回`{ report, bytes }` 的Promise：`report` 是上面的 JSON 行，`bytes` 是文件。它读取使用 `import_file` 导入的原版文件，而不是 mod，并使用 `Error` 拒绝并说明问题所在。在启动之前或启动之间调用它，如 `probe`。在线程包上，一旦主机等待`initThreadPool`，它就会在池工作线程上运行，并且页面的线程继续；否则它会在页面的线程上运行，并一直保留该线程直到制作地图。
 

@@ -35,8 +35,8 @@ lang: zh-CN
 | `0x62DF05`（构造函数结束`0x0062DC50`） | `10028D10` -> `100267E0` | 从类型所持有的粒子中选取模式 | ported: `AresParticleSystemExt::for_system`, `Simulation::spawn_particle_system` |
 | `0x62FD60`（AI入口，至其`ret``0x62FE43`） | `100290D0` -> `10026C70` | `UpdateSpark`、`UpdateRailgun` 或 `UpdateSmoke`，然后是原版生命周期计数，只有在其记录也消失后才退役已完成的系统 | ported: `system_ai::tick_particle_system`, `ares_system::update`; the stock tail `finish_system_visit` counts the records |
 | `0x62E380`（SpawnParticle 条目，至`0x62E428`） | `100290B0` | 这样的系统不构造 ParticleClass | ported: `spawn::spawn_particle` |
-| `0x62E2AD` in DrawIt `0x0062E280` | `10029050` | 一帧灯统计Spark/Railgun记录； `ParticleCap=0` 没有给出 | ported: `combat_lights::particle_system_light` |
-| `0x6D9427` 空气层之后 | `10029100` -> `10026760` -> `10026430` | Draws every system's records in array order when Detail is above 0 and `RulesExt::DetailsCurrentlyEnabled`: points for sparks and railgun records (A and Z tests as the stock point), skipped on shroud under FogOfWar; the type's SHP frame `State` for smoke records | ported (client): `instances::particles::build_ares_particle_draws`, after every Air member |
+| `0x62E2AD` in DrawIt `0x0062E280` | `10029050` | 单帧光照统计 Spark/Railgun 记录； `ParticleCap=0` 没有给出 | ported: `combat_lights::particle_system_light` |
+| `0x6D9427` 在 `Air` 层之后 | `10029100` -> `10026760` -> `10026430` | Draws every system's records in array order when Detail is above 0 and `RulesExt::DetailsCurrentlyEnabled`: points for sparks and railgun records (A and Z tests as the stock point), skipped on shroud under FogOfWar; the type's SHP frame `State` for smoke records | ported (client): `instances::particles::build_ares_particle_draws`, after every Air member |
 | `0x62E26B`, `0x62FF20`, `0x630088`, `0x630090`, `0x6300F3` | `10028D30`, `10028E80`, `10028D70`, `10028EC0` | 释放、保存和加载扩展 | 移植：该领域下降并与其系统系列化 |
 | `0x72590E` in `DispatchPointerExpiredCleanup` `0x007258D0` | `10028FD0` | 过期的粒子将从其自己的系统向量中删除，并跳过广播的其余部分 | 等效：只有其系统在 VERA 的侦听器索引中命名一个粒子，而跳过的侦听器（逻辑、战术、选择、炸弹、神风特攻队、盘式激光器）永远不会持有一个 |
 
