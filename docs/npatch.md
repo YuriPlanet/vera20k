@@ -334,6 +334,15 @@ The sections follow the behavior chains of #3024.
   `TechnoTypeClass::Cost_Of` (0x00711F00) picks the UnitsCostBonus slot by
   RTTI and has no organic arm, so `FactoryPlant` multiplied them too; NPatch
   keeps the country's `Cost*Mult` and drops the plant factor.
+- #2954 (NPExt changelog item 49): a war factory still being built
+  (`Building+534` is 0) holds its finished vehicle instead of emitting it.
+  Native `Factory_AI` gates only starting production, and the exit
+  (`BuildingClass::Exit_Object @ 0x00443C60`) and the Strip `PLACE` tail had
+  no construction admission, so the vehicle left the unfinished factory into
+  its own footprint and stuck. The hold covers a `WeaponsFactory=` producer
+  only; cloning vats, hospitals, armories, transports and reinforcement exits
+  keep every native admission, and a manual `PLACE` keeps the finished object
+  held for a later exit.
 
 ### Movement, crash, ejection, garrison and lifecycle
 

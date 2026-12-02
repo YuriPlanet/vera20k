@@ -834,3 +834,65 @@ fn an_airfield_puts_each_aircraft_it_builds_on_its_own_pad() {
         assert_eq!(pad.seldom.radio_contacts.slot(slot), Some(built));
     }
 }
+
+/// NPatch bug-fix item 49 (#2954): a manual PLACE from a war factory that is
+/// still constructing is refused before the selector's accept/refund tail,
+/// so the finished vehicle remains held instead of being released.
+#[test]
+fn npatch_manual_place_holds_an_unfinished_war_factory_product() {
+    let mut sim = placement_sim();
+    let mut rules = super::tests::factory_rules();
+    rules.set_npatch_fixes_for_test(true);
+    let grid = PathGrid::new(64, 64);
+    sim.install_fixture_path_grid(Some(&grid));
+
+    super::tests::spawn_structure(&mut sim, &rules, 1, "Americans", "GAWEAP", 10, 10);
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .building_body_mut_for_test()
+        .unwrap()
+        .set_state_for_test(0);
+    let americans = sim.interner.intern("Americans");
+    sim.production.set_primary_factory_for_test(1);
+
+    super::tests::arm_build_via(
+        &mut sim,
+        &rules,
+        "Americans",
+        "MTNK",
+        ProductionCategory::Vehicle,
+        0,
+    );
+    let held = super::lifecycle_tests::held_id(&sim, americans, ProductionCategory::Vehicle);
+    assert!(
+        sim.production
+            .factories_mut()
+            .test_arm_ready(americans, ProductionCategory::Vehicle)
+    );
+
+    let refusal = place_production_with_overlays(
+        &mut sim,
+        &rules,
+        "Americans",
+        ProductionPlacement::Mobile {
+            category: ProductionCategory::Vehicle,
+        },
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_eq!(
+        refusal,
+        Err(crate::sim::command::CommandRefusal::CannotPlace)
+    );
+    assert!(
+        sim.substrate
+            .entities
+            .get(held)
+            .unwrap()
+            .lifecycle
+            .in_limbo(),
+        "the finished vehicle stays held"
+    );
+}

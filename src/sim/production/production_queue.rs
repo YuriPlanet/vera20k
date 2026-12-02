@@ -254,6 +254,26 @@ pub fn dispatch_production_changes_for_tests(sim: &mut Simulation, rules: &RuleS
     spawned
 }
 
+/// NPatch bug-fix item 49 (#2954): the exit owner runs before native
+/// Factory_AI's constructing gate, so a war factory still under construction
+/// (`Building+534` is 0) emitted its finished vehicle into its own footprint.
+/// Only a war factory is held; cloning vats, hospitals, armories, transports
+/// and reinforcement exits keep every native admission.
+pub(in crate::sim) fn npatch_holds_unfinished_factory(
+    sim: &Simulation,
+    rules: &RuleSet,
+    producer: u64,
+) -> bool {
+    rules.npatch_fixes()
+        && sim.substrate.entities.get(producer).is_some_and(|entity| {
+            entity.in_construction_bstate()
+                && sim
+                    .interner
+                    .object_type(entity.type_ref(), rules)
+                    .is_some_and(|object| object.weapons_factory)
+        })
+}
+
 /// BuildingClass::ExitObject_Main443C60 for one retained object.
 /// Human House PLACE and AI Building::Factory_AI use this same exit owner;
 /// their refund/retry/release policies remain with their respective callers.
@@ -270,6 +290,11 @@ pub(in crate::sim) fn exit_produced_object(
 ) -> crate::sim::ai_base_building::BuildingExit {
     use crate::sim::ai_base_building::{self, BuildingExit};
     use crate::sim::ai_unit_choice::UnitChoiceKind;
+    // NPatch item 49 (#2954): an unfinished war factory holds its finished
+    // vehicle instead of emitting it. The caller's retry policy keeps it.
+    if npatch_holds_unfinished_factory(sim, rules, producer_id) {
+        return BuildingExit::TryLater;
+    }
     let Some(entity) = sim.substrate.entities.get_mut(stable_id) else {
         return BuildingExit::Failed;
     };
