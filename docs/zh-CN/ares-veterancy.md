@@ -12,28 +12,28 @@ lang: zh-CN
 
 ```ini
 [AudioVisual]
-VeteranFlashTimer=0                ; a veteran's flash (elite: EliteFlashTimer)
+VeteranFlashTimer=0                老兵闪光（精英：EliteFlashTimer）
 
 [APC]                              ; any TechnoType
-Promote.VeteranType=APC2           ; converted in place on promotion
-Promote.VeteranExperience=0.5      ; added after a conversion, capped
-Promote.IncludePassengers=yes      ; trainable passengers share the rank
-Promote.VeteranFlash=10            ; also Promote.EliteType/Experience/Flash
+Promote.VeteranType=APC2           晋升时原地转换
+Promote.VeteranExperience=0.5      转换后加上，有上限
+Promote.IncludePassengers=yes      可训练乘客共享该等级
+Promote.VeteranFlash=10            还有 Promote.EliteType/Experience/Flash
 EVA.VeteranPromoted=none           ; default EVA_UnitPromoted
 Experience.PromotePassengers=yes   ; also FromPassengers, PassengerModifier,
 Experience.SpawnModifier=1.0       ;   SpawnOwnerModifier, MindControl*Modifier,
 Experience.FromAirstrike=no        ;   FromAirstrike, AirstrikeModifier
-BuildTime.Speed=0.5                ; also Cost, LowPowerPenalty, MinLowPower,
+BuildTime.Speed=0.5                还有 Cost、LowPowerPenalty、MinLowPower、
 FactoryPlant.Multiplier=1.0        ;   MaxLowPower, MultipleFactory
 Cloneable=yes
-ClonedAt=NACLON                    ; else vats (infantry) or CloningFacility
+ClonedAt=NACLON                    否则培养槽（步兵）或克隆设施
 ClonedAs=INIT
 
 [ACAD]                             ; BuildingType
-Academy.InfantryVeterancy=1.0      ; also Aircraft/Vehicle/BuildingVeterancy
+Academy.InfantryVeterancy=1.0      还有 Aircraft/Vehicle/BuildingVeterancy
 Academy.Types=E1                   ; empty: every type
 Academy.Ignore=E2
-CloningFacility=yes                ; clones vehicles of its Naval=
+CloningFacility=yes                克隆其 Naval= 的载具
 ```
 
 ## VERA20K 拥有它的地方

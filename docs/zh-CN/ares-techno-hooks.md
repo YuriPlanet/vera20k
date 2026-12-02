@@ -12,15 +12,15 @@ lang: zh-CN
 
 ```ini
 [MyTank]                     ; TechnoType
-TurretROT=4                  ; secondary (turret) turn rate, else ROT
-Passengers.BySize=no         ; the hold counts heads, not Size=
-ImmuneToBerserk=yes          ; overrides ImmuneToPsionics vs Psychedelic
+TurretROT=4                  次要（炮塔）转向速率，否则用 ROT
+Passengers.BySize=no         货舱按人头计数，而不是 Size=
+ImmuneToBerserk=yes          覆盖 ImmuneToPsionics 对 Psychedelic 的判断
 VeteranAbilities=RADIMMUNE   ; also POISONIMMUNE, PSIONICWEAPONIMMUNE
-DeployDir=2                  ; 0..7, the facing a DeployingAnim deployer takes
-VoiceRepair=MyRepairVoice    ; attack voice of a repairing weapon
-GapRadiusInCells=10          ; read as a whole int
-SuperGapRadiusInCells=12     ; read as a whole int
-HasSpotlight=yes             ; any Techno, made at Unlimbo
+DeployDir=2                  0..7，DeployingAnim 部署者采用的面朝
+VoiceRepair=MyRepairVoice    修理武器的攻击语音
+GapRadiusInCells=10          按整数读取
+SuperGapRadiusInCells=12     按整数读取
+HasSpotlight=yes             任意 Techno，在 Unlimbo 时创建
 ```
 
 ## 治疗单位
@@ -60,13 +60,13 @@ ReceiveDamage 的报复会打开骑乘攻击者的敞篷运输载具（1004AD10�
 
 ```ini
 [General]
-TeamRetaliate=no              ; read, not consumed (see below)
+TeamRetaliate=no              已读取，未消费（见下）
 AIFriendlyDistance=           ; unset: AISafeDistance
-StartInMultiplayerUnitCost=   ; unset: the average cost
+StartInMultiplayerUnitCost=   未设置：平均成本
 EnemyWrench=yes
 [AudioVisual]
 DiskLaserAnimEnabled=no
-InfantryElectrocuted=         ; Find only; unset: ELECTRO, else AnimTypes[1]
+InfantryElectrocuted=         仅 Find；未设置：ELECTRO，否则 AnimTypes[1]
 ```
 
 ### VERA20K 拥有它们的地方

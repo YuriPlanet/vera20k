@@ -12,22 +12,22 @@ lang: zh-CN
 
 ```ini
 [GAPILL]                        ; rulesmd.ini BuildingType
-SolidHeight=2                   ; levels of 256 leptons over the cell floor
-                                ;   that stop shots; 0 (default) never,
-                                ;   negative: the type's art Height=
-SolidLevel=1                    ; the projectile SolidLevel= that pierces it
+SolidHeight=2                   地面上方 256 缇的层数
+;   阻挡射击；0（默认）永不，
+;   负数：该类型 art 的 Height=
+SolidLevel=1                    穿透它的抛射物 SolidLevel=
 
-[GAPILLART]                     ; artmd.ini, the type's Image=
-SolidHeight=2                   ; the Ares <= 0.9 place; rules wins
+[GAPILLART]                     artmd.ini，该类型的 Image=
+SolidHeight=2                   Ares <= 0.9 的位置；rules 优先
 
 [Cannon]                        ; projectile
-SubjectToBuildings=yes          ; buildings on the line block the shot
-SolidLevel=1                    ; pierces enemy buildings up to this level
-BallisticScatter.Min=0.5        ; cells; FireAt's scatter magnitude bounds
-BallisticScatter.Max=1.5        ;   (Inaccurate=yes Arcing=yes)
+SubjectToBuildings=yes          线上的建筑阻挡射击
+SolidLevel=1                    穿透敌方建筑到此等级
+BallisticScatter.Min=0.5        格；FireAt 的散布幅度界限
+BallisticScatter.Max=1.5          （Inaccurate=yes Arcing=yes）
 
 [CombatDamage]
-AlliedSolidTransparency=yes     ; buildings let their owner's allies through
+AlliedSolidTransparency=yes     建筑放行其所有者的盟友
 ```
 
 ## VERA20K 拥有它的地方

@@ -12,27 +12,27 @@ lang: zh-CN
 
 ```ini
 [WarheadType]                       ; rulesmd.ini
-Crit.Chance=5%                      ; per-hit chance (also an absolute number)
-Crit.ExtraDamage=50                 ; extra damage on a critical
+Crit.Chance=5%                      每次命中的概率（也可为绝对数）
+Crit.ExtraDamage=50                 暴击时的额外伤害
 Crit.ExtraDamage.ApplyFirepowerMult=no
-Crit.Warhead=                       ; a second warhead detonated on the target
-Crit.Warhead.FullDetonation=no      ; full cell spread instead of one target
-Crit.AnimList=                      ; animations, one plays on a critical
-Crit.AnimList.PickRandom=no         ; pick one instead of the first alive
-Crit.AnimList.CreateAll=no          ; create every listed animation
-Crit.AnimOnAffectedTargets=no       ; play on each affected target instead
-Crit.ActiveChanceAnims=             ; anims shown while the chance is armed
+Crit.Warhead=                       在目标上再引爆一个弹头
+Crit.Warhead.FullDetonation=no      整格扩散，而不是单个目标
+Crit.AnimList=                      动画，暴击时播放一个
+Crit.AnimList.PickRandom=no         随机选一个，而不是第一个存活的
+Crit.AnimList.CreateAll=no          创建列表中所有动画
+Crit.AnimOnAffectedTargets=no       改为在每个受影响目标上播放
+Crit.ActiveChanceAnims=             概率待命时显示的动画
 Crit.ApplyChancePerTarget=no        ; [CombatDamage]
 Crit.SuppressWhenIntercepted=no     ; [CombatDamage]
 ApplyPerTargetEffectsOnDetonate=no  ; [CombatDamage]
 
 [TANK]
-ImmuneToCrit=no                     ; TechnoType never takes a critical
-VeteranAbilities=CRITCHANCE         ; rank ability: +[General] VeteranCritChance
-EliteAbilities=CRITCHANCE           ; (RELOAD/EMPTY_RELOAD/RANGE/CRITIMMUNE parse too)
+ImmuneToCrit=no                     TechnoType 永不受到暴击
+VeteranAbilities=CRITCHANCE         等级能力：+[General] VeteranCritChance
+EliteAbilities=CRITCHANCE           （RELOAD/EMPTY_RELOAD/RANGE/CRITIMMUNE 也可解析）
 
 [General]
-VeteranCritChance=0.05              ; the rank ability's per-rank bonus
+VeteranCritChance=0.05              该等级能力的每级加成
 ```
 
 `CRITCHANCE`是等级能力标记，每等级将航母的暴击率提高`[General] VeteranCritChance`； `CRITIMMUNE`、`RELOAD`、`EMPTY_RELOAD` 和`RANGE` 一起解析，但只有`CRITCHANCE` 和`CRITIMMUNE` 在这条链上有消费者。

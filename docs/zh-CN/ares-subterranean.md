@@ -12,16 +12,16 @@ lang: zh-CN
 
 ```ini
 [DIGGER]                                              ; rulesmd.ini VehicleType
-Locomotor={4A582743-9839-11D1-B709-00A024DDAFD1}      ; Tunnel (Phobos alias: Tunnel)
+Locomotor={4A582743-9839-11D1-B709-00A024DDAFD1}      Tunnel（Phobos 别名：Tunnel）
 MovementZone=Subterannean
-ROT=8                                                 ; dig-in/dig-out time is 64/ROT frames
+ROT=8                                                 掘入/掘出时间为 64/ROT 帧
 
 [General]
-TunnelSpeed=1        ; scales the sink and rise speed, divides the dig-in time (default 1.0)
+TunnelSpeed=1        缩放下沉与上升速度，除掘入时间（默认 1.0）
 
 [AudioVisual]
-DigSound=...         ; played as the unit digs in and out (retail: the nuke siren)
-Dig=...              ; anim spawned as it digs in and out (retail: unset)
+DigSound=...         单位掘入掘出时播放（原版：核弹警报）
+Dig=...              掘入掘出时生成的动画（原版：未设置）
 ```
 
 在 VERA20K 中，`MovementZone=Subterranean` 是原版拼写`MovementZone=Subterannean` 的别名。
@@ -46,10 +46,10 @@ Dig=...              ; anim spawned as it digs in and out (retail: unset)
 
 ```ini
 [DIGGER]
-DigInSound=...    ; replaces DigSound while digging in; `none` silences it
-DigOutSound=...   ; replaces DigSound while surfacing
-DigIn=...         ; replaces Dig while digging in; `none` spawns nothing
-DigOut=...        ; replaces Dig while digging out
+DigInSound=...    掘入时替换 DigSound；`none` 静默
+DigOutSound=...   上浮时替换 DigSound
+DigIn=...         掘入时替换 Dig；`none` 不生成
+DigOut=...        掘出时替换 Dig
 ```
 
 未设置的键保留 `[AudioVisual]` 值。Ares还将没有目的地的挖掘变成立即停止，而不是转向地图原点。

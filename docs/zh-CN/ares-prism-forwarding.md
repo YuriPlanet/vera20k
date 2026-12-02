@@ -12,19 +12,19 @@ lang: zh-CN
 
 ```ini
 [ATESLA]                                ; BuildingType
-PrismForwarding=yes                     ; yes, no, forward (support only), attack (fire only);
-                                        ; [General]PrismType starts at yes
-PrismForwarding.Targets=ATESLA          ; types it may support; default its own type
-PrismForwarding.MaxFeeds=8              ; towers that may feed it; else PrismSupportMax; <0 none
-PrismForwarding.MaxChainLength=1        ; links behind a firing tower of this type; <0 none
-PrismForwarding.MaxNetworkSize=8        ; towers one shot recruits; else PrismSupportMax; <0 none
-PrismForwarding.SupportModifier=150     ; percent its support adds; else PrismSupportModifier
-PrismForwarding.DamageAdd=0             ; flat damage its support (or shot) adds
-PrismForwarding.Intensity=-2            ; supported beam thickness: <0 absolute, >0 per link
-PrismForwarding.ChargeDelay=1           ; frames per link behind it before charging (at least 1)
-PrismForwarding.ToAllies=no             ; may support allied towers
-PrismForwarding.BreakSupport=no         ; a charging supporter may still fire itself
-PrismForwarding.SupportWeapon=SupBeam   ; written to the first free slot of 2..17
+PrismForwarding=yes                     yes、no、forward（仅支援）、attack（仅开火）；
+; [General]PrismType 起始为 yes
+PrismForwarding.Targets=ATESLA          可支援的类型；默认自身类型
+PrismForwarding.MaxFeeds=8              可喂给它的塔；否则 PrismSupportMax；<0 无
+PrismForwarding.MaxChainLength=1        此类型开火塔身后的链接；<0 无
+PrismForwarding.MaxNetworkSize=8        一发招募的塔；否则 PrismSupportMax；<0 无
+PrismForwarding.SupportModifier=150     其支援增加的百分比；否则 PrismSupportModifier
+PrismForwarding.DamageAdd=0             其支援（或射击）增加的固定伤害
+PrismForwarding.Intensity=-2            被支援光束的粗细：<0 绝对值，>0 每条链接
+PrismForwarding.ChargeDelay=1           身后每条链接充能前的帧数（至少 1）
+PrismForwarding.ToAllies=no             可以支援盟友的塔
+PrismForwarding.BreakSupport=no         充能中的支援者仍可自己开火
+PrismForwarding.SupportWeapon=SupBeam   写入 2..17 的第一个空槽
 PrismForwarding.EliteSupportWeapon=     ; same, elite array
 ```
 

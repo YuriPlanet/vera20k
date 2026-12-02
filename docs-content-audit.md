@@ -35,6 +35,7 @@
 - 术语表统一：德语 399 处（`Staffel`→`Relay-Server`、`Bewegungsapparat`→`Locomotor`、`Häkchen`→`Tick`、`Veranstaltung`→`Ereignis`、`Unterschrift`→`Signatur`、`Repräsentantenhaus`→`Haus` 等），中文 742 处（零售／库存／股票→原版、客串／浮雕→图标、接力→中继、刻度→tick、播放器／球员→玩家、计算机房→电脑阵营 等）；代码跨度内不动。
 - 德文分号大小写：119 篇 652 处句中小写。
 - 第三轮术语与分号：德语 9 篇（`Staaten`→`Zustände`、`pro Rahmen`→`pro Frame`、5 处分号后非名词小写），中文 9 篇（`技术类型`→`TechnoType`）。
+- 第三十六轮：注释中文化续：`ares-prism-forwarding`、`ares-weapon-visuals`、`phobos-critical-hit`、`ares-cloak-power`、`ares-line-of-fire`、`ares-techno-hooks`、`ares-firestorm`、`ares-subterranean`、`ares-veterancy`、`ts-webs` 共 104 条。
 - 第三十五轮：示例配置里的英文注释开始中文化：`ares-techno-types` 40 条、`phobos-attach-effect` 39 条、`ares-tiberium` 27 条、`ares-building-types` 26 条、`ares-ivan-bomb-abductor` 20 条，以及 `phobos-superweapon-sidebar`、`phobos-shields`、`ts-ice`、`phobos-digital-display` 的散文式注释。
 - 第三十四轮：清尾：`ares-bugfixes` 5 行、`ares-remaining` 2 行、`ares-anim-particles` 2 行、`ares-transports` 1 行、`interface-layout` 4 行、`android` 1 行、`ares-country-powerplants`/`ares-country-presentation`/`ares-radiation`/`ares-side-defaults`/`ares-triggers` 各 1 行英文表行译出；`ares.md`/`credits`/`kratos`/`phobos` 链接文字与授权声明中文化。
 - 第三十三轮：`ares-combat-sim-hooks` 13 行、`ares-building-hooks` 7 行残留英文表行译出；`残余`/`剩余：`→`残留`、`梯级`→`档位`（9 文件）；`演示文稿`/状态列`介绍`→`表现层` 11 处。
@@ -489,6 +490,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：可选的Ares隐形、电源、雷达干扰器和传感器阵列
 - 源文：`docs/ares-cloak-power.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 11，译文 1
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -890,6 +892,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/ares-firestorm.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 18，译文 2
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -1177,6 +1180,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/ares-line-of-fire.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 12，译文 3
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -1304,6 +1308,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：可选的 Ares Prism 转发
 - 源文：`docs/ares-prism-forwarding.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 11，译文 1
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -1739,6 +1744,8 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/ares-subterranean.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
+  - 第 1 个代码块内容与源文不同
+  - 第 2 个代码块内容与源文不同
   - 正文段落数量差异：源文 15，译文 7
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -1997,6 +2004,8 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：可选的 Ares TechnoClass 钩子：治疗单位、部署朝向、裂缝等
 - 源文：`docs/ares-techno-hooks.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
+  - 第 2 个代码块内容与源文不同
   - 正文段落数量差异：源文 25，译文 6
   - 106 段疑似残留英文正文：| `415544` | AircraftClass_Mi_Unload_Blocked | `10048B30` | 移植：[ares-transports.md](ares-transports.
 - 说明：
@@ -2323,6 +2332,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：可选的Ares经验、学院、构建时间和克隆
 - 源文：`docs/ares-veterancy.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 7，译文 1
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -2423,6 +2433,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：可选的Ares武器视觉效果
 - 源文：`docs/ares-weapon-visuals.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 13，译文 4
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -2588,7 +2599,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 第 6 个代码块内容与源文不同
   - 第 7 个代码块内容与源文不同
   - 第 8 个代码块内容与源文不同
-  - 译文缺少行内代码：`vera_behaviors() == false`、`MyTakenDamageAmount + 114`、`AttachEffectClass::AI()`、`EntityRecorderSlot`、`AllOf(latch_mask)`
+  - 译文缺少行内代码：`MyTakenDamageAmount + 114`、`vera_behaviors() == false`、`AttachEffectClass::AI()`、`EntityRecorderSlot`、`AllOf(latch_mask)`
   - 译文缺少源文链接目标：../.github/workflows/wasm.yml、../AGENTS.md、../src/Cargo.toml、../src/architecture_guards.rs、../src/bin/sim-bench.rs
   - 1 段疑似残留英文正文：| `AffectTypes`、`IgnoreTypes`、`AffectsTarget`、`Groups`、`AllowTransfer*` | `attach_condition` + `grou
 - 人工阅读发现：
@@ -3496,7 +3507,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 结构差异 · 行内代码 · L5
   - 结构差异 · 标题层级 · L7
   - 标题层级不同：源文 5 个，译文 4 个
-  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`[VERA] ColorVisionMode=`、`SuperWeaponPerBuilding=`
+  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`SuperWeaponPerBuilding=`、`[VERA] ColorVisionMode=`
   - 译文缺少源文链接目标：Networking.md、ai-nearest-enemy.md、auto-repair.md、color-vision-config.md、dormant-stock-rules.md
 - 说明：
   - 标题与源文相同（可能是术语/专名）：vera20k
@@ -3549,7 +3560,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 结构差异 · 行内代码 · L5
   - 结构差异 · 标题层级 · L7
   - 标题层级不同：源文 5 个，译文 4 个
-  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`[VERA] ColorVisionMode=`、`SuperWeaponPerBuilding=`
+  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`SuperWeaponPerBuilding=`、`[VERA] ColorVisionMode=`
   - 译文缺少源文链接目标：Networking.md、ai-nearest-enemy.md、auto-repair.md、color-vision-config.md、dormant-stock-rules.md
 - 说明：
   - 标题与源文相同（可能是术语/专名）：vera20k
@@ -3569,7 +3580,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 结构差异 · 行内代码 · L5
   - 结构差异 · 标题层级 · L7
   - 标题层级不同：源文 5 个，译文 4 个
-  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`[VERA] ColorVisionMode=`、`SuperWeaponPerBuilding=`
+  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`SuperWeaponPerBuilding=`、`[VERA] ColorVisionMode=`
   - 译文缺少源文链接目标：Networking.md、ai-nearest-enemy.md、auto-repair.md、color-vision-config.md、dormant-stock-rules.md
 - 说明：
   - 标题与源文相同（可能是术语/专名）：vera20k、determinism
@@ -3589,7 +3600,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 结构差异 · 行内代码 · L5
   - 结构差异 · 标题层级 · L7
   - 标题层级不同：源文 5 个，译文 4 个
-  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`[VERA] ColorVisionMode=`、`SuperWeaponPerBuilding=`
+  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`SuperWeaponPerBuilding=`、`[VERA] ColorVisionMode=`
   - 译文缺少源文链接目标：Networking.md、ai-nearest-enemy.md、auto-repair.md、color-vision-config.md、dormant-stock-rules.md
 - 说明：
   - 标题与源文相同（可能是术语/专名）：vera20k
@@ -3609,7 +3620,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 结构差异 · 行内代码 · L5
   - 结构差异 · 标题层级 · L7
   - 标题层级不同：源文 5 个，译文 4 个
-  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`[VERA] ColorVisionMode=`、`SuperWeaponPerBuilding=`
+  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`SuperWeaponPerBuilding=`、`[VERA] ColorVisionMode=`
   - 译文缺少源文链接目标：Networking.md、ai-nearest-enemy.md、auto-repair.md、color-vision-config.md、dormant-stock-rules.md
 - 说明：
   - 标题与源文相同（可能是术语/专名）：vera20k
@@ -5185,6 +5196,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：可选的Phobos暴击
 - 源文：`docs/phobos-critical-hit.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 8，译文 3
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -8172,6 +8184,8 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：泰伯利亚之日网
 - 源文：`docs/ts-webs.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
+  - 第 2 个代码块内容与源文不同
   - 正文段落数量差异：源文 18，译文 3
 - 说明：
   - 机器译；语义未逐句人工确认
