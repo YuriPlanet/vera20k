@@ -21,7 +21,7 @@ Everything Android-specific lives in `android/`: it is both the
 | `android/lib_mappic/` | The `vera20k-mappic` cdylib (`libvera20k_mappic.so`): `MapPictureService.nativeRun`, which calls `app::run_map_picture_helper` to draw the request the menus wrote. It links the client with `ui-fonts` off, so it does not embed the fallback fonts, and it declares the `android_main`/`__wrap_pthread_create` symbols the client's Android glue still references. |
 | `android/app/` | The only Gradle module: `VeraActivity`, `hasCode="true"`. |
 | `android/app/src/main/java/org/vera20k/VeraActivity.kt` | Starts the system folder picker, or the file picker for a ZIP, and reads the pick through Android's `ContentResolver` ([Importing the game files](#importing-the-game-files)). It also owns BACK: an `OnBackPressedCallback` for the predictive-back gesture, and `dispatchKeyEvent` for a `KEYCODE_BACK` key, which a device with 侧滑跟手动画 (predictive back) off delivers instead of the gesture. |
-| `android/app/src/main/java/org/vera20k/AssetImportJob.kt` | Owns import admission, cancellation, safe destination paths, unpacking a ZIP and atomic publication of the completed copy. Its filesystem tests run on the JVM. |
+| `android/app/src/main/java/org/vera20k/AssetImportJob.kt` | Owns import admission, cancellation, safe destination paths, unpacking a ZIP, atomic publication of the completed copy and removing what a killed import left. Its filesystem tests run on the JVM. |
 | `android/app/src/main/jniLibs/` | Where `cargo ndk -o` writes both libraries, `libvera20k_android.so` and `libvera20k_mappic.so`. Generated, git-ignored. |
 | `src/app/input/android_back.rs` | BACK's press queue and the in-match flag. A press is stored, never dropped, and wakes the event loop through its proxy, so an idle shell page answers on its next frame; the flag only decides whether the activity leaves the system's edge gestures alone. |
 | `src/app/handler.rs` (BACK router) | `App::android_back`: the boxes first (the VERA dialogs, the network room's Game Options, Start Game's verify), then the shell's own message box, the in-match Escape edge, then the screen's page (`App::android_back_page`). Each mapping runs the same owner its on-screen control runs, so BACK and the button cannot drift apart. |
@@ -152,11 +152,16 @@ copied from a PC in one of two ways:
   `CancellationSignal` to the provider so it can stop the fetch.
 
 Both routes need the same free space and copy into a new
-`files/ra2-import-*` folder while the old installation stays selected
+`files/ra2-staging-*` folder while the old installation stays selected
 (`AssetImportJob.run`). The card counts the copied megabytes, reported in
-16 MB steps; Cancel waits until the partial copy is removed, and only a
-complete copy replaces `config.toml`. The picked folder or ZIP is never
-changed. The activity tells the two answers apart by their URI
+16 MB steps; Cancel waits until the partial copy is removed. Only a complete
+copy is renamed to `files/ra2-import-*` and then named in `config.toml`.
+A process killed mid-import never removes its staging folder, so each import
+first deletes any `ra2-staging-*` folder (`removeAbandoned`), before it
+checks the free space; an installation never has that name. A folder a kill
+left under an older version is named like an installation and stays, as do
+earlier installations. The picked folder or ZIP is never changed. The
+activity tells the two answers apart by their URI
 (`DocumentsContract.isTreeUri`), so both come back through the same
 `nativeOnFolderPicked` call.
 
@@ -381,7 +386,9 @@ A guest also needs the host's map in its own map library.
   app-private directory. Only a successful copy updates the game path through
   the Rust configuration owner, preserving other settings and the previous
   installation. Cancelling waits for the worker to stop and clean up before
-  another attempt can start.
+  another attempt can start. The cleanup a killed process misses happens at
+  the next import, not at start-up: a sweep at start-up would have to hold
+  the import's admission, and an import begun meanwhile would not start.
 
 Run the import regression tests with `./android/gradlew -p android :app:testDebugUnitTest`
 (`android\\gradlew.bat -p android :app:testDebugUnitTest` on Windows).

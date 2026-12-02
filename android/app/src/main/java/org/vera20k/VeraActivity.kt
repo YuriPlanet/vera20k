@@ -1169,6 +1169,9 @@ class VeraActivity : GameActivity() {
         val job = AssetImportJob.begin() ?: return
         val worker = Thread {
             val result = try {
+                // An import the process died in left its staging folder, which
+                // would count against the free space this one needs.
+                job.removeAbandoned(filesDir)
                 val free = filesDir.usableSpace
                 if (free < REQUIRED_BYTES) {
                     throw IOException(

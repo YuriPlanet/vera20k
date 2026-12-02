@@ -105,6 +105,35 @@ public class AssetImportJobTest {
         }
     }
 
+    @Test public void theNextImportRemovesAKilledImportsFolderButNoInstallation() throws Exception {
+        File files = temporary.newFolder("files");
+        String[] staging = new String[1];
+        try (AssetImportJob job = begin()) {
+            assertThrows(IOException.class, () -> job.run(files, directory -> {
+                staging[0] = directory.getName();
+                throw new IOException("copy failed");
+            }, directory -> {
+                throw new AssertionError("a failed copy must not publish config");
+            }));
+        }
+        // A killed import never reaches that cleanup, so its folder stays.
+        Path killed = Files.createDirectories(files.toPath().resolve(staging[0]).resolve("Maps"));
+        write(killed.resolve("tour.map"), "partial");
+        File installed;
+        try (AssetImportJob job = begin()) {
+            job.removeAbandoned(files);
+            assertFalse(Files.exists(killed.getParent()));
+            installed = job.run(files, directory -> {
+                write(AssetImportJob.child(directory, "ra2md.mix").toPath(), "assets");
+                return directory;
+            }, directory -> "new config");
+        }
+        try (AssetImportJob job = begin()) {
+            job.removeAbandoned(files);
+        }
+        assertEquals("assets", read(installed.toPath().resolve("ra2md.mix")));
+    }
+
     @Test public void zipEntriesOutsideTheImportFolderRefuseTheZip() throws Exception {
         File files = temporary.newFolder("files");
         Path config = files.toPath().resolve("config.toml");

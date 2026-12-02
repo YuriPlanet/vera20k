@@ -37,8 +37,9 @@ internal class AssetImportJob private constructor() : AutoCloseable {
 
     fun interface Copy {
         /**
-         * Fills [directory] and returns the game folder the config names:
-         * [directory] itself, or the folder inside it that holds the game.
+         * Fills [directory] and returns its game folder: [directory] itself,
+         * or the folder inside it that holds the game. The config names that
+         * folder once [run] has renamed [directory] into an installation.
          */
         @Throws(IOException::class)
         fun into(directory: File): File
@@ -77,17 +78,33 @@ internal class AssetImportJob private constructor() : AutoCloseable {
         if (cancelled) throw Cancelled()
     }
 
+    /**
+     * Copies into a new staging folder, renames it into an installation and
+     * only then points config.toml at it. Returns the installed game folder.
+     */
     @Throws(IOException::class)
     fun run(filesDirectory: File, copy: Copy, config: Config): File {
         checkCancelled()
         // The old installation stays selected throughout the copy. Only the
         // final atomic config replacement makes this new directory visible.
-        val staging = Files.createTempDirectory(filesDirectory.toPath(), "ra2-import-").toFile()
+        val staging = Files.createTempDirectory(filesDirectory.toPath(), STAGING_PREFIX)
+        // Where the copy is: staging, then the installation it becomes.
+        var current = staging
         try {
-            val game = copy.into(staging)
-            synchronized(this) {
+            val game = copy.into(staging.toFile()).toPath()
+            if (!game.startsWith(staging)) throw IOException("the copy named a folder outside the import")
+            return synchronized(this) {
                 checkCancelled()
-                val contents = config.forDirectory(game)
+                // Renamed before config.toml can name it: a folder that still
+                // has the staging name is never an installation, so the next
+                // import may remove it after a kill ([removeAbandoned]).
+                val installed = staging.resolveSibling(
+                    INSTALLED_PREFIX + staging.fileName.toString().removePrefix(STAGING_PREFIX),
+                )
+                Files.move(staging, installed, StandardCopyOption.ATOMIC_MOVE)
+                current = installed
+                val installedGame = installed.resolve(staging.relativize(game)).toFile()
+                val contents = config.forDirectory(installedGame)
                 val temporary = Files.createTempFile(filesDirectory.toPath(), ".config-", ".tmp")
                 try {
                     FileOutputStream(temporary.toFile()).use { output ->
@@ -104,10 +121,29 @@ internal class AssetImportJob private constructor() : AutoCloseable {
                 } finally {
                     Files.deleteIfExists(temporary)
                 }
+                installedGame
             }
-            return game
         } finally {
-            if (!published) deleteTree(staging.toPath())
+            if (!published) deleteTree(current)
+        }
+    }
+
+    /**
+     * Deletes the staging folders of imports the process died in. Their
+     * cleanup never ran and nothing else removes them, and each can hold the
+     * space this import needs. Only the job that holds admission calls this,
+     * so no running import's folder is among them. Installations, from this
+     * version or earlier, never carry the staging name.
+     */
+    fun removeAbandoned(filesDirectory: File) {
+        val leftovers = filesDirectory.listFiles().orEmpty()
+            .filter { it.isDirectory && it.name.startsWith(STAGING_PREFIX) }
+        for (leftover in leftovers) {
+            try {
+                deleteTree(leftover.toPath())
+            } catch (_: IOException) {
+                // What stays costs only space, and the free-space check says so.
+            }
         }
     }
 
@@ -182,6 +218,12 @@ internal class AssetImportJob private constructor() : AutoCloseable {
 
         /** How much a ZIP copy reads and writes at a time. */
         private const val BUFFER_BYTES = 1 shl 16
+
+        /** A folder an import is still filling. */
+        private const val STAGING_PREFIX = "ra2-staging-"
+
+        /** A published installation; config.toml names one of these. */
+        private const val INSTALLED_PREFIX = "ra2-import-"
 
         /**
          * Which retail archives a folder of [names] lacks, compared without
