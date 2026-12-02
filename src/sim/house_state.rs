@@ -1621,11 +1621,11 @@ impl HouseState {
         if definition.team_delay_percent == NEUTRAL_WEIGHT_PERCENT {
             return;
         }
-        // Only the difficulty row is scaled; `175 * HouseIndex` stays as the
-        // per-house phase offset, or every house would restart on one frame.
+        // Only the difficulty row is scaled; the house's team phase stays as
+        // the per-house offset, or every house would restart on one frame.
         let delay = self.difficulty_value(&general.team_delays);
         let delay = scale_team_delay(delay, definition.team_delay_percent)
-            .wrapping_add(array_index.wrapping_mul(175));
+            .wrapping_add(Self::team_phase(general, array_index));
         self.team_creation.restart(frame, delay);
     }
 
@@ -2683,10 +2683,8 @@ impl HouseState {
     /// biases by their HouseType scalar. Both delays copy the row. The native
     /// PC53/chop operation order is retained by the shared arithmetic owner;
     /// tools/spatial_oracle/house_difficulty executes these original stores.
-    /// TeamTimer restarts at frame for TeamDelays[d]+175*HouseIndex, wrapping.
-    /// VERA `[General] AIMassTeamPhase=`: the phase reuses the eight retail
-    /// seat phases (`HouseIndex % 8`) so a hundred-house mass game does not
-    /// make the last seats wait `175 * index` frames for their first team.
+    /// TeamTimer restarts at frame for TeamDelays[d] plus the house's
+    /// [`Self::team_phase`], wrapping (`0x004F7102..0x004F712D`).
     pub(crate) fn set_difficulty(
         &mut self,
         difficulty: HouseDifficulty,
@@ -2722,21 +2720,25 @@ impl HouseState {
             repair_delay: bits(row.repair_delay),
             build_delay: bits(row.build_delay),
         };
-        // `HouseClass::SetDifficulty`'s team phase: one extra 175-frame slot per
-        // house index, so a retail eight-seat game's computers do not all
-        // restart on one frame. VERA `AIMassTeamPhase=` wraps that phase over
-        // those same eight slots instead: a 120-slot map would otherwise make
-        // house 119 wait 175 * 119 frames (~23 minutes at 15 frames/second)
-        // before its first team check, which reads as "this team never attacks".
-        let phase = if general.ai_mass_team_phase {
+        let team_delay = self
+            .difficulty_value(&general.team_delays)
+            .wrapping_add(Self::team_phase(general, array_index));
+        self.team_creation.restart(frame, team_delay);
+    }
+
+    /// `HouseClass::SetDifficulty`'s phase on the first team check: one
+    /// 175-frame slot per house index (`0x004F7102..0x004F711B`), so a retail
+    /// eight-seat game's computers do not all restart on one frame. VERA
+    /// `[General] AIMassTeamPhase=` wraps it over those same eight slots
+    /// (`HouseIndex % 8`): a 120-slot map would otherwise make house 119 wait
+    /// 175 * 119 frames (~23 minutes at 15 frames/second) for its first team.
+    fn team_phase(general: &crate::rules::ruleset::GeneralRules, array_index: i32) -> i32 {
+        let seat = if general.ai_mass_team_phase {
             array_index.rem_euclid(8)
         } else {
             array_index
         };
-        let team_delay = self
-            .difficulty_value(&general.team_delays)
-            .wrapping_add(phase.wrapping_mul(175));
-        self.team_creation.restart(frame, team_delay);
+        seat.wrapping_mul(175)
     }
 
     /// The house's ROF multiplier (`HouseClass+0x1A8`).

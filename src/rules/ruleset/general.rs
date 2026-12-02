@@ -2678,7 +2678,7 @@ impl GeneralRules {
                 jumpjet_smooth_facing,
                 jumpjet_land_nearby,
                 ai_nearest_enemy,
-            ai_mass_team_phase,
+                ai_mass_team_phase,
                 condition_yellow: condition_yellow_native,
                 condition_red: condition_red_native,
                 path_delay,

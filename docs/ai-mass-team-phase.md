@@ -20,7 +20,7 @@ timer at the current frame plus
 TeamDelays[difficulty] + 175 * HouseIndex
 ```
 
-frames at `0x004F7xx1`. The phase exists so that an eight-seat game's computers
+frames (`0x004F7102..0x004F712D`). The phase exists so that an eight-seat game's computers
 do not all restart their team check on the same frame: with the retail
 `[AI] TeamDelays=180,270,360` the first check of house 1 is at 355 frames, house
 7 at 1,405.
@@ -60,6 +60,9 @@ are broken", not as "they are waiting their turn".
 - **Nothing else moves.** `TeamDelays=` itself is untouched, the phase is a
   pure offset, and the timer's later restarts (`update_team_creation` uses
   `TeamDelays` alone) are unaffected.
+- **Commanders keep it.** A commander's `TeamDelayPercent=`
+  ([commander personalities](ini-commander-personalities.md)) re-paces the
+  first check with the same wrapped phase.
 
 Only the first check changes. After it, every house restarts on
 `TeamDelays[difficulty]`, so the wrap removes a one-off wait, not a rate.
