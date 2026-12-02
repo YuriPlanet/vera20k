@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Diese 72 Ares 3.0-Hooks stammen von `Ext/Rules/Hooks.CameoList.cpp`, `Ext/Rules/Hooks.Selects.cpp`, `Misc/Gadgets.cpp`, `Misc/CSFLoader.cpp`, `Misc/Interface.cpp` und `Misc/Interface.PlayerColors.cpp`. Die meisten davon ändern das Verhalten der eigenen Seitenleiste, Gadgets und Win32-Dialoge von gamemd. VERA20K zeichnet seine eigene Seitenleiste und Shell, daher wird jeder Hook aufgelistet, was er für einen Spieler ändert und wo die Engine das macht. Jede mit „Portiert“ gekennzeichnete Zeile nimmt in jedem Build ihre Ares-Form an, wenn Ares im Spiel spielt (`RuleSet::ares`, [Ares](ares.md)); Andere Spiele behalten das Vanilla-Verhalten bei.
+Diese 72 Ares 3.0-Hooks stammen von `Ext/Rules/Hooks.CameoList.cpp`, `Ext/Rules/Hooks.Selects.cpp`, `Misc/Gadgets.cpp`, `Misc/CSFLoader.cpp`, `Misc/Interface.cpp` und `Misc/Interface.PlayerColors.cpp`. Die meisten davon ändern das Verhalten der eigenen Seitenleiste, Gadgets und Win32-Dialoge von gamemd. VERA20K zeichnet seine eigene Seitenleiste und Shell, daher wird jeder Hook aufgelistet, was er für einen Spieler ändert und wo die Engine das macht. Jede mit „Portiert“ gekennzeichnete Zeile nimmt in jedem Build ihre Ares-Form an, wenn Ares im Spiel spielt (`RuleSet::ares`, [Ares](ares.md)); Andere Spiele behalten das Original-Verhalten bei.
 
 ## Portiert
 

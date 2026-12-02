@@ -17,7 +17,7 @@ SkirmishUnlimitedColors=false  ; source default false
 
 ## Was der Haken ändert
 
-gamemd wandelt eine Player-Farbpriorität in einen Laufzeit-Farbschemaindex bei `0x0069A310` um. Vanilla beantwortet die `SessionClass` Tabelle `[3, 11, 21, 29, 13, 25, 17, 15, 5]`, die die acht Multiplayer-Farben von YR plus die Standardfarben abdeckt. Die Schemaliste wird verdoppelt (zwei Schemata pro `[Colors]`-Eintrag), sodass der ungerade Index der Prioritätstabelle geteilt durch zwei den `[Colors]`-Eintrag erhält, den der Spieler erhält: Priorität 6 wählt Eintrag 8 aus.
+gamemd wandelt eine Player-Farbpriorität in einen Laufzeit-Farbschemaindex bei `0x0069A310` um. Das Original beantwortet die `SessionClass` Tabelle `[3, 11, 21, 29, 13, 25, 17, 15, 5]`, die die acht Multiplayer-Farben von YR plus die Standardfarben abdeckt. Die Schemaliste wird verdoppelt (zwei Schemata pro `[Colors]`-Eintrag), sodass der ungerade Index der Prioritätstabelle geteilt durch zwei den `[Colors]`-Eintrag erhält, den der Spieler erhält: Priorität 6 wählt Eintrag 8 aus.
 
 Phobos schreibt sieben Bytes über den Funktionseintrag:
 
@@ -33,7 +33,7 @@ Jeder Verbraucher der Konvertierung folgt dem Modus, da der Haken global ist: de
 
 ## Wo VERA20K es besitzt
 
-- `rules/skirmish_colors.rs` — `SkirmishColorMode`, der gelesene Schlüssel und die Prioritätsumwandlung; die Vanilla-Antwort bleibt in `rules/color_scheme.rs`.
+- `rules/skirmish_colors.rs` — `SkirmishColorMode`, der gelesene Schlüssel und die Prioritätsumwandlung; die Original-Antwort bleibt in `rules/color_scheme.rs`.
 - `rules/ruleset.rs` – der unveränderliche Modus und sein Konfigurations-Hash; `RuleSet::skirmish_colors()` beantwortet diesen Modus in einem Build ohne diese Funktion nie, daher tragen Anrufer kein `cfg`.
 - `app/frontend/skirmish.rs` – der Start `HouseColorMap`.
 - `app/frontend/cncnet_spawn.rs` – die spawn.ini Farbzulassungsbreite.

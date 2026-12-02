@@ -34,4 +34,4 @@ GatherWhenMCVDeploy=true  ; boolean
 
 ## 残差
 
-- Ares/Phobos 钥匙仅适用于无工厂区块；紧急四级出售和 `Manage_Build_Queue` 的狩猎仍然是无条件的，就像在Phobos上一样。
+- Ares/Phobos 键仅适用于无工厂区块；紧急四级出售和 `Manage_Build_Queue` 的狩猎仍然是无条件的，就像在Phobos上一样。

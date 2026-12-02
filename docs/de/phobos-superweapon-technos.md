@@ -36,7 +36,7 @@ Phobos installiert es über Ares' `SuperWeaponTypeClass::IsAvailable` (`src/Misc
 
 ## Wo VERA20K es besitzt
 
-- `rules/native_processing.rs` liest die drei Schlüssel im gleichen geordneten Per-Pass-Körper wie die Ares-Schlüssel, sodass eine spätere INI-Ebene, die die Superwaffe erneut benennt, ihre Listen ersetzt und die Ebene beibehält, wenn der Schlüssel fehlt.
+- `rules/native_processing.rs` liest die drei Schlüssel im gleichen geordneten Per-Pass-Rumpf wie die Ares-Schlüssel, sodass eine spätere INI-Ebene, die die Superwaffe erneut benennt, ihre Listen ersetzt und die Ebene beibehält, wenn der Schlüssel fehlt.
 - `rules/ruleset.rs` projiziert ein `PhobosSuperWeaponAvailability` pro registrierter Definition, gehasht unter `phobos-super-availability-v1` – die Projektion deckt Typen ab, deren Effektkörper VERA20K noch nicht implementiert.
 - `sim/superweapon/mod.rs::super_weapon_available` ist der einzelne Verbraucher. Es wendet zuerst den TechLevel-Test und zuletzt die Techno-Listen rund um die Original- (oder Ares-)Tore an, und sowohl der Grant Pass als auch die KI teilen ihn.
 - `sim/house_tracking/phobos.rs` besitzt die Limbo-Zähler und den Platzierungsverlauf. Die Unlimbo-, Limbo-, Capture- und UnInit-Hooks des Lebenszyklus aktualisieren sie; Karte lädt Samen vorhandener Limbo-Fußobjekte nach den verfassten Lesern. Sowohl die Zähler als auch der Platzierungsverlauf werden gespeichert und gehasht.

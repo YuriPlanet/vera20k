@@ -58,7 +58,7 @@ Entry1.Timeout=9999999
 
 超出范围的值会发出一次警告并回退到默认值，而不是默默地被限制。 `TeamDelayPercent` 永远不会产生低于一帧的延迟，因为零帧重新启动会让一个阵营在每次通过时创建一个团队。
 
-### `TriggerWeight.<id>`需要真正的钥匙
+### `TriggerWeight.<id>`需要真正的键
 
 `<id>` 是 `[AITriggerTypes]` 中的**节键**，行开头的十六进制标识 — `0CA2F7C0-G`，或者数据中没有后缀的裸十六进制字符串。它*不是*触发器的`Name=` (`Allied Anti-Nuke 1`)，也不是单位名称。
 

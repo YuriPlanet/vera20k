@@ -35,6 +35,7 @@
 - 术语表统一：德语 399 处（`Staffel`→`Relay-Server`、`Bewegungsapparat`→`Locomotor`、`Häkchen`→`Tick`、`Veranstaltung`→`Ereignis`、`Unterschrift`→`Signatur`、`Repräsentantenhaus`→`Haus` 等），中文 742 处（零售／库存／股票→原版、客串／浮雕→图标、接力→中继、刻度→tick、播放器／球员→玩家、计算机房→电脑阵营 等）；代码跨度内不动。
 - 德文分号大小写：119 篇 652 处句中小写。
 - 第三轮术语与分号：德语 9 篇（`Staaten`→`Zustände`、`pro Rahmen`→`pro Frame`、5 处分号后非名词小写），中文 9 篇（`技术类型`→`TechnoType`）。
+- 第十轮：德语 `Vanilla`→`Original` 16 处、函数体 `Körper`→`Rumpf` 31 处（12 篇）；中文 `钥匙`→`键` 21 处、`香草`→`原版` 4 处。
 - 第九轮：中文 53 篇 `挂钩`→`钩子`，与既有 `钩子` 统一。
 - 第八轮：中文 20 篇 `计算机`→`电脑`（含 `计算机玩家`→`电脑玩家`）。
 - 第七轮术语与路径：德语 31 篇 `Arm`→`Zweig`，德/中 Ares 源文件标题改回 `House/Body.cpp` 等英文路径，`spawn.md` 标题改为“外部启动”／`Externe Starts`；中文 10 篇 `编写器`→`写入器`、`棱镜支援`、`克隆缸`。
@@ -1808,7 +1809,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 ### 123 · `docs/zh-CN/ares-superweapon-common.md`
 **⚠ 需复核** · 中文 · translation
 
-- 标题：可选的Ares超级武器常用钥匙、电池、保护和声纳脉冲
+- 标题：可选的Ares超级武器常用键、电池、保护和声纳脉冲
 - 源文：`docs/ares-superweapon-common.md`
 - 需复核：
   - 正文段落数量差异：源文 16，译文 6
@@ -2568,7 +2569,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 第 6 个代码块内容与源文不同
   - 第 7 个代码块内容与源文不同
   - 第 8 个代码块内容与源文不同
-  - 译文缺少行内代码：`python -m tools.cargo_run -- <args>`、`MyTakenDamageAmount + 114`、`vera_behaviors() == false`、`AttachEffectClass::AI()`、`EntityRecorderSlot`
+  - 译文缺少行内代码：`python -m tools.cargo_run -- <args>`、`vera_behaviors() == false`、`MyTakenDamageAmount + 114`、`AttachEffectClass::AI()`、`EntityRecorderSlot`
   - 译文缺少源文链接目标：../.github/workflows/wasm.yml、../AGENTS.md、../src/Cargo.toml、../src/architecture_guards.rs、../src/bin/sim-bench.rs
   - 1 段疑似残留英文正文：| `AffectTypes`、`IgnoreTypes`、`AffectsTarget`、`Groups`、`AllowTransfer*` | `attach_condition` + `grou
 - 人工阅读发现：
@@ -3919,7 +3920,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 需复核：
   - 结构差异 · 行内代码 · L3
   - 结构差异 · 链接 · L5
-  - 译文缺少行内代码：`Battlefield`、`CommandBar`、`PowerBar`、`Image`、`Panel`
+  - 译文缺少行内代码：`Battlefield`、`CommandBar`、`PowerBar`、`Panel`、`Image`
   - 译文缺少源文链接目标：../src/ui/veraui_default.ini、examples/veraui.ini
   - 5 段疑似残留英文正文：| `Money` | The money number. Its `X` is measured from the middle of the plate | `Credits` | 0, 2 | 
 - 说明：
@@ -4782,6 +4783,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：Optionale Eignung für Phobos-Luftangriffsziele
 - 源文：`docs/phobos-airstrike-targets.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 12，译文 5
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -4819,6 +4821,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：可选的Phobos空袭目标资格
 - 源文：`docs/phobos-airstrike-targets.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 12，译文 5
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -7938,7 +7941,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：泰伯利亚太阳冰
 - 源文：`docs/ts-ice.md`
 - 需复核：
-  - 译文缺少行内代码：`0x651890..0x651975`、`0x506EB7..0x506F6B`、`0x52C580`、`0x520EB0`、`0x520670`
+  - 译文缺少行内代码：`0x651890..0x651975`、`0x506EB7..0x506F6B`、`0x506F84`、`0x8058E0`、`0x52C580`
   - 译文缺少源文链接目标：../LEGAL.md#game-files、../Terrain/vera_ice.mix、../Terrain/vera_ice_tiles.ini、../maps/Arctic_Circle_16_Ice_Passages.map、../src/map/bundled/vera-ice-lake.map
   - 正文段落数量差异：源文 21，译文 11
 - 说明：

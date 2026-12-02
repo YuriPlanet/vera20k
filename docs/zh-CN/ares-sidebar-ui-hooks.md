@@ -17,7 +17,7 @@ lang: zh-CN
 
 - **额外的字符串表和`NOSTR:`** (`CSF_LoadExtraFiles` 0x6BD886、`CSF_AddOrOverrideLabel` 0x734A5F、`CSF_LoadString_1` 0x734E83、`CSF_LoadString_2` 0x734EC2)：一个游戏，`ares.mix` 读取`ares.csf`、`ares_<language>.csf` 和`stringtable00.csf`到基表后的`stringtable99.csf`，每个标签替换之前的标签（`CsfFile::load_active`、`append_ares`）。游戏查找为标签的任何文本（例如 `UIName=`）都可以写成 `NOSTR:text` 以显示 `text` 本身，而 Ares 会将该文本和缺失的标签保留为 101 个字符 (GetDynamicString `100607C0`)。
 
-- **单独小规模冲突**（`Ares_AllowSinglePlay` 0x6AD0ED，Ares.dll 10003AD0）：在前端 Ares 参与游戏时，Start 在容量检查后跳过“至少两名玩家”和“多于一支队伍”大门，就像`[VERA] SoloSkirmish=` 所做的那样（`src/ui/skirmish_shell/state/launch.rs` 中的`start_skips_side_gates`）。前端的规则决定了，所以一张地图，其自己的钥匙打开了Ares，保留了大门。
+- **单独小规模冲突**（`Ares_AllowSinglePlay` 0x6AD0ED，Ares.dll 10003AD0）：在前端 Ares 参与游戏时，Start 在容量检查后跳过“至少两名玩家”和“多于一支队伍”大门，就像`[VERA] SoloSkirmish=` 所做的那样（`src/ui/skirmish_shell/state/launch.rs` 中的`start_skips_side_gates`）。前端的规则决定了，所以一张地图，其自己的键打开了Ares，保留了大门。
 
 ## 残差
 

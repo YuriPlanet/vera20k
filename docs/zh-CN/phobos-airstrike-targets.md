@@ -12,7 +12,7 @@ lang: zh-CN
 
 ```ini
 [SOMETECHNO]                  ; a TechnoType
-AllowAirstrike=               ; boolean, unset keeps the vanilla rule
+AllowAirstrike=               ; boolean, 未设置时保留原版规则
 
 [SOMEWARHEAD]                 ; a WarheadType
 AirstrikeTargets=buildings    ; none|infantry|units|buildings|aircraft|all

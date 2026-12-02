@@ -31,7 +31,7 @@ Ares=yes
 | --- | --- |
 | **自动**（默认） | 选定的 mod 声明 `[Extensions] Ares=yes` 或安装 `ares.mix`，从启动时获取 Ares 读取。否则，规则、模式或映射中的 Ares 键将启用其支持的运行时行为。 |
 | **开启** | 每个游戏都是 Ares 游戏，就好像它的 mod 附带了 `ares.mix`：它的 INI 加载了 Ares 的语法和 `[#include]`，它的规则以 Ares 方式读取，并且 Ares 也玩原始游戏。安装的 `ares.mix` 即使没有 **No mod** 也能安装，因此仅一张地图就可以使用所有这些。 |
-| **关闭** | `ares.mix` 保持未安装状态，Ares 钥匙不会打开 Ares。声明需要 Ares 的 mod 会被拒绝，并显示一条消息，告诉玩家选择“自动”或“开启”并重新启动。 |
+| **关闭** | `ares.mix` 保持未安装状态，Ares 键不会打开 Ares。声明需要 Ares 的 mod 会被拒绝，并显示一条消息，告诉玩家选择“自动”或“开启”并重新启动。 |
 
 使用 On 时，无论 Ares 本身做什么，原始游戏的玩法都与 gamemd 不同，例如[gameplay bugfixes](ares-bugfixes.md)。 `-SPAWN` 启动文件的 `[Settings] Ares=Auto|On|Off` 会替换该启动的设置，`vera20k --probe --ares <setting>` 会报告此类启动所检查的摘要。有效的启动策略是决定游戏的网络协议的一部分 ([Networking](Networking.md#room-rules))：设置为“关闭”的玩家与设置为“自动”的玩家一起玩原始游戏，只有在使用 Ares 键为他们打开 Ares 时才会被拒绝。保存会保留开始时的答案。
 
@@ -84,7 +84,7 @@ Ares 与 `phobos` 和 `npatch` 构建功能相结合，每个实现的功能在�
 - [Veterancy, academies, build time and cloning](ares-veterancy.md)：`Promote.*`、`Experience.*`、`Academy.*`、`BuildTime.*`、`FactoryPlant.Multiplier`、`Cloneable`、`ClonedAt`、`ClonedAs` 和 `CloningFacility`。
 - [Ivan bombs, abductors and weapon extras](ares-ivan-bomb-abductor.md)：`IvanBomb.*`来自种植武器，`Abductor.*`与`ImmuneToAbduction`，`ApplyDamage`，`ProjectileRange`和玩家的引爆（`IvanBomb.CanDetonate*`）。 `Cursor.Attack*` 仍处于该链之外。
 - [Building types](ares-building-types.md)：高级瓦砾（`Rubble.*`），`EngineerRepairable`，城市战斗和可突袭驻军（`UC.*`，`Bunker.Raidable`，`CanBeOccupiedBy`），`IsPassable`，`EngineerDamage`，`EngineerAlwaysCaptureTech`，以及第二部分的出售，归还，降级，电源切换和停靠键。 `SolidHeight`/`SolidLevel` 火线阻挡仍然在此链之外。
-- [Techno types](ares-techno-types.md)：定制导弹（`Missile.*`），重装和空弹药键，`Gattling.Cycle`，挤压伤害，狂暴ROF，被动捕获，`CivilianEnemy`，伤害烟雾和火花，`CrashSpin`，`PassengerTurret`，自愈率和战斗延迟，坠落率，`AirRate`， `NoManualUnload`/`NoManualEnter`、荒凉者、牛和炸弹角色、排水钥匙和建筑重新加载。
+- [Techno types](ares-techno-types.md)：定制导弹（`Missile.*`），重装和空弹药键，`Gattling.Cycle`，挤压伤害，狂暴ROF，被动捕获，`CivilianEnemy`，伤害烟雾和火花，`CrashSpin`，`PassengerTurret`，自愈率和战斗延迟，坠落率，`AirRate`， `NoManualUnload`/`NoManualEnter`、荒凉者、牛和炸弹角色、排水键和建筑重新加载。
 - [Superweapon retail types](ares-superweapon-types.md)：时空传送圈和时空扭曲（`Chronosphere.*`、`Chronoshift.*`）、核弹（`Nuke.*`、`NukeFlash.Duration`、`PreImpactAnim`）、心灵支配者（`Dominator.*`）和基因变异者（`Mutate.*`）的Ares操控者，以及`Light.*`。第 2 部分到第 4 部分介绍了构建 chronoshift、SpyPlane 和 Lightning Storm（`Lightning.*`、`LightningRod.Modifier`）以及 EMPulse 和 EMP 炮任务，第 5 部分是 DropPod 及其 AI 目标的发射。
 - [Prism forwarding](ares-prism-forwarding.md)：`PrismForwarding.*`网络，具有支持武器、链条和网络限制、伤害加成、冲锋延迟、盟友馈送和支持破坏。辐射束和电动螺栓支持视觉效果仍处于该链之外。
 - [Trigger events and actions](ares-triggers.md)：事件 62..88 与 TechTypeExists 和 Player@X 查找，他们的伤害、杀戮、聚光灯、绑架和超级武器提升站点，以及行动 98 和 146..149。逆向工程事件位于[reverse engineering](ares-reverse-engineering.md)。

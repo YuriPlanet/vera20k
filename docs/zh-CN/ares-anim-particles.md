@@ -14,7 +14,7 @@ lang: zh-CN
 
 在规则 `[WeaponTypes]` 列表中声明仅限动画的武器。 Ares 在类型主体（`0x679A15`、`1002B2FF..1002B34D`）之前注册该列表，因此动画的 `Weapon=` 查找可以在该规则传递上解析它们。未注册的名称保留以前的引用，`none` 会清除它。这包括其武器具有零伤害弹头的治疗光环。请参阅[Ares animation documentation](https://ares-developers.github.io/Ares-docs/new/animations.html)。
 
-|钥匙或钩子| Ares.dll |读者/行为 |状态 |
+|键或钩子| Ares.dll |读者/行为 |状态 |
 | --- | --- | --- | --- |
 | `MakeInfantryOwner` | `1000A4B0` | 有价值<OwnerHouseKind>，祈求者 | 较早移植（`art_data`、`destruction_effects`） |
 | `Damage.Delay` | `1000A4B0`; hook `0x424538` `1000AFE0` | Valueable<int>, 0. Above zero with `Damage=` at least 1, the +0x188 count (seeded 1.0 by the constructor) rises by one a frame and the whole truncated Damage (times 5 on a terrain owner) lands when it reaches the delay, then restarts at 0. Otherwise the original fraction accumulates. The DLL's conversion (`100772B0`) truncates and gives `i32::MIN` out of range; a result below 1 or a no-effects anim delivers nothing | ported: `Simulation::anim_frame_damage` |

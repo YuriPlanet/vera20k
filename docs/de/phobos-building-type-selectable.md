@@ -23,7 +23,7 @@ Die ID-Übereinstimmung der Typauswahl (`0x00732C30`) lässt ein Objekt eines au
 
 Der `BuildingClass_Is1x1AndUndeployable_BuildingMassSelectable`-Hook von Phobos bei `0x00465D40` sorgt dafür, dass die Antwort wahr ist, während der ID-Abgleich ausgeführt wird und `[General] BuildingTypeSelectable` gesetzt ist, sodass CanBeSelectedNow jedes Gebäude zulässt, das seine TechnoClass-Prüfungen besteht. Der Hook kehrt sofort zurück, wenn Ares nicht geladen ist (`AresHelper::CanUseAres`), da beide dieselbe Region patchen, sodass VERA den Schalter nur in einem `phobos` Build liest und ein Spiel die Ares-Methode liest, wo Ares.dll geladen würde.
 
-Die Arbeitsmethode in Vanilla – halten Sie die zweite T-Taste gedrückt und klicken Sie auf das Gebäude – führt nie den ID-Abgleich durch, weshalb er bereits Gebäude erreicht hat; das Tippen und die Seitenleistenschaltfläche führen beide `UICommands_TypeSelect` aus, das ist der Pfad, den der Hook patcht.
+Die Arbeitsmethode im Original – halten Sie die zweite T-Taste gedrückt und klicken Sie auf das Gebäude – führt nie den ID-Abgleich durch, weshalb er bereits Gebäude erreicht hat; das Tippen und die Seitenleistenschaltfläche führen beide `UICommands_TypeSelect` aus, das ist der Pfad, den der Hook patcht.
 
 ## Wo VERA20K es besitzt
 

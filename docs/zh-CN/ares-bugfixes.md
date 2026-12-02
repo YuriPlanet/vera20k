@@ -32,7 +32,7 @@ Buffer hooks 通过 ParseList（`1005B340` 及其实例）读取规则类型列�
 | `0x44A5F0` | `1005C550` | 销售幸存者：在工程师之后最多有九次重新选择，然后没有（原始循环） | ported: `crew_survival::spawn_sale_crew` |
 | `0x44A8A2` | `1005C530` | 一座已售出的建筑记得它的幸存者已经出局（NoSurvivor） | ported: `production_sell::sell_stage_one` |
 | `0x455E4C` | `1005CB50` | FindRepairBay 只询问单位海军类型的没有飞机停机坪的舱位，并且只需要 ROGER | ROGER移植：`unit_repair_seek` |
-| `0x4586D6` | `1005C510` | KillOccupants 将杀手注册为占领者的驱逐舰（香草交换了它） | ported: `passenger::garrison_eject::kill_building_occupants` books each occupant as killed by the assaulter ([dormant-stock-rules.md](dormant-stock-rules.md#assaulters)) |
+| `0x4586D6` | `1005C510` | KillOccupants 将杀手注册为占领者的驱逐舰（原版交换了它） | ported: `passenger::garrison_eject::kill_building_occupants` books each occupant as killed by the assaulter ([dormant-stock-rules.md](dormant-stock-rules.md#assaulters)) |
 | `0x4692A2` | `1005C630` | 第二次入室攻击事件重读标签 | 等效：标签调度程序重新读取标签 (`capture_manager`) |
 | `0x4693B0` | `1005C650` | 一个单位的电力突击射击也可以冲向一座不可战胜的建筑 | ported: `tesla_charging::electric_assault_detonation` |
 | `0x469467` | `1005C600` | 时间也使空中或顶层发生扭曲 | ported: `temporal::temporal_detonation` |

@@ -12,7 +12,7 @@ Bauen Sie mit `--features phobos`, um zu wählen, welche Typen ein `Airstrike=` 
 
 ```ini
 [SOMETECHNO]                  ; a TechnoType
-AllowAirstrike=               ; boolean, unset keeps the vanilla rule
+AllowAirstrike=               ; boolean, unset behält die Original-Regel
 
 [SOMEWARHEAD]                 ; a WarheadType
 AirstrikeTargets=buildings    ; none|infantry|units|buildings|aircraft|all
@@ -20,9 +20,9 @@ AirstrikeTargets=buildings    ; none|infantry|units|buildings|aircraft|all
 
 `AirstrikeTargets` ist eine Kommaliste, die ohne Berücksichtigung der Groß-/Kleinschreibung gelesen und gekürzt wird. Ein Token, der kein Ziel nennt, belässt den gesamten Schlüssel auf dem Standardwert `buildings`. `aircraft` liest das `units`-Bit: Der Eignungstest von Phobos berücksichtigt Flugzeuge nicht separat.
 
-`AllowAirstrike` unset behält die Vanilla-Regel an jedem Standort bei: Ein Gebäude folgt `CanC4`, jeder andere Typ ist ein gültiges Ziel. Der Cursor behält seine `InvisibleInGame`-Ablehnung für Gebäude bei.
+`AllowAirstrike` unset behält die Original-Regel an jedem Standort bei: Ein Gebäude folgt `CanC4`, jeder andere Typ ist ein gültiges Ziel. Der Cursor behält seine `InvisibleInGame`-Ablehnung für Gebäude bei.
 
-Der Waffenwahlarm wendet eine weitere Vanilla-Standardeinstellung an: Ein Gebäude, das sowohl Ressourcenziel als auch Ressourcensammler ist, wird abgelehnt, sofern `AllowAirstrike` nichts anderes angibt. Der Cursor wendet diese Klausel nicht an, wie in Phobos.
+Der Waffenwahlarm wendet eine weitere Original-Standardeinstellung an: Ein Gebäude, das sowohl Ressourcenziel als auch Ressourcensammler ist, wird abgelehnt, sofern `AllowAirstrike` nichts anderes angibt. Der Cursor wendet diese Klausel nicht an, wie in Phobos.
 
 ## Native Websites
 

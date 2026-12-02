@@ -10,7 +10,7 @@ lang: de
 
 Erstellen Sie mit `--features phobos`, um `[RadiationTypes]` zu registrieren, binden Sie Objektwaffen mit `RadType=` und lesen Sie die Strahlungsschlüssel pro Typ. Standard-Builds behalten die ursprüngliche einzelne globale `[Radiation]`-Konfiguration bei.
 
-Das `RadType=` jeder Waffe benennt einen `[RadiationTypes]`-Eintrag; ein fehlender, leerer oder unbekannter Name bindet den Standardeintrag `Radiation`, der den Vanilla-Abschnitt `[Radiation]` liest. Jeder Schlüssel ist nullbar: Ein ausgelassener Schlüssel greift auf den globalen Wert zurück, sodass eine spätere Regelebene, die einen Schlüssel weglässt, den Lesevorgang der früheren Ebene behält.
+Das `RadType=` jeder Waffe benennt einen `[RadiationTypes]`-Eintrag; ein fehlender, leerer oder unbekannter Name bindet den Standardeintrag `Radiation`, der den Original-Abschnitt `[Radiation]` liest. Jeder Schlüssel ist nullbar: Ein ausgelassener Schlüssel greift auf den globalen Wert zurück, sodass eine spätere Regelebene, die einen Schlüssel weglässt, den Lesevorgang der früheren Ebene behält.
 
 In `rulesmd.ini`:
 

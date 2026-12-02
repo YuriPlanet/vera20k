@@ -12,7 +12,7 @@ lang: zh-CN
 
 ## 它的立场
 
-- 一切都在每个构建中，并在游戏运行 Ares 时运行 ([ares.md](ares.md))；其他游戏保持其行为。每款游戏都有一个特意的改变：建筑物和飞机不再从`Cloakable=`中隐身（原生香草从来没有这样做过；参见[ares-bugfixes.md](ares-bugfixes.md)）。
+- 一切都在每个构建中，并在游戏运行 Ares 时运行 ([ares.md](ares.md))；其他游戏保持其行为。每款游戏都有一个特意的改变：建筑物和飞机不再从`Cloakable=`中隐身（原版从未这样做过；参见[ares-bugfixes.md](ares-bugfixes.md)）。
 - INI 键：恢复的 Ares 源读取 684 个不同的键。引擎读取其中的每个游戏键。仍未读取的键是 UI 和前端键（uimd.ini `[UISettings]`、活动 `HoverSound`、电影列表、`DebugKeysEnabled`、`DirectX.Force`）以及演示键 `DamageSmokeParticleSystems` / `DamageSparksParticleSystems`。 Ares 3.0 本身从不加载`[RadiationTypes]` 或`AttachEffect.Damage`/`.DamageDelay`（DLL 中没有读取器；请参阅[ares-radiation.md](ares-radiation.md) 和[ares-attach-effect.md](ares-attach-effect.md)）。 `ares-src/report/ini_coverage.tsv` 并不详尽；使用“工具”下的按键扫描。
 - 钩子：Ares 3.0 安装了 1448 个（`report/hooks.tsv` 还列出了 3.0 删除的 234 个 0.A 钩子）。引擎来源引用1060；链文档给了 384 更多的处置（移植到其他地方，等效，不适用，跳过或残留）； 4 个未受影响，列在最后。残差处理仍然是一个缺口：链文档中的所有残差都收集在这个页面上，游戏玩法的残差在[Smaller gameplay residuals](#smaller-gameplay-residuals)下。
 - 在添加此页面的提交中进行测试，当时 Ares 仍是一个构建功能（RA2_DIR 设置为原版安装）：除了随后修复的一个固定装置期望（WithConst 测试）之外，失败仅是环境方面的：本地原版安装是繁体中文，因此`rules::campaign_loading::tests::campaign_mission_names_use_physical_mission_and_csf_inputs` 和六个客户端 CSF 测试（selection_navigation x4、`messages::trigger_message_csf_labels_match_original_lookup_through_retail_archive_reader`、`tooltips::retail_ifv_tip_names_its_turret_or_passenger`）与英文文本进行比较。他们在 main 上以同样的方式失败。

@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Die Aktion `56,<argument>` verwendet die Chronosphäre des Hauses des ausgewählten Anführers, um den Quellbereich auf ein ausgewähltes Gebäude zu verschieben. Das Gebäude ist das Ziel, nicht das Objekt, das teleportiert wird. Dies ist eine Vanilla-Aktion von Yuri's Revenge, kein Opcode nur für Ares. Es gewährt keine Superwaffe und umgeht keine gewöhnlichen Chronosphäreneffekte.
+Die Aktion `56,<argument>` verwendet die Chronosphäre des Hauses des ausgewählten Anführers, um den Quellbereich auf ein ausgewähltes Gebäude zu verschieben. Das Gebäude ist das Ziel, nicht das Objekt, das teleportiert wird. Dies ist eine Original-Aktion von Yuri's Revenge, kein Opcode nur für Ares. Es gewährt keine Superwaffe und umgeht keine gewöhnlichen Chronosphäreneffekte.
 
 Das Argument hat den gleichen gepackten BuildingType-Index/Auswahlmodus wie die Aktionen 46 und 47. Die unteren 16 Bits wählen den registrierten BuildingType aus; die oberen 16 Bits wählen die geringste Bedrohung (0), die höchste Bedrohung (1), die nächste (2) oder die am weitesten entfernte (3) aus. Beispielsweise wählt `0=56,131072` das nächstgelegene zugelassene Gebäude mit dem Registerindex 0 (`131072 = 2 << 16`) aus. Verwenden Sie den Index in der Registrierung des tatsächlichen Szenarios, keinen fest codierten Gebäudenamen oder eine Koordinate.
 

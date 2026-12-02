@@ -43,7 +43,7 @@ Mutate.IgnoreCyborg=yes
 Mutate.KillNatural=no
 ```
 
-Die Ports folgen den installierten Ares 3.0-Körpern, die neben den Rust (`Misc/SWTypes/`-Handlern und den `Ext/SWType`-Hooks aufgeführt sind); es ist keine Ares-DLL geladen.
+Die Ports folgen den installierten Ares-3.0-Rümpfen, die neben den Rust (`Misc/SWTypes/`-Handlern und den `Ext/SWType`-Hooks aufgeführt sind); es ist keine Ares-DLL geladen.
 
 ## Die Weiterleitung
 

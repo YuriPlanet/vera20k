@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-`10,0` wählt ein freundliches mobiles Objekt in der Nähe aus und koordiniert die Bewegung des Teams damit. Das Argument wird nicht verwendet. Dies ist eine Vanilla-Skript-Aktion, keine Ares-Erweiterung. Der vorhandene ScriptType-Reader und seine Schrittbegrenzung bleiben unverändert.
+`10,0` wählt ein freundliches mobiles Objekt in der Nähe aus und koordiniert die Bewegung des Teams damit. Das Argument wird nicht verwendet. Dies ist eine Original-Skript-Aktion, keine Ares-Erweiterung. Der vorhandene ScriptType-Reader und seine Schrittbegrenzung bleiben unverändert.
 
 ## Auswahl- und Mitgliederbestellungen
 

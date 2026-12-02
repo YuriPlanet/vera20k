@@ -36,7 +36,7 @@ Convert.Deploy=DEPLOYED
 
 测试：`sim::ares_transports::tests`（运输和驻军有效载荷、军械库捕获和销售）、`sim::unit_simple_deploy::tests::ares_simple_deployer_converts_to_its_convert_deploy_type`、`sim::aircraft::carryall::tests::ares_carryall_keys_gate_the_tote`、`sim::radio::receive::tests::ares_aircraft_transport_refuses_a_disallowed_passenger` 和 `rules::ares_techno_type` 中的阅读器测试。
 
-## 剩下钩子和钥匙
+## 剩下钩子和键
 
 | 钩 | Ares.dll | 名称 |处置 |
 |---|---|---|---|

@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-泰伯利亚之日让一块弹跳的碎片撞击地面时发出噪音。 《尤里的复仇》丢掉了两个钥匙：`gamemd.exe` 没有保留这两个名字，尽管 `RULESMD.INI` 仍然在其 `[VoxelAnims]` 注释中描述了它们。 VERA 像 Firestorm 2.0 一样读取和播放它们。没有原版 INI 设置它们，因此原版游戏听起来和以前一样。
+泰伯利亚之日让一块弹跳的碎片撞击地面时发出噪音。 《尤里的复仇》丢掉了两个键：`gamemd.exe` 没有保留这两个名字，尽管 `RULESMD.INI` 仍然在其 `[VoxelAnims]` 注释中描述了它们。 VERA 像 Firestorm 2.0 一样读取和播放它们。没有原版 INI 设置它们，因此原版游戏听起来和以前一样。
 
 ```ini
 ; ARTMD.INI: an animation with Bouncer=yes

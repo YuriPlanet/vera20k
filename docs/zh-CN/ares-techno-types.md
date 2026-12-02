@@ -66,7 +66,7 @@ PlayerAutoRepel=no               ; the same for a human player
 
 ## 弹药、加特林机枪和战斗
 
-重新加载将`ReloadAmount`（或`EmptyReloadAmount`到空计数）添加到零和`Ammo=`（10047A70，钩子0x6FB05B），用于单位和步兵重新加载。 `NoAmmoWeapon` 在其顶部开口的分支（10047AE0，0x6F3410）之后立即回答What_Weapon_Should_I_Use。 Ares 的加特林钩子（1004B6C0，0x70DEBA）使阶段测试读取充电值，因此在玩Ares的游戏中，每个加特林都会提前一次充电，并在上限处重新启动 `Gattling.Cycle` 类型。粉碎 Techno 会使粉碎机收到 `CrushDamage` (1004BCE0, 0x7418AA)。狂暴射击者的重新武装是`ftol(ROF * multiplier)`（1004A3D0，0x6FF28F）。对于人类玩家的 Foot on Guard，`CanPassiveAquire.*` 未从 Foot 的 Greatest_Threat 条目返回任何目标（100491E0，0x4D9920）； `CivilianEnemy` 和`AutoRepel` 跳过Evaluate_Candidate 的passive-house 和Insignificant 门（10049D00、0x6F826E）。飞机烟雾（10047B60，0x415085），损坏火花（1004B760，0x6FACD9），坠毁旋转（10049050，0x4DECAE）和乘客炮塔（1004B320，0x6F9E50）跟随他们的钥匙。
+重新加载将`ReloadAmount`（或`EmptyReloadAmount`到空计数）添加到零和`Ammo=`（10047A70，钩子0x6FB05B），用于单位和步兵重新加载。 `NoAmmoWeapon` 在其顶部开口的分支（10047AE0，0x6F3410）之后立即回答What_Weapon_Should_I_Use。 Ares 的加特林钩子（1004B6C0，0x70DEBA）使阶段测试读取充电值，因此在玩Ares的游戏中，每个加特林都会提前一次充电，并在上限处重新启动 `Gattling.Cycle` 类型。粉碎 Techno 会使粉碎机收到 `CrushDamage` (1004BCE0, 0x7418AA)。狂暴射击者的重新武装是`ftol(ROF * multiplier)`（1004A3D0，0x6FF28F）。对于人类玩家的 Foot on Guard，`CanPassiveAquire.*` 未从 Foot 的 Greatest_Threat 条目返回任何目标（100491E0，0x4D9920）； `CivilianEnemy` 和`AutoRepel` 跳过Evaluate_Candidate 的passive-house 和Insignificant 门（10049D00、0x6F826E）。飞机烟雾（10047B60，0x415085），损坏火花（1004B760，0x6FACD9），坠毁旋转（10049050，0x4DECAE）和乘客炮塔（1004B320，0x6F9E50）跟随他们的键。
 
 ## VERA20K 拥有它的地方
 

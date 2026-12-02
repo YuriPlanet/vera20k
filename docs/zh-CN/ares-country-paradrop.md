@@ -21,7 +21,7 @@ lang: zh-CN
 
 每个键都是`Valueable`，而不是`Nullable`。不存在或为空的值会保留该字段（ReadString 返回 0），未知的类型名称也会保留该字段； `none`/`<none>` 清除飞机和座舱盖，列表值替换整个列表。没有 `<default>` 形式：将类型列表留空是推迟的事情。该块由公共国家读取器`0x1001C5D0`读取，`0x1001C530`在一次性`ParentCountry=`复制（`HouseTypeExt::InheritSettings @ 0x1001BDC0`）之后为每个INI（规则，模式和地图）运行`0x1001C530`，因此子级自己的键会覆盖它继承的键。 paradrop 发送的单位是模拟状态，因此字段在 `ares-country-paradrop-v1` 下输入保留的国家/地区扩展和状态哈希。
 
-## 超级武器钥匙
+## 超级武器键
 
 SW_ParaDrop::LoadFromINI (`0x10073F70`) 在超级武器部分读取默认飞机 (`ParaDrop`)、每个侧面 (`ParaDrop.<Side>`) 和每个国家 (`ParaDrop.<Country>`) 的飞机，每个飞机都通过 GetParadropPlane (`0x100739E0`) 读取：
 

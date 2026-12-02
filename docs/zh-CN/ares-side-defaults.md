@@ -21,7 +21,7 @@ lang: zh-CN
 | `SurvivorDivisor` | `[General] AlliedSurvivorDivisor` | 建筑幸存者计数 |
 | `AI.BaseDefenses` | `[AI] AlliedBaseDefenses` | 人工智能基地防御候选人 |
 | `AI.BaseDefenseCounts` | `[General] AlliedBaseDefenseCounts` | 基本计划重新计算/预检 |
-| `ParaDrop.Types` + `ParaDrop.Num` | `[General] AllyParaDropInf/Num`（需要两把钥匙） | 后面 |
+| `ParaDrop.Types` + `ParaDrop.Num` | `[General] AllyParaDropInf/Num`（需要两个键） | 后面 |
 | `ParaDrop.Aircraft` | `PDPLANE` resolved at SideExt initialization; `none` falls back to `PDPLANE` | 伞降飞机 |
 | `Parachute.Anim` | 取消设置：现有`[General] Parachute=` / NPSE `VehicleParachute=` 所有者； `none`：`PARACH` | 附顶篷 |
 | `ToolTipColor` | `164,210,255` | 游戏内工具提示文本/边框 |

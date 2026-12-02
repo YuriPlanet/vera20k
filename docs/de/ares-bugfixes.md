@@ -32,7 +32,7 @@ Status: **portiert**; **Präsentation** (Zeichnungen, Sounds, UI-Text: nicht por
 | `0x44A5F0` | `1005C550` | Verkaufsüberlebende: höchstens neun Neuauswahlen nach einem Ingenieur, dann keine (ursprüngliche Schleifen) | ported: `crew_survival::spawn_sale_crew` |
 | `0x44A8A2` | `1005C530` | Ein verkauftes Gebäude erinnert sich, dass seine Überlebenden draußen sind (NoSurvivor) | ported: `production_sell::sell_stage_one` |
 | `0x455E4C` | `1005CB50` | FindRepairBay fragt nur nach Marinebuchten der Einheit, die keine Flugzeugplattformen sind, und akzeptiert nur ROGER | portiert: `unit_repair_seek` |
-| `0x4586D6` | `1005C510` | KillOccupants registriert den Mörder als Zerstörer der Insassen (Vanilla hat es vertauscht) | ported: `passenger::garrison_eject::kill_building_occupants` books each occupant as killed by the assaulter ([dormant-stock-rules.md](dormant-stock-rules.md#assaulters)) |
+| `0x4586D6` | `1005C510` | KillOccupants registriert den Mörder als Zerstörer der Insassen (das Original hat es vertauscht) | ported: `passenger::garrison_eject::kill_building_occupants` books each occupant as killed by the assaulter ([dormant-stock-rules.md](dormant-stock-rules.md#assaulters)) |
 | `0x4692A2` | `1005C630` | Das zweite von Haus angegriffene Ereignis liest den Tag | erneut Äquivalent: Der Tag-Dispatcher liest das Tag erneut (`capture_manager`) |
 | `0x4693B0` | `1005C650` | Der ElectricAssault-Schuss einer Einheit lädt auch ein überwältigbares Gebäude auf | ported: `tesla_charging::electric_assault_detonation` |
 | `0x469467` | `1005C600` | Zeitliche Verzerrungen eines Fußes in der Luft oder der obersten Schicht auch | ported: `temporal::temporal_detonation` |
