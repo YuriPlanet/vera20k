@@ -35,6 +35,7 @@
 - 术语表统一：德语 399 处（`Staffel`→`Relay-Server`、`Bewegungsapparat`→`Locomotor`、`Häkchen`→`Tick`、`Veranstaltung`→`Ereignis`、`Unterschrift`→`Signatur`、`Repräsentantenhaus`→`Haus` 等），中文 742 处（零售／库存／股票→原版、客串／浮雕→图标、接力→中继、刻度→tick、播放器／球员→玩家、计算机房→电脑阵营 等）；代码跨度内不动。
 - 德文分号大小写：119 篇 652 处句中小写。
 - 第三轮术语与分号：德语 9 篇（`Staaten`→`Zustände`、`pro Rahmen`→`pro Frame`、5 处分号后非名词小写），中文 9 篇（`技术类型`→`TechnoType`）。
+- 第一百一十二轮：四页整页重写 `phobos-attach-effect.md`、`ares-anim-particles.md`、`campaign-manifest-keys.md`、`kratos.md`，并复核两篇中文原稿 `credits.md`、`mode-core-plan.md`（无英文对照，逐句核对未改动）——AttachEffect 页改 `运营商`→载体、`源屋`→来源阵营、`武器侧门`→武器侧门控、`前缀绘制`→前置绘制、`演示`→表现层、`传输站点`→转移点、`路径`→尾迹；动画粒子页标题改“动画与粒子扩展”，`Valueable` 不再译成“有价值”、`祈求者`→Invoker、`轻子`→lepton、`播种`→初始化、`过期`→到期、`拖尾`→尾迹、`本机分裂`→原生除法、`围栏部分`→围栏段；清单键页修 `留掉`→省略、`编排角色`→开房设置、`木箱`→补给箱、`场景`→关卡、`所属`→阵营；Kratos 页 `武器要钱`→武器金钱门控、`所属`→阵营，AA 拒绝条件改为三者同时成立。四页结构与英文页一致，地址集合零差异。
 - 第一百一十一轮：一轮六页整页重写 `phobos-power-surplus.md`、`phobos-ai-dehardcode.md`、`campaign-manifest.md`、`ares-firestorm.md`、`ares-country-presentation.md`、`ares-techno-types.md`——Phobos 备用电力页标题改为“可选的 Phobos AI 备用电力”，`排水沟/排水量`→耗电、`发电厂`→电厂；去硬编码页标题改“遭遇战 AI 去硬编码”，`狩猎`→搜猎、`技术`→科技对象、`首发力量`→起始部队；战役清单页对齐英文（`本地来源`→本地玩家、`命令`→动作、`路线指回本关`→闭环重访）；火焰风暴页标题改“火焰风暴墙”，`泰伯利亚之阳`→泰伯利亚之日、`排水`→耗电、`剖面图/车体占地`→段/自身帧、`动物`→动画、`烧伤`→灼烧；国家表现页标题改“国家表现”，`按键`→键、`嘲讽`→挑衅语音、`徽章表面`→徽章贴面、`位块传输`→贴图、`观察者`→观战者、`领带`→并列、`发行版`→分布；科技类型页标题补空格，`火箭队`→火箭、`加特林机枪`→加特林、`重新加载`→装填、`挤压损坏`→碾压伤害、`跌倒`→坠落、`是牛`→IsCow、`演示键`→表现层键。指标：六页 1/1/3/2/1/6 链接，地址集合与英文零差异。
 - 第一百一十轮：一轮六页整页重写 `ares-subterranean.md`、`ares-cursors.md`、`smart-command.md`、`ares-warhead-residuals.md`、`ares-transports.md`、`index.md`——前三页标题改为“Ares 地下运输”“Ares 鼠标光标”“Ctrl+D 智能命令”，术语统一为隧道移动器/隧道口、热区/迷你帧、运输装载/反应炉/坦克掩体；弹头残留页标题改为“弹头和科技对象与 AI 残留”，`Foot`、`lepton`、`FallRate` 保留原文，抽签/座舱盖/奴隶等直译改回抽取/伞盖/从属；运输页标题改为“运输、载荷与转换”，`tote` 不再译作包包，Carryall、Gunner、CAN_LOAD 等专名保留；首页修正 `net/` 条目（此前写“目前还没有网络传输层”，与 LAN/联机 UDP 实现不符）并补 `Networking.md` 指引。指标：六页 1/2/1/4/9/41 链接、地址集合零差异，三张表格页逐行比对零差异。
 - 第一百零九轮：一轮六页整页重写 `ares-commands.md`、`capabilities.md`、`ares-prism-forwarding.md`、`verax.md`、`ares-superweapon-common.md`、`ares-weapon-visuals.md`——键盘命令页修 `Ares 演奏时`→对局运行 Ares 时、`黑匣子`→黑框、`频段盒`→框选、`小型转储`保留；可选能力页改标题“功能”→“能力”、`诊断版本`→诊断构建、`实施的能力`→已实现的能力、`选择加入`→可选、`货物功能`→cargo 特性、`套件`→套件、`配置文件`→配置、`跑步`→跑图；光棱页改标题“Prism”→“光棱”、`每次访问招募一名支持者`→只招募一个支援者、`喂给它的塔`→向它供能的塔、`重新武装`→已就绪、`充能/充电`统一、`奖金`→加成、`医院/军械库`保留；VeraX 页修 `冲突地图`→遭遇战地图、`运输负载`→运输装载、`掩体`→坦克掩体、`高地形建筑升降机`→高地建筑抬升、`本机站点`→原生位置、结尾中文链接改为英文反向链接；超级武器页改标题“常用键/电池/保护/声纳”→“通用键/电池/保护/声呐”、`排水管`→耗电、`低权力`→低电力、`供应商`→提供建筑、`图标压机`→点击图标、`滤镜`→过滤、`遮光`→断电；武器视觉页修 `电动螺栓`→电弧、`轻子`→lepton、`损坏单元格`→对格子造成伤害、`演示`→表现层、`工作台夹具`→表钳制。指标：六页 1/3/1/1/1/2。
@@ -289,13 +290,14 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 ### 009 · `docs/zh-CN/ares-anim-particles.md`
 **⚠ 需复核** · 中文 · translation
 
-- 标题：可选的Ares动画和粒子扩展
+- 标题：可选的 Ares 动画与粒子扩展
 - 源文：`docs/ares-anim-particles.md`
 - 需复核：
   - 正文段落数量差异：源文 14，译文 6
-  - 1 段疑似残留英文正文：| `0x6D9427` 在 `Air` 层之后 | `10029100` -> `10026760` -> `10026430` | Draws every system's records in 
+  - 1 段疑似残留英文正文：| `MakeInfantryOwner` | `1000A4B0` | `Valueable<OwnerHouseKind>`，Invoker | 早前已移植（`art_data`、`destruc
 - 说明：
   - 机器译；语义未逐句人工确认
+  - 标题与源文相同（可能是术语/专名）：particlesystemext
 - 人工阅读发现：
   - 表格 `Damage.Delay` 与 `SpawnsParticle.Range*` 两行仍是整段英文，未翻译。
   - Valueable 译成“有价值”，Invoker 译成“祈求者”，theater extension 译成“剧院扩展”，语义均不对。
@@ -2709,7 +2711,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`SpecialFlags`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2729,7 +2731,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`SpecialFlags`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2755,7 +2757,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`SpecialFlags`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2772,7 +2774,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`SpecialFlags`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2789,7 +2791,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`SpecialFlags`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2805,7 +2807,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`SpecialFlags`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2822,7 +2824,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`[Basic] TimerInherit=Yes`、`SpecialFlags`
+  - 译文缺少行内代码：`[Basic] TimerInherit=Yes`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -3606,7 +3608,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 结构差异 · 行内代码 · L5
   - 结构差异 · 标题层级 · L7
   - 标题层级不同：源文 5 个，译文 4 个
-  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`SuperWeaponPerBuilding=`、`[VERA] ColorVisionMode=`
+  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`[VERA] ColorVisionMode=`、`SuperWeaponPerBuilding=`
   - 译文缺少源文链接目标：Networking.md、ai-nearest-enemy.md、auto-repair.md、color-vision-config.md、dormant-stock-rules.md
 - 说明：
   - 标题与源文相同（可能是术语/专名）：vera20k
@@ -3659,7 +3661,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 结构差异 · 行内代码 · L5
   - 结构差异 · 标题层级 · L7
   - 标题层级不同：源文 5 个，译文 4 个
-  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`SuperWeaponPerBuilding=`、`[VERA] ColorVisionMode=`
+  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`[VERA] ColorVisionMode=`、`SuperWeaponPerBuilding=`
   - 译文缺少源文链接目标：Networking.md、ai-nearest-enemy.md、auto-repair.md、color-vision-config.md、dormant-stock-rules.md
 - 说明：
   - 标题与源文相同（可能是术语/专名）：vera20k
@@ -3679,7 +3681,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 结构差异 · 行内代码 · L5
   - 结构差异 · 标题层级 · L7
   - 标题层级不同：源文 5 个，译文 4 个
-  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`SuperWeaponPerBuilding=`、`[VERA] ColorVisionMode=`
+  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`[VERA] ColorVisionMode=`、`SuperWeaponPerBuilding=`
   - 译文缺少源文链接目标：Networking.md、ai-nearest-enemy.md、auto-repair.md、color-vision-config.md、dormant-stock-rules.md
 - 说明：
   - 标题与源文相同（可能是术语/专名）：vera20k、determinism
@@ -3699,7 +3701,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 结构差异 · 行内代码 · L5
   - 结构差异 · 标题层级 · L7
   - 标题层级不同：源文 5 个，译文 4 个
-  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`SuperWeaponPerBuilding=`、`[VERA] ColorVisionMode=`
+  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`[VERA] ColorVisionMode=`、`SuperWeaponPerBuilding=`
   - 译文缺少源文链接目标：Networking.md、ai-nearest-enemy.md、auto-repair.md、color-vision-config.md、dormant-stock-rules.md
 - 说明：
   - 标题与源文相同（可能是术语/专名）：vera20k
@@ -3719,7 +3721,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 结构差异 · 行内代码 · L5
   - 结构差异 · 标题层级 · L7
   - 标题层级不同：源文 5 个，译文 4 个
-  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`SuperWeaponPerBuilding=`、`[VERA] ColorVisionMode=`
+  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`[VERA] ColorVisionMode=`、`SuperWeaponPerBuilding=`
   - 译文缺少源文链接目标：Networking.md、ai-nearest-enemy.md、auto-repair.md、color-vision-config.md、dormant-stock-rules.md
 - 说明：
   - 标题与源文相同（可能是术语/专名）：vera20k
@@ -4044,7 +4046,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 需复核：
   - 结构差异 · 行内代码 · L3
   - 结构差异 · 链接 · L5
-  - 译文缺少行内代码：`Battlefield`、`CommandBar`、`PowerBar`、`Image`、`Panel`
+  - 译文缺少行内代码：`Battlefield`、`CommandBar`、`PowerBar`、`Panel`、`Image`
   - 译文缺少源文链接目标：../src/ui/veraui_default.ini、examples/veraui.ini
   - 5 段疑似残留英文正文：| `Money` | The money number. Its `X` is measured from the middle of the plate | `Credits` | 0, 2 | 
 - 说明：
@@ -4570,7 +4572,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/Networking.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`, so each player reaches the other only `、`. Run the guest with`、`, then the host with`、`and the guest with`
+  - 译文缺少行内代码：`, so each player reaches the other only `、`, then the host with`、`. Run the guest with`、`and the guest with`
   - 译文缺少源文链接目标：../services/relay/README.md、../tools/spawn/README.md、wasm-net.en.md#lan-wasm-lan
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -4616,7 +4618,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/Networking.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`, so each player reaches the other only `、`. Run the guest with`、`, then the host with`、`and the guest with`
+  - 译文缺少行内代码：`, so each player reaches the other only `、`, then the host with`、`. Run the guest with`、`and the guest with`
   - 译文缺少源文链接目标：../services/relay/README.md、../tools/spawn/README.md、wasm-net.en.md#lan-wasm-lan
   - 1 段疑似残留英文正文：| Shared reliable send queue, retransmission and response-time history | `net::reliable` |
 - 说明：
@@ -5066,6 +5068,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 需复核：
   - 第 1 个代码块内容与源文不同
   - 第 2 个代码块内容与源文不同
+  - 第 3 个代码块内容与源文不同
   - 第 4 个代码块内容与源文不同
   - 正文段落数量差异：源文 16，译文 4
 - 说明：

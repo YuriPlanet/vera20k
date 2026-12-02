@@ -26,7 +26,7 @@ VERA20K 正在用 Rust 原生移植 [Kratos PP](https://github.com/ChrisLv-CN/Kr
 ## Kratos 设置
 
 Kratos PP 没有总开关：装上 `Kratos.dll` 就生效，连它的默认值一起。VERA 没有 DLL，所以在
-Options 的扩展页提供一个启动级设置：VERA.INI 的 `[VERA] Kratos=Auto|On|Off`。
+选项界面的扩展页提供一个启动级设置：VERA.INI 的 `[VERA] Kratos=Auto|On|Off`。
 
 - **Auto**（默认）：由游戏数据决定（上面的键）。
 - **On**：每局都启用 Kratos，因此只依赖 Kratos 默认值（比如卧倒时 `Z=20`）的模组，不写键也能拿到。
@@ -71,17 +71,17 @@ AAOnly=yes
 ```
 
 Kratos 把这个检查放在 `TechnoClass_CanFire` 钩子（`0x6FC339`，拒绝时返回 `0x6FCB7E` =
-ILLEGAL）：当目标不在空中、开火者的 `LandTargeting` 不为 `1`（`Land_Not_OK`，原版对陆地目标本来就会
-拒绝）且抛射体带 `AA=yes` 时终止发射。没有 `AA=yes` 时该键不起作用，与 Kratos 一致
+ILLEGAL）：三者同时成立才拒绝——目标不在空中；开火者的 `LandTargeting` 不为 `1`（即 `Land_Not_OK`，
+原版对陆地目标本就拒绝）；抛射体带 `AA=yes`。没有 `AA=yes` 时该键不起作用，与 Kratos 一致
 （[源码](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/TechnoType/Status/CanFireCheck.cpp)）。
 
 VERA 把这个键读进 `ProjectileType::aa_only`，在 `sim::combat::fire_error` 里与同一个钩子的
 Phobos、Ares 分支并列判定。它只是原版已有类型上的一个开关，所以放在该类型的读取器里，
 而不是单独开一个模块。
 
-## 武器要钱
+## 武器金钱门控
 
-在 `[WeaponType]` 写 `NoMoneyNoTalk`，开火方所属不够这笔钱就无法开火；写负数则是「钱太多就不
+在 `[WeaponType]` 写 `NoMoneyNoTalk`，开火阵营的资金不够就无法开火；写负数则是「钱太多就不
 打」，超过该数值的绝对值时拒绝：
 
 ```ini
@@ -89,7 +89,7 @@ Phobos、Ares 分支并列判定。它只是原版已有类型上的一个开关
 NoMoneyNoTalk=1000
 ```
 
-同一段写 `DontNeedMoney=yes` 跳过该检查。数值在每次请求开火时读取，所以所属攒够钱后下一次
+同一段写 `DontNeedMoney=yes` 跳过该检查。数值在每次请求开火时读取，所以阵营攒够钱后下一次
 尝试就能开火。
 
 Kratos 在 `TechnoStatus::CanFire_CheckWeapon` 里做这件事，运行于 `TechnoClass::CanFire`
@@ -118,7 +118,7 @@ VERA20K 的 GPLv3 组合作品保留该许可证。
   `src/Ext/TechnoType/CrawlingFLH.cpp` 与 `CrawlingFLHData.h`。
 - 只打空中的抛射体（`AAOnly`）— **双杀步枪（ChrisLv_CN）**，
   `src/Ext/TechnoType/Status/CanFireCheck.cpp`。
-- 武器要钱（`NoMoneyNoTalk`）— **双杀步枪（ChrisLv_CN）**，
+- 武器金钱门控（`NoMoneyNoTalk`）— **双杀步枪（ChrisLv_CN）**，
   `src/Ext/TechnoType/Status/CanFireCheck.cpp`。
 
 ## VERA20K 移植署名
@@ -127,7 +127,7 @@ VERA20K 的 GPLv3 组合作品保留该许可证。
 标注每个链条对应的合并 PR 作者：
 
 - **1372704087** — Kratos 的逐局开关、卧倒射击点（`CrawlingFLH`）、只打空中的抛射体
-  （`AAOnly`）与武器要钱（`NoMoneyNoTalk`）。
+  （`AAOnly`）与武器金钱门控（`NoMoneyNoTalk`）。
 
 ## 添加一个功能
 
