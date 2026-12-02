@@ -70,6 +70,7 @@ use crate::map::bridge_facts::{BRIDGE_FLAG_STRUCTURAL, BRIDGE_FLAG_TRANSITION};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_rect::cell_passability_map;
 use crate::sim::cell_rect::{
     CellPassabilityArgs, canonical_cell_ref, cell_is_in_playfield_leptons, check_cell_passability,
@@ -77,6 +78,9 @@ use crate::sim::cell_rect::{
 use crate::sim::components::DriveCoord;
 #[cfg(all(test, tests_sim_a_b))]
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::infantry_action::DO_PARADROP;
 use crate::sim::movement::infantry_action::infantry_do_action;
@@ -87,12 +91,19 @@ use crate::sim::movement::{ground_pose, walk_head};
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::passenger::PassengerRole;
 use crate::sim::passenger::{DepartureFailure, DepartureRoute, depart_cargo_head};
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
 use crate::sim::world::CallFollowUp;
 #[cfg(all(test, tests_sim_a_b))]
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
 use crate::sim::world::foot_can_enter;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::owner_is_human;
 use crate::sim::world::{
     FrameEffects, PlacementEvidence, RevealOutcome, RevealPosition, RevealRequest, SimSoundEvent,
@@ -185,7 +196,27 @@ pub(crate) fn drop_payload(
         |sim, passenger, effects| {
             head = Some(passenger);
             let ammo = add_ammo(&mut sim.substrate, id, -1);
-            let landing = drop_passenger(sim, rules, id, passenger, ammo, effects)?;
+            let (landing, spot) = drop_passenger(
+                sim.playfield_bounds(),
+                &sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.object_placement_scope,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                &sim.map,
+                &sim.ares_firestorm,
+                rules,
+                id,
+                passenger,
+                ammo,
+            )?;
+            spawn_parachuted(sim, rules, passenger, landing, spot, effects)?;
             land_tail(
                 &mut sim.substrate,
                 &mut sim.sound_events,
@@ -231,18 +262,31 @@ fn add_ammo(substrate: &mut ObjectSubstrate, id: u64, delta: i32) -> i32 {
         .map_or(0, |ammo| ammo.add(delta))
 }
 
-/// From the landing point through SpawnParachuted
-/// (`0x00415C93..0x00415DF0`). Returns the coordinate the passenger landed
-/// at.
+/// From the landing point to the SpawnParachuted call
+/// (`0x00415C93..0x00415DF0`): answers the coordinate the passenger lands at
+/// and its ground spot (0 on the Ares path), which the caller hands to
+/// [`spawn_parachuted`] next.
 fn drop_passenger(
-    sim: &mut Simulation,
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_firestorm: &FirestormHouses,
     rules: &RuleSet,
     plane: u64,
     passenger: u64,
     ammo: i32,
-    effects: &mut FrameEffects<'_>,
-) -> Result<DriveCoord, DepartureFailure> {
-    match sim.substrate.entities.get(passenger) {
+) -> Result<(DriveCoord, u8), DepartureFailure> {
+    match substrate.entities.get(passenger) {
         None => return Err(DepartureFailure::MissingPassenger),
         Some(rider) if !(rider.lifecycle.object_alive() && rider.lifecycle.in_limbo()) => {
             return Err(DepartureFailure::NotReady);
@@ -250,31 +294,28 @@ fn drop_passenger(
         Some(_) => {}
     }
     // Ares 10048BA0 (hook 0x415CA6): `(X & ~0x7F) | 0x80` and the same for
-    // Y over GetCoords, Z - 1, then 0x415DE3.
+    // Y over GetCoords, Z - 1, then 0x415DE3 (the caller's SpawnParachuted).
     if rules.ares_form()
-        && sim
-            .substrate
+        && substrate
             .entities
             .get(passenger)
             .is_some_and(|rider| rider.category() != EntityCategory::Infantry)
     {
-        let Some(plane_entity) = sim.substrate.entities.get(plane) else {
+        let Some(plane_entity) = substrate.entities.get(plane) else {
             return Err(DepartureFailure::Placement);
         };
         let [x, y] = ground_pose::position_world_xy(&plane_entity.position);
-        let z =
-            ground_pose::object_world_z_leptons(plane_entity, sim.map.resolved_terrain.as_ref());
+        let z = ground_pose::object_world_z_leptons(plane_entity, map.resolved_terrain.as_ref());
         let landing = DriveCoord {
             x: (x & !0x7F) | 0x80,
             y: (y & !0x7F) | 0x80,
             z: z.wrapping_sub(1),
         };
-        spawn_parachuted(sim, rules, passenger, landing, 0, effects)?;
-        return Ok(landing);
+        return Ok((landing, 0));
     }
-    let frame = sim.session.binary_frame();
-    let terrain = sim.map.resolved_terrain.as_ref();
-    let Some(plane_entity) = sim.substrate.entities.get(plane) else {
+    let frame = session.binary_frame();
+    let terrain = map.resolved_terrain.as_ref();
+    let Some(plane_entity) = substrate.entities.get(plane) else {
         return Err(DepartureFailure::Placement);
     };
     // GetCoords (`0x00415C93`): the landing point keeps the plane's Z.
@@ -294,22 +335,22 @@ fn drop_passenger(
         #[cfg(any(test, feature = "test-support"))]
         observe(Observed::CanEnter(passenger, ammo));
         match foot_can_enter(
-            sim.playfield_bounds(),
-            sim.object_placement_scope_depth(),
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.fog,
-            &sim.house_alliances,
-            &sim.team_script_vm,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            &sim.ares_firestorm,
+            playfield_bounds,
+            object_placement_scope.depth(),
+            &substrate.occupancy,
+            &substrate.raw_cell_occupation,
+            &substrate.entities,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            fog,
+            alliances,
+            teams,
+            houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            ares_firestorm,
             passenger,
             cell,
             InfantryEntryArgs::REPAIR,
@@ -327,10 +368,10 @@ fn drop_passenger(
     #[cfg(any(test, feature = "test-support"))]
     observe(Observed::Subposition([x, y, z]));
     let Some(spot) = Simulation::place_infantry_in_ground_cell(
-        &sim.interner,
-        &mut sim.scenario_rng,
-        &sim.substrate,
-        &sim.map.resolved_terrain,
+        interner,
+        rng,
+        substrate,
+        &map.resolved_terrain,
         rules,
         point,
     ) else {
@@ -342,8 +383,7 @@ fn drop_passenger(
         y: spot_xy.y,
         z,
     };
-    spawn_parachuted(sim, rules, passenger, landing, spot, effects)?;
-    Ok(landing)
+    Ok((landing, spot))
 }
 
 /// `InfantryClass::SpawnParachuted @ 0x00521760` (vt+0xE8) at `landing`:

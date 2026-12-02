@@ -43,86 +43,77 @@
 //! (`0x00442085..0x0044219F`) is presentation; VERA's overlay upsert redraws
 //! it.
 
+use crate::rules::foundation::Foundation;
+use crate::rules::object_type::ObjectType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use std::collections::BTreeSet;
 
-use crate::sim::intern::InternedId;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::houses::Houses;
+use crate::sim::intern::{InternedId, StringInterner};
+use crate::sim::light_sources::LightingSources;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::{OreGrowthConfig, OreGrowthState};
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
 
-use super::{FrameEffects, Simulation};
+use super::gated::{DebugTools, LifecycleTestEvents};
+use super::{
+    AlphaShapes, FrameChannel, FrameEffects, LoadObjectLifecycle, ObjectPlacementScope,
+    ObjectSubstrate, SimSoundEvent, Simulation, WorldMap,
+};
 use crate::sim::world::sim_navigation_rebuild::publish_cell_and_assign_orphaned_zone;
 
-impl Simulation {
-    /// `BuildingClass::AfterDestruction @ 0x00441F60` for a building of
-    /// `type_id` whose north-west cell was `origin`.
-    pub(crate) fn building_after_destruction(
-        &mut self,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        type_id: InternedId,
-        origin: (u16, u16),
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(registry) = registry else {
-            return;
-        };
-        let Some(object) = self.interner.object_type(type_id, rules) else {
-            return;
-        };
-        if rules.building_rubble_art(&object.id).is_some() {
-            self.leave_building_rubble(
-                rules,
-                registry,
-                type_id,
-                &object.foundation,
-                origin,
-                effects,
-            );
-        }
-        if object.crate_beneath {
-            let powerup = object
-                .crate_beneath_is_money
-                .then_some(crate::rules::powerups::POWERUP_MONEY as u8);
-            if let Err(error) = crate::sim::crates::place_crate(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                &mut self.substrate,
-                &mut self.interner,
-                &mut self.terrain_objects,
-                &self.ore_growth_config,
-                &mut self.ore_growth_state,
-                &self.session,
-                &self.debug_tools,
-                &mut self.object_placement_scope,
-                &mut self.scenario_rng,
-                &mut self.native_unique_ids,
-                &mut self.load_objects,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &mut self.lighting_sources,
-                &mut self.projectiles,
-                &mut self.waves,
-                &self.houses,
-                &mut self.map,
-                &mut self.dirty_cells,
-                &mut self.alpha_shapes,
-                rules,
-                registry,
-                (origin.0 as i16, origin.1 as i16),
-                powerup,
-            ) {
-                log::error!("CrateBeneath placement failed: {error}");
-            }
-        }
-    }
+/// What `BuildingClass::AfterDestruction @ 0x00441F60` reads before its two
+/// arms, which [`building_after_destruction`] answers.
+pub(crate) struct AfterDestruction<'r> {
+    pub(super) registry: &'r OverlayTypeRegistry,
+    /// The type's foundation when its rubble art answers: the rubble arm
+    /// ([`Simulation::leave_building_rubble`]) runs over it.
+    pub(super) rubble: Option<&'r Foundation>,
+    /// The destroyed type, whose `CrateBeneath=` the crate tail
+    /// ([`place_crate_beneath`]) reads.
+    object: &'r ObjectType,
+}
 
+/// `BuildingClass::AfterDestruction @ 0x00441F60` for a building of
+/// `type_id`: the overlay table and the type it reads, or `None` (neither
+/// arm runs) without them. Its caller then runs the rubble arm
+/// ([`Simulation::leave_building_rubble`]) over the answered foundation at the
+/// building's north-west cell, and then the crate tail
+/// ([`place_crate_beneath`]).
+#[must_use = "run leave_building_rubble for a rubble foundation, then place_crate_beneath"]
+pub(crate) fn building_after_destruction<'r>(
+    interner: &StringInterner,
+    rules: &'r RuleSet,
+    registry: Option<&'r OverlayTypeRegistry>,
+    type_id: InternedId,
+) -> Option<AfterDestruction<'r>> {
+    let registry = registry?;
+    let object = interner.object_type(type_id, rules)?;
+    Some(AfterDestruction {
+        registry,
+        rubble: rules
+            .building_rubble_art(&object.id)
+            .is_some()
+            .then_some(&object.foundation),
+        object,
+    })
+}
+
+impl Simulation {
     /// The rubble arm (`0x00441F8A..0x004421A4`).
-    fn leave_building_rubble(
+    pub(super) fn leave_building_rubble(
         &mut self,
         rules: &RuleSet,
         registry: &OverlayTypeRegistry,
         type_id: InternedId,
-        foundation: &crate::rules::foundation::Foundation,
+        foundation: &Foundation,
         origin: (u16, u16),
         effects: &mut FrameEffects<'_>,
     ) {
@@ -176,6 +167,73 @@ impl Simulation {
         }
         if let Some(grid) = self.map.overlay_grid.as_mut() {
             grid.set_rubble_building_type(origin.0, origin.1, type_id);
+        }
+    }
+}
+
+/// The crate tail (`0x004421A4..0x0044222D`), after the rubble arm whether or
+/// not it ran: a `CrateBeneath=` type's crate on the origin cell `origin`.
+pub(super) fn place_crate_beneath(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &mut ObjectPlacementScope,
+    scenario_rng: &mut SimRng,
+    native_unique_ids: &mut Option<NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sound_events: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    after: &AfterDestruction<'_>,
+    origin: (u16, u16),
+) {
+    let object = after.object;
+    if object.crate_beneath {
+        let powerup = object
+            .crate_beneath_is_money
+            .then_some(crate::rules::powerups::POWERUP_MONEY as u8);
+        if let Err(error) = crate::sim::crates::place_crate(
+            playfield_bounds,
+            playfield_size_height,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            debug_tools,
+            object_placement_scope,
+            scenario_rng,
+            native_unique_ids,
+            load_objects,
+            lifecycle_test_events,
+            sound_events,
+            lighting_sources,
+            projectiles,
+            waves,
+            houses,
+            map,
+            dirty_cells,
+            alpha_shapes,
+            rules,
+            after.registry,
+            (origin.0 as i16, origin.1 as i16),
+            powerup,
+        ) {
+            log::error!("CrateBeneath placement failed: {error}");
         }
     }
 }

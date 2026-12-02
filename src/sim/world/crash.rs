@@ -43,21 +43,26 @@ use crate::util::native_x87::{NativeF64Bits, X87Chop53};
 use super::{Simulation, UninitContext};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::destruction_effects::admit_death_anim;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::ground_pose::set_object_height;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::team_script_vm::leave_team;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUps;
@@ -66,6 +71,7 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::WorldMap;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::lifecycle::announce_detach_all;
 use crate::sim::world::lifecycle::logic_objects::destroy_unfired_projectile;
 use crate::sim::world::lifecycle::object_placement_scope_active;
@@ -294,109 +300,141 @@ impl Simulation {
         self.apply_call_follow_ups(rules, frame_effects);
         true
     }
+}
 
-    /// The fall block (`0x004CD67F..0x004CD7A4`) of `0x004CD600`, which
-    /// `FlyLocomotionClass::Process` (`0x004CCB40`) calls every frame, for a
-    /// dead Fly: above the ground its fall counter grows by one
-    /// (`advance_fall`) and it drops by the new counter, XY unchanged, when its
-    /// cell passes `MapClass::In_Bounds` (`0x004CD748`); otherwise only the
-    /// counter moves. Returns whether its height then reached zero, the
-    /// impact (`0x004CD7A4`); the rest of the function (the paid step and the
-    /// height step) runs only when it did not.
-    ///
-    /// The drop leaves the display, runs Mark(UP), `FootClass::SetLocation`
-    /// (vt+0x1B4 = `0x004DB810`), Mark(DOWN) and re-enters the display
-    /// (`0x004CD751..0x004CD792`). This comes before the movement's own Mark
-    /// pair (`0x004CDA36`). The Mark(DOWN) marks the wreck whatever its state
-    /// before, and on the impact frame its height of 0 or less makes its
-    /// layer Ground (`0x004CFCF0`), so the wreck is in its cell's list for
-    /// the impact.
-    ///
-    /// RESIDUAL: the same block drops an unpowered living Fly by three a frame
-    /// and its impact (`0x004CD8A9..0x004CD9C0`) kills it with the C4 warhead,
-    /// an explosion anim and area damage. Stock play never powers an
-    /// aircraft off, and Ares EMP crashes a flying one before it deactivates
-    /// (`emp.rs`), so the arm is dormant.
-    ///
-    /// A falling wreck is still alive for its class AI, so one that drifts
-    /// past the playfield or `In_Bounds` meets `AircraftClass::AI`'s removal
-    /// after this Process (`aircraft::leave_map`, `0x00414F47..0x00414FD1`):
-    /// the map-leave predicate decides, as natively, and a shot-down combat
-    /// aircraft (its `+0x3D4` latch clear) keeps falling.
-    pub(super) fn fly_crash_fall(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let terrain = self.map.resolved_terrain.as_ref();
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        if entity.health.current() != 0 || current_fly_height(entity, terrain) == 0 {
-            return false;
-        }
-        let location = crate::sim::movement::ground_pose::object_location(entity, terrain);
-        // `0x004CD70C..0x004CD736`: the cell of the unchanged XY, divided
-        // toward zero.
-        let cell = ((location.x / 256) as i16, (location.y / 256) as i16);
-        let placed =
-            map_cell_in_bounds(self.playfield_bounds(), self.playfield_size_height(), cell);
-        let Some(runtime) = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .and_then(|entity| entity.locomotor.as_mut())
-            .and_then(|locomotor| locomotor.fly_runtime_mut())
-        else {
-            return false;
-        };
-        let counter = runtime.advance_fall(true);
-        if placed {
-            let mut context = UninitContext::new(rules).with_effects(frame_effects);
-            self.substrate.display.remove(id);
-            unmark_entity_remove(
-                self.playfield_bounds(),
-                &mut self.substrate,
-                &self.interner,
-                &self.session,
-                &mut self.lifecycle_test_events,
-                &mut self.map.zone_grid,
-                &mut self.map.path_grid,
-                &mut self.map.structure_navigation_cells,
-                &mut self.map.resolved_terrain,
-                self.map.bridge_state.as_ref(),
-                &mut self.map.overlay_grid,
-                id,
-                context.reborrow(),
-            );
-            let dropped = crate::sim::components::DriveCoord {
-                z: location.z.wrapping_sub(counter),
-                ..location
-            };
-            crate::sim::movement::ground_pose::foot_set_location(
-                &mut self.substrate.entities,
-                id,
-                dropped,
-                rules,
-                &self.interner,
-            );
-            self.mark_entity_put(id, context);
-            Self::submit_entity_display(
-                &self.interner,
-                &mut self.substrate,
-                &self.map.resolved_terrain,
-                id,
-                rules,
-                None,
-            );
-        }
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        current_fly_height(entity, self.map.resolved_terrain.as_ref()) <= 0
+/// The fall block (`0x004CD67F..0x004CD7A4`) of `0x004CD600`, which
+/// `FlyLocomotionClass::Process` (`0x004CCB40`) calls every frame, for a
+/// dead Fly: above the ground its fall counter grows by one
+/// (`advance_fall`) and it drops by the new counter, XY unchanged, when its
+/// cell passes `MapClass::In_Bounds` (`0x004CD748`); otherwise only the
+/// counter moves. Returns whether its height then reached zero, the
+/// impact (`0x004CD7A4`); the rest of the function (the paid step and the
+/// height step) runs only when it did not.
+///
+/// The drop leaves the display, runs Mark(UP), `FootClass::SetLocation`
+/// (vt+0x1B4 = `0x004DB810`), Mark(DOWN) and re-enters the display
+/// (`0x004CD751..0x004CD792`). This comes before the movement's own Mark
+/// pair (`0x004CDA36`). The Mark(DOWN) marks the wreck whatever its state
+/// before, and on the impact frame its height of 0 or less makes its
+/// layer Ground (`0x004CFCF0`), so the wreck is in its cell's list for
+/// the impact.
+///
+/// RESIDUAL: the same block drops an unpowered living Fly by three a frame
+/// and its impact (`0x004CD8A9..0x004CD9C0`) kills it with the C4 warhead,
+/// an explosion anim and area damage. Stock play never powers an
+/// aircraft off, and Ares EMP crashes a flying one before it deactivates
+/// (`emp.rs`), so the arm is dormant.
+///
+/// A falling wreck is still alive for its class AI, so one that drifts
+/// past the playfield or `In_Bounds` meets `AircraftClass::AI`'s removal
+/// after this Process (`aircraft::leave_map`, `0x00414F47..0x00414FD1`):
+/// the map-leave predicate decides, as natively, and a shot-down combat
+/// aircraft (its `+0x3D4` latch clear) keeps falling.
+pub(super) fn fly_crash_fall(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    fog: &FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &mut Houses,
+    map: &mut WorldMap,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &RuleSet,
+    frame_effects: &mut FrameEffects<'_>,
+) -> bool {
+    let terrain = map.resolved_terrain.as_ref();
+    let Some(entity) = substrate.entities.get(id) else {
+        return false;
+    };
+    if entity.health.current() != 0 || current_fly_height(entity, terrain) == 0 {
+        return false;
     }
+    let location = crate::sim::movement::ground_pose::object_location(entity, terrain);
+    // `0x004CD70C..0x004CD736`: the cell of the unchanged XY, divided
+    // toward zero.
+    let cell = ((location.x / 256) as i16, (location.y / 256) as i16);
+    let placed = map_cell_in_bounds(playfield_bounds, playfield_size_height, cell);
+    let Some(runtime) = substrate
+        .entities
+        .get_mut(id)
+        .and_then(|entity| entity.locomotor.as_mut())
+        .and_then(|locomotor| locomotor.fly_runtime_mut())
+    else {
+        return false;
+    };
+    let counter = runtime.advance_fall(true);
+    if placed {
+        let mut context = UninitContext::new(rules).with_effects(frame_effects);
+        substrate.display.remove(id);
+        unmark_entity_remove(
+            playfield_bounds,
+            substrate,
+            interner,
+            session,
+            lifecycle_test_events,
+            &mut map.zone_grid,
+            &mut map.path_grid,
+            &mut map.structure_navigation_cells,
+            &mut map.resolved_terrain,
+            map.bridge_state.as_ref(),
+            &mut map.overlay_grid,
+            id,
+            context.reborrow(),
+        );
+        let dropped = crate::sim::components::DriveCoord {
+            z: location.z.wrapping_sub(counter),
+            ..location
+        };
+        crate::sim::movement::ground_pose::foot_set_location(
+            &mut substrate.entities,
+            id,
+            dropped,
+            rules,
+            interner,
+        );
+        // Mark(DOWN) through vt+0x124, `FootClass::Mark` for a Fly wreck:
+        // only a Foot owns a locomotor.
+        foot_mark_put(
+            playfield_bounds,
+            object_placement_scope.depth(),
+            substrate,
+            interner,
+            session,
+            fog,
+            lifecycle_test_events,
+            houses,
+            &mut map.zone_grid,
+            &mut map.path_grid,
+            &map.structure_navigation_cells,
+            &mut map.resolved_terrain,
+            &mut map.overlay_grid,
+            power_states,
+            triggers,
+            id,
+            context.rules(),
+            context.registry(),
+        );
+        crate::sim::world::Simulation::submit_entity_display(
+            interner,
+            substrate,
+            &map.resolved_terrain,
+            id,
+            rules,
+            None,
+        );
+    }
+    let Some(entity) = substrate.entities.get(id) else {
+        return false;
+    };
+    current_fly_height(entity, map.resolved_terrain.as_ref()) <= 0
+}
 
+impl Simulation {
     /// The dead Fly's impact, `0x004CD7AA..0x004CD8A8` in the same function:
     /// out of the AircraftTracker (`0x004CD7B3`), `SetHeight(0)`
     /// (`0x004CD7BF`), `Fire_Death_Weapon(0)` (`0x004CD809`) with no

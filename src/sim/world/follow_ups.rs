@@ -1832,13 +1832,15 @@ impl Simulation {
                     self.apply_discovery_follow_up(follow_up, rules, frame_effects);
                 }
                 CallFollowUp::BridgeDamage { event, strength } => {
-                    super::bridge_orchestrator::apply_bridge_damage_note(
+                    if super::bridge_orchestrator::dispatch_event(
                         self,
                         &event,
                         strength,
                         rules,
                         frame_effects,
-                    );
+                    ) {
+                        self.navigation_requests.bridge_changed();
+                    }
                 }
                 CallFollowUp::SellBack {
                     id,

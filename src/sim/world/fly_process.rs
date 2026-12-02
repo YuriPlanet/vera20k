@@ -5,7 +5,7 @@
 //! its ramp keep their owners (`movement::fly_height`,
 //! `movement::air_movement`), as do the phase transitions
 //! (`Simulation::complete_fly_phase`) and the dead fall
-//! (`Simulation::fly_crash_fall`).
+//! ([`fly_crash_fall`]).
 //!
 //! Evidence: tools/spatial_oracle/fly_process.py runs Process frame by frame
 //! for 25 living aircraft (cruise, turns, slowdown and landing at a ground
@@ -68,6 +68,7 @@ use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::WorldMap;
 use crate::sim::world::aircraft_move::aircraft_find_attack_cell;
+use crate::sim::world::crash::fly_crash_fall;
 use crate::sim::world::fly_landing::fly_building_at;
 use crate::sim::world::fly_orders::begin_fly_landing;
 use crate::sim::world::gated::LifecycleTestEvents;
@@ -363,8 +364,8 @@ impl Simulation {
     ///   not zero (`0x004CD60E..0x004CD65F`: vt+0x1B8 against `+0x560`,
     ///   Is_Moving_Now, `0x004138C0`);
     /// - Enter drops cruise mode (`0x004CD664..0x004CD67B`);
-    /// - a dead Fly above the ground falls ([`Self::fly_crash_fall`]); its
-    ///   impact returns true;
+    /// - a dead Fly above the ground falls ([`fly_crash_fall`]); its impact
+    ///   returns true;
     /// - a living one guarding with a NavCom and nothing queued, not
     ///   AirportBound (Fly `+0x18`), queues Move (`0x004CD9C8..0x004CDA02`);
     /// - past Is_Moving (`0x004CDA08`, `0x004CCA90`) the step
@@ -400,7 +401,23 @@ impl Simulation {
         {
             state.prepare_process(mission);
         }
-        if self.fly_crash_fall(id, rules, frame_effects) {
+        if fly_crash_fall(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &self.object_placement_scope,
+            &self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.houses,
+            &mut self.map,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            id,
+            rules,
+            frame_effects,
+        ) {
             return true;
         }
         // Ares 3.0 FlyLocomotionClass_sub_4CD600_HunterSeeker_UpdateTarget
@@ -462,12 +479,12 @@ impl Simulation {
 /// - the distance to the destination from the placed Location
 ///   (`0x004CDD75..0x004CDDD3`);
 /// - the height step (`FlyRuntime::step_height`) and, after a descent,
-///   the landing drift ([`Self::fly_landing_drift`]);
+///   the landing drift ([`Simulation::fly_landing_drift`]);
 /// - the target speed (`FlyRuntime::write_target_speed`), the
 ///   IsDropship approach attitude (`0x004CE2E5..0x004CE3BA`), the landing
-///   trigger ([`Self::fly_landing_trigger`]) and the speed ramp
+///   trigger ([`fly_landing_trigger`]) and the speed ramp
 ///   (`0x004CE441..0x004CE495`) with Mark(DOWN)
-///   ([`Self::fly_flight_step_tail`]). A landing that left its idle entry
+///   ([`fly_flight_step_tail`]). A landing that left its idle entry
 ///   for the caller leaves the tail after it
 ///   ([`CallFollowUp::FlyStepTail`]): the idle entry may crash the
 ///   aircraft, which skips the ramp.
@@ -695,7 +712,7 @@ pub(super) fn fly_flight_step_tail(
 }
 
 /// [`fly_map_edge`] for the owner: its map (`MapClass+0x12C` is
-/// [`Self::map_rect`]'s width), vt+0x4DC ([`Self::aircraft_may_leave_map`]),
+/// [`map_rect`]'s width), vt+0x4DC ([`aircraft_may_leave_map`]),
 /// its FlyBy type and the Scenario RNG; the coordinate SetLocation takes.
 /// Without MapClass authority (headless fixtures) the candidate is placed
 /// as it is.

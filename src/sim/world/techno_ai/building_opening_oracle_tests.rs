@@ -494,7 +494,7 @@ fn stock_opening_matches_original_building_and_same_pass_anim_visits() {
                         // Techno common AI, repair and factory AI. Full object
                         // integration is checked by construction_tests and the
                         // separate normal-match production capture.
-                        sim.visit_building_operational(
+                        sim.visit_building_operational_for_test(
                             stable_id,
                             rules,
                             None,

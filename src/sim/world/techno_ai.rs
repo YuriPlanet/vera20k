@@ -1068,7 +1068,31 @@ impl Simulation {
 
         // Building43FB20 samples its operational edge before delayed Health0
         // cleanup. A live dying-animation diversion must not skip that edge.
-        self.visit_building_operational(id, rules, ctx.overlay_registry, &mut ctx.effects);
+        // An edge runs the4549B0 dispatcher, then43FBEF stores the sample;
+        // `Simulation::visit_building_operational_for_test` repeats this order
+        // for the tests that visit one building.
+        if let Some(operational) = visit_building_operational(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.sound_events,
+            &self.houses,
+            &self.map,
+            &self.power_states,
+            &self.super_weapons,
+            id,
+            rules,
+            &mut ctx.effects,
+        ) {
+            self.dispatch_building_operational(id, rules, ctx.overlay_registry, &mut ctx.effects);
+            super::gap_generator::store_last_operational(
+                &mut self.substrate.entities,
+                id,
+                operational,
+            );
+        }
         // `BuildingClass_AI_Radiation @ 0x43FB23` follows that edge sample and
         // runs for every live building each frame. Phobos owns the branch;
         // retail leaves buildings untouched by radiation.
@@ -2093,6 +2117,7 @@ use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::world::alpha_shape::update_alpha_shape;
+use crate::sim::world::gap_generator::visit_building_operational;
 use crate::sim::world::lifecycle::classify_object;
 use crate::sim::world::object_sound::object_ai_sounds;
 use crate::sim::world::sim_combat_commit::wave_cell_target_position;

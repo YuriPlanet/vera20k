@@ -1370,9 +1370,9 @@ pub(crate) fn sell_complete(
 }
 
 /// A player's sale ([`sell_back`]) run to its end at once, for fixtures
-/// without frames: the next frame's operational visit
-/// (`Simulation::visit_building_operational`: a Psychic Tower frees its
-/// captives), then the stage-0, stage-1 and completing visits. As in play,
+/// without frames: the next frame's operational visit and its dispatcher
+/// (`Simulation::visit_building_operational_for_test`: a Psychic Tower frees
+/// its captives), then the stage-0, stage-1 and completing visits. As in play,
 /// only a type with a Buildup control sells. Returns whether the sale
 /// completed.
 #[cfg(any(test, feature = "test-support"))]
@@ -1393,7 +1393,7 @@ pub fn sell_building_now_for_test(sim: &mut Simulation, rules: &RuleSet, id: u64
         return false;
     }
     // This test-only immediate sale fixture has no resident overlay table.
-    sim.visit_building_operational(
+    sim.visit_building_operational_for_test(
         id,
         rules,
         None,

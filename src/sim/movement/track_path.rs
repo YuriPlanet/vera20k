@@ -297,55 +297,61 @@ impl Simulation {
             return Ok(FootPathOutcome::Deleted);
         }
         match found {
-            FindPathResult::Route => self.finish_found_track_path(id, rules, frame_effects),
+            // 0x4B2F45..0x4B32A1 / 0x6A2595..0x6A28F1 after a found route.
+            FindPathResult::Route => {
+                let Some((next, direction)) =
+                    found_track_path_next_cell(&self.substrate.entities, id)?
+                else {
+                    return Ok(FootPathOutcome::Returned);
+                };
+                if self.answer_track_ahead_cell(id, next, direction, rules, frame_effects)? {
+                    return Ok(FootPathOutcome::Returned);
+                }
+                //4B3282..4B328F / 6A28D2..6A28DF: the found-route retry reload.
+                self.substrate
+                    .entities
+                    .get_mut(id)
+                    .ok_or("retired Drive/Ship path owner")?
+                    .navigation
+                    .path_runtime_mut()
+                    .reload_retries();
+                Ok(FootPathOutcome::Resume)
+            }
             FindPathResult::Failed => {
                 self.finish_failed_track_path(id, rules, registry, frame_effects)
             }
         }
     }
+}
 
-    /// 0x4B2F45..0x4B32A1 / 0x6A2595..0x6A28F1 after a found route.
-    fn finish_found_track_path(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<FootPathOutcome, String> {
-        let actor = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("retired Drive/Ship path owner")?;
-        let &direction = actor
-            .navigation
-            .path_replay()
-            .remaining_directions()
-            .first()
-            .ok_or("Find_Path route left no Foot+5E0 head")?;
-        //4B2F45 / 6A2595: a tube step returns before any cell answer.
-        if direction == crate::util::direction::TUBE_STEP_DIRECTION {
-            return Ok(FootPathOutcome::Returned);
-        }
-        let (dx, dy) = DIRECTION_DELTAS[usize::from(direction & 7)];
-        //4B2F52..4B2FB2 steps from the Location's cell (vt+48 = 5F65A0).
-        let location = ground_pose::position_world_coord(&actor.position);
-        let current = super::foot_path::coord_cell(location);
-        let next = (i32::from(current.0) + dx, i32::from(current.1) + dy);
-        let stop = self.answer_track_ahead_cell(id, next, direction, rules, frame_effects)?;
-        if stop {
-            return Ok(FootPathOutcome::Returned);
-        }
-        //4B3282..4B328F / 6A28D2..6A28DF: the found-route retry reload.
-        self.substrate
-            .entities
-            .get_mut(id)
-            .ok_or("retired Drive/Ship path owner")?
-            .navigation
-            .path_runtime_mut()
-            .reload_retries();
-        Ok(FootPathOutcome::Resume)
+/// The start of the found-route arm (0x4B2F45 / 0x6A2595): the cell the
+/// route's first step enters and that step's direction, for the cell
+/// answer the caller makes next ([`Simulation::answer_track_ahead_cell`]);
+/// `None` for a tube step, which returns before any cell answer.
+fn found_track_path_next_cell(
+    entities: &EntityStore,
+    id: u64,
+) -> Result<Option<((i32, i32), u8)>, String> {
+    let actor = entities.get(id).ok_or("retired Drive/Ship path owner")?;
+    let &direction = actor
+        .navigation
+        .path_replay()
+        .remaining_directions()
+        .first()
+        .ok_or("Find_Path route left no Foot+5E0 head")?;
+    //4B2F45 / 6A2595: a tube step returns before any cell answer.
+    if direction == crate::util::direction::TUBE_STEP_DIRECTION {
+        return Ok(None);
     }
+    let (dx, dy) = DIRECTION_DELTAS[usize::from(direction & 7)];
+    //4B2F52..4B2FB2 steps from the Location's cell (vt+48 = 5F65A0).
+    let location = ground_pose::position_world_coord(&actor.position);
+    let current = super::foot_path::coord_cell(location);
+    let next = (i32::from(current.0) + dx, i32::from(current.1) + dy);
+    Ok(Some((next, direction)))
+}
 
+impl Simulation {
     /// 0x4B28CA..0x4B2F42 / 0x6A1F1A..0x6A2592 after `Find_Path` refused.
     fn finish_failed_track_path(
         &mut self,
@@ -2853,7 +2859,7 @@ pub(crate) fn set_unit_null_destination(
 /// The WeaponsFactory arm of Unit 0x741970 (`0x00742D46..0x00742E41`),
 /// after the Teleporter arm and the UnitRepair tail, before the Dock arm.
 /// It applies to a Unit whose radio contact 0 is a `WeaponsFactory=`
-/// building ([`Self::is_weapons_factory`], the factory it is still
+/// building ([`is_weapons_factory`], the factory it is still
 /// leaving), on any committed mission but Enter (`+0xAC`).
 ///
 /// The Unit keeps its NavCom; a Drive product follows its exit track and
@@ -2861,7 +2867,7 @@ pub(crate) fn set_unit_null_destination(
 /// ([`war_factory_exit_cell`](super::war_factory_exit_cell),
 /// `0x00742D98..0x00742DFD`):
 /// - its navigation list and NavQueue empty (`0x00742DFF`, `0x00742E0E`);
-/// - a destination joins the list ([`Self::queue_navigation_list`],
+/// - a destination joins the list ([`queue_navigation_list`],
 ///   `0x00742E28`) for the Unit's next idle: the setter queues the order
 ///   the arm hands back, the arm's last step either way;
 /// - the setter returns (`0x00742E37`, `0x0074317A`).
@@ -2878,7 +2884,7 @@ pub(crate) fn set_unit_null_destination(
 /// drops the order.
 ///
 /// Answers whether the setter returns here, with the order the setter
-/// then queues ([`Self::queue_navigation_list`]).
+/// then queues ([`queue_navigation_list`]).
 fn unit_factory_exit_arm(
     substrate: &mut ObjectSubstrate,
     interner: &StringInterner,
@@ -2942,7 +2948,7 @@ enum FactoryExitArm {
     /// The arm does not apply; the setter goes on.
     Passes,
     /// The setter returns, after it queues the order, if any
-    /// ([`Simulation::queue_navigation_list`], `0x00742E28`).
+    /// ([`queue_navigation_list`], `0x00742E28`).
     Returns(Option<NavTargetRef>),
 }
 
