@@ -35,6 +35,7 @@
 - 术语表统一：德语 399 处（`Staffel`→`Relay-Server`、`Bewegungsapparat`→`Locomotor`、`Häkchen`→`Tick`、`Veranstaltung`→`Ereignis`、`Unterschrift`→`Signatur`、`Repräsentantenhaus`→`Haus` 等），中文 742 处（零售／库存／股票→原版、客串／浮雕→图标、接力→中继、刻度→tick、播放器／球员→玩家、计算机房→电脑阵营 等）；代码跨度内不动。
 - 德文分号大小写：119 篇 652 处句中小写。
 - 第三轮术语与分号：德语 9 篇（`Staaten`→`Zustände`、`pro Rahmen`→`pro Frame`、5 处分号后非名词小写），中文 9 篇（`技术类型`→`TechnoType`）。
+- 第一百四十八轮：`de/lobby-protocol.md` 的 8 个超长句与 `de/gui-library-api.md` 的截断表格单元。lobby 页按英文源拆写：`start_rejected` 四条消息改为「Jede zeigen sie in der Sprache des Spielers」，并修掉「jedes andere sagt, dass das Spiel eines anderen Spielers …」把「自己的游戏」误作「别人的游戏」；VO2C 证书段拆三句，保留 Bit 0/1/2 与 HMAC 域；`start_hash` 段拆两句并补「für das Match」；`ReleaseMismatch` 段拆三句；`Vera-Changes` 条目由 92 词拆成六句，补回 `files` 的 32 个文件名；`GET /v1/matches` 的准入条件拆两句，明确「ein einzelner Mensch 仅在 Bit 1 时计入」；房间摘要与 Matchbot 回复各拆三句。gui 页：`§8.4/§8.6` 冲突表第二格只剩「festgelegt」，补回「Fokus nur im obersten Dialogfeld oder in einem `Edit`, das `set_focus` setzt (§8.4)」；`Tabs` 行第三格「überein」补回「Von der Bibliothek erzeugt; die Reihenfolge der Tabs entspricht `interface-layout.md`」；首段重复的 `Gui` 合并为一句。复核：该页代码 token 对照仅余 4 处本地化差异（`文件:行号`→`Datei:Zeile`、`[名字]`→`[Name]`、`[名字.部件]`→`[Name.Teil]`、`Command = Tab:<名>`→`…<Name>`），lobby 页 >60 词句 8→0。
 - 第一百四十七轮：`de/Networking.md` 的 13 个超长句（>60 词）逐句拆写。该页由英文源按 80 列硬换行合并成整段后直译，长句从句叠加、主语丢失。按英文源重写：`Rules agreement` 段把「Wenn ein Mod verwendet wird …」拆成四句并补回「Verglichen werden Name und Inhalt jeder Kacheldatei …」；`Quick Match` 段把「bevor er mit einer Nachricht in der Warteschlange steht, die sagt …」改为「beendet die Suche, bevor er in die Warteschlange kommt, und nennt … die erste Abweichung」，并把被句号截断的「Ein (Aus öffnet das Spiel. Automatisches Öffnen und keine Änderung)」并回一条；`NotRelease` 段拆两句；30 秒 Relay 段按四类玩家拆成五个短句；`asset_files` 段的 SHP／动画／体素清单拆三段并补「multipliziert mit」；被拒方框段拆两句；连续节奏、网络线程、回滚房间、Westwood 提示、Ares 设置、观察者窗口各拆两句。顺修 `Wiedergabesversuche`→`Wiedergabeversuche`、`Sonst nichts Neues Reisen`→`Sonst reist nichts Neues`、`no Leave erlischt`→`es geht kein Leave hinaus`、`pflegten … zu beginnen und zu verlassen`→`liefen mitten im Match auseinander`。复核该页 >60 词句 14→0。
 - 第一百四十六轮：`Bild`／`Frame` 与 `Tick` 的格。统计 `pro Tick`(3)、`pro Frame`(65)、`pro Bild`(4)：`sim-thread` 的「Frames pro Bild」指每个呈现画面内的模拟帧，属实指，保留；`de/ts-ice.md` 的「drei Leptonen pro Bild」来自英文 a frame，指模拟帧，改 `pro Frame`；`de/Networking.md` 的「eine konstante Anzahl von Bildern pro Bild」把 frames per picture 译成「画面每画面」，改「eine konstante Anzahl von Frames pro Bild」。`de/lobby-protocol.md` 的「verlässt das Bild im ersten Bild nach 60 Sekunden Stille」把 leaves the match 误作离开画面，改「verlässt das Spiel im ersten Frame」。`Tick` 为阳性，`auf der Tick` 2 处（`sim-thread` 同一段「wartet auf der Tick」）改 `auf den Tick`，`de/scale-benchmark.md` 的 `ohne der Tick selbst` 改 `ohne den Tick selbst`。其余 `der Tick` 均为第一格，正确。
 - 第一百四十五轮：`order`→`Befehl` 的带形容词残留。上一轮只清了 `in der Befehl`，本轮用 `(in|der|die|eine|einer) (+形容词) Befehl` 复扫，又抓出 25 处同根误译：`in nativer Befehl`、`in dieser Befehl`（7 页）、`in umgekehrter Befehl`、`in aufsteigender`、`in derselben`、`in beliebiger`、`in deterministischer`（2）、`in einer definierten`、`in einer festen`、`die relative Befehl des Lagerbestands`、`in der angezeigten/kanonischen/folgenden/richtigen Befehl`、`aus der älteren Befehl`、`die gespeicherte Befehl`（`cameo_order.rs` 语境）、`der Befehl und der Abstand der Zeichen`、`an der Befehl nichts ändert`、`behalten die alte Befehl bei`、`der Frame behält der Befehl von gamemd bei`、`der Befehl der Enum-Varianten`、`der Befehl der Präsentationszüge`、`durch der Befehl Typ → Land → Seite → Regeln`。全部改为 `Reihenfolge` 并修格。另三句重写：`gui-library-api.md` 的 `Siehe §6.4 für der Befehl von …` 整句改为「die Reihenfolge von `Dismissed` und `DialogClosed` …」；`0002-vscr` 的 `der Befehl ist der Befehl der Objekterstellung seriell` 按中文源「顺序按对象 creation serial」改为「die Reihenfolge folgt der Erstellungsserie der Objekte」；`auto-repair.md` 的 `Bei der Befehl … eine zweite Befehl, die …` 修为 `Bei dem Befehl … ein zweiter Befehl, der …`。复核后 `Befehl` 仅余命令义（`random-map` 子命令、自动修理指令、超级武器指令等），未再改。
@@ -2720,7 +2721,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 第 6 个代码块内容与源文不同
   - 第 7 个代码块内容与源文不同
   - 第 8 个代码块内容与源文不同
-  - 译文缺少行内代码：`vera_behaviors() == false`、`MyTakenDamageAmount + 114`、`AttachEffectClass::AI()`、`EntityRecorderSlot`、`AllOf(latch_mask)`
+  - 译文缺少行内代码：`MyTakenDamageAmount + 114`、`vera_behaviors() == false`、`AttachEffectClass::AI()`、`EntityRecorderSlot`、`AllOf(latch_mask)`
   - 译文缺少源文链接目标：../.github/workflows/wasm.yml、../AGENTS.md、../src/Cargo.toml、../src/architecture_guards.rs、../src/bin/sim-bench.rs
   - 1 段疑似残留英文正文：| `AffectTypes`、`IgnoreTypes`、`AffectsTarget`、`Groups`、`AllowTransfer*` | `attach_condition` + `grou
 - 人工阅读发现：
@@ -2736,7 +2737,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2756,7 +2757,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2782,7 +2783,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2799,7 +2800,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2816,7 +2817,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2832,7 +2833,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -4595,7 +4596,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/Networking.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`, so each player reaches the other only `、`. Run the guest with`、`, then the host with`、`and the guest with`
+  - 译文缺少行内代码：`, so each player reaches the other only `、`, then the host with`、`. Run the guest with`、`and the guest with`
   - 译文缺少源文链接目标：../services/relay/README.md、../tools/spawn/README.md、wasm-net.en.md#lan-wasm-lan
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -4641,7 +4642,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/Networking.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`, so each player reaches the other only `、`. Run the guest with`、`, then the host with`、`and the guest with`
+  - 译文缺少行内代码：`, so each player reaches the other only `、`, then the host with`、`. Run the guest with`、`and the guest with`
   - 译文缺少源文链接目标：../services/relay/README.md、../tools/spawn/README.md、wasm-net.en.md#lan-wasm-lan
 - 说明：
   - 机器译；语义未逐句人工确认

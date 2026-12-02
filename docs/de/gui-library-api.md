@@ -10,7 +10,7 @@ lang: de
 
 Status: Entwurf v6. Zu Änderungen gegenüber Version 5 siehe §18. v6 füllt die Lücken in der Typ- und Attributtabelle, die durch die Blindprüfung von v5 entstanden sind, und trifft eine Entscheidung für jede Regel- und Designlücke.
 
-Die aktuelle Implementierung finden Sie unter [`vera20k-gui`](../../gui/src/lib.rs). Das Spiel wird von `Gui` verwaltet. Der Knotenbaum und das Layout jeder Ebene werden von `Gui` verwaltet. Der Host verwendet [`HudPaint`](../../src/render/hud_paint.rs), um Zeichenbefehle in Rendering-Instanzen umzuwandeln. Einheitenstatusleisten werden von [Statusvorlagen](../../gui/src/status.rs) und [spielseitige Datenadapter](../../src/app/presentation/health_templates.rs) generiert. Siehe §8.10 für Treffer und Zeigerrouting für Spielsteuerungen. Die übrigen Kapitel geben den Entwurf wieder; die eigentliche Rust-Schnittstelle unterliegt dem Quellcode.
+Die aktuelle Implementierung finden Sie unter [`vera20k-gui`](../../gui/src/lib.rs). Das Spiel wird von `Gui` verwaltet: Von ihm stammen der Knotenbaum und das Layout jeder Ebene. Der Host verwendet [`HudPaint`](../../src/render/hud_paint.rs), um Zeichenbefehle in Rendering-Instanzen umzuwandeln. Einheitenstatusleisten werden von [Statusvorlagen](../../gui/src/status.rs) und [spielseitige Datenadapter](../../src/app/presentation/health_templates.rs) generiert. Siehe §8.10 für Treffer und Zeigerrouting für Spielsteuerungen. Die übrigen Kapitel geben den Entwurf wieder; die eigentliche Rust-Schnittstelle unterliegt dem Quellcode.
 
 Diese Bibliothek wird aus vera20k extrahiert und verwendet einen beibehaltenen Knotenbaum zur Beschreibung der Schnittstelle, der alle Schnittstellenfunktionen der aktuellen Engine abdeckt. Sie steht im Einklang mit zwei bestehenden Designs:
 
@@ -786,7 +786,7 @@ Zulässige Werte für INI `Type` (vollständige Tabelle):
 | `PowerBar` | `Bar` | Alias  |
 | `Panel` | `Panel` | Sie können nur den Wert ändern, nicht den Typ |
 | `Radar` | `External` (Minikarte, §12.5) | ändern |
-| `Tabs` | `Row`, enthält vier `Button` (`Command = Tab:<Name>`, `ActivateOn = Press`) | überein |
+| `Tabs` | `Row`, enthält vier `Button` (`Command = Tab:<Name>`, `ActivateOn = Press`) | Von der Bibliothek erzeugt; die Reihenfolge der Tabs entspricht `interface-layout.md` |
 | Andere | — | `LayoutProblem`, überspringen |
 
 Korrespondenz zwischen INI-Schlüsseln und Attributen: `Art` → `Picture` (Button, Bild, Dekoration); `Rows` → `GridRows` im Raster, nicht anwendbar in der Liste; `Columns` → `Columns` (Anzahl der Spalten im Raster); `Movable=yes|no` → `Movable` (Standard: Seitenleiste `Credits`, `Top`, `Radar`, `Middle`, `Cameos`, `Power` und Battlefield `Messages`, `Timers`, `Banner`, Liste bearbeiten von `interface-layout.md`).
@@ -1068,7 +1068,7 @@ Wie v2 §14 und in Schritt 0 hinzugefügt: Schreiben Sie zuerst die Testvorricht
 | Die Gleiteinheit und der Startpunkt sind undefiniert | Logische Canvas-Pixel; `slide_in` Vom Rand des Ansichtsfensters hineingleiten (§9.2) |
 | Animation blockiert den Eingabebereich | `Slide` blockiert das gesamte Dialogfeld; `Reveal` blockiert nicht (§9.2) |
 | Buchstabentasten dringen ein, wenn die Modalbox geöffnet wird | `Modal` verbraucht alle Schlüssel und Texte; `Page` verbraucht nur Navigationstasten (§8.6) |
-| Der HUD-Fokuskonflikt zwischen §8.4 und §8.6 | festgelegt |
+| Der HUD-Fokuskonflikt zwischen §8.4 und §8.6 | Fokus nur im obersten Dialogfeld oder in einem `Edit`, das `set_focus` setzt (§8.4) |
 | `DialogClosed` Werte-Snapshot-Bereich | Alle benannten Knoten im Dialogbaum, einschließlich ausgeblendeter und deaktivierter Knoten, einschließlich `List.Selected` (§6.3) |
 | Der Besetztstatus und `EscapePolicy` können nach Drücken von | nicht geändert werden Busy-Box-Modus; beim Pushen behoben, Änderungen müssen erneut gepusht werden (§6.2) |
 | `Gui` Thread | Wird nur im UI-Thread verwendet; simuliert Thread über Host-Kanal (§2.1) |
