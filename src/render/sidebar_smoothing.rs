@@ -55,9 +55,10 @@ impl SmoothSource {
     /// The image at `scale` times its size, each piece scaled alone and laid
     /// at `scale` times its place, so the copy keeps the image's normalized
     /// layout. xBR takes the largest factor of `scale` it has (2 to 4) and
-    /// blocks make up the rest; None when it has none. Sharp pixels then draw
-    /// as blocks over the result.
-    pub fn upscale(&self, scale: u32) -> Option<Vec<u8>> {
+    /// blocks make up the rest; None when it has none. With `hd_art` on, a
+    /// piece the pack has a picture for takes it instead of xBR. Sharp pixels
+    /// then draw as blocks over the result.
+    pub fn upscale(&self, scale: u32, hd_art: bool) -> Option<Vec<u8>> {
         let factor = (2..=4).rev().find(|factor| scale % factor == 0)? as usize;
         let (scale, block) = (scale as usize, (scale / factor as u32) as usize);
         let stride = self.size[0] as usize;
@@ -65,7 +66,7 @@ impl SmoothSource {
         let mut out = vec![0; row * self.size[1] as usize * scale * 4];
         for &piece in &self.pieces {
             let [x, y, width, _] = piece.map(|value| value as usize);
-            let Some(scaled) = scale_piece(&self.rgba, stride, piece, factor) else {
+            let Some(scaled) = scale_piece(&self.rgba, stride, piece, factor, hd_art) else {
                 continue;
             };
             for (line, pixels) in scaled.chunks_exact(width * factor * 4).enumerate() {
@@ -161,15 +162,22 @@ pub fn cameo_name_pixels(
 const STRENGTH: u16 = 4;
 
 /// One piece of `rgba`, `stride` pixels wide, scaled alone by xBR `factor` at
-/// [`STRENGTH`]. xBR continues a piece's edge pixels past it, so a piece that
+/// [`STRENGTH`], or with `hd_art` on taken from the pack's picture of it when
+/// there is one. xBR continues a piece's edge pixels past it, so a piece that
 /// tiles or meets another keeps its corners. None for an empty piece.
-fn scale_piece(rgba: &[u8], stride: usize, piece: [u32; 4], factor: usize) -> Option<Vec<u8>> {
+fn scale_piece(
+    rgba: &[u8],
+    stride: usize,
+    piece: [u32; 4],
+    factor: usize,
+    hd_art: bool,
+) -> Option<Vec<u8>> {
     let [_, _, width, height] = piece.map(|value| value as usize);
     if width == 0 || height == 0 {
         return None;
     }
     let pixels = piece_pixels(rgba, stride, piece);
-    if let Some(picture) = hd_picture(&pixels, width, height, factor) {
+    if hd_art && let Some(picture) = hd_picture(&pixels, width, height, factor) {
         return Some(picture);
     }
     let mut scaled = xbr::scale(&pixels, width, height, factor);
@@ -198,9 +206,6 @@ fn piece_pixels(rgba: &[u8], stride: usize, piece: [u32; 4]) -> Vec<u8> {
 /// The HD art picture of a piece at `factor`: the pack's 4x picture,
 /// resampled, alpha kept as the piece's own (blocks), or None.
 fn hd_picture(pixels: &[u8], width: usize, height: usize, factor: usize) -> Option<Vec<u8>> {
-    if !crate::render::hd_art::sidebar_active() {
-        return None;
-    }
     let hash = crate::render::hd_art::frame_hash(width as u32, height as u32, pixels);
     let path = crate::render::hd_art::pack_subdir("sidebar")?.join(format!("{hash:016x}.png"));
     let picture = image::open(path).ok()?.into_rgba8();
@@ -261,9 +266,8 @@ fn dump_pieces(rgba: &[u8], stride: usize, pieces: &[[u32; 4]]) {
 /// A [`SmoothSource`] scaled for the sidebar's draw scale.
 pub struct SmoothCopy {
     scale: u32,
-    /// Whether it was made with the HD art pictures
-    /// ([`crate::render::hd_art::sidebar_active`]): switching them on or off
-    /// makes it again.
+    /// Whether it was made with the HD art pictures ([`follow_scale`]'s
+    /// `hd_art`): switching them on or off makes it again.
     hd: bool,
     /// None when the copy would not fit a texture or xBR has no factor of
     /// the scale: the sidebar then draws the source's own pixels.
@@ -277,11 +281,13 @@ impl SmoothCopy {
 }
 
 /// Keep `copy` at `scale`: build it when the scale or the HD pictures' state
-/// changes, drop it for None.
+/// changes, drop it for None. `hd_art` is whether HD art is on this frame
+/// (`app::state::hd_art_on`): the copy then takes the pack's pictures.
 pub fn follow_scale(
     copy: &mut Option<SmoothCopy>,
     source: &SmoothSource,
     scale: Option<u32>,
+    hd_art: bool,
     gpu: &GpuContext,
     batch: &BatchRenderer,
 ) {
@@ -289,10 +295,9 @@ pub fn follow_scale(
         *copy = None;
         return;
     };
-    let hd = crate::render::hd_art::sidebar_active();
     if copy
         .as_ref()
-        .is_some_and(|copy| copy.scale == scale && copy.hd == hd)
+        .is_some_and(|copy| copy.scale == scale && copy.hd == hd_art)
     {
         return;
     }
@@ -304,7 +309,7 @@ pub fn follow_scale(
     } else {
         let started = crate::util::time::Instant::now();
         let texture = source
-            .upscale(scale)
+            .upscale(scale, hd_art)
             .map(|rgba| batch.create_texture(gpu, &rgba, width, height));
         match texture {
             Some(_) => log::info!(
@@ -317,7 +322,11 @@ pub fn follow_scale(
         }
         texture
     };
-    *copy = Some(SmoothCopy { scale, hd, texture });
+    *copy = Some(SmoothCopy {
+        scale,
+        hd: hd_art,
+        texture,
+    });
 }
 
 /// The pieces of a chrome atlas that the sidebar's surfaces draw, packed on

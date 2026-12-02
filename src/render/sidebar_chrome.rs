@@ -374,14 +374,16 @@ impl SidebarChromeAtlas {
     }
 
     /// Follow the smooth sidebar's scale; None draws the atlas's own pixels.
+    /// `hd_art` is whether HD art is on (`sidebar_smoothing::follow_scale`).
     pub fn set_smooth_scale(
         &mut self,
         gpu: &GpuContext,
         batch: &BatchRenderer,
         scale: Option<u32>,
+        hd_art: bool,
     ) {
         let source = self.sidebar_pieces.source();
-        sidebar_smoothing::follow_scale(&mut self.smooth, source, scale, gpu, batch);
+        sidebar_smoothing::follow_scale(&mut self.smooth, source, scale, hd_art, gpu, batch);
     }
 
     /// The smooth copy of the sidebar's pieces, when there is one.
@@ -514,11 +516,12 @@ impl SidebarChromeSet {
         gpu: &GpuContext,
         batch: &BatchRenderer,
         scale: Option<u32>,
+        hd_art: bool,
     ) {
         let current = self.resolve_index(side_index).map(|(_, index)| index);
         for (index, (_, atlas)) in self.atlases.iter_mut().enumerate() {
             let scale = scale.filter(|_| current == Some(index));
-            atlas.set_smooth_scale(gpu, batch, scale);
+            atlas.set_smooth_scale(gpu, batch, scale, hd_art);
         }
     }
 }

@@ -724,7 +724,7 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
 const STATICS_TO_REMOVE: &[(&str, &str, usize, Why)] = &[
     ("i18n/mod.rs", "Atomic*", 3, PLAY_STATE), // `Strings`
     ("i18n/mod.rs", "LazyLock", 1, PLAY_STATE), // `Strings`
-    ("render/hd_art.rs", "Atomic*", 2, OWNER_COPY), // ACTIVE: `PersistenceState` (the Options' HD art); PACK_AVAILABLE: `ProcessAssets` (the mod folder)
+    ("render/hd_art.rs", "Atomic*", 1, OWNER_COPY), // PACK_AVAILABLE: `ProcessAssets` (the mod folder)
     ("render/locomotor_visual.rs", "Atomic*", 1, OWNER_COPY), // `PlatformState` (`GameConfig`'s `[graphics]`)
     ("render/vxl_raster.rs", "Atomic*", 2, OWNER_COPY), // `RendererState` (`hd_art_zoom` and the camera's zoom)
 ];
