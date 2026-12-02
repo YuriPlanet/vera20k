@@ -80,11 +80,16 @@ public class AssetImportJobTest {
         Path config = files.toPath().resolve("config.toml");
         Files.writeString(config, "old config");
         File[] cancelledDirectory = new File[1];
+        int[] stopped = new int[1];
         try (AssetImportJob job = begin()) {
             assertThrows(AssetImportJob.Cancelled.class, () -> job.run(files, directory -> {
                 cancelledDirectory[0] = directory;
+                job.whenCancelled(() -> stopped[0]++);
                 Files.writeString(AssetImportJob.child(directory, "ra2md.mix").toPath(), "partial");
                 assertTrue(AssetImportJob.cancelActive());
+                assertEquals("a platform wait stops with the import", 1, stopped[0]);
+                job.whenCancelled(() -> stopped[0]++);
+                assertEquals("a wait that starts after Cancel stops at once", 2, stopped[0]);
                 assertBusy();
                 job.checkCancelled();
                 return directory;
@@ -144,28 +149,31 @@ public class AssetImportJobTest {
         File files = temporary.newFolder("files");
         Path config = files.toPath().resolve("config.toml");
         // A zipped folder, as macOS writes it: its own top folder, a
-        // `__MACOSX` folder beside it and archive names in any case.
-        byte[] archive = zip(
-                "Yuri's Revenge/", "",
-                "Yuri's Revenge/RA2MD.MIX", "expansion",
-                "Yuri's Revenge/ra2.mix", "base",
-                "Yuri's Revenge/Maps/", "",
-                "Yuri's Revenge/Maps/tour.map", "map",
-                "__MACOSX/Yuri's Revenge/._ra2.mix", "fork");
-        long[] copied = new long[1];
-        try (AssetImportJob job = begin()) {
-            File installed = job.run(files,
-                    directory -> job.unzip(new ByteArrayInputStream(archive), directory,
-                            bytes -> copied[0] += bytes),
-                    directory -> "ra2_dir = " + directory.getName());
-            assertEquals("Yuri's Revenge", installed.getName());
-            assertEquals(files, installed.getParentFile().getParentFile());
-            assertEquals("expansion", Files.readString(installed.toPath().resolve("RA2MD.MIX")));
-            assertEquals("map", Files.readString(installed.toPath().resolve("Maps/tour.map")));
-            assertEquals("ra2_dir = Yuri's Revenge", Files.readString(config));
+        // `__MACOSX` folder beside it and archive names in any case. Zipping
+        // the folder above it as well still finds the game.
+        for (String above : new String[] {"", "Games/"}) {
+            byte[] archive = zip(
+                    above + "Yuri's Revenge/", "",
+                    above + "Yuri's Revenge/RA2MD.MIX", "expansion",
+                    above + "Yuri's Revenge/ra2.mix", "base",
+                    above + "Yuri's Revenge/Maps/", "",
+                    above + "Yuri's Revenge/Maps/tour.map", "map",
+                    "__MACOSX/" + above + "Yuri's Revenge/._ra2.mix", "fork");
+            long[] copied = new long[1];
+            try (AssetImportJob job = begin()) {
+                File installed = job.run(files,
+                        directory -> job.unzip(new ByteArrayInputStream(archive), directory,
+                                bytes -> copied[0] += bytes),
+                        directory -> "ra2_dir = " + directory.getName());
+                assertTrue(installed.toPath().startsWith(files.toPath()));
+                assertTrue(installed.toString(), installed.toPath().endsWith(above + "Yuri's Revenge"));
+                assertEquals("expansion", Files.readString(installed.toPath().resolve("RA2MD.MIX")));
+                assertEquals("map", Files.readString(installed.toPath().resolve("Maps/tour.map")));
+                assertEquals("ra2_dir = Yuri's Revenge", Files.readString(config));
+            }
+            assertEquals("expansion".length() + "base".length() + "map".length() + "fork".length(),
+                    copied[0]);
         }
-        assertEquals("expansion".length() + "base".length() + "map".length() + "fork".length(),
-                copied[0]);
     }
 
     /** A ZIP of `name, contents` pairs; a name ending in `/` is a folder. */

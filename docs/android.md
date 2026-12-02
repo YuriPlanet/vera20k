@@ -137,12 +137,19 @@ copied from a PC in one of two ways:
   with a file manager first. `AssetImportJob.unzip` streams its entries into
   the import's folder. An absolute entry or one with a `..` step refuses the
   whole ZIP, and a name without the ZIP's UTF-8 flag is read as Latin-1, so a
-  folder named in a Windows code page cannot stop the import. The archives
-  may sit at the ZIP's root or under one top folder, which is how a zipped
-  folder looks; the config then names that folder, and anything beside it
-  (macOS's `__MACOSX`) stays unused in the copy. A stream reaches the ZIP's own
-  list of entries only at its end, so the archives are checked once every
-  entry is out, still before anything is published.
+  folder named in a Windows code page cannot stop the import. The game is the
+  one folder nearest the ZIP's top that holds the archives: its root, or
+  usually the zipped folder itself. The config names that folder, and anything
+  beside it (macOS's `__MACOSX`) stays unused in the copy. Two such folders at
+  the same depth refuse the ZIP. A stream reaches the ZIP's own list of
+  entries only at its end, so the archives are checked once every entry is
+  out, still before anything is published. A damaged or cut-off ZIP is
+  refused with what the reader found. So is an uncompressed entry whose size
+  follows its data, which some streaming zippers write and Java's
+  `ZipInputStream` cannot read; the player zips the folder again.
+  A cloud provider such as Google Drive may fetch the whole ZIP before its
+  first byte arrives: the card shows 0 MB until then, and Cancel passes a
+  `CancellationSignal` to the provider so it can stop the fetch.
 
 Both routes need the same free space and copy into a new
 `files/ra2-import-*` folder while the old installation stays selected
@@ -391,9 +398,10 @@ Run the import regression tests with `./android/gradlew -p android :app:testDebu
    byte counter is wired and unexercised: the copy reports every 16 MB and the
    card renders `Copying: N MB` only if a frame draws between two reports, which
    a fast local copy can skip entirely.
-3. **ZIP import on a device.** Choose ZIP's entry paths, archive check and top
+3. **ZIP import on a device.** Choose ZIP's entry paths, archive check and game
    folder have JVM tests, but the route has not run on a device yet, from local
-   storage or from Google Drive.
+   storage or from Google Drive. Whether Drive stops a fetch when Cancel
+   signals it is untested.
 4. **Portrait, not landscape.** The manifest asks for `sensorLandscape`, but
    Android 16 ignores manifest orientation on large screens: the surface came up
    2400x3392 in portrait (log below). Rotation and a portrait-capable layout are

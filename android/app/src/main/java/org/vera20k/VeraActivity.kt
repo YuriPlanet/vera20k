@@ -16,6 +16,7 @@ import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
@@ -1221,10 +1222,22 @@ class VeraActivity : GameActivity() {
     }
 
     /** Streams the picked ZIP into [dir]; returns its game folder. */
-    private fun unzipInto(zip: Uri, dir: File, job: AssetImportJob): File =
-        contentResolver.openInputStream(zip)?.use { input ->
-            job.unzip(input, dir) { bytes -> noteCopied(bytes) }
+    private fun unzipInto(zip: Uri, dir: File, job: AssetImportJob): File {
+        // A cloud provider may fetch the whole file before its first byte
+        // arrives; the signal lets Cancel stop that wait too.
+        val signal = CancellationSignal()
+        job.whenCancelled { signal.cancel() }
+        val file = try {
+            contentResolver.openAssetFileDescriptor(zip, "r", signal)
+        } catch (error: Exception) {
+            // However the provider ends a cancelled fetch, the player stopped it.
+            job.checkCancelled()
+            throw error
         } ?: throw IOException("cannot read the ZIP")
+        return file.createInputStream().use { input ->
+            job.unzip(input, dir) { bytes -> noteCopied(bytes) }
+        }
+    }
 
     /**
      * Counts copied bytes and reports them in 16 MB steps: the native side

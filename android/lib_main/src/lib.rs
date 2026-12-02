@@ -83,8 +83,8 @@ fn display_insets() -> vera20k::util::display_insets::Insets {
     .unwrap_or_default()
 }
 
-/// Calls one of the activity's Mods page actions, `method(String...)Z` with
-/// `args`; false when it cannot.
+/// Calls one of the activity's `method(String...)Z` actions (the Mods page's,
+/// and the import's ZIP picker) with `args`; false when it cannot.
 fn activity_flag(method: &str, args: &[&str]) -> bool {
     with_activity(|env, activity| {
         let mut strings = Vec::with_capacity(args.len());

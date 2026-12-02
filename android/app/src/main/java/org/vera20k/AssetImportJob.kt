@@ -1,5 +1,6 @@
 package org.vera20k
 
+import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -12,6 +13,7 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.ZipException
 import java.util.zip.ZipInputStream
 
 /**
@@ -26,6 +28,9 @@ internal class AssetImportJob private constructor() : AutoCloseable {
     private var cancelled = false
 
     private var published = false
+
+    /** What a cancel also stops: a wait inside the platform. */
+    private var onCancel: Runnable? = null
 
     /** Thrown when the player abandons an import part-way through. */
     class Cancelled internal constructor() : IOException("Import cancelled")
@@ -53,7 +58,18 @@ internal class AssetImportJob private constructor() : AutoCloseable {
     private fun cancel(): Boolean {
         if (published) return false
         cancelled = true
+        onCancel?.run()
         return true
+    }
+
+    /**
+     * Runs [action] when the player cancels, or at once if they already have:
+     * a wait inside the platform, such as a cloud provider fetching the whole
+     * ZIP before its first byte, cannot poll [checkCancelled].
+     */
+    @Synchronized
+    fun whenCancelled(action: Runnable) {
+        if (cancelled) action.run() else onCancel = action
     }
 
     @Throws(Cancelled::class)
@@ -97,41 +113,57 @@ internal class AssetImportJob private constructor() : AutoCloseable {
 
     /**
      * Streams a ZIP of the installation into [directory] and returns its game
-     * folder: [directory] itself, or the one top folder a zipped folder keeps
-     * everything under.
+     * folder: the one folder nearest the top that holds the retail archives,
+     * usually the folder that was zipped.
      *
      * A stream reaches the ZIP's own list of entries only at its end, so the
-     * retail archives are checked once every entry is out, still before
-     * [run] publishes anything.
+     * archives are checked once every entry is out, still before [run]
+     * publishes anything.
      */
     @Throws(IOException::class)
     fun unzip(input: InputStream, directory: File, progress: Progress): File {
-        // A name without the ZIP's UTF-8 flag decodes as Latin-1, which takes
-        // every byte: a folder named in a Windows code page must not stop the
-        // import. The retail files' own names are ASCII either way. The buffer
-        // matters: ZipInputStream reads its source 512 bytes at a time.
-        ZipInputStream(input.buffered(BUFFER_BYTES), StandardCharsets.ISO_8859_1).use { zip ->
-            val buffer = ByteArray(BUFFER_BYTES)
-            while (true) {
-                checkCancelled()
-                val entry = zip.nextEntry ?: break
-                val out = entryFile(directory, entry.name)
-                if (entry.isDirectory || entry.name.endsWith('\\')) {
-                    makeDirectory(out)
-                    continue
-                }
-                makeDirectory(out.parentFile ?: throw IOException("cannot create ${entry.name}"))
-                FileOutputStream(out).buffered(BUFFER_BYTES).use { output ->
-                    while (true) {
-                        checkCancelled()
-                        val count = zip.read(buffer)
-                        if (count < 0) break
-                        output.write(buffer, 0, count)
-                        progress.copied(count.toLong())
+        var entries = 0
+        try {
+            // A name without the ZIP's UTF-8 flag decodes as Latin-1, which
+            // takes every byte: a folder named in a Windows code page must not
+            // stop the import. The retail files' own names are ASCII either way.
+            // The buffer matters: ZipInputStream reads its source 512 bytes at a
+            // time.
+            ZipInputStream(input.buffered(BUFFER_BYTES), StandardCharsets.ISO_8859_1).use { zip ->
+                val buffer = ByteArray(BUFFER_BYTES)
+                while (true) {
+                    checkCancelled()
+                    val entry = zip.nextEntry ?: break
+                    entries++
+                    val out = entryFile(directory, entry.name)
+                    if (entry.isDirectory || entry.name.endsWith('\\')) {
+                        makeDirectory(out)
+                        continue
+                    }
+                    makeDirectory(out.parentFile ?: throw IOException("cannot create ${entry.name}"))
+                    FileOutputStream(out).buffered(BUFFER_BYTES).use { output ->
+                        while (true) {
+                            checkCancelled()
+                            val count = zip.read(buffer)
+                            if (count < 0) break
+                            output.write(buffer, 0, count)
+                            progress.copied(count.toLong())
+                        }
                     }
                 }
             }
+        } catch (damaged: IOException) {
+            // The stream's own words for a damaged or cut-off ZIP, or one it
+            // cannot stream (an uncompressed entry whose size follows its
+            // data), tell a player nothing on their own.
+            if (damaged !is ZipException && damaged !is EOFException) throw damaged
+            throw IOException(
+                "cannot read that ZIP (${damaged.message}); copy it again or zip the game folder again",
+                damaged,
+            )
         }
+        // Not a ZIP at all, or one part of a split ZIP: no entry starts it.
+        if (entries == 0) throw IOException("found no files in that ZIP")
         return gameFolder(directory)
     }
 
@@ -221,24 +253,34 @@ internal class AssetImportJob private constructor() : AutoCloseable {
         }
 
         /**
-         * The unpacked ZIP's game folder: [directory] when it holds the retail
-         * archives, else the one top folder that does.
+         * The unpacked ZIP's game folder: the one folder that holds the retail
+         * archives, searched a level at a time from [directory] down. A zipped
+         * folder keeps everything under its own name, sometimes under the
+         * folder above it too, and a name in a Windows code page whose second
+         * byte is `\` unpacks as one folder more. Two at the same level refuse
+         * the ZIP: either could be the game.
          */
         @Throws(IOException::class)
         private fun gameFolder(directory: File): File {
-            fun missing(folder: File) =
-                missingArchives(folder.listFiles().orEmpty().filter { it.isFile }.map { it.name })
-            if (missing(directory).isEmpty()) return directory
-            val tops = directory.listFiles().orEmpty().filter { it.isDirectory }
-            val games = tops.filter { missing(it).isEmpty() }
-            return when (games.size) {
-                1 -> games[0]
-                0 -> throw IOException(
-                    "that ZIP has no " +
-                        (listOf(directory) + tops).map(::missing).minBy { it.size }.joinToString(" or "),
-                )
-                else -> throw IOException("that ZIP holds more than one game folder")
+            var level = listOf(directory)
+            var closest = REQUIRED_ARCHIVES
+            while (level.isNotEmpty()) {
+                val below = mutableListOf<File>()
+                val games = mutableListOf<File>()
+                for (folder in level) {
+                    val (folders, files) = folder.listFiles().orEmpty().partition { it.isDirectory }
+                    val missing = missingArchives(files.map { it.name })
+                    if (missing.isEmpty()) games += folder
+                    if (missing.size < closest.size) closest = missing
+                    below += folders
+                }
+                when (games.size) {
+                    0 -> level = below
+                    1 -> return games[0]
+                    else -> throw IOException("that ZIP holds more than one game folder")
+                }
             }
+            throw IOException("that ZIP has no " + closest.joinToString(" or "))
         }
 
         @Throws(IOException::class)

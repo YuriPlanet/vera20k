@@ -124,12 +124,13 @@ impl Action {
             }
             Self::Choose(pick) => {
                 if !crate::ui::asset_import::choose(pick) {
-                    // The build has no system picker. Say so on the card: a
-                    // button that only writes to the log looks broken.
-                    state
-                        .frontend
-                        .asset_import
-                        .fail(crate::i18n::tr("VERA:NoFolderPicker"));
+                    // No system picker opened. Say so on the card: a button
+                    // that only writes to the log looks broken.
+                    let reason = match pick {
+                        Pick::Folder => "VERA:NoFolderPicker",
+                        Pick::Zip => "VERA:NoZipPicker",
+                    };
+                    state.frontend.asset_import.fail(crate::i18n::tr(reason));
                 }
                 state.platform.window.request_redraw();
             }
