@@ -32,6 +32,7 @@ pub(crate) mod line_trails;
 pub(crate) mod observer_strip;
 pub(crate) mod outcome_banner;
 pub(crate) mod overlay_index;
+pub(crate) mod placement_geometry;
 #[cfg(feature = "phobos")]
 pub(crate) mod placement_preview;
 pub(crate) mod radial_indicators;
