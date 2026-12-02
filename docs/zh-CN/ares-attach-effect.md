@@ -32,7 +32,7 @@ lang: zh-CN
 
 该功能还保留了已安装的 Ares 的速度板条级门：Speed1 在测试永久基准后直接进入 481D52，绕过原版飞机排除。 Speed2 拒绝 WhatAmI3，原始 vtable 将其识别为 AircraftType，而不是 Aircraft2。因此，受支持的地面显示步兵演员（Unit1、Aircraft2 和 Infantry15）共享 Ares 基准准入。没有Ares的游戏保留了最初的飞机排除项。一个小型生产等级/基准表检查这两个配置文件；此准入检查不会得出飞机飞行速度或自然木箱可达性等价性。
 
-现有的`current_type_speed`/Foot getter消耗其原始House、截断、FASTER和速度分数顺序中的有效乘数。驾驶/运输、步行、悬停、运动准备和目标领先已经共享该吸气剂；没有人再次乘以 AttachEffect。通过现有的确定性算术所有者，折叠保留本机有序 x87 状态，直到进行二进制 64 存储为止。当前的 Rust Fly、Jumpjet 和 Rocket 运动不读取此 Foot getter。他们的附加速度消费者行为仍未得到该 Drive 链的证实；来源观察并不能证明本地人不需要这种支持。
+现有的`current_type_speed`/Foot getter消耗其原始House、截断、FASTER和速度分数顺序中的有效乘数。`Drive`、`Walk`、`Hover`、运动准备和目标提前量已经共享该吸气剂；没有人再次乘以 AttachEffect。通过现有的确定性算术所有者，折叠保留本机有序 x87 状态，直到进行二进制 64 存储为止。当前的 Rust Fly、Jumpjet 和 Rocket 运动不读取此 Foot getter。他们的附加速度消费者行为仍未得到该 Drive 链的证实；来源观察并不能证明本地人不需要这种支持。
 
 [Four native speed histories](../../tools/rules_oracle/ares_attach_speed.json) 覆盖刷新/过期、先前的速度箱子、减速时箱子拾取，然后重复拒绝和DiscardOnEntry，以及与中性附件共存。他们的[producer](../../tools/rules_oracle/ares_attach_speed.py) 重用现有的本机探针并执行真正的读取器、聚合、木箱钩子和常见的 Foot getter。这些历史是与六部保留的中立历史分开执行的；断言输出投影不会重新运行或从 Rust 派生数字黄金。 [Metadata](../../tools/rules_oracle/ares_attach_speed.meta.json) 记录本地身份和提供的世界边界。
 

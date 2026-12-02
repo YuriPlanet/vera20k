@@ -49,4 +49,4 @@ AttachEffectType自己的`Crit.Multiplier`、`Crit.ExtraChance`、`Crit.AllowWar
 
 - 按目标传递仅在子弹爆炸的普通伤害分支和`DamageArea`中运行；Phobos在整个子弹分支之前运行它，因此特殊分支上的弹头（伊万炸弹、精神控制、时间、运动……）会跳过其关键滚动和前缀绘制。
 - `PossibleCellSpreadDetonate` 的成员中 VERA 只读取 AttachEffect 列表；弹头设置为仅未读成员会跳过每次爆炸的两个缓冲区绘制本机生成，从而改变场景 RNG 流。
-- 每个目标列表重复使用区域接收器集合，而不是 Phobos 的 `getCellSpreadItemsExt` 步行，因此成员资格和顺序可能不同（没有空中阶段，不同的单位过滤器）。
+- 每个目标列表重复使用区域接收器集合，而不是 Phobos 的 `getCellSpreadItemsExt` 遍历，因此成员资格和顺序可能不同（没有空中阶段，不同的单位过滤器）。

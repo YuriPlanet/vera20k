@@ -33,7 +33,7 @@ VeraX 不捆绑第三方二进制文件或源代码。其想法和相关演示�
 - **AutoLoad**遵循Bilibili用户[335956233](https://space.bilibili.com/335956233)视频中展示的车辆装载理念。 VERA实施自己的分配、范围和指挥政策；创建者的二进制文件和源代码不会被使用，也不需要重现观察到的行为。
 - **半透明雾**是VERA自己的想法，不是从扩展中复制的。它是一个客户端图形选项（`[graphics] translucent_fog=true`，原版外观默认关闭），可以保持地形在雾中可见，同时隐藏看不见的敌方物体、敌方射弹和墙壁。它不受 `verax` 功能的控制。
 - **高地形建筑升降机**是 VERA 自己的客户端图形选项（`[graphics] high_terrain_building_lift=true`，默认关闭以匹配原始版本）。从地形级别 15 开始，原始游戏在其图块行下方 1-2 像素处绘制一座建筑物，并且图块隐藏了其底部的那条线。该选项改为在其图块行处绘制建筑物。它仅改变图片。
-- **步行路径台阶**是诊断覆盖而不是扩展功能。在 `dev-overlays` 构建中，`Ctrl+Shift+O` 为选定的移动单位 (`src/app/diagnostics/debug_overlays.rs`) 绘制剩余的路径单位和步骤标签。发布版本 (`--no-default-features`) 不包含它。其演示遵循 Bilibili 用户 [1995852436](https://space.bilibili.com/1995852436) 的视频；不使用第三方二进制文件或源代码。
+- **Foot 路径台阶**是诊断覆盖而不是扩展功能。在 `dev-overlays` 构建中，`Ctrl+Shift+O` 为选定的移动单位 (`src/app/diagnostics/debug_overlays.rs`) 绘制剩余的路径单位和步骤标签。发布版本 (`--no-default-features`) 不包含它。其演示遵循 Bilibili 用户 [1995852436](https://space.bilibili.com/1995852436) 的视频；不使用第三方二进制文件或源代码。
 
 ## 命名空间
 

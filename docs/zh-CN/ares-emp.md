@@ -81,7 +81,7 @@ Delivery10062320 应用源导向联盟/可空所有者过滤、主动铁幕、�
 
 在该到期前缀之后，安装的disable100627F0的1006293A块使用现有的ControlledByHuman50B730决策。普通 AI Drive 受害者通过现有的 QueueMission5B35E0 所有者（强制为 false）对配置的恢复任务或未设置的 Hunt15 进行排队。它不会开始、恢复保存的旧顺序、重置计时器或抽取 RNG。同当前保护队列保留原始队列/旁路保护。战役 PlayerControl 算作人类；在非战役模式下，只有 IsHuman 标志可以。人类受害者会跳过这个区块。
 
-该功能还通过Activate1004CCB0 的准入扩展了现有的共享`techno_reactivate` 所有者。选定的普通实时行驶/步行路径否决，而 Techno70EFD0 报告正 EMP； PoweredUnit100454F0 另外需要在现有阵营建筑命令中匹配计数的 PowersUnit 建筑，而无需 EMP。该门可在命令、运动或声音更改之前保护电源中心恢复呼叫者以及电磁脉冲到期。 EMP 调用者不再重复较弱的聚合计数检查。其他游戏保留原来的 70FBE0 行为。 Unit746C90 的独立 DeathFrame 覆盖和自定义 PoweredBy/其他扩展依赖项位于这个普通的活体受害者链之外。
+该功能还通过Activate1004CCB0 的准入扩展了现有的共享`techno_reactivate` 所有者。选定的普通实时 `Drive`/`Walk` 路径否决，而 Techno70EFD0 报告正 EMP； PoweredUnit100454F0 另外需要在现有阵营建筑命令中匹配计数的 PowersUnit 建筑，而无需 EMP。该门可在命令、运动或声音更改之前保护电源中心恢复呼叫者以及电磁脉冲到期。 EMP 调用者不再重复较弱的聚合计数检查。其他游戏保留原来的 70FBE0 行为。 Unit746C90 的独立 DeathFrame 覆盖和自定义 PoweredBy/其他扩展依赖项位于这个普通的活体受害者链之外。
 
 现有单位 `can_deploy_slash_unload` 所有者应用正 EMP 虚拟 veto700E47..700E53（实时单位 746C90 ->70EFD0）。在 MCV 转换可以丢弃 EMP 受害者之前，这可以通过同一 Deploy7393CC 调用者保护已经开始的人工卸载和自主 AI 部署。其他游戏保留其现有的构造函数零路径；主动原版 EMP 生产者的可达性不是从这个共享的本地消费者推断出来的。单独的 DeathFrame 虚拟覆盖仍然在普通的实时地面链之外。
 

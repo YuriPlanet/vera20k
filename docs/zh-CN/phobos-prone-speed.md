@@ -48,6 +48,6 @@ pTypeExt->ProneSpeed.Get(pType->Crawls ? RulesExt::Global()->ProneSpeed_Crawls
 
 ## 残差
 
-- 乘数应用于 VERA20K 支付一步的地方，而不是在单个本机 `GetMovementSpeed` 端口内；每个询问俯卧步兵步速的消费者都会看到配置的值，但不步行读取该类型速度的调用者却看不到。
+- 乘数应用于 VERA20K 支付一步的地方，而不是在单个本机 `GetMovementSpeed` 端口内；每个询问俯卧步兵步速的消费者都会看到配置的值，但不按行走读取该类型速度的调用者却看不到。
 - 非正速度返回不变，保持现有原版分支的警惕；钩子本身会使它们倍增。
 - 速度是整个轻子，就像本地 `int` 当前速度一样。

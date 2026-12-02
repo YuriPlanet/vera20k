@@ -45,7 +45,7 @@ Ares 与 `phobos` 和 `npatch` 构建功能相结合，每个实现的功能在�
 
 支持的扩展：
 
-- [Ground, airborne and building EMP](ares-emp.md)（每个步行者，包括隧道，人类或人工智能，矿工，坠落和精神控制的受害者，每个容易发生电磁脉冲的建筑物及其工厂，间隙，超级武器，PowersUnit，克隆，棱镜和取消部署效果，坦克掩体豁免，以及玩家的矿工和基地警告；[warhead residuals](ares-warhead-residuals.md)中的团队成员和生成器）
+- [Ground, airborne and building EMP](ares-emp.md)（每个 Foot 移动器，包括隧道，人类或人工智能，矿工，坠落和精神控制的受害者，每个容易发生电磁脉冲的建筑物及其工厂，间隙，超级武器，PowersUnit，克隆，棱镜和取消部署效果，坦克掩体豁免，以及玩家的矿工和基地警告；[warhead residuals](ares-warhead-residuals.md)中的团队成员和生成器）
 - [Water and land type conversion](../../src/sim/game_entity/type_conversion.rs)：`Convert.Water`适用于水面或海滩； `Convert.Land` 适用于陆地和桥梁。它使用与脚本操作 68 相同的就地转换所有者，保留对象标识并忽略等于当前类型的目标。
 - [Custom armor](ares-custom-armor.md)
 - [Supplemental string tables](../../tools/rules_oracle/ares_csf.md)，由游戏加载和默认`asset csf-get` / `csf-grep` 查询共享（Ares 游戏为`--ares On`）。
