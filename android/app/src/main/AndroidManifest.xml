@@ -21,8 +21,8 @@
 
     <application
         android:label="VERA20K"
-        android:icon="@mipmap/ic_launcher_retail"
-        android:roundIcon="@mipmap/ic_launcher_retail"
+        android:icon="@mipmap/ic_launcher_vera"
+        android:roundIcon="@mipmap/ic_launcher_vera"
         android:hasCode="true"
         android:largeHeap="true"
         android:extractNativeLibs="false"
@@ -67,13 +67,15 @@
         <!-- Two launcher entries, one enabled at a time. A launcher icon is a
              resource compiled into the package, so the VERA Icon box cannot
              change it directly: `VeraActivity.applyAppIcon` enables the chosen
-             alias and disables the other through PackageManager. The activity
-             itself carries no LAUNCHER filter, or the app would show twice. -->
+             alias and disables the other through PackageManager. VERA's is
+             enabled here because `[VERA] VeraIcon` is on by default on Android.
+             The activity itself carries no LAUNCHER filter, or the app would
+             show twice. -->
         <activity-alias
             android:name="org.vera20k.LauncherRetail"
             android:targetActivity="org.vera20k.VeraActivity"
             android:exported="true"
-            android:enabled="true"
+            android:enabled="false"
             android:icon="@mipmap/ic_launcher_retail"
             android:roundIcon="@mipmap/ic_launcher_retail"
             android:theme="@style/Theme.Vera20k.RetailSplash"
@@ -88,7 +90,7 @@
             android:name="org.vera20k.LauncherVera"
             android:targetActivity="org.vera20k.VeraActivity"
             android:exported="true"
-            android:enabled="false"
+            android:enabled="true"
             android:icon="@mipmap/ic_launcher_vera"
             android:roundIcon="@mipmap/ic_launcher_vera"
             android:theme="@style/Theme.Vera20k.VeraSplash"

@@ -187,8 +187,10 @@ pub(crate) struct RetailOptionsProfile {
     /// unless the player turns it on, so a new install leaves the pointer free.
     pub(crate) lock_cursor: bool,
     /// `[VERA] VeraIcon=`: the window, taskbar and Dock show VERA's artwork
-    /// instead of Red Alert 2's red star. Off by default; the installed
-    /// program's own icon stays the red star either way.
+    /// instead of Red Alert 2's red star. Off by default on the desktop, where
+    /// the installed program's own icon stays the red star either way. On
+    /// Android it picks the launcher icon and is on by default, matching the
+    /// manifest's enabled alias: the VERA emblem on a radar (`docs/android.md`).
     pub(crate) vera_icon: bool,
     /// `[VERA] GraphicsAPI=`: see [`GraphicsApi`]. `auto` by default.
     pub(crate) graphics_api: GraphicsApi,
@@ -491,7 +493,7 @@ impl Default for RetailOptionsProfile {
             touch_controls: true,
             right_click_orders: false,
             lock_cursor: false,
-            vera_icon: false,
+            vera_icon: cfg!(target_os = "android"),
             graphics_api: GraphicsApi::Auto,
             hd_radar: false,
             smooth_sidebar: false,
