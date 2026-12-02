@@ -185,6 +185,16 @@ pub(crate) fn firewall_body_frame(entity: &GameEntity, object: &ObjectType) -> O
     .then_some(entity.seldom.ares.ares_firestorm_wall.frame() as i32)
 }
 
+/// Every [`FirestormWallFrame`] a section of `object` can show: its four
+/// connections unpowered, then the same powered. `None` for a type that is
+/// not a `Firestorm.Wall`.
+pub(crate) fn firewall_body_frames(object: &ObjectType) -> Option<impl Iterator<Item = u16>> {
+    is_firewall_type(object).then(|| {
+        let powered = ACTIVE_FRAME_OFFSET as u16;
+        (0..=0xF).chain(powered..=powered + 0xF)
+    })
+}
+
 /// `BuildingExt::IsActiveFirestormWall @ 10012770`: while any firestorm is
 /// up, a live, placed `Firestorm.Wall` building of a House other than
 /// `ignore` whose firestorm is up.

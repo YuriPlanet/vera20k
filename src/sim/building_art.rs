@@ -2615,6 +2615,19 @@ fn firestorm_body_frame(entity: &GameEntity, object: &ObjectType, rules: &RuleSe
     }
 }
 
+/// Every frame [`firestorm_body_frame`] can answer for `object` beyond the
+/// ordinary ones, for a consumer that must hold an image before DrawBody
+/// asks for it: an Ares `Firestorm.Wall` section's connection frames. A
+/// stock `FirestormWall=` type keeps frame 0.
+pub fn firestorm_body_frames(object: &ObjectType, rules: &RuleSet) -> impl Iterator<Item = u16> {
+    rules
+        .ares_form()
+        .then(|| crate::sim::ares_firestorm::firewall_body_frames(object))
+        .flatten()
+        .into_iter()
+        .flatten()
+}
+
 /// Current `BuildingClass::GetCurrentFrame @ 0x0043EF90`, shared by live
 /// DrawBody and the immutable FoggedObject constructor (`0x004D10DC`).
 /// Image selection and DrawBody's opening-gate override are separate callers.
