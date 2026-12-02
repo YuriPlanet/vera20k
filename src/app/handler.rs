@@ -121,7 +121,7 @@ impl App {
                 // Alt+Enter is WM_SYSKEYDOWN, not the IDOK-producing
                 // WM_KEYDOWN path. Winit combines them; retain the native
                 // distinction using the existing modifier owner.
-                && (key != vera20k_gui::Key::Enter || !state.platform.live_modifiers.alt_key())
+                && (key != vera20k_gui::Key::Enter || !state.platform.modifiers.live().alt_key())
             {
                 Self::route_shell_message_box_key(state, key);
             }
@@ -232,7 +232,7 @@ impl App {
         gpu: &mut GpuContext,
         profile: &RetailOptionsProfile,
     ) {
-        let vsync = profile.vsync || platform.capture_client_size.is_some();
+        let vsync = profile.vsync || platform.capture.running();
         gpu.set_vsync(vsync);
     }
 
@@ -258,8 +258,8 @@ impl App {
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
         )))]
         let original_shape = profile.original_shape;
-        let (percent, shape) = if platform.capture_client_size.is_some() {
-            let zoom = platform.capture_presentation.zoom;
+        let (percent, shape) = if let Some(capture) = platform.capture.choices() {
+            let zoom = capture.zoom;
             (zoom.percent(width, height), FrameShape::Window)
         } else if original_shape {
             (profile.zoom.percent(width, height), FrameShape::Original)
@@ -291,7 +291,7 @@ impl App {
             // Full Screen key) leaves full screen to the launch window, not to
             // the placement winit saved on entry. The title-bar button and the
             // system shortcut stay the window system's.
-            Self::restore_launch_window(platform);
+            platform.restore_launch_window();
             return;
         }
         let window = platform.window.clone();
@@ -303,17 +303,6 @@ impl App {
         )));
     }
 
-    /// The main menu Esc menu's Set Window Size button, and the Full Screen switch going
-    /// off: the window as a launch opens it.
-    /// A full-screen window leaves full screen first and macOS animates that,
-    /// so `follow_window_full_screen` does the rest once the window is out.
-    pub(crate) fn restore_launch_window(platform: &mut PlatformState) {
-        if platform.capture_client_size.is_none() {
-            platform.launch_window_owed = true;
-            platform.window.set_fullscreen(None);
-        }
-    }
-
     /// The window owns full screen while the game runs, and can change it by
     /// itself (its title-bar button, the system shortcut). Each event-loop pass
     /// copies its state into the profile and the Options box, so they and the
@@ -321,18 +310,16 @@ impl App {
     /// leaving full screen on macOS: winit clears the state only after the
     /// exit animation's last resize.
     ///
-    /// Leaving full screen also re-asserts the Display choice's screen: winit
-    /// puts the window back at the placement it saved on entry, which is not
-    /// the chosen screen when the choice changed while the window was full
-    /// screen. That restore lands on winit's own thread, so the placement is
-    /// re-asserted every pass until the window really is on that screen.
+    /// Leaving full screen also re-asserts the Display choice's screen, and
+    /// a launch window still owed follows
+    /// (`PlatformState::follow_window_placement`).
     fn follow_window_full_screen(
         platform: &mut PlatformState,
         frontend: &mut FrontendState,
         presentation: &mut MatchPresentationState,
         profile: &mut RetailOptionsProfile,
     ) {
-        if platform.capture_client_size.is_some() {
+        if platform.capture.running() {
             return;
         }
         let full_screen = platform.window.fullscreen().is_some();
@@ -340,39 +327,7 @@ impl App {
         if !full_screen {
             show_menu_bar_and_dock_after_full_screen();
         }
-        if full_screen {
-            platform.recenter_windowed = false;
-        } else {
-            let leaving_full_screen = profile.full_screen;
-            // Only a placement still owed asks the system for its screens: the
-            // list costs a display-list query, too much for every pass.
-            if leaving_full_screen || platform.recenter_windowed {
-                let displays = crate::app::display_target::current_displays(&platform.window);
-                let on_choice = crate::app::display_target::window_is_on(
-                    &platform.window,
-                    &displays,
-                    &profile.display,
-                );
-                if !on_choice {
-                    crate::app::display_target::center_windowed(
-                        &platform.window,
-                        &displays,
-                        &profile.display,
-                    );
-                }
-                platform.recenter_windowed = !on_choice;
-            }
-            if std::mem::take(&mut platform.launch_window_owed) {
-                let displays = crate::app::display_target::current_displays(&platform.window);
-                let size = platform.launch_window_size;
-                crate::app::display_target::restore_launch_placement(
-                    &platform.window,
-                    &displays,
-                    &profile.display,
-                    winit::dpi::LogicalSize::new(size.width, size.height),
-                );
-            }
-        }
+        platform.follow_window_placement(full_screen, profile.full_screen, &profile.display);
         let changed = profile.full_screen != full_screen;
         profile.full_screen = full_screen;
         if let Some(dialog) = frontend.options_dialog.as_mut() {
@@ -407,7 +362,7 @@ impl App {
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
     ) {
-        if platform.capture_client_size.is_some() {
+        if platform.capture.running() {
             return;
         }
         let size = platform.window.inner_size();
@@ -436,7 +391,7 @@ impl App {
             persistence,
             size,
         );
-        crate::app::input::cursor::apply_cursor_confinement(platform);
+        platform.apply_cursor_confinement();
     }
 
     /// The screen page's pointer route: a move (`edge` `None`) or a button
@@ -901,7 +856,7 @@ impl App {
         // extras ahead of the bindings. All are consumed before retail
         // key dispatch, but a key the Keyboard page is capturing goes
         // to the page.
-        let modifiers = platform.live_modifiers;
+        let modifiers = platform.modifiers.live();
         let fixed = match event.physical_key {
             PhysicalKey::Code(KeyCode::ScrollLock) => Some(HotkeyCommand::LockCursor),
             PhysicalKey::Code(KeyCode::KeyF)
@@ -935,9 +890,9 @@ impl App {
         });
         // A capture keeps its fixed surface, and its Full Screen key
         // goes on to the screen.
-        let Some(command) = window_command.filter(|command| {
-            *command != HotkeyCommand::FullScreen || platform.capture_client_size.is_none()
-        }) else {
+        let Some(command) = window_command
+            .filter(|command| *command != HotkeyCommand::FullScreen || !platform.capture.running())
+        else {
             return false;
         };
         if event.state.is_pressed() && !event.repeat {
@@ -1071,10 +1026,7 @@ impl App {
             let step = crate::app::shell_main_menu::ClientStep::Leave(
                 ShellSlideKind::RandomMap,
                 Box::new(|state: &mut AppState| {
-                    Self::cancel_random_map_setup(
-                        state.platform.game_config.as_ref(),
-                        &mut state.frontend,
-                    )
+                    Self::cancel_random_map_setup(state.platform.game_config(), &mut state.frontend)
                 }),
             );
             Self::apply_step(state, step);
@@ -1501,7 +1453,7 @@ impl App {
                     Some(|state, code, text| {
                         let mut sounds = UiSounds::default();
                         Self::handle_saved_seed_browser_key(
-                            state.platform.game_config.as_ref(),
+                            state.platform.game_config(),
                             &state.renderer,
                             &mut state.frontend,
                             &mut state.match_state,
@@ -1588,7 +1540,7 @@ impl App {
         let in_game = state.frontend.screen == GameScreen::InGame;
         let paused_at_event = in_game && state.match_state.paused();
         let locally_paused_at_event = in_game && state.match_state.local_paused();
-        let modifiers = state.platform.live_modifiers;
+        let modifiers = state.platform.modifiers.live();
         // A shared pause must be resumable without a simulation tick,
         // including while the local Options dialog is open.
         if in_game
@@ -1610,7 +1562,7 @@ impl App {
         match screen {
             ScreenPage::FullscreenMovie => {
                 return Self::fullscreen_movie_key(
-                    state.platform.live_modifiers,
+                    state.platform.modifiers.live(),
                     &mut state.frontend.fullscreen_movie,
                     code,
                     pressed,
@@ -2056,7 +2008,7 @@ impl App {
                     self.window_event(event_loop, window_id, event);
                 }
                 if let Some(state) = self.state.as_mut() {
-                    crate::app::input::cursor::apply_cursor_confinement(&mut state.platform);
+                    state.platform.apply_cursor_confinement();
                 }
                 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
                 crate::web::status(
@@ -2364,7 +2316,7 @@ impl ApplicationHandler for App {
         {
             self.held_window_events.push((_id, event));
             if let Some(state) = self.state.as_mut() {
-                state.platform.window_events_held = true;
+                state.platform.hold_window_events();
             }
             return;
         }
@@ -2563,9 +2515,7 @@ impl ApplicationHandler for App {
                         let pressed = event.state.is_pressed();
                         // The modules' hotkeys read Shift/Ctrl/Alt from the
                         // key edges, as a player's keys do below.
-                        crate::app::input::hotkeys::record_modifier_key(
-                            &mut state.platform.held_modifier_keys,
-                            &mut state.platform.live_modifiers,
+                        state.platform.modifiers.record_key(
                             &mut state.match_state.input.hotkey_modifiers,
                             code,
                             pressed,
@@ -2888,16 +2838,14 @@ impl ApplicationHandler for App {
         state
             .match_state
             .input
-            .track_pause(paused, state.platform.live_modifiers, key_edge);
+            .track_pause(paused, state.platform.modifiers.live(), key_edge);
         // Key edges own the modifier views on every screen, including utility
         // cards that consume command input. A release there must not stay held
         // after returning to the shell or entering another match.
         if let WindowEvent::KeyboardInput { event, .. } = &event
             && let PhysicalKey::Code(code) = event.physical_key
         {
-            crate::app::input::hotkeys::record_modifier_key(
-                &mut state.platform.held_modifier_keys,
-                &mut state.platform.live_modifiers,
+            state.platform.modifiers.record_key(
                 &mut state.match_state.input.hotkey_modifiers,
                 code,
                 event.state.is_pressed(),
@@ -2960,7 +2908,7 @@ impl ApplicationHandler for App {
                     );
                     // A resized window changes the rectangle the cursor is
                     // clipped to, so re-apply the lock (no-op if it is off).
-                    crate::app::input::cursor::apply_cursor_confinement(&mut state.platform);
+                    state.platform.apply_cursor_confinement();
                 }
             }
             WindowEvent::ScaleFactorChanged { .. } => {
@@ -2970,19 +2918,8 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Focused(active) => {
                 #[cfg(target_os = "linux")]
-                {
-                    state.platform.x11_focus_recheck = None;
-                    if !active
-                        && state.platform.window_active
-                        && state.platform.window.has_x11_input_focus()
-                    {
-                        // X11 global shortcuts grab the keyboard. Winit sends
-                        // Focused(false) for that grab and suppresses another
-                        // loss if real focus moves before the grab ends.
-                        state.platform.x11_focus_recheck =
-                            Some(Instant::now() + std::time::Duration::from_millis(100));
-                        return;
-                    }
+                if state.platform.defer_x11_focus_loss(active) {
+                    return;
                 }
                 #[cfg(target_os = "android")]
                 if !active {
@@ -2992,13 +2929,10 @@ impl ApplicationHandler for App {
                 // The OS drops the cursor clip on alt-tab, so re-apply the
                 // player's confinement choice whenever the window returns.
                 if active {
-                    crate::app::input::cursor::refresh_pointer_in_client(&mut state.platform);
-                    crate::app::input::cursor::apply_cursor_confinement(&mut state.platform);
+                    state.platform.refresh_pointer_in_client();
+                    state.platform.apply_cursor_confinement();
                     // Back from the folder, perhaps with a new mod in it.
-                    Self::refresh_mods_page(
-                        state.platform.game_config.as_ref(),
-                        &mut state.frontend,
-                    );
+                    Self::refresh_mods_page(state.platform.game_config(), &mut state.frontend);
                 }
                 if !active {
                     // Give the arrow back at once: a backgrounded window may
@@ -3007,7 +2941,7 @@ impl ApplicationHandler for App {
                     // `release_in_game_pointer_state` also drops a touch stream
                     // that ended without an `Ended`, so no phantom finger turns
                     // the next tap into a two-finger pan.
-                    crate::app::input::cursor::release_cursor_confinement(&mut state.platform);
+                    state.platform.release_cursor_confinement();
                     Self::release_in_game_pointer_state(&mut state.match_state);
                     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                     super::shell_mod_import::pointer_button(
@@ -3105,7 +3039,7 @@ impl ApplicationHandler for App {
                 // The pointer is back over the drawable region: mouse.shp owns it
                 // again and the OS arrow goes. Redraw so the cursor decision and the
                 // clip both follow the edge.
-                state.platform.pointer_in_client = true;
+                state.platform.pointer.enter_client();
                 state.platform.window.request_redraw();
             }
             WindowEvent::CursorLeft { .. } => {
@@ -3127,7 +3061,7 @@ impl ApplicationHandler for App {
                 // system owns the arrow (`DefWindowProc` answers the non-client
                 // `WM_SETCURSOR` with it), so VERA stops drawing mouse.shp rather
                 // than fighting it for the same pixel.
-                state.platform.pointer_in_client = false;
+                state.platform.pointer.leave_client();
                 crate::app::input::tooltips::on_button_event(&state.diag, &mut state.match_state);
                 state.platform.window.request_redraw();
             }
@@ -3169,10 +3103,9 @@ impl ApplicationHandler for App {
                 // freed it, when the Options box keeps it locked. The click
                 // still reaches the game.
                 if edge.is_pressed() {
-                    crate::app::input::cursor::relock_cursor_on_click(
-                        &mut state.platform,
-                        &state.persistence.options_profile,
-                    );
+                    state
+                        .platform
+                        .relock_cursor_on_click(state.persistence.options_profile.lock_cursor);
                 }
                 Self::route_input(state, Input::Button(button, edge));
             }
@@ -3282,19 +3215,15 @@ impl ApplicationHandler for App {
         self.release_held_events(event_loop);
         #[cfg(target_os = "linux")]
         if let Some(state) = self.state.as_mut()
-            && state
-                .platform
-                .x11_focus_recheck
-                .is_some_and(|deadline| deadline <= Instant::now())
+            && state.platform.focus.take_due_x11_focus_recheck()
         {
             // Use the normal focus handler, including deferral behind a tick.
-            state.platform.x11_focus_recheck = None;
             let window = state.platform.window.id();
             self.window_event(event_loop, window, WindowEvent::Focused(false));
         }
         if tick_back
             && let Some(state) = self.state.as_mut()
-            && !state.platform.window_hidden
+            && !state.platform.focus.window_hidden()
         {
             let pass = Self::service_match_runtime(state, event_loop, true, true, false);
             if pass.quit_requested {
@@ -3329,7 +3258,7 @@ impl ApplicationHandler for App {
             // cursor lock: the OS drops the clip on focus loss /
             // Windows key, so re-assert the player's choice every frame while
             // the window is focused. Presentation-only, never part of the sim.
-            crate::app::input::cursor::reassert_cursor_confinement(&mut state.platform);
+            state.platform.reassert_cursor_confinement();
             // Captures keep their sealed input; they never ask for an IME.
             // The browser's composed text waits with the window events a
             // tick on the simulation worker holds, so it cannot overtake a
@@ -3347,7 +3276,7 @@ impl ApplicationHandler for App {
             }
             let mut sounds = UiSounds::default();
             Self::update_saved_seed_browser_scroll(
-                state.platform.game_config.as_ref(),
+                state.platform.game_config(),
                 &state.renderer,
                 &mut state.frontend,
                 &mut state.match_state,
@@ -3374,7 +3303,7 @@ impl ApplicationHandler for App {
             type Poll = fn(&mut AppState) -> Option<Instant>;
             let polls: &[Poll] = &[
                 #[cfg(target_os = "linux")]
-                |state| state.platform.x11_focus_recheck,
+                |state| state.platform.focus.x11_focus_recheck(),
                 |state| {
                     crate::app::input::keyboard::poll_scroll_repeat(
                         &state.platform.window,
@@ -3710,7 +3639,7 @@ impl ApplicationHandler for App {
             } else if state.platform.frame_pacer.render_deferred() {
                 event_loop.set_control_flow(ControlFlow::Poll);
                 state.platform.window.request_redraw();
-            } else if state.platform.window_hidden {
+            } else if state.platform.focus.window_hidden() {
                 if Self::match_runs_while_hidden(
                     &state.platform,
                     &state.frontend,

@@ -116,7 +116,7 @@ pub(crate) fn persist_options_profile(
     platform: &crate::app::PlatformState,
     profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) {
-    let Some(config) = platform.game_config.as_ref() else {
+    let Some(config) = platform.game_config() else {
         return;
     };
     if let Err(error) = profile.commit_settings(config.paths.settings_dir()) {

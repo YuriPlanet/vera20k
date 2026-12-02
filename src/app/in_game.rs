@@ -313,10 +313,9 @@ impl App {
         audio: &mut AppAudioRuntime,
         active: bool,
     ) {
-        if platform.window_active == active {
+        if !platform.focus.activation_edge(active) {
             return;
         }
-        platform.window_active = active;
         Self::sync_window_movies(
             platform,
             frontend,
@@ -330,8 +329,7 @@ impl App {
         // VERA formation line: its held key's release may never arrive.
         match_state.input.formation_line.clear_key();
         match_state.input.hotkey_modifiers = ModifiersState::empty();
-        platform.live_modifiers = ModifiersState::empty();
-        platform.held_modifier_keys.clear();
+        platform.modifiers.release_all();
         match_state.input.type_select.clear_held();
         crate::app::input::planning_mode::release_on_focus_change(
             platform,
@@ -355,7 +353,10 @@ impl App {
         if let Some(player) = audio.sfx_player.as_mut() {
             player.set_focus_output_active(active);
         }
-        if platform.pause_on_focus_loss && active && match_state.session_mode().is_single_player() {
+        if platform.focus.pauses_on_focus_loss()
+            && active
+            && match_state.session_mode().is_single_player()
+        {
             // Only the configured freeze leaves a deactivated span to forget:
             // without it the match keeps pacing in the background. Forget the
             // pacing window so exactly one frame runs immediately on return,
@@ -379,7 +380,7 @@ impl App {
         session: SessionMode,
         presentation: &mut MatchPresentationState,
     ) {
-        if !platform.movie_activity(None).runs() {
+        if !platform.focus.movie_activity(None).runs() {
             frontend.main_menu_movie_clock.pause();
         }
         if let Some(movie) = frontend.fullscreen_movie.as_mut() {
@@ -397,10 +398,9 @@ impl App {
         presentation: &mut MatchPresentationState,
         hidden: bool,
     ) {
-        if platform.window_hidden == hidden {
+        if !platform.focus.visibility_edge(hidden) {
             return;
         }
-        platform.window_hidden = hidden;
         Self::sync_window_movies(platform, frontend, session, presentation);
         if !hidden {
             platform.window.request_redraw();

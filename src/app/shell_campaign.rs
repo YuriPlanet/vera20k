@@ -548,7 +548,7 @@ impl App {
             let (Some(assets), Some(rules), Some(config)) = (
                 state.process_assets.manager(),
                 state.process_assets.native_rules(),
-                state.platform.game_config.as_ref(),
+                state.platform.game_config(),
             ) else {
                 return Ok(None);
             };

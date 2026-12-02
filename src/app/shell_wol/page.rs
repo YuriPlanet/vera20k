@@ -666,7 +666,7 @@ pub(crate) fn key_press(
     code: Option<KeyCode>,
     text: Option<&str>,
 ) {
-    let shift = platform.live_modifiers.shift_key();
+    let shift = platform.modifiers.live().shift_key();
     let event = crate::ui::shell::controller::gui_input(code, shift, text);
     let (Some(dialog), Some(event)) = (top(frontend.wol.as_ref()), event) else {
         return;

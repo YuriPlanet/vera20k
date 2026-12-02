@@ -108,7 +108,7 @@ impl InitializationStep {
             wake.request_redraw();
         });
         Ok(Self::Pending(InitializationJob {
-            window: super::state::PlatformWindow::Winit(window),
+            window: super::state::PlatformWindow::from_winit(window),
             resume: Box::new(move || {
                 resume(
                     result
@@ -748,7 +748,7 @@ impl App {
             ),
         );
         let platform_window = match window {
-            Some(window) => super::state::PlatformWindow::Winit(window),
+            Some(window) => super::state::PlatformWindow::from_winit(window),
             None => super::state::PlatformWindow::headless(PhysicalSize::new(
                 window_width,
                 window_height,
@@ -1559,7 +1559,10 @@ impl App {
         };
 
                 // The saved cursor-lock choice; the first focus applies it.
-                state.platform.cursor_confined = state.persistence.options_profile.lock_cursor;
+                state
+                    .platform
+                    .pointer
+                    .restore_lock(state.persistence.options_profile.lock_cursor);
                 // Project all three retained profile gains before any player can start
                 // an audible source. Score also initializes Theme's native +0xC gate,
                 // even without a music device. The profile keeps native negative values

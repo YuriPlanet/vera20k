@@ -52,7 +52,7 @@ impl App {
         }
         // Window events stop now, so the focus loss that frees the cursor
         // lock never arrives.
-        crate::app::input::cursor::release_cursor_confinement(platform);
+        platform.release_cursor_confinement();
         platform.window.set_visible(false);
     }
 

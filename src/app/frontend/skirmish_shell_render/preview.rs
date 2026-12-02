@@ -280,7 +280,7 @@ pub(super) fn selected_preview_texture_is_current(
         cached.setup_preview_generation.is_none()
             && cached.received_preview.is_none()
             && cached.selected_map_idx == selected_map_idx
-            && cached.hd_setting == persistence.hd_map_previews(platform.capture_choices())
+            && cached.hd_setting == persistence.hd_map_previews(platform.capture.choices())
             && cached
                 .hd_picture
                 .is_none_or(|size| size == (preview_box.w, preview_box.h))
@@ -537,7 +537,7 @@ pub(super) fn ensure_map_preview_texture(
     {
         return;
     }
-    let hd_setting = persistence.hd_map_previews(platform.capture_choices());
+    let hd_setting = persistence.hd_map_previews(platform.capture.choices());
     let ra2_dir = crate::app::state::ra2_dir(platform, process_assets);
     let decoded = selected_entry
         .as_ref()

@@ -666,7 +666,7 @@ pub(crate) fn reenter_after_match(state: &mut AppState) {
     ) {
         return;
     }
-    persona::enter_wol_main(&mut state.frontend, state.platform.game_config.as_ref());
+    persona::enter_wol_main(&mut state.frontend, state.platform.game_config());
     read_wol_settings(&mut state.frontend, &state.persistence.options_profile);
     let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     let lobby_music = state.frontend.wol_preferences.lobby_music != 0;
@@ -739,7 +739,7 @@ impl App {
         state.frontend.shell_controller.reset_to(WOL_WELCOME_DIALOG);
         let filled = persona::welcome_texts(
             &state.frontend,
-            state.platform.game_config.as_ref(),
+            state.platform.game_config(),
             &state.process_assets,
         );
         Self::wol_welcome_sync(
@@ -1073,7 +1073,7 @@ impl App {
                     let step = quick_match::mouse(
                         &mut state.frontend,
                         &state.platform.window,
-                        state.platform.game_config.as_ref(),
+                        state.platform.game_config(),
                         &state.match_state,
                         &state.process_assets,
                         &state.renderer,
@@ -1117,7 +1117,7 @@ impl App {
                     let step = login::mouse(
                         &mut state.frontend,
                         &state.platform.window,
-                        state.platform.game_config.as_ref(),
+                        state.platform.game_config(),
                         &state.match_state,
                         &state.renderer,
                         &mut sounds,
@@ -1194,7 +1194,7 @@ impl App {
                     Box::new(|state: &mut AppState| {
                         options::commit_close(
                             &mut state.frontend,
-                            state.platform.game_config.as_ref(),
+                            state.platform.game_config(),
                             &mut state.persistence.options_profile,
                             &mut state.audio,
                             None,
@@ -1207,7 +1207,7 @@ impl App {
             2 => {
                 let step = quick_match::cancel(
                     &mut state.frontend,
-                    state.platform.game_config.as_ref(),
+                    state.platform.game_config(),
                     &state.match_state,
                     &state.process_assets,
                     &state.renderer,
@@ -1289,8 +1289,8 @@ impl App {
                 let step = login::key_press(
                     &mut state.frontend,
                     &state.renderer,
-                    state.platform.game_config.as_ref(),
-                    state.platform.live_modifiers,
+                    state.platform.game_config(),
+                    state.platform.modifiers.live(),
                     code,
                     text,
                 );

@@ -373,7 +373,7 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
     // A custom country's entry still holds even if it has no picture.
     let custom_banner = state.persistence.options_profile.custom_end_game_banner && entry.is_some();
     let visible_skirmish = state.match_state.session_mode() == SessionMode::Skirmish
-        && !state.platform.window_hidden
+        && !state.platform.focus.window_hidden()
         && crate::app::presentation::outcome_banner::visible_verdict(&state.match_state)
             == Some(outcome);
     let hold_banner = state
@@ -1520,7 +1520,7 @@ fn advance_in_game_runtime_mode(
     }
     let mut decision = decide_runtime_pass(RuntimePassInputs {
         exact_step: matches!(mode, RuntimeAdvanceMode::ExactOneStep),
-        window_active: state.platform.window_active,
+        window_active: state.platform.focus.window_active(),
         focus_frozen: crate::app::state::focus_freeze_active(&state.platform, &state.match_state),
         startup_admitted,
         frame_stepping,
@@ -1552,7 +1552,7 @@ fn advance_in_game_runtime_mode(
         decision.frames_running &= can_advance;
         decision.tactical_mutation = false;
         // Camera remains available when the last recorded frame is frozen.
-        decision.scroll_input = state.platform.window_active
+        decision.scroll_input = state.platform.focus.window_active()
             && !crate::app::state::focus_freeze_active(&state.platform, &state.match_state);
         decision.camera_scroll = decision.scroll_input;
     }
@@ -1900,7 +1900,7 @@ pub(crate) fn service_beside_tick(
         .is_some_and(|rt| rt.simulation.session().scenario_paused());
     let decision = decide_runtime_pass(RuntimePassInputs {
         exact_step: false,
-        window_active: platform.window_active,
+        window_active: platform.focus.window_active(),
         focus_frozen: crate::app::state::focus_freeze_active(platform, match_state),
         startup_admitted: match_state.startup.admits_ordinary_tick(),
         frame_stepping: false,
@@ -1938,7 +1938,7 @@ pub(crate) fn service_beside_tick(
     }
     // A held key release has not reached the keys yet: an arrow it lets go
     // must not keep scrolling until the tick is back.
-    let keyboard_steps = if platform.window_events_held {
+    let keyboard_steps = if platform.window_events_held() {
         crate::app::input::camera::ScrollSteps::None
     } else {
         scroll_steps

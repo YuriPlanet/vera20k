@@ -62,7 +62,7 @@ pub(crate) fn build_instances(
     if !crate::rules::PHOBOS_ENABLED
         || !phobos_version::SHOWS_DESCRIPTION
         || *screen != GameScreen::InGame
-        || (platform.capture_client_size.is_some() && platform.capture_presentation.map_picture)
+        || (platform.capture.running() && platform.capture.map_picture())
     {
         return (Vec::new(), Vec::new());
     }

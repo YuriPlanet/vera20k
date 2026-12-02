@@ -27,7 +27,7 @@ impl App {
         };
         match pick {
             MenuPick::Team(TeamTool::Starts) => {
-                Self::skirmish_team_starts(platform.game_config.as_ref(), frontend, process_assets)
+                Self::skirmish_team_starts(platform.game_config(), frontend, process_assets)
             }
             MenuPick::Team(TeamTool::Colors) => {
                 let listed = crate::app::state::active_rules(frontend, match_state)

@@ -1488,8 +1488,7 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     let mut session = LoadingSession::from_request(request);
     session.job.ra2_dir = state
         .platform
-        .game_config
-        .as_ref()
+        .game_config()
         .map(|config| config.paths.ra2_dir.clone());
     // Resolve the backing fill from the live rules `[Colors]` schemes now that
     // `state.rules` is reachable (the native ctor only sees the launch session).
@@ -1789,7 +1788,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
                 && let Some(mut network) = crate::app::lan_service::LoadingNetworkService::borrow(
                     &mut state.match_state.session,
                     state.match_state.lan_service.as_mut(),
-                    state.platform.capture_client_size.is_some(),
+                    state.platform.capture.running(),
                 )?
             {
                 return network.resume(&mut native.progress_row);
@@ -1865,7 +1864,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
         let network = match crate::app::lan_service::LoadingNetworkService::borrow(
             &mut state.match_state.session,
             state.match_state.lan_service.as_mut(),
-            state.platform.capture_client_size.is_some(),
+            state.platform.capture.running(),
         ) {
             Ok(network) => network,
             Err(error) => {
@@ -1887,8 +1886,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
                 false,
                 state
                     .platform
-                    .game_config
-                    .as_ref()
+                    .game_config()
                     .map(|c| c.paths.ra2_dir.clone()),
                 network,
             ) {
@@ -1965,7 +1963,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
                 crate::app::lan_service::LoadingNetworkService::borrow(
                     &mut state.match_state.session,
                     state.match_state.lan_service.as_mut(),
-                    state.platform.capture_client_size.is_some(),
+                    state.platform.capture.running(),
                 )?,
             )?;
         }
@@ -2007,7 +2005,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
             let network = crate::app::lan_service::LoadingNetworkService::borrow(
                 &mut state.match_state.session,
                 state.match_state.lan_service.as_mut(),
-                state.platform.capture_client_size.is_some(),
+                state.platform.capture.running(),
             )?;
             let mut progress = LoadingPhaseProgress::select(
                 native.as_mut(),
@@ -2210,7 +2208,7 @@ fn pump_map_construction(
         let network = crate::app::lan_service::LoadingNetworkService::borrow(
             &mut match_state.session,
             match_state.lan_service.as_mut(),
-            platform.capture_client_size.is_some(),
+            platform.capture.running(),
         )?;
         #[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
         let network = None;
@@ -2329,7 +2327,7 @@ fn publish_load_complete(
             crate::app::lan_service::LoadingNetworkService::borrow(
                 &mut match_state.session,
                 match_state.lan_service.as_mut(),
-                platform.capture_client_size.is_some(),
+                platform.capture.running(),
             )?,
         )?;
     }
@@ -2410,10 +2408,7 @@ fn ensure_job_asset_manager(
     let result = ensure_session_job_asset_manager(
         process_assets,
         &mut session,
-        platform
-            .game_config
-            .as_ref()
-            .map(|c| c.paths.ra2_dir.clone()),
+        platform.game_config().map(|c| c.paths.ra2_dir.clone()),
     );
     frontend.loading_session = Some(session);
     result
@@ -2512,7 +2507,7 @@ fn poll_network_load_wait(
         };
         session.stage = LoadingStage::ReadyToInstall { result };
         // Captures keep their timing; players see the full bar a moment.
-        if state.platform.capture_client_size.is_none() {
+        if !state.platform.capture.running() {
             session.install_after_ms = Some(
                 crate::app::match_runtime::frame_pacer::wall_clock_ms() + NETWORK_LOADED_HOLD_MS,
             );
@@ -2767,10 +2762,7 @@ fn prepare_scenario_initial_before_first_frame(
             .map(|runtime| &mut runtime.simulation),
         session,
         true,
-        platform
-            .game_config
-            .as_ref()
-            .map(|c| c.paths.ra2_dir.clone()),
+        platform.game_config().map(|c| c.paths.ra2_dir.clone()),
         None,
     )?);
     Ok(())

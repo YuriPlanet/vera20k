@@ -206,7 +206,7 @@ pub(crate) fn dispatch_launcher_preview_event(
                 persistence.options_profile.language = Some(tag);
             }
         }
-        E::SetWindowSizeRequested => App::restore_launch_window(platform),
+        E::SetWindowSizeRequested => platform.restore_launch_window(),
         // The in-game menu opens these dialogs, and starts the layout edit
         // mode, itself (`app::input::pause_menu`).
         E::InGameKeyboardRequested | E::InGameSoundRequested | E::EditLayoutRequested => {}
@@ -296,10 +296,7 @@ fn apply_box(
             match_state,
             persistence,
         ),
-        C::LockCursor => {
-            platform.cursor_confined = on;
-            crate::app::input::cursor::apply_cursor_confinement(platform);
-        }
+        C::LockCursor => platform.choose_cursor_lock(on),
         C::VeraIcon => show_vera_icon(platform, &persistence.options_profile, on),
         C::VSync => {
             App::sync_present_mode(platform, &mut renderer.gpu, &persistence.options_profile)
@@ -349,8 +346,7 @@ fn show_vera_icon(
         return;
     }
     let ra2_dir = platform
-        .game_config
-        .as_ref()
+        .game_config()
         .map(|config| config.paths.ra2_dir.as_path());
     if let Some(icon) = crate::app::window_icon::WindowIcon::chosen(vera_icon, ra2_dir) {
         icon.show_on(&platform.window);
@@ -502,7 +498,7 @@ pub(crate) fn dispatch_launcher_parent_result(
         // Mods page, whose Back builds the parent again.
         LauncherParentResult::Mods => {
             super::persist_options_profile(platform, &persistence.options_profile);
-            App::open_mods_page(platform.game_config.as_ref(), &renderer.gpu, frontend);
+            App::open_mods_page(platform.game_config(), &renderer.gpu, frontend);
         }
     }
 }

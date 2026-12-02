@@ -319,7 +319,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 // The part sink 0x785740 played PlayerLeft and clears the
                 // acceptances itself (super::wol::user_left).
                 super::cooperative::guest_left(
-                    state.platform.game_config.as_ref(),
+                    state.platform.game_config(),
                     &mut state.frontend,
                     &mut state.match_state.session,
                     &state.process_assets,
@@ -349,7 +349,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 UiSound::PlayerLeft.into(),
             );
             super::cooperative::guest_left(
-                state.platform.game_config.as_ref(),
+                state.platform.game_config(),
                 &mut state.frontend,
                 &mut state.match_state.session,
                 &state.process_assets,
@@ -471,7 +471,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             room.validate()?;
             let speed = options.launch.options.game_speed;
             let verified = campaign_room::verify_current(
-                state.platform.game_config.as_ref(),
+                state.platform.game_config(),
                 &state.process_assets,
                 &room,
             );
@@ -561,7 +561,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             // otherwise the accepted host metadata remains sufficient for BD.
             let local_map = if map_changed {
                 launch.selected_map_file.as_deref().and_then(|file| {
-                    let config = state.platform.game_config.as_ref()?;
+                    let config = state.platform.game_config()?;
                     let assets = state.process_assets.manager()?;
                     state
                         .frontend
@@ -626,7 +626,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             // 0x5E542B..0x5E5466: a changed mode's +9C/+20, then +7C.
             if mode_changed {
                 super::cooperative::mode_entered(
-                    state.platform.game_config.as_ref(),
+                    state.platform.game_config(),
                     &mut state.frontend,
                     &mut state.match_state.session,
                     &state.process_assets,
@@ -827,7 +827,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
         }
         NetworkSetupEvent::ControlledGoCompleted => {
             prepare_local_map_for_handoff(
-                state.platform.game_config.as_ref(),
+                state.platform.game_config(),
                 &state.frontend,
                 &mut state.match_state.session,
                 &state.process_assets,
@@ -1206,7 +1206,7 @@ pub(crate) fn prepare_lan_guest_handoff(state: &mut AppState) -> anyhow::Result<
         "no guest GO map preparation is pending"
     );
     if let Err(error) = prepare_local_map_for_handoff(
-        state.platform.game_config.as_ref(),
+        state.platform.game_config(),
         &state.frontend,
         &mut state.match_state.session,
         &state.process_assets,

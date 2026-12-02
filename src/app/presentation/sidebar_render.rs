@@ -237,7 +237,7 @@ pub(crate) fn sidebar_layout_spec(
     let theme = current_sidebar_theme(frontend, match_state);
     // VERA-only: a map picture is taken with the original interface, whose
     // battlefield its tiles are cut for.
-    let map_picture = platform.capture_presentation.map_picture;
+    let map_picture = platform.capture.map_picture();
     let mut spec = crate::ui::sidebar::SidebarChromeLayoutSpec::for_theme_and_positions(
         theme,
         gdi_positions(frontend, match_state),
@@ -258,7 +258,7 @@ pub(crate) fn sidebar_layout_spec(
     // VERA's own: the player's cameo columns, laid inside the width the
     // layout leaves. After the layout, so the player's choice draws; a
     // capture keeps the original's two so its pictures stay reproducible.
-    let columns = if platform.capture_client_size.is_some() {
+    let columns = if platform.capture.running() {
         2
     } else {
         persistence.options_profile.sidebar_columns.count()
@@ -360,7 +360,7 @@ pub(crate) fn refresh_added_parts(
     frontend: &FrontendState,
     match_state: &mut MatchState,
 ) {
-    let map_picture = platform.capture_presentation.map_picture;
+    let map_picture = platform.capture.map_picture();
     let added = side_layout(frontend, match_state)
         .filter(|_| !map_picture)
         .map(|layout| layout.added().clone());
@@ -1364,7 +1364,7 @@ pub(crate) fn prepare_smooth_sidebar(
     match_state: &mut MatchState,
     persistence: &PersistenceState,
 ) {
-    let scale = (persistence.smooth_sidebar(platform.capture_choices())
+    let scale = (persistence.smooth_sidebar(platform.capture.choices())
         || crate::app::state::hd_art_on(persistence).0)
         .then(|| {
             crate::app::state::sidebar_frame(

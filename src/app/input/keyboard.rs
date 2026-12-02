@@ -482,7 +482,7 @@ fn reload(
     process_assets: &ProcessAssets,
     reset: bool,
 ) {
-    let Some(config) = platform.game_config.as_ref() else {
+    let Some(config) = platform.game_config() else {
         return;
     };
     let archive = process_assets
@@ -585,7 +585,7 @@ pub(crate) fn commit_close(
         return;
     };
     if exit.binding_action() == BindingExit::Save {
-        if let Some(config) = platform.game_config.as_ref()
+        if let Some(config) = platform.game_config()
             && let Err(error) = crate::app::persistence::keyboard::save(
                 config.paths.settings_dir(),
                 &match_state.input.hotkey_bindings,
@@ -847,7 +847,7 @@ pub(crate) fn key(state: &mut AppState, event: &KeyEvent) {
     if let Some(captured) = capture_key(
         dialog.captured,
         vk,
-        hotkeys::modifier_bits(state.platform.live_modifiers),
+        hotkeys::modifier_bits(state.platform.modifiers.live()),
         event.state.is_pressed(),
         extended,
     ) {

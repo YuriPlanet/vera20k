@@ -450,13 +450,12 @@ impl Transfers {
         let key = self.key.as_ref().expect("transfer key");
         let (digest, total) = key.asset(resource);
         let config = platform
-            .game_config
-            .as_ref()
+            .game_config()
             .ok_or_else(|| anyhow!("no asset directory"))?;
         let directory = config.paths.settings_dir().join("NetworkMaps");
         let host = match_state.session.host();
         let local = shared_maps::local_transfer_source(
-            platform.game_config.as_ref(),
+            platform.game_config(),
             frontend,
             &match_state.session,
             process_assets,
@@ -819,8 +818,7 @@ impl Transfers {
                 if completed == total {
                     if resource == TransferResource::Preview {
                         let config = platform
-                            .game_config
-                            .as_ref()
+                            .game_config()
                             .ok_or_else(|| anyhow!("no asset directory"))?;
                         let source = crate::map::source::transfer_file_source(
                             &crate::map::source::random_map_dir(&config.paths.ra2_dir)

@@ -93,7 +93,7 @@ pub(super) fn apply_event(
             if let Err(error) = service.receive_watch_start(&id, awaited, || {
                 let start = prepare_watch(
                     &mut state.frontend,
-                    state.platform.game_config.as_ref(),
+                    state.platform.game_config(),
                     &mut state.match_state,
                     &state.process_assets,
                     &state.renderer,
@@ -395,7 +395,7 @@ pub(super) fn apply_event(
             // own local map and rules to the same server admission gate.
             let agreement = local_agreement(
                 &state.frontend,
-                state.platform.game_config.as_ref(),
+                state.platform.game_config(),
                 &state.match_state.session,
                 &mut state.process_assets,
                 service.revision,
@@ -516,7 +516,7 @@ pub(super) fn apply_event(
             let options = p.hosted_pairing(&local).and_then(|pairing| {
                 super::quick_match::online_start_options(
                     &state.frontend,
-                    state.platform.game_config.as_ref(),
+                    state.platform.game_config(),
                     &state.match_state,
                     &state.process_assets,
                     pairing,

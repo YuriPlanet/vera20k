@@ -460,7 +460,7 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
             Some(Some(action)) => {
                 let step = apply(
                     &mut state.frontend,
-                    state.platform.game_config.as_ref(),
+                    state.platform.game_config(),
                     &state.process_assets,
                     &state.renderer,
                     action,

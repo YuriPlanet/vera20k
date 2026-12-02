@@ -610,7 +610,7 @@ pub(crate) fn answer_offer(
         (2, offer @ (Offer::Update(_) | Offer::Manual { .. })) => {
             let profile = options_profile;
             profile.skipped_update = offer.version().to_string();
-            if let Some(config) = platform.game_config.as_ref()
+            if let Some(config) = platform.game_config()
                 && let Err(error) = profile.commit_skipped_update(config.paths.settings_dir())
             {
                 log::warn!("Updater: cannot save the skipped version: {error}");

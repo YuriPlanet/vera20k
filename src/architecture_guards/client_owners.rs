@@ -397,7 +397,6 @@ const KEPT_CELLS: &[(&str, usize, Why)] = &[
     ("app/frontend/skirmish_shell_render/text.rs", 1, FN_CALLBACK),
     ("app/initialize.rs", 5, BROWSER_GPU),
     ("app/loading/init.rs", 1, FN_CALLBACK),
-    ("app/os_clipboard.rs", 4, OS_CLIPBOARD),
     ("app/presentation/health_templates.rs", 6, THREAD_SCRATCH),
     ("app/presentation/render/build_instances.rs", 1, FN_CALLBACK),
     ("app/shell_wol/quick_match.rs", 1, FN_CALLBACK),
@@ -467,11 +466,6 @@ const TOUCH_BRIDGE: Why = Why(
 const FN_CALLBACK: Why = Why(
     "FN_CALLBACK",
     "a local that a callback updates where the function it is passed to takes `Fn`",
-);
-const OS_CLIPBOARD: Why = Why(
-    "OS_CLIPBOARD",
-    "the OS clipboard handle, opened once and kept on the event-loop thread, the only one that \
-     copies and pastes, so a selection outlives the call",
 );
 const THREAD_SCRATCH: Why = Why(
     "THREAD_SCRATCH",
@@ -817,25 +811,6 @@ const OPEN_SLOTS: &[(&str, &str)] = &[
     ("MatchState", "scenario_restart_requested"),
     ("MatchState", "ui_modules"),
     ("PersistenceState", "options_profile"),
-    ("PlatformState", "attention_requested"),
-    ("PlatformState", "capture_client_size"),
-    ("PlatformState", "capture_presentation"),
-    ("PlatformState", "cursor_confined"),
-    ("PlatformState", "game_config"),
-    ("PlatformState", "launch_window_owed"),
-    ("PlatformState", "launch_window_size"),
-    ("PlatformState", "live_modifiers"),
-    ("PlatformState", "os_cursor_visible"),
-    ("PlatformState", "pause_on_focus_loss"),
-    ("PlatformState", "pointer_held"),
-    ("PlatformState", "pointer_in_client"),
-    ("PlatformState", "recenter_windowed"),
-    ("PlatformState", "touch_send"),
-    ("PlatformState", "window"),
-    ("PlatformState", "window_active"),
-    ("PlatformState", "window_events_held"),
-    ("PlatformState", "window_hidden"),
-    ("PlatformState", "x11_focus_recheck"),
     ("ProcessAssets", "csf"),
     ("RendererState", "batch_renderer"),
     ("RendererState", "bit_font"),

@@ -760,7 +760,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
     for (lobby, name) in std::mem::take(&mut state.frontend.online_cleanup.deleted_accounts) {
         forget_deleted_account(
             &mut state.frontend,
-            state.platform.game_config.as_ref(),
+            state.platform.game_config(),
             &mut state.persistence.options_profile,
             &lobby,
             &name,

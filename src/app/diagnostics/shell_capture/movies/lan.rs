@@ -677,7 +677,7 @@ impl LanCapture {
                 vacancies,
                 map_metadata: if self.target == LanTarget::CoopGuest {
                     setup::local_map_metadata(
-                        state.platform.game_config.as_ref(),
+                        state.platform.game_config(),
                         &state.frontend.scenario_catalog,
                         &state.process_assets,
                         COOP_MAP,
@@ -994,8 +994,8 @@ impl LanCapture {
         Self::marked_root(assets.ra2_dir())
     }
 
-    pub(super) fn isolated_settings_root(game_config: &Option<GameConfig>) -> Result<PathBuf> {
-        let config = game_config.as_ref().context("capture game config")?;
+    pub(super) fn isolated_settings_root(game_config: Option<&GameConfig>) -> Result<PathBuf> {
+        let config = game_config.context("capture game config")?;
         Self::marked_root(config.paths.settings_dir())
     }
 
@@ -1613,7 +1613,7 @@ impl LanCapture {
                                 .position(|map| map.player_capacity >= 3)
                                 .context("a map for three players")?;
                             crate::app::shell_network_setup::commit_map_selection(
-                                state.platform.game_config.as_ref(),
+                                state.platform.game_config(),
                                 &mut state.frontend,
                                 &mut state.match_state,
                                 &state.process_assets,
@@ -3358,8 +3358,7 @@ impl LanCapture {
                     .clone();
                 let root = &state
                     .platform
-                    .game_config
-                    .as_ref()
+                    .game_config()
                     .context("retail root")?
                     .paths
                     .ra2_dir;
@@ -4292,7 +4291,7 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
             &mut sounds,
         );
         let steps = App::handle_random_map_setup_mouse_up(
-            &state.platform,
+            &mut state.platform,
             &state.renderer,
             &mut state.frontend,
             &mut state.match_state,

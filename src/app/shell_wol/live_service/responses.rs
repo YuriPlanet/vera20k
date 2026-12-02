@@ -95,14 +95,14 @@ pub(super) fn apply_response(
             if !generated_guest {
                 if let Some(token) = sign_in_token {
                     remember_sign_in(
-                        settings_dir(state.platform.game_config.as_ref()),
+                        settings_dir(state.platform.game_config()),
                         service,
                         &nickname,
                         token,
                     );
                 }
                 remember_online_name(
-                    state.platform.game_config.as_ref(),
+                    state.platform.game_config(),
                     &mut state.persistence.options_profile,
                     &nickname,
                 );
@@ -141,7 +141,7 @@ pub(super) fn apply_response(
             bad_credential,
         } if attempt == service.auth_attempt => {
             if bad_credential && service.signing_in_remembered {
-                forget_sign_in(settings_dir(state.platform.game_config.as_ref()), service);
+                forget_sign_in(settings_dir(state.platform.game_config()), service);
             }
             state.frontend.wol_account.password.clear();
             service_event(state, WolServiceEvent::Login(Err(0)));
@@ -225,7 +225,7 @@ pub(super) fn apply_response(
                 service.take_legacy_refusal(id, watches, || {
                     options(
                         &state.frontend,
-                        state.platform.game_config.as_ref(),
+                        state.platform.game_config(),
                         &state.match_state,
                         &state.process_assets,
                     )
@@ -587,7 +587,7 @@ pub(super) fn apply_response(
             if let Ok(AccountSuccess::Deleted(name)) = &answer {
                 forget_deleted_account(
                     &mut state.frontend,
-                    state.platform.game_config.as_ref(),
+                    state.platform.game_config(),
                     &mut state.persistence.options_profile,
                     &service.lobby,
                     name,

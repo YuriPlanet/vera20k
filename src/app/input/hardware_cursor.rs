@@ -308,13 +308,13 @@ fn apply(platform: &mut PlatformState, next: Shown) {
     };
     // Asking winit is not free on Windows: `set_cursor_visible` runs
     // `refresh_os_cursor`, which clears any OS cursor clip winit does not own
-    // itself, so repeating the same answer every frame would tear
-    // `cursor_confined` down once per frame and let the pointer slip out of
-    // the window between two re-asserts. Hand over only a transition, then
-    // put the clip straight back.
-    if platform.os_cursor_visible != Some(window_visible) {
-        crate::app::input::cursor::set_os_cursor_visible(platform, window_visible);
-        crate::app::input::cursor::reassert_cursor_confinement(platform);
+    // itself, so repeating the same answer every frame would tear the cursor
+    // lock's clip down once per frame and let the pointer slip out of the
+    // window between two re-asserts. Hand over only a transition, then put
+    // the clip straight back.
+    if platform.pointer.os_cursor_visible() != Some(window_visible) {
+        platform.set_os_cursor_visible(window_visible);
+        platform.reassert_cursor_confinement();
     }
     #[cfg(target_os = "macos")]
     super::mac_pointer::set_arrow_hidden(next == Shown::Hidden);

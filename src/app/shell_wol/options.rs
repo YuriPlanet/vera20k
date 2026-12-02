@@ -220,7 +220,7 @@ fn dispatch(
                 Box::new(move |state: &mut AppState| {
                     crate::app::shell_wol::options::commit_close(
                         &mut state.frontend,
-                        state.platform.game_config.as_ref(),
+                        state.platform.game_config(),
                         &mut state.persistence.options_profile,
                         &mut state.audio,
                         Some((staged, translate)),
@@ -234,7 +234,7 @@ fn dispatch(
                 Box::new(move |state: &mut AppState| {
                     crate::app::shell_wol::options::commit_close(
                         &mut state.frontend,
-                        state.platform.game_config.as_ref(),
+                        state.platform.game_config(),
                         &mut state.persistence.options_profile,
                         &mut state.audio,
                         None,
@@ -466,7 +466,7 @@ fn handle_events(state: &mut AppState) {
                 {
                     let step = dispatch(
                         &mut state.frontend,
-                        state.platform.game_config.as_ref(),
+                        state.platform.game_config(),
                         &mut state.persistence.options_profile,
                         &mut state.audio,
                         action,
@@ -490,7 +490,7 @@ fn handle_events(state: &mut AppState) {
                         &mut state.audio.sfx_player,
                         sounds,
                     );
-                    if let Some(config) = state.platform.game_config.as_ref()
+                    if let Some(config) = state.platform.game_config()
                         && let Err(error) =
                             profile_file::update(config.paths.settings_dir(), |input| {
                                 transform_lobby_volumes(input, &state.persistence.options_profile)

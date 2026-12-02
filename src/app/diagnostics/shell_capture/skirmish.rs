@@ -935,7 +935,7 @@ impl SkirmishCapture {
             Self::set_pointer(&mut state.match_state.input, centre(back));
             let mut sounds = UiSounds::default();
             App::saved_seed_browser_pointer(
-                state.platform.game_config.as_ref(),
+                state.platform.game_config(),
                 &state.renderer,
                 &mut state.frontend,
                 &mut state.match_state,
@@ -944,7 +944,7 @@ impl SkirmishCapture {
                 Some(true),
             );
             App::saved_seed_browser_pointer(
-                state.platform.game_config.as_ref(),
+                state.platform.game_config(),
                 &state.renderer,
                 &mut state.frontend,
                 &mut state.match_state,
@@ -1001,7 +1001,7 @@ impl SkirmishCapture {
                 &mut sounds,
             );
             let steps = App::handle_random_map_setup_mouse_up(
-                &state.platform,
+                &mut state.platform,
                 &state.renderer,
                 &mut state.frontend,
                 &mut state.match_state,
@@ -1076,7 +1076,7 @@ impl SkirmishCapture {
                 &mut sounds,
             );
             let steps = App::handle_random_map_setup_mouse_up(
-                &state.platform,
+                &mut state.platform,
                 &state.renderer,
                 &mut state.frontend,
                 &mut state.match_state,
@@ -1662,7 +1662,7 @@ impl SkirmishCapture {
                             &mut sounds,
                         );
                         let steps = App::handle_random_map_setup_mouse_up(
-                            &state.platform,
+                            &mut state.platform,
                             &state.renderer,
                             &mut state.frontend,
                             &mut state.match_state,
@@ -1721,7 +1721,7 @@ impl SkirmishCapture {
                             &mut sounds,
                         );
                         let steps = App::handle_random_map_setup_mouse_up(
-                            &state.platform,
+                            &mut state.platform,
                             &state.renderer,
                             &mut state.frontend,
                             &mut state.match_state,

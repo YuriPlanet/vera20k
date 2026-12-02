@@ -12,7 +12,6 @@ use crate::app::input::entity_pick::HoverObject;
 use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
-use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::instances::CellVisibilityState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -2482,274 +2481,6 @@ pub(crate) fn super_weapon_cursor_id(action: &str) -> Option<CursorId> {
     }
 }
 
-/// `cursor_confined` clips the OS pointer to the window rectangle ('s
-/// edge-scroll lock), so it cannot leave the game while the player scrolls the
-/// map. The clip needs the game in front: a window that starts behind the
-/// launching terminal never receives a focus edge, so an unconditional
-/// `ClipCursor` would trap the pointer inside a window the player cannot see.
-/// The OS drops the clip on focus loss (alt-tab), so callers re-apply this on
-/// every focus regain. A platform that cannot confine (some Wayland setups)
-/// logs and leaves the cursor free rather than failing the frame.
-pub(crate) fn apply_cursor_confinement(platform: &mut PlatformState) {
-    apply_cursor_confinement_impl(platform, true);
-}
-
-/// Keep the player's cursor-lock choice alive every frame clips
-/// continuously). `ClipCursor` is a *system-wide* setting the OS drops on
-/// focus loss or the Windows key, so a one-shot apply silently stops working
-/// mid-session. While the lock is on and the window is focused we re-assert the
-/// clip each frame; while it is in the background we leave the pointer alone so
-/// we never trap it inside another application. A cleared lock always releases.
-/// Silent (no per-frame log spam), and a no-op once the OS clip already matches
-/// what the player chose, so re-asserting per frame issues no `ClipCursor` call.
-pub(crate) fn reassert_cursor_confinement(platform: &mut PlatformState) {
-    if !platform.window_active && platform.cursor_confined {
-        // Backgrounded: don't fight other apps; Focused(false) already released.
-        return;
-    }
-    apply_cursor_confinement_impl(platform, false);
-}
-
-/// The OS pointer clip this thread currently holds, as `(left, top, right,
-/// bottom)` in screen pixels, or `None` when the pointer is free.
-/// `ClipCursor(NULL)` does not clear the clip to nothing: it resets it to the
-/// window station's desktop, which is the virtual-screen union, so that value
-/// reads back as "free".
-#[cfg(target_os = "windows")]
-fn current_cursor_clip() -> Option<(i32, i32, i32, i32)> {
-    use windows_sys::Win32::Foundation::RECT;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetClipCursor, GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-        SM_YVIRTUALSCREEN,
-    };
-    let mut rect = RECT {
-        left: 0,
-        top: 0,
-        right: 0,
-        bottom: 0,
-    };
-    // SAFETY: `rect` is a live local RECT for GetClipCursor to write; the
-    // metric reads take no pointers.
-    unsafe {
-        if GetClipCursor(&mut rect) == 0 {
-            return None;
-        }
-        let left = GetSystemMetrics(SM_XVIRTUALSCREEN);
-        let top = GetSystemMetrics(SM_YVIRTUALSCREEN);
-        let right = left + GetSystemMetrics(SM_CXVIRTUALSCREEN);
-        let bottom = top + GetSystemMetrics(SM_CYVIRTUALSCREEN);
-        if (rect.left, rect.top, rect.right, rect.bottom) == (left, top, right, bottom) {
-            None
-        } else {
-            Some((rect.left, rect.top, rect.right, rect.bottom))
-        }
-    }
-}
-
-/// Whether the player's lock should hold the OS pointer right now. The clip is
-/// a system-wide setting, so it may only stand while the game window owns the
-/// foreground; a window launched behind the caller must leave the pointer free.
-/// The browser holds no pointer.
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-fn cursor_clip_wanted(cursor_confined: bool, window_foreground: bool) -> bool {
-    cursor_confined && window_foreground
-}
-
-fn apply_cursor_confinement_impl(platform: &mut PlatformState, verbose: bool) {
-    // Windows: clip to the client rectangle with the Win32 ClipCursor API.
-    // winit's own grab path is deliberately not used here: `refresh_os_cursor`
-    // clips a hidden cursor to a one-pixel box at the client centre
-    // (winit window_state.rs, to keep the pointer off the taskbar), and VERA
-    // hides the OS arrow whenever it draws mouse.shp, so `CursorGrabMode::Confined`
-    // pins the pointer in place instead. Clipping the client rect directly is the
-    // reliable form of the same thing.
-    #[cfg(target_os = "windows")]
-    {
-        use raw_window_handle::RawWindowHandle;
-        use std::ffi::c_void;
-        use windows_sys::Win32::Foundation::{POINT, RECT};
-        use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            ClipCursor, GetClientRect, GetForegroundWindow,
-        };
-        let handle = match platform.window.window_handle() {
-            Ok(h) => h,
-            Err(err) => {
-                if verbose {
-                    log::warn!("cursor confinement: no window handle ({err})");
-                }
-                platform.pointer_held = false;
-                return;
-            }
-        };
-        let RawWindowHandle::Win32(w) = handle.as_raw() else {
-            platform.pointer_held = false;
-            return;
-        };
-        let hwnd = w.hwnd.get() as *mut c_void;
-        // The z-order truth: winit need not deliver a focus edge to a window
-        // that starts behind its launcher, which would leave
-        // `window_active` at its "starts true" default and trap the pointer
-        // inside a window the player cannot see.
-        // SAFETY: GetForegroundWindow takes no arguments; only its handle is compared.
-        let window_foreground = unsafe { GetForegroundWindow() } == hwnd;
-        let mut rect: RECT = RECT {
-            left: 0,
-            top: 0,
-            right: 0,
-            bottom: 0,
-        };
-        // SAFETY: `hwnd` is winit's live window, and `rect`, `tl` and `br` are
-        // live locals the calls write.
-        unsafe {
-            // Clip the *client* area, not the whole window: GetWindowRect would
-            // include the title bar and the resize border, so the pointer could
-            // still wander onto them. GetClientRect gives the drawable region in
-            // window-local coords; ClientToScreen maps its corners into screen
-            // space for ClipCursor. Both are in the same DPI-aware physical
-            // pixels, so the rect matches what ClipCursor expects.
-            GetClientRect(hwnd, &mut rect);
-            let mut tl = POINT {
-                x: rect.left,
-                y: rect.top,
-            };
-            let mut br = POINT {
-                x: rect.right,
-                y: rect.bottom,
-            };
-            ClientToScreen(hwnd, &mut tl);
-            ClientToScreen(hwnd, &mut br);
-            // Clip to the *exact* client rectangle — do NOT inset. The game's
-            // edge-scroll trigger is a one-pixel at-edge band (camera.rs
-            // `edge_scroll_intent`: `x<=0 || x>=view_w-1 || y<=0 || y>=view_h-1`),
-            // so the pointer must be able to reach the outer pixel
-            // (x=0 / x=view_w-1). Insetting even 1px pins the pointer at
-            // [1, view_w-2] and silently kills edge scrolling on all four sides.
-            // The system arrow the clip edge used to expose is not suppressed
-            // here. The OS arrow image has one owner,
-            // `show_os_cursor_only_without_game_cursor`, and nothing re-asserts an
-            // arrow inside the client area: Winit registers the window class with
-            // a null cursor, so `DefWindowProc` has no arrow to restore for a
-            // client hit. The validity check below still guards tiny windows from
-            // an inverted rect.
-            let clip = RECT {
-                left: tl.x,
-                top: tl.y,
-                right: br.x,
-                bottom: br.y,
-            };
-            // A not-yet-laid-out window reports a zero/empty client; clipping to
-            // it would pin the pointer in place ("mouse won't move"), so defer
-            // until the window has real geometry. The per-frame reassert picks it
-            // up automatically once the window is sized.
-            if clip.right <= clip.left || clip.bottom <= clip.top {
-                if verbose {
-                    log::info!(
-                        "cursor confinement: client rect not ready ({},{},{},{}), deferring",
-                        clip.left,
-                        clip.top,
-                        clip.right,
-                        clip.bottom
-                    );
-                }
-                platform.pointer_held = false;
-                return;
-            }
-            // Only issue a call when the clip actually changes. Re-issuing
-            // `ClipCursor` on a steady frame floods the queue with
-            // `WM_MOUSEMOVE` (winit guards the same way in `refresh_os_cursor`),
-            // and each spurious move re-runs the enter/leave bookkeeping that
-            // decides who owns the pointer image.
-            let wanted = if cursor_clip_wanted(platform.cursor_confined, window_foreground) {
-                Some((clip.left, clip.top, clip.right, clip.bottom))
-            } else {
-                None
-            };
-            if current_cursor_clip() == wanted {
-                platform.pointer_held = wanted.is_some();
-                return;
-            }
-            if verbose {
-                log::info!(
-                    "cursor confinement: clipping to client ({},{},{},{}) confined={} foreground={}",
-                    clip.left,
-                    clip.top,
-                    clip.right,
-                    clip.bottom,
-                    platform.cursor_confined,
-                    window_foreground
-                );
-            }
-            let ok = if wanted.is_some() {
-                ClipCursor(&clip)
-            } else {
-                ClipCursor(std::ptr::null())
-            };
-            if ok == 0 && verbose {
-                log::warn!("cursor confinement: ClipCursor failed");
-            }
-            platform.pointer_held = wanted.is_some() && ok != 0;
-        }
-    }
-    // macOS: winit 0.30 refuses a Confined grab there, so the lock is VERA's
-    // own: `hold_pointer_in_window` puts the pointer back each time it
-    // leaves the client area of the active window.
-    #[cfg(target_os = "macos")]
-    {
-        let _ = verbose;
-        platform.pointer_held =
-            cursor_clip_wanted(platform.cursor_confined, platform.window_active);
-    }
-    // The browser holds no pointer: winit cannot confine one there, and its
-    // release calls `document.exitPointerLock`, which iOS WebKit lacks, so the
-    // call threw through every frame and the page stayed black.
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    {
-        let _ = verbose;
-        platform.pointer_held = false;
-    }
-    // Other platforms: use winit's Confined grab. On X11 this confines the
-    // pointer to the window; on pure Wayland cursor confinement is unsupported
-    // and set_cursor_grab returns an error, which we log and tolerate so the
-    // frame is never blocked.
-    #[cfg(not(any(
-        target_os = "windows",
-        target_os = "macos",
-        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-    )))]
-    {
-        use winit::window::CursorGrabMode;
-        // Other backends expose focus through winit's activation edges; a
-        // backgrounded window must leave the pointer free for other apps.
-        let wanted = cursor_clip_wanted(platform.cursor_confined, platform.window_active);
-        let mode = if wanted {
-            CursorGrabMode::Confined
-        } else {
-            CursorGrabMode::None
-        };
-        let grabbed = platform.window.set_cursor_grab(mode);
-        if let Err(err) = &grabbed {
-            if verbose {
-                log::warn!("cursor confinement unavailable on this platform: {err:#}");
-            }
-        }
-        platform.pointer_held = wanted && grabbed.is_ok();
-    }
-}
-
-/// Show or hide the system arrow over the window. On macOS winit hides it
-/// only through the window's cursor rectangle, which AppKit applies while the
-/// window is key and the pointer has moved since, so after a focus change, a
-/// full-screen switch or a visit to the title bar the arrow can stand next to
-/// mouse.shp; the app-wide `NSCursor` hide holds it hidden regardless.
-/// Presentation-only.
-pub(crate) fn set_os_cursor_visible(platform: &mut PlatformState, visible: bool) {
-    platform.os_cursor_visible = Some(visible);
-    platform.window.set_cursor_visible(visible);
-    #[cfg(target_os = "macos")]
-    super::mac_pointer::set_arrow_hidden(!visible);
-}
-
 /// The macOS half of the cursor lock, for a pointer that just left the client
 /// area: put it back on the nearest point inside and move the game's cursor
 /// there, so edge scrolling keeps reading the edge. An active full-screen
@@ -2770,11 +2501,11 @@ pub(crate) fn hold_pointer_in_window(
         let Some(pointer) = super::mac_pointer::pointer_in_view(&platform.window) else {
             return false;
         };
-        let beside_housing = platform.window_active
+        let beside_housing = platform.focus.window_active()
             && pointer.in_strip_above(super::mac_pointer::strip_above_full_screen(
                 &platform.window,
             ));
-        if !platform.pointer_held && !beside_housing {
+        if !platform.pointer.held() && !beside_housing {
             return false;
         }
         let (x, y) = pointer.nearest_inside();
@@ -2800,75 +2531,6 @@ pub(crate) fn hold_pointer_in_window(
     }
 }
 
-/// Re-read whether the pointer is over the client area when the window
-/// becomes active. macOS reports leaving and entering only on movement, so a
-/// window activated with the pointer elsewhere (a Dock click, Cmd-Tab) would
-/// otherwise keep the last answer and hide the arrow away from the game.
-pub(crate) fn refresh_pointer_in_client(platform: &mut PlatformState) {
-    #[cfg(target_os = "macos")]
-    if let Some(pointer) = super::mac_pointer::pointer_in_view(&platform.window) {
-        platform.pointer_in_client = pointer.inside();
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = platform;
-}
-
-/// Drop the OS cursor clip entirely. Called on focus loss so alt-tab releases
-/// the pointer instead of leaving it trapped over the game window (
-/// behaviour). Presentation-only.
-pub(crate) fn release_cursor_confinement(platform: &mut PlatformState) {
-    platform.pointer_held = false;
-    #[cfg(target_os = "windows")]
-    {
-        use windows_sys::Win32::UI::WindowsAndMessaging::ClipCursor;
-        // SAFETY: a null rectangle is ClipCursor's documented release.
-        unsafe {
-            ClipCursor(std::ptr::null());
-        }
-    }
-    // The browser holds none (`apply_cursor_confinement_impl`).
-    #[cfg(not(any(
-        target_os = "windows",
-        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-    )))]
-    {
-        // Best-effort: releasing an already-free grab can error on some
-        // compositors (pure Wayland), which we tolerate so the per-frame
-        // re-assert path never spams the log.
-        let _ = platform
-            .window
-            .set_cursor_grab(winit::window::CursorGrabMode::None);
-    }
-}
-
-/// Lock the cursor again on a click over the active window's client area,
-/// when the player's Lock Cursor choice is on but the lock key freed it.
-/// Presentation-only.
-pub(crate) fn relock_cursor_on_click(
-    platform: &mut PlatformState,
-    options_profile: &RetailOptionsProfile,
-) {
-    if options_profile.lock_cursor && !platform.cursor_confined && platform.owns_pointer() {
-        platform.cursor_confined = true;
-        apply_cursor_confinement(platform);
-    }
-}
-
-/// Flip the window cursor lock  and re-apply it immediately.
-/// Bound to the runtime cursor-lock hotkey; never part of the sim or replay.
-pub(crate) fn toggle_cursor_confinement(platform: &mut PlatformState) {
-    platform.cursor_confined = !platform.cursor_confined;
-    apply_cursor_confinement(platform);
-    log::info!(
-        "cursor confinement {}",
-        if platform.cursor_confined {
-            "enabled"
-        } else {
-            "disabled"
-        }
-    );
-}
-
 #[cfg(all(test, tests_app_input_a_c))]
 mod tests {
     use super::ActionDistanceTarget;
@@ -2881,16 +2543,6 @@ mod tests {
     use crate::rules::ini_parser::IniFile;
     use crate::rules::ruleset::RuleSet;
     use crate::sim::world::Simulation;
-
-    /// A window launched behind its caller never sees a focus edge; the lock
-    /// must not hold the system pointer inside that non-foreground window.
-    #[test]
-    fn cursor_clip_stands_only_while_the_game_is_in_front() {
-        assert!(super::cursor_clip_wanted(true, true));
-        assert!(!super::cursor_clip_wanted(true, false));
-        assert!(!super::cursor_clip_wanted(false, true));
-        assert!(!super::cursor_clip_wanted(false, false));
-    }
 
     #[test]
     fn command_bar_blocks_world_cursor_across_the_whole_strip() {

@@ -97,8 +97,7 @@ pub(crate) fn commit_prepared_load(
             committed.map.source(),
             state
                 .platform
-                .game_config
-                .as_ref()
+                .game_config()
                 .map(|config| config.paths.ra2_dir.as_path()),
             launch_dir,
             state.process_assets.manager(),
@@ -406,8 +405,7 @@ pub(crate) fn commit_prepared_load(
             map_source,
             state
                 .platform
-                .game_config
-                .as_ref()
+                .game_config()
                 .map(|config| config.paths.ra2_dir.as_path()),
             launch_dir.as_deref(),
         ),

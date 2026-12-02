@@ -442,7 +442,7 @@ impl WolCapture {
             "Accept did not send A1"
         );
         let options = unverified_host_options(
-            &state.platform.game_config,
+            state.platform.game_config(),
             &state.frontend.scenario_catalog,
             &state.match_state.session,
             &state.process_assets,

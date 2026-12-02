@@ -268,17 +268,16 @@ pub(crate) fn draw_limits(
         match_state,
         persistence,
     );
-    let picture_interval =
-        if page == ScreenPage::Battlefield && platform.capture_client_size.is_none() {
-            screen_picture_interval(
-                &persistence.options_profile,
-                crate::app::input::camera::scrolling(&match_state.input),
-                platform.frame_pacer.draw_work(),
-                || platform.window.current_monitor()?.refresh_rate_millihertz(),
-            )
-        } else {
-            PICTURE_INTERVAL
-        };
+    let picture_interval = if page == ScreenPage::Battlefield && !platform.capture.running() {
+        screen_picture_interval(
+            &persistence.options_profile,
+            crate::app::input::camera::scrolling(&match_state.input),
+            platform.frame_pacer.draw_work(),
+            || platform.window.current_monitor()?.refresh_rate_millihertz(),
+        )
+    } else {
+        PICTURE_INTERVAL
+    };
     page_limits(
         page,
         status_step,

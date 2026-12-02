@@ -1095,7 +1095,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                 &state.renderer,
                 &mut state.frontend,
                 &state.match_state,
-                (state.platform.game_config.as_ref()).map(|config| config.paths.settings_dir()),
+                (state.platform.game_config()).map(|config| config.paths.settings_dir()),
             );
             if !initial_replay_effects.is_empty() {
                 crate::app::match_runtime::sim_tick::apply_trigger_effects(

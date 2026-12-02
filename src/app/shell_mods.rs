@@ -439,7 +439,7 @@ impl App {
         if !delete {
             return;
         }
-        let Some(config) = platform.game_config.as_ref() else {
+        let Some(config) = platform.game_config() else {
             return;
         };
         let dir = config.paths.mods_dir().join(folder);
@@ -468,7 +468,7 @@ impl App {
                 tr("VERA:ModActionFailed")
             }
         };
-        Self::refresh_mods_page(platform.game_config.as_ref(), frontend);
+        Self::refresh_mods_page(platform.game_config(), frontend);
         Self::mods_notice(
             &platform.window,
             renderer,
@@ -556,8 +556,7 @@ impl App {
             return;
         };
         let id = platform
-            .game_config
-            .as_ref()
+            .game_config()
             .and_then(|config| {
                 crate::app::mods::ensure_mod_id(&config.paths.mods_dir().join(&folder))
             })
@@ -585,8 +584,7 @@ impl App {
         options_profile: &RetailOptionsProfile,
     ) {
         let opened = platform
-            .game_config
-            .as_ref()
+            .game_config()
             .map(|config| crate::app::mods::open_folder(&config.paths));
         if let Some(Err(folder)) = opened {
             Self::show_folder_is_here(
@@ -683,8 +681,7 @@ impl App {
     ) {
         let selected = Self::mods_selected(&frontend.shell_controller);
         let picked = platform
-            .game_config
-            .as_ref()
+            .game_config()
             .and_then(|config| frontend.mods.picked_mod(&config.paths, selected));
         let Some((title, dir)) = picked else {
             return;
@@ -886,7 +883,7 @@ impl App {
         options_profile: &RetailOptionsProfile,
         name: &str,
     ) {
-        let Some(config) = platform.game_config.as_ref() else {
+        let Some(config) = platform.game_config() else {
             return;
         };
         let paths = &config.paths;
@@ -925,7 +922,7 @@ impl App {
         // Android: the folder gets the id a pinned shortcut finds it by.
         #[cfg(target_os = "android")]
         let _ = crate::app::mods::ensure_mod_id(&made.dir);
-        Self::select_installed_mod(platform.game_config.as_ref(), frontend, &made.folder);
+        Self::select_installed_mod(platform.game_config(), frontend, &made.folder);
         let files = made.copied.join(", ");
         let text = tr_fill("VERA:ModMade", &[("mod", &made.folder), ("files", &files)]);
         // Android: no file manager opens the app's folders.
@@ -1092,7 +1089,7 @@ impl App {
             Some(KeyCode::Escape) => return Self::answer_name_dialog(state, false),
             _ => {}
         }
-        let shift = state.platform.live_modifiers.shift_key();
+        let shift = state.platform.modifiers.live().shift_key();
         for input in crate::ui::shell::controller::gui_inputs(code, shift, text) {
             state.frontend.shell_controller.on_input(input);
         }
@@ -1164,7 +1161,7 @@ impl App {
         from: &str,
         typed: &str,
     ) {
-        let Some(config) = platform.game_config.as_ref() else {
+        let Some(config) = platform.game_config() else {
             return;
         };
         let mods_dir = config.paths.mods_dir();
@@ -1205,7 +1202,7 @@ impl App {
                 Some(name),
             );
         }
-        Self::select_installed_mod(platform.game_config.as_ref(), frontend, name);
+        Self::select_installed_mod(platform.game_config(), frontend, name);
     }
 
     /// Android: paints the name dialog over the finished page, in the same
@@ -1462,7 +1459,7 @@ impl App {
         options_profile: &RetailOptionsProfile,
         folder: Option<&str>,
     ) -> bool {
-        let kept = match platform.game_config.as_ref() {
+        let kept = match platform.game_config() {
             Some(config) => frontend.mods.keep_choice(&config.paths, folder),
             None => Err(std::io::Error::other("no config was read")),
         };

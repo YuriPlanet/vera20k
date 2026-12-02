@@ -82,8 +82,7 @@ impl MapPictureSession {
     pub(crate) fn prepare_state(&mut self, state: &mut AppState) -> Result<()> {
         let config = state
             .platform
-            .game_config
-            .as_ref()
+            .game_config()
             .context("VERA20k has no game folder")?;
         let assets = state
             .process_assets
@@ -134,7 +133,7 @@ impl MapPictureSession {
             source: crate::app::match_bootstrap::MatchSeedSource::Controlled,
             seed_authority_certifying: false,
         };
-        state.platform.capture_presentation.map_picture = true;
+        state.platform.capture.start_map_picture();
         crate::app::loading::pump::begin_loading(
             state,
             crate::app::loading::pump::LoadingRequest::unverified_legacy_skirmish(session, seed),
