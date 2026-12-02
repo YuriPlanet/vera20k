@@ -471,7 +471,7 @@ const CELLS_TO_REMOVE: &[(&str, usize, Why)] = &[
     ("app/input/state.rs", 3, KEPT_ANSWER),
     ("app/input/tooltips.rs", 2, KEPT_ANSWER),
     ("app/match_diagnostics.rs", 1, SHARED_DRAW),
-    ("app/match_runtime/sim_host.rs", 3, SIM_HOST),
+    ("app/match_runtime/sim_host.rs", 2, SIM_HOST),
     ("app/mobile_hud.rs", 5, OWNERLESS),
     ("app/presentation/instances/fogged.rs", 1, LENT_CELL),
     ("app/presentation/instances/model_art.rs", 5, LENT_CELL),
@@ -570,9 +570,8 @@ const OWNERLESS: Why = Why(
 );
 const SIM_HOST: Why = Why(
     "SIM_HOST",
-    "the answers `home_answer` keeps and the snapshot costs are cells because draws hold the \
-     host through `&`; the presentation frame's `OnceCell`, captured on its first read after a \
-     write, stays",
+    "`home_answer` takes the answers it keeps as a `RefCell` because draws hold the host through \
+     `&`; the presentation frame's `OnceCell`, captured on its first read after a write, stays",
 );
 
 /// The kinds a client `static` is pinned by, besides `static mut` and
