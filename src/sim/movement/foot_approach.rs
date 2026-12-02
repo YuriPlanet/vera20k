@@ -409,9 +409,9 @@ impl Simulation {
     /// (`0x004D6F32`), Mission_Rescue (`0x004DDFEB`) and TechnoClass::AI's
     /// reach block (`0x006FAB74`) call it: a Unit's head
     /// ([`approach_unit_head`]) or an infantryman's deploy arm
-    /// ([`Self::approach_infantry_deploy_arm`]) for a deploy action, then the
+    /// ([`approach_infantry_deploy_arm`]) for a deploy action, then the
     /// Foot body ([`Self::approach_foot_target`]; Unit `0x00741689`, Infantry
-    /// `0x0052236E`) for a mover [`Self::owns_foot_approach`] represents.
+    /// `0x0052236E`) for a mover [`owns_foot_approach`] represents.
     pub(crate) fn approach_target(
         &mut self,
         id: u64,
@@ -586,7 +586,7 @@ pub(crate) fn approach_unit_head(
 /// (`0x00522378..0x005224C6`). Retail reaches it only for an infantryman
 /// with a Target in a deploy action (Doing 27..30); Phobos
 /// `InfantryAutoDeploy` also enters it after the Foot body
-/// ([`Self::approach_target`]). A computer house's (`0x00522381`)
+/// ([`Simulation::approach_target`]). A computer house's (`0x00522381`)
 /// `Deployer=` (`+0xEC8`), `DeployFire=` (`+0x6AC`) man whose
 /// `DeployFireWeapon=` (`+0x6A8`) slot holds a weapon that is not
 /// `AreaFire=` (GetWeapon, vt+0x3F8) acts on whether he can fire on the
@@ -799,9 +799,9 @@ pub(crate) fn approach_deploy_tail(entities: &mut EntityStore, rng: &mut SimRng,
     let _ = rng.next_range_u32_inclusive(0, 2);
 }
 
-/// Whether the Foot body ([`Self::approach_foot_target`]) represents
+/// Whether the Foot body ([`Simulation::approach_foot_target`]) represents
 /// `id`'s Approach: a Unit or an infantryman out of a deploy action (the
-/// deploy arm is [`Self::approach_infantry_deploy_arm`]) with a locomotor,
+/// deploy arm is [`approach_infantry_deploy_arm`]) with a locomotor,
 /// a type and a live target, on a map with zones. Unit7414E0 ends in
 /// Foot4D5690(false) at 741689, and Infantry522340 calls it at 52236E,
 /// whatever the locomotor: the body tells a Jumpjet apart itself. A

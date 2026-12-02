@@ -1820,7 +1820,7 @@ pub(crate) fn slave_master_kick_due(
     )
 }
 
-/// The Slave Miner's kick, once [`Simulation::slave_master_kick_due`]
+/// The Slave Miner's kick, once [`slave_master_kick_due`]
 /// answered yes: the owner starts its hunt (`0x006B0CC0`) and the mission
 /// returns its Rate epilogue.
 pub(crate) fn slave_master_kick(

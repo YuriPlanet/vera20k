@@ -168,7 +168,7 @@ fn idle_mission_replaces_what_an_arriving_unit_queues() {
 }
 
 /// A harvester's search heads for the module's cell, three cells east
-/// (`HarvestCell` is asked in the scan the search runs).
+/// (`HarvestCell` is asked right after the scan the search runs).
 #[test]
 #[ignore = "slow; CI runs it"]
 fn harvest_cell_sends_the_harvester_to_the_module_cell() {
