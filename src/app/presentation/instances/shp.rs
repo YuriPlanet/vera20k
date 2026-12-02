@@ -696,15 +696,12 @@ pub(crate) fn shp_visitor<'a>(
                 art_reg.and_then(|registry| registry.resolve_metadata_entry(type_str, type_str))
             }
         };
-        // `BuildingClass::GetCurrentFrame @ 0x0043EF90` reflects a gate's
-        // BState-0 frame first, then reflects again for Selling. Pass the same
-        // ART GateStages used by the completed-body path into the shared frame owner.
-        let gate_stages = object_type
-            .filter(|object| object.gate)
-            .map(|_| art_entry.map_or(9, |entry| entry.building_gate_stages));
-        // The construction animation's stage is the Buildup frame drawn; the
-        // shared body_frame owner applies the gate and sale reflections.
-        let make_frame = |selling: bool| {
+        // In BState 0 DrawBody draws the Buildup at GetCurrentFrame
+        // (`0x0043EF90`, the capture's `building_art::current_body_frame`):
+        // its LaserFence and FirestormWall tests (Ares: `Firestorm.Wall` and
+        // `IsTrench`, hook `0x43EFB3`), then the construction stage with the
+        // gate and sale reflections.
+        let make_frame = || {
             // A name this short stays inline: the per-frame key allocates nothing.
             let make_key = smol_str::format_smolstr!("{type_str}_MAKE");
             let total_make_frames: u16 = atlas
@@ -715,25 +712,7 @@ pub(crate) fn shp_visitor<'a>(
             if total_make_frames == 0 {
                 return (0, None);
             }
-            let control = entity.building_construction_control();
-            let stage = crate::sim::building_art::body_frame(
-                crate::sim::building_art::BodyFrameInput {
-                    state: 0,
-                    base_frame: entity.construction_stage_value(),
-                    selling,
-                    buildup: [control[0], control[1]],
-                    laser_frame: None,
-                    firestorm_frame: None,
-                    gate_stages,
-                    occupants: None,
-                    tech_level: 0,
-                    ordinary: [[0, 1]; 4],
-                },
-                entity.health,
-                1,
-                0.5,
-                0.25,
-            );
+            let stage = structure_art.map_or(0, |art| art.current_body_frame);
             let frame = stage.clamp(0, i32::from(total_make_frames) - 1) as u16;
             (frame, Some(make_key))
         };
@@ -751,17 +730,16 @@ pub(crate) fn shp_visitor<'a>(
         };
         // DrawBody's gate branch (`0x0043D546..0x0043D68F`) replaces
         // GetCurrentFrame while the gate opens, stands open or closes.
-        let gate_open_frame = match (rules, object_type, current_frame, gate_stages) {
-            (Some(_), Some(_), Some(_), Some(_)) => {
+        let gate_open_frame = match (rules, object_type, current_frame) {
+            (Some(_), Some(object), Some(_)) if object.gate => {
                 structure_art.and_then(|art| art.gate_open_body_frame)
             }
             _ => None,
         };
         let mut body_facing = render_pose.body;
-        let (shp_frame, make_type_id): (u16, Option<smol_str::SmolStr>) = if is_building_up {
-            make_frame(false)
-        } else if is_building_down {
-            make_frame(true)
+        let in_bstate_zero = is_building_up || is_building_down;
+        let (shp_frame, make_type_id): (u16, Option<smol_str::SmolStr>) = if in_bstate_zero {
+            make_frame()
         } else {
             match entity.category() {
                 EntityCategory::Structure => {

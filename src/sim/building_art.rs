@@ -2605,11 +2605,12 @@ pub fn building_image(entity: &GameEntity, has_buildup: bool) -> BuildingImage {
 
 /// GetCurrentFrame's FirestormWall test (`0x0043EFB3`): the retained frame
 /// of a stock `FirestormWall=` type, whose only writer is gone from YR (the
-/// constructor's 0); the Ares hook replaces the test
-/// ([`crate::sim::ares_firestorm::firewall_body_frame`]).
+/// constructor's 0); the Ares hook replaces the test with a
+/// `Firestorm.Wall` section's frame and an `IsTrench` trench's 0
+/// ([`crate::sim::ares_firestorm::ares_static_image_frame`]).
 fn firestorm_body_frame(entity: &GameEntity, object: &ObjectType, rules: &RuleSet) -> Option<i32> {
     if rules.ares_form() {
-        crate::sim::ares_firestorm::firewall_body_frame(entity, object)
+        crate::sim::ares_firestorm::ares_static_image_frame(entity, object)
     } else {
         object.firestorm_wall.then_some(0)
     }

@@ -96,7 +96,9 @@ House is short of power). Every change updates each of the House's sections:
 - Hook sites: building Update `0x440378` (`techno_ai.rs`), Put `0x440D01`
   and Remove `0x445DF4` (`lifecycle.rs`), ReceiveDamage `0x4423E7`
   (`combat/world_receiver.rs`), CanSell `0x449518` (`production_sell.rs`),
-  GetCurrentFrame `0x43EFB3` (`building_art.rs`), Foot update `0x4DA53E`
+  GetCurrentFrame `0x43EFB3` (`building_art.rs`; it also draws an
+  `IsTrench` trench at frame 0, [ares-building-hooks.md](ares-building-hooks.md)),
+  Foot update `0x4DA53E`
   and InfantryAI `0x51BD4C` (`object_turn.rs`), Can_Enter_Cell `0x51C4C8`
   and `0x73F7B0` (`object_entry.rs`), Fire `0x6FF008`/`0x6FF860` and the
   Inviso arm of `0x4688BD` (`combat/projectile_delivery.rs`), bullet Update
