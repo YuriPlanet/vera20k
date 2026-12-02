@@ -1,8 +1,8 @@
 # Optional Phobos superweapon sidebar
 
-Build with `--features phobos` and set `[Sidebar] SuperWeaponSidebar=yes` in
-`uimd.ini` to put superweapon cameos in a left-edge column like C&C3. Default is
-`no`.
+This Phobos feature is not ported yet, so no build has it. Once ported, setting
+`[Sidebar] SuperWeaponSidebar=yes` in `uimd.ini` will put superweapon cameos in
+a left-edge column like C&C3. Default is `no`.
 
 ```ini
 [Sidebar]

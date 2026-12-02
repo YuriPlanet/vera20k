@@ -494,6 +494,11 @@ pub enum SimSoundEvent {
     /// `TXT_PLAYER_DEFEATED` with the House's UI name and plays
     /// `EVA_YouHaveLost` for the local House, `EVA_PlayerDefeated` otherwise.
     PlayerDefeated { house: InternedId },
+    /// The GAMESPEED event (`EventClass::Execute` type 13, `0x004C794B`)
+    /// stored `house`'s game speed. Unless `house` is PlayerPtr
+    /// (`0x004C795B..0x004C7962`), the app posts `TXT_PLAYER_CHANGED_SPEED`
+    /// with its UI name in its colour (`0x004C79A1..0x004C79EF`).
+    GameSpeedChanged { house: InternedId },
     /// MakeAlly or MakeEnemy changed `owner`'s alliance with `other` outside
     /// initialization (`sim::house_diplomacy`). With `line`, the app posts
     /// `TXT_HAS_ALLIED` / `TXT_AT_WAR` (owner, other) in the owner's

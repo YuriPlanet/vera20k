@@ -19,12 +19,42 @@ pub(crate) const BROWSER_PAGE_SIDE: u32 = 2048;
 /// Big source canvases can crop to a handful of texels. Keep their small
 /// frames together until there is roughly a page to upload, so the number
 /// of decode batches does not consume the atlas's page IDs.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 #[derive(Default)]
 pub(crate) struct BufferedPictureFrames {
     frames: Vec<(PictureFrameId, PictureFrame)>,
     texels: u64,
 }
 
+/// The browser build's buffer: [`BrowserPictureFrames`].
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+pub(crate) type BufferedPictureFrames = BrowserPictureFrames;
+
+/// The browser build's [`BufferedPictureFrames`]: it holds no frame back.
+/// Its frames go onto the picture budget's pages one at a time
+/// (`sprite_atlas_budget.rs`), so no batch waits for a page's worth of
+/// texels; each frame's house layer is dropped when it holds no house
+/// colour (`drop_empty_house_layer`), so it goes on a page without one.
+#[cfg(any(
+    all(test, tests_render_a_r),
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+#[derive(Default)]
+pub(crate) struct BrowserPictureFrames;
+
+#[cfg(any(
+    all(test, tests_render_a_r),
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+impl BrowserPictureFrames {
+    pub(crate) fn coalesce(&mut self, drawn: &mut PreparedPictures, _last: bool) {
+        for (_, frame) in &mut drawn.frames {
+            drop_empty_house_layer(&mut frame.sprite);
+        }
+    }
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 impl BufferedPictureFrames {
     pub(crate) fn coalesce(&mut self, drawn: &mut PreparedPictures, last: bool) {
         for (_, frame) in &drawn.frames {
@@ -115,6 +145,16 @@ impl PictureBatch {
                 result.empty.extend(file.frames);
                 continue;
             };
+            // The browser build draws a frame again from its file once the
+            // picture budget emptied its page (`sprite_atlas_budget.rs`), and
+            // streams none at its own resolution.
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            result.redraw.push((
+                (file.file, size),
+                file.bytes,
+                file.source.decl.size.map(|s| s.map(i32::unsigned_abs)),
+            ));
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
             if let Some(hd) = decoded.hd_source() {
                 result.hd_sources.push(((file.file, size), hd));
             }

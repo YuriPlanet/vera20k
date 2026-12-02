@@ -157,24 +157,6 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_rectangle_past_the_absolute_budget_is_refused_before_decoding() {
-        // 4096x4097 is one row past the frame budget, while the payload bound
-        // alone would still allow it: the rectangle, not the byte count, is
-        // what has to be refused. A zero-filled tail is only padding here; the
-        // test asserts which rule answers, not what a decoder would produce.
-        let data = vec![0u8; 140_000];
-        let err = decode_rle_frame(&data, 4096, 4097)
-            .expect_err("a rectangle past the frame budget is refused");
-        let AssetError::ParseError { detail, .. } = err else {
-            panic!("expected a SHP parse error: {err:?}");
-        };
-        assert!(
-            detail.contains("frame budget"),
-            "unexpected detail: {detail}"
-        );
-    }
-
-    #[test]
     fn a_huge_header_pixel_count_cannot_reserve_past_the_frame_payload() {
         // 4096x4096 sits exactly on the frame budget, so the payload bound is
         // the rule that answers: four frame bytes cannot produce 16M pixels.

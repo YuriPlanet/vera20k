@@ -47,7 +47,11 @@ released_saves! {
     main_c3609b58a: "main-c3609b58a", 0xD5A9_6CCA, Skirmish;
     main_a17a144ca: "main-a17a144ca", 0xC0BB_86C8, Skirmish;
     npatch_1ec2905bba: "npatch-1ec2905bba", 0xC347_5E7D, Skirmish;
-    main_c2ab1b6f7: "main-c2ab1b6f7", 0xECCE_CCCB, Skirmish;
+    v0_4_3: "v0.4.3", 0xC347_5E7D, Skirmish;
+    main_91a672bbb: "main-91a672bbb", 0x990D_EC1E, Skirmish;
+    main_3d1927ff9: "main-3d1927ff9", 0xD9EF_86C1, Skirmish;
+    sparse_349f00aba: "sparse-349f00aba", 0xE033_4F41, Skirmish;
+    main_384dc4046: "main-384dc4046", 0xB3B9_9F82, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";

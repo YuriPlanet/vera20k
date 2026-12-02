@@ -52,6 +52,7 @@ pub(crate) mod hd_art;
 pub(crate) mod hd_loader;
 pub(crate) mod hd_switch;
 pub(crate) mod hd_terrain;
+pub(crate) mod hd_voxel;
 pub(crate) mod hud_paint;
 pub(crate) mod interface_picture;
 pub(crate) mod laser;
@@ -60,6 +61,7 @@ pub mod loading_screen_chrome;
 pub mod locomotor_visual;
 pub mod main_menu_shell_chrome;
 pub(crate) mod model_draw;
+pub(crate) mod movie_backdrop;
 pub mod native_surface_format;
 pub mod native_z;
 pub mod overlay_assets;
@@ -96,6 +98,17 @@ pub mod skirmish_shell_chrome;
 pub mod smudge;
 pub(crate) mod snapshot;
 pub mod sprite_atlas;
+// Browser build only: what the sprite atlas renders up front; host tests
+// compile it for its own tests.
+#[cfg(any(
+    test,
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+#[cfg_attr(
+    not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
+    allow(dead_code)
+)]
+pub(crate) mod sprite_atlas_demand;
 pub(crate) mod surface_line;
 #[cfg(feature = "phobos")]
 pub mod sw_sidebar_art;

@@ -214,7 +214,7 @@ fn fixture(case: &Value) -> Simulation {
             })
         })
         .collect();
-    *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(32, 32, cells));
+    *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(32, 32, cells));
     sim
 }
 
@@ -259,13 +259,19 @@ fn bunker_dispatch_matches_separate_native_force_then_owner_speed_write() {
         // First compare the production generic call against the captured
         // return boundary. No test-side setter stands in for the caller.
         let mut direct = fixture(case);
-        assert!(direct.force_track(
+        assert!(force_track(
+            direct.playfield_bounds(),
+            direct.playfield_size_height(),
+            &mut direct.substrate,
+            &direct.map.path_grid,
+            &direct.map.resolved_terrain,
+            &direct.map.shared_cell_dummy,
+            direct.map.overlay_grid.as_ref(),
             UNIT,
             selector,
             supplied(case),
             crate::rules::ruleset::RuleSet::empty_for_test(),
-            None,
-            &mut crate::sim::world::FrameEffects::default()
+            None
         ));
         assert_eq!(
             mirrored_state(direct.substrate.entities.get(UNIT).unwrap()),

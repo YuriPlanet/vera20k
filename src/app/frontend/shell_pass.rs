@@ -236,18 +236,14 @@ fn encode_composition(
             batch.draw_chrome(&mut pass, draw.texture, buffer, *count, smooth_art);
         }
     }
-    for (draw, buffer) in text.iter().zip(&text_buffers) {
-        let Some((buffer, count)) = buffer.as_ref() else {
-            continue;
-        };
-        pass.set_scissor_rect(
-            draw.scissor.x,
-            draw.scissor.y,
-            draw.scissor.w,
-            draw.scissor.h,
-        );
-        batch.draw_with_buffer_passthrough(&mut pass, renderer.bit_font.atlas(), buffer, *count);
-    }
+    crate::render::shell_text::draw_clipped(
+        &mut pass,
+        batch,
+        renderer.bit_font.atlas(),
+        text,
+        &text_buffers,
+        (gpu.config.width, gpu.config.height),
+    );
     drop(pass);
     let presenter = &renderer.shell_surface_presenter;
     presenter.stage_cursor_free_composition(

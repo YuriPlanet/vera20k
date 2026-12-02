@@ -1143,7 +1143,7 @@ impl OpeningCapture {
                     "health": entity.health.current(), "mission": format!("{:?}", entity.mission),
                     "group": entity.object_group(),
                     "target": format!("{:?}", entity.attack_target),
-                    "spawn_manager": entity.spawn_manager,
+                    "spawn_manager": entity.spawn_manager(),
                 })).collect::<Vec<_>>())
             } else { None },
             "aircraft_raster": if matches!(self.target, OpeningTarget::AlliedTick(_)) {

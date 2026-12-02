@@ -452,7 +452,7 @@ impl CooperativeRun {
                         crate::app::frontend::shell_layout::shell_screen_size(&state.renderer.gpu);
                     let fills =
                         crate::app::frontend::shell_layout::fills_window(&state.renderer.gpu);
-                    page.layout(width, height, fills)
+                    page.layout(width, height, fills, state.frontend.wide_menus)
                 };
                 let continue_button = page_layout.control_rect(page.dialog.continue_button());
                 set_window_pointer_to_rect_center(
@@ -534,7 +534,7 @@ impl CooperativeRun {
 
 /// Clicks one of BC6's buttons through its ordinary mouse input.
 fn press_score_button(state: &mut AppState, control: u16) -> Result<()> {
-    let rect = crate::app::input::coop_score::layout(&state.renderer.gpu)
+    let rect = crate::app::input::coop_score::layout(&state.renderer.gpu, state.frontend.wide_menus)
         .control_rect(control)
         .with_context(|| format!("BC6 control {control:#06x}"))?;
     set_window_pointer_to_rect_center(

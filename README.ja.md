@@ -1,7 +1,7 @@
 <img src="docs/images/new-conscirpt-hero-image.png" alt="VERA20K メインビジュアル" width="100%">
 
 <p align="center" dir="ltr">
-  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.sv.md" lang="sv">Svenska</a> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ar.md" lang="ar" dir="rtl">العربية</a> · <a href="README.es.md" lang="es">Español</a> · <strong>日本語</strong> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="README.md" lang="en">English</a>
+  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.sv.md" lang="sv">Svenska</a> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ar.md" lang="ar" dir="rtl">العربية</a> · <a href="README.es.md" lang="es">Español</a> · <strong>日本語</strong> · <a href="README.ko.md" lang="ko">한국어</a> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="README.md" lang="en">English</a>
 </p>
 <p align="center" dir="ltr">
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml?query=branch%3Amain" title="Linux ライブラリテストの最新の実行結果（手動で実行）"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml/badge.svg?branch=main" alt="Linux ライブラリテスト" height="23" align="middle"></a>
@@ -29,12 +29,9 @@ VERA20K はゲーマーによる、ゲーマーのためのプロジェクトで
 
 Nintendo Switch をお使いの方は、chumenzuoguai による非公式の[homebrew 移植版](https://gitee.com/chumenzuoguai/vera20k-switch/releases)をお試しください。
 
-## プロジェクトの目標
+## 現状
 
-1. オリジナルの Red Alert 2: Yuri's Revenge のゲームプレイ、ビジュアル、雰囲気を守る。
-2. 500×500 のマップで最大 **20,000 ユニット**が参加する大規模な戦闘に対応する。プレイヤー枠はオフラインのスカーミッシュで最大 **120**、LAN 対戦とオンライン対戦で最大 **30**。
-3. RTS でおなじみの機能に加え、これまでにない機能も取り入れる。
-4. マルチプレイクライアントの内蔵
+スカーミッシュ、LAN 対戦、オンライン対戦は遊べます。陣形コマンド、地形変形、RA2 モードなど、オリジナルにはなかった機能もすでにあります。MOD やマップは [Wasm モジュール](docs/wasm-modules/guide.md)で独自のコードを追加することもできます。キャンペーンはまだ完成していません。今後はキャンペーンを仕上げ、古い PC でも大規模な戦闘が快適に動くようにし、新しいゲームモードや機能を加えていきます。バグの修正、ランダムマップ生成の改善、特にマルチプレイ向けの UI の改良にも取り組みます。
 
 ## 開発への参加
 
@@ -95,7 +92,7 @@ VERA20K は標準で Yuri's Revenge オリジナル版のルールを使いま�
 - **HD グラフィック：** [HD アートパック](docs/hd-art.md)は MOD と同じようにインストールして選びます。そのあと **Options** で **HD art** をオンにします。
 - **言語：** `vera20k.<language>.ini` ファイルで言語を追加したり、ゲームのテキストを変えたりできます。[翻訳ガイド](src/i18n/README.md)をご覧ください。
 
-対戦ルールはロビーの設定、MOD、マップで変更できます。MOD やマップの INI ファイルでは、VERA20K が対応する [Ares](docs/ares.md)、[Phobos](docs/phobos.md)、[Kratos](docs/kratos.md) の機能を有効にできます。MOD に `ares.mix` を同梱しても Ares が有効になります。Phobos の一部の機能には、引き続き `--features phobos` を指定したビルドが必要です。
+対戦ルールはロビーの設定、MOD、マップで変更できます。MOD やマップの INI ファイルでは、VERA20K が対応する [Ares](docs/ares.md)、[Phobos](docs/phobos.md)、[Kratos](docs/kratos.md) の機能を有効にできます。MOD に `ares.mix` を同梱しても Ares が有効になります。Phobos の一部の機能はまだ移植されていないため、ゲームには含まれていません。
 
 自分の MOD を作るには、[MOD 制作ガイド](docs/modding.md)をご覧ください。
 
@@ -127,9 +124,21 @@ VERA20K は標準で Yuri's Revenge オリジナル版のルールを使いま�
 ## マップエディター
 
 <p>
-  <a href="https://github.com/996666925/ra2-map-editor"><img src="https://avatars.githubusercontent.com/u/52450772?s=128" width="64" height="64" align="left" alt="996666925"></a>
+  <a href="https://github.com/996666925/ra2-map-editor"><img src="https://ra2.diy/favicon.svg" width="64" height="64" align="left" alt="YR Map Editor"></a>
   <a href="https://github.com/996666925/ra2-map-editor">YR Map Editor</a><br>
   「Yuri’s Revenge」のマップを作成し、VERA20K でテストプレイできます。<br clear="all">
+</p>
+
+<p>
+  <a href="https://play.thaira2.com/fa2/"><img src="https://play.thaira2.com/fa2/assets/fa2/logo.png" width="64" height="64" align="left" alt="RA2:YR web map editor"></a>
+  <a href="https://play.thaira2.com/fa2/">RA2:YR web map editor</a>（THAI RA2 LOVERS 制作）<br>
+  ご自身のゲームファイルを使って、ブラウザーで「Yuri’s Revenge」のマップを作成できます。<br clear="all">
+</p>
+
+<p>
+  <a href="https://github.com/handama/FA2sp/releases"><img src="https://avatars.githubusercontent.com/u/55939089?s=128" width="64" height="64" align="left" alt="handama"></a>
+  <a href="https://github.com/handama/FA2sp/releases">FA2sp HDM Edition</a>（handama 制作）<br>
+  Windows で「Yuri’s Revenge」のマップを作成できます。追加のツールや修正が多数含まれています。<br clear="all">
 </p>
 
 ## 謝辞と法的事項

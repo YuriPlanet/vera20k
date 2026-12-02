@@ -1,8 +1,9 @@
 # Optional Phobos DigitalDisplay
 
-Build with `--features phobos` to register `[DigitalDisplayTypes]` and show
-numeric unit information near the health bar. The feature follows Phobos
-`DigitalDisplayTypeClass` (`src/New/Type/DigitalDisplayTypeClass.{h,cpp}`) and
+This Phobos feature is not ported yet, so no build has it. Once ported, it will
+register `[DigitalDisplayTypes]` and show numeric unit information near the
+health bar. The feature follows Phobos `DigitalDisplayTypeClass`
+(`src/New/Type/DigitalDisplayTypeClass.{h,cpp}`) and
 `TechnoExt::ProcessDigitalDisplays`/`GetValuesForDisplay`
 (`src/Ext/Techno/Body.Visuals.cpp`), which run inside
 `TechnoClass::DrawHealthBar` at hooks `0x6F65D1` (buildings) and `0x6F683C`

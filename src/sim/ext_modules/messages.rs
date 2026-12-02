@@ -36,7 +36,10 @@ use super::{ModuleSource, house_ref};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::CommandRefusal;
+use crate::sim::ext_modules::ExtModules;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// Messages that may wait for one source; a message past it is dropped.
@@ -129,54 +132,53 @@ impl ClientMessages {
     }
 }
 
-impl Simulation {
-    /// The receiver of `Command::ModuleMessage` from `owner`'s player (see
-    /// the module documentation). A dropped message is a refused command;
-    /// it raises no module event (a message has no order number).
-    pub(crate) fn receive_module_message(
-        &mut self,
-        owner: InternedId,
-        source: u8,
-        data: &[u8],
-    ) -> Result<(), CommandRefusal> {
-        let source = match source {
-            0 => ModuleSource::Mod,
-            1 => ModuleSource::Map,
-            _ => return Err(CommandRefusal::Other),
-        };
-        if data.len() > MAX_MESSAGE_BYTES
-            || self.session.is_observer_house(owner)
-            || self.session.outcome_request().is_some()
-        {
-            return Err(CommandRefusal::Other);
-        }
-        let Some(house) = self
-            .houses
-            .index_of(owner)
-            .and_then(|index| u32::try_from(index).ok())
-        else {
-            return Err(CommandRefusal::Other);
-        };
-        let listens = self.ext_modules.slots.iter().any(|slot| {
-            slot.source == source
-                && slot.disabled.is_none()
-                && slot.module.has_export(Export::Message)
-        });
-        let messages = &mut self.ext_modules.messages;
-        if !listens || messages.waiting(source) >= MAX_PENDING {
-            return Err(CommandRefusal::Other);
-        }
-        if !messages.admit(house, source, self.session.binary_frame()) {
-            return Err(CommandRefusal::Other);
-        }
-        messages.pending.push(PendingMessage {
-            source,
-            sender: house_ref(house as usize),
-            data: data.to_vec(),
-        });
-        Ok(())
+/// The receiver of `Command::ModuleMessage` from `owner`'s player (see
+/// the module documentation). A dropped message is a refused command;
+/// it raises no module event (a message has no order number).
+pub(crate) fn receive_module_message(
+    session: &ScenarioSession,
+    houses: &Houses,
+    ext_modules: &mut ExtModules,
+    owner: InternedId,
+    source: u8,
+    data: &[u8],
+) -> Result<(), CommandRefusal> {
+    let source = match source {
+        0 => ModuleSource::Mod,
+        1 => ModuleSource::Map,
+        _ => return Err(CommandRefusal::Other),
+    };
+    if data.len() > MAX_MESSAGE_BYTES
+        || session.is_observer_house(owner)
+        || session.outcome_request().is_some()
+    {
+        return Err(CommandRefusal::Other);
     }
+    let Some(house) = houses
+        .index_of(owner)
+        .and_then(|index| u32::try_from(index).ok())
+    else {
+        return Err(CommandRefusal::Other);
+    };
+    let listens = ext_modules.slots.iter().any(|slot| {
+        slot.source == source && slot.disabled.is_none() && slot.module.has_export(Export::Message)
+    });
+    let messages = &mut ext_modules.messages;
+    if !listens || messages.waiting(source) >= MAX_PENDING {
+        return Err(CommandRefusal::Other);
+    }
+    if !messages.admit(house, source, session.binary_frame()) {
+        return Err(CommandRefusal::Other);
+    }
+    messages.pending.push(PendingMessage {
+        source,
+        sender: house_ref(house as usize),
+        data: data.to_vec(),
+    });
+    Ok(())
+}
 
+impl Simulation {
     /// The module phase's `on_message` calls for module `index`, one per
     /// waiting message of its source, in arrival order. The first always
     /// starts; another while the frame's use is below the budget. The rest

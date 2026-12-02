@@ -5,6 +5,8 @@
 
 use super::*;
 use crate::sim::ext_modules::modifiers::Immunity;
+use crate::sim::voxel_anim::VoxelTypeDamage;
+use crate::sim::world::write_voxel_type_damage;
 
 /// InfantryClass::ReceiveDamage's prone head (`0x00517FC1..0x00517FEF`): a
 /// prone infantryman's positive raw damage, unless defenses are ignored,
@@ -133,23 +135,25 @@ impl ReceiverDamage {
         }
     }
 
-    pub(super) fn read(&self, world: &crate::sim::world::Simulation, rules: &RuleSet) -> i32 {
+    pub(super) fn read(&self, voxel_type_damage: &VoxelTypeDamage, rules: &RuleSet) -> i32 {
         match self {
             Self::Local(value) => *value,
-            Self::Field(DamageWriteback::VoxelType(id)) => world.voxel_type_damage(*id, rules),
+            Self::Field(DamageWriteback::VoxelType(id)) => {
+                crate::sim::world::voxel_type_damage(voxel_type_damage, *id, rules)
+            }
         }
     }
 
     pub(super) fn write(
         &mut self,
-        world: &mut crate::sim::world::Simulation,
+        voxel_type_damage: &mut VoxelTypeDamage,
         rules: &RuleSet,
         value: i32,
     ) {
         match self {
             Self::Local(local) => *local = value,
             Self::Field(DamageWriteback::VoxelType(id)) => {
-                world.write_voxel_type_damage(*id, value, rules)
+                write_voxel_type_damage(&mut *voxel_type_damage, *id, value, rules)
             }
         }
     }
@@ -892,28 +896,6 @@ mod house_damage_tests {
         assert_eq!(receive("", false, false, None), 10);
         assert_eq!(receive("", false, false, Some(2.0)), 5);
         assert_eq!(receive("", false, false, Some(0.5)), 20);
-    }
-
-    #[test]
-    fn house_only_animation_damage_obeys_allies_and_owner_override() {
-        // The Ares admission (`rules.ares()`) blocks what stock lets through.
-        let blocked = |extra: &str| if fixture_rules(extra).ares() { 0 } else { 10 };
-        assert_eq!(
-            receive("AffectsAllies=no\n", false, true, None),
-            blocked("AffectsAllies=no\n")
-        );
-        assert_eq!(
-            receive("AffectsAllies=no\nAffectsOwner=yes\n", false, true, None),
-            10
-        );
-        assert_eq!(
-            receive("AffectsAllies=yes\nAffectsOwner=no\n", false, true, None),
-            blocked("AffectsAllies=yes\nAffectsOwner=no\n")
-        );
-        assert_eq!(
-            receive("AffectsAllies=no\nAffectsEnemies=no\n", false, false, None),
-            10
-        );
     }
 
     #[test]

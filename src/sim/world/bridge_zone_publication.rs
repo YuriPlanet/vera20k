@@ -18,18 +18,22 @@ impl LivePublication<'_> {
     pub(super) fn rebuild_bridge_connectivity(&mut self) -> Result<(), String> {
         let sim = &mut self.sim;
         let terrain = sim
+            .map
             .resolved_terrain
             .as_ref()
             .ok_or("repair has no live terrain")?;
         let bridges = sim
+            .map
             .bridge_state
             .as_ref()
             .ok_or("repair has no bridge record owner")?;
         let path = sim
+            .map
             .path_grid
             .as_deref()
             .ok_or("repair has no live path owner")?;
         let zones = sim
+            .map
             .zone_grid
             .as_mut()
             .ok_or("repair has no live zone owner")?;
@@ -44,18 +48,22 @@ impl LivePublication<'_> {
     pub(super) fn validate_bridge_zones(&mut self, query: CellCoord) -> Result<bool, String> {
         let sim = &mut self.sim;
         let terrain = sim
+            .map
             .resolved_terrain
             .as_ref()
             .ok_or("repair has no live terrain")?;
         let bridges = sim
+            .map
             .bridge_state
             .as_mut()
             .ok_or("repair has no bridge record owner")?;
         let zones = sim
+            .map
             .zone_grid
             .as_mut()
             .ok_or("repair has no live zone owner")?;
         let path = sim
+            .map
             .path_grid
             .as_deref()
             .ok_or("repair has no live path owner")?;
@@ -76,6 +84,7 @@ impl ZoneBatchHost for LivePublication<'_> {
     fn admitted(&mut self, coord: CellCoord) -> Result<bool, String> {
         let terrain = self
             .sim
+            .map
             .resolved_terrain
             .as_ref()
             .ok_or("zone batch has no live terrain")?;
@@ -89,6 +98,7 @@ impl ZoneBatchHost for LivePublication<'_> {
     fn clear_fine_zone(&mut self, coord: CellCoord) -> Result<(), String> {
         let zones = self
             .sim
+            .map
             .zone_grid
             .as_mut()
             .ok_or("zone batch has no live zone owner")?;
@@ -110,6 +120,7 @@ impl ZoneBatchHost for LivePublication<'_> {
         coord: CellCoord,
     ) -> Result<crate::sim::pathfinding::zone_map::ZoneId, String> {
         self.sim
+            .map
             .zone_grid
             .as_ref()
             .and_then(|zones| zones.hierarchy_zone_at_native(0, (coord.0 as u16, coord.1 as u16)))
@@ -119,14 +130,17 @@ impl ZoneBatchHost for LivePublication<'_> {
     fn patch_hierarchy(&mut self, coord: CellCoord) -> Result<(), String> {
         let sim = &mut self.sim;
         let terrain = sim
+            .map
             .resolved_terrain
             .as_ref()
             .ok_or("zone batch has no live terrain")?;
         let bridges = sim
+            .map
             .bridge_state
             .as_ref()
             .ok_or("zone batch has no bridge record owner")?;
         let zones = sim
+            .map
             .zone_grid
             .as_mut()
             .ok_or("zone batch has no live zone owner")?;
@@ -151,11 +165,9 @@ mod tests {
     use std::sync::Arc;
 
     fn edge_state(
-        sim: &Simulation,
+        zone_grid: Option<&ZoneGrid>,
     ) -> Vec<Vec<Vec<(crate::sim::pathfinding::zone_map::ZoneId, u8)>>> {
-        let hierarchy = sim
-            .zone_grid
-            .as_ref()
+        let hierarchy = zone_grid
             .unwrap()
             .hierarchy_for(MovementZone::Normal)
             .unwrap();
@@ -204,7 +216,17 @@ mod tests {
         let mut path = PathGrid::from_resolved_terrain_with_bridges(&terrain, None);
         path.set_blocked(7, 7, true); // Retained structure blocking.
         let mut sim = Simulation::with_seed(31);
-        sim.install_resolved_terrain_for_new_map(terrain);
+        crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
+            terrain,
+        );
         *sim.playfield_bounds = Some(crate::sim::cell_rect::PlayfieldBounds {
             base: 8,
             off_fc: 0,
@@ -212,10 +234,10 @@ mod tests {
             off_104: 8,
             off_108: 8,
         });
-        *sim.zone_grid = Some(
+        *sim.map.zone_grid = Some(
             ZoneGrid::build_with_native_bridge_geometry(
                 &path,
-                sim.resolved_terrain.as_ref().unwrap(),
+                sim.map.resolved_terrain.as_ref().unwrap(),
                 bridges.endpoint_records(),
                 16,
                 16,
@@ -223,9 +245,9 @@ mod tests {
             )
             .into(),
         );
-        *sim.bridge_state = Some(bridges);
-        *sim.path_grid = Some(Arc::new(path.clone()));
-        let before = edge_state(&sim);
+        *sim.map.bridge_state = Some(bridges);
+        *sim.map.path_grid = Some(Arc::new(path.clone()));
+        let before = edge_state(sim.map.zone_grid.as_ref());
         let mut host = LivePublication {
             frame_effects: crate::sim::world::FrameEffects::default(),
             sim: &mut sim,
@@ -233,8 +255,8 @@ mod tests {
             collapsed: false,
         };
         assert!(!host.validate_bridge_zones((5, 5)).unwrap());
-        assert!(sim.bridge_state.as_ref().unwrap().endpoint_records()[0].active);
-        let after = edge_state(&sim);
+        assert!(sim.map.bridge_state.as_ref().unwrap().endpoint_records()[0].active);
+        let after = edge_state(sim.map.zone_grid.as_ref());
         let count = |state: &Vec<Vec<Vec<(crate::sim::pathfinding::zone_map::ZoneId, u8)>>>| {
             state.iter().flatten().map(Vec::len).sum::<usize>()
         };
@@ -246,10 +268,18 @@ mod tests {
             collapsed: false,
         };
         assert!(!host.validate_bridge_zones((5, 5)).unwrap());
-        assert_eq!(edge_state(&sim), after);
-        sim.rebuild_zone_grid(&path);
+        assert_eq!(edge_state(sim.map.zone_grid.as_ref()), after);
+        crate::sim::world::sim_navigation_rebuild::rebuild_zone_grid(
+            sim.playfield_bounds(),
+            &mut sim.map.zone_grid,
+            &mut sim.map.path_grid,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.bridge_state.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            &path,
+        );
         assert_eq!(
-            edge_state(&sim),
+            edge_state(sim.map.zone_grid.as_ref()),
             after,
             "navigation reuse erased native repair edge history"
         );
@@ -262,7 +292,7 @@ mod tests {
         };
         host.rebuild_bridge_connectivity().unwrap();
         assert_eq!(
-            edge_state(&sim),
+            edge_state(sim.map.zone_grid.as_ref()),
             after,
             "base connectivity replaced repair hierarchy edges"
         );

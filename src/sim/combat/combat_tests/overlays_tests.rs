@@ -2,6 +2,8 @@
 //! wall damage and crushers.
 
 use super::*;
+use crate::sim::world::apply_wall_damage;
+use crate::sim::world::initialize_random_number_system;
 
 #[test]
 fn gsi_04_11_tiberium_prelude_gates_and_signed_large_quotient() {
@@ -153,8 +155,8 @@ fn build_minimal_sim_with_gawall(rx: u16, ry: u16) -> (Simulation, RuleSet, Over
     let mut grid = OverlayGrid::new(10, 10);
     // Place GAWALL (overlay_id=2). Initial frame = 0 (isolated, stage 0).
     grid.place_overlay(rx, ry, 2, 0);
-    *sim.overlay_grid = Some(grid);
-    *sim.resolved_terrain = Some(crate::sim::tiberium::test_support::flat_terrain(10, 10));
+    *sim.map.overlay_grid = Some(grid);
+    *sim.map.resolved_terrain = Some(crate::sim::tiberium::test_support::flat_terrain(10, 10));
 
     (sim, rules, registry)
 }
@@ -166,8 +168,8 @@ fn vehicle_on_overlay(rules: &RuleSet, veh_type: &str, overlay_id: u8) -> Simula
     let mut sim = Simulation::new();
     let mut grid = OverlayGrid::new(10, 10);
     grid.place_overlay(5, 5, overlay_id, 0);
-    *sim.overlay_grid = Some(grid);
-    *sim.resolved_terrain = Some(crate::sim::tiberium::test_support::flat_terrain(10, 10));
+    *sim.map.overlay_grid = Some(grid);
+    *sim.map.resolved_terrain = Some(crate::sim::tiberium::test_support::flat_terrain(10, 10));
     let owner_id = sim.interner.intern("Test");
     let obj = rules.object(veh_type).expect("veh object");
     let veh_type_id = sim.interner.intern(veh_type);
@@ -201,9 +203,22 @@ fn wall_warhead_damages_and_destroys_wall_overlay() {
     assert_eq!(initial_wall_entities, 0, "wall state is cell-owned");
 
     // Forced destruction (literal -1 bypasses the probabilistic gate).
-    sim.apply_wall_damage(WallPointerTarget::Real(5, 5), -1, &registry);
+    apply_wall_damage(
+        sim.playfield_bounds(),
+        &mut sim.scenario_rng,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.resolved_terrain,
+        sim.map.bridge_state.as_ref(),
+        &mut sim.map.overlay_grid,
+        &mut sim.dirty_cells,
+        WallPointerTarget::Real(5, 5),
+        -1,
+        &registry,
+    );
     // Overlay cleared.
     let grid = sim
+        .map
         .overlay_grid
         .as_ref()
         .expect("grid should still be present");
@@ -304,7 +319,8 @@ fn crusher_driveover_destroys_wall_but_noncrusher_does_not() {
     };
 
     let wall_present = |sim: &Simulation| -> bool {
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_ref()
             .unwrap()
             .cell(5, 5)
@@ -399,7 +415,8 @@ fn crushable_fence_falls_to_any_crusher_and_plays_its_crush_sound() {
 
     let build = |veh_type: &str, overlay_id: u8| vehicle_on_overlay(&rules, veh_type, overlay_id);
     let wall_present = |sim: &Simulation| -> bool {
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_ref()
             .unwrap()
             .cell(5, 5)
@@ -512,7 +529,12 @@ fn build_minimal_sim_with_gawall_seeded(
     seed: u64,
 ) -> (Simulation, RuleSet, OverlayTypeRegistry) {
     let (mut sim, rules, registry) = build_minimal_sim_with_gawall(rx, ry);
-    sim.initialize_random_number_system(seed as u32);
+    initialize_random_number_system(
+        &mut sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.main_rng,
+        seed as u32,
+    );
     (sim, rules, registry)
 }
 
@@ -522,17 +544,41 @@ fn wall_damage_deterministic_across_replays() {
     let snapshot_a: (Option<u8>, u8) = {
         let (mut sim, _rules, registry) = build_minimal_sim_with_gawall_seeded(5, 5, seed);
         for _ in 0..5 {
-            sim.apply_wall_damage(WallPointerTarget::Real(5, 5), 100, &registry);
+            apply_wall_damage(
+                sim.playfield_bounds(),
+                &mut sim.scenario_rng,
+                &mut sim.map.zone_grid,
+                &mut sim.map.path_grid,
+                &mut sim.map.resolved_terrain,
+                sim.map.bridge_state.as_ref(),
+                &mut sim.map.overlay_grid,
+                &mut sim.dirty_cells,
+                WallPointerTarget::Real(5, 5),
+                100,
+                &registry,
+            );
         }
-        let cell = sim.overlay_grid.as_ref().unwrap().cell(5, 5);
+        let cell = sim.map.overlay_grid.as_ref().unwrap().cell(5, 5);
         (cell.overlay_id, cell.overlay_data)
     };
     let snapshot_b: (Option<u8>, u8) = {
         let (mut sim, _rules, registry) = build_minimal_sim_with_gawall_seeded(5, 5, seed);
         for _ in 0..5 {
-            sim.apply_wall_damage(WallPointerTarget::Real(5, 5), 100, &registry);
+            apply_wall_damage(
+                sim.playfield_bounds(),
+                &mut sim.scenario_rng,
+                &mut sim.map.zone_grid,
+                &mut sim.map.path_grid,
+                &mut sim.map.resolved_terrain,
+                sim.map.bridge_state.as_ref(),
+                &mut sim.map.overlay_grid,
+                &mut sim.dirty_cells,
+                WallPointerTarget::Real(5, 5),
+                100,
+                &registry,
+            );
         }
-        let cell = sim.overlay_grid.as_ref().unwrap().cell(5, 5);
+        let cell = sim.map.overlay_grid.as_ref().unwrap().cell(5, 5);
         (cell.overlay_id, cell.overlay_data)
     };
 
@@ -573,7 +619,8 @@ fn a_drive_crusher_without_crusherall_leaves_a_plain_wall_standing() {
     let build = |veh_type: &str| vehicle_on_overlay(&rules, veh_type, 2);
 
     let wall_present = |sim: &Simulation| -> bool {
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_ref()
             .map(|g| g.cell(5, 5).overlay_id == Some(2))
             .unwrap_or(false)

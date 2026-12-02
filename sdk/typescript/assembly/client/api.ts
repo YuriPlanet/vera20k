@@ -534,6 +534,19 @@ export namespace Local {
     const extra = utf8(chord, 1);
     return withText(ClientActionKind.RegisterHotkey, name, extra, utf8Len, 0);
   }
+
+  /**
+   * Enters the game's own placement for this player's ready building of
+   * TechnoType ID `kind` (`typeId` of a type reference), as clicking its
+   * cameo does; its end arrives as `ClientEvent.PlacementEnded`. `Refused`
+   * when that building is not ready, `NotFound` for a type that is not a
+   * building.
+   */
+  export function beginPlacement(kind: i32): Status {
+    const p = params();
+    store<i32>(p, kind, sys.AP_ID);
+    return run(ClientActionKind.BeginPlacement, NO_HANDLE, p);
+  }
 }
 
 /** Hotkeys this module registered. */

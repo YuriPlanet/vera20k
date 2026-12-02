@@ -480,7 +480,15 @@ pub(crate) fn update_super_timers(
     let supers: Vec<_> = if rules.ares_form() {
         supers
             .into_iter()
-            .filter(|view| crate::sim::superweapon::ares_timer_visible(sim, rules, *view))
+            .filter(|view| {
+                crate::sim::superweapon::ares_timer_visible(
+                    sim.interner(),
+                    sim.session(),
+                    sim.house_alliances(),
+                    rules,
+                    *view,
+                )
+            })
             .collect()
     } else {
         supers

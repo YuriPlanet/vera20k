@@ -43,7 +43,8 @@ It reports the multiplayer `version` (`[Settings] ExpectedVersion`) and its part
 (`build_identity`, as [Version](#version) prints it), the default mode's `rules_digest` (`ExpectedRulesDigest`) and every loaded
 mode's digest in `game_modes`, the `map` given (`file`, `byte_length`, `source_sha256` for
 `ExpectedMapDigest`, `effective_digest`) and its `max_start_waypoints`, the `Side=` values
-(`countries`), the `Color=` values (`colors`), the `campaigns` a single-player launch may start,
+(`countries`), the `Color=` values (`colors`), the `campaigns` a single-player launch may start
+(each mission's `scenario`, `name` and the `briefing` text the game shows, empty when it has none),
 and `"generate_map": true` when the build has the random-map command below. A build without it
 lacks the field and would start the game for `--generate-map`, so check it first.
 `max_offline_houses` is the most houses a launch with one human and no `[Relay]` section seats,
@@ -220,10 +221,10 @@ version may make another map from the same code, which the digest check then rep
 
 In the browser, `generate_map(input)` takes the code or the `.SED` text and returns a promise of
 `{ report, bytes }`: `report` is the JSON line above and `bytes` the file. It reads the retail files
-imported with `import_file`, never a mod, and rejects with an `Error` saying what is wrong. Call it
-before a launch or between launches, as `probe`. On the threaded package, once the host has awaited
-`initThreadPool`, it runs on a pool worker and the page's thread goes on; otherwise it runs on the
-page's thread, which it holds until the map is made.
+mounted with `mount_retail`, never a mod, and rejects with an `Error` saying what is wrong. Call it
+before a launch or between launches, as `probe`. It runs on the page's thread, which it holds until
+the map is made, on the threaded package too: only that thread reads the retail files
+([Game files](wasm.md#game-files)).
 
 ## Watching
 

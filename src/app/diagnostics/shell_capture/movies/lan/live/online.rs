@@ -629,13 +629,14 @@ impl LiveRoundFlow {
                 if rendered == PresentedShell::WolLogin
                     && MoviesCapture::slide_settled(&state.frontend, ShellSlideKind::WolLogin) =>
             {
-                let chooser = crate::app::shell_wol::login_layout(
+                let guest = crate::app::shell_wol::login_layout(
                     state.frontend.wol.as_ref(),
                     &state.renderer.gpu,
                 )
-                .entry_choice()
-                .context("online entry chooser")?;
-                click(state, chooser.guest);
+                .page
+                .button_rect(crate::ui::wol_login::PLAY_AS_GUEST)
+                .context("online guest button")?;
+                click(state, guest);
                 // The live clients locate each other's games by their agreed
                 // command-line names. Set that fixture identity before the
                 // normal slide-out commits the guest's Connect request.
@@ -1152,7 +1153,7 @@ impl LiveRoundFlow {
                 self.result_rows.extend(visible);
                 if page.page_index() + 1 < page.page_count() {
                     let rect =
-                        crate::app::frontend::shell_layout::score_layout(&state.renderer.gpu)
+                        crate::app::frontend::shell_layout::score_layout(&state.renderer.gpu, state.frontend.wide_menus)
                             .paging_button(crate::ui::score_shell::NEXT_PAGE)
                             .context("score Next")?;
                     set_window_pointer_to_rect_center(
@@ -1189,7 +1190,7 @@ impl LiveRoundFlow {
                     json!(self.result_rows);
                 self.current_round.as_mut().context("completed round")?["terminal_simulation"] =
                     terminal_simulation_receipt(&state.match_state)?;
-                let rect = crate::app::frontend::shell_layout::score_layout(&state.renderer.gpu)
+                let rect = crate::app::frontend::shell_layout::score_layout(&state.renderer.gpu, state.frontend.wide_menus)
                     .page
                     .button_rect(crate::ui::score_shell::CONTINUE_BUTTON)
                     .context("score Continue")?;
@@ -1398,23 +1399,12 @@ impl LiveRoundFlow {
                     .button_rect(crate::ui::wol_login::BACK)
                     .context("WOL sign-in Back button")?;
                 click(state, rect);
-                if layout.entry_choice().is_some() {
-                    self.record(
-                        frame,
-                        "Online entry chooser Back clicked through ordinary input",
-                    );
-                    self.phase = RoundPhase::MainReturn;
-                } else {
-                    ensure!(
-                        crate::app::shell_wol::login_layout(
-                            state.frontend.wol.as_ref(),
-                            &state.renderer.gpu
-                        )
-                        .entry_choice()
-                        .is_some(),
-                        "Back did not return to the online entry chooser"
-                    );
-                }
+                ensure!(
+                    state.frontend.shell_exit.is_some(),
+                    "Back did not start the sign-in slide-out"
+                );
+                self.record(frame, "Online sign-in Back clicked through ordinary input");
+                self.phase = RoundPhase::MainReturn;
             }
             RoundPhase::MainReturn
                 if rendered == PresentedShell::MainMenu

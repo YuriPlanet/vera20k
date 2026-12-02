@@ -17,7 +17,7 @@ def git(*args):
 def main():
     commits = {
         git("rev-parse", f"{tag}^{{commit}}"): tag
-        for tag in ("v0.3.8", "v0.3.9", "v0.4.0")
+        for tag in ("v0.3.8", "v0.3.9", "v0.4.0", "v0.4.3")
     }
     commits["eb05f451e965337534a68d631a2217a242271b36"] = "main-eb05f451e"
     commits["41f140f93db4d28dcc5b8f4f4a839593bf8de787"] = "main-41f140f93"
@@ -39,7 +39,10 @@ def main():
     commits["c3609b58aea0f0e261252dc89e6ec78c287073b8"] = "main-c3609b58a"
     commits["a17a144ca3b40bedcb8b615a982f9f3b4a9c3d1b"] = "main-a17a144ca"
     commits["1ec2905bba884f3accd844957f916f60e585cf72"] = "npatch-1ec2905bba"
-    commits["c2ab1b6f79a0f20cc5b634639e9cdfcd02d9817b"] = "main-c2ab1b6f7"
+    commits["91a672bbb1532e356378546b066d19b8ae75acca"] = "main-91a672bbb"
+    commits["3d1927ff99c8b841c9a36a711231e0a4d66a9f74"] = "main-3d1927ff9"
+    commits["349f00abaeaa2703a3318f37bade2a3353ede111"] = "sparse-349f00aba"
+    commits["384dc4046077ae52ed7a62163fe5309a04950b8f"] = "main-384dc4046"
     tag = commits.get(git("rev-parse", "HEAD"))
     if not tag or git("branch", "--show-current") or git("status", "--porcelain", "-uno"):
         raise SystemExit("Run in a clean, detached checkout of a listed fixture revision.")

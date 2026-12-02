@@ -41,8 +41,14 @@ mod test_service;
 pub enum WolTarget {
     /// `0x10F` settled after a controlled server list, empty fields.
     LoginSteady,
-    /// VERA Online's initial guest/account chooser; nothing is sent.
+    /// VERA Online's sign-in page as Internet opens it; nothing is sent.
     ModernLoginPage,
+    /// That page's Back, sliding out to the main menu; nothing is sent.
+    ModernLoginBack,
+    /// Escape on that page, as Back; nothing is sent.
+    ModernLoginEscape,
+    /// A message box over the online backdrop; nothing is sent.
+    ModernMessage,
     /// Its sign-in form with a username and password typed and Remember
     /// password ticked; nothing is sent.
     ModernLogin,
@@ -161,6 +167,8 @@ pub enum WolTarget {
     /// The same, then Create Game: `0xC3` on Red Alert 2's box art, its
     /// Ranked game box's help hovered.
     ModernCreate,
+    /// [`Self::QmRequesting`]'s page as the normal online visit shows it.
+    ModernQuickMatch,
     /// The same, then a click on Tanya: VERA's player card with her badge,
     /// country and season record, her season row's help hovered.
     ModernPlayerCard,
@@ -391,6 +399,9 @@ impl WolTarget {
         matches!(
             self,
             Self::ModernLoginPage
+                | Self::ModernLoginBack
+                | Self::ModernLoginEscape
+                | Self::ModernMessage
                 | Self::ModernLogin
                 | Self::ModernUsername
                 | Self::ModernCreateAccount
@@ -406,6 +417,9 @@ impl WolTarget {
             self,
             Self::LoginSteady
                 | Self::ModernLoginPage
+                | Self::ModernLoginBack
+                | Self::ModernLoginEscape
+                | Self::ModernMessage
                 | Self::ModernLogin
                 | Self::ModernUsername
                 | Self::ModernCreateAccount
@@ -590,6 +604,7 @@ impl WolTarget {
             Self::QmTestService
                 | Self::QmTestServiceOk
                 | Self::QmRequesting
+                | Self::ModernQuickMatch
                 | Self::QmMatchbotLines
                 | Self::QmNoAgent
                 | Self::QmServerUnavailable
@@ -682,6 +697,9 @@ impl WolTarget {
 pub(crate) const WOL_CHECKPOINTS: &[(&str, WolTarget)] = &[
     ("wol-0x10f-steady", WolTarget::LoginSteady),
     ("wol-modern-login-page", WolTarget::ModernLoginPage),
+    ("wol-modern-login-back", WolTarget::ModernLoginBack),
+    ("wol-modern-login-escape", WolTarget::ModernLoginEscape),
+    ("wol-modern-message", WolTarget::ModernMessage),
     ("wol-modern-login", WolTarget::ModernLogin),
     ("wol-modern-username", WolTarget::ModernUsername),
     ("wol-modern-create-account", WolTarget::ModernCreateAccount),
@@ -753,6 +771,7 @@ pub(crate) const WOL_CHECKPOINTS: &[(&str, WolTarget)] = &[
         },
     ),
     ("wol-modern-create", WolTarget::ModernCreate),
+    ("wol-modern-quick-match", WolTarget::ModernQuickMatch),
     ("wol-modern-player-card", WolTarget::ModernPlayerCard),
     ("wol-modern-change-country", WolTarget::ModernChangeCountry),
     ("wol-modern-room-options", WolTarget::ModernRoomOptions),

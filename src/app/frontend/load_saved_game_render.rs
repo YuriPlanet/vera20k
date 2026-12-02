@@ -6,6 +6,7 @@
 
 use anyhow::Result;
 
+use crate::app::frontend::main_menu_shell_render as main_menu;
 use crate::app::frontend::menu_page_render::{
     FamilyFrame, encode_family_page, family_art_ready, page_panel_state,
 };
@@ -19,6 +20,7 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
 use crate::render::hud_paint::Material;
+use crate::render::movie_backdrop::WidePage;
 use crate::ui::skirmish_shell::saved_seed_browser::BROWSER_DIALOG;
 use vera20k_gui::shell::list::{ListMetrics, ShellListGeometry};
 
@@ -63,8 +65,13 @@ pub(crate) fn render_load_saved_game_page(
     let mut frame = FamilyFrame::new("Load Saved Game Shell", &layout.page, panel, title);
     let ui = &browser.ui;
     frame.buttons = ui.root_in(BROWSER_DIALOG).map(|root| (ui.gui(), root));
-    frame.backdrop = true;
-    if !leaving {
+    frame.backdrop = !layout.page.is_wide();
+    frame.wide =
+        main_menu::wide_still_draws(renderer, frontend, &layout.page, WidePage::LoadGame);
+    if !leaving && layout.page.is_wide() {
+        let backing = main_menu::wide_list_backing(frontend, layout.list_window);
+        frame.under.extend(backing);
+    } else if !leaving {
         let geometry = ShellListGeometry::new(
             layout.browser.list,
             browser.entries.len(),

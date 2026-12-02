@@ -888,9 +888,9 @@ pub(crate) fn tick_movement_with_grids(
     sim.session.set_tick_for_test(sim_tick);
     sim.session.set_binary_frame_for_test(native_frame);
     *sim.house_alliances_mut_for_test() = alliances.clone();
-    *sim.path_grid = path_grid.cloned().map(std::sync::Arc::new);
-    *sim.zone_grid = zone_grid.cloned().map(Into::into);
-    *sim.resolved_terrain = resolved_terrain.cloned();
+    *sim.map.path_grid = path_grid.cloned().map(std::sync::Arc::new);
+    *sim.map.zone_grid = zone_grid.cloned().map(Into::into);
+    *sim.map.resolved_terrain = resolved_terrain.cloned();
     sim.set_playfield_bounds_for_test(playfield_bounds);
     sim.set_terrain_speed_config_for_test(terrain_speed_config.clone());
     let order = live_order
@@ -959,14 +959,20 @@ impl PendingMovementPass {
     /// `MoverReentry`), reading the Simulation's current grids and state.
     pub(crate) fn reenter_mover(
         &mut self,
-        sim: &mut crate::sim::world::Simulation,
+        playfield_bounds: Option<PlayfieldBounds>,
+        entities: &mut EntityStore,
+        interner: &crate::sim::intern::StringInterner,
+        houses: &crate::sim::houses::Houses,
+        path_grid: Option<&PathGrid>,
+        terrain: Option<&ResolvedTerrainGrid>,
+        binary_frame: u32,
         reentry: MoverReentry,
         rules: &crate::rules::ruleset::RuleSet,
     ) {
         let grids = PassGrids {
-            path_grid: sim.path_grid.as_deref(),
-            resolved_terrain: sim.resolved_terrain.as_ref(),
-            playfield_bounds: sim.playfield_bounds(),
+            path_grid,
+            resolved_terrain: terrain,
+            playfield_bounds,
         };
         let (entity_id, entry) = match reentry {
             MoverReentry::FootPath(request) => {
@@ -975,13 +981,13 @@ impl PendingMovementPass {
             MoverReentry::AfterTrackEnd(entity_id) => (entity_id, VisitEntry::AfterTrackEnd),
         };
         advance_ordinary_mover(
-            &mut sim.substrate.entities,
+            &mut *entities,
             entity_id,
             grids,
-            sim.session.binary_frame(),
-            &sim.interner,
+            binary_frame,
+            interner,
             rules,
-            &sim.houses,
+            houses,
             &mut self.effects,
             entry,
         );

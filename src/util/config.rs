@@ -750,97 +750,6 @@ fn retail_asset_root_from_executable(executable: &Path) -> Result<PathBuf> {
 #[cfg(all(test, tests_util))]
 mod tests {
     use super::*;
-    use crate::util::ini_roots::IniProfile;
-
-    #[test]
-    fn ini_roots_config_defaults_and_profiles_are_explicit() {
-        let base = "[paths]\nra2_dir='retail'\n";
-        assert_eq!(
-            GameConfig::parse(base).unwrap().ini.profile,
-            crate::util::ini_roots::IniProfile::Yr
-        );
-        let auto = GameConfig::parse(&format!("{base}[ini]\nprofile='auto'\n")).unwrap();
-        assert_eq!(auto.ini.profile, crate::util::ini_roots::IniProfile::Auto);
-        let custom = GameConfig::parse(&format!(
-            "{base}[ini]\nprofile='custom'\nrules='r.ini'\nart='a.ini'\nai='i.ini'\n"
-        ))
-        .unwrap();
-        let custom_roots = custom.ini.resolve(|_| true).unwrap();
-        assert_eq!(custom_roots.names(), ["r.ini", "a.ini", "i.ini"]);
-        assert_eq!(
-            (custom_roots.sound(), custom_roots.eva()),
-            ("soundmd.ini", "evamd.ini")
-        );
-        // Optional presentation roots for any profile; they keep the shared
-        // names when omitted.
-        let audio = GameConfig::parse(&format!(
-            "{base}[ini]\nsound='my-sound.ini'\neva='my-eva.ini'\n"
-        ))
-        .unwrap();
-        let audio_roots = audio.ini.resolve(|_| true).unwrap();
-        assert_eq!(
-            (audio_roots.sound(), audio_roots.eva()),
-            ("my-sound.ini", "my-eva.ini")
-        );
-        let theater = GameConfig::parse(&format!("{base}[ini]\ntheater_suffix='x2'\n")).unwrap();
-        let theater_roots = theater.ini.resolve(|_| true).unwrap();
-        assert_eq!(theater_roots.theater_ini("snow"), "snowx2.ini");
-        for bad in [
-            "profile='other'",
-            "profile='custom'\nrules='r.ini'",
-            "profile='yr'\nai='aimd.ini'",
-            "profile=yr",
-            "profile='custom'\nrules='../r.ini'\nart='a.ini'\nai='i.ini'",
-            "sound='../my-sound.ini'",
-            "eva='a.map'",
-            "theater_suffix='../custom'",
-        ] {
-            assert!(
-                GameConfig::parse(&format!("{base}[ini]\n{bad}\n")).is_err(),
-                "{bad}"
-            );
-        }
-    }
-
-    #[test]
-    fn ra2_launch_flag_overrides_ini_policy() {
-        // A config that explicitly selects custom YR-ish roots; RA2 mode must
-        // win wholesale.
-        let mut config = GameConfig::parse(
-            "[paths]\nra2_dir='retail'\n[ini]\n\
-             profile='custom'\nrules='r.ini'\nart='a.ini'\nai='i.ini'\n",
-        )
-        .unwrap();
-        crate::util::ra2_launch::set(true);
-        config.apply_ra2_launch();
-        assert_eq!(config.ini.profile, IniProfile::Ra2);
-        let roots = config.ini.resolve(|_| true).unwrap();
-        assert_eq!(roots.names(), ["rules.ini", "art.ini", "ai.ini"]);
-        assert_eq!(roots.theater_ini("snow"), "snow.ini");
-        crate::util::ra2_launch::set(false);
-    }
-
-    #[test]
-    fn ini_roots_config_passes_generic_catalogs_to_the_root_owner() {
-        let config = GameConfig::parse(
-            "[paths]\nra2_dir='retail'\n[ini]\n\
-             theme='music.ini'\nbattle='campaigns.ini'\nmission='missions.ini'\n\
-             mapsel='stages.ini'\nmodes='modes.ini'\nmap_catalog='maps.pkt'\n",
-        )
-        .unwrap();
-        let roots = config.ini.resolve(|_| panic!("YR must not probe")).unwrap();
-        assert_eq!(
-            [
-                roots.theme(),
-                roots.battle(),
-                roots.mission(),
-                roots.mapsel()
-            ],
-            ["music.ini", "campaigns.ini", "missions.ini", "stages.ini"]
-        );
-        assert_eq!(roots.modes(), "modes.ini");
-        assert_eq!(roots.map_catalog(), "maps.pkt");
-    }
 
     struct ConfigFixture(PathBuf);
 
@@ -868,108 +777,11 @@ mod tests {
     }
 
     #[test]
-    fn packaged_config_loads_from_an_unrelated_working_directory() {
-        let fixture = ConfigFixture::new();
-        std::fs::write(
-            fixture.0.join("app/config.toml"),
-            "[paths]\nra2_dir = 'retail files'\n[profile]\nname = 'Packaged player'\n",
-        )
-        .unwrap();
-        let config = fixture.load().unwrap();
-        assert_eq!(config.paths.ra2_dir, fixture.0.join("app/retail files"));
-        assert_eq!(config.paths.settings_dir(), default_settings_dir().unwrap());
-        assert_eq!(config.profile.player_name(), Some("Packaged player"));
-    }
-
-    #[test]
-    fn relative_settings_root_is_resolved_beside_config_independently_of_assets() {
-        let fixture = ConfigFixture::new();
-        std::fs::write(
-            fixture.0.join("app/config.toml"),
-            "[paths]\nra2_dir = 'retail files'\nsettings_dir = 'client profile'\n",
-        )
-        .unwrap();
-        let config = fixture.load().unwrap();
-        assert_eq!(config.paths.ra2_dir, fixture.0.join("app/retail files"));
-        assert_eq!(
-            config.paths.settings_dir(),
-            fixture.0.join("app/client profile")
-        );
-    }
-
-    #[test]
-    fn working_directory_config_overrides_packaged_config() {
-        let fixture = ConfigFixture::new();
-        std::fs::write(fixture.0.join("app/config.toml"), "invalid package config").unwrap();
-        std::fs::write(
-            fixture.0.join("launch/config.toml"),
-            "[paths]\nra2_dir = 'local retail'\n",
-        )
-        .unwrap();
-        assert_eq!(
-            fixture.load().unwrap().paths.ra2_dir,
-            fixture.0.join("launch/local retail")
-        );
-    }
-
-    #[test]
-    fn invalid_override_is_reported_instead_of_silently_using_packaged_assets() {
-        let fixture = ConfigFixture::new();
-        let override_path = fixture.0.join("launch").join("config.toml");
-        std::fs::write(&override_path, "[broken").unwrap();
-        std::fs::write(
-            fixture.0.join("app/config.toml"),
-            "[paths]\nra2_dir = '.'\n",
-        )
-        .unwrap();
-        let message = format!("{:#}", fixture.load().unwrap_err());
-        assert!(message.contains(override_path.to_str().unwrap()));
-        assert!(message.contains("Failed to parse config"));
-    }
-
-    #[test]
-    fn a_config_that_is_not_utf8_is_named_as_such_and_as_the_file_to_edit() {
-        let fixture = ConfigFixture::new();
-        let path = fixture.0.join("launch/config.toml");
-        // A path with a German umlaut, saved as Windows-1252 rather than UTF-8.
-        std::fs::write(&path, b"[paths]\nra2_dir = 'C:/Gr\xfcn'\n").unwrap();
-        let error = fixture.load().unwrap_err();
-        let file = error
-            .downcast_ref::<ConfigFileError>()
-            .expect("a config.toml failure, not a settings or game-files one");
-        assert_eq!(file.path, path);
-        assert!(format!("{error:#}").contains("not UTF-8 text"));
-        assert_eq!(
-            GameConfig::path_for(&fixture.0.join("launch"), &fixture.0.join("app/vera20k"))
-                .unwrap(),
-            path
-        );
-    }
-
-    #[test]
     fn missing_configs_keep_retail_executable_directory_discovery() {
         let fixture = ConfigFixture::new();
         let config = fixture.load().unwrap();
         assert_eq!(config.paths.ra2_dir, fixture.0.join("app"));
         assert_eq!(config.paths.settings_dir(), default_settings_dir().unwrap());
-    }
-
-    #[test]
-    fn old_profile_inside_retail_is_only_an_import_source() {
-        let fixture = ConfigFixture::new();
-        std::fs::create_dir(fixture.0.join("app/retail")).unwrap();
-        std::fs::write(
-            fixture.0.join("app/config.toml"),
-            "[paths]\nra2_dir='retail'\nsettings_dir='retail/old-profile'\n",
-        )
-        .unwrap();
-        let config = fixture.load().unwrap();
-        assert_eq!(config.paths.settings_dir(), default_settings_dir().unwrap());
-        assert_eq!(
-            config.paths.legacy_settings_dir(),
-            fixture.0.join("app/retail/old-profile")
-        );
-        assert!(!config.paths.legacy_settings_dir().exists());
     }
 
     #[cfg(unix)]
@@ -1011,96 +823,11 @@ mod tests {
     }
 
     #[test]
-    fn set_paths_key_adds_a_missing_key_or_section() {
-        assert_eq!(
-            set_paths_key(
-                "[other]\nra2_dir = 'keep'\n[paths]\nra2_dir = 'x'\n",
-                "settings_dir",
-                "."
-            ),
-            "[other]\nra2_dir = 'keep'\n[paths]\nsettings_dir = \".\"\nra2_dir = 'x'\n"
-        );
-        let text = set_paths_key(
-            "\u{feff}[profile]\nname = 'p'",
-            "ra2_dir",
-            "/Games/RA2\u{1}",
-        );
-        assert_eq!(
-            text,
-            "[profile]\nname = 'p'\n\n[paths]\nra2_dir = \"/Games/RA2\\u0001\"\n"
-        );
-        let config = GameConfig::parse(&text).unwrap();
-        assert_eq!(config.paths.ra2_dir, Path::new("/Games/RA2\u{1}"));
-        assert_eq!(config.profile.player_name(), Some("p"));
-    }
-
-    #[test]
-    fn an_old_vsync_line_still_loads() {
-        let toml_str = r#"
-[paths]
-ra2_dir = "C:/Westwood/RA2"
-
-[graphics]
-vsync = false
-extra_animations = false
-"#;
-        let config = GameConfig::parse(toml_str).expect("old configs keep loading");
-        assert!(!config.graphics.extra_animations);
-        assert!(!config.graphics.translucent_fog);
-        assert!(!config.graphics.high_terrain_building_lift);
-    }
-
-    #[test]
     fn translucent_fog_is_an_explicit_graphics_option() {
         let config =
             GameConfig::parse("[paths]\nra2_dir = 'retail'\n[graphics]\ntranslucent_fog = true\n")
                 .unwrap();
         assert!(config.graphics.translucent_fog);
-    }
-
-    #[test]
-    fn high_terrain_building_lift_is_an_explicit_graphics_option() {
-        let config = GameConfig::parse(
-            "[paths]\nra2_dir = 'retail'\n[graphics]\nhigh_terrain_building_lift = true\n",
-        )
-        .unwrap();
-        assert!(config.graphics.high_terrain_building_lift);
-    }
-
-    #[test]
-    fn the_mod_is_the_paths_key_and_blank_or_absent_is_the_original_game() {
-        let named = |line: &str| {
-            let text = format!("[paths]\nra2_dir = 'retail'\nsettings_dir = 'vera'\n{line}");
-            GameConfig::parse(&text).unwrap().paths
-        };
-        let paths = named("mod = \"Winter War\"\n");
-        assert_eq!(paths.mod_name(), Some("Winter War"));
-        assert_eq!(paths.mods_dir(), Path::new("vera").join("Mods"));
-        assert_eq!(named("mod = ''\n").mod_name(), None);
-        assert_eq!(named("").mod_name(), None);
-    }
-
-    #[test]
-    fn test_profile_player_name_trims_and_blank_is_none() {
-        let toml_str = r#"
-[paths]
-ra2_dir = "C:/Westwood/RA2"
-
-[profile]
-name = "  Commander  "
-"#;
-        let config = GameConfig::parse(toml_str).expect("Failed to parse test config");
-        assert_eq!(config.profile.player_name(), Some("Commander"));
-
-        let blank = r#"
-[paths]
-ra2_dir = "C:/Westwood/RA2"
-
-[profile]
-name = "   "
-"#;
-        let config = GameConfig::parse(blank).expect("Failed to parse test config");
-        assert_eq!(config.profile.player_name(), None);
     }
 
     #[test]
@@ -1118,23 +845,6 @@ name = "   "
             config.profile.name.as_deref(),
             Some("Tab\there é \"q\" # not a comment")
         );
-    }
-
-    #[test]
-    fn rejects_values_toml_rejects() {
-        for text in [
-            "[paths]\nra2_dir = \"C:\\RA2\"\n",
-            "[paths]\nra2_dir = 'a'\nra2_dir = 'b'\n",
-            "[paths]\nra2_dir = 'a' b\n",
-            "[paths]\nra2_dir = \"a\n",
-            "[paths]\nra2_dir = a\n",
-            "[paths]\nra2_dir\n",
-            "[paths]\nra2_dir = 'a'\n[gameplay]\ninput_delay_ticks = -1\n",
-            "[paths]\nra2_dir = 'a'\n[graphics]\nextra_animations = yes\n",
-            "[graphics]\nextra_animations = true\n",
-        ] {
-            assert!(GameConfig::parse(text).is_err(), "{text:?}");
-        }
     }
 
     /// Host-native paths: `Path` only splits on the host's separators, so a

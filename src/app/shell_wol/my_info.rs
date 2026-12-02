@@ -26,7 +26,6 @@ use crate::ui::shell::page::PageEvent;
 use crate::ui::skirmish_shell::{SkirmishComboItem, SkirmishCountryChoice};
 use crate::ui::wol_my_info::*;
 use crate::util::config::GameConfig;
-use winit::window::Window;
 
 fn view(persona: &WolPersona) -> MyInfoPersona {
     MyInfoPersona {
@@ -415,7 +414,7 @@ pub(crate) fn commit_close(
 
 pub(super) fn cursor_moved(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,

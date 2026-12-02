@@ -363,6 +363,13 @@ pub(crate) const WATCH_MATCH_ACTIVE: u32 = 0xA004_0075;
 pub(crate) const WATCHERS_FULL: u32 = 0xA004_0076;
 /// The modern list's tag of a match to watch.
 pub(super) const WATCH_LIST_TAG: &str = "VERA:WatchListTag";
+/// The modern list's tag of a match the player may not watch, and what
+/// admitting its row says.
+pub(super) const RUNNING_LIST_TAG: &str = "VERA:RunningListTag";
+pub(super) const RUNNING_NOT_WATCHABLE: &str = "VERA:RunningNotWatchable";
+/// The modern list's tag of a running match whose room the player waits to
+/// join.
+pub(super) const QUEUED_LIST_TAG: &str = "VERA:QueuedListTag";
 
 /// `0x007A5890`'s HRESULT branches in Custom Match.
 pub(super) fn join_error_reply(code: u32, pending: bool) -> JoinErrorReply {

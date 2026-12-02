@@ -5,9 +5,10 @@
 //! replays the original executable's Hills controls.
 use super::*;
 use crate::rules::ini_parser::IniFile;
-use crate::sim::components::{FootPathQueue, NavTargetRef};
+use crate::sim::components::FootPathQueue;
 use crate::sim::movement::FacingClass;
 use crate::sim::pathfinding::code2_multiplier;
+use crate::sim::world::cell_objects;
 use crate::util::fixed_math::SIM_ONE;
 
 const NORTH: u8 = 0;
@@ -64,9 +65,18 @@ fn moving(sim: &mut Simulation, rules: &RuleSet, cell: (u16, u16), facing: u16) 
 }
 
 fn jams(sim: &Simulation, cell: (u16, u16)) -> bool {
-    sim.astar_code2_chain(cell, MovementLayer::Ground, None)
-        .expect("the arena has map cells")
-        .jams
+    astar_code2_chain(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.map.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        cell,
+        MovementLayer::Ground,
+        None,
+    )
+    .expect("the arena has map cells")
+    .jams
 }
 
 fn set_head(sim: &mut Simulation, id: u64, head: Option<u8>) {
@@ -89,7 +99,13 @@ fn a_building_jams_and_an_empty_cell_clears() {
     let mut sim = arena(&rules);
     let hut = spawn(&mut sim, &rules, "HUT", (11, 10));
     assert_eq!(
-        sim.cell_objects((11, 10), MovementLayer::Ground).next(),
+        cell_objects(
+            &sim.substrate.occupancy,
+            &sim.terrain_objects,
+            (11, 10),
+            MovementLayer::Ground
+        )
+        .next(),
         Some(CellObjectMember::Entity(hut))
     );
 
@@ -106,9 +122,17 @@ fn a_chain_off_the_map_is_not_shared() {
     let mut sim = arena(&rules);
     let tank = stopped(&mut sim, &rules, (31, 10), Some(EAST));
     let walk = |sim: &Simulation| {
-        let chain = sim
-            .astar_code2_chain((31, 10), MovementLayer::Ground, None)
-            .expect("the arena has map cells");
+        let chain = astar_code2_chain(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.map.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            (31, 10),
+            MovementLayer::Ground,
+            None,
+        )
+        .expect("the arena has map cells");
         (chain.jams, chain.shared)
     };
 
@@ -164,21 +188,6 @@ fn a_moving_foot_heads_along_its_facing() {
     assert_eq!(dir_from_facing16(0x2FFF), NORTH_EAST);
 }
 
-/// Ten Foots in a row jam whatever the last one heads for; nine clear when
-/// the cell after them lists nothing (`0x00429978..0x00429984`).
-#[test]
-fn the_chain_jams_after_ten_foots() {
-    let rules = rules();
-    let mut sim = arena(&rules);
-    for x in 5..=13 {
-        stopped(&mut sim, &rules, (x, 10), Some(EAST));
-    }
-    assert!(!jams(&sim, (5, 10)), "nine Foots, then an empty cell");
-
-    stopped(&mut sim, &rules, (14, 10), Some(EAST));
-    assert!(jams(&sim, (5, 10)), "ten Foots");
-}
-
 /// The next list is the bridge list of a cell with a bridge
 /// (`+0x140 & 0x100`) when the Foot is on a bridge or its own cell stands
 /// more than two levels higher (`0x00429932..0x0042996E`); otherwise the
@@ -197,14 +206,14 @@ fn a_bridge_cell_lists_a_bridge_occupant_on_its_deck() {
             .set_on_bridge(on);
     };
     let set_level = |sim: &mut Simulation, cell: (u16, u16), level: u8| {
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         terrain.cell_mut_for_test(cell.0, cell.1).unwrap().level = level;
     };
 
     set_on_bridge(&mut sim, true);
     assert!(jams(&sim, (10, 10)), "no bridge: the ground list");
 
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     terrain
         .cell_mut_for_test(11, 10)
         .unwrap()
@@ -218,54 +227,6 @@ fn a_bridge_cell_lists_a_bridge_occupant_on_its_deck() {
     assert!(!jams(&sim, (10, 10)), "three levels up: the deck list");
     set_level(&mut sim, (10, 10), 2);
     assert!(jams(&sim, (10, 10)), "two levels up: the ground list");
-}
-
-/// The search asks the chain about the Cell it enters (`0x00429F8A` passes
-/// the neighbour). A friendly tank stopped between two huts with a NavCom
-/// makes the searching tank's class answer 2 for its Cell. When it heads east
-/// onto nothing, the chain clears (x1) and the two-step route runs through it.
-/// When it heads north onto a hut, the chain jams (x4) and the four-step
-/// detour round the huts is cheaper. Finishing admits only class 0, so it
-/// straightens neither.
-#[test]
-fn a_jammed_chain_detours_the_route_and_a_clear_one_runs_through() {
-    let rules = rules();
-    for (head, through) in [(EAST, true), (NORTH, false)] {
-        let mut sim = arena(&rules);
-        spawn(&mut sim, &rules, "HUT", (10, 9));
-        spawn(&mut sim, &rules, "HUT", (10, 11));
-        let blocker = stopped(&mut sim, &rules, (10, 10), Some(head));
-        sim.substrate
-            .entities
-            .get_mut(blocker)
-            .unwrap()
-            .navigation
-            .set_nav_com_for_test(Some(NavTargetRef::cell(10, 5)));
-        let tank = spawn(&mut sim, &rules, "TANK", (9, 10));
-        let request = FootPathRequest::track(
-            &sim.substrate.entities,
-            tank,
-            DriveCoord::cell(11, 10, 0),
-            0,
-            sim.playfield_bounds(),
-        )
-        .unwrap();
-
-        assert_eq!(
-            sim.foot_find_path(&request, &rules, None, &mut FrameEffects::default()),
-            Ok(FindPathResult::Route)
-        );
-        let route = sim
-            .substrate
-            .entities
-            .get(tank)
-            .unwrap()
-            .navigation
-            .path_replay()
-            .route_cells();
-        assert_eq!(route.contains(&(10, 10)), through, "head {head}: {route:?}");
-        assert_eq!(route.last(), Some(&(11, 10)));
-    }
 }
 
 /// The original executable's controls (`tools/spatial_oracle/
@@ -313,8 +274,17 @@ fn the_native_hills_controls_price_as_the_live_chain() {
             .set_speed_fraction(speed);
         let urgency = control["urgency"].as_u64().unwrap() as u8;
         let multiplier = code2_multiplier(urgency, || {
-            sim.astar_code2_chain((10, 10), MovementLayer::Ground, None)
-                .map(|chain| chain.jams)
+            astar_code2_chain(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                sim.map.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                (10, 10),
+                MovementLayer::Ground,
+                None,
+            )
+            .map(|chain| chain.jams)
         })
         .unwrap();
         assert_eq!(

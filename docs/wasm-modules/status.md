@@ -28,7 +28,7 @@ content as work lands; do not append a diary.
 | Custom sections `vera.vars`, `vera.actions`, `vera.delivery` (one reader) | `wasm-ext/src/sections.rs` |
 | Sandbox tests with a fake host | `wasm-ext/src/sandbox_tests.rs`, `trigger_tests.rs`, `sections_tests.rs`, `sdk_props_tests.rs` |
 | Simulation side: slots, module phase, host (`Host` holds `&mut Simulation`, the overlay registry and the frame effects during a call), saves, hash, checksum | `src/sim/ext_modules.rs`, tests in `ext_modules_tests.rs` and `ext_modules_trigger_tests.rs` (XMP03T4, retail) |
-| Modifier store and the per-object cache the combat and movement owners read | `src/sim/ext_modules/modifiers.rs` |
+| Modifier store and the per-object cache the combat and movement owners read; house modifiers (`BuildTimeMultiplier`, 0.3.0) compose into `HouseState::module_build_time_factor`, read by `object_time_to_build` | `src/sim/ext_modules/modifiers.rs` |
 | Declared variables (`vera.vars` values, IDs from 1000) | `src/sim/ext_modules/vars.rs` |
 | Module triggers: raising events, clauses, firing, delivery | `src/sim/ext_modules/triggers.rs`; registry `src/sim/trigger_runtime/module_triggers.rs` |
 | Event coverage: which kinds are raised (`events::raises`), event scopes, stock-event and poll glue | `src/sim/ext_modules/events.rs`; stock predicates shared with map triggers in `src/sim/trigger_runtime/events.rs` (`house_event_holds`, `near_waypoint`), glue in `trigger_runtime/module_events.rs` |
@@ -37,7 +37,8 @@ content as work lands; do not append a diary.
 | INI-declared triggers (`Wasm.Tags`, tag and trigger sections of the mod's `rulesmd.ini`) | `src/sim/ext_modules/ini_triggers.rs`; event names `wasm-ext/src/event_kinds.rs` |
 | Property writes (`Health`, `Owner`, `Rank`, `Mission`, `Ammo`, `Online`) | `src/sim/ext_modules/writes.rs` |
 | Object, type and global property reads beyond the basics; viewpoint reads (`read_in`) | `src/sim/ext_modules/props.rs` |
-| Action state kept across frames: `AllowType` forbids, timed `Convert` reversions | `src/sim/ext_modules/held.rs` |
+| Action state kept across frames: `AllowType` forbids, timed `Convert` reversions, the house production controls `IgnorePrerequisites` and `InstantProduction` (0.3.0) | `src/sim/ext_modules/held.rs`; read in `production::can_build` and `production::step_factories` (`FactoryEdit::complete_now`, shared with the trainer); tests `ext_modules_production_tests.rs` |
+| Live production rules (RFC 8, 0.3.0): `[General] BuildSpeed=` and `BuildTimeMultiplier=` written by `rules_set` during a match | `src/sim/production/live_rules.rs`, held in `ProductionState`, read by `time_to_build_inputs` and `type_build_time`; the write is the module host's `rules_set` in `src/sim/ext_modules.rs` |
 | INI registration (RFC 0001 section 6h): registered names, event IDs, string table | `src/sim/ext_modules/ini_names.rs`; start records `ini_start.rs`; `RaiseEvent` in `actions.rs`; `Event=Wasm:`, `Wasm:name(target,text)` in `ini_triggers.rs`; tests `ext_modules_ini_register_tests.rs`, demo smoke `ini_demo_mods_reach_their_marks` |
 | Modder guide | `docs/wasm-modules/guide.md` (`.zh-CN.md` beside each English page) |
 | Tutorials | `docs/wasm-modules/rust-tutorial.md` (Rust simulation module), `docs/wasm-modules/rust-ui-tutorial.md` (Rust client module); `docs/wasm-modules/ts-tutorial.zh-CN.md` (TypeScript) |
@@ -56,7 +57,7 @@ content as work lands; do not append a diary.
 | Map embedding (`[VeraWasm]`, `[VeraWasmRulesPack]`) | `src/map/ext_module_pack.rs` |
 | Loading | `headless_scenario.rs`, `app/loading/init.rs`: `PreparedExtModules::load` (mod folder `rules.wasm`, then map) before the rules load, `install_scenario_ext_modules` after the simulation exists |
 | `asset wasm-check / wasm-embed / wasm-extract` | `src/asset_tools/verb_wasm.rs` |
-| Rust SDK | `sdk/rust/vera20k-sdk` (no_std; `props.rs`, `vars.rs`, `triggers.rs`); examples `sdk/examples/minimal-rules`, `modifier-vars`, `panic-triggers`, `actions-demo`, `orders-rules`, `decide-damage`; the tutorial's `tutorial-bounty`; playtest mods `playtest`, `veteran-fury`, `siege-doctrine`, `meteor-storm`, `trigger-lab` (these four split the API by area without overlap, see `docs/wasm-modules/guide.md`); the small game `muster-field` (with its `ui.wasm`); the benchmark `control-bench` |
+| Rust SDK | `sdk/rust/vera20k-sdk` (no_std; `props.rs`, `vars.rs`, `triggers.rs`); examples `sdk/examples/minimal-rules`, `modifier-vars`, `panic-triggers`, `actions-demo`, `orders-rules`, `decide-damage`; the tutorial's `tutorial-bounty`; playtest mods `playtest`, `veteran-fury`, `siege-doctrine`, `meteor-storm`, `trigger-lab` (these four split the API by area without overlap, see `docs/wasm-modules/guide.md`); the small game `muster-field` (with its `ui.wasm`); the benchmark `control-bench`; the house production control demo `house-control` (0.3.0, with its `ui.wasm`) |
 
 Build an example: `cd sdk/examples/<name> && cargo build --release` (its
 `.cargo/config.toml` targets wasm32 with the allowlisted features). The engine tests
@@ -331,8 +332,10 @@ module (merge timers into one function).
     counts at once, with digest 0 until its turn); the hash
     and checksum read the digests (RFC 4/15). Digests are saved.
 
-- The `Seldom` size ceiling in `object_turn_lookup_tests.rs` is 832 bytes (was 824):
-  the modifier cache pointer. Approved by the maintainer.
+- The `Seldom` size ceiling in `object_turn_lookup_tests.rs` is 680 bytes:
+  sparse radio contacts, distributed-fire state, slave links, per-viewer sight
+  clocks, particle links, airstrike state, passenger/drain state and
+  building-only type facts leave room for the Wasm modifier cache pointer.
 
 ## Done (phase 1b: INI registration)
 
@@ -476,13 +479,16 @@ Items 1 and 2 of the control-point plan:
   `Cloaked`, `Decloaked`. No new saved state: every decision completes at its commit
   point and every event is raised there.
 - `DeployAllowed` is asked before every deploy: an MCV's (after its placement test), a
-  simple deployer's start, and every infantryman's Do_Action(Deploy) through the one
-  gate `deploy::infantry_request_deploy` (pending deploy, Mission_Unload, the
-  computer's automatic deploy, the Approach arm). A refusal leaves a DeploysInto unit
-  queueing Guard, a simple deployer's or infantryman's Unload ending in Guard without
-  deploying, the others standing. Undeploys are not asked (RFC 4.5). Tests: a standing
-  GI's refusal (`ext_modules_control_tests.rs`); the Control Bench's
-  `movement.DeployInfantry`, `movement.DeployMcv`, `movement.DeployAllowed` (chopper).
+  simple deployer's start, and every infantryman's Do_Action(Deploy). Mission_Unload
+  asks before its forced Do_Action; the unforced requests
+  (`deploy::infantry_request_deploy`: the pending deploy, the computer's automatic
+  deploy, the Approach arm) wait as a note that the first caller holding the world
+  asks about right after the call (the pending deploy once the stop that runs its
+  callback has returned), so a unit's stop never calls a module. A refusal leaves a
+  DeploysInto unit queueing Guard, a simple deployer's or infantryman's Unload ending
+  in Guard without deploying, the others standing. Undeploys are not asked (RFC 4.5).
+  Tests: the Control Bench's `movement.DeployInfantry`, `movement.DeployMcv`,
+  `movement.DeployAllowed` (chopper).
 - Deferred by the maintainer: `MissionChanged` (1048, tier `later`; no raise
   point: mission transitions are written from many callers without rules or frame
   effects). `has_kind` answers 0 for it (`ext_modules_control_tests.rs`).
@@ -611,7 +617,7 @@ modules, external modders, freeze), and the later items (peer calls,
   SDK `MoveFrameDecision`, `PathFoundDecision`, `Action::push`,
   `Action::set_facing`. Tests `ext_modules_movement_tests.rs`.
 - `ApproachPoint` (MOV-S18, preview, a cell reference): in
-  `src/sim/ext_modules/paths.rs` (`module_approach_point`), asked in
+  `src/sim/ext_modules/paths.rs` (`approach_point_ask`), asked in
   `movement/foot_approach.rs` `approach_foot_target` (FootClass::Approach_Target
   `0x004D5690`) once the ring search, a CloseRange= spot or a Jumpjet's first
   candidate chose the cell (`0x004D689A`), before the destination is set. The
@@ -886,6 +892,8 @@ python3 -m tools.cargo_run -- test -p vera20k-wasm-ext --lib
 # the interface's messages alone (muster_field_plays_from_its_interface).
 # VERA20K_TEST_UI_REINFORCEMENTS takes `rules.wasm|ui.wasm` of
 # sdk/examples/ui-reinforcements (ui_reinforcements_round_trip).
+# VERA20K_TEST_HOUSE_CONTROL takes `rules.wasm|ui.wasm` of sdk/examples/house-control
+# (house_control_demo_switches_its_controls, RFC 0001 0.3.0).
 RA2_DIR=<retail> VERA20K_REQUIRE_RETAIL_ASSETS=1 VERA20K_TEST_..._WASM=... \
   python3 -m tools.cargo_run -- test -p vera20k-core --lib -- sim::ext_modules:: sim::trigger_runtime::
 RA2_DIR=<retail> VERA20K_REQUIRE_RETAIL_ASSETS=1 python3 -m tools.cargo_run -- \

@@ -16,12 +16,17 @@ import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.text.InputType
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.PointerIcon
 import android.view.RoundedCorner
@@ -31,6 +36,7 @@ import android.view.inputmethod.InputMethodManager
 import com.google.androidgamesdk.GameActivity
 import android.app.ProgressDialog
 import android.content.DialogInterface
+import androidx.activity.OnBackPressedCallback
 import androidx.core.content.FileProvider
 import java.io.BufferedOutputStream
 import java.io.File
@@ -48,10 +54,10 @@ import java.util.zip.ZipOutputStream
  * The engine runs on [GameActivity]'s surface and thread; this class adds no
  * UI beyond the platform's. GameActivity is the backend that carries text
  * input, so the engine's chat edits can take IME events here. It starts
- * `ACTION_OPEN_DOCUMENT_TREE` for the asset-import dialog and
- * hands the chosen tree back to Rust through [nativeOnFolderPicked], because a
- * Storage Access Framework tree has no filesystem path: only Java's
- * `ContentResolver` can read it.
+ * `ACTION_OPEN_DOCUMENT_TREE`, or `ACTION_OPEN_DOCUMENT` for a ZIP, for the
+ * asset-import dialog and hands the choice back to Rust through
+ * [nativeOnFolderPicked], because a Storage Access Framework document has no
+ * filesystem path: only Java's `ContentResolver` can read it.
  */
 class VeraActivity : GameActivity() {
     /** How far the screen's top-left corner hides the game, in screen pixels.
@@ -65,6 +71,18 @@ class VeraActivity : GameActivity() {
     fun displayInsetLeft(): Int = displayInsetLeft
 
     fun displayInsetTop(): Int = displayInsetTop
+
+    /**
+     * Starts the map-picture helper, [MapPictureService] in the `:mappic`
+     * process, which draws the request the menus wrote. Called from Rust
+     * through `util::mappic`'s hook. Android cannot re-execute the game binary
+     * for a hidden map-picture run, so the helper loads a library of its own.
+     * A service, not an activity: an activity would pause this one, and the
+     * game would freeze for the picture's few seconds.
+     */
+    fun startMapPicture() {
+        startService(Intent(this, MapPictureService::class.java))
+    }
 
     /**
      * Mark the focused edit as a password box (or not), so the keyboard's
@@ -101,14 +119,34 @@ class VeraActivity : GameActivity() {
             EditorInfo.IME_FLAG_NO_FULLSCREEN,
         )
         super.onCreate(savedInstanceState)
+        // BACK always goes to the game: a match takes it as the Escape key (the
+        // pause menu's key), a shell page as its own Back, and a score page as
+        // its Continue. The activity never finishes the task on BACK; the
+        // game's own Exit confirmation does. The dispatcher covers the key on
+        // API 26-32 and the predictive-back gesture on API 33+
+        // (`enableOnBackInvokedCallback` in the manifest).
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    nativeBackPressed()
+                }
+            },
+        )
         window.decorView.setOnApplyWindowInsetsListener { _, insets ->
             updateDisplayInsets(insets)
+            if (gestureExcluded) setBackGestureExcluded(true)
             insets
         }
         window.decorView.requestApplyInsets()
+        // Only a match keeps the system's edge gestures off the game surface; a
+        // menu keeps the system back gesture. `onResume` starts the poll that
+        // follows the match state, and `dispatchKeyEvent` below drops the BACK
+        // keys hardware pointers produce as well.
+        setBackGestureExcluded(false)
         window.decorView.setOnHoverListener { _, event ->
-            if (isHardwarePointer(event)) {
-                forwardPointer(event)
+            if (stylusInput.isHardwarePointer(event)) {
+                stylusInput.forward(event)
                 true
             } else {
                 false
@@ -161,14 +199,14 @@ class VeraActivity : GameActivity() {
         const val REQUEST_MOD_ZIP = 0x5655
         const val REQUEST_MOD_FOLDER = 0x5656
 
+        /** The import's ZIP picker, beside [REQUEST_PICK_FOLDER]. */
+        const val REQUEST_PICK_ZIP = 0x5657
+
         /** A retail installation is about 1.5 GB; leave headroom for the copy. */
         const val REQUIRED_BYTES = 1700L shl 20
 
         /** How many bytes may pass between two progress callbacks. */
         const val PROGRESS_STEP_BYTES = 16L shl 20
-
-        /** What the engine opens directly; a folder without these is not RA2. */
-        val REQUIRED_ARCHIVES = listOf("ra2md.mix", "ra2.mix")
 
         /** The intent extra a pinned shortcut carries (`docs/android.md`). */
         const val EXTRA_ENTRY = "org.vera20k.ENTRY"
@@ -197,16 +235,18 @@ class VeraActivity : GameActivity() {
     @Volatile
     private var pickedModPart = ""
 
+    /** The system file manager, showing ZIPs only (Add Mod and the import). */
+    private fun zipPicker() = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        type = "application/zip"
+        putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/zip", "application/x-zip-compressed"))
+    }
+
     /** Lets the player pick a mod ZIP; the copy lands in `tmp/`. */
     fun pickModZip(failed: String): Boolean {
         pickFailed = failed
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "application/zip"
-            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/zip", "application/x-zip-compressed"))
-        }
         return try {
-            startActivityForResult(intent, REQUEST_MOD_ZIP)
+            startActivityForResult(zipPicker(), REQUEST_MOD_ZIP)
             true
         } catch (error: Throwable) {
             android.util.Log.w("Vera20k", "no picker for a mod zip: $error")
@@ -410,7 +450,7 @@ class VeraActivity : GameActivity() {
 
     /**
      * Opens the system folder picker. Called from Rust on the UI thread
-     * (`ui::asset_import::choose_folder`); the result arrives in
+     * (`ui::asset_import::choose`); the result arrives in
      * [onActivityResult].
      */
     fun startFolderPicker() {
@@ -425,20 +465,33 @@ class VeraActivity : GameActivity() {
         startActivityForResult(intent, REQUEST_PICK_FOLDER)
     }
 
-    /** Whether the event came from a hardware mouse or a touchpad. */
-    private fun isHardwarePointer(event: MotionEvent): Boolean {
-        val source = event.source
-        val mouse = source and InputDevice.SOURCE_MOUSE == InputDevice.SOURCE_MOUSE
-        val touchpad = source and InputDevice.SOURCE_TOUCHPAD == InputDevice.SOURCE_TOUCHPAD
-        return mouse || touchpad || event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE
+    /**
+     * Opens the system file manager for a ZIP of the installation. Called from
+     * Rust (`ui::asset_import::choose`); a file reaches every provider, cloud
+     * storage too, where a folder tree cannot be picked. The result arrives in
+     * [onActivityResult] like a folder's.
+     */
+    fun startZipPicker(): Boolean = try {
+        startActivityForResult(zipPicker(), REQUEST_PICK_ZIP)
+        true
+    } catch (error: Throwable) {
+        android.util.Log.w("Vera20k", "no picker for a game ZIP: $error")
+        false
     }
+
+    private val stylusInput = StylusInput(
+        this,
+        pointer = { event, pencil -> forwardPointer(event, pencil) },
+        assist = { nativePencilAssist(it) },
+        hold = { x, y, eventTime -> nativePencilHold(x, y, eventTime) },
+    )
 
     /**
      * Hardware pointing devices bypass winit's Android backend, which reads
      * every MotionEvent as a touch and drops hover, wheel and button actions.
      * They go to Rust, which turns them back into cursor and mouse events.
      */
-    private fun forwardPointer(event: MotionEvent) {
+    private fun forwardPointer(event: MotionEvent, pencil: Boolean) {
         nativeMouseEvent(
             event.deviceId,
             event.actionMasked,
@@ -451,24 +504,137 @@ class VeraActivity : GameActivity() {
             event.getAxisValue(MotionEvent.AXIS_SCROLL),
             event.eventTime,
             event.getToolType(0),
+            event.getAxisValue(MotionEvent.AXIS_PRESSURE),
+            event.getAxisValue(MotionEvent.AXIS_TILT),
+            event.getAxisValue(MotionEvent.AXIS_ORIENTATION),
+            pencil,
         )
     }
 
+    override fun onResume() {
+        super.onResume()
+        touchHudForeground = true
+        touchHud?.setForeground(true)
+        stylusInput.register()
+        gestureHandler.post(gesturePoll)
+    }
+
+    /**
+     * Whether a match keeps the system's edge gestures off the game surface:
+     * the whole window is the match, so a palm or a pen stroke along an edge
+     * must not leave it. A menu clears the exclusion, so the system back gesture
+     * still works there. The system clamps each edge to 200 dp;
+     * [dispatchKeyEvent] covers the rest.
+     */
+    private fun setBackGestureExcluded(excluded: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val view = window?.decorView ?: return
+        val width = view.width
+        val height = view.height
+        if (width <= 0 || height <= 0) return
+        gestureExcluded = excluded
+        view.systemGestureExclusionRects =
+            if (excluded) listOf(Rect(0, 0, width, height)) else emptyList()
+    }
+
+    private val gestureHandler = Handler(Looper.getMainLooper())
+    private var gestureExcluded = false
+
+    /** Follows the match: only a match keeps the edges excluded. */
+    private val gesturePoll = object : Runnable {
+        override fun run() {
+            setBackGestureExcluded(nativeInMatch())
+            gestureHandler.postDelayed(this, 500)
+        }
+    }
+
+    /**
+     * BACK as a key goes to the game, one press on release: some ROMs turn
+     * predictive back off and deliver the gesture as this key, and
+     * GameActivity's surface would consume it before the dispatcher in
+     * [onCreate] ran. In a match, BACK that a mouse, pen or touchpad produced is
+     * that device's own button, not navigation: the pointer bridge already
+     * handled it, and Android also raises one for a mouse's right click, which
+     * must not open the pause menu. A menu keeps such a key, so a mouse's back
+     * button or right click still leaves the page.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event.isFromHardwarePointer() && nativeInMatch()) return true
+            if (event.action == KeyEvent.ACTION_UP) nativeBackPressed()
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun KeyEvent.isFromHardwarePointer(): Boolean {
+        val pointerMask = InputDevice.SOURCE_MOUSE or
+            InputDevice.SOURCE_STYLUS or
+            InputDevice.SOURCE_TOUCHPAD
+        if (source and pointerMask != 0) return true
+        val device = InputDevice.getDevice(deviceId) ?: return false
+        return device.sources and pointerMask != 0
+    }
+
+    override fun onPause() {
+        touchHudForeground = false
+        touchHud?.setForeground(false)
+        stylusInput.pause()
+        gestureHandler.removeCallbacks(gesturePoll)
+        super.onPause()
+    }
+
     override fun dispatchTouchEvent(event: MotionEvent?): Boolean {
-        if (event != null && isHardwarePointer(event)) {
-            forwardPointer(event)
+        if (event != null && stylusInput.isHardwarePointer(event)) {
+            if (touchHud?.ownsHardwarePress(event) == true) return super.dispatchTouchEvent(event)
+            stylusInput.forward(event)
             return true
         }
         return super.dispatchTouchEvent(event)
     }
 
+    private var touchHudForeground = false
+    private var touchHud: TouchHud? = null
+
+    /** Called by the game thread after it registers the HUD's JNI methods. */
+    fun installTouchHud() = runOnUiThread {
+        if (isDestroyed || touchHud != null) return@runOnUiThread
+        val hud = TouchHud(this, ::nativeHudState, ::nativeHudCommand, ::nativeHudPicture)
+        val content = findViewById<android.view.ViewGroup>(android.R.id.content)
+        // Give the whole touch stream to its initial target. A second finger
+        // over a HUD button must still reach the battlefield during a pinch.
+        content.isMotionEventSplittingEnabled = false
+        window.addContentView(hud, android.widget.FrameLayout.LayoutParams(-1, -1))
+        touchHud = hud
+        nativeHudReady()
+        hud.setForeground(touchHudForeground)
+    }
+
+    private external fun nativeHudReady()
+    private external fun nativeHudState(): String?
+    private external fun nativeHudCommand(json: String)
+    private external fun nativeHudPicture(id: String): IntArray?
+
     override fun dispatchGenericMotionEvent(event: MotionEvent?): Boolean {
-        if (event != null && isHardwarePointer(event)) {
-            forwardPointer(event)
+        if (event != null && stylusInput.isHardwarePointer(event)) {
+            stylusInput.forward(event)
             return true
         }
         return super.dispatchGenericMotionEvent(event)
     }
+
+    private external fun nativePencilAssist(eventTime: Long)
+
+    private external fun nativePencilHold(x: Float, y: Float, eventTime: Long)
+
+    /**
+     * BACK: the game always takes it, so the press is queued for the next frame
+     * and the activity never finishes the task on its own.
+     */
+    private external fun nativeBackPressed(): Boolean
+
+    /** Whether a match is up, for the edge-gesture exclusion. */
+    private external fun nativeInMatch(): Boolean
 
     private external fun nativeMouseEvent(
         deviceId: Int,
@@ -482,7 +648,41 @@ class VeraActivity : GameActivity() {
         scroll: Float,
         eventTime: Long,
         tool: Int,
+        pressure: Float,
+        tilt: Float,
+        orientation: Float,
+        pencil: Boolean,
     )
+
+    /**
+     * Immersive full screen: the system's status,
+     * navigation and task bars would otherwise sit over the game's bottom
+     * edge (the command bar in a match, Exit Game at the main menu). A swipe
+     * from the edge shows them for a moment. Re-applied on every focus gain,
+     * because a dialog or the app switcher brings them back.
+     */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) return
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+            window.insetsController?.let {
+                it.hide(android.view.WindowInsets.Type.systemBars())
+                it.systemBarsBehavior =
+                    android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = (
+                android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                    android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                )
+        }
+    }
 
     /**
      * Ends the process with the task.
@@ -509,11 +709,12 @@ class VeraActivity : GameActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         when (requestCode) {
-            REQUEST_PICK_FOLDER -> {
-                val tree = if (resultCode == Activity.RESULT_OK) data?.data else null
+            REQUEST_PICK_FOLDER, REQUEST_PICK_ZIP -> {
+                // A tree or a ZIP document; startImport tells them apart.
+                val picked = if (resultCode == Activity.RESULT_OK) data?.data else null
                 // An empty string, not null: the native side reads it as
                 // "cancelled" without needing a second callback shape.
-                nativeOnFolderPicked(tree?.toString() ?: "")
+                nativeOnFolderPicked(picked?.toString() ?: "")
             }
             REQUEST_EXPORT_MOD -> {
                 val tree = if (resultCode == Activity.RESULT_OK) data?.data else null
@@ -769,13 +970,13 @@ class VeraActivity : GameActivity() {
         }
     }
 
-    /** Implemented in `android/src/lib.rs`; the import flow's entry. */
-    private external fun nativeOnFolderPicked(treeUri: String)
+    /** Implemented in `android/lib_main/src/lib.rs`; the import flow's entry. */
+    private external fun nativeOnFolderPicked(picked: String)
 
-    /** Implemented in `android/src/lib.rs`; reports the copy's outcome. */
+    /** Implemented in `android/lib_main/src/lib.rs`; reports the copy's outcome. */
     private external fun nativeImportFinished(result: String)
 
-    /** Implemented in `android/src/lib.rs`; bytes copied so far. */
+    /** Implemented in `android/lib_main/src/lib.rs`; bytes copied so far. */
     private external fun nativeImportProgress(copiedBytes: Long)
 
     /** Uses the engine's config editor, retaining the player's other settings. */
@@ -950,11 +1151,11 @@ class VeraActivity : GameActivity() {
 
     private external fun nativeOnLanNetworkChanged()
     /**
-     * Copies the chosen tree into the app's own folder and points config.toml at
-     * the copy.
+     * Copies the chosen tree, or unpacks the chosen ZIP, into the app's own
+     * folder and points config.toml at the copy.
      *
      * The copy lives here rather than in Rust because a Storage Access Framework
-     * tree is only readable through [android.content.ContentResolver]: its
+     * document is only readable through [android.content.ContentResolver]: its
      * `content://` URIs have no filesystem path for the engine to open. The copy
      * is one-way — the retail installation is never modified — and the engine
      * afterwards reads real files, which is what its memory-mapped asset loading
@@ -964,10 +1165,13 @@ class VeraActivity : GameActivity() {
      * and the outcome through [nativeImportFinished] as "ok:<path>" or
      * "failed:<reason>".
      */
-    fun startImport(treeUri: String) {
+    fun startImport(picked: String) {
         val job = AssetImportJob.begin() ?: return
         val worker = Thread {
             val result = try {
+                // An import the process died in left its staging folder, which
+                // would count against the free space this one needs.
+                job.removeAbandoned(filesDir)
                 val free = filesDir.usableSpace
                 if (free < REQUIRED_BYTES) {
                     throw IOException(
@@ -977,18 +1181,23 @@ class VeraActivity : GameActivity() {
                 }
                 copiedBytes = 0
                 reportedBytes = 0
-                // Refuse a folder that is not a retail installation before
-                // copying: an empty folder would otherwise be accepted, the
-                // config would point at it, and the next launch would report
-                // missing game files with no hint about which step went wrong.
-                val missing = missingRetailArchives(Uri.parse(treeUri))
-                if (missing.isNotEmpty()) {
-                    throw IOException("that folder has no " + missing.joinToString(" or "))
+                val source = Uri.parse(picked)
+                val config = AssetImportJob.Config { game -> nativeConfigForImport(game.absolutePath) }
+                val target = if (DocumentsContract.isTreeUri(source)) {
+                    // Refuse a folder that is not a retail installation before
+                    // copying: an empty folder would otherwise be accepted, the
+                    // config would point at it, and the next launch would report
+                    // missing game files with no hint about which step went wrong.
+                    val missing = missingRetailArchives(source)
+                    if (missing.isNotEmpty()) {
+                        throw IOException("that folder has no " + missing.joinToString(" or "))
+                    }
+                    job.run(filesDir, { staging -> copyTree(source, staging, job); staging }, config)
+                } else {
+                    // The ZIP picker's document: its archives are checked once
+                    // every entry is out, before anything is published.
+                    job.run(filesDir, { staging -> unzipInto(source, staging, job) }, config)
                 }
-                val target = job.run(filesDir,
-                    { staging -> copyTree(Uri.parse(treeUri), staging, job) },
-                    { staging -> nativeConfigForImport(staging.absolutePath) },
-                )
                 "ok:${target.absolutePath}"
             } catch (_: AssetImportJob.Cancelled) {
                 "cancelled"
@@ -1015,6 +1224,36 @@ class VeraActivity : GameActivity() {
         copyChildren(treeUri, rootId, dir, job)
     }
 
+    /** Streams the picked ZIP into [dir]; returns its game folder. */
+    private fun unzipInto(zip: Uri, dir: File, job: AssetImportJob): File {
+        // A cloud provider may fetch the whole file before its first byte
+        // arrives; the signal lets Cancel stop that wait too.
+        val signal = CancellationSignal()
+        job.whenCancelled { signal.cancel() }
+        val file = try {
+            contentResolver.openAssetFileDescriptor(zip, "r", signal)
+        } catch (error: Exception) {
+            // However the provider ends a cancelled fetch, the player stopped it.
+            job.checkCancelled()
+            throw error
+        } ?: throw IOException("cannot read the ZIP")
+        return file.createInputStream().use { input ->
+            job.unzip(input, dir) { bytes -> noteCopied(bytes) }
+        }
+    }
+
+    /**
+     * Counts copied bytes and reports them in 16 MB steps: the native side
+     * only draws text, and a callback per file or read would flood it.
+     */
+    private fun noteCopied(bytes: Long) {
+        copiedBytes += bytes
+        if (copiedBytes - reportedBytes >= PROGRESS_STEP_BYTES) {
+            reportedBytes = copiedBytes
+            nativeImportProgress(copiedBytes)
+        }
+    }
+
     /**
      * Which of the retail archives the chosen folder is missing, if any.
      *
@@ -1025,7 +1264,7 @@ class VeraActivity : GameActivity() {
     private fun missingRetailArchives(treeUri: Uri): List<String> {
         val rootId = DocumentsContract.getTreeDocumentId(treeUri)
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, rootId)
-        val present = mutableSetOf<String>()
+        val names = mutableListOf<String>()
         contentResolver.query(
             children,
             arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
@@ -1034,10 +1273,10 @@ class VeraActivity : GameActivity() {
             null,
         )?.use { cursor ->
             while (cursor.moveToNext()) {
-                cursor.getString(0)?.lowercase()?.let(present::add)
+                cursor.getString(0)?.let(names::add)
             }
         }
-        return REQUIRED_ARCHIVES.filterNot(present::contains)
+        return AssetImportJob.missingArchives(names)
     }
 
     private fun copyChildren(treeUri: Uri, documentId: String, dir: File, job: AssetImportJob) {
@@ -1071,13 +1310,7 @@ class VeraActivity : GameActivity() {
                             }
                         }
                     } ?: throw IOException("cannot read $name")
-                    copiedBytes += out.length()
-                    // Report in 16 MB steps: the native side only draws text,
-                    // and a callback per file would flood it.
-                    if (copiedBytes - reportedBytes >= PROGRESS_STEP_BYTES) {
-                        reportedBytes = copiedBytes
-                        nativeImportProgress(copiedBytes)
-                    }
+                    noteCopied(out.length())
                 }
             }
         } ?: throw IOException("cannot list $documentId")

@@ -18,7 +18,6 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_wol::WolVisit;
-use winit::window::Window;
 
 /// VERA: the room's Lobby (docs/lobby-protocol.md "Visiting the lobby"):
 /// this player also joins the public lobby to look round it. Their room
@@ -171,7 +170,7 @@ pub(super) fn selected_admits(
 /// went on meanwhile, shows as it is now.
 pub(super) fn back_to_room(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
@@ -185,7 +184,7 @@ pub(super) fn back_to_room(
 /// it for a start itself): the room shows again. False without a visit.
 pub(in crate::app::shell_wol) fn visit_ends(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,

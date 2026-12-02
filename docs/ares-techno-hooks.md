@@ -349,7 +349,7 @@ Hooks the 3.0 DLL removed (34 in these files) are not listed.
 | `51E440` | InfantryClass_GetActionOnObject_Deactivated | `1004CC30` | ported: deactivated rungs (see Residuals) |
 | `51F808` | InfantryClass_GetActionOnCell_Deactivated | `1004CC10` | ported: deactivated rungs (see Residuals) |
 | `5200B3` | InfantryClass_UpdatePanic | `1004CC80` | ported earlier |
-| `70FBE0` | TechnoClass_Activate | `1004CCB0` | ported: `Simulation::techno_reactivate`, with the factory queue refresh and the sound mutex |
+| `70FBE0` | TechnoClass_Activate | `1004CCB0` | ported: `Simulation::techno_reactivate`, whose `techno_reactivate_tail` has the factory queue refresh and the sound mutex |
 | `70FC90` | TechnoClass_Deactivate | `1004CDC0` | ported: `Simulation::techno_deactivate`, with the factory queue refresh and the sound mutex |
 | `736135` | UnitClass_Update_Deactivated | `1004CFD0` | ported earlier |
 | `73C143` | UnitClass_DrawVXL_Deactivated | `1004CEA0` | ported earlier |

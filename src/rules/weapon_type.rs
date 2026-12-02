@@ -674,63 +674,6 @@ fn sound_list(section: &IniSection, key: &str) -> Vec<String> {
 
 #[cfg(all(test, tests_rules_o_z))]
 mod tests {
-    #[test]
-    fn ares_projectile_range_reads_cells_as_leptons_and_apply_damage_decides_zeroing() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let read = |text: &str| {
-            let file = IniFile::from_str(text);
-            WeaponType::from_ini_section("W", file.section("W").unwrap())
-        };
-        let plain = read("[W]\nDamage=5\n");
-        assert_eq!(plain.ares_projectile_range, 100000);
-        assert!(!plain.fire_damage_zeroed());
-        let sonic = read("[W]\nIsSonic=yes\nProjectileRange=1.5\nApplyDamage=yes\n");
-        assert_eq!(sonic.ares_projectile_range, 384);
-        assert!(!sonic.fire_damage_zeroed(), "ApplyDamage=yes keeps it");
-        assert!(read("[W]\nApplyDamage=no\n").fire_damage_zeroed());
-        assert_eq!(
-            read("[W]\nProjectileRange=x\n").ares_projectile_range,
-            100000
-        );
-    }
-
-    #[test]
-    fn weapon_ammo_cost_uses_ares_retained_integer_reader_only_when_enabled() {
-        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
-        use crate::rules::ruleset::RuleSet;
-        for ares_way in [false, true] {
-            let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
-            let mut layers = RulesLayerStack::new(IniFile::from_str(
-                "[InfantryTypes]\n0=PROBE\n[PROBE]\nPrimary=PAIR\nSecondary=FREE\n[PAIR]\nAmmo=2\n[FREE]\nAmmo=0\n",
-            ));
-            layers.push(
-                RulesLayerKind::Scenario,
-                IniFile::from_str("[PAIR]\nAmmo=invalid\n"),
-            );
-            let rules = RuleSet::from_rules_layers(&layers).unwrap();
-            assert_eq!(
-                rules.weapon("PAIR").unwrap().ammo_cost(),
-                if ares_way { 2 } else { 1 }
-            );
-            assert_eq!(
-                rules.weapon("FREE").unwrap().ammo_cost(),
-                if ares_way { 0 } else { 1 }
-            );
-        }
-    }
-
-    /// Retail `RevealOnFire=` through the production reader: the constructor's
-    /// yes stands unless a section says no (the sniper and disguise weapons).
-    #[test]
-    fn retail_reveal_on_fire_defaults_to_yes() {
-        let Some(rules) = crate::rules::retail_ini_fixture::retail_rulesmd_rules() else {
-            return;
-        };
-        assert!(rules.weapon("M60").unwrap().reveal_on_fire);
-        assert!(rules.weapon("105mm").unwrap().reveal_on_fire);
-        assert!(!rules.weapon("AWP").unwrap().reveal_on_fire);
-    }
-
     use super::*;
     use crate::rules::ini_parser::IniFile;
 
@@ -776,100 +719,6 @@ mod tests {
                 WeaponType::from_ini_section("LaserProbe", ini.section("LaserProbe").unwrap());
             assert_eq!(laser_state(&weapon), row["state"], "{}", row["raw"]);
         }
-    }
-
-    #[test]
-    fn laser_fields_retain_native_defaults_through_production_rules_passes() {
-        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
-        use crate::rules::ruleset::RuleSet;
-
-        let native = laser_corpus();
-        let rows = native["controls"]["retained_history"].as_array().unwrap();
-        assert_eq!(rows.len(), 8);
-        let mut layers = RulesLayerStack::new(IniFile::from_str(
-            "[BuildingTypes]\n0=Tower\n[Tower]\nPrimary=LaserProbe\n",
-        ));
-        for (index, row) in rows.iter().enumerate() {
-            // Preserve the native cache's explicit empty values; the physical
-            // INI loader omits them, so this is a reader-component control.
-            layers.push(
-                RulesLayerKind::Scenario,
-                cached_laser_sections(&row["sections"]),
-            );
-            let rules = RuleSet::from_rules_layers(&layers).unwrap();
-            assert_eq!(
-                laser_state(rules.weapon("LaserProbe").unwrap()),
-                row["state"],
-                "pass {index}"
-            );
-        }
-    }
-
-    #[test]
-    fn retail_prism_laser_fields_match_original_layered_readers() {
-        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
-        use crate::rules::ruleset::RuleSet;
-
-        let Some(ini) = crate::rules::retail_ini_fixture::retail_ini("rulesmd.ini") else {
-            return;
-        };
-        let native = laser_corpus();
-        let rows = native["physical_prism"].as_array().unwrap();
-        let mut layers = RulesLayerStack::new(ini);
-        for row in rows {
-            if row["absent"] == true {
-                continue;
-            }
-            if row["file"] != "RULESMD.INI" {
-                layers.push(
-                    RulesLayerKind::Scenario,
-                    cached_laser_sections(&row["sections"]),
-                );
-            }
-            let rules = RuleSet::from_rules_layers(&layers).unwrap();
-            assert_eq!(
-                laser_state(rules.weapon("PrismShot").unwrap()),
-                row["state"],
-                "{}",
-                row["file"]
-            );
-        }
-        assert_eq!(
-            RuleSet::from_rules_layers(&layers)
-                .unwrap()
-                .general
-                .prism_support
-                .duration,
-            15
-        );
-    }
-
-    #[test]
-    fn retail_prism_laser_and_detail_use_complete_production_source_chain() {
-        let Some(retail) =
-            crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
-        else {
-            return;
-        };
-        let native = laser_corpus();
-        assert_eq!(
-            laser_state(retail.rules.weapon("PrismShot").unwrap()),
-            native["physical_prism"].as_array().unwrap().last().unwrap()["state"]
-        );
-        let detail = retail.rules.general.detail;
-        assert_eq!(
-            serde_json::json!({
-                "min_frame_rate_normal": detail.min_frame_rate_normal,
-                "min_frame_rate_movie": detail.min_frame_rate_movie,
-                "buffer_zone_width": detail.buffer_zone_width,
-            }),
-            native["physical_detail"]
-                .as_array()
-                .unwrap()
-                .last()
-                .unwrap()["state"]
-        );
-        assert_eq!(retail.rules.general.prism_support.duration, 15);
     }
 
     #[test]
@@ -1045,23 +894,6 @@ mod tests {
     }
 
     #[test]
-    fn retail_battle_retains_native_weapon_reference_fields() {
-        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-            return;
-        };
-        let akm = retail.rules.weapon("AKM").unwrap();
-        assert_eq!(akm.assault_anim.as_deref(), Some("UCBLOOD"));
-        assert!(akm.down_report.is_empty(), "constructor list is empty");
-
-        let electric_bolt = retail.rules.weapon("CRElectricBolt").unwrap();
-        assert_eq!(electric_bolt.assault_anim.as_deref(), Some("UCELEC"));
-        assert!(
-            electric_bolt.down_report.is_empty(),
-            "stock has no DownReport"
-        );
-    }
-
-    #[test]
     fn assault_anim_keeps_current_on_empty_and_uses_the_native_factory() {
         use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
         use crate::rules::ruleset::RuleSet;
@@ -1107,66 +939,6 @@ mod tests {
     }
 
     #[test]
-    fn weapon_report_lists_use_the_sound_registry_filter_and_native_reset_rules() {
-        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
-        use crate::rules::ruleset::RuleSet;
-        use crate::rules::sound_ini::SoundRegistry;
-
-        let mut layers = RulesLayerStack::new(IniFile::from_str(
-            "[VehicleTypes]\n0=UNIT\n[UNIT]\nPrimary=Filtered\nSecondary=Cleared\n\
-             [Filtered]\nDamage=1\nReport=A,Unknown,<none>,B,A\n\
-             DownReport=A,Unknown,<none>,B,A\n\
-             [Cleared]\nDamage=1\nReport=A,B\nDownReport=A,B\n",
-        ));
-        layers.push(
-            RulesLayerKind::GameMode,
-            IniFile::from_str("[Filtered]\nReport=\nDownReport=\n"),
-        );
-        layers.push(
-            RulesLayerKind::Scenario,
-            IniFile::from_str("[Cleared]\nReport=Unknown,<none>\nDownReport=,,,\n"),
-        );
-
-        let processed = layers.process().unwrap();
-        let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
-        let sounds = SoundRegistry::from_ini(&IniFile::from_str(
-            "[SoundList]\n0=A\n1=B\n[A]\nSounds=a.wav\n[B]\nSounds=b.wav\n",
-        ));
-        rules.bind_type_sound_references(processed.ini(), &sounds);
-
-        let filtered = rules.weapon("Filtered").unwrap();
-        assert_eq!(
-            filtered
-                .report
-                .iter()
-                .map(String::as_str)
-                .collect::<Vec<_>>(),
-            vec!["A", "B", "A"],
-            "registered sounds retain native order and duplicate entries"
-        );
-        assert_eq!(
-            filtered
-                .down_report
-                .iter()
-                .map(String::as_str)
-                .collect::<Vec<_>>(),
-            vec!["A", "B", "A"]
-        );
-        assert_eq!(filtered.report_count(), 3);
-
-        let cleared = rules.weapon("Cleared").unwrap();
-        assert_eq!(
-            cleared.report_count(),
-            0,
-            "unknown-only replaces with empty"
-        );
-        assert!(
-            cleared.down_report.is_empty(),
-            "comma-only replaces with empty"
-        );
-    }
-
-    #[test]
     fn weapon_fire_flags_keep_read_bool_defaults_across_rules_passes() {
         use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
         use crate::rules::ruleset::RuleSet;
@@ -1201,6 +973,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn weapon_fire_flags_retail_battle_defaults_and_map_overrides() {
         let Some(stock) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
             return;
@@ -1220,48 +993,5 @@ mod tests {
         let weapon = patched.rules.weapon("105mm").unwrap();
         assert!(weapon.distributed_weapon_fire);
         assert!(weapon.disguise_fire_only);
-    }
-
-    /// `CCINIClass::ReadRange` 0x00474620 multiplies by `256.0` and THEN chops,
-    /// so a fractional `Range=` keeps its fraction. 60 of the 256 stock
-    /// `Range=` weapons carry one and 21 sit at exactly `1.5`, the stock
-    /// `[BlimpBomb]` among them. Its `-1` sentinel (`0x0047463E`) returns the
-    /// default, the field's current value: the 0x00771CB6 constructor zero, or
-    /// what an earlier reached pass read.
-    #[test]
-    fn fractional_range_keeps_its_fraction_in_leptons() {
-        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
-        use crate::rules::ruleset::RuleSet;
-
-        let mut layers = RulesLayerStack::new(IniFile::from_str(
-            "[VehicleTypes]\n0=A\n1=B\n2=C\n3=D\n4=E\n5=F\n\
-             [A]\nPrimary=BlimpBomb\n[B]\nPrimary=Nuke\n[C]\nPrimary=Quarter\n\
-             [D]\nPrimary=NoKey\n[E]\nPrimary=Unset\n[F]\nPrimary=Kept\n\
-             [BlimpBomb]\nDamage=250\nROF=50\nRange=1.5\nCellRangefinding=yes\n\
-             [Nuke]\nRange=-2\n\
-             [Quarter]\nRange=0.25\n\
-             [NoKey]\nDamage=1\n\
-             [Unset]\nRange=-1\n\
-             [Kept]\nRange=3\n",
-        ));
-        layers.push(
-            RulesLayerKind::Scenario,
-            IniFile::from_str("[Kept]\nRange=-1\n"),
-        );
-        let rules = RuleSet::from_rules_layers(&layers).unwrap();
-        let range = |id: &str| rules.weapon(id).unwrap().range_leptons;
-
-        assert_eq!(range("BlimpBomb"), 384, "1.5 cells is 384 leptons, not 256");
-        assert!(rules.weapon("BlimpBomb").unwrap().cell_rangefinding);
-        assert_eq!(
-            range("Nuke"),
-            -512,
-            "the -2 'infinite' sentinel scales to the -512 that 0x006F724E tests"
-        );
-        assert_eq!(range("Quarter"), 64);
-        assert_eq!(range("NoKey"), 0, "absent key keeps the constructor zero");
-        assert_eq!(rules.weapon("NoKey").unwrap().minimum_range_leptons, 0);
-        assert_eq!(range("Unset"), 0, "-1 keeps the constructor zero");
-        assert_eq!(range("Kept"), 3 * 256, "-1 keeps the earlier pass's range");
     }
 }

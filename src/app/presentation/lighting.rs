@@ -161,7 +161,7 @@ pub(crate) fn body_extra_light(
         EntityCategory::Aircraft => aircraft_extra_light(
             rules.general.extra_aircraft_light,
             entity.place.flight_height,
-            crate::sim::superweapon::lightning_storm::raging(sim),
+            crate::sim::superweapon::lightning_storm::raging(sim.lightning_storm()),
             &sim.session().lighting(),
         ),
         _ => 0,
@@ -467,7 +467,10 @@ pub(crate) fn custom_tint(
 fn with_module_tint((word, intensity): (u16, i32), module: Option<([u8; 3], f64)>) -> (u16, i32) {
     match module {
         None => (word, intensity),
-        Some((color, extra)) => (word | rgb565_word(color), intensity + (extra * 1000.0) as i32),
+        Some((color, extra)) => (
+            word | rgb565_word(color),
+            intensity + (extra * 1000.0) as i32,
+        ),
     }
 }
 

@@ -1,7 +1,8 @@
 # Optional Phobos sidebar positions
 
-Build with `--features phobos` to choose the hardcoded sidebar coordinate
-table per side, independently of the SIDE MIX artwork.
+This Phobos feature is not ported yet, so no build has it. Once ported, it will
+choose the hardcoded sidebar coordinate table per side, independently of the
+SIDE MIX artwork.
 
 ```ini
 [SOMESIDE]                    ; side section in rulesmd.ini

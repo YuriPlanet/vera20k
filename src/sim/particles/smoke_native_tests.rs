@@ -10,6 +10,7 @@ use crate::rules::particle_type::ParticleTypeId;
 use crate::sim::combat::Health;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::snapshot::GameSnapshot;
 use serde_json::Value;
 
@@ -49,7 +50,7 @@ fn sim(bridge: bool) -> Simulation {
             })
         })
         .collect();
-    *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(64, 64, cells));
+    *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(64, 64, cells));
     sim
 }
 fn adopt_rng(sim: &mut Simulation, case: &Value) {
@@ -113,7 +114,11 @@ fn original_smoke_constructors_preserve_signed_delta_then_lifetime_rng() {
             coords(&case["particle"]["coords"]),
             IVec3::ZERO,
             &rules,
-            &mut sim,
+            &mut sim.substrate,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            sim.map.resolved_terrain.as_ref(),
+            &mut sim.alpha_shapes,
         );
         assert_particle(&p, &case["particle"]);
         assert_eq!(
@@ -161,7 +166,7 @@ fn original_smoke_move_uses_old_live_bridge_and_retains_move_death_coords() {
             &mut p,
             rules.particle_type(ty),
             rules.general.wind_direction(),
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         )
         .unwrap();
         assert_particle(&p, &case["after"]);
@@ -188,7 +193,7 @@ fn a_wind_direction_outside_the_table_moves_smoke_with_no_wind() {
             &mut p,
             rules.particle_type(ty),
             wind,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         )
         .unwrap();
         assert_eq!(
@@ -252,17 +257,26 @@ fn install_system(
     let ty = rules
         .ps_type_id_by_name(input["system_type"].as_str().unwrap_or("SmallGreySSys"))
         .unwrap();
-    let id = sim
-        .spawn_particle_system(
-            ty,
-            coords(&before["coords"]),
-            None,
-            owner,
-            IVec3::ZERO,
-            None,
-            rules,
-        )
-        .unwrap();
+    let id = spawn_particle_system(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        ty,
+        coords(&before["coords"]),
+        None,
+        owner,
+        IVec3::ZERO,
+        None,
+        rules,
+    )
+    .unwrap();
     let mut system = sim.substrate.particle_systems.take_for_tick(id).unwrap();
     system.native_unique_id = before["native_id"].as_i64().unwrap() as i32;
     system.spawn_timer = bits(&before["accumulator_bits"]);
@@ -451,17 +465,26 @@ fn original_stored_smoke_accumulator_preserves_long_run_rng_boundaries() {
         None
     );
     let mut sim = sim(false);
-    let id = sim
-        .spawn_particle_system(
-            ParticleSystemTypeId(0),
-            IVec3::new(11392, 12416, 0),
-            None,
-            None,
-            IVec3::ZERO,
-            None,
-            &rules,
-        )
-        .unwrap();
+    let id = spawn_particle_system(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        ParticleSystemTypeId(0),
+        IVec3::new(11392, 12416, 0),
+        None,
+        None,
+        IVec3::ZERO,
+        None,
+        &rules,
+    )
+    .unwrap();
     adopt_rng(&mut sim, case);
     let points = case["checkpoints"].as_array().unwrap();
     for frame in 0..=points.last().unwrap()["frame"].as_u64().unwrap() as u32 {

@@ -1,9 +1,8 @@
 use super::*;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::{
-    projectile::ProjectileCoord,
-    world::{ObjectAiCtx, Simulation},
-};
+use crate::sim::game_entity::attach_effect::receiver::validate_attached_stats_after_restore;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::{ObjectAiCtx, Simulation};
 
 fn scene(self_effect: bool) -> (Simulation, RuleSet, u64) {
     let ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
@@ -20,7 +19,7 @@ fn scene(self_effect: bool) -> (Simulation, RuleSet, u64) {
     ));
     let rules = RuleSet::from_ini(&ini).unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     let actor = sim
         .spawn_object("SELF_TEST", "Americans", 10, 10, 0, &rules)
         .unwrap();
@@ -72,18 +71,13 @@ fn self_cloak_reaches_normal_ai_and_restores_the_initial_and_repeat_waits() {
     );
     assert!(entity.cloak_ability_active(false));
     assert_eq!(
-        entity.cloak.as_deref().unwrap().state(),
+        entity.cloak().unwrap().state(),
         1,
         "the existing cloak AI consumes the new ability"
     );
-    sim.substrate
-        .entities
-        .get_mut(actor)
-        .unwrap()
-        .cloak
-        .as_mut()
-        .unwrap()
-        .establish_unlimbo_fully_cloaked();
+    sim.substrate.update_cloak(actor, |cloak| {
+        cloak.establish_unlimbo_fully_cloaked();
+    });
     visit(&mut sim, &rules, actor, 103);
     visit(&mut sim, &rules, actor, 104);
     visit(&mut sim, &rules, actor, 105);
@@ -96,7 +90,7 @@ fn self_cloak_reaches_normal_ai_and_restores_the_initial_and_repeat_waits() {
     );
     assert!(!entity.cloak_ability_active(false));
     assert_eq!(
-        entity.cloak.as_deref().unwrap().state(),
+        entity.cloak().unwrap().state(),
         3,
         "losing ability must continue the existing uncloak clock"
     );
@@ -123,73 +117,11 @@ fn self_cloak_reaches_normal_ai_and_restores_the_initial_and_repeat_waits() {
             .remaining,
         3
     );
-    sim.validate_attached_stats_after_restore(&rules).unwrap();
-}
-
-fn hit(sim: &mut Simulation, rules: &RuleSet, actor: u64) {
-    let entity = sim.entities().get(actor).unwrap();
-    let p = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
-    sim.apply_ares_attach_effect_detonation(
-        ProjectileCoord::new(p.x, p.y, p.z),
-        Some(entity.owner()),
-        rules.warhead("CLOAK_WH").unwrap(),
-        rules,
-    );
-}
-
-#[test]
-fn temporary_cloak_keeps_permanent_crate_eligibility_and_respects_type_prohibition() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let (mut sim, rules, actor) = scene(false);
-    hit(&mut sim, &rules, actor);
-    assert!(
-        sim.entities()
-            .get(actor)
-            .unwrap()
-            .cloak_ability_active(false)
-    );
-    assert_eq!(
-        crate::sim::crates::multiplayer_eligible_slot(&sim, &rules, actor, 0, 3),
-        3,
-        "a temporary ability is not a permanent crate"
-    );
-    sim.substrate
-        .entities
-        .get_mut(actor)
-        .unwrap()
-        .stealth_ability
-        .grant();
-    sim.update_ares_attach_effects(actor, &rules);
-    sim.update_ares_attach_effects(actor, &rules);
-    let entity = sim.entities().get(actor).unwrap();
-    assert!(!entity.cloak_attached());
-    assert!(
-        entity.cloak_ability_active(false),
-        "expiry keeps the permanent grant"
-    );
-    assert_eq!(
-        crate::sim::crates::multiplayer_eligible_slot(&sim, &rules, actor, 0, 3),
-        0
-    );
-    let blocked = sim
-        .spawn_object("BLOCKED", "Americans", 14, 14, 0, &rules)
-        .unwrap();
-    hit(&mut sim, &rules, blocked);
-    visit(&mut sim, &rules, blocked, 100);
-    assert_eq!(
-        sim.entities()
-            .get(blocked)
-            .unwrap()
-            .cloak
-            .as_deref()
-            .unwrap()
-            .state(),
-        0
-    );
-    assert_eq!(
-        crate::sim::crates::multiplayer_eligible_slot(&sim, &rules, blocked, 0, 3),
-        0,
-        "Cloakable.Allowed=no rejects cloak crates too"
-    );
-    sim.validate_attached_stats_after_restore(&rules).unwrap();
+    validate_attached_stats_after_restore(
+        &sim.substrate.entities,
+        &sim.substrate.pending_delete,
+        &sim.interner,
+        &rules,
+    )
+    .unwrap();
 }

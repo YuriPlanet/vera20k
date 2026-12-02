@@ -76,6 +76,17 @@ class IntegrationSlotTest(unittest.TestCase):
         self.assertTrue((first / 'stray.txt').exists())  # Never discarded.
         self.assertEqual(json.loads((self.claims / '1.json').read_text())['owner'], 'pr1')
 
+    def test_stale_claim_is_not_taken_over_from_a_commit_no_ref_holds(self):
+        first = Path(self.claim('pr1')[1])
+        git(first, 'commit', '-q', '--allow-empty', '-m', 'unpushed fix')
+        (self.claims / '1.json').write_text(json.dumps({'owner': 'pr1', 'claimed_unix': 0}))
+        code, path, err = self.claim('pr2')
+        self.assertEqual((code, path), (0, self.slot(2)))
+        self.assertIn('slot 1 has a stale claim by pr1', err)
+        self.assertIn('"unpushed fix"', err)
+        git(first, 'branch', 'kept')  # Once a branch holds the commit, the slot can be taken.
+        self.assertEqual(self.claim('pr3')[:2], (0, self.slot(1)))
+
     def test_unregistered_directory_is_never_used(self):
         Path(self.slot(1)).mkdir(parents=True)
         code, path, err = self.claim('pr1')

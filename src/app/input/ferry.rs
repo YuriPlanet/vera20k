@@ -19,7 +19,7 @@
 //! (`0x004D75E1`). They travel through the ordinary scheduler, so a replay or
 //! another client sees the same commands, and nothing here mutates
 //! simulation state. The engine's own admission
-//! ([`can_enter_transport`], `UnitClass::Receive_Radio @ 0x00737430`) decides
+//! ([`crate::sim::passenger::can_enter_transport`], `UnitClass::Receive_Radio @ 0x00737430`) decides
 //! every boarding.
 //!
 //! A route is local input state: it is not saved, the computer does not use
@@ -45,7 +45,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
-use crate::sim::passenger::{PassengerCargo, can_enter_transport};
+use crate::sim::passenger::PassengerCargo;
 use crate::sim::world::{ControlProjection, Simulation};
 
 /// A map cell `(rx, ry)`.
@@ -854,7 +854,7 @@ fn board_orders(
             size,
             transport_object.passengers,
             transport_object.size_limit,
-        ) && can_enter_transport(sim, rules, id, route.transport)
+        ) && sim.can_enter_transport(rules, id, route.transport)
         {
             planned.board_forced_chain(&[(id, size)]);
             board.push(id);

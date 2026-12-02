@@ -436,7 +436,7 @@ const CHECK_FAILED: &str = "VERA:UpdateCheckFailed";
 /// waiting for the main menu shows now, and otherwise a check (the one
 /// under way, or a new one) answers in a box, offering a skipped version too.
 pub(crate) fn open_check(
-    window: &winit::window::Window,
+    window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -486,7 +486,7 @@ pub(crate) fn open_check(
 }
 
 fn open_checking(
-    window: &winit::window::Window,
+    window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -529,7 +529,7 @@ pub(crate) fn lobby_outdated(frontend: &mut crate::app::frontend::state::Fronten
 /// The menu has slid out, or has not shown yet: ask over the empty shell
 /// backdrop, as Exit Game does (`App::open_exit_confirm`).
 pub(crate) fn open_offer(
-    window: &winit::window::Window,
+    window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -621,7 +621,7 @@ pub(crate) fn answer_offer(
 }
 
 fn download(
-    window: &winit::window::Window,
+    window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -681,7 +681,7 @@ fn download(
 }
 
 fn open_progress(
-    window: &winit::window::Window,
+    window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -708,7 +708,7 @@ fn open_progress(
 /// worker's result still ends the update, so an install already under way
 /// finishes and restarts, and its box stays up until then.
 pub(crate) fn cancel_download(
-    window: &winit::window::Window,
+    window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -801,7 +801,7 @@ fn restart(
 }
 
 fn show_failure(
-    window: &winit::window::Window,
+    window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -829,7 +829,7 @@ fn show_failure(
 /// An OK box in place of the updater's open one: a failure, or what Check
 /// for Updates found.
 fn show_notice(
-    window: &winit::window::Window,
+    window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
     process_assets: &crate::app::process_assets::ProcessAssets,

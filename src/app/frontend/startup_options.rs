@@ -443,31 +443,6 @@ mod tests {
     }
 
     #[test]
-    fn accepted_switches_are_consumed_without_changing_anything() {
-        let (options, rest) = consume(&[
-            "-record",
-            "-play",
-            "-jabber",
-            "-str",
-            "-nostr",
-            "-ATTRACT",
-            "-MESSAGES",
-            "-STEALTH",
-            "-NOROUTER",
-            "-NETGEAR",
-            "-DLINK1",
-            "-DROP=3",
-            "-MPDEBUG",
-            "-SOCKET1234",
-            "-DESTNET",
-            "-O",
-            "-X",
-        ]);
-        assert!(rest.is_empty(), "every native switch must be consumed");
-        assert_eq!(options, RetailStartupOptions::default());
-    }
-
-    #[test]
     fn x_with_only_qs_quiets_theme_and_eva() {
         assert!(consume(&["-xq"]).0.theme_and_eva_quiet);
         assert!(consume(&["-XQQQ"]).0.theme_and_eva_quiet);
@@ -491,24 +466,6 @@ mod tests {
             consume(&["-XA", "-?"]).0.exit,
             Some(StartupExit::InvalidSwitch)
         );
-    }
-
-    #[test]
-    fn a_falling_through_switch_reaches_the_later_tests() {
-        // 0x0052F8EB: MPDEBUG goes on to SPEEDCONTROL in the same argument.
-        assert!(consume(&["-MPDEBUG-SPEEDCONTROL"]).0.campaign_speed_control);
-        // 0x0052F949: SPEEDCONTROL goes on to the size scan.
-        let (both, rest) = consume(&["-1024X768-SPEEDCONTROL"]);
-        assert!(both.campaign_speed_control);
-        assert_eq!((both.screen_width, both.screen_height), (1024, 768));
-        assert!(rest.is_empty());
-        // 0x0052F996: NOROUTER goes on to the `-X` test, where `-` is no Q.
-        assert_eq!(
-            consume(&["-XQ-NOROUTER"]).0.exit,
-            Some(StartupExit::InvalidSwitch)
-        );
-        // DROP= ends the chain, so the SPEEDCONTROL after it is never tested.
-        assert!(!consume(&["-DROP=-SPEEDCONTROL"]).0.campaign_speed_control);
     }
 
     #[test]

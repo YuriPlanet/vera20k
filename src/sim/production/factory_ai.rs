@@ -67,6 +67,14 @@ use super::factory_lifecycle::{
 };
 use super::production_queue::exit_produced_object;
 use super::production_tech::production_category_for_object;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::module_claims;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::production::ProductionState;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::cost_of;
+use crate::sim::world::entity_object_type;
 
 /// `BuildingClass::Factory_AI @ 0x004500F0` for building `building`.
 pub(crate) fn factory_ai(
@@ -98,7 +106,7 @@ pub(crate) fn factory_ai(
         .substrate
         .entities
         .get(building)
-        .and_then(|entity| sim.entity_object_type(entity, rules))
+        .and_then(|entity| entity_object_type(&sim.interner, entity, rules))
         .map(|ty| ty.factory_rtti())
         .filter(|&factory| factory != 0)
     else {
@@ -110,13 +118,26 @@ pub(crate) fn factory_ai(
         .building_factory(building)
         .is_some()
     {
-        abandon_stopped_factory(sim, rules, building, owner, effects);
+        abandon_stopped_factory(
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.production,
+            sim.session.binary_frame(),
+            building,
+            owner,
+        );
+        sim.apply_call_follow_ups(rules, effects);
         return;
     }
     // VERA: a Wasm module that claimed `Production` starts the house's
     // production itself, through orders (RFC 0001 6i,
     // `sim::ext_modules::claims`).
-    if sim.module_claims(owner, vera20k_wasm_ext::DOMAIN_PRODUCTION) {
+    if module_claims(
+        &sim.houses,
+        &sim.ext_modules,
+        owner,
+        vera20k_wasm_ext::DOMAIN_PRODUCTION,
+    ) {
         return;
     }
     start_factory(sim, rules, building, owner, factory_rtti, effects);
@@ -142,7 +163,11 @@ fn exit_finished_object(
     else {
         return;
     };
-    if !placement_wait_over(sim, building) {
+    if !placement_wait_over(
+        &sim.substrate.entities,
+        sim.session.binary_frame(),
+        building,
+    ) {
         return;
     }
     let Some(product) = product else {
@@ -152,7 +177,7 @@ fn exit_finished_object(
         .substrate
         .entities
         .get(product)
-        .and_then(|entity| sim.entity_object_type(entity, rules))
+        .and_then(|entity| entity_object_type(&sim.interner, entity, rules))
     else {
         return;
     };
@@ -179,7 +204,7 @@ fn exit_finished_object(
             // and Aircraft clear in Exit_Object's prelude.
             //4501A4 reads after exit. A consumed wall is still retained at
             //its constructor Location until the frame's shared725C70 drain.
-            let object = BuiltObject::capture(sim, product);
+            let object = BuiltObject::capture(&sim.substrate.entities, product);
             record_last_built(
                 &sim.interner,
                 &mut sim.sound_events,
@@ -211,18 +236,18 @@ fn exit_finished_object(
                 .substrate
                 .entities
                 .get(product)
-                .and_then(|entity| sim.entity_object_type(entity, rules))
+                .and_then(|entity| entity_object_type(&sim.interner, entity, rules))
                 .is_some_and(|ty| ty.category == ObjectCategory::Building && ty.naval);
             if naval_building && let Some(house) = sim.houses.get_mut(&owner) {
                 house.ai_production_mut().forbid_naval();
             }
             abandon_production(
-                sim,
-                rules,
+                &mut sim.substrate.call_follow_ups,
+                &sim.production,
                 FactoryHolder::Building(building),
                 owner,
-                effects,
             );
+            sim.apply_call_follow_ups(rules, effects);
         }
     }
 }
@@ -230,27 +255,26 @@ fn exit_finished_object(
 /// `0x00450292..0x004502E7`: a factory whose wait is over with no rate or
 /// stopped (`+0x38`, `+0x70`) is abandoned.
 fn abandon_stopped_factory(
-    sim: &mut Simulation,
-    rules: &RuleSet,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    production: &ProductionState,
+    binary_frame: u32,
     building: u64,
     owner: InternedId,
-    effects: &mut FrameEffects<'_>,
 ) {
-    if !placement_wait_over(sim, building) {
+    if !placement_wait_over(entities, binary_frame, building) {
         return;
     }
-    let stopped = sim
-        .production
+    let stopped = production
         .factories()
         .building_factory(building)
         .is_some_and(|factory| !factory.view().is_running());
     if stopped {
         abandon_production(
-            sim,
-            rules,
+            &mut *call_follow_ups,
+            production,
             FactoryHolder::Building(building),
             owner,
-            effects,
         );
     }
 }
@@ -271,19 +295,30 @@ fn start_factory(
         .substrate
         .entities
         .get(building)
-        .and_then(|entity| sim.entity_object_type(entity, rules))
+        .and_then(|entity| entity_object_type(&sim.interner, entity, rules))
         .is_some_and(|ty| ty.naval);
     // The `0x4502F4` hooks run before the money gate, so a claimed slot
     // survives a start that stops here.
-    if !parallel_start_allowed(sim, rules, building, owner, factory_rtti, factory_naval) {
+    if !parallel_start_allowed(
+        &mut sim.houses,
+        rules,
+        building,
+        owner,
+        factory_rtti,
+        factory_naval,
+    ) {
         return;
     }
     if crate::sim::credit_income::available_money(&sim.houses, owner) <= 10 {
         return;
     }
-    let Some(object) =
-        ai_base_building::suggest_new_object(sim, rules, owner, factory_rtti, factory_naval)
-    else {
+    let Some(object) = ai_base_building::suggest_new_object(
+        &sim.houses,
+        rules,
+        owner,
+        factory_rtti,
+        factory_naval,
+    ) else {
         return;
     };
     // Both NP generations gate at the fetched type before naval admission:
@@ -291,11 +326,24 @@ fn start_factory(
     // BuildLimit when EnableAIBuildLimitation is set. Both constraints apply
     // when a ruleset explicitly combines the compatibility keys.
     if rules.npatch()
-        && (ai_build_limit_blocks(sim, rules, owner, object, object.aibuild_limit)
-            || rules.general.enable_ai_build_limitation
-                && ai_build_limit_blocks(sim, rules, owner, object, object.build_limit))
+        && (ai_build_limit_blocks(
+            &sim.interner,
+            &sim.houses,
+            rules,
+            owner,
+            object,
+            object.aibuild_limit,
+        ) || rules.general.enable_ai_build_limitation
+            && ai_build_limit_blocks(
+                &sim.interner,
+                &sim.houses,
+                rules,
+                owner,
+                object,
+                object.build_limit,
+            ))
     {
-        clear_aibuild_limit_choice(sim, owner, object, rules.npatch());
+        clear_aibuild_limit_choice(&mut sim.houses, owner, object, rules.npatch());
         return;
     }
     // NPSE 2.0 Factory_AI C2F07C..C2F11F reserves the fetched type's
@@ -316,12 +364,20 @@ fn start_factory(
     // VERA: a Wasm module `ProductionQueued` decision may refuse the start
     // before the FactoryClass constructor (RFC 0001 6f,
     // `sim::ext_modules::decide`).
-    if !sim.module_allows_production(rules, owner, object) {
+    if crate::sim::ext_modules::production_queued_ask(
+        &sim.trigger_runtime,
+        &sim.houses,
+        rules,
+        owner,
+        object,
+    )
+    .is_some_and(|ask| sim.decide(rules, ask).refuses())
+    {
         return;
     }
     let type_id = sim.interner.intern(&object.id);
     let category = production_category_for_object(object);
-    let cost = sim.cost_of(owner, object, rules);
+    let cost = cost_of(&sim.interner, &sim.houses, owner, object, rules);
     // The FactoryClass constructor joins the factory vector
     // (`0x004C9974..0x004C9989`) before StartProduction constructs the object.
     sim.production
@@ -357,7 +413,7 @@ fn start_factory(
 /// Ares raises an error for a `Factory=` of no category
 /// ([`AiFactorySlot::for_producer`] `None`); VERA lets that factory start.
 fn parallel_start_allowed(
-    sim: &mut Simulation,
+    houses: &mut Houses,
     rules: &RuleSet,
     building: u64,
     owner: InternedId,
@@ -374,12 +430,11 @@ fn parallel_start_allowed(
     let Some(slot) = AiFactorySlot::for_producer(factory_rtti, naval) else {
         return true;
     };
-    let current = sim
-        .houses
+    let current = houses
         .get(&owner)
         .and_then(|house| house.ai_production().parallel_factory(slot));
     let Some(current) = current else {
-        if let Some(house) = sim.houses.get_mut(&owner) {
+        if let Some(house) = houses.get_mut(&owner) {
             house
                 .ai_production_mut()
                 .set_parallel_factory(slot, Some(building));
@@ -403,38 +458,37 @@ fn parallel_start_allowed(
     }
     let choice = match slot {
         AiFactorySlot::Building => rules.building_type_at(
-            sim.houses
+            houses
                 .get(&owner)
                 .map_or(-1, |house| house.ai_production().building_choice()),
         ),
-        AiFactorySlot::Infantry => choice_product(sim, rules, owner, UnitChoiceKind::Infantry),
-        AiFactorySlot::Aircraft => choice_product(sim, rules, owner, UnitChoiceKind::Aircraft),
+        AiFactorySlot::Infantry => choice_product(&*houses, rules, owner, UnitChoiceKind::Infantry),
+        AiFactorySlot::Aircraft => choice_product(&*houses, rules, owner, UnitChoiceKind::Aircraft),
         AiFactorySlot::Vehicle | AiFactorySlot::Navy => {
             let Some(kind) = UnitChoiceKind::of(ObjectCategory::Vehicle, naval, rules.npatch())
             else {
                 return true;
             };
-            choice_product(sim, rules, owner, kind)
+            choice_product(&*houses, rules, owner, kind)
         }
     };
     !choice.is_some_and(|object| object.forbid_parallel_ai_queues)
 }
 
 fn choice_product<'r>(
-    sim: &Simulation,
+    houses: &Houses,
     rules: &'r RuleSet,
     owner: InternedId,
     kind: crate::sim::ai_unit_choice::UnitChoiceKind,
 ) -> Option<&'r ObjectType> {
-    let index = sim.houses.get(&owner)?.ai_unit_choices().get(kind);
+    let index = houses.get(&owner)?.ai_unit_choices().get(kind);
     rules.type_array_at(kind.category(), index)
 }
 
 /// `CDTimerClass` at `+0x550` has run out (`0x00450115..0x00450136`).
-fn placement_wait_over(sim: &Simulation, building: u64) -> bool {
-    let frame = sim.session.binary_frame() as i32;
-    sim.substrate
-        .entities
+fn placement_wait_over(entities: &EntityStore, binary_frame: u32, building: u64) -> bool {
+    let frame = binary_frame as i32;
+    entities
         .get(building)
         .is_some_and(|entity| entity.building.ai_placement_timer.expired(frame))
 }
@@ -447,16 +501,16 @@ fn placement_wait_over(sim: &Simulation, building: u64) -> bool {
 /// signed JLE; zero therefore blocks. Reuse the same history/count owners,
 /// without the stock CheckBuildLimit50B370 factory/pad adjustments.
 fn ai_build_limit_blocks(
-    sim: &Simulation,
+    interner: &StringInterner,
+    houses: &Houses,
     rules: &RuleSet,
     owner: InternedId,
     object: &ObjectType,
     limit: i32,
 ) -> bool {
-    let owned = sim
-        .interner
+    let owned = interner
         .get(&object.id)
-        .zip(sim.houses.get(&owner))
+        .zip(houses.get(&owner))
         .map_or(0, |(type_id, house)| {
             house
                 .tracking()
@@ -467,7 +521,7 @@ fn ai_build_limit_blocks(
     }
     let produced = rules
         .type_array_index(object.category, &object.id)
-        .zip(sim.houses.get(&owner))
+        .zip(houses.get(&owner))
         .map_or(0, |(index, house)| {
             house.produced_count(object.category, index)
         });
@@ -484,12 +538,12 @@ fn ai_build_limit_blocks(
 /// type: that is the manual's warning (`AI克隆生产`) that a building at its
 /// limit leaves the computer unable to build anything, not a recovery.
 fn clear_aibuild_limit_choice(
-    sim: &mut Simulation,
+    houses: &mut Houses,
     owner: InternedId,
     object: &ObjectType,
     npatch: bool,
 ) {
-    let Some(house) = sim.houses.get_mut(&owner) else {
+    let Some(house) = houses.get_mut(&owner) else {
         return;
     };
     match UnitChoiceKind::of(object.category, object.naval, npatch) {
@@ -531,21 +585,19 @@ impl AiPlacementTimer {
 /// (`0x004486DF..0x00448701`): the building's factory is abandoned, its
 /// object refunded and destroyed, and deleted.
 pub(crate) fn detach_all(
-    sim: &mut Simulation,
-    rules: &RuleSet,
+    call_follow_ups: &mut CallFollowUps,
+    production: &ProductionState,
     building: u64,
-    effects: &mut FrameEffects<'_>,
 ) {
-    let Some(factory) = sim.production.factories().building_factory(building) else {
+    let Some(factory) = production.factories().building_factory(building) else {
         return;
     };
     let owner = factory.owner();
     abandon_production(
-        sim,
-        rules,
+        call_follow_ups,
+        production,
         FactoryHolder::Building(building),
         owner,
-        effects,
     );
 }
 

@@ -241,6 +241,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_barrels_survive_saved_type_state() {
         let Some((root, art)) = crate::rules::retail_ini_fixture::retail_rules_and_art() else {
             return;

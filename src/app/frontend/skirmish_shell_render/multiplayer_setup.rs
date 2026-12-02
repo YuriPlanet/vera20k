@@ -27,6 +27,7 @@ use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
 use crate::render::batch::SpriteInstance;
 use crate::render::hud_paint::Material;
+use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_text;
 use crate::render::skirmish_shell_chrome::{SkirmishShellChromeAtlas, SkirmishShellChromeEntry};
 use crate::ui::multiplayer_setup::*;
@@ -171,15 +172,32 @@ pub(crate) fn render_multiplayer_setup(
     let ui = frontend.multiplayer_setup.as_ref().expect("active setup");
     let atlas = frontend.skirmish_shell_chrome.as_ref().expect("setup art");
     let font = &renderer.bit_font;
-    let mut art =
-        super::launcher_options::launcher_background_instances(atlas, width, height, scale);
+    let chrome_layout = crate::ui::skirmish_shell::compute_layout_on(scale, width, height);
+    // VERA's room with the other wide menus shows the player's picture in
+    // place of its stretched background.
+    let pictured = frontend.wide_menus
+        && layout.roster
+        && scale.dialog_rect().x > 0
+        && (atlas.wide_pictures)
+            .get(&renderer.gpu, &renderer.batch_renderer, WidePage::Skirmish)
+            .is_some();
+    let mut art = if pictured {
+        let mut art = super::launcher_options::wide_panel_instances(atlas, &chrome_layout);
+        if !leaving {
+            super::modals::push_wide_shades(&mut art, atlas, &[layout.wide_ground()]);
+        }
+        art
+    } else {
+        super::launcher_options::launcher_background_instances(atlas, width, height, scale)
+    };
     // LAN 0xBB/BC/BD and WOL C2/C9 follow the persisted shell style, like
     // offline Skirmish: 72CF40's Cooperative setup art under Original YR Style,
     // the RA2 MNSCRN pair by default.
-    if let Some(background) = atlas.lan_background(
-        view.page().dialog.0,
-        if scale.is_unscaled() { width } else { 800 },
-    ) {
+    let background_width = if scale.is_unscaled() { width } else { 800 };
+    if let Some(background) = atlas
+        .lan_background(view.page().dialog.0, background_width)
+        .filter(|_| !pictured)
+    {
         if scale.is_unscaled() {
             push_entry_native(
                 &mut art,
@@ -203,8 +221,7 @@ pub(crate) fn render_multiplayer_setup(
     // BC/BD share 102's D5/D6 = 1/1 chrome (6228E4..62298A).
     // Parent paint622130/622145 adds SDTP frame1 (72E8C0) and SDMPBTN
     // frame0 (72E860); slide6071E0 temporarily owns those panel draws.
-    let chrome_layout = crate::ui::skirmish_shell::compute_layout_on(scale, width, height);
-    if layout.roster {
+    if layout.roster && !pictured {
         push_room_spread(
             &mut art,
             atlas,
@@ -235,6 +252,9 @@ pub(crate) fn render_multiplayer_setup(
     let mut texts = Vec::new();
     let mut overlay = ShellFrameOverlay {
         smooth_art: persistence.smooth_online_menus(frontend.native_shell_ui),
+        wide_background: pictured.then(|| {
+            super::launcher_options::wide_background(WidePage::Skirmish, &chrome_layout)
+        }),
         ..Default::default()
     };
     let sized =

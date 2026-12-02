@@ -27,9 +27,19 @@ mod stats;
 mod update;
 
 #[cfg(feature = "phobos")]
+pub(crate) use combat::apply_unkillable_clamp;
+#[cfg(feature = "phobos")]
+pub(crate) use combat::attach_effect_armor_multiplier;
+#[cfg(feature = "phobos")]
+pub(crate) use combat::weapon_attach_effects_allow;
+#[cfg(feature = "phobos")]
 pub(crate) use stats::PhobosStatMultipliers;
-#[cfg(all(test, tests_sim_a_b, feature = "phobos"))]
-pub(crate) use update::DiscardFacts;
+#[cfg(feature = "phobos")]
+pub(crate) use update::phobos_attach_effects_on_owner_change;
+#[cfg(feature = "phobos")]
+pub(crate) use update::record_phobos_attach_damage;
+#[cfg(feature = "phobos")]
+pub(crate) use update::record_phobos_attach_firing;
 
 /// `AttachEffectClass`'s constructor arguments, as the attach sites supply
 /// them (`AEAttachParams`).
@@ -256,11 +266,6 @@ impl AttachEffectInstance {
     #[cfg(feature = "phobos")]
     pub fn is_flagged_discarded(&self) -> bool {
         self.should_be_discarded
-    }
-
-    #[cfg(feature = "phobos")]
-    pub(crate) fn mark_discarded(&mut self) {
-        self.should_be_discarded = true;
     }
 
     #[cfg(feature = "phobos")]

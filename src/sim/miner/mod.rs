@@ -14,7 +14,9 @@ pub mod miner_dock;
 pub(crate) mod miner_system;
 pub(crate) mod ore_scan;
 mod refinery_dock;
+mod store;
 pub(crate) use refinery_dock::UnloadImage;
+pub(crate) use store::MinerStore;
 
 #[cfg(all(test, tests_sim_h_o))]
 #[path = "outbound_drive_tests.rs"]
@@ -31,6 +33,10 @@ mod no_ore_park_tests;
 #[cfg(all(test, tests_sim_h_o))]
 #[path = "refinery_reach_tests.rs"]
 mod refinery_reach_tests;
+
+#[cfg(all(test, tests_sim_h_o))]
+#[path = "store_tests.rs"]
+mod store_tests;
 
 pub(crate) use self::harvest_mission::mission_harvest;
 pub(crate) use self::miner_system::extract_bale;
@@ -204,9 +210,9 @@ impl Default for MinerConfig {
     }
 }
 
-/// A harvester's hold and latches. `sim::miner` writes them; everyone else
-/// reads.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+/// A harvester's hold and latches. [`MinerStore`] owns the records; the
+/// entity's box is its derived read/save cache.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Miner {
     kind: MinerKind,
     // NOTE: the FSM cursor (`state`) retired from this struct at the
@@ -289,23 +295,11 @@ impl Miner {
     /// Ares10043740 changes the live Type without reconstructing Unit storage.
     /// Unit Harvest73E5E0 reads the new Type's Storage (+800); only VERA's
     /// derived role/capacity change, not its existing bales or unload state.
-    pub(crate) fn change_type_binding(slot: &mut Option<Box<Self>>, object: &ObjectType) {
-        let kind = miner_kind_for_object(object);
-        if slot.is_none() {
-            let Some(kind) = kind else { return };
-            *slot = Some(Box::new(Self::new(
-                kind,
-                &MinerConfig::default(),
-                object.storage.max(0) as u16,
-            )));
-        }
-        let miner = slot
-            .as_mut()
-            .expect("existing or newly represented storage");
-        miner.kind = kind.unwrap_or(MinerKind::Inactive);
+    pub(crate) fn rebind_type(&mut self, kind: Option<MinerKind>, object: &ObjectType) {
+        self.kind = kind.unwrap_or(MinerKind::Inactive);
         // The constructor's compatibility default is not a current-Type read:
         // a conversion to Storage=0 retains zero rather than a chassis default.
-        miner.capacity_bales = object.storage.max(0) as u16;
+        self.capacity_bales = object.storage.max(0) as u16;
     }
 
     /// The retired return-order refinery (see the field).

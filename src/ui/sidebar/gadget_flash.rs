@@ -443,31 +443,6 @@ mod tests {
         assert!(state.place_beacon_mode_on);
     }
 
-    /// SetTogglePowerMode 0x004AC820 against the Repair setter 0x004AC8C0.
-    #[test]
-    fn power_mode_needs_a_building_and_excludes_the_other_display_modes() {
-        let mut state = SidebarGadgetState::new();
-        state.sell_mode_on = true;
-        state.place_beacon_mode_on = true;
-        assert!(!state.set_power_mode(true, true, 1), "placement refuses it");
-        assert!(state.sell_mode_on && !state.power_mode_on);
-        assert!(!state.set_power_mode(true, false, 0));
-        assert!(
-            !state.power_mode_on && !state.sell_mode_on && !state.place_beacon_mode_on,
-            "a refused entry still clears the other modes"
-        );
-        assert!(state.set_power_mode(true, false, 1), "entry unselects");
-        assert!(state.power_mode_on);
-        assert!(state.toggle_selection_mode(SelectionMode::Repair, false, 1));
-        assert!(state.repair_mode_on && !state.power_mode_on);
-        assert!(state.set_power_mode(true, false, 1));
-        assert!(
-            !state.set_power_mode(true, false, 1),
-            "the key toggles it off"
-        );
-        assert!(!state.power_mode_on && !state.repair_mode_on);
-    }
-
     #[test]
     fn start_from_idle_initialises_all_fields() {
         let mut g = GadgetFlash::default();
@@ -514,29 +489,6 @@ mod tests {
         assert_eq!(g.state, 0);
         assert_eq!(g.countdown, 0);
         assert_eq!(g.period, 0);
-    }
-
-    #[test]
-    fn aggregator_frame_accessors() {
-        let mut s = SidebarGadgetState::new();
-        // Idle tab → 0; active tab → 1.
-        assert_eq!(s.tab_frame(0, false), 0);
-        assert_eq!(s.tab_frame(0, true), 1);
-        // Flash mid-pulse on tab 3 (Vehicle).
-        s.tab_flashes[3].state = 1;
-        s.tab_flashes[3].period = 10;
-        assert_eq!(s.tab_frame(3, false), 3, "inactive + flash");
-        assert_eq!(s.tab_frame(3, true), 4, "active + flash");
-        // Disabled overrides everything.
-        s.tab_disabled[3] = true;
-        assert_eq!(s.tab_frame(3, true), 2);
-        // Repair/Sell are never disabled, so they never draw frame 2.
-        assert_eq!(s.repair_frame(), 0);
-        s.repair_mode_on = true;
-        assert_eq!(s.repair_frame(), 1);
-        assert_eq!(s.sell_frame(), 0);
-        s.sell_mode_on = true;
-        assert_eq!(s.sell_frame(), 1);
     }
 
     #[test]

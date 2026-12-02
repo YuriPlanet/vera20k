@@ -259,7 +259,7 @@ pub(super) fn hash_entity_owed(
         latches.hash(hasher);
     }
     entity.native_unique_id().hash(hasher);
-    if let Some(manager) = entity.slave_manager.as_ref() {
+    if let Some(manager) = entity.slave_manager() {
         b"slave-manager-v209".hash(hasher);
         manager.hash(hasher);
     }
@@ -723,7 +723,7 @@ pub(super) fn hash_entity_owed(
     if entity.cloak_attached() {
         b"ares-attached-stealth-v1".hash(hasher);
     }
-    if let Some(cloak) = entity.cloak.as_ref() {
+    if let Some(cloak) = entity.cloak() {
         1u8.hash(hasher);
         cloak.state().hash(hasher);
         cloak.depth().hash(hasher);
@@ -860,7 +860,7 @@ pub(super) fn hash_entity_owed(
         0u8.hash(hasher);
     }
 
-    if let Some(ref miner) = entity.miner {
+    if let Some(miner) = entity.miner() {
         1u8.hash(hasher);
         // The FSM cursor retired from this block at the substate-
         // authority flip: it is MissionCom.handler_state, folded by
@@ -1005,7 +1005,7 @@ pub(super) fn hash_entity_owed(
     if entity.seldom.type_facts.spawned_non_missile_aircraft() {
         b"spawned-non-missile-aircraft".hash(hasher);
     }
-    if let Some(ref manager) = entity.spawn_manager {
+    if let Some(manager) = entity.spawn_manager() {
         1u8.hash(hasher);
         manager.hash(hasher);
     }
@@ -1016,7 +1016,7 @@ pub(super) fn hash_entity_owed(
     // CaptureManager capacity and MCNode order gate future fire/mission
     // decisions. As with SpawnManager, absent managers add no bytes so
     // worlds without a mind-control controller keep legacy hashes.
-    if let Some(ref manager) = entity.capture_manager {
+    if let Some(manager) = entity.capture_manager() {
         3u8.hash(hasher);
         manager.hash(hasher);
     }
@@ -1043,7 +1043,7 @@ pub(super) fn hash_entity_owed(
         entity.temporal.hash(hasher);
     }
     // A carried bomb (+38); an unbombed object folds nothing.
-    if let Some(bomb) = &entity.bomb {
+    if let Some(bomb) = entity.bomb() {
         0x38_u32.hash(hasher);
         bomb.hash(hasher);
     }

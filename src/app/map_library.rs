@@ -260,7 +260,7 @@ fn refresh_choose_map(
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
 ) {
-    let layout = crate::app::frontend::shell_layout::choose_map_layout(renderer, &frontend.screen);
+    let layout = crate::app::frontend::shell_layout::choose_map_layout(renderer, frontend);
     if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal.as_mut() {
         modal.set_online_categories(frontend.map_library.folders());
         modal.refresh(

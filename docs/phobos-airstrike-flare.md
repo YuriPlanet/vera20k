@@ -1,7 +1,8 @@
 # Optional Phobos airstrike flare
 
-Build with `--features phobos` to colour an airstrike's target line, its dot
-and the target's tint per TechnoType. The line also gets Phobos's depth fix.
+This Phobos feature is not ported yet, so no build has it. Once ported, it will
+colour an airstrike's target line, its dot and the target's tint per TechnoType.
+The line also gets Phobos's depth fix.
 
 ```ini
 [AudioVisual]                 ; rulesmd.ini

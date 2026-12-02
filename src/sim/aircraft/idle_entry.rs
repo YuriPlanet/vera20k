@@ -66,12 +66,20 @@
 //! arrival (`0x00709A6B` -> `0x006385C0`).
 
 use crate::rules::ruleset::RuleSet;
+use crate::sim::aircraft::airfield::aircraft_find_docking_bay;
+use crate::sim::aircraft::airfield::aircraft_nearest_friendly_airfield_cell;
 use crate::sim::components::NavTargetRef;
+use crate::sim::mission::authority::mission_ready_to_commence;
 use crate::sim::mission::{MissionId, MissionType};
-use crate::sim::radio::{self, RadioMessage, RadioPayload, RadioResponse};
+use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse};
+use crate::sim::team_script_vm::leave_team;
+use crate::sim::team_script_vm::team_has_entered_map;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 use crate::sim::world::display_layers::DisplayLayer;
+use crate::sim::world::entity_display_layer;
+use crate::sim::world::entity_object_type;
+use crate::sim::world::owner_is_human;
 
 #[cfg(all(test, tests_sim_a_b))]
 #[path = "idle_entry_tests.rs"]
@@ -377,7 +385,7 @@ fn enter_idle_mode_with(
     let Some(entity) = sim.substrate.entities.get(id) else {
         return false;
     };
-    let Some(object) = sim.entity_object_type(entity, rules) else {
+    let Some(object) = entity_object_type(&sim.interner, entity, rules) else {
         return false;
     };
     let landing = super::landing_base::landing_base(
@@ -385,10 +393,16 @@ fn enter_idle_mode_with(
         &sim.substrate.entities,
         Some((rules, &sim.interner)),
     );
-    let landed = sim.entity_display_layer(id, rules) == Some(DisplayLayer::GROUND)
+    let landed = entity_display_layer(
+        &sim.substrate.entities,
+        &sim.interner,
+        sim.map.resolved_terrain.as_ref(),
+        id,
+        rules,
+    ) == Some(DisplayLayer::GROUND)
         || crate::sim::movement::air_movement::current_fly_height(
             entity,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         ) <= landing
         || object.missile_spawn;
     let facts = IdleFacts {
@@ -399,7 +413,7 @@ fn enter_idle_mode_with(
             .passenger_role()
             .cargo()
             .is_some_and(|cargo| cargo.count() != 0),
-        human: sim.owner_is_human(entity.owner()),
+        human: owner_is_human(&sim.session, &sim.houses, entity.owner()),
         armed: crate::sim::combat::combat_weapon::is_armed(
             entity,
             object,
@@ -515,16 +529,31 @@ impl IdleHost for WorldIdle<'_> {
             .team_script_vm
             .team_of(self.id)
             .expect("asked of a team member");
-        self.sim.team_has_entered_map(team)
+        team_has_entered_map(&self.sim.substrate.entities, &self.sim.team_script_vm, team)
     }
 
     fn leave_team(&mut self) {
+        leave_team(
+            self.sim.object_placement_scope_depth(),
+            &mut self.sim.substrate.entities,
+            &mut self.sim.substrate.call_follow_ups,
+            &self.sim.session,
+            &mut self.sim.team_script_vm,
+            &self.sim.houses,
+            &mut self.sim.trigger_runtime,
+            self.id,
+            false,
+        );
         self.sim
-            .leave_team(self.id, false, self.rules, &mut self.frame_effects);
+            .apply_call_follow_ups(self.rules, &mut self.frame_effects);
     }
 
     fn target(&mut self) -> bool {
-        crate::sim::combat::target_present(self.entity().attack_target.target(), self.sim)
+        crate::sim::combat::target_present(
+            self.entity().attack_target.target(),
+            &self.sim.substrate.entities,
+            &self.sim.terrain_objects,
+        )
     }
 
     fn nav_com(&mut self) -> bool {
@@ -534,7 +563,7 @@ impl IdleHost for WorldIdle<'_> {
     fn in_air(&mut self) -> bool {
         crate::sim::movement::air_movement::is_high_flying(
             self.entity(),
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
             Some((self.rules, &self.sim.interner)),
         )
     }
@@ -550,19 +579,41 @@ impl IdleHost for WorldIdle<'_> {
     }
 
     fn find_dock(&mut self) -> Option<u64> {
-        self.sim
-            .aircraft_find_docking_bay(self.id, self.rules, &mut self.frame_effects)
+        aircraft_find_docking_bay(
+            self.sim.playfield_bounds(),
+            self.sim.playfield_size_height(),
+            &mut self.sim.substrate,
+            &self.sim.interner,
+            &self.sim.production,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &self.sim.house_alliances,
+            &mut self.sim.lifecycle_test_events,
+            &self.sim.houses,
+            self.sim.map.zone_grid.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
+            &self.sim.ares_tunnels,
+            self.id,
+            self.rules,
+        )
     }
 
     fn hello(&mut self, dock: u64) -> bool {
-        radio::transmit(
-            self.sim,
+        crate::sim::radio::transmit_object_message(
+            &mut self.sim.substrate,
+            &self.sim.interner,
+            &self.sim.house_alliances,
+            &self.sim.houses,
+            &self.sim.ares_tunnels,
+            &self.sim.terrain_objects,
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.session.binary_frame(),
+            &mut self.sim.lifecycle_test_events,
             self.id,
             dock,
             RadioMessage::Hello,
             RadioPayload::default(),
             self.rules,
-            &mut self.frame_effects,
         ) == RadioResponse::Roger
     }
 
@@ -571,9 +622,23 @@ impl IdleHost for WorldIdle<'_> {
     }
 
     fn assign_airfield(&mut self) {
-        let airfield = self
-            .sim
-            .aircraft_nearest_friendly_airfield_cell(self.id, self.rules);
+        let airfield = aircraft_nearest_friendly_airfield_cell(
+            self.sim.playfield_bounds(),
+            self.sim.playfield_size_height(),
+            &self.sim.substrate.occupancy,
+            &self.sim.substrate.raw_cell_occupation,
+            &self.sim.substrate.entities,
+            &self.sim.interner,
+            &self.sim.terrain_objects,
+            &self.sim.houses,
+            self.sim.map.zone_grid.as_ref(),
+            self.sim.map.path_grid.as_deref(),
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.map.overlay_grid.as_ref(),
+            self.sim.session.binary_frame(),
+            self.id,
+            self.rules,
+        );
         self.assign_destination(Some(airfield));
     }
 
@@ -587,10 +652,23 @@ impl IdleHost for WorldIdle<'_> {
     }
 
     fn queue(&mut self, mission: MissionType) {
-        super::queue_mission(&mut self.sim.substrate, self.id, mission);
+        crate::sim::mission::authority::queue_mission(
+            &mut self.sim.substrate.entities,
+            self.id,
+            mission,
+        );
     }
 
     fn ready(&mut self) -> bool {
-        self.sim.mission_ready_to_commence(self.id, self.rules)
+        mission_ready_to_commence(
+            &self.sim.substrate.occupancy,
+            &self.sim.substrate.entities,
+            &self.sim.interner,
+            &self.sim.houses,
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.session.binary_frame(),
+            self.id,
+            self.rules,
+        )
     }
 }

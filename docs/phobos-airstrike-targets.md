@@ -1,8 +1,9 @@
 # Optional Phobos airstrike target eligibility
 
-Build with `--features phobos` to choose which types an `Airstrike=` warhead
-may designate, independently of `CanC4=`, and to let the aircraft follow a
-non-building target instead of the cell it stood on.
+This Phobos feature is not ported yet, so no build has it. Once ported, it will
+choose which types an `Airstrike=` warhead may designate, independently of
+`CanC4=`, and to let the aircraft follow a non-building target instead of the
+cell it stood on.
 
 ```ini
 [SOMETECHNO]                  ; a TechnoType

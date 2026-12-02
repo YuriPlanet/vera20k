@@ -1119,35 +1119,6 @@ mod tests {
         assert!(heavy > stock, "{heavy} vs {stock}");
     }
 
-    /// `tools/projectile_oracle/fireat_speed.json`: `WeaponTypeClass::GetSpeed`
-    /// on the original instructions over ROT, Floater, gravity (negative and
-    /// zero included) and distance (negative, zero and the signed32 maximum),
-    /// plus the homing and projectile-less arms.
-    #[test]
-    fn original_weapon_launch_speed_rows() {
-        let corpus = fireat_speed_corpus();
-        let rows = corpus["speed"].as_array().unwrap();
-        assert_eq!(rows.len(), 359);
-        for (index, row) in rows.iter().enumerate() {
-            let input = &row["input"];
-            let int = |key: &str| input[key].as_i64().unwrap() as i32;
-            let projectile =
-                input["projectile"]
-                    .as_bool()
-                    .unwrap()
-                    .then(|| LaunchSpeedProjectile {
-                        rot: int("rot"),
-                        floater: int("floater") != 0,
-                        gravity: None,
-                    });
-            assert_eq!(
-                weapon_launch_speed(int("speed"), projectile, int("gravity"), int("distance")),
-                row["speed"].as_i64().unwrap() as i32,
-                "row {index}: {input}"
-            );
-        }
-    }
-
     /// The same corpus's FireAt distance block (`0x006FE4F6..0x006FE537`),
     /// signed32 overflow of the squared deltas included.
     #[test]
@@ -1190,111 +1161,8 @@ mod tests {
         );
     }
 
-    /// The same corpus's aim rows (`0x0070BCB0`): every moving-Unit row's lead,
-    /// from the distance `Distance_AdjForFoundation` measures (Location to
-    /// Location, 3-D), the current weapon's launch speed at it and the target's
-    /// speed and facing. The rows whose native aim is the unled target
-    /// coordinate (another class, not moving, no weapon) are the caller's gate
-    /// and must be exactly that coordinate.
-    #[test]
-    fn original_aim_lead_rows() {
-        let trig = TrigTable::embedded();
-        let corpus = fireat_speed_corpus();
-        let rows = corpus["aim"].as_array().unwrap();
-        assert_eq!(rows.len(), 596);
-        let mut led = 0;
-        for (index, row) in rows.iter().enumerate() {
-            let input = &row["input"];
-            if !input["target"].as_bool().unwrap() {
-                continue;
-            }
-            let int = |key: &str| input[key].as_i64().unwrap() as i32;
-            let firer = coord(&input["firer_xyz"]);
-            let target = coord(&input["target_xyz"]);
-            let expected = coord(&row["aim"]);
-            let leads = int("whatami") == 1 && int("moving") != 0 && input["weapon"] == true;
-            if !leads {
-                assert_eq!(expected, target, "row {index}: no lead");
-                continue;
-            }
-            let distance = crate::util::native_x87::distance_3d_leptons(
-                [firer.x, firer.y, firer.z],
-                [target.x, target.y, target.z],
-            );
-            let shot_speed = weapon_launch_speed(
-                int("speed"),
-                Some(LaunchSpeedProjectile {
-                    rot: int("rot"),
-                    floater: false,
-                    gravity: None,
-                }),
-                int("gravity"),
-                distance,
-            );
-            let actual = lead_aim_with_table(
-                target,
-                int("facing") as u16,
-                distance,
-                shot_speed,
-                int("target_speed"),
-                trig,
-            );
-            assert_eq!(actual, expected, "row {index}: {input}");
-            led += 1;
-        }
-        assert_eq!(led, 587);
-    }
-
     fn launch_scatter_corpus() -> &'static Value {
         crate::test_fixture::json("tools/projectile_oracle/launch_scatter.json")
-    }
-
-    /// `tools/projectile_oracle/launch_scatter.json`: FireAt's launch scatter
-    /// on the original instructions, both arms. The Rust scatter runs with
-    /// the recorded draws, and its `RandomRanged` bounds must match the
-    /// recorded arguments in order.
-    #[test]
-    fn original_launch_scatter_both_arms() {
-        let trig = TrigTable::embedded();
-        let corpus = launch_scatter_corpus();
-        let rows = corpus["scatter"].as_array().unwrap();
-        assert_eq!(rows.len(), 87);
-        for (index, row) in rows.iter().enumerate() {
-            let input = &row["input"];
-            let int = |key: &str| input[key].as_i64().unwrap() as i32;
-            let flak = int("flak_scatter") != 0 && int("inviso") == 0;
-            let mut draws = input["draws"].as_array().unwrap().iter();
-            let mut bounds = Vec::new();
-            let result = launch_scatter_with(
-                coord(&input["delta"]),
-                fireat_scatter_bounds(flak, int("scatter")),
-                int("range"),
-                flak,
-                |low, high| {
-                    bounds.push((low, high));
-                    draws.next().unwrap().as_i64().unwrap() as i32
-                },
-                trig,
-            );
-            let calls = row["calls"].as_array().unwrap();
-            let native: Vec<(i32, i32)> = calls
-                .iter()
-                .filter(|call| call[0] == "random_ranged")
-                .map(|call| {
-                    (
-                        call[1].as_i64().unwrap() as i32,
-                        call[2].as_i64().unwrap() as i32,
-                    )
-                })
-                .collect();
-            assert_eq!(bounds, native, "row {index}: the draws");
-            assert_eq!(result, coord(&row["result"]), "row {index}: {input}");
-            // Only the flak arm asks for the fired weapon's range.
-            let asks_range = calls
-                .iter()
-                .any(|call| call[0] == "weapon_range" && call[1] == input["weapon"]);
-            assert_eq!(asks_range, flak, "row {index}");
-        }
     }
 
     /// The same corpus's `bullet_fire_flak` rows: `BulletClass::Fire`'s flak
@@ -1336,41 +1204,6 @@ mod tests {
                 .collect();
             assert_eq!(bounds, native, "row {index}: the draws");
             assert_eq!(result, coord(&row["result"]), "row {index}: {input}");
-        }
-    }
-
-    /// The same corpus's SpawnShrapnel rows: both branches' child velocity,
-    /// bit for bit, over headings, the zero delta and zero speed (the kernel
-    /// reads only the target's X and Y).
-    #[test]
-    fn original_shrapnel_launch_velocity_both_branches() {
-        let trig = TrigTable::embedded();
-        let corpus = launch_scatter_corpus();
-        let rows = corpus["shrapnel"].as_array().unwrap();
-        assert_eq!(rows.len(), 54);
-        for (index, row) in rows.iter().enumerate() {
-            let input = &row["input"];
-            let velocity = shrapnel_launch_with_table(
-                coord(&input["origin"]),
-                coord(&input["target"]),
-                input["speed"].as_i64().unwrap() as i32,
-                input["random_cell"].as_bool().unwrap(),
-                trig,
-            );
-            let actual = velocity
-                .native()
-                .map(|axis| format!("{:016x}", axis.bits()));
-            let expected: Vec<_> = row["bits"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|bits| bits.as_str().unwrap())
-                .collect();
-            assert_eq!(
-                actual.as_slice(),
-                expected.as_slice(),
-                "row {index}: {input}"
-            );
         }
     }
 

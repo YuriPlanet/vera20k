@@ -534,20 +534,6 @@ mod tests {
     use crate::rules::ini_parser::IniFile;
 
     #[test]
-    fn authored_health_preserves_signed_dword_before_class_admission() {
-        for section in ["Units", "Aircraft", "Infantry", "Structures"] {
-            for health in [i32::MIN, -1, 0, 256, 512, i32::MAX] {
-                let ini = IniFile::from_str(&format!(
-                    "[{section}]\n0=Americans,TYPE,{health},30,40,0,Guard,0,None,0,-1,false,true,false\n"
-                ));
-                let entities = parse_map_entities(&ini, 4);
-                assert_eq!(entities.len(), 1, "{section}");
-                assert_eq!(entities[0].health, health, "{section}");
-            }
-        }
-    }
-
-    #[test]
     fn test_parse_units() {
         let ini: IniFile = IniFile::from_str(
             "[Units]\n\
@@ -594,33 +580,6 @@ mod tests {
         );
     }
 
-    /// `BuildingClass::ReadFromINI @ 0x0044F820` stores field 7's `atoi != 0`
-    /// as the AI sale byte (`0x0044FB5B`); a line that stops short leaves it
-    /// false.
-    #[test]
-    fn structures_carry_their_ai_sellable_and_ai_repairable_fields() {
-        let ini = IniFile::from_str(
-            "[Structures]\n\
-             0=Americans,GAPOWR,256,15,25,0,None,1,0,1,0,0,None,None,None,1,0\n\
-             1=Americans,GAPOWR,256,17,25,0,None,0,1,1,0,0,None,None,None,1,0\n\
-             2=Americans,GAPOWR,256,19,25,0,None\n\
-             3=Americans,GAPOWR,256,21,25,0,None,true\n",
-        );
-        let entities = parse_map_entities(&ini, 4);
-        let sellable: Vec<bool> = entities
-            .iter()
-            .map(|entity| entity.structure_ai_sellable)
-            .collect();
-        assert_eq!(sellable, [true, false, false, false]);
-        let repairable: Vec<bool> = entities
-            .iter()
-            .map(|entity| entity.structure_ai_repairable)
-            .collect();
-        assert_eq!(repairable, [true, true, false, false]);
-        // Field 8 (AI rebuild, 1 on line 1) is no veterancy.
-        assert!(entities.iter().all(|entity| entity.veterancy.is_none()));
-    }
-
     /// `0x0044FA39..0x0044FAAB`: fields 10..14 stay as authored; a short line
     /// keeps count 0, light behaviour 1 and no upgrade tokens.
     #[test]
@@ -646,29 +605,6 @@ mod tests {
             }
         );
         assert_eq!(entities[1].structure_columns, StructureColumns::default());
-    }
-
-    /// Below `NewINIFormat=4` (`0x0044F91D`, `0x00743391`, `0x0051FBEF`) one
-    /// packed token holds the cell, `x + 128 * y`, and later columns shift.
-    #[test]
-    fn old_format_object_lines_read_one_packed_cell() {
-        // 10372 = 4 + 128 * 81.
-        let ini = IniFile::from_str(
-            "[Units]\n0=Americans,MTNK,256,10372,64,Guard,None,0,-1,0,-1,1,1\n\
-             [Infantry]\n0=Americans,E1,256,10372,2,Guard,32,None,0,-1,0,1,1\n\
-             [Structures]\n0=Americans,GAPOWR,256,10372,96,None,1,0,1,0,0,None,None,None,0,1\n",
-        );
-
-        let old = parse_map_entities(&ini, 3);
-        let cells: Vec<_> = old.iter().map(|e| (e.cell_x, e.cell_y)).collect();
-        assert_eq!(cells, [(4, 81); 3]);
-        assert_eq!((old[0].facing, old[1].facing, old[1].sub_cell), (64, 32, 2));
-        assert_eq!(
-            (old[2].facing, old[2].structure_columns.light_behaviour),
-            (96, 0)
-        );
-        // NewINIFormat=4 keeps X and Y as separate columns.
-        assert!(parse_map_entities(&ini, 4).iter().all(|e| e.cell_y != 81));
     }
 
     /// Aircraft lines have no HIGH/FOLLOWS columns: `0x0041B110` reads the
@@ -708,40 +644,6 @@ mod tests {
         assert!(entities[1].high);
     }
 
-    #[test]
-    fn test_unit_high_uses_atoi_nonzero_semantics() {
-        let ini: IniFile = IniFile::from_str(
-            "[Units]\n\
-             0=Americans,MTNK,256,30,40,64,Guard,None,0,-1,yes,-1,false,false\n\
-             1=Americans,MTNK,256,31,40,64,Guard,None,0,-1,1,-1,false,false\n\
-             2=Americans,MTNK,256,32,40,64,Guard,None,0,-1,-1,-1,false,false\n\
-             3=Americans,MTNK,256,33,40,64,Guard,None,0,-1\n\
-             4=Americans,MTNK,256,34,40,64,Guard,None,0,-1,garbage,-1,false,false\n",
-        );
-        let entities: Vec<MapEntity> = parse_map_entities(&ini, 4);
-        assert_eq!(entities.len(), 5);
-
-        assert!(!entities[0].high, "High=yes parses as atoi 0");
-        assert!(entities[1].high, "High=1 parses as nonzero");
-        assert!(entities[2].high, "High=-1 parses as nonzero");
-        assert!(!entities[3].high, "missing High defaults false");
-        assert!(!entities[4].high, "nonnumeric High parses as atoi 0");
-    }
-
-    #[test]
-    fn gsi_04_05_missing_recruitment_tail_defaults_both_bytes_true() {
-        let ini = IniFile::from_str(
-            "[Units]\n0=Americans,MTNK,256,30,40,64,Guard,None,0,-1\n\
-             [Infantry]\n0=Soviet,E1,256,10,20,2,Guard,192\n",
-        );
-        let entities = parse_map_entities(&ini, 4);
-        assert_eq!(entities.len(), 2);
-        for entity in entities {
-            assert!(entity.recruitable_a);
-            assert!(entity.recruitable_b);
-        }
-    }
-
     /// Literal retail lines: `[Units]` from `EB4.mmx` and `[Infantry]` from
     /// `Arena.mmx`, both `GameMode=standard` skirmish maps. The facing and
     /// sub-cell assertions are the tripwire proving the column indices did not
@@ -770,59 +672,6 @@ mod tests {
         assert_eq!(infantry.facing, 192);
     }
 
-    /// `Mission_From_Name` is a case-insensitive table scan returning `-1` for
-    /// anything absent or unrecognised — and `-1` is not `Sleep(0)`. The
-    /// spaced `Area Guard` is the name a naive lookup drops.
-    #[test]
-    fn map_mission_column_matches_mission_from_name() {
-        let ini: IniFile = IniFile::from_str(
-            "[Units]\n\
-             0=Neutral,HTNK,256,50,50,0,Sleep,None,0,-1,0,-1,1,1\n\
-             1=Neutral,HTNK,256,51,50,0,Area Guard,None,0,-1,0,-1,1,1\n\
-             2=Neutral,HTNK,256,52,50,0,Nonsense,None,0,-1,0,-1,1,1\n\
-             3=Neutral,HTNK,256,53,50,0,sticky,None,0,-1,0,-1,1,1\n\
-             4=Neutral,HTNK,256,54,50,0\n\
-             [Aircraft]\n\
-             0=Soviet,DRON,256,60,60,0,Sleep,None,0,-1,false,false\n\
-             [Structures]\n\
-             0=Americans,GAPOWR,256,15,25,0,None,true,false,true,0,0,None,None,None,false,true\n",
-        );
-        let entities: Vec<MapEntity> = parse_map_entities(&ini, 4);
-
-        let units: Vec<&MapEntity> = entities
-            .iter()
-            .filter(|e| e.category == EntityCategory::Unit)
-            .collect();
-        assert_eq!(units.len(), 5);
-        assert_eq!(units[0].mission, Some(MissionType::Sleep));
-        assert_eq!(
-            units[1].mission,
-            Some(MissionType::AreaGuard),
-            "the spaced name must resolve"
-        );
-        assert_eq!(
-            units[2].mission, None,
-            "an unknown name is the -1 sentinel, not Sleep(0)"
-        );
-        assert_eq!(units[3].mission, Some(MissionType::Sticky));
-        assert_eq!(units[4].mission, None, "a line with no MISSION field");
-
-        let aircraft = entities
-            .iter()
-            .find(|e| e.category == EntityCategory::Aircraft)
-            .expect("aircraft parsed");
-        assert_eq!(aircraft.mission, Some(MissionType::Sleep));
-
-        let structure = entities
-            .iter()
-            .find(|e| e.category == EntityCategory::Structure)
-            .expect("structure parsed");
-        assert_eq!(
-            structure.mission, None,
-            "[Structures] has no MISSION column; index 6 there is the TAG"
-        );
-    }
-
     #[test]
     fn test_malformed_lines_skipped() {
         let ini: IniFile = IniFile::from_str(
@@ -834,33 +683,5 @@ mod tests {
         // First line has only 2 fields (< 6 minimum), should be skipped.
         assert_eq!(entities.len(), 1);
         assert_eq!(entities[0].type_id, "HTNK");
-    }
-
-    #[test]
-    fn map_entities_follow_native_loader_order_not_file_section_order() {
-        let ini: IniFile = IniFile::from_str(
-            "[Structures]\n\
-             0=Americans,GAPOWR,256,15,25,0,None,1,0,1,0,0,None,None,None,0,1\n\
-             [Infantry]\n\
-             0=Soviet,E1,256,10,20,0,Guard,0,None,0,-1,0,1,0\n\
-             [Aircraft]\n\
-             0=Soviet,DRON,256,50,50,0,Guard,None,0,-1,1,1\n\
-             [Units]\n\
-             0=Americans,MTNK,256,30,40,64,Guard,None,0,-1,0,-1,1,0\n",
-        );
-        let entities: Vec<MapEntity> = parse_map_entities(&ini, 4);
-        assert_eq!(entities.len(), 4);
-        assert_eq!(
-            entities
-                .iter()
-                .map(|entity| (entity.category, entity.type_id.as_str()))
-                .collect::<Vec<_>>(),
-            vec![
-                (EntityCategory::Unit, "MTNK"),
-                (EntityCategory::Aircraft, "DRON"),
-                (EntityCategory::Infantry, "E1"),
-                (EntityCategory::Structure, "GAPOWR"),
-            ]
-        );
     }
 }

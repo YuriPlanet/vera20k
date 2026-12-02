@@ -49,6 +49,7 @@ const OUTSIDE_DATA_FILES: &[&str] = &[
     "assets/hva_file.rs",
     "assets/ima_adpcm.rs",
     "assets/mix_archive.rs",
+    "assets/mix_archive/external.rs",
     "assets/mix_crypto.rs",
     "assets/pal_file.rs",
     "assets/pcx_file.rs",
@@ -208,6 +209,12 @@ const PANIC_PINS: &[(&str, &str, usize, &str)] = &[
         "index",
         7,
         "binary search splits only after getting its midpoint entry; every entry range is checked against the archive length",
+    ),
+    (
+        "assets/mix_archive/external.rs",
+        "index",
+        1,
+        "a chunk read takes the smaller of a piece and the bytes the entry has left, and its buffer is the smaller of a piece and the whole entry",
     ),
     (
         "assets/mix_crypto.rs",
@@ -464,8 +471,8 @@ const PANIC_PINS: &[(&str, &str, usize, &str)] = &[
     (
         "net/live_commands/sequenced.rs",
         "expect",
-        5,
-        "the received time is set at the top of the same assembly step; `new` seats the local source in the roster; a desync names sources the assembler checked to be seated",
+        2,
+        "`new` seats the local source in the roster; a desync names sources the assembler checked to be seated",
     ),
     (
         "net/live_commands/sequenced.rs",
@@ -638,7 +645,7 @@ const PANIC_PINS: &[(&str, &str, usize, &str)] = &[
     (
         "rules/ini_parser.rs",
         "index",
-        23,
+        22,
         "slices at boundaries found in the same line and indices into its own entry lists",
     ),
     (

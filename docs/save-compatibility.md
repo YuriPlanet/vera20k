@@ -92,14 +92,34 @@ clear it while a Chrono Legionnaire is still erasing the object. Earlier
 layouts, including `0xD5A96CCA`, recover the state those games used from the
 stored erase head, Teleport departure flag and Ares building chronoshift flag.
 Its saves convert with no NPatch launch setting, which reads as Auto. The
-merged current writer's layout `0xC3475E7D` stores that setting beside the
-warp-out flag; a current save preserves which effect last wrote the flag.
+merged writer's layout `0xC3475E7D`, which v0.4.3 released, stores that
+setting beside the warp-out flag; a later save preserves which effect last
+wrote the flag.
 
-The `0xECCECCCB` writer adds the concurrent Lightning Storms' extra instances
-(`LightningStorm.more`, docs/lightning-storm-concurrency.md). Saves from the
-earlier layouts convert with the one storm those games played; the next ordinary
-save records the extra list, and the concurrency cap is re-read from the
-converted rules exactly as before.
+The `91a672bbb` writer's layout `0x990DEC1E` adds what Wasm modules set on a
+house's production (RFC 0001 0.3.0): each house's `IgnorePrerequisites` and
+`InstantProduction`, the rules a module changed during the match, and the
+types a `ProductionAllowed` answer let past the gates. v0.4.3 and older saves
+convert with all three empty, since no module had set them. It also stores the
+cell each unit's `SensorsSight=` circle sits at. Converted units have none, so
+the game looks for each circle at the unit's last Unlimbo or PerCell cell.
+
+The `3d1927ff9` writer's layout `0xD9EF86C1` adds VERA's
+[No Harvester Auto-Attack](no-harvester-auto-attack.md) match option
+(`GameOptions::no_harvester_auto_attack`). Every older save converts with it
+off, as those matches played.
+
+The sparse building-facts writer's layout `0xE0334F41` nests the six
+structure-only building facts at the same positional bytes, so every older
+writer's saves convert with no field edits and the six facts keep their order.
+
+The `384dc4046` writer's layout `0xB3B99F82` nests the world's MapClass
+fields, the zone grid through the smudges, in one `WorldMap` at the same
+positional bytes, so every older writer's saves convert with no field edits.
+
+The concurrent Lightning Storms writer's layout `0xD7451610` adds the extra
+storms (`LightningStorm::more`, [concurrent storms](lightning-storm-concurrency.md)).
+Every older save converts with none, as those games played one storm.
 
 Run the menu and compatibility tests with this command.
 

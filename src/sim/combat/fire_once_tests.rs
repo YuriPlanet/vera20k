@@ -10,6 +10,7 @@ use crate::sim::rng::{SimRng, trace_draws};
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::team_script_vm::{TeamScriptAction, TeamScriptDefinition, TeamTarget};
 use crate::sim::timer::CdTimer;
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::{Value, json};
 
 fn integer(value: &Value) -> i32 {
@@ -45,7 +46,7 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, Vec<u64>, [u64; 2], Opt
     crate::sim::arena_fixture::flat_arena(&mut sim, rules);
     // Keep the native world-lepton poses without granting this tail fixture
     // a claim about the original map's terrain or preceding placement.
-    let template = sim.resolved_terrain.as_ref().unwrap().cells()[0].clone();
+    let template = sim.map.resolved_terrain.as_ref().unwrap().cells()[0].clone();
     let cells = (0..128)
         .flat_map(|ry| (0..128).map(move |rx| (rx, ry)))
         .map(|(rx, ry)| {
@@ -61,7 +62,7 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, Vec<u64>, [u64; 2], Opt
     sim.session.set_map_width_for_test(128);
     sim.session.set_map_height_for_test(128);
     assert!(sim.rebuild_dynamic_navigation(rules));
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let owner = sim.interner.intern("Americans");
     sim.houses

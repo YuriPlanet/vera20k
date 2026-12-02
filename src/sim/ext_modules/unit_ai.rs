@@ -56,44 +56,57 @@
 use vera20k_wasm_ext::decide::{EVENT_IDLE_MISSION, EVENT_MISSION_STEP, MissionStepResult};
 
 use super::control::{destination_ref, target_fields};
+use super::decide::DecideAsk;
 use super::{ModuleEvent, Ref, cell_ref, decode_ref};
 use crate::rules::mission_data::MissionType;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::NavTargetRef;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::world::map_cell_in_bounds;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// `Mission` "none" (appendix 8.3).
 const NO_MISSION: i64 = 255;
 
-impl Simulation {
-    /// `IdleMission` for `id` (module docs): the mission to queue, `None`
-    /// for nothing; `native` without a decider.
-    pub(crate) fn module_idle_mission(
-        &mut self,
-        rules: &RuleSet,
-        id: u64,
-        native: Option<MissionType>,
-    ) -> Option<MissionType> {
-        if !self.trigger_runtime.module_decides(EVENT_IDLE_MISSION) {
-            return native;
-        }
-        let event = ModuleEvent::new(EVENT_IDLE_MISSION, id);
-        let value = native.map_or(NO_MISSION, |mission| i64::from(mission.id()));
-        let accept = |answer: i64| match answer {
-            NO_MISSION => Some(answer),
-            answer => u8::try_from(answer)
-                .ok()
-                .and_then(MissionType::from_id)
-                .map(|_| answer),
-        };
-        match self.decide_module_event(rules, &event, None, None, value, accept) {
-            None => native,
-            Some(NO_MISSION) => None,
-            Some(answer) => u8::try_from(answer).ok().and_then(MissionType::from_id),
-        }
+/// `IdleMission` for `id`, whose receiver queues `native` (module docs):
+/// the request, `None` without a decider ([`idle_mission_answer`]).
+pub(crate) fn idle_mission_ask(
+    trigger_runtime: &TriggerRuntime,
+    id: u64,
+    native: Option<MissionType>,
+) -> Option<DecideAsk<'static>> {
+    if !trigger_runtime.module_decides(EVENT_IDLE_MISSION) {
+        return None;
     }
+    let event = ModuleEvent::new(EVENT_IDLE_MISSION, id);
+    let value = native.map_or(NO_MISSION, |mission| i64::from(mission.id()));
+    let accept = |answer: i64| match answer {
+        NO_MISSION => Some(answer),
+        answer => u8::try_from(answer)
+            .ok()
+            .and_then(MissionType::from_id)
+            .map(|_| answer),
+    };
+    Some(DecideAsk::new(event, value, accept))
+}
 
+/// The mission to queue, `None` for nothing, once `IdleMission` answered
+/// `answer` (`None` when no link did) on the receiver's `native`.
+pub(crate) fn idle_mission_answer(
+    native: Option<MissionType>,
+    answer: Option<i64>,
+) -> Option<MissionType> {
+    match answer {
+        None => native,
+        Some(NO_MISSION) => None,
+        Some(answer) => u8::try_from(answer).ok().and_then(MissionType::from_id),
+    }
+}
+
+impl Simulation {
     /// `MissionStep` for `id`, whose `mission` body just returned `delay`
     /// and `queue` (module docs): applies the answer's target and
     /// destination and returns the mission to queue and the delay. Without
@@ -126,22 +139,28 @@ impl Simulation {
             }),
             delay,
         };
-        let (other, cell) = target_fields(self, target);
+        let (other, cell) = target_fields(&self.substrate.entities, target);
         let event = ModuleEvent {
             other,
             cell,
             value: i64::from(mission.id()),
             ..ModuleEvent::new(EVENT_MISSION_STEP, id)
         };
-        let mut area = native.to_bytes().to_vec();
-        let answer = self
-            .decide_module_area(rules, &event, 0, &mut area)
-            .and_then(|_| MissionStepResult::from_bytes(&area));
+        let ask = DecideAsk::new(event, 0, Some).with_area(native.to_bytes().to_vec());
+        let decided = self.decide(rules, ask);
+        let answer = decided
+            .answer
+            .and_then(|_| MissionStepResult::from_bytes(&decided.area));
         let Some(answer) = answer else {
             return (queue, delay);
         };
         if answer.target != native.target
-            && let Some(requested) = self.module_step_reference(answer.target)
+            && let Some(requested) = module_step_reference(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.entities,
+                answer.target,
+            )
         {
             let requested = requested.map(|at| match at {
                 NavTargetRef::Object { id: object } => TargetKind::Entity(object),
@@ -150,7 +169,12 @@ impl Simulation {
             let _ = self.assign_target_represented(id, requested, rules, effects);
         }
         if answer.destination != native.destination
-            && let Some(requested) = self.module_step_reference(answer.destination)
+            && let Some(requested) = module_step_reference(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.entities,
+                answer.destination,
+            )
         {
             let _ = self.assign_destination_represented(id, requested, rules, effects);
         }
@@ -175,20 +199,31 @@ impl Simulation {
         };
         (queue, delay)
     }
+}
 
-    /// A `MissionStepResult` target or destination: `Some(None)` for 0,
-    /// `Some(Some(_))` for a live object or an on-map cell, `None` for
-    /// anything else (the body's stands).
-    fn module_step_reference(&self, reference: i64) -> Option<Option<NavTargetRef>> {
-        match decode_ref(reference).ok()? {
-            None => Some(None),
-            Some(Ref::Object(object)) if self.entities().get(object).is_some() => {
-                Some(Some(NavTargetRef::object(object)))
-            }
-            Some(Ref::Cell { x, y }) if self.map_cell_in_bounds((x as i16, y as i16)) => {
-                Some(Some(NavTargetRef::cell(x, y)))
-            }
-            _ => None,
+/// A `MissionStepResult` target or destination: `Some(None)` for 0,
+/// `Some(Some(_))` for a live object or an on-map cell, `None` for
+/// anything else (the body's stands).
+fn module_step_reference(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    entities: &EntityStore,
+    reference: i64,
+) -> Option<Option<NavTargetRef>> {
+    match decode_ref(reference).ok()? {
+        None => Some(None),
+        Some(Ref::Object(object)) if entities.get(object).is_some() => {
+            Some(Some(NavTargetRef::object(object)))
         }
+        Some(Ref::Cell { x, y })
+            if map_cell_in_bounds(
+                playfield_bounds,
+                playfield_size_height,
+                (x as i16, y as i16),
+            ) =>
+        {
+            Some(Some(NavTargetRef::cell(x, y)))
+        }
+        _ => None,
     }
 }

@@ -232,6 +232,15 @@ pub(crate) fn install_world_presentation(
     match_state.match_presentation.bridge_atlas = assets.bridge_atlas;
     match_state.match_presentation.sidebar_cameo_atlas = assets.sidebar_cameo_atlas;
     match_state.match_presentation.sidebar_chrome = assets.sidebar_chrome;
+    // Android's Touch Controls box as the battle begins: the touch overlay,
+    // or the original sidebar and command bar, for the whole battle, so the
+    // layout never changes under the player. The overlay's battlefield fills
+    // the window; the original keeps the Options page's shape.
+    #[cfg(target_os = "android")]
+    {
+        crate::touch_hud::set_enabled(persistence.options_profile.touch_controls);
+        crate::app::App::sync_zoom_pass(platform, renderer, &persistence.options_profile);
+    }
     // The side's layout, the mod's with the player's own over it, sizes the
     // sidebar, and with it the battlefield, from the world's first frame.
     crate::app::presentation::player_layout::install(
@@ -347,11 +356,38 @@ pub(crate) fn install_world_presentation(
         live,
         map.lighting_events.as_deref(),
     );
+    match_state.match_presentation.minimap = build_minimap(renderer, match_state);
+    match_state.match_presentation.selection_overlay = Some(build_selection_overlay(
+        renderer,
+        match_state,
+        process_assets,
+    ));
+    // Phobos placement preview strips embed the active theater's palette and
+    // the local house colour; a map load invalidates them.
+    #[cfg(feature = "phobos")]
+    match_state
+        .match_presentation
+        .placement_preview_art
+        .borrow_mut()
+        .reset();
+    match_state.match_presentation.beacon_art =
+        build_beacon_art(renderer, frontend, match_state, process_assets);
+    match_state.match_presentation.shroud_buffer =
+        build_shroud_buffer(platform, renderer, frontend, match_state, process_assets);
+}
+
+/// The radar's minimap of the match's terrain, at the playfield the map
+/// holds now. Built when the world is installed and, in the browser, again on
+/// the device that replaces a lost WebGL context (`App::recover_graphics`).
+pub(crate) fn build_minimap(
+    renderer: &crate::app::renderer_state::RendererState,
+    match_state: &crate::app::match_runtime::state::MatchState,
+) -> Option<MinimapRenderer> {
     // Current MapClass authority, including restored/triggered LocalSize,
     // reaches camera and minimap before either route positions its view.
     let (playfield_bounds, playfield_revision) =
         crate::app::input::camera::playfield_presentation_authority(&match_state.sim_runtime);
-    let minimap = match_state
+    match_state
         .match_presentation
         .terrain_grid
         .as_ref()
@@ -378,8 +414,15 @@ pub(crate) fn install_world_presentation(
                 playfield_bounds,
                 playfield_revision,
             )
-        });
-    match_state.match_presentation.minimap = minimap;
+        })
+}
+
+/// The selection overlay with the match's interface pictures; see [`build_minimap`].
+pub(crate) fn build_selection_overlay(
+    renderer: &crate::app::renderer_state::RendererState,
+    match_state: &crate::app::match_runtime::state::MatchState,
+    process_assets: &crate::app::process_assets::ProcessAssets,
+) -> SelectionOverlay {
     // The interface pictures take `PictureSize=` from the match's art.
     let picture_sizes = match_state.sim_runtime.runtime().map_or(
         crate::render::interface_picture::PictureSizes::None,
@@ -387,12 +430,12 @@ pub(crate) fn install_world_presentation(
             crate::render::interface_picture::PictureSizes::Art(runtime.resources.rules.art())
         },
     );
-    match_state.match_presentation.selection_overlay = Some(SelectionOverlay::new(
+    let mut selection_overlay = SelectionOverlay::new(
         &renderer.gpu,
         &renderer.batch_renderer,
         process_assets.manager(),
         picture_sizes,
-    ));
+    );
     // Phobos DigitalDisplay `Shape=`/`Palette=` assets, retained once per match
     // like `DigitalDisplayTypeClass`'s SHP pointers.
     #[cfg(feature = "phobos")]
@@ -401,9 +444,8 @@ pub(crate) fn install_world_presentation(
             .sim_runtime
             .runtime()
             .map(|runtime| &runtime.resources.rules)
-        && let Some(overlay) = match_state.match_presentation.selection_overlay.as_mut()
     {
-        overlay.load_digital_display_shapes(
+        selection_overlay.load_digital_display_shapes(
             &renderer.gpu.device,
             &renderer.gpu.queue,
             &renderer.batch_renderer,
@@ -419,9 +461,8 @@ pub(crate) fn install_world_presentation(
             .sim_runtime
             .runtime()
             .map(|runtime| &runtime.resources.rules)
-        && let Some(overlay) = match_state.match_presentation.selection_overlay.as_mut()
     {
-        overlay.load_insignia_shapes(
+        selection_overlay.load_insignia_shapes(
             &renderer.gpu.device,
             &renderer.gpu.queue,
             &renderer.batch_renderer,
@@ -438,9 +479,8 @@ pub(crate) fn install_world_presentation(
             .runtime()
             .map(|runtime| &runtime.resources.rules)
         && rules.ares_form()
-        && let Some(overlay) = match_state.match_presentation.selection_overlay.as_mut()
     {
-        overlay.load_ares_bomb_images(
+        selection_overlay.load_ares_bomb_images(
             &renderer.gpu.device,
             &renderer.gpu.queue,
             &renderer.batch_renderer,
@@ -448,14 +488,16 @@ pub(crate) fn install_world_presentation(
             rules,
         );
     }
-    // Phobos placement preview strips embed the active theater's palette and
-    // the local house colour; a map load invalidates them.
-    #[cfg(feature = "phobos")]
-    match_state
-        .match_presentation
-        .placement_preview_art
-        .borrow_mut()
-        .reset();
+    selection_overlay
+}
+
+/// The beacons' art in each House's colours; see [`build_minimap`].
+pub(crate) fn build_beacon_art(
+    renderer: &crate::app::renderer_state::RendererState,
+    frontend: &crate::app::frontend::state::FrontendState,
+    match_state: &crate::app::match_runtime::state::MatchState,
+    process_assets: &crate::app::process_assets::ProcessAssets,
+) -> Option<crate::render::beacon_art::BeaconArt> {
     // Full_Init 687BB2 -> Init_BeaconArt 4309D0, after 68781F mounted the
     // side's MIX group; each row's ColorScheme is its House's (+0x16054),
     // whose Convert Init_Theater rebuilt from UNIT%s.PAL (534D77).
@@ -463,7 +505,7 @@ pub(crate) fn install_world_presentation(
         crate::app::presentation::sidebar_render::current_sidebar_side(frontend, match_state);
     let beacon_ares =
         crate::app::state::active_rules(frontend, match_state).is_some_and(|rules| rules.ares());
-    match_state.match_presentation.beacon_art = process_assets.manager().and_then(|assets| {
+    process_assets.manager().and_then(|assets| {
         let runtime = match_state.sim_runtime.runtime()?;
         let sim = &runtime.simulation;
         let colors = &match_state.match_presentation.house_color_map;
@@ -495,8 +537,18 @@ pub(crate) fn install_world_presentation(
             &ramps,
             crate::render::interface_picture::PictureSizes::Art(runtime.resources.rules.art()),
         ))
-    });
-    let shroud_buffer = process_assets.manager().and_then(|assets| {
+    })
+}
+
+/// The shroud and fog buffer over the map's cells; see [`build_minimap`].
+pub(crate) fn build_shroud_buffer(
+    platform: &crate::app::PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    frontend: &crate::app::frontend::state::FrontendState,
+    match_state: &crate::app::match_runtime::state::MatchState,
+    process_assets: &crate::app::process_assets::ProcessAssets,
+) -> Option<crate::render::shroud_buffer::ShroudBuffer> {
+    process_assets.manager().and_then(|assets| {
         let grid = match_state.sim_runtime.runtime()?.simulation.path_grid()?;
         let shp =
             crate::assets::shp_file::ShpFile::from_bytes(assets.get_ref("shroud.shp")?).ok()?;
@@ -525,8 +577,7 @@ pub(crate) fn install_world_presentation(
             [width, height],
         );
         Some(buffer)
-    });
-    match_state.match_presentation.shroud_buffer = shroud_buffer;
+    })
 }
 
 /// Complete StartScenario's successful ReadScenario boundary. Basic.Action
@@ -1029,6 +1080,14 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             // after the match builds it again
             // (`App::ensure_main_menu_shell_chrome`).
             state.frontend.main_menu_shell_chrome = None;
+            // VERA: the picture behind the match's menus, which the match
+            // keeps until it retires (`App::retire_finished_scenario`).
+            crate::app::frontend::skirmish_shell_render::prepare_in_game_pictures(
+                &state.renderer,
+                &mut state.frontend,
+                &state.match_state,
+                (state.platform.game_config.as_ref()).map(|config| config.paths.settings_dir()),
+            );
             if !initial_replay_effects.is_empty() {
                 crate::app::match_runtime::sim_tick::apply_trigger_effects(
                     state,

@@ -3,6 +3,7 @@
 use crate::map::cell_index::square_ring_cells;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::cell_passability_map;
 use crate::sim::cell_rect::{CellPassabilityArgs, CellRef, check_cell_passability};
 use crate::sim::find_nearby_cell::RADIUS_HARD_CAP;
 use crate::sim::intern::InternedId;
@@ -183,7 +184,12 @@ impl Simulation {
             let (Ok(rx), Ok(ry)) = (u16::try_from(x), u16::try_from(y)) else {
                 continue;
             };
-            let Some(cell) = self.resolved_terrain.as_ref().and_then(|t| t.cell(rx, ry)) else {
+            let Some(cell) = self
+                .map
+                .resolved_terrain
+                .as_ref()
+                .and_then(|t| t.cell(rx, ry))
+            else {
                 continue;
             };
             if !in_playfield(cell)
@@ -193,6 +199,7 @@ impl Simulation {
                     .is_empty_on_layer(rx, ry, MovementLayer::Ground)
                 || self.terrain_objects.cell_index().contains_key(&(rx, ry))
                 || self
+                    .map
                     .overlay_grid
                     .as_ref()
                     .and_then(|grid| grid.cell(rx, ry).overlay_id)
@@ -205,7 +212,12 @@ impl Simulation {
                 || !check_cell_passability(
                     &CellRef::Real(cell),
                     passability,
-                    &self.cell_passability_map(),
+                    &cell_passability_map(
+                        &self.substrate.raw_cell_occupation,
+                        self.map.zone_grid.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
+                    ),
                 )
                 .admits()
             {
@@ -263,13 +275,17 @@ mod tests {
             ScenarioGameMode::Wol,
             ScenarioGameMode::Campaign,
         ] {
-            sim.install_session_mode(mode);
+            crate::sim::world::install_session_mode(&mut sim.session, &mut sim.mapgen_rng, mode);
             assert_eq!(
                 sim.apply_skirmish_cheat(&SkirmishCheat::Money(10000), rules),
                 Err("VERA:CheatUnavailable")
             );
         }
-        sim.install_session_mode(ScenarioGameMode::Skirmish);
+        crate::sim::world::install_session_mode(
+            &mut sim.session,
+            &mut sim.mapgen_rng,
+            ScenarioGameMode::Skirmish,
+        );
         assert_eq!(
             sim.apply_skirmish_cheat(&SkirmishCheat::Money(i32::MAX), rules),
             Err("VERA:CheatFunds")
@@ -283,6 +299,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn spawn_keeps_the_vehicle_when_other_classes_share_its_rules_id() {
         let Some((retail, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;
@@ -310,6 +327,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn a_retail_skirmish_spawns_kirovs_aircraft_ships_and_infantry() {
         use crate::map::entities::EntityCategory;
         use crate::rules::terrain_rules::LandType;
@@ -381,6 +399,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn a_retail_skirmish_grants_credits_reveals_the_map_and_places_200_rhinos() {
         let Some((retail, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;

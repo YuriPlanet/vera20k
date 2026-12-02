@@ -66,115 +66,150 @@
 
 use vera20k_wasm_ext::decide::{EVENT_APPROACH_POINT, EVENT_PATH_FOUND, MAX_PATH_CELLS, PathCell};
 
+use super::decide::{DecideAsk, Decided};
 use super::{ModuleEvent, Ref, cell_ref, decode_ref};
-use crate::rules::ruleset::RuleSet;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::DriveCoord;
-use crate::sim::world::Simulation;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::world::map_cell_in_bounds;
 use crate::util::direction::{direction_delta, direction_from_delta};
 
-impl Simulation {
-    /// `PathFound` for Foot `id` searching toward `goal` (module docs):
-    /// `native` the found route's directions, `None` for no route. `None`
-    /// keeps the native result; `Some(None)` is no route; `Some(Some(_))`
-    /// the replacing route's directions.
-    pub(crate) fn module_path_found(
-        &mut self,
-        rules: &RuleSet,
-        id: u64,
-        goal: DriveCoord,
-        native: Option<&[i32]>,
-    ) -> Option<Option<Vec<i32>>> {
-        if !self.trigger_runtime.module_decides(EVENT_PATH_FOUND) {
+/// `PathFound` for Foot `id` searching toward `goal` (module docs), whose
+/// search found `native`, the route's directions (`None` for no route):
+/// the request, `None` without a decider or for a route with a tube step
+/// ([`path_found_answer`]).
+pub(crate) fn path_found_ask(
+    trigger_runtime: &TriggerRuntime,
+    entities: &EntityStore,
+    id: u64,
+    goal: DriveCoord,
+    native: Option<&[i32]>,
+) -> Option<DecideAsk<'static>> {
+    if !trigger_runtime.module_decides(EVENT_PATH_FOUND) {
+        return None;
+    }
+    let mut at = path_start(entities, id)?;
+    let mut cells = Vec::new();
+    for &direction in native.unwrap_or(&[]).iter().take(MAX_PATH_CELLS) {
+        // A tube step has no cell delta: not asked.
+        let (dx, dy) = direction_delta(u8::try_from(direction).ok()?)?;
+        at = (at.0 + dx, at.1 + dy);
+        cells.push(PathCell { x: at.0, y: at.1 });
+    }
+    let goal_cell = crate::sim::movement::coord_cell(goal);
+    let event = ModuleEvent {
+        cell: u16::try_from(goal_cell.0)
+            .ok()
+            .zip(u16::try_from(goal_cell.1).ok()),
+        value: cells.len() as i64,
+        at_subject: true,
+        ..ModuleEvent::new(EVENT_PATH_FOUND, id)
+    };
+    let area = cells.iter().flat_map(PathCell::to_bytes).collect();
+    Some(DecideAsk::new(event, cells.len() as i64, Some).with_area(area))
+}
+
+/// What `PathFound`'s answer `decided` makes of Foot `id`'s search result
+/// `native` (module docs): `None` keeps it; `Some(None)` is no route;
+/// `Some(Some(_))` the replacing route's directions.
+pub(crate) fn path_found_answer(
+    entities: &EntityStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    native: Option<&[i32]>,
+    decided: Decided,
+) -> Option<Option<Vec<i32>>> {
+    let count = usize::try_from(decided.answer?).ok()?;
+    if count == 0 {
+        // An empty native route stays one.
+        return match native {
+            Some(directions) if directions.is_empty() => None,
+            _ => Some(None),
+        };
+    }
+    let answered = PathCell::read_all(&decided.area, count)?;
+    let terrain = terrain?;
+    // Where the request started: a decision moves nothing.
+    let mut from = path_start(entities, id)?;
+    let mut directions = Vec::with_capacity(answered.len());
+    for cell in answered {
+        let on_map = u16::try_from(cell.x)
+            .ok()
+            .zip(u16::try_from(cell.y).ok())
+            .is_some_and(|(x, y)| terrain.cell(x, y).is_some());
+        if !on_map {
             return None;
         }
-        let entity = self.substrate.entities.get(id)?;
-        let start = (
-            i32::from(entity.position.rx()),
-            i32::from(entity.position.ry()),
-        );
-        let mut cells = Vec::new();
-        let mut at = start;
-        for &direction in native.unwrap_or(&[]).iter().take(MAX_PATH_CELLS) {
-            // A tube step has no cell delta: not asked.
-            let (dx, dy) = direction_delta(u8::try_from(direction).ok()?)?;
-            at = (at.0 + dx, at.1 + dy);
-            cells.push(PathCell { x: at.0, y: at.1 });
-        }
-        let goal_cell = crate::sim::movement::coord_cell(goal);
-        let event = ModuleEvent {
-            cell: u16::try_from(goal_cell.0)
-                .ok()
-                .zip(u16::try_from(goal_cell.1).ok()),
-            value: cells.len() as i64,
-            at_subject: true,
-            ..ModuleEvent::new(EVENT_PATH_FOUND, id)
-        };
-        let mut area: Vec<u8> = cells.iter().flat_map(PathCell::to_bytes).collect();
-        let answer = self.decide_module_area(rules, &event, cells.len() as i64, &mut area)?;
-        let count = usize::try_from(answer).ok()?;
-        if count == 0 {
-            // An empty native route stays one.
-            return match native {
-                Some(directions) if directions.is_empty() => None,
-                _ => Some(None),
-            };
-        }
-        let answered = PathCell::read_all(&area, count)?;
-        let terrain = self.resolved_terrain()?;
-        let mut from = start;
-        let mut directions = Vec::with_capacity(answered.len());
-        for cell in answered {
-            let on_map = u16::try_from(cell.x)
-                .ok()
-                .zip(u16::try_from(cell.y).ok())
-                .is_some_and(|(x, y)| terrain.cell(x, y).is_some());
-            if !on_map {
-                return None;
-            }
-            let direction = direction_from_delta(cell.x - from.0, cell.y - from.1)?;
-            directions.push(i32::from(direction));
-            from = (cell.x, cell.y);
-        }
-        Some(Some(directions))
+        let direction = direction_from_delta(cell.x - from.0, cell.y - from.1)?;
+        directions.push(i32::from(direction));
+        from = (cell.x, cell.y);
     }
+    Some(Some(directions))
+}
 
-    /// `ApproachPoint` for Foot `id` approaching `target`, whose search
-    /// chose `native` (module docs): the cell it heads for.
-    pub(crate) fn module_approach_point(
-        &mut self,
-        rules: &RuleSet,
-        id: u64,
-        target: TargetKind,
-        native: (i16, i16),
-    ) -> (i16, i16) {
-        if !self.trigger_runtime.module_decides(EVENT_APPROACH_POINT) {
-            return native;
+/// Foot `id`'s cell, where its route starts.
+fn path_start(entities: &EntityStore, id: u64) -> Option<(i32, i32)> {
+    let entity = entities.get(id)?;
+    Some((
+        i32::from(entity.position.rx()),
+        i32::from(entity.position.ry()),
+    ))
+}
+
+/// `ApproachPoint` for Foot `id` approaching `target`, whose search chose
+/// `native` (module docs): the request, `None` without a decider
+/// ([`approach_point_answer`]).
+pub(crate) fn approach_point_ask(
+    trigger_runtime: &TriggerRuntime,
+    entities: &EntityStore,
+    id: u64,
+    target: TargetKind,
+    native: (i16, i16),
+) -> Option<DecideAsk<'static>> {
+    if !trigger_runtime.module_decides(EVENT_APPROACH_POINT) {
+        return None;
+    }
+    let (Ok(x), Ok(y)) = (u16::try_from(native.0), u16::try_from(native.1)) else {
+        return None;
+    };
+    let native_ref = cell_ref(x, y);
+    let (other, target_cell) = super::control::target_fields(entities, Some(target));
+    let event = ModuleEvent {
+        other,
+        cell: Some((x, y)),
+        value: native_ref,
+        value2: target_cell.map_or(0, |(x, y)| cell_ref(x, y)),
+        at_subject: true,
+        ..ModuleEvent::new(EVENT_APPROACH_POINT, id)
+    };
+    Some(DecideAsk::new(event, native_ref, only_cell))
+}
+
+/// The cell a Foot heads for once `ApproachPoint` answered `answer` (`None`
+/// when no link did) on the chosen `native`.
+pub(crate) fn approach_point_answer(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    native: (i16, i16),
+    answer: Option<i64>,
+) -> (i16, i16) {
+    let Some(answer) = answer else {
+        return native;
+    };
+    match decode_ref(answer) {
+        Ok(Some(Ref::Cell { x, y }))
+            if map_cell_in_bounds(
+                playfield_bounds,
+                playfield_size_height,
+                (x as i16, y as i16),
+            ) =>
+        {
+            (x as i16, y as i16)
         }
-        let (Ok(x), Ok(y)) = (u16::try_from(native.0), u16::try_from(native.1)) else {
-            return native;
-        };
-        let native_ref = cell_ref(x, y);
-        let (other, target_cell) = super::control::target_fields(self, Some(target));
-        let event = ModuleEvent {
-            other,
-            cell: Some((x, y)),
-            value: native_ref,
-            value2: target_cell.map_or(0, |(x, y)| cell_ref(x, y)),
-            at_subject: true,
-            ..ModuleEvent::new(EVENT_APPROACH_POINT, id)
-        };
-        let Some(answer) =
-            self.decide_module_event(rules, &event, None, None, native_ref, only_cell)
-        else {
-            return native;
-        };
-        match decode_ref(answer) {
-            Ok(Some(Ref::Cell { x, y })) if self.map_cell_in_bounds((x as i16, y as i16)) => {
-                (x as i16, y as i16)
-            }
-            _ => native,
-        }
+        _ => native,
     }
 }
 

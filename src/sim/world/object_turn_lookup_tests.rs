@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+use crate::sim::world::sim_construction::resolve_type_handles;
 
 /// A tank and a power plant of one house on the flat arena.
 fn scene() -> (Simulation, RuleSet, u64, u64) {
@@ -18,7 +19,7 @@ fn scene() -> (Simulation, RuleSet, u64, u64) {
     let plant = sim
         .spawn_object("GAPOWR", "Americans", 16, 16, 0, &rules)
         .expect("power plant");
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     (sim, rules, tank, plant)
 }
 
@@ -67,13 +68,18 @@ fn walk_and_mech_skip_the_drive_ship_slope_lookup() {
         let mut entity = GameEntity::test_default(1, "WALK", "Americans", 0, 0);
         entity.locomotor = Some(LocomotorState::for_test_kind(kind));
         sim.substrate.entities.insert(entity);
-        *sim.resolved_terrain = Some(test_grid(1, 1, |rx, ry| {
+        *sim.map.resolved_terrain = Some(test_grid(1, 1, |rx, ry| {
             ResolvedTerrainCell::clear_for_test(rx, ry)
         }));
         sim.substrate.entities.focus(1);
 
         let before = sim.substrate.entities.lookups();
-        sim.sample_ground_locomotor_slope(1);
+        sample_ground_locomotor_slope(
+            &mut sim.substrate.entities,
+            sim.map.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            1,
+        );
         assert_eq!(
             sim.substrate.entities.lookups().0 - before.0,
             1,
@@ -135,7 +141,7 @@ fn the_object_record_stays_under_its_ceiling() {
         std::mem::size_of::<Seldom>(),
     );
     assert!(
-        main <= 1208 && seldom <= 840,
+        main <= 1176 && seldom <= 680,
         "GameEntity is {main} bytes and Seldom {seldom}"
     );
 }
@@ -151,7 +157,7 @@ struct Heard {
 impl crate::sim::world::SoundBoundary for Heard {
     fn consume(
         &mut self,
-        _: &Simulation,
+        _: crate::sim::world::ClientWorld<'_>,
         _: &RuleSet,
         events: &[crate::sim::world::SimSoundEvent],
     ) {
@@ -164,7 +170,7 @@ impl crate::sim::world::SoundBoundary for Heard {
 
     fn update_looping_sound(
         &mut self,
-        _: &Simulation,
+        _: crate::sim::world::ClientWorld<'_>,
         owner: u64,
         _: crate::sim::anim_class::AnimWorldCoord,
     ) {
@@ -184,11 +190,11 @@ fn a_buildings_turn_keeps_its_deliveries_and_takes_no_foot_tail() {
         let (mut sim, rules, _, plant) = scene();
         let mut smudges = crate::sim::smudge_grid::SmudgeGrid::new(32, 32);
         smudges.test_force_set(3, 4, Default::default());
-        *sim.smudge_grid = Some(smudges);
+        *sim.map.smudge_grid = Some(smudges);
         sim.dirty_cells.clear_tactical_for_test();
         (sim, rules, plant)
     };
-    let pending = |sim: &mut Simulation| sim.smudge_grid.as_mut().unwrap().drain_dirty();
+    let pending = |sim: &mut Simulation| sim.map.smudge_grid.as_mut().unwrap().drain_dirty();
 
     let (mut ai_only, rules, plant) = prepared();
     let mut heard = Heard::default();
@@ -242,7 +248,7 @@ fn a_fire_visit_without_a_target_keeps_its_deliveries() {
     let man = sim
         .spawn_object("E1", "Americans", 14, 14, 0, &rules)
         .expect("infantryman");
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     sim.substrate
         .entities
         .get_mut(man)
@@ -255,7 +261,7 @@ fn a_fire_visit_without_a_target_keeps_its_deliveries() {
     ] {
         let mut smudges = crate::sim::smudge_grid::SmudgeGrid::new(32, 32);
         smudges.test_force_set(cell.0, cell.1, Default::default());
-        *sim.smudge_grid = Some(smudges);
+        *sim.map.smudge_grid = Some(smudges);
         sim.dirty_cells.clear_tactical_for_test();
         let receipt = sim.commit_fire_visit(
             visit,
@@ -264,7 +270,14 @@ fn a_fire_visit_without_a_target_keeps_its_deliveries() {
             &mut crate::sim::world::FrameEffects::default(),
         );
         assert!(!receipt.bridge_state_changed && !receipt.structure_destroyed);
-        assert!(sim.smudge_grid.as_mut().unwrap().drain_dirty().is_empty());
+        assert!(
+            sim.map
+                .smudge_grid
+                .as_mut()
+                .unwrap()
+                .drain_dirty()
+                .is_empty()
+        );
         assert!(sim.dirty_cells.tactical_for_test().contains(&cell));
     }
     let man = sim.substrate.entities.get(man).unwrap();

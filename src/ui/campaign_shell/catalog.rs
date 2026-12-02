@@ -1,5 +1,7 @@
 //! The mission list supplied by an installed client, on the campaign dialog.
-use super::{CAMPAIGN_DIALOG, CAMPAIGN_PAGE, DIFFICULTY_MAX, DIFFICULTY_SLIDER};
+use super::{
+    CAMPAIGN_DIALOG, CAMPAIGN_LIST, CAMPAIGN_PAGE, DIFFICULTY_MAX, DIFFICULTY_SLIDER, LOAD_BUTTON,
+};
 use crate::assets::client_install::ClientCampaign;
 use crate::ui::movies_credits_shell::{family_list_selected, find_family_list};
 use crate::ui::shell::controller::DialogController;
@@ -9,8 +11,8 @@ use crate::ui::shell::page;
 use vera20k_gui::shell::list::list_box_rect;
 use vera20k_gui::{Key, NodeKind, NodeSpec, Prop, Value};
 
-pub(crate) const START: u16 = 0x40E;
-pub(crate) const LIST: u16 = 0x455;
+pub(crate) const START: u16 = LOAD_BUTTON;
+pub(crate) const LIST: u16 = CAMPAIGN_LIST;
 pub(crate) const GROUP: u16 = 0x40C;
 pub(crate) const DIFFICULTY_LABEL: u16 = 0x670;
 
@@ -56,7 +58,37 @@ pub(crate) fn layout(w: u32, h: u32) -> Layout {
     }
 }
 
+/// VERA's wide page, as [`super::compute_wide_layout`] has it.
+pub(crate) fn wide_layout(w: u32, h: u32) -> Option<Layout> {
+    let page = menu_page::compute_wide_layout(&PAGE, w, h)?;
+    let authored = layout(800, 600);
+    Some(Layout {
+        list: page.wide_content(authored.list),
+        group: page.wide_content(authored.group),
+        slider: page.wide_content(authored.slider),
+        difficulty: page.wide_content(authored.difficulty),
+        page,
+    })
+}
+
 impl Layout {
+    /// VERA: the wide page's grounds behind the heading, the list and,
+    /// where the mission has them, the difficulty's label and slider.
+    pub(crate) fn wide_grounds(&self, difficulty: bool) -> Vec<RectPx> {
+        let mut grounds = vec![self.group, self.list];
+        if difficulty {
+            let pad = self.difficulty.h / 4;
+            let y = self.difficulty.y - pad;
+            let h = self.slider.y + self.slider.h + pad - y;
+            grounds.push(RectPx {
+                y,
+                h,
+                ..self.difficulty
+            });
+        }
+        grounds
+    }
+
     fn rect(&self, id: u16, allow_difficulty: bool) -> Option<RectPx> {
         match id {
             LIST => Some(list_box_rect(self.list)),
@@ -227,5 +259,41 @@ mod tests {
             page::get(controller.gui(), root, DIFFICULTY_SLIDER, Prop::Visible),
             Some(&Value::Bool(true))
         );
+    }
+
+    /// The wide list keeps its size beside the panel, and its grounds stay
+    /// clear of each other and cover the slider.
+    #[test]
+    fn the_wide_mission_list_stays_beside_the_docked_panel() {
+        for (w, h) in [(1280, 720), (1366, 768), (1920, 1080), (1920, 1200)]
+            .into_iter()
+            .chain([(2560, 1440), (3440, 1440), (3840, 2160)])
+        {
+            let wide = wide_layout(w, h).unwrap();
+            assert!(wide.page.is_wide(), "{w}x{h}");
+            let panel_x = wide.page.right_panel.top.x;
+            let page = crate::ui::shell::geom::fit_window(w, h, layout);
+            let step = wide.page.scale.factor().ceil() as i32 + 1;
+            for (placed, centred) in [
+                (wide.list, page.list),
+                (wide.group, page.group),
+                (wide.slider, page.slider),
+                (wide.difficulty, page.difficulty),
+            ] {
+                assert!((placed.x - centred.x).abs() <= step, "{w}x{h}");
+                assert!((placed.w - centred.w).abs() <= 1, "{w}x{h}");
+                assert!(placed.x >= 0 && placed.x + placed.w < panel_x, "{w}x{h}");
+            }
+            assert_eq!(wide.wide_grounds(false), [wide.group, wide.list]);
+            let grounds = wide.wide_grounds(true);
+            for pair in grounds.windows(2) {
+                assert!(pair[0].y + pair[0].h <= pair[1].y, "{w}x{h}");
+            }
+            let (ground, slider) = (grounds[2], wide.slider);
+            assert!(ground.contains(slider.x, slider.y), "{w}x{h}");
+            assert!(ground.contains(slider.x + slider.w - 1, slider.y + slider.h - 1));
+            assert!(ground.y + ground.h <= wide.page.lower_strip.y, "{w}x{h}");
+        }
+        assert!(wide_layout(1024, 768).is_none() && wide_layout(800, 600).is_none());
     }
 }

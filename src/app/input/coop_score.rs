@@ -15,11 +15,15 @@ use crate::ui::shell::page::PageEvent;
 use crate::util::time::Instant;
 use winit::event::{KeyEvent, MouseButton};
 use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::Window;
 
-pub(crate) fn layout(gpu: &GpuContext) -> CoopScoreLayout {
+/// BC6, for painting and for the pointer alike; `wide` is
+/// [`FrontendState::wide_menus`].
+pub(crate) fn layout(gpu: &GpuContext, wide: bool) -> CoopScoreLayout {
     let (w, h) = shell_layout::shell_screen_size(gpu);
-    CoopScoreLayout::new(w as i32, h as i32, shell_layout::fills_window(gpu))
+    let (w, h) = (w as i32, h as i32);
+    wide.then(|| CoopScoreLayout::wide(w, h))
+        .flatten()
+        .unwrap_or_else(|| CoopScoreLayout::new(w, h, shell_layout::fills_window(gpu)))
 }
 
 /// BC6 owns the result screen while its page is open.
@@ -155,7 +159,7 @@ pub(crate) fn update_geometry(
     process_assets: &ProcessAssets,
 ) {
     if active(frontend) {
-        let layout = layout(&renderer.gpu);
+        let layout = layout(&renderer.gpu, frontend.wide_menus);
         sync(renderer, frontend, match_state, process_assets, &layout);
     }
 }
@@ -207,7 +211,7 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
     if state.frontend.coop_score_page.is_none() {
         return;
     }
-    let layout = layout(&state.renderer.gpu);
+    let layout = layout(&state.renderer.gpu, state.frontend.wide_menus);
     sync(
         &state.renderer,
         &mut state.frontend,
@@ -255,7 +259,7 @@ pub(crate) fn cursor_moved(
     process_assets: &ProcessAssets,
     sfx_player: &mut Option<SfxPlayer>,
 ) {
-    let layout = layout(&renderer.gpu);
+    let layout = layout(&renderer.gpu, frontend.wide_menus);
     pointer(
         renderer,
         frontend,
@@ -281,7 +285,7 @@ pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
     {
         return;
     }
-    let layout = layout(&state.renderer.gpu);
+    let layout = layout(&state.renderer.gpu, state.frontend.wide_menus);
     let controller = &state.frontend.shell_controller;
     let over =
         crate::ui::shell::menu_page::hovered_id(controller, COOP_SCORE_DIALOG).filter(|id| {
@@ -316,6 +320,9 @@ pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
 }
 
 /// The chat list's scrollbar repeat timer.
-pub(crate) fn poll(window: &Window, controller: &mut DialogController) -> Option<Instant> {
+pub(crate) fn poll(
+    window: &crate::app::state::PlatformWindow,
+    controller: &mut DialogController,
+) -> Option<Instant> {
     controller.poll_then(|| window.request_redraw())
 }

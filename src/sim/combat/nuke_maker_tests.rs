@@ -12,6 +12,7 @@ use crate::sim::projectile::{
     ProjectileDetonation, ProjectileDetonationReason, ProjectileTarget, ProjectileTrajectory,
 };
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::Value;
 
 fn int(value: &Value) -> i32 {
@@ -63,12 +64,12 @@ fn nuke_maker_matches_native() {
         );
         let level = u8::try_from(int(&row["cell_level"])).unwrap();
         let mut sim = Simulation::with_seed(3);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let owner = sim.interner.intern("Russians");
         sim.houses
             .register(HouseState::new(owner, 1, None, true, 0, 10));
-        *sim.resolved_terrain = Some(test_grid(80, 80, |x, y| ResolvedTerrainCell {
+        *sim.map.resolved_terrain = Some(test_grid(80, 80, |x, y| ResolvedTerrainCell {
             level: if (x, y) == cell { level } else { 0 },
             ..test_flat_cell(x, y)
         }));
@@ -113,7 +114,18 @@ fn nuke_maker_matches_native() {
             ),
             reason: ProjectileDetonationReason::ReachedTarget,
         };
-        nuke_maker(&mut sim, &rules, &detonation);
+        nuke_maker(
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.terrain_objects,
+            &mut sim.native_unique_ids,
+            &sim.projectiles,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            &rules,
+            &detonation,
+        );
+        sim.apply_call_follow_ups_for_test(&rules);
         let events = row["events"].as_array().unwrap();
         let construct = events.iter().find(|event| event[0] == "construct").unwrap();
         let fire = events.iter().find(|event| event[0] == "fire").unwrap();

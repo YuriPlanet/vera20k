@@ -39,7 +39,12 @@ fn cell_launch_aim_matches_original_fireat_and_bullet_fire() {
         cell.bridge_facts.raw_flags = input["flags"].as_u64().unwrap() as u32;
         // Derived walkability is deliberately absent: native reads raw 0x100.
         let terrain = ResolvedTerrainGrid::from_cells(32, 32, cells);
-        let z = attack_world_z_leptons(TargetKind::Cell(10, 20), &world, Some(&terrain));
+        let z = attack_world_z_leptons(
+            TargetKind::Cell(10, 20),
+            &world.substrate.entities,
+            &world.terrain_objects,
+            Some(&terrain),
+        );
         let expected = expected_coord(&row, "fireat_aim");
         assert_eq!(z, expected.z, "FireAt {input}");
         assert_eq!(
@@ -73,7 +78,7 @@ fn retail_grizzly_forcefire_freezes_the_native_cell_aim() {
                 owner, 0, None, true, 0, 10,
             ));
         let grid = crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         for (x, y) in [(10, 16), (10, 20)] {
             terrain.cell_mut_for_test(x, y).unwrap().level = 2;
         }

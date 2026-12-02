@@ -241,7 +241,7 @@ fn slave_conversions_reset_master_health_but_preserve_retained_slave_state() {
         sim.substrate
             .entities
             .get(master)
-            .and_then(|entity| entity.slave_manager.as_ref())
+            .and_then(|entity| entity.slave_manager())
             .map(|manager| manager.slaves().collect())
             .unwrap_or_default()
     };

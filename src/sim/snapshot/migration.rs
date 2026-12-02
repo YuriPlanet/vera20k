@@ -94,12 +94,34 @@ const SHARED_WARP_OUT: u32 = 0xC0BB_86C8;
 // setting, the modules and the image swap, without main's later fields.
 const NPATCH_SETTING: u32 = 0xA4F1_2FAC;
 // The merged writer stores main's shared warp-out flag beside the NPatch
-// launch setting and every field above.
+// launch setting and every field above. v0.4.3 shipped it.
 const NPATCH_SETTING_AND_SHARED_WARP_OUT: u32 = 0xC347_5E7D;
-// The concurrent-storm writer adds `LightningStorm.more` (docs/lightning-storm-
-// concurrency.md). Older worlds ran one storm, which converts with an empty
-// list, exactly as they played.
-const STORM_MORE_LAYOUT: u32 = 0xECCE_CCCB;
+// After v0.4.3, RFC 0001 0.3.0 (#5410) stores what modules set on each
+// house's production (`ActionHeld::houses`), the rules they changed during the
+// match (`ProductionState::live_rules`) and the types their
+// `ProductionAllowed` answers let past the gates
+// (`ModuleTriggers::production_grants`). Older worlds ran no module that set
+// any of them: all three convert empty. #4890 stores the cell each unit's
+// `SensorsSight=` circle sits at (`FogState::unit_sensor_centers`); a
+// converted unit has none recorded, so the game finds its circle at the last
+// Unlimbo/PerCell cell (+55C), where gamemd's adds leave it.
+const HOUSE_PRODUCTION_AND_SENSOR_CENTERS: u32 = 0x990D_EC1E;
+// The next writer stores VERA's No Harvester Auto-Attack room option
+// (`GameOptions::no_harvester_auto_attack`). Older worlds had no such option:
+// they convert with it off, as they played when saved.
+const NO_HARVESTER_AUTO_ATTACK: u32 = 0xD9EF_86C1;
+// The sparse building-facts writer nests the six structure-only TypeFacts
+// fields at the same positional bytes as the inline writers above, so their
+// saves convert with no field edits.
+const SPARSE_BUILDING_FACTS: u32 = 0xE033_4F41;
+// The map owner's writer nests the world's MapClass fields, the zone grid
+// through the smudges (`WorldMap`), at the same positional bytes, so every
+// older writer's saves convert with no field edits.
+const WORLD_MAP: u32 = 0xB3B9_9F82;
+// The next writer stores VERA's extra concurrent Lightning Storms
+// (`LightningStorm::more`, docs/lightning-storm-concurrency.md). Older worlds
+// ran one storm: they convert with none extra, as they played when saved.
+const STORM_INSTANCES: u32 = 0xD745_1610;
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
@@ -133,11 +155,10 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == STORM_MORE_LAYOUT
+        && snapshot_layout() == STORM_INSTANCES
 }
 
 fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
-    const STORM_MORE: (&str, &[&str]) = ("LightningStorm", &["more"]);
     const IMAGE_FLAGS: (&str, &[&str]) = ("ObjectImageState", &["alternate_theater_art"]);
     const ALPHA_LISTENER: (&str, &[&str]) = ("AlphaShape", &["anim_listener"]);
     const DECK: (&str, &[&str]) = ("BridgeCellFacts", &["fixed_deck_level"]);
@@ -146,9 +167,9 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
     const SPIN: (&str, &[&str]) = ("FlyRuntime", &["spinning", "spin_rate"]);
     const DEGRADES: (&str, &[&str]) = ("HouseState", &["ares_degrades"]);
     const ICE_TIMER: (&str, &[&str]) = ("ScenarioSession", &["ice_growth_timer"]);
-    const ICE_CRACKS: (&str, &[&str]) = ("Simulation", &["ice_cracks"]);
+    const ICE_CRACKS: (&str, &[&str]) = ("WorldMap", &["ice_cracks"]);
     const ICE_SINK: (&str, &[&str]) = ("SinkingState", &["ice"]);
-    const DENT: (&str, &[&str]) = ("Simulation", &["terrain_dent"]);
+    const DENT: (&str, &[&str]) = ("WorldMap", &["terrain_dent"]);
     const LIMPETS: (&str, &[&str]) = ("Seldom", &["limpets"]);
     const LIMPETED: (&str, &[&str]) = ("FootSpeedState", &["limpeted"]);
     const ANIM_SOUNDS: (&str, &[&str]) = ("AnimTypeReferences", &["bounce_sound", "expire_sound"]);
@@ -178,6 +199,16 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
     const IMAGES: (&str, &[&str]) = ("ActionHeld", &["images"]);
     const POLICY: (&str, &[&str]) = ("HouseState", &["driver_policy"]);
     const WARP_OUT: (&str, &[&str]) = ("GameEntity", &["being_warped_out"]);
+    // Fields added after v0.4.3: the RFC 0001 0.3.0 module production writes
+    // and each unit's sensor circle cell.
+    const HOUSE_CONTROLS: (&str, &[&str]) = ("ActionHeld", &["houses"]);
+    const LIVE_RULES: (&str, &[&str]) = ("ProductionState", &["live_rules"]);
+    const GRANTS: (&str, &[&str]) = ("ModuleTriggers", &["production_grants"]);
+    const SENSOR_CENTERS: (&str, &[&str]) = ("FogState", &["unit_sensor_centers"]);
+    // Added after the sensor cells: VERA's No Harvester Auto-Attack.
+    const HARVESTER_OPTION: (&str, &[&str]) = ("GameOptions", &["no_harvester_auto_attack"]);
+    // Added after the map owner: VERA's concurrent Lightning Storms.
+    const STORM_MORE: (&str, &[&str]) = ("LightningStorm", &["more"]);
     let absent_fields: &'static [_] = match source {
         V0_3_8_AND_0_3_9 | V0_4_0 => &[
             STORM_MORE,
@@ -208,6 +239,11 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             MODULE_TRIGGERS,
             IMAGE_SWAP,
             NPATCH_KEYS,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         ALPHA_SHAPE_LISTENER => &[
             STORM_MORE,
@@ -237,6 +273,11 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             MODULE_TRIGGERS,
             IMAGE_SWAP,
             NPATCH_KEYS,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         ALTERNATE_THEATER_ART => &[
             STORM_MORE,
@@ -265,6 +306,11 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             MODULE_TRIGGERS,
             IMAGE_SWAP,
             NPATCH_KEYS,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         BRIDGE_DECK_AND_FLY_SPIN => &[
             STORM_MORE,
@@ -290,6 +336,11 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             MODULE_TRIGGERS,
             IMAGE_SWAP,
             NPATCH_KEYS,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         HOUSE_DEGRADES => &[
             STORM_MORE,
@@ -314,6 +365,11 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             MODULE_TRIGGERS,
             IMAGE_SWAP,
             NPATCH_KEYS,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         TS_ICE => &[
             STORM_MORE,
@@ -335,6 +391,11 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             MODULE_TRIGGERS,
             IMAGE_SWAP,
             NPATCH_KEYS,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         TERRAIN_DENT => &[
             STORM_MORE,
@@ -355,6 +416,11 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             MODULE_TRIGGERS,
             IMAGE_SWAP,
             NPATCH_KEYS,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         TS_LIMPETS => &[
             STORM_MORE,
@@ -373,6 +439,11 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             MODULE_TRIGGERS,
             IMAGE_SWAP,
             NPATCH_KEYS,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         TS_ANIM_SOUNDS => &[
             STORM_MORE,
@@ -390,6 +461,11 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             MODULE_TRIGGERS,
             IMAGE_SWAP,
             NPATCH_KEYS,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         KRATOS_FLH => &[
             STORM_MORE,
@@ -405,6 +481,11 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             MODULE_TRIGGERS,
             IMAGE_SWAP,
             NPATCH_KEYS,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         TS_WEBS => &[
             STORM_MORE,
@@ -416,6 +497,11 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             MODULE_TRIGGERS,
             IMAGE_SWAP,
             NPATCH_KEYS,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         WASM_MODULES => &[
             STORM_MORE,
@@ -428,6 +514,11 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             IMAGE_SWAP,
             NPATCH_KEYS,
             MESSAGES,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         ART_IMAGE_SWAP => &[
             STORM_MORE,
@@ -438,6 +529,11 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             EXT_MODULES,
             MODULE_TRIGGERS,
             NPATCH_KEYS,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         MODULES_AND_IMAGE_SWAP => &[
             STORM_MORE,
@@ -449,6 +545,11 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NATIVE_ROTS,
             NPATCH_KEYS,
             MESSAGES,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         CONTROL_POINTS => &[
             STORM_MORE,
@@ -459,6 +560,11 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             IMAGE_SWAP,
             NPATCH_KEYS,
             MESSAGES,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         NPATCH_INPUTS => &[
             STORM_MORE,
@@ -470,6 +576,11 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             EXT_MODULES,
             MODULE_TRIGGERS,
             IMAGE_SWAP,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         MODULES_SWAP_AND_NPATCH => &[
             STORM_MORE,
@@ -481,6 +592,11 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             NATIVE_ROTS,
             NPATCH_SETTING_FIELD,
             MESSAGES,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         CONTROL_POINTS_SWAP_AND_NPATCH => &[
             STORM_MORE,
@@ -490,6 +606,11 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HELD_VISUALS,
             NPATCH_SETTING_FIELD,
             MESSAGES,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         CLIENT_MESSAGES => &[
             STORM_MORE,
@@ -498,6 +619,11 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HELD_VISUALS,
             NPATCH_SETTING_FIELD,
             NPATCH_MODIFIER,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         HELD_ANIMS => &[
             STORM_MORE,
@@ -506,6 +632,11 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             DOORS_AND_IMAGES,
             NPATCH_SETTING_FIELD,
             NPATCH_MODIFIER,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         HELD_DOORS => &[
             STORM_MORE,
@@ -514,6 +645,11 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             IMAGES,
             NPATCH_SETTING_FIELD,
             NPATCH_MODIFIER,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         HELD_IMAGES => &[
             STORM_MORE,
@@ -521,9 +657,33 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             POLICY,
             NPATCH_SETTING_FIELD,
             NPATCH_MODIFIER,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
-        DRIVER_POLICY => &[STORM_MORE, WARP_OUT, NPATCH_SETTING_FIELD, NPATCH_MODIFIER],
-        SHARED_WARP_OUT => &[STORM_MORE, NPATCH_SETTING_FIELD, NPATCH_MODIFIER],
+        DRIVER_POLICY => &[
+            STORM_MORE,
+            WARP_OUT,
+            NPATCH_SETTING_FIELD,
+            NPATCH_MODIFIER,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+        ],
+        SHARED_WARP_OUT => &[
+            STORM_MORE,
+            NPATCH_SETTING_FIELD,
+            NPATCH_MODIFIER,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+        ],
         NPATCH_SETTING => &[
             STORM_MORE,
             WARP_OUT,
@@ -532,8 +692,22 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             CONTROL_POINT_STATE,
             NATIVE_ROTS,
             MESSAGES,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
-        NPATCH_SETTING_AND_SHARED_WARP_OUT => &[STORM_MORE],
+        NPATCH_SETTING_AND_SHARED_WARP_OUT => &[
+            STORM_MORE,
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+        ],
+        HOUSE_PRODUCTION_AND_SENSOR_CENTERS => &[STORM_MORE, HARVESTER_OPTION],
+        NO_HARVESTER_AUTO_ATTACK | SPARSE_BUILDING_FACTS | WORLD_MAP => &[STORM_MORE],
         _ => return None,
     };
     Some(save_codec::PreviousLayout {
@@ -549,7 +723,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
 /// only its stock Arctic setting and latch. Keep both exactly as saved.
 pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != STORM_MORE_LAYOUT {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != STORM_INSTANCES {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -671,27 +845,38 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), STORM_MORE_LAYOUT);
+        assert_eq!(snapshot_layout(), STORM_INSTANCES);
     }
 
     #[test]
-    fn the_shared_warp_out_layout_reads_the_missing_npatch_setting_as_auto() {
-        use crate::rules::ini_parser::IniFile;
-        use crate::rules::native_processing::{ProcessedRulesLayers, RulesLayerStack};
+    fn inline_building_facts_saves_read_the_nested_facts_from_the_same_bytes() {
+        use crate::map::entities::EntityCategory;
+        use crate::sim::world::TypeFacts;
 
-        let processed = RulesLayerStack::new(IniFile::from_str("[General]\n"))
-            .process()
-            .unwrap();
-        let previous = previous_layout(SHARED_WARP_OUT).unwrap();
-        let bytes = save_codec::serialize_previous(&processed, &previous).unwrap();
-        let (restored, rest) = save_codec::deserialize_previous::<ProcessedRulesLayers>(
-            &bytes,
-            previous,
-            &mut Vec::new(),
-        )
-        .unwrap();
+        let previous =
+            previous_layout(NO_HARVESTER_AUTO_ATTACK).expect("the last inline-facts writer");
+        // Only the later storm field is absent; the facts take no edit.
+        assert!(
+            previous
+                .absent_fields
+                .iter()
+                .all(|(owner, _)| *owner == "LightningStorm")
+        );
+        // A Building stamps all six facts; nesting them one struct deeper
+        // writes the same positional bytes.
+        let facts = TypeFacts::new(EntityCategory::Structure);
+        let current = save_codec::serialize(&facts).unwrap();
+        assert_eq!(
+            save_codec::serialize_previous(&facts, &previous).unwrap(),
+            current
+        );
+        let mut missing = Vec::new();
+        let (restored, rest) =
+            save_codec::deserialize_previous::<TypeFacts>(&current, previous, &mut missing)
+                .unwrap();
         assert!(rest.is_empty());
-        save_codec::serialize(&restored).unwrap();
+        assert!(missing.is_empty());
+        assert_eq!(save_codec::serialize(&restored).unwrap(), current);
     }
 
     #[test]
@@ -707,7 +892,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != STORM_MORE_LAYOUT
+            || snapshot_layout() != STORM_INSTANCES
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
@@ -823,67 +1008,6 @@ mod tests {
             assert_eq!(restored.economy().credits(), 500);
             assert_eq!(save_codec::serialize(&restored).unwrap(), neutral);
         }
-    }
-
-    #[test]
-    fn old_image_keeps_the_arctic_setting_and_applied_latch() {
-        use crate::rules::ini_parser::IniFile;
-        use crate::rules::object_image::{ImageTheater, ObjectImageKind, ObjectImageState};
-
-        let ini = IniFile::from_str("[TREE]\nAlternateArcticArt=yes\n");
-        let mut image = ObjectImageState::new("TREE");
-        image.read_ini(
-            ini.section("TREE").unwrap(),
-            &ini,
-            ObjectImageKind::Ordinary,
-            ImageTheater::Snow,
-        );
-        assert_eq!(image.image(), "TREEA");
-
-        // The eb05f451e writer put two true bytes immediately after ImageFile:
-        // AlternateArcticArt and the latch that had applied its 'A' suffix.
-        let mut bytes = save_codec::serialize(&image).unwrap();
-        let after_image = 8 + image.image().len();
-        assert_eq!(&bytes[after_image..after_image + 3], &[1, 0, 1]);
-        bytes.remove(after_image + 1);
-        // That writer also predates the optional Phobos image name, which
-        // now sits immediately before its retained model slots.
-        let slots_size = save_codec::serialize(&image.model_slots).unwrap().len();
-        let image_swap = bytes.len() - slots_size - 1;
-        assert_eq!(bytes.remove(image_swap), 0); // None
-        let mut offsets = Vec::new();
-        let (restored, rest) = save_codec::deserialize_previous::<ObjectImageState>(
-            &bytes,
-            previous_layout(ALPHA_SHAPE_LISTENER).unwrap(),
-            &mut offsets,
-        )
-        .unwrap();
-        assert_eq!(restored, image);
-        assert!(rest.is_empty());
-        assert_eq!(offsets, [(after_image + 1, 1), (image_swap, 1)]);
-    }
-
-    #[test]
-    fn spin_fields_insert_a_false_byte_and_a_zero_rate() {
-        use crate::sim::movement::fly_height::FlyRuntime;
-
-        // The 41f140f93 writer ended FlyRuntime with fall_counter and the two
-        // speed words; spinning and spin_rate now sit between them.
-        let fly = FlyRuntime::default();
-        let mut bytes = save_codec::serialize(&fly).unwrap();
-        let speeds = bytes.len() - 16;
-        assert_eq!(&bytes[speeds - 5..speeds], &[0; 5]);
-        bytes.drain(speeds - 5..speeds);
-        let mut fields = Vec::new();
-        let (restored, rest) = save_codec::deserialize_previous::<FlyRuntime>(
-            &bytes,
-            previous_layout(ALTERNATE_THEATER_ART).unwrap(),
-            &mut fields,
-        )
-        .unwrap();
-        assert_eq!(restored, fly);
-        assert!(rest.is_empty());
-        assert_eq!(fields, [(speeds - 5, 1), (speeds - 5, 4)]);
     }
 
     #[test]

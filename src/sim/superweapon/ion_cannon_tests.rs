@@ -49,7 +49,7 @@ fn click_blasts_the_cell_centre_at_its_level() {
         sim.ion_blasts().collect::<Vec<_>>(),
         [([5248, 5248, 208], 0)]
     );
-    assert!(!super::super::is_charged(&sim, americans, sw));
+    assert!(!super::super::is_charged(&sim.super_weapons, americans, sw));
 
     step(&mut sim, &rules);
     assert!(sim.entities().get(tank).unwrap().health.current() < before);

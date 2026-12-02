@@ -2,18 +2,48 @@
 //! The surrounding Mark/Display pair belongs to lifecycle::complete_fly_phase.
 //! Native executable corpus: tools/spatial_oracle/fly_landing_phase.*.
 use super::{Simulation, display_layers::DisplayLayer};
-use crate::map::entities::EntityCategory;
 use crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
+use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::spawn_anim_at_world;
+use crate::sim::ares_tunnel::AresTunnels;
+use crate::sim::cell_kernel::nearest_cell_object;
+use crate::sim::cell_rect::cell_passability_map;
 use crate::sim::components::{DriveCoord, NavTargetRef};
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::hunter_seeker::acquire_hunter_seeker_target;
 use crate::sim::intern::StringInterner;
+use crate::sim::mission::authority::mission_queue_exact;
+use crate::sim::movement::ground_pose::set_object_height;
 use crate::sim::movement::{air_movement, ground_pose, locomotor::MovementLayer};
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
+use crate::sim::vision::RevealViewers;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::WorldMap;
+use crate::sim::world::aircraft_fire_location::fire_location_center;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::object_entry::aircraft_can_enter;
+use crate::sim::world::shroud_refresh::refresh_object_sight;
+use crate::sim::world::sim_combat_commit::receive_own_health_c4;
+use crate::sim::world::sim_map_services::map_size_diamond;
 use crate::util::fixed_math::SIM_ZERO;
 
 impl Simulation {
@@ -51,76 +81,140 @@ impl Simulation {
             sound_events.emit(super::SimSoundEvent::AircraftPhase { sound_id, world });
         }
     }
+}
 
-    pub(super) fn fly_building_at(&self, coord: DriveCoord) -> Option<u64> {
-        let requested = ((coord.x / 256) as i16, (coord.y / 256) as i16);
-        // Preserve the shared Dummy stamp made by MapAtCoord before lookup.
-        let (x, y) = self.resolved_terrain.as_ref().map_or(requested, |terrain| {
-            terrain.native_cell_coord(terrain.native_cell_identity(requested))
-        });
-        self.substrate
-            .occupancy
-            .first_building_on_layer(x as u16, y as u16, MovementLayer::Ground)
+/// Whether the hunter `id` holds a Target (`+0x2B4`), which its landing
+/// and Process block test before and after the search (1004D8A0).
+fn hunter_has_target(entities: &EntityStore, id: u64) -> bool {
+    entities
+        .get(id)
+        .is_some_and(|entity| entity.attack_target.target().is_some())
+}
+
+pub(super) fn fly_building_at(
+    occupancy: &OccupancyGrid,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    coord: DriveCoord,
+) -> Option<u64> {
+    let requested = ((coord.x / 256) as i16, (coord.y / 256) as i16);
+    // Preserve the shared Dummy stamp made by MapAtCoord before lookup.
+    let (x, y) = resolved_terrain.map_or(requested, |terrain| {
+        terrain.native_cell_coord(terrain.native_cell_identity(requested))
+    });
+    occupancy.first_building_on_layer(x as u16, y as u16, MovementLayer::Ground)
+}
+
+/// Ares 3.0 FlyLocomotionClass_UpdateLanding 1004D8A0 (hook 0x4CE85A)
+/// replaces a `HunterSeeker=` type's landing (to 0x4CE852): it never
+/// lands. Without a Target (+0x2B4) it asks Acquire_Hunter_Seeker_Target
+/// (Fly vt+0x94, [`crate::sim::hunter_seeker::acquire_hunter_seeker_target`]); when that
+/// finds one, the Fly stops landing (+0x51) and takes the type's flight
+/// level (vt+0xBC into +0x38), the hunter sends NotifyUnlink to its first
+/// contact (vt+0x274(3)), queues Attack (vt+0x1E8(1, 0)) and commences
+/// it (vt+0x1EC). Process (1004D7A0, hook 0x4CCB84) runs the same block.
+///
+/// Answers whether it asked. What the search leaves is left for the
+/// caller, which applies it and then calls
+/// [`Self::ares_hunter_seeker_resume`] for the rest of the block.
+pub(crate) fn ares_hunter_seeker_reacquire(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    rng: &mut crate::sim::rng::SimRng,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    if hunter_has_target(entities, id) {
+        return false;
     }
+    acquire_hunter_seeker_target(
+        entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        &mut *rng,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        id,
+        rules,
+    );
+    true
+}
 
-    /// Ares 3.0 FlyLocomotionClass_UpdateLanding 1004D8A0 (hook 0x4CE85A)
-    /// replaces a `HunterSeeker=` type's landing (to 0x4CE852): it never
-    /// lands. Without a Target (+0x2B4) it asks Acquire_Hunter_Seeker_Target
-    /// (Fly vt+0x94, [`Self::acquire_hunter_seeker_target`]); when that
-    /// finds one, the Fly stops landing (+0x51) and takes the type's flight
-    /// level (vt+0xBC into +0x38), the hunter sends NotifyUnlink to its first
-    /// contact (vt+0x274(3)), queues Attack (vt+0x1E8(1, 0)) and commences
-    /// it (vt+0x1EC). Process (1004D7A0, hook 0x4CCB84) runs the same block.
-    pub(crate) fn ares_hunter_seeker_reacquire(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        use crate::sim::mission::{MissionId, MissionType};
-        let has_target = |sim: &Self| {
-            sim.substrate
-                .entities
-                .get(id)
-                .is_some_and(|entity| entity.attack_target.target().is_some())
-        };
-        if has_target(self) {
-            return;
-        }
-        self.acquire_hunter_seeker_target(id, rules, frame_effects);
-        if !has_target(self) {
-            return;
-        }
-        let flight_level = self.substrate.entities.get(id).map_or(0, |entity| {
-            air_movement::type_flight_level(entity, Some((rules, &self.interner)))
-        });
-        if let Some(fly) = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .and_then(|entity| entity.locomotor.as_mut())
-            .and_then(|locomotor| locomotor.fly_runtime_mut())
-        {
-            fly.resume_hunt(flight_level);
-        }
-        crate::sim::radio::transmit_to_contact(
-            self,
-            id,
-            crate::sim::radio::RadioMessage::Break,
-            rules,
-            frame_effects,
-        );
-        let frame = self.session.binary_frame();
-        let _ = self.mission_queue_exact(
-            id,
-            MissionId::from_known(MissionType::Attack),
-            0,
-            frame,
-            &crate::sim::mission::authority::LiveReadyInputProvider { rules },
-        );
-        let _ = self.substrate.mission_commence_exact(id, frame);
+/// The rest of [`Self::ares_hunter_seeker_reacquire`]'s block once what
+/// the search left is applied: with a Target now, the Fly stops landing
+/// and takes the flight level, the hunter sends NotifyUnlink to its
+/// first contact, and queues and commences Attack (1004D8A0).
+pub(crate) fn ares_hunter_seeker_resume(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_tunnels: &AresTunnels,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) {
+    use crate::sim::mission::{MissionId, MissionType};
+    if !hunter_has_target(&substrate.entities, id) {
+        return;
     }
+    let flight_level = substrate.entities.get(id).map_or(0, |entity| {
+        air_movement::type_flight_level(entity, Some((rules, interner)))
+    });
+    if let Some(fly) = substrate
+        .entities
+        .get_mut(id)
+        .and_then(|entity| entity.locomotor.as_mut())
+        .and_then(|locomotor| locomotor.fly_runtime_mut())
+    {
+        fly.resume_hunt(flight_level);
+    }
+    crate::sim::radio::transmit_object_message_to_contact(
+        &mut *substrate,
+        interner,
+        alliances,
+        houses,
+        ares_tunnels,
+        terrain_objects,
+        map.resolved_terrain.as_ref(),
+        binary_frame,
+        &mut *lifecycle_test_events,
+        id,
+        crate::sim::radio::RadioMessage::Break,
+        rules,
+    );
+    let frame = binary_frame;
+    let _ = mission_queue_exact(
+        &substrate.occupancy,
+        &mut substrate.entities,
+        interner,
+        houses,
+        map.resolved_terrain.as_ref(),
+        binary_frame,
+        id,
+        MissionId::from_known(MissionType::Attack),
+        0,
+        frame,
+        &crate::sim::mission::authority::LiveReadyInputProvider { rules },
+    );
+    let _ = substrate.mission_commence_exact(id, frame);
+}
 
+impl Simulation {
     /// Fly takeoff (`0x004CE696..0x004CE6DF`) and landing (`0x004CE8AF`)
     /// use height over the structural deck when the aircraft has reached it.
     /// The stock landing branch also subtracts the rise for OnBridge owners.
@@ -134,7 +228,9 @@ impl Simulation {
         if entity.on_bridge() && !landing {
             return height;
         }
-        let Some(terrain) = terrain else { return height };
+        let Some(terrain) = terrain else {
+            return height;
+        };
         let coord = ground_pose::position_world_coord(&entity.position);
         let cells = NativeCellQuery::canonical(terrain);
         let cell = cells.lookup_world(coord.x, coord.y);
@@ -143,7 +239,9 @@ impl Simulation {
         }
         let rise = match ground_pose::corrected_deck_z(terrain, cell) {
             Some(_) if entity.on_bridge() => return height,
-            Some(deck) => deck.wrapping_sub(ground_pose::query_ground_height(&cells, coord).unwrap_or(0)),
+            Some(deck) => {
+                deck.wrapping_sub(ground_pose::query_ground_height(&cells, coord).unwrap_or(0))
+            }
             None => crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS,
         };
         if height >= rise {
@@ -166,7 +264,35 @@ impl Simulation {
                 .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
                 .is_some_and(|object| object.hunter_seeker)
         {
-            self.ares_hunter_seeker_reacquire(id, rules, frame_effects);
+            if ares_hunter_seeker_reacquire(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &mut self.scenario_rng,
+                &self.house_alliances,
+                &self.houses,
+                &self.map,
+                id,
+                rules,
+            ) {
+                self.apply_call_follow_ups(rules, frame_effects);
+                ares_hunter_seeker_resume(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &self.houses,
+                    &self.map,
+                    &self.ares_tunnels,
+                    self.session.binary_frame(),
+                    id,
+                    rules,
+                );
+            }
             return;
         }
         let entity = self
@@ -174,7 +300,8 @@ impl Simulation {
             .entities
             .get(id)
             .expect("admitted Fly landing");
-        let height = Self::fly_bridge_relative_height(entity, self.resolved_terrain.as_ref(), true);
+        let height =
+            Self::fly_bridge_relative_height(entity, self.map.resolved_terrain.as_ref(), true);
         let object = self.interner.object_type(entity.type_ref(), rules);
         let dropship = object.is_some_and(|o| o.is_dropship);
         let carryall =
@@ -212,7 +339,12 @@ impl Simulation {
             .unwrap()
             .destination();
         let admitted = if airport_bound {
-            self.fly_building_at(destination).is_some_and(|building| {
+            fly_building_at(
+                &self.substrate.occupancy,
+                self.map.resolved_terrain.as_ref(),
+                destination,
+            )
+            .is_some_and(|building| {
                 self.substrate
                     .entities
                     .get(id)
@@ -223,10 +355,59 @@ impl Simulation {
             })
         } else {
             let cell = ((destination.x / 256) as i16, (destination.y / 256) as i16);
-            self.aircraft_can_enter(id, cell) == 0
+            aircraft_can_enter(
+                self.playfield_bounds(),
+                &self.substrate.entities,
+                &self.session,
+                &self.fog,
+                &self.team_script_vm,
+                self.map.resolved_terrain.as_ref(),
+                id,
+                cell,
+            ) == 0
         };
-        if !admitted && !self.retry_fly_landing(id, rules, frame_effects) {
-            return;
+        if !admitted {
+            match retry_fly_landing(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &mut self.sound_events,
+                self.map.zone_grid.as_ref(),
+                self.map.path_grid.as_deref(),
+                &self.map.resolved_terrain,
+                self.map.overlay_grid.as_ref(),
+                id,
+                rules,
+            ) {
+                LandingRetry::Moved => {}
+                LandingRetry::NoMap => return,
+                LandingRetry::NoCell => {
+                    // No cell near: `ReceiveDamage` of its own Health with
+                    // `C4Warhead=` (`0x004CEBC7`), then the Fly loses its
+                    // destination.
+                    receive_own_health_c4(
+                        &self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &mut self.interner,
+                        id,
+                        rules,
+                    );
+                    self.apply_call_follow_ups(rules, frame_effects);
+                    if let Some(state) = self
+                        .substrate
+                        .entities
+                        .get_mut(id)
+                        .and_then(|e| e.locomotor.as_mut())
+                        .and_then(|l| l.fly_runtime_mut())
+                    {
+                        state.clear_destination();
+                    }
+                    return;
+                }
+            }
         }
         let Some(entity) = self.substrate.entities.get_mut(id) else {
             return;
@@ -243,7 +424,7 @@ impl Simulation {
             let ground = ground_pose::ground_surface_z_at(
                 [coord.x, coord.y],
                 false,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 None,
             )
             .unwrap_or(0);
@@ -267,7 +448,30 @@ impl Simulation {
                     draw_flags: 0x600,
                     ..crate::sim::components::AnimClassSpawnDescriptor::new(name, rx, ry, sx, sy, z)
                 };
-                if let Err(error) = self.spawn_anim_at_world(rules, descriptor, world) {
+                if let Err(error) = spawn_anim_at_world(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    rules,
+                    descriptor,
+                    world,
+                ) {
                     log::debug!("landing animation [{animation}] did not construct: {error}");
                 }
             }
@@ -291,15 +495,16 @@ impl Simulation {
         }
         let coord = ground_pose::position_world_coord(&entity.position);
         //4CECAF queries the CURRENT cell again after refusal/effect callbacks.
-        if let Some(terrain) = self.resolved_terrain.as_ref() {
+        if let Some(terrain) = self.map.resolved_terrain.as_ref() {
             let cells = NativeCellQuery::canonical(terrain);
             let cell = cells.lookup_world(coord.x, coord.y);
             if cells.flags(cell) & BRIDGE_FLAG_STRUCTURAL != 0
-                && coord.z >= ground_pose::deck_surface_z(
-                    &cells,
-                    cell,
-                    ground_pose::query_ground_height(&cells, coord).unwrap_or(0),
-                )
+                && coord.z
+                    >= ground_pose::deck_surface_z(
+                        &cells,
+                        cell,
+                        ground_pose::query_ground_height(&cells, coord).unwrap_or(0),
+                    )
             {
                 self.substrate
                     .entities
@@ -309,7 +514,31 @@ impl Simulation {
                     .store(true);
             }
         }
-        self.set_object_height(id, base, rules, frame_effects);
+        set_object_height(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &self.interner,
+            &self.building_upgrade_art_names,
+            &self.session,
+            &self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.houses,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &mut self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            self.map.bridge_state.as_ref(),
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            id,
+            base,
+            rules,
+            frame_effects,
+        );
         self.substrate.aircraft_tracker_remove(id);
         let entity = self.substrate.entities.get_mut(id).unwrap();
         let fly = entity
@@ -323,8 +552,8 @@ impl Simulation {
         entity.foot_speed.set_speed_fraction(SIM_ZERO);
         Self::foot_neighbors_after_fly_landing(
             &mut self.substrate,
-            &self.resolved_terrain,
-            &mut self.overlay_grid,
+            &self.map.resolved_terrain,
+            &mut self.map.overlay_grid,
             id,
         );
         let entity = self.substrate.entities.get(id).unwrap();
@@ -338,7 +567,13 @@ impl Simulation {
         let current = ground_pose::position_world_coord(&entity.position);
         let same = ((destination.x / 256) as i16, (destination.y / 256) as i16)
             == ((current.x / 256) as i16, (current.y / 256) as i16);
-        if same || self.fly_building_at(destination) == entity.seldom.radio_contacts.slot(0) {
+        if same
+            || fly_building_at(
+                &self.substrate.occupancy,
+                self.map.resolved_terrain.as_ref(),
+                destination,
+            ) == entity.seldom.radio_contacts.slot(0)
+        {
             self.substrate
                 .entities
                 .get_mut(id)
@@ -349,295 +584,406 @@ impl Simulation {
                 .fly_runtime_mut()
                 .unwrap()
                 .finish_destination();
-            self.clear_landed_fly_destination(id, rules, frame_effects);
-        }
-    }
-
-    /// Landing4CEF6E -> null MoveTo -> AssignDestination(NULL,1). Both native
-    /// IsMoving inputs are now zero; Foot's Stop receiver returns immediately.
-    fn clear_landed_fly_destination(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        let entity = self.substrate.entities.get(id).unwrap();
-        if !air_movement::fly_coordinate_admitted(entity) {
-            self.clear_fly_foot_destination(id, rules, frame_effects);
-            return;
-        }
-        let current = ground_pose::position_world_coord(&entity.position);
-        let height = air_movement::current_fly_height(entity, self.resolved_terrain.as_ref());
-        let base = crate::sim::aircraft::landing_base::landing_base(
-            entity,
-            &self.substrate.entities,
-            Some((rules, &self.interner)),
-        );
-        let entity = self.substrate.entities.get_mut(id).unwrap();
-        let begin = entity
-            .locomotor
-            .as_mut()
-            .unwrap()
-            .fly_runtime_mut()
-            .unwrap()
-            .null_destination(current, height, base);
-        debug_assert!(!begin, "landed null MoveTo cannot request another landing");
-        self.clear_fly_foot_destination(id, rules, frame_effects);
-    }
-
-    /// The class setter's `vt+0x480(NULL, 1)` after a landing (`0x004CEF88`)
-    /// or on reaching the ground layer (`0x004CD2A0`'s layer arm), through
-    /// [`Simulation::assign_null_destination`].
-    fn clear_fly_foot_destination(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        self.assign_null_destination(id, rules, Some(rules.overlay_registry()), frame_effects);
-    }
-
-    /// `FootClass::IsLandZoneClear @ 0x004DDC60` (vt+0x550) for `destination`:
-    /// the cell under its physical center (vt+0x48), then height-aware
-    /// playfield, nearest ground-list Techno, Track/Normal passability and
-    /// other live aircraft whose NavCom is `destination` itself (`0x004DDDBF`
-    /// compares pointers: the same cell, or the same object). Fly's landing
-    /// callback asks for the cell under the aircraft (`0x004CD3B6`);
-    /// Find_Attack_Cell for its parameter and each candidate cell.
-    ///
-    /// `aircraft_claims` is the set of the live aircraft's NavCom
-    /// reservations a search reads once for all its candidate cells; a
-    /// caller that asks about one cell only passes `None` and the live
-    /// objects are read here.
-    pub(super) fn foot_land_zone_clear(
-        &self,
-        id: u64,
-        destination: NavTargetRef,
-        rules: &RuleSet,
-        aircraft_claims: Option<&super::aircraft_fire_location::AircraftNavClaims>,
-    ) -> bool {
-        use crate::rules::locomotor_type::{MovementZone, SpeedType};
-        use crate::sim::cell_rect::{
-            CellPassabilityArgs, canonical_cell_ref, cell_is_in_playfield_height_aware,
-            check_cell_passability,
-        };
-        let e = self.substrate.entities.get(id).unwrap();
-        let (requested, object) = match destination {
-            NavTargetRef::Cell { rx, ry } => ((rx as i16, ry as i16), None),
-            NavTargetRef::Object { id: object } => {
-                let Some(center) = self.fire_location_center(destination) else {
-                    return false;
-                };
-                (
-                    ((center.x / 256) as i16, (center.y / 256) as i16),
-                    Some(object),
-                )
-            }
-        };
-        // Foot4DDC84 reads the receiver's coordinates. Fixed512 aliases must
-        // use the resolved cell for playfield, occupant and passability queries.
-        let identity = self
-            .resolved_terrain
-            .as_ref()
-            .map(|t| t.native_cell_identity(requested));
-        let cell = self
-            .resolved_terrain
-            .as_ref()
-            .map_or(requested, |t| t.native_cell_coord(identity.unwrap()));
-        if !cell_is_in_playfield_height_aware(
-            (i32::from(cell.0), i32::from(cell.1)),
-            *self.playfield_bounds,
-            self.resolved_terrain.as_ref(),
-        ) {
-            return false;
-        }
-        if let Some(other) = self.nearest_cell_object(
-            (cell.0 as u16, cell.1 as u16),
-            crate::sim::movement::locomotor::MovementLayer::Ground,
-            None,
-        ) {
-            return other == id
-                || e.seldom.radio_contacts.slot(0) == Some(other)
-                || self
-                    .interner
-                    .object_type(e.type_ref(), rules)
-                    .is_some_and(|o| o.spawned)
-                    && self.substrate.entities.get(other).is_some_and(|o| {
-                        o.spawn_manager.is_some()
-                            || self
-                                .interner
-                                .object_type(o.type_ref(), rules)
-                                .is_some_and(|o| o.spawned)
-                    });
-        }
-        // 0x004DDD66..0x004DDD85: (Track, 0, 0, -1, Normal, -1, 1) on the
-        // Cell its lookup returned.
-        let (Some(terrain), Some(retained)) = (self.resolved_terrain.as_ref(), identity) else {
-            return false;
-        };
-        if !check_cell_passability(
-            &canonical_cell_ref(terrain, retained),
-            CellPassabilityArgs {
-                speed_type: SpeedType::Track,
-                ignore_infantry: false,
-                ignore_vehicles: false,
-                zone: None,
-                movement_zone: MovementZone::Normal,
-                level: None,
-                is_bridge: true,
-            },
-            &self.cell_passability_map(),
-        )
-        .admits()
-        {
-            return false;
-        }
-        // 0x004DDDBF..0x004DDDC7: another live aircraft holds the zone when
-        // its NavCom names the same cell, or the same object. The search
-        // that asks about every candidate cell reads the live aircraft once
-        // and answers from the set; a single-cell caller reads them here.
-        let held = match aircraft_claims {
-            Some(claims) => claims.holds(object, retained),
-            None => self.substrate.entities.values().any(|other| {
-                other.stable_id() != id
-                    && other.category() == EntityCategory::Aircraft
-                    && other.lifecycle.object_alive()
-                    && !other.lifecycle.in_limbo()
-                    && match (object, other.navigation.nav_com()) {
-                        (None, Some(NavTargetRef::Cell { rx, ry })) => {
-                            self.resolved_terrain.as_ref().map_or(
-                                (rx, ry) == (cell.0 as u16, cell.1 as u16),
-                                |t| {
-                                    use crate::map::cell_index::NativeCellIdentity;
-                                    //4DDDBF compares retained pointers. Do not
-                                    // restamp the shared Dummy while comparing.
-                                    let reserved =
-                                        t.native_fixed_cell_index(rx as i16, ry as i16).map_or(
-                                            NativeCellIdentity::Dummy,
-                                            NativeCellIdentity::Real,
-                                        );
-                                    Some(reserved) == identity
-                                },
-                            )
-                        }
-                        (Some(object), Some(NavTargetRef::Object { id: nav })) => nav == object,
-                        _ => false,
-                    }
-            }),
-        };
-        !held
-    }
-
-    pub(super) fn finish_fly_layer_transition(
-        &mut self,
-        id: u64,
-        layer: Option<DisplayLayer>,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        use crate::sim::radio::{self, RadioMessage};
-        if layer == Some(DisplayLayer::GROUND) {
-            self.clear_fly_foot_destination(id, rules, frame_effects);
-            radio::broadcast(self, id, RadioMessage::Tether, rules, frame_effects);
-            self.refresh_object_sight(id, rules, 0, frame_effects);
-            //567DA0 updates client fog edges/redraw requests. VERA's
-            // ShroudBuffer rebuilds from this owner when its generation
-            // changes; there is no second simulation fog-edge authority.
-        } else {
-            radio::broadcast(self, id, RadioMessage::Untether, rules, frame_effects);
-            if self.substrate.entities.get(id).is_some_and(|e| {
-                !e.seldom.radio_contacts.is_empty()
-                    && e.navigation.nav_com().is_some()
-                    && match e.navigation.nav_com() {
-                        Some(NavTargetRef::Object { id }) => {
-                            e.seldom.radio_contacts.slot(0) != Some(id)
-                        }
-                        Some(NavTargetRef::Cell { .. }) => true,
-                        None => false,
-                    }
-            }) {
-                radio::broadcast_break(self, id, rules, frame_effects);
-            }
-        }
-    }
-
-    fn retry_fly_landing(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        use crate::rules::locomotor_type::{MovementZone, SpeedType};
-        use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
-        let e = self.substrate.entities.get(id).unwrap();
-        let coord = ground_pose::position_world_coord(&e.position);
-        Self::begin_fly_takeoff(
-            &mut self.interner,
-            &self.session,
-            &mut self.substrate,
-            &mut self.sound_events,
-            &self.resolved_terrain,
-            id,
-            rules,
-        );
-        if self.map_size_diamond().is_none() {
-            return false;
-        }
-        let target = self.nearby_passable_cell(
-            ((coord.x / 256) as i16 as i32, (coord.y / 256) as i16 as i32),
-            NearbyArgs::plain(
-                PassabilityArgs {
-                    speed_type: SpeedType::Track,
-                    required_zone_id: None,
-                    movement_zone: MovementZone::Fly,
-                    bridge_aware_zone: false,
-                },
-                NearbyFootprint::SINGLE,
-            ),
-        );
-        if let Some(cell) = target {
-            //4CEAD9..4CEB35 constructs from the selected CellStruct, then
-            // queries world ground before adding the structural bridge rise.
-            let mut coord = DriveCoord::cell(cell.0, cell.1, 0);
-            coord.z = ground_pose::ground_surface_z_at(
-                [coord.x, coord.y],
-                false,
-                self.resolved_terrain.as_ref(),
-                None,
-            )
-            .unwrap_or(0);
-            if let Some(terrain) = self.resolved_terrain.as_ref() {
-                let identity = terrain.native_cell_identity((cell.0 as i16, cell.1 as i16));
-                let cells = NativeCellQuery::canonical(terrain);
-                if cells.flags(identity) & BRIDGE_FLAG_STRUCTURAL != 0 {
-                    coord.z = ground_pose::deck_surface_z(&cells, identity, coord.z);
-                }
-            }
-            Self::move_air_coordinate(
-                &mut self.interner,
-                &self.session,
-                &mut self.substrate,
-                &mut self.sound_events,
-                &self.resolved_terrain,
+            clear_landed_fly_destination(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                self.map.resolved_terrain.as_ref(),
                 id,
-                coord,
-                None,
                 rules,
             );
-            true
-        } else {
-            self.receive_own_health_c4(id, rules, Some(rules.overlay_registry()), frame_effects);
-            if let Some(state) = self
-                .substrate
-                .entities
-                .get_mut(id)
-                .and_then(|e| e.locomotor.as_mut())
-                .and_then(|l| l.fly_runtime_mut())
-            {
-                state.clear_destination();
-            }
-            false
+            self.apply_call_follow_ups(rules, frame_effects);
         }
+    }
+}
+
+/// Landing4CEF6E -> null MoveTo -> AssignDestination(NULL,1). Both native
+/// IsMoving inputs are now zero; Foot's Stop receiver returns immediately.
+/// The setter is left for the caller, which makes it when its
+/// call returns.
+fn clear_landed_fly_destination(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let entity = entities.get(id).unwrap();
+    if !air_movement::fly_coordinate_admitted(entity) {
+        clear_fly_foot_destination(call_follow_ups, id);
+        return;
+    }
+    let current = ground_pose::position_world_coord(&entity.position);
+    let height = air_movement::current_fly_height(entity, terrain);
+    let base = crate::sim::aircraft::landing_base::landing_base(
+        entity,
+        &*entities,
+        Some((rules, interner)),
+    );
+    let entity = entities.get_mut(id).unwrap();
+    let begin = entity
+        .locomotor
+        .as_mut()
+        .unwrap()
+        .fly_runtime_mut()
+        .unwrap()
+        .null_destination(current, height, base);
+    debug_assert!(!begin, "landed null MoveTo cannot request another landing");
+    clear_fly_foot_destination(call_follow_ups, id);
+}
+
+/// The class setter's `vt+0x480(NULL, 1)` after a landing (`0x004CEF88`)
+/// or on reaching the ground layer (`0x004CD2A0`'s layer arm), through
+/// [`crate::sim::movement::track_path::assign_null_destination`]: the caller's last act, left
+/// for its world caller ([`super::CallFollowUp::NullDestination`]).
+fn clear_fly_foot_destination(call_follow_ups: &mut CallFollowUps, id: u64) {
+    call_follow_ups.null_destination(id);
+}
+
+/// `FootClass::IsLandZoneClear @ 0x004DDC60` (vt+0x550) for `destination`:
+/// the cell under its physical center (vt+0x48), then height-aware
+/// playfield, nearest ground-list Techno, Track/Normal passability and
+/// other live aircraft whose NavCom is `destination` itself (`0x004DDDBF`
+/// compares pointers: the same cell, or the same object). Fly's landing
+/// callback asks for the cell under the aircraft (`0x004CD3B6`);
+/// Find_Attack_Cell for its parameter and each candidate cell.
+///
+/// `aircraft_claims` is the set of the live aircraft's NavCom
+/// reservations a search reads once for all its candidate cells; a
+/// caller that asks about one cell only passes `None` and the live
+/// objects are read here.
+pub(super) fn foot_land_zone_clear(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    zone_grid: Option<&ZoneGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    id: u64,
+    destination: NavTargetRef,
+    rules: &RuleSet,
+    aircraft_claims: Option<&super::aircraft_fire_location::AircraftNavClaims>,
+) -> bool {
+    use crate::rules::locomotor_type::{MovementZone, SpeedType};
+    use crate::sim::cell_rect::{
+        CellPassabilityArgs, canonical_cell_ref, cell_is_in_playfield_height_aware,
+        check_cell_passability,
+    };
+    let e = entities.get(id).unwrap();
+    let (requested, object) = match destination {
+        NavTargetRef::Cell { rx, ry } => ((rx as i16, ry as i16), None),
+        NavTargetRef::Object { id: object } => {
+            let Some(center) = fire_location_center(
+                entities,
+                voxel_anims,
+                terrain_objects,
+                resolved_terrain,
+                destination,
+            ) else {
+                return false;
+            };
+            (
+                ((center.x / 256) as i16, (center.y / 256) as i16),
+                Some(object),
+            )
+        }
+    };
+    // Foot4DDC84 reads the receiver's coordinates. Fixed512 aliases must
+    // use the resolved cell for playfield, occupant and passability queries.
+    let identity = resolved_terrain.map(|t| t.native_cell_identity(requested));
+    let cell = resolved_terrain.map_or(requested, |t| t.native_cell_coord(identity.unwrap()));
+    if !cell_is_in_playfield_height_aware(
+        (i32::from(cell.0), i32::from(cell.1)),
+        playfield_bounds,
+        resolved_terrain,
+    ) {
+        return false;
+    }
+    if let Some(other) = nearest_cell_object(
+        occupancy,
+        entities,
+        (cell.0 as u16, cell.1 as u16),
+        crate::sim::movement::locomotor::MovementLayer::Ground,
+        None,
+    ) {
+        return other == id
+            || e.seldom.radio_contacts.slot(0) == Some(other)
+            || interner
+                .object_type(e.type_ref(), rules)
+                .is_some_and(|o| o.spawned)
+                && entities.get(other).is_some_and(|o| {
+                    o.spawn_manager().is_some()
+                        || interner
+                            .object_type(o.type_ref(), rules)
+                            .is_some_and(|o| o.spawned)
+                });
+    }
+    // 0x004DDD66..0x004DDD85: (Track, 0, 0, -1, Normal, -1, 1) on the
+    // Cell its lookup returned.
+    let (Some(terrain), Some(retained)) = (resolved_terrain, identity) else {
+        return false;
+    };
+    if !check_cell_passability(
+        &canonical_cell_ref(terrain, retained),
+        CellPassabilityArgs {
+            speed_type: SpeedType::Track,
+            ignore_infantry: false,
+            ignore_vehicles: false,
+            zone: None,
+            movement_zone: MovementZone::Normal,
+            level: None,
+            is_bridge: true,
+        },
+        &cell_passability_map(raw_occupation, zone_grid, resolved_terrain, overlays),
+    )
+    .admits()
+    {
+        return false;
+    }
+    // 0x004DDDBF..0x004DDDC7: another live aircraft holds the zone when
+    // its NavCom names the same cell, or the same object. The search
+    // that asks about every candidate cell reads the live aircraft once
+    // and answers from the set; a single-cell caller reads them here.
+    let held = match aircraft_claims {
+        Some(claims) => claims.holds(object, retained),
+        None => entities.values().any(|other| {
+            other.stable_id() != id
+                && other.category() == EntityCategory::Aircraft
+                && other.lifecycle.object_alive()
+                && !other.lifecycle.in_limbo()
+                && match (object, other.navigation.nav_com()) {
+                    (None, Some(NavTargetRef::Cell { rx, ry })) => {
+                        resolved_terrain.map_or((rx, ry) == (cell.0 as u16, cell.1 as u16), |t| {
+                            use crate::map::cell_index::NativeCellIdentity;
+                            //4DDDBF compares retained pointers. Do not
+                            // restamp the shared Dummy while comparing.
+                            let reserved = t
+                                .native_fixed_cell_index(rx as i16, ry as i16)
+                                .map_or(NativeCellIdentity::Dummy, NativeCellIdentity::Real);
+                            Some(reserved) == identity
+                        })
+                    }
+                    (Some(object), Some(NavTargetRef::Object { id: nav })) => nav == object,
+                    _ => false,
+                }
+        }),
+    };
+    !held
+}
+
+pub(super) fn finish_fly_layer_transition(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &mut Houses,
+    reveal_viewers: &RevealViewers,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    ares_tunnels: &AresTunnels,
+    triggers: &TriggerRuntime,
+    id: u64,
+    layer: Option<DisplayLayer>,
+    rules: &RuleSet,
+    frame_effects: &mut FrameEffects<'_>,
+) {
+    if layer == Some(DisplayLayer::GROUND) {
+        // Sim-scale deviation (notes wait for the world caller): the null
+        // setter (`0x004CD2A0`'s layer arm) applies after the Tether
+        // broadcast and the sight refresh below.
+        clear_fly_foot_destination(&mut substrate.call_follow_ups, id);
+        crate::sim::radio::broadcast_object_message(
+            &mut *substrate,
+            interner,
+            alliances,
+            &*houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            session.binary_frame(),
+            &mut *lifecycle_test_events,
+            id,
+            crate::sim::radio::RadioMessage::Tether,
+            rules,
+        );
+        refresh_object_sight(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            &substrate.occupancy,
+            &mut substrate.entities,
+            &mut substrate.discovery_follow_ups,
+            interner,
+            session,
+            &mut *fog,
+            alliances,
+            &mut *houses,
+            reveal_viewers,
+            path_grid_slot,
+            terrain,
+            &mut *dirty_cells,
+            &mut *power_states,
+            triggers,
+            id,
+            rules,
+            0,
+            frame_effects,
+        );
+        //567DA0 updates client fog edges/redraw requests. VERA's
+        // ShroudBuffer rebuilds from this owner when its generation
+        // changes; there is no second simulation fog-edge authority.
+    } else {
+        crate::sim::radio::broadcast_object_message(
+            &mut *substrate,
+            interner,
+            alliances,
+            &*houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            session.binary_frame(),
+            &mut *lifecycle_test_events,
+            id,
+            crate::sim::radio::RadioMessage::Untether,
+            rules,
+        );
+        if substrate.entities.get(id).is_some_and(|e| {
+            !e.seldom.radio_contacts.is_empty()
+                && e.navigation.nav_com().is_some()
+                && match e.navigation.nav_com() {
+                    Some(NavTargetRef::Object { id }) => {
+                        e.seldom.radio_contacts.slot(0) != Some(id)
+                    }
+                    Some(NavTargetRef::Cell { .. }) => true,
+                    None => false,
+                }
+        }) {
+            crate::sim::radio::broadcast_object_message(
+                &mut *substrate,
+                interner,
+                alliances,
+                &*houses,
+                ares_tunnels,
+                terrain_objects,
+                terrain,
+                session.binary_frame(),
+                &mut *lifecycle_test_events,
+                id,
+                crate::sim::radio::RadioMessage::Break,
+                rules,
+            );
+        }
+    }
+}
+
+/// What a refused landing's retry found after its take-off: a nearby
+/// passable cell it now flies to, no map to search, or no cell, for which the
+/// landing callback that holds the world self-destructs the owner.
+enum LandingRetry {
+    Moved,
+    NoMap,
+    NoCell,
+}
+
+fn retry_fly_landing(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    id: u64,
+    rules: &RuleSet,
+) -> LandingRetry {
+    use crate::rules::locomotor_type::{MovementZone, SpeedType};
+    use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
+    let e = substrate.entities.get(id).unwrap();
+    let coord = ground_pose::position_world_coord(&e.position);
+    crate::sim::world::Simulation::begin_fly_takeoff(
+        &mut *interner,
+        session,
+        &mut *substrate,
+        &mut *sounds,
+        resolved_terrain,
+        id,
+        rules,
+    );
+    if map_size_diamond(playfield_bounds, playfield_size_height).is_none() {
+        return LandingRetry::NoMap;
+    }
+    let target = nearby_passable_cell(
+        playfield_bounds,
+        playfield_size_height,
+        &substrate.occupancy,
+        &substrate.raw_cell_occupation,
+        &substrate.entities,
+        terrain_objects,
+        zone_grid,
+        path_grid,
+        resolved_terrain.as_ref(),
+        overlays,
+        session.binary_frame(),
+        ((coord.x / 256) as i16 as i32, (coord.y / 256) as i16 as i32),
+        NearbyArgs::plain(
+            PassabilityArgs {
+                speed_type: SpeedType::Track,
+                required_zone_id: None,
+                movement_zone: MovementZone::Fly,
+                bridge_aware_zone: false,
+            },
+            NearbyFootprint::SINGLE,
+        ),
+    );
+    if let Some(cell) = target {
+        //4CEAD9..4CEB35 constructs from the selected CellStruct, then
+        // queries world ground before adding the structural bridge rise.
+        let mut coord = DriveCoord::cell(cell.0, cell.1, 0);
+        coord.z = ground_pose::ground_surface_z_at(
+            [coord.x, coord.y],
+            false,
+            resolved_terrain.as_ref(),
+            None,
+        )
+        .unwrap_or(0);
+        if let Some(terrain) = resolved_terrain.as_ref() {
+            let identity = terrain.native_cell_identity((cell.0 as i16, cell.1 as i16));
+            let cells = NativeCellQuery::canonical(terrain);
+            if cells.flags(identity) & BRIDGE_FLAG_STRUCTURAL != 0 {
+                coord.z = ground_pose::deck_surface_z(&cells, identity, coord.z);
+            }
+        }
+        crate::sim::world::Simulation::move_air_coordinate(
+            &mut *interner,
+            session,
+            &mut *substrate,
+            &mut *sounds,
+            resolved_terrain,
+            id,
+            coord,
+            None,
+            rules,
+        );
+        LandingRetry::Moved
+    } else {
+        LandingRetry::NoCell
     }
 }
 
@@ -696,6 +1042,7 @@ mod tests {
                 .then_some((64, 64)),
         );
         let cell = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -703,8 +1050,9 @@ mod tests {
             .unwrap();
         cell.level = input["level"].as_u64().unwrap_or(0) as u8;
         cell.slope_type = input["slope"].as_u64().unwrap_or(0) as u8;
-        *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(128, 128));
-        sim.overlay_grid
+        *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(128, 128));
+        sim.map
+            .overlay_grid
             .as_mut()
             .unwrap()
             .seed_neighbor_counts_for_tests(input["neighbor_seed"].as_u64().unwrap_or(0) as u8);
@@ -748,7 +1096,7 @@ mod tests {
         Simulation::submit_entity_display(
             &sim.interner,
             &mut sim.substrate,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             id,
             &rules,
             None,
@@ -819,7 +1167,7 @@ mod tests {
                     &sim.session,
                     &mut sim.substrate,
                     &mut sim.sound_events,
-                    &sim.resolved_terrain,
+                    &sim.map.resolved_terrain,
                     1,
                     DriveCoord {
                         x: 16768,
@@ -835,7 +1183,7 @@ mod tests {
                     &sim.session,
                     &mut sim.substrate,
                     &mut sim.sound_events,
-                    &sim.resolved_terrain,
+                    &sim.map.resolved_terrain,
                     1,
                     &rules,
                 );
@@ -954,7 +1302,8 @@ mod tests {
             let target = crate::sim::movement::target_cell_coord(
                 (request.x / 256) as i16 as u16,
                 (request.y / 256) as i16 as u16,
-                sim.resolved_terrain
+                sim.map
+                    .resolved_terrain
                     .as_ref()
                     .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
                     .as_ref(),
@@ -966,7 +1315,16 @@ mod tests {
             );
             let cell = ((request.x / 256) as i16, (request.y / 256) as i16);
             assert_eq!(
-                u64::from(sim.aircraft_can_enter(1, cell)),
+                u64::from(crate::sim::world::object_entry::aircraft_can_enter(
+                    sim.playfield_bounds(),
+                    &sim.substrate.entities,
+                    &sim.session,
+                    &sim.fog,
+                    &sim.team_script_vm,
+                    sim.map.resolved_terrain.as_ref(),
+                    1,
+                    cell
+                )),
                 row["result"].as_u64().unwrap(),
                 "{input}"
             );
@@ -974,6 +1332,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn fly_landing_space_matches_original_occupants_and_reservations() {
         let rows: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(
             "tools/spatial_oracle/fly_landing_space.json",
@@ -1007,7 +1366,7 @@ mod tests {
                 .semantics_for_land_type(crate::rules::terrain_rules::LandType::Clear.as_index())
                 .expect("[Clear]")
                 .speed_costs;
-            let terrain = sim.resolved_terrain.as_mut().unwrap();
+            let terrain = sim.map.resolved_terrain.as_mut().unwrap();
             terrain.set_land_speed_rules_for_test(&rules.terrain_rules);
             for cell in terrain.cells_mut_for_test() {
                 cell.speed_costs = clear;
@@ -1057,13 +1416,16 @@ mod tests {
                 other.position.set_sub_y_for_test(SimFixed::from_num(128));
                 other.position.set_exact_z_leptons_for_test(Some(0));
                 if input["spawn_manager"].as_bool().unwrap_or(false) {
-                    other.spawn_manager = crate::sim::spawn_manager::init_spawn_manager(
-                        rules.object("BLOCKER").unwrap(),
-                        &rules,
-                        &mut sim.interner,
-                        100,
+                    other.install_spawn_manager(
+                        crate::sim::spawn_manager::init_spawn_manager(
+                            rules.object("BLOCKER").unwrap(),
+                            &rules,
+                            &mut sim.interner,
+                            100,
+                        )
+                        .expect("BLOCKER spawn manager"),
                     );
-                    assert!(other.spawn_manager.is_some());
+                    assert!(other.spawn_manager().is_some());
                 }
                 sim.substrate.entities.insert(other);
                 if occupant.is_some() {
@@ -1080,7 +1442,9 @@ mod tests {
                     .insert(2);
             }
             assert_eq!(
-                sim.nearest_cell_object(
+                crate::sim::cell_kernel::nearest_cell_object(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
                     (64, 64),
                     crate::sim::movement::locomotor::MovementLayer::Ground,
                     None
@@ -1111,7 +1475,17 @@ mod tests {
             );
             let rng = sim.scenario_rng.logical_state();
             assert_eq!(
-                sim.foot_land_zone_clear(
+                foot_land_zone_clear(
+                    sim.playfield_bounds(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.substrate.voxel_anims,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    sim.map.zone_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     1,
                     NavTargetRef::cell(
                         query[0].as_u64().unwrap() as u16,
@@ -1180,7 +1554,7 @@ mod tests {
         row["input"]["level"] = serde_json::json!(6);
         row["before"]["coordinates"][2] = serde_json::json!(deck_z + 1);
         let (mut sim, rules) = fixture(&row);
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         let cell = terrain.native_cell_identity((64, 64));
         terrain.set_authored_high_bridge_deck(cell, 8);
 
@@ -1197,6 +1571,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn fly_landing_phase_matches_complete_original_calls() {
         let rows: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(
             "tools/spatial_oracle/fly_landing_phase.json",
@@ -1292,6 +1667,7 @@ mod tests {
                 );
             }
             let plane = sim
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -1344,8 +1720,16 @@ mod tests {
         *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
         let bytes = GameSnapshot::save(&sim, 0, 0, "Fly landing continuation", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-        restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
-        *restored.resolved_terrain = (*sim.resolved_terrain).clone();
+        crate::sim::world::sim_state_access::retain_process_state_for_load(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.session,
+            &mut restored.main_rng,
+            &mut restored.mapgen_rng,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
+            crate::sim::world::SnapshotProcessState::Live(&sim),
+        );
+        *restored.map.resolved_terrain = (*sim.map.resolved_terrain).clone();
         restored.restore_after_snapshot_load().unwrap();
         assert_eq!(sim.state_hash(), restored.state_hash());
         for frame in 101..126 {

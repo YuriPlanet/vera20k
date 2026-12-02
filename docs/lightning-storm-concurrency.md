@@ -30,11 +30,14 @@ Type=LightningStorm
 
 Residuals: the trigger guard above is not raised to the cap yet; an Ares game's
 trigger storm still attaches to the current Ares storm rather than reserving a
-new instance; a per-type cap is not read. The extra instances are a new saved
-field, so this writer's layout (`0xECCECCCB`) differs from the previous
-writer's; the audited migration row (`sim::snapshot::migration`) and the frozen
-`main-c2ab1b6f7` fixture convert an older save with one storm, and its rules
-re-read the cap as before. See `docs/save-compatibility.md`.
+new instance; with several Ares storms the bolt explosion reads the first
+storm's `Lightning.BoltExplosion`; a per-type cap is not read. The extra
+instances are a saved field: older saves convert with one storm, as they
+played (`sim::snapshot::migration`, [save compatibility](save-compatibility.md)).
+
+The key is part of the rules INI, so the multiplayer rules digest already
+covers it, and a game without this feature is another build, which the build
+check refuses.
 
 Code: `sim::superweapon::lightning_storm` (`LightningStorm::more`, `reserve_slot`,
 `process_one`) and the cap read in `rules::ruleset::general`

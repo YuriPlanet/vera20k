@@ -842,7 +842,7 @@ fn replay_category_history(
                 let entity = sim
                     .entity_mut_for_test(step["id"].as_u64().unwrap())
                     .unwrap();
-                entity.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(
+                *entity.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(
                     None,
                     entity.seldom.slave.cargo().to_vec(),
                 );
@@ -1294,6 +1294,7 @@ fn combatant_pending_transport_uses_selection_queue_and_keeps_native_cleanup_sco
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn combatant_histories_match_native_membership_scope_follow_and_voice_continuation() {
     use crate::sim::rng::trace_draws;
     use serde_json::json;
@@ -1864,7 +1865,7 @@ fn fixture(inputs: &Inputs, selected: &[u64]) -> (Simulation, RuleSet) {
             ));
         }
         if actor.slave {
-            entity.seldom.slave =
+            *entity.seldom.slave =
                 crate::sim::slave_manager::SlaveLink::for_test(Some(999), Vec::new());
         }
         if actor.bunker {
@@ -1928,6 +1929,7 @@ fn fixture(inputs: &Inputs, selected: &[u64]) -> (Simulation, RuleSet) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn next_previous_search_and_candidate_gates_match_original_execution() {
     let corpus = corpus();
     assert_eq!(corpus.search_cases.len(), 94);

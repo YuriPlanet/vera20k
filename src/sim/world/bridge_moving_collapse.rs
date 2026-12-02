@@ -13,6 +13,8 @@ use crate::sim::components::DriveCoord;
 use crate::sim::movement::at_coord::AtCoordQuery;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::{CellObjectMember, RawCellKey};
+use crate::sim::world::cell_content::cell_objects;
+use crate::sim::world::cell_content::next_cell_object;
 use crate::sim::world::{FrameEffects, Simulation};
 
 pub(super) fn apply(
@@ -24,6 +26,7 @@ pub(super) fn apply(
 ) {
     let (selected, probe) = {
         let terrain = sim
+            .map
             .resolved_terrain
             .as_ref()
             .expect("bridge damage terrain");
@@ -58,6 +61,7 @@ pub(super) fn apply(
         for dy in -2i16..=2 {
             let neighbor = {
                 let terrain = sim
+                    .map
                     .resolved_terrain
                     .as_ref()
                     .expect("bridge damage terrain");
@@ -76,13 +80,22 @@ pub(super) fn apply(
             };
             for layer in [MovementLayer::Bridge, MovementLayer::Ground] {
                 let p = {
-                    let cell = &sim.resolved_terrain.as_ref().unwrap().cells()[index];
+                    let cell = &sim.map.resolved_terrain.as_ref().unwrap().cells()[index];
                     (cell.rx, cell.ry)
                 };
-                let mut current = sim.cell_objects(p, layer).next();
+                let mut current =
+                    cell_objects(&sim.substrate.occupancy, &sim.terrain_objects, p, layer).next();
                 while let Some(member) = current {
                     //4877D9/487880 capture Object+30 before any receiver.
-                    let next = sim.next_cell_object(member);
+                    let next = next_cell_object(
+                        sim.playfield_bounds(),
+                        sim.playfield_size_height(),
+                        &sim.substrate.occupancy,
+                        &sim.substrate.entities,
+                        &sim.terrain_objects,
+                        sim.map.resolved_terrain.as_ref(),
+                        member,
+                    );
                     if let CellObjectMember::Entity(id) = member
                         && let Some(entity) = sim.entities().get(id)
                         && entity.category().is_foot()

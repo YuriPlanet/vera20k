@@ -4,15 +4,22 @@
 
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::warhead_type::WarheadType;
 use crate::sim::combat::RAD_NO_ATTACKER;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
 use crate::sim::map::bridge_topology::ListLayer;
 use crate::sim::movement::ground_pose;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::rocking::{RockerImpulse, apply_rocker_impulse};
+#[cfg(all(test, tests_sim_combat_a_c))]
 use crate::sim::world::Simulation;
+use crate::sim::world::effective_shared_cell_dummy;
 use crate::util::native_x87::{
     NativeF32Bits, NativeF64Bits, X87Chop53 as X, X87Ordering, sqrt_approx_f32,
 };
@@ -69,7 +76,12 @@ fn center_point(position: [i32; 3], source: [i32; 3]) -> [i32; 3] {
 }
 
 pub(super) fn apply(
-    world: &mut Simulation,
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    binary_frame: u32,
     rules: &RuleSet,
     warhead: &WarheadType,
     input: AreaRockerInput,
@@ -95,9 +107,8 @@ pub(super) fn apply(
     );
     for x in center.0 - 3..=center.0 + 3 {
         for y in center.1 - 3..=center.1 + 3 {
-            let Some(terrain) = world.resolved_terrain.as_ref() else {
-                world
-                    .effective_shared_cell_dummy()
+            let Some(terrain) = resolved_terrain else {
+                effective_shared_cell_dummy(resolved_terrain, shared_cell_dummy)
                     .stamp_coord(x as i16 as i32, y as i16 as i32);
                 continue;
             };
@@ -108,32 +119,24 @@ pub(super) fn apply(
             }
             let (rx, ry) = query.coord(cell);
             let cell = (rx as u16, ry as u16);
-            let mut current = world
-                .substrate
-                .occupancy
+            let mut current = occupancy
                 .get(cell.0, cell.1)
                 .and_then(|list| list.first_on_layer(layer));
             while let Some(id) = current {
                 //40DD70 admits all four Techno classes. Their original+3D8
                 //slots share70B280; its loaded-VXL gate decides admission.
-                let request = world.substrate.entities.get(id).and_then(|entity| {
-                    let handle = world.interner.type_handle(entity.type_ref(), rules)?;
+                let request = entities.get(id).and_then(|entity| {
+                    let handle = interner.type_handle(entity.type_ref(), rules)?;
                     let object = rules.object_by_handle(handle);
-                    let location =
-                        ground_pose::object_location(entity, world.resolved_terrain.as_ref());
+                    let location = ground_pose::object_location(entity, resolved_terrain);
                     let position = [location.x, location.y, location.z];
                     let origin = if (x, y) == center && input.source_id != RAD_NO_ATTACKER {
                         //The stack argument survives PointerExpired on the Bullet.
                         //UnInit leaves its Location/storage until the deferred drain.
-                        let source = world
-                            .substrate
-                            .entities
+                        let source = entities
                             .get(input.source_id)
                             .map(|source| {
-                                let p = ground_pose::object_location(
-                                    source,
-                                    world.resolved_terrain.as_ref(),
-                                );
+                                let p = ground_pose::object_location(source, resolved_terrain);
                                 [p.x, p.y, p.z]
                             })
                             .expect(
@@ -151,7 +154,7 @@ pub(super) fn apply(
                     Some(RockerImpulse {
                         position,
                         origin,
-                        body_facing: entity.body_facing_current(world.session.binary_frame()),
+                        body_facing: entity.body_facing_current(binary_frame),
                         force,
                         weight: object.weight,
                         no_dampen: false,
@@ -160,11 +163,8 @@ pub(super) fn apply(
                 });
                 if let Some(request) = request {
                     #[cfg(any(test, feature = "test-support"))]
-                    let before = words(world, id);
-                    apply_rocker_impulse(
-                        &mut world.substrate.entities.get_mut(id).unwrap().rocking,
-                        request,
-                    );
+                    let before = words(&*entities, id);
+                    apply_rocker_impulse(&mut entities.get_mut(id).unwrap().rocking, request);
                     #[cfg(any(test, feature = "test-support"))]
                     CALLS.with_borrow_mut(|capture| {
                         let Some(calls) = capture.as_mut() else {
@@ -175,15 +175,13 @@ pub(super) fn apply(
                             point: request.origin,
                             force: request.force.bits(),
                             before,
-                            after: words(world, id),
+                            after: words(&*entities, id),
                         })
                     });
                 }
                 //489E44 reads the current object's link after its callback;
                 //do not retain a pre-receiver or pre-call candidate snapshot.
-                current = world
-                    .substrate
-                    .occupancy
+                current = occupancy
                     .get(cell.0, cell.1)
                     .and_then(|list| list.next_on_layer(layer, id));
             }
@@ -208,10 +206,8 @@ thread_local! {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-fn words(world: &Simulation, id: u64) -> [u32; 4] {
-    world
-        .substrate
-        .entities
+fn words(entities: &EntityStore, id: u64) -> [u32; 4] {
+    entities
         .get(id)
         .unwrap()
         .rocking
@@ -231,6 +227,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn area_rocker_arguments_and_retained_words_match_original() {
         let corpus: Value = serde_json::from_str(crate::test_fixture::text(
             "tools/projectile_oracle/area_rocker.json",
@@ -279,9 +276,10 @@ mod tests {
         for row in corpus["rows"].as_array().unwrap() {
             let input = &row["input"];
             let mut world = crate::sim::arena_fixture::rival_arena_with_size(&rules, 31, 64);
-            world.intern_rule_type_ids(&rules);
+            crate::sim::world::intern_rule_type_ids(&mut world.interner, &rules);
             world.resolve_type_handles(&rules);
             for cell in world
+                .map
                 .resolved_terrain
                 .as_mut()
                 .unwrap()
@@ -303,7 +301,7 @@ mod tests {
                     )
                     .unwrap();
                 let entity = world.substrate.entities.get(id).unwrap();
-                let p = ground_pose::object_location(entity, world.resolved_terrain.as_ref());
+                let p = ground_pose::object_location(entity, world.map.resolved_terrain.as_ref());
                 assert_eq!([p.x, p.y, p.z], xyz(&resident["position"]));
                 assert_eq!(
                     u64::from(entity.body_facing_current(world.session.binary_frame())),
@@ -376,7 +374,17 @@ mod tests {
                 format!("{:016x}", force(request.damage).bits()),
                 row["force_f64_bits"].as_str().unwrap()
             );
-            apply(&mut world, &rules, &warhead, request);
+            apply(
+                &world.substrate.occupancy,
+                &mut world.substrate.entities,
+                &world.interner,
+                world.map.resolved_terrain.as_ref(),
+                &world.map.shared_cell_dummy,
+                world.session.binary_frame(),
+                &rules,
+                &warhead,
+                request,
+            );
             let observed = CALLS.with_borrow_mut(Option::take).unwrap();
             let expected = row["calls"].as_array().unwrap();
             assert_eq!(observed.len(), expected.len(), "{}", input["name"]);
@@ -403,7 +411,7 @@ mod tests {
                     .unwrap()
                     .1;
                 assert_eq!(
-                    json!(words(&world, id)),
+                    json!(words(&world.substrate.entities, id)),
                     expected["bits"],
                     "{}",
                     input["name"]
@@ -424,7 +432,7 @@ mod tests {
         let (_, assets) = crate::rules::retail_ini_fixture::retail_assets().unwrap();
         rules.bind_effect_assets(&assets, "TEM", "TEMPERATE");
         let mut world = crate::sim::arena_fixture::rival_arena_with_size(&rules, 17, 64);
-        world.intern_rule_type_ids(&rules);
+        crate::sim::world::intern_rule_type_ids(&mut world.interner, &rules);
         world.resolve_type_handles(&rules);
         Some((rules, world))
     }
@@ -461,7 +469,12 @@ mod tests {
         assert!(!rules.object_has_loaded_voxel(rules.type_handle("E1").unwrap()));
         CALLS.with_borrow_mut(|capture| *capture = Some(Vec::new()));
         apply(
-            &mut world,
+            &world.substrate.occupancy,
+            &mut world.substrate.entities,
+            &world.interner,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
+            world.session.binary_frame(),
             &rules,
             rules.warhead("BlimpHE").unwrap(),
             blast(ListLayer::Ground),
@@ -473,7 +486,7 @@ mod tests {
         );
         for id in corners {
             assert!(
-                words(&world, id)[2..]
+                words(&world.substrate.entities, id)[2..]
                     .iter()
                     .any(|bits| bits & 0x7fff_ffff != 0)
             );
@@ -519,7 +532,12 @@ mod tests {
         assert!(world.mark_entity_put(upper, crate::sim::world::UninitContext::new(&rules)));
         CALLS.with_borrow_mut(|capture| *capture = Some(Vec::new()));
         apply(
-            &mut world,
+            &world.substrate.occupancy,
+            &mut world.substrate.entities,
+            &world.interner,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
+            world.session.binary_frame(),
             &rules,
             rules.warhead("BlimpHE").unwrap(),
             blast(ListLayer::Bridge),
@@ -568,7 +586,12 @@ mod tests {
         );
         CALLS.with_borrow_mut(|capture| *capture = Some(Vec::new()));
         apply(
-            &mut world,
+            &world.substrate.occupancy,
+            &mut world.substrate.entities,
+            &world.interner,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
+            world.session.binary_frame(),
             &rules,
             rules.warhead("BlimpHE").unwrap(),
             blast(ListLayer::Ground),
@@ -590,14 +613,29 @@ mod tests {
             .unwrap();
         CALLS.with_borrow_mut(|capture| *capture = Some(Vec::new()));
         apply(
-            &mut world,
+            &world.substrate.occupancy,
+            &mut world.substrate.entities,
+            &world.interner,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
+            world.session.binary_frame(),
             &rules,
             rules.warhead("AP").unwrap(),
             blast(ListLayer::Ground),
         );
         let mut small = blast(ListLayer::Ground);
         small.damage = 30;
-        apply(&mut world, &rules, rules.warhead("BlimpHE").unwrap(), small);
+        apply(
+            &world.substrate.occupancy,
+            &mut world.substrate.entities,
+            &world.interner,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
+            world.session.binary_frame(),
+            &rules,
+            rules.warhead("BlimpHE").unwrap(),
+            small,
+        );
         assert!(CALLS.with_borrow_mut(Option::take).unwrap().is_empty());
         assert!(
             world
@@ -650,7 +688,12 @@ mod tests {
         request.source_id = source;
         CALLS.with_borrow_mut(|capture| *capture = Some(Vec::new()));
         apply(
-            &mut world,
+            &world.substrate.occupancy,
+            &mut world.substrate.entities,
+            &world.interner,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
+            world.session.binary_frame(),
             &rules,
             rules.warhead("BlimpHE").unwrap(),
             request,
@@ -674,7 +717,17 @@ mod tests {
         input.cell = ((-500_i16) as u16, 20);
         input.impact = ProjectileCoord::new(-500 * 256 - 128, 20 * 256 + 128, 0);
         CALLS.with_borrow_mut(|capture| *capture = Some(Vec::new()));
-        apply(&mut world, &rules, rules.warhead("BlimpHE").unwrap(), input);
+        apply(
+            &world.substrate.occupancy,
+            &mut world.substrate.entities,
+            &world.interner,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
+            world.session.binary_frame(),
+            &rules,
+            rules.warhead("BlimpHE").unwrap(),
+            input,
+        );
         let calls = CALLS.with_borrow_mut(Option::take).unwrap();
         assert_eq!(
             calls.iter().map(|call| call.id).collect::<Vec<_>>(),

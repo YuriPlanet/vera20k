@@ -7,6 +7,7 @@ use super::*;
 use crate::rules::{ini_parser::IniFile, overlay_types::OverlayTypeRegistry, ruleset::RuleSet};
 use crate::sim::intern::InternedId;
 use crate::sim::movement::{fresh_oracle_seam, ground_pose};
+use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
 use crate::sim::world::UninitContext;
 
 type Fixture = (Simulation, RuleSet, OverlayTypeRegistry, [InternedId; 3]);
@@ -31,7 +32,12 @@ fn install(sim: &mut Simulation, rules: &RuleSet, value: i32) -> usize {
         .definitions
         .tag_type("RESTORETAG")
         .unwrap();
-    let tag = sim.shared_trigger_tag(tag_type);
+    let tag = shared_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        tag_type,
+    );
     sim.trigger_runtime.tag(tag).unwrap().triggers[0]
 }
 

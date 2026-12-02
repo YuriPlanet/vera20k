@@ -235,4 +235,8 @@ export namespace Prop {
   export const ROTMultiplier: Prop = 228;
   export const Backdrop: Prop = 229;
   export const ImageOverride: Prop = 230;
+  export const BuildTimeMultiplier: Prop = 231;
+  export const IgnorePrerequisites: Prop = 232;
+  export const InstantProduction: Prop = 233;
+  export const ProductionQueued: Prop = 234;
 }

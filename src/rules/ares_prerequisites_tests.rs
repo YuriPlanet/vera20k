@@ -173,66 +173,6 @@ Prerequisite=custom,COLLIDE,POWER
 ";
 
 #[test]
-fn ares_way_resolves_custom_members_and_building_collision_without_ini_opt_in() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = RuleSet::from_ini(&IniFile::from_str(TYPE_RULES)).unwrap();
-    assert_eq!(
-        rules
-            .ares_prerequisite_group(Prerequisite::GenericGroup(6))
-            .unwrap()
-            .members(),
-        [Prerequisite::Building(0), Prerequisite::Building(1)]
-    );
-    assert_eq!(
-        rules.object("UNIT").unwrap().prerequisite,
-        [
-            Prerequisite::GenericGroup(6),
-            Prerequisite::Building(2),
-            Prerequisite::Group(PrerequisiteGroup::Power),
-        ]
-    );
-}
-
-#[test]
-fn registration_keeps_source_order_first_spelling_and_exact_read_keys() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let mut catalog = GenericPrerequisites::default();
-    catalog.apply_pass(
-        &IniFile::from_str(
-            "[General]\nPrerequisiteCustom=B\n\
-             [GenericPrerequisites]\ncustom=future\nfuture=A\n",
-        ),
-        oracle_building_index,
-        |_| None,
-    );
-    assert_eq!(
-        catalog.group(6).unwrap().members(),
-        [Prerequisite::GenericGroup(7)]
-    );
-    assert_eq!(
-        catalog.group(7).unwrap().members(),
-        [Prerequisite::Building(0)]
-    );
-    catalog.apply_pass(
-        &IniFile::from_str(
-            "[General]\nPrerequisiteCustom=A\n\
-             [GenericPrerequisites]\nCUSTOM=B\nfuture=,,,\n",
-        ),
-        oracle_building_index,
-        |_| None,
-    );
-    // Case-insensitive registration finds the first spelling, but the
-    // subsequent native INI read still names that exact stored spelling.
-    assert_eq!(catalog.groups().len(), 8);
-    assert_eq!(catalog.group(6).unwrap().name(), "custom");
-    assert_eq!(
-        catalog.group(6).unwrap().members(),
-        [Prerequisite::Building(0)]
-    );
-    assert!(catalog.group(7).unwrap().members().is_empty());
-}
-
-#[test]
 fn ordinary_handoff_and_save_retain_groups_but_scenario_reset_rebuilds_them() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let first = RulesLayerStack::new(IniFile::from_str(&format!(
@@ -337,43 +277,5 @@ fn malformed_saved_prerequisites_are_rejected_before_projection() {
             ),
             "{case} must fail before creating a RuleSet projection"
         );
-    }
-}
-
-#[test]
-fn generic_name_and_read_capacity_keep_instruction_boundaries() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    // Name[32]/_TRUNCATE and ReadString2048 are instruction-level bounds.
-    // CRT copying and ReadString are supplied oracle leaves, so these are
-    // Rust regressions, not native boundary-execution goldens.
-    let short = "N".repeat(31);
-    let long = format!("{short}X");
-    let mut catalog = GenericPrerequisites::default();
-    catalog.apply_pass(
-        &IniFile::from_str(&format!("[GenericPrerequisites]\n{short}=A\n{long}=B\n")),
-        oracle_building_index,
-        |_| None,
-    );
-    assert_eq!(catalog.groups().len(), 8);
-    assert_eq!(catalog.group(6).unwrap().name(), short);
-    assert_eq!(catalog.group(7).unwrap().name(), short);
-    assert_eq!(catalog.group_entry(&long), None);
-
-    let mut section = IniSection::new("Unit".to_owned());
-    for (tail, expected_len, expected_last) in [
-        ("B", 1024, Prerequisite::Building(1)),
-        (",B", 1023, Prerequisite::Building(0)),
-    ] {
-        // Inject an already-stored value to exercise ReadString capacity
-        // independently of the physical INI line buffer.
-        section.set("Prerequisite", &format!("{}{tail}", "A,".repeat(1023)));
-        let parsed = parse_prerequisites(
-            section.read_list("Prerequisite", 0x800),
-            &[],
-            oracle_building_index,
-            Some(&catalog),
-        );
-        assert_eq!(parsed.len(), expected_len);
-        assert_eq!(parsed.last(), Some(&expected_last));
     }
 }

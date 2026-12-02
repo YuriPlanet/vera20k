@@ -3,8 +3,12 @@
 use super::{FrameEffects, NearbyArgs, NearbyFootprint, PassabilityArgs, RuleSet, Simulation};
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::ground_pose::position_world_coord;
+use crate::sim::team_script_vm::actions::canonical_team_cell;
+use crate::sim::team_script_vm::actions::team_assign_mission_target;
+use crate::sim::team_script_vm::actions::team_leader;
 
 impl Simulation {
     /// 6EE81D..6EEAB7 chooses an unmarked House and one of its buildings;
@@ -26,7 +30,15 @@ impl Simulation {
         let mut completed = false;
         let mut mark = None;
         if let Some(peer) = selected {
-            if self.team_leader(team_id, rules).is_some_and(|leader| {
+            if team_leader(
+                self.object_placement_scope_depth(),
+                &self.substrate.entities,
+                &self.interner,
+                &self.team_script_vm,
+                team_id,
+                rules,
+            )
+            .is_some_and(|leader| {
                 self.substrate.entities.get(leader).is_some_and(|entity| {
                     entity.mission.current().raw() != MissionType::Move as i32
                         && entity.mission.queued().raw() != MissionType::Move as i32
@@ -87,13 +99,30 @@ impl Simulation {
                         i32::from((location.x / 256) as i16),
                         i32::from((location.y / 256) as i16),
                     );
-                    let speed = self
-                        .team_leader(team_id, rules)
-                        .and_then(|id| self.substrate.entities.get(id))
-                        .and_then(|entity| self.object_type(entity.type_ref(), rules))
-                        .map(|object| object.speed_type);
+                    let speed = team_leader(
+                        self.object_placement_scope_depth(),
+                        &self.substrate.entities,
+                        &self.interner,
+                        &self.team_script_vm,
+                        team_id,
+                        rules,
+                    )
+                    .and_then(|id| self.substrate.entities.get(id))
+                    .and_then(|entity| self.object_type(entity.type_ref(), rules))
+                    .map(|object| object.speed_type);
                     let cell = speed.and_then(|speed_type| {
-                        self.nearby_passable_cell(
+                        nearby_passable_cell(
+                            self.playfield_bounds(),
+                            self.playfield_size_height(),
+                            &self.substrate.occupancy,
+                            &self.substrate.raw_cell_occupation,
+                            &self.substrate.entities,
+                            &self.terrain_objects,
+                            self.map.zone_grid.as_ref(),
+                            self.map.path_grid.as_deref(),
+                            self.map.resolved_terrain.as_ref(),
+                            self.map.overlay_grid.as_ref(),
+                            self.session.binary_frame(),
                             seed,
                             NearbyArgs::plain(
                                 PassabilityArgs {
@@ -106,10 +135,31 @@ impl Simulation {
                             ),
                         )
                     });
-                    let target = cell
-                        .filter(|&cell| cell != (0, 0))
-                        .map(|(x, y)| self.canonical_team_cell((x as i16, y as i16)));
-                    self.team_assign_mission_target(team_id, target, rules, effects);
+                    let target = cell.filter(|&cell| cell != (0, 0)).map(|(x, y)| {
+                        canonical_team_cell(
+                            self.map.resolved_terrain.as_ref(),
+                            (x as i16, y as i16),
+                        )
+                    });
+                    team_assign_mission_target(
+                        self.playfield_bounds(),
+                        &self.substrate.occupancy,
+                        &mut self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.substrate.voxel_anims,
+                        &self.interner,
+                        &self.terrain_objects,
+                        &self.session,
+                        &self.house_alliances,
+                        &mut self.team_script_vm,
+                        &self.houses,
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
+                        team_id,
+                        target,
+                        rules,
+                    );
+                    self.apply_call_follow_ups(rules, effects);
                 }
             }
         }

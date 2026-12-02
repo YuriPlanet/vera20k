@@ -23,6 +23,8 @@ use jni::objects::{JObject, JString};
 use jni::sys::jstring;
 use winit::platform::android::EventLoopBuilderExtAndroid;
 
+mod touch_hud;
+
 /// Run `f` with the activity this process belongs to.
 ///
 /// The picks go through `ndk_context`'s raw pointers rather than
@@ -42,6 +44,23 @@ fn with_activity<R>(f: impl FnOnce(&mut jni::JNIEnv, &JObject) -> R) -> Option<R
     // particular, each Mod picker poll returns a local String, even when empty.
     env.with_local_frame(16, |env| Ok::<_, jni::errors::Error>(f(env, &activity)))
         .ok()
+}
+
+/// Start the `:mappic` helper service (`VeraActivity.startMapPicture`), which
+/// draws the request the menus wrote (`app::map_picture::HELPER_REQUEST`).
+fn mappic_start() -> bool {
+    with_activity(|env, activity| {
+        let started = env
+            .call_method(activity, "startMapPicture", "()V", &[])
+            .is_ok();
+        if !started {
+            // Android refuses a service start from a backgrounded app with an
+            // exception; the event loop's thread must not keep it pending.
+            let _ = env.exception_clear();
+        }
+        started
+    })
+    .unwrap_or(false)
 }
 
 /// Display-inset hook for `vera20k::util::display_insets`.
@@ -64,8 +83,8 @@ fn display_insets() -> vera20k::util::display_insets::Insets {
     .unwrap_or_default()
 }
 
-/// Calls one of the activity's Mods page actions, `method(String...)Z` with
-/// `args`; false when it cannot.
+/// Calls one of the activity's `method(String...)Z` actions (the Mods page's,
+/// and the import's ZIP picker) with `args`; false when it cannot.
 fn activity_flag(method: &str, args: &[&str]) -> bool {
     with_activity(|env, activity| {
         let mut strings = Vec::with_capacity(args.len());
@@ -192,6 +211,13 @@ fn request_folder_picker() -> bool {
             .is_ok()
     })
     .unwrap_or(false)
+}
+
+/// The import's ZIP route: `ACTION_OPEN_DOCUMENT` reaches every document
+/// provider, cloud storage too, where no folder tree can be picked. Its answer
+/// arrives through [`Java_org_vera20k_VeraActivity_nativeOnFolderPicked`] too.
+fn request_zip_picker() -> bool {
+    activity_flag("startZipPicker", &[])
 }
 
 fn cancel_import() -> bool {
@@ -352,6 +378,10 @@ pub extern "system" fn Java_org_vera20k_VeraActivity_nativeMouseEvent(
     scroll: jni::sys::jfloat,
     event_time: jni::sys::jlong,
     tool: jni::sys::jint,
+    pressure: jni::sys::jfloat,
+    tilt: jni::sys::jfloat,
+    orientation: jni::sys::jfloat,
+    pencil: jni::sys::jboolean,
 ) {
     let wake = vera20k::app::android_mouse::push(vera20k::app::android_mouse::PointerEvent {
         device_id,
@@ -365,38 +395,97 @@ pub extern "system" fn Java_org_vera20k_VeraActivity_nativeMouseEvent(
         scroll,
         event_time,
         tool,
+        pressure,
+        tilt,
+        orientation,
+        pencil: pencil != 0,
     });
     if wake && let Some(proxy) = POINTER_WAKE.get() {
         let _ = proxy.send_event(());
     }
 }
 
-/// The activity's folder-picker answer: the chosen tree as a `content://` URI,
-/// or an empty string when the player cancelled.
+/// The OPPO/OnePlus Pencil double-click broadcast.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_vera20k_VeraActivity_nativePencilAssist(
+    _env: jni::JNIEnv,
+    _activity: JObject,
+    event_time: jni::sys::jlong,
+) {
+    if vera20k::app::android_stylus::pencil_assist(event_time)
+        && let Some(proxy) = POINTER_WAKE.get()
+    {
+        let _ = proxy.send_event(());
+    }
+}
+
+/// A heavy stylus press held still for the touch mapper's 400 ms long press.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_vera20k_VeraActivity_nativePencilHold(
+    _env: jni::JNIEnv,
+    _activity: JObject,
+    x: jni::sys::jfloat,
+    y: jni::sys::jfloat,
+    event_time: jni::sys::jlong,
+) {
+    if vera20k::app::android_stylus::pencil_hold(x, y, event_time)
+        && let Some(proxy) = POINTER_WAKE.get()
+    {
+        let _ = proxy.send_event(());
+    }
+}
+
+/// The activity's BACK press, queued for the game's next frame
+/// (`app::input::android_back`). Always true: the activity never finishes the
+/// task on BACK.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_vera20k_VeraActivity_nativeBackPressed(
+    _env: jni::JNIEnv,
+    _activity: JObject,
+) -> jni::sys::jboolean {
+    let taken = vera20k::app::android_back::press();
+    if taken && let Some(proxy) = POINTER_WAKE.get() {
+        let _ = proxy.send_event(());
+    }
+    jni::sys::jboolean::from(taken)
+}
+
+/// Whether a match is up: only then does the activity keep the system's edge
+/// gestures off the game surface and drop a pointer's BACK.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_vera20k_VeraActivity_nativeInMatch(
+    _env: jni::JNIEnv,
+    _activity: JObject,
+) -> jni::sys::jboolean {
+    jni::sys::jboolean::from(vera20k::app::android_back::in_match())
+}
+
+/// The activity's import-picker answer: the chosen tree or ZIP as a
+/// `content://` URI, or an empty string when the player cancelled.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_vera20k_VeraActivity_nativeOnFolderPicked(
     mut env: jni::JNIEnv,
     activity: JObject,
-    tree_uri: JString,
+    picked_uri: JString,
 ) {
     let picked = env
-        .get_string(&tree_uri)
+        .get_string(&picked_uri)
         .ok()
         .map(|text| text.to_string_lossy().into_owned())
         .filter(|text| !text.is_empty());
     match &picked {
         Some(uri) => {
-            log::info!("asset import: folder picked: {uri}");
+            log::info!("asset import: picked {uri}");
             // The dialog switches to its copying step before the copy's first
             // progress callback can arrive.
             vera20k::util::import_status::note(vera20k::util::import_status::ImportEvent::Started);
             // The copy itself runs on the Java side (only ContentResolver can
-            // read a SAF tree); this starts it and returns immediately.
+            // read a SAF document); this starts it and returns immediately.
             if let Err(error) = env.call_method(
                 &activity,
                 "startImport",
                 "(Ljava/lang/String;)V",
-                &[jni::objects::JValue::Object(&tree_uri)],
+                &[jni::objects::JValue::Object(&picked_uri)],
             ) {
                 let _ = env.exception_clear();
                 vera20k::util::import_status::note(
@@ -406,7 +495,7 @@ pub extern "system" fn Java_org_vera20k_VeraActivity_nativeOnFolderPicked(
                 );
             }
         }
-        None => log::info!("asset import: folder picker cancelled"),
+        None => log::info!("asset import: picker cancelled"),
     }
     vera20k::util::folder_picker::deliver(picked);
 }
@@ -590,7 +679,11 @@ fn install_packaged_map(app: &AndroidApp) -> anyhow::Result<()> {
 #[unsafe(no_mangle)]
 fn android_main(app: AndroidApp) {
     keep_screen_on(&app);
-    vera20k::util::folder_picker::install(request_folder_picker, cancel_import);
+    vera20k::util::folder_picker::install(vera20k::util::folder_picker::Hooks {
+        folder: request_folder_picker,
+        zip: request_zip_picker,
+        cancel: cancel_import,
+    });
     // The screen's rounded corner and cutout hide the top-left of what the game
     // draws there; the activity measures them and the engine moves in by them.
     vera20k::util::display_insets::install(vera20k::util::display_insets::Hooks {
@@ -607,6 +700,11 @@ fn android_main(app: AndroidApp) {
         pick_folder: mod_pick_folder,
         take_picked: mod_take_picked,
         clear_picked: mod_clear_picked,
+    });
+    // Android cannot re-execute the game for a hidden map-picture run, so the
+    // menus ask the activity to start the `:mappic` helper process instead.
+    vera20k::util::mappic::install(vera20k::util::mappic::Hooks {
+        start: mappic_start,
     });
     // The launcher icon is a compiled resource, so the VERA Icon box's choice
     // reaches the two activity aliases only through PackageManager.
@@ -690,6 +788,10 @@ fn android_main(app: AndroidApp) {
     };
 
     let _ = POINTER_WAKE.set(event_loop.create_proxy());
+
+    if !touch_hud::install() {
+        log::warn!("Android touch HUD could not attach; keeping the standard layout");
+    }
 
     // Android has no retail command line: the launcher starts an ordinary
     // interactive game. `-SPAWN`, replay and capture launches are desktop
