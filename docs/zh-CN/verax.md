@@ -6,37 +6,35 @@ lang: zh-CN
 
 # VeraX 扩展
 
-*本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
-VeraX 是 VERA20K 自己的第一方扩展命名空间，独立于 Ares、Phobos 和 NPatch 兼容性功能。明确地构建它：
+VeraX 是 VERA20K 自己的第一方扩展命名空间，独立于 Ares、Phobos 与 NPatch 兼容能力。要构建它需显式开启：
 
 ```sh
 cargo run --release --bin vera20k --features verax
 ```
 
-`verax` 功能目前仅编译冲突地图热重载。 Ctrl+D 智能命令（以前称为 AutoLoad）现在是每个版本中的第一方便利功能。 “起源和相关的第一方作品”中的半透明雾和高地势建筑抬升选项以及人行道覆盖是相邻的 VERA 作品，而不是 VeraX 功能。
+`verax` 特性目前只编译遭遇战地图热重载。Ctrl+D 智能命令（原 AutoLoad）现已成为每个构建都有的第一方便利功能。半透明迷雾、高地建筑抬升选项，以及“起源与相关第一方工作”里的人行路径覆盖层，属于 VERA 的相关工作，不是 VeraX 功能。
 
 ## AutoLoad（已移出 VeraX）
 
-Ctrl+D 最初是 VeraX AutoLoad：它发出普通的 Enter 命令，将选定的步兵和车辆平衡到附近的运输工具中。此后，它被提升为默认构建、仅限单人游戏的便利热键：它从整个选择中选择九个上下文操作之一（运输负载、驻军、工程师维修/捕获、C4破坏、间谍渗透、伊万炸弹、特斯拉线圈充电、坦克掩体进入和生物反应器供给），每个命令发出普通命令并由引擎自己的只读许可控制。该模式是从每个选定单位共享的最具体的能力中选择的；混合组除了运输装载之外什么都不做。保留`HotkeyCommand::AutoLoad` 和`AutoLoad=` 配置文件绑定以实现保存/回放兼容性，但行为不再由`verax` 控制。实现是`src/app/input/smart_command.rs`。
+Ctrl+D 最初是 VeraX 的 AutoLoad：它发出普通的 Enter 命令，把选中的步兵与载具均衡地分到附近运输载具里。后来它被提升为默认构建、仅限单人使用的便利快捷键：它从整个选择中挑出九种情境动作之一（运输装载、进驻、工程师维修/占领、C4 破坏、间谍渗透、伊万炸弹、磁暴线圈充能、坦克掩体进入、生化反应炉投料），每个动作都发出普通命令，并由引擎自身的只读准入把关。模式按所有选中单位共同具备的最具体能力选取；混编队伍除了运输装载什么都不做。`HotkeyCommand::AutoLoad` 与 `AutoLoad=` 配置绑定为存档/录像兼容而保留，但其行为不再由 `verax` 门控。实现位于 `src/app/input/smart_command.rs`。
 
 ## 地图热重载
 
-如果没有此扩展，冲突地图列表将在启动时扫描一次，因此复制到游戏目录中的地图仅在重新启动后才可见。每次“遭遇战选择地图”对话框打开时，VeraX 版本都会重新扫描目录（再次`SessionClass::ScanMultiplayerMapFiles` @`0x00699980`），因此新的松散`.pkt`、`.yrm` 或`.yro` 地图及其行无需重新启动即可显示。已列出的行不会重复，并且当重新扫描移动其索引时，当前选择将继续遵循相同的映射文件。
+没有该扩展时，遭遇战地图列表只在启动时扫描一次，因此复制进游戏目录的地图要重启后才看得到。VeraX 构建在每次打开“遭遇战选择地图”对话框时重新扫描目录（再次调用 `SessionClass::ScanMultiplayerMapFiles` @ `0x00699980`），新放入的 `.pkt`、`.yrm` 或 `.yro` 地图及其行无需重启即可出现。已列出的行不会重复；重扫导致索引移动时，当前选择仍跟随同一张地图文件。
 
-这不是目录观察器：列表在下次打开选择器时发生变化。网络大厅保留其启动快照，因为映射列表是本地的，并且每个对等点仍然必须比较相同的目录。
+这不是目录监视器：列表只在下次打开选择器时变化。联机大厅保留启动时的快照，因为地图列表是本地的，而每个对端仍须比对同一份目录。
 
-## 起源和相关的第一方工作
+## 起源与相关第一方工作
 
-VeraX 不捆绑第三方二进制文件或源代码。其想法和相关演示作品来自：
+VeraX 不捆绑任何第三方二进制或源码。它的想法及相关表现层工作来自：
 
-- **AutoLoad**遵循Bilibili用户[335956233](https://space.bilibili.com/335956233)视频中展示的车辆装载理念。 VERA实施自己的分配、范围和指挥政策；创建者的二进制文件和源代码不会被使用，也不需要重现观察到的行为。
-- **半透明雾**是VERA自己的想法，不是从扩展中复制的。它是一个客户端图形选项（`[graphics] translucent_fog=true`，原版外观默认关闭），可以保持地形在雾中可见，同时隐藏看不见的敌方物体、敌方射弹和墙壁。它不受 `verax` 功能的控制。
-- **高地形建筑升降机**是 VERA 自己的客户端图形选项（`[graphics] high_terrain_building_lift=true`，默认关闭以匹配原始版本）。从地形级别 15 开始，原始游戏在其图块行下方 1-2 像素处绘制一座建筑物，并且图块隐藏了其底部的那条线。该选项改为在其图块行处绘制建筑物。它仅改变图片。
-- **Foot 路径台阶**是诊断覆盖而不是扩展功能。在 `dev-overlays` 构建中，`Ctrl+Shift+O` 为选定的移动单位 (`src/app/diagnostics/debug_overlays.rs`) 绘制剩余的路径单位和步骤标签。发布版本 (`--no-default-features`) 不包含它。其演示遵循 Bilibili 用户 [1995852436](https://space.bilibili.com/1995852436) 的视频；不使用第三方二进制文件或源代码。
+- **AutoLoad** 沿用 Bilibili 用户 [335956233](https://space.bilibili.com/335956233) 视频中展示的载具装载思路。VERA 自行实现分配、距离与命令策略；未使用创作者的二进制与源码，复现所观察到的行为也不需要它们。
+- **半透明迷雾** 是 VERA 自己的想法，不是从某个扩展抄来的。它是一个客户端图形选项（`[graphics] translucent_fog=true`，默认关闭以保持原版观感），让地形透过迷雾可见，同时仍遮蔽未看见的敌方物体、敌方弹丸与围墙。它不受 `verax` 特性门控。
+- **高地建筑抬升** 是 VERA 自己的客户端图形选项（`[graphics] high_terrain_building_lift=true`，默认关闭以贴合原版）。从地形高度 15 起，原版会把建筑画在其所在格行下方 1–2 像素处，地形格便遮住了建筑底部那一条。该选项改为按格行绘制建筑。它只改画面。
+- **人行路径步点** 是诊断覆盖层，而非扩展功能。在 `dev-overlays` 构建中，`Ctrl+Shift+O` 为选中的移动单位绘制剩余路径格与步点标签（`src/app/diagnostics/debug_overlays.rs`）。发布构建（`--no-default-features`）不含它。其表现形式参考 Bilibili 用户 [1995852436](https://space.bilibili.com/1995852436) 的视频；未使用任何第三方二进制或源码。
 
 ## 命名空间
 
-`--features verax` 编译`rules::VERAX_ENABLED`。仅 VeraX 的读者在 `#[cfg(feature = "verax")]` 下获取键和命令。 AutoLoad的分布和范围是VeraX输入策略；其普通的输入命令和登机入场重用本地派生的发动机所有者（`FootClass::ClickedAction``0x004D74E0`，`UnitClass::Receive_Radio``0x00737430`）。 VeraX 与其他扩展正交：它与每个版本都拥有的 Ares 结合 ([Ares](ares.md))，并与 `phobos` 和 `npatch` (`--features phobos,npatch,verax`) 结合。两个扩展接触一个本机站点的兼容性规则和模式位于 [NPatch compatibility](npatch.md#cross-extension-compatibility) 中。
+`--features verax` 会编译出 `rules::VERAX_ENABLED`。仅 VeraX 使用的读取器把键与命令放在 `#[cfg(feature = "verax")]` 下。AutoLoad 的分配与距离属于 VeraX 输入策略；它发出的普通 Enter 命令与登载准入复用由原生推导出的引擎所有者（`FootClass::ClickedAction` @ `0x004D74E0`，`UnitClass::Receive_Radio` @ `0x00737430`）。VeraX 与其他扩展正交：可与每个构建都包含的 Ares（[Ares](ares.md)）组合，也可与 `phobos`、`npatch` 组合（`--features phobos,npatch,verax`）。两个扩展触及同一原生位置时的兼容规则与范式见 [NPatch 兼容性](npatch.md#cross-extension-compatibility)。
 
-简体中文：[扩展支持与原作者](../zh-CN/credits.md)。
+另见：[扩展支持与原作者](credits.md)。

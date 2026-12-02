@@ -1,44 +1,42 @@
 ---
 layout: default
-title: "可选功能"
+title: "可选能力"
 lang: zh-CN
 ---
 
-# 可选功能
+# 可选能力
 
-*本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
+引擎提供若干可选功能开关，默认构建与发布构建都不会编译它们：`phobos`、`npatch`、`npbug`，以及诊断构建（`debug-tools`、`telemetry-dashboard`、`perf`）。它们彼此正交、可以混用（`--features phobos,npatch,npbug`）；已实现的能力必须在其他能力同在时照常工作，不能假设它们不存在。Ares 不在此列：每个构建都包含它，由对局数据来开启（[Ares](ares.md)）。一个谁都不编译的标志，就是等着第一个尝试者撞上的断裂——这个缺口记在 #2798，#2789（`telemetry-dashboard` 曾有一天无法从 `main` 构建）正是它的代价。`npbug` 是 VERA20K 自己的可选缺陷修复扩展（[docs/npbug.md](npbug.md)）。
 
-引擎附带默认或发布版本无法编译的可选功能标志：`phobos`、`npatch`、`npbug` 和诊断版本（`debug-tools`、`telemetry-dashboard`、`perf`）。它们是正交且可混合的 (`--features phobos,npatch,npbug`)；实施的能力必须与其他在场的人继续合作，而不是假设他们缺席。Ares不在其中：每个版本都拥有它，并且游戏的数据会打开它（[Ares](ares.md)）。一个没有编译的标志是一个等待被首先尝试的人发现的中断——这个差距被跟踪为#2798，而#2789（`telemetry-dashboard`一天内无法从`main`构建）就是它的成本。 `npbug` 是 VERA20K 自己的选择加入错误修复扩展 ([docs/npbug.md](npbug.md))。
+## 唯一的一份清单
 
-## 一份清单
+能力清单只存在于 `tools/capability_tests.py`，别处没有：`CAPABILITIES` 记录每个标志的名称、对应的 cargo 特性与运行方式，`COMBINATIONS` 记录已纳入编译覆盖的组合。往 `Cargo.toml` 添加特性却不登记，会让 `tools/tests/test_capability_tests.py` 失败；能力工作流在编译任何东西之前就运行它（Python 套件 `python-tools.yml` 跑同样的守卫，但需手动触发），因此另一个标志无法悄悄跳过覆盖。CI 工作流 `.github/workflows/capability-tests.yml` 每天 03:17 UTC 在最新的 `main` 提交上运行注册表的 `check` 命令，也可以从 GitHub Actions 手动启动。守卫还会检查 `src/Cargo.toml`：核心特性必须经由已登记的客户端能力或其测试依赖开启。
 
-功能列表位于 `tools/capability_tests.py` 中，而不是其他地方：`CAPABILITIES` 以其货物功能以及如何运行它来命名每个标志，`COMBINATIONS` 命名编译覆盖的混合。在不注册的情况下向`Cargo.toml` 添加功能会失败`tools/tests/test_capability_tests.py`，功能工作流程在编译任何内容之前运行（Python 套件`python-tools.yml` 运行相同的防护，但是手动的），因此另一个标志不能默默地跳过覆盖范围。 CI 工作流程 `.github/workflows/capability-tests.yml` 每天在 UTC 时间 03:17 在最新的 `main` 提交上运行注册表的 `check` 命令。也可以从 GitHub Actions 手动启动。该守卫还检查`src/Cargo.toml`：必须通过注册的客户端功能或其测试依赖项来启用核心功能。
-
-## 运行一项功能
+## 运行单项能力
 
 ```
-python -m tools.capability_tests list                        # the registry
-python -m tools.capability_tests test phobos                 # full suite, phobos on
+python -m tools.capability_tests list                        # 注册表
+python -m tools.capability_tests test phobos                 # 完整套件，开启 phobos
 python -m tools.capability_tests test phobos -- --test-threads=8
-python -m tools.capability_tests focus phobos                # dedicated modules only
-python -m tools.capability_tests build npatch                # compile coverage only
-python -m tools.capability_tests check                       # the CI sequence
+python -m tools.capability_tests focus phobos                # 仅专用模块
+python -m tools.capability_tests build npatch                # 仅编译覆盖
+python -m tools.capability_tests check                       # CI 序列
 ```
 
-`test` 是完整的运行：该功能自己的测试被限制在广泛命名的模块内，因此没有任何模块选择器列表可以是详尽的。 `focus` 是专用于该功能的模块的快速传递；它的选择者是顾问性的。本地构建使用 `tools/cargo_run.py` 进行构建协调。 GitHub Actions 作业使用普通的`cargo`，因为它们没有协作的工作树；设置`CARGO_TARGET_DIR`共享本地缓存。
+`test` 是完整运行：能力自身的测试分散在名字宽泛的模块里，任何模块选择器列表都不可能穷尽。`focus` 是对该能力专用模块的快速过一遍，其选择器仅供参考。本地构建用 `tools/cargo_run.py` 协调编译。GitHub Actions 作业用裸 `cargo`，因为它们没有协作中的工作树；可设置 `CARGO_TARGET_DIR` 共享本地缓存。
 
-这些套件目前存在早于本报道的故障，因此 `check` 在 CI 中与 `--soft-tests` 一起运行：库和测试编译/链接仍然受阻，当一个 crate 的测试失败时，Cargo 会继续使用另一个 crate。套件故障按功能名称报告，而不会在作业到达时将其变为红色。一旦该列表为空，就删除该标志（`tools/tests/test_capability_tests.py` 固定这两种行为，因此该标志不能悄悄地吞噬编译错误）。
+这些套件目前还带着早于本次覆盖的失败，因此 `check` 在 CI 中以 `--soft-tests` 运行：库与测试的编译/链接仍然阻断，但当某个 crate 的测试失败时，Cargo 会继续处理其他 crate。套件失败按能力名报告，不会一上来就把作业标红。等那份清单清空后就去掉该标志（`tools/tests/test_capability_tests.py` 对两种行为都有断言，因此该标志无法悄悄吞掉编译错误）。
 
 ## 测试地图
 
-对于可重复的地图运行，`tests/maps/` 保存一小部分已提交的专用形状，引擎需要证明每个场景一个，每个由 `tools.scale_map` 命令以相同的字节重新生成其条目记录（由 `tools/tests/test_test_map.py` 固定）。一个入口点运行它们：
+为便于重复跑图，`tests/maps/` 里提交了一小批专门制作的地图，引擎需要验证的每个场景各一张；每张都由其条目录下的 `tools.scale_map` 命令逐字节重生成（由 `tools/tests/test_test_map.py` 锁定）。统一由一个入口运行：
 
 ```
 python -m tools.run_test_map list
-python -m tools.run_test_map flat                     # headless march run
-python -m tools.run_test_map match --ticks 300        # headless match run
-python -m tools.run_test_map battle --ticks 900       # headless battle: [the scale benchmark](scale-benchmark.md) in small
-python -m tools.run_test_map flat --interactive       # launch the client on the map
+python -m tools.run_test_map flat                     # 无头行军跑图
+python -m tools.run_test_map match --ticks 300        # 无头对局跑图
+python -m tools.run_test_map battle --ticks 900       # 无头战斗：小规模版的[规模基准](scale-benchmark.md)
+python -m tools.run_test_map flat --interactive       # 在该地图上启动客户端
 ```
 
-规则和档案仍然来自`RA2_DIR`的原版安装；这些跑步不需要松散的地图。命名原版地图的现有测试仍然需要这些文件。映射名称也可以在显式 `play` 子命令之后使用。构建使用`tools/cargo_run.py`，然后在发布构建锁后启动其记录的二进制文件；交互式运行使用 `fast` 配置文件。交互式预览从包括 MCV 在内的小型 YR 部队开始，因此空地图仍可玩。设置`RA2_DEBUG_SPAWN_UNITS` 为不同的规则集选择其他力或类型。
+规则与归档仍通过 `RA2_DIR` 取自原版安装；这些跑图不需要原版的散装地图。命名原版地图的既有测试仍需那些文件。地图名在显式 `play` 子命令之后同样可用。构建走 `tools/cargo_run.py`，然后在释放构建锁之后启动它记录的二进制；交互式运行使用 `fast` 配置。交互式预览会带一支含 MCV 的原版小型部队开局，因此空地图也能玩。设置 `RA2_DEBUG_SPAWN_UNITS` 可为不同规则集另选部队或单位类型。
