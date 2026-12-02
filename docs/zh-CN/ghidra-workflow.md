@@ -16,7 +16,7 @@ lang: zh-CN
 
 对于反编译工件、已知调用者和原生与 P-Code 堆栈帧的只读之前/演练比较，请使用 [`python -m tools.ghidra_compare`](../../tools/ghidra_compare.md)。提供明确的程序和普查路径。不完整的读取无法通过；研究结果仍然需要指令级解释而不是自动接受。
 
-## 连接到预期的程序
+## 连接到目标程序
 
 在依赖地址之前发现实例并确认程序路径、二进制身份和镜像库。当工具公开它们时，使用显式程序选择器；另一个会话可以更改共享的当前程序。
 
@@ -36,7 +36,7 @@ GhidraMCP 5.14.2 headless 可以在发送标头之前放弃大型 P-Code 回复�
 
 在安装了 GhidraMCP 5.14.2 和 Ghidra 12.1.2 中，`clone_data_type` 可以重命名存储的函数定义，而不是创建独立的副本。处理程序调用`source.clone(current_manager)`，然后调用`setName`； `FunctionDefinitionDB` 和 `FunctionDefinitionDataType` 在克隆到它们自己的管理器中时都返回原始对象。不要使用此路由来派生回调类型。
 
-## 解释证据
+## 解读证据
 
 - 名称、签名和伪代码都是解释。解决字节/指令、接收者/参数流和实际调用者的间接歧义。附近的标签或有吸引力的反编译并不是ID明。
 - 根据原生读取器和调度程序检查枚举值。 YRpp `8468aab5` 声明 `BehavesLike::Smoke = 0` 和 `Gas = 1`，但 ParticleTypeClass 的 INI 读取器在 `0x8370BC` 处使用 `Gas, Smoke, Fire, Spark, Railgun` 并将该表索引存储在类型 `+0x314` (`0x6453D7..0x6453FF`) 处。 ParticleClass 的调度程序读取相同的字段并打开它 (`0x62CE43..0x62CE54`)，因此这两个标头值会错误识别原生粒子处理程序。
@@ -87,7 +87,7 @@ GhidraMCP 5.14.2 headless 可以在发送标头之前放弃大型 P-Code 回复�
 
 没有注明日期的段落的名称早于这些遍历；以自己的盘来判断或者重新推导。 2026-09-30 阶段的脚本、计划和结果位于 `LOCAL.md` 中列出的电脑本地研究文件夹中。
 
-## 功能边界
+## 函数边界
 
 离线传递于2026年9月30日更改了功能范围。他们的车牌上列出了所检查的内容：
 
@@ -120,7 +120,7 @@ GhidraMCP 5.14.2 headless 可以在发送标头之前放弃大型 P-Code 回复�
 
 解码为代码的未解码字节并不总是错过的功能。某些函数以修补的 `ret` 或 `mov al,1; ret` 开头，其原始主体后面是从未运行的未解码字节：例如 0x49F5C0、0x49F740、0x49F7A0 和 0x49F8B0。每个存根到达其 `ret` 后的代码弹出的字节数比推送的多 4 到 16 个字节，只有被覆盖的序言才能提供。在 0x4E60EB 处，条件跳转被修补到 `jmp`，它会跳过其后的代码。
 
-## 虚拟呼叫参考 <a id="virtual-call-references"></a>
+## 虚调用引用 <a id="virtual-call-references"></a>
 
 自 2026 年 9 月 30 日起，已建立接收器类的 `call [reg+disp]` 站点具有对 RTTI vtable 可以放入该槽中的每个函数的用户定义的 `COMPUTED_CALL` 引用。调用者列表、交叉引用和调用图包括这些虚拟调用；反编译不会改变。 18,872 个此类网站中有 6,296 个拥有此类网站。分析和添加的参考文献列表位于 `LOCAL.md` 中列出的研究文件夹中。
 
@@ -139,7 +139,7 @@ GhidraMCP 5.14.2 headless 可以在发送标头之前放弃大型 P-Code 回复�
 
 覆盖函数的某些调用可能会导致其他调用失去其原型。类型化函数指针（IStream::Read 通过 `IStreamVtbl` 成员）或反编译器解析为常量目标的调用仅在反编译器重新启动其分析时才到达其调用，并且覆盖其他调用可以删除触发重新启动的内容；然后，该调用将再次弹出任何内容（2026 年 10 月 12 日排练中的 BuildingClass__Load 0x453E20 和 MPGameOptions__SelectScenario 0x5E7BF0）。使用反编译显示的原型以及弹出已知的函数的其他调用来覆盖这些调用。
 
-## 班级布局
+## 类布局
 
 自 2026 年 10 月 1 日起，这些结构体的每个字段都会根据构造函数、ReadINI、其他方法以及通过其类型指针进行读取来检查代码：
 
@@ -188,7 +188,7 @@ GhidraMCP 5.14.2 headless 可以在发送标头之前放弃大型 P-Code 回复�
 
 UnitTypeClass 过程还纠正了两个错误的名称：LandType 名称转换器 0x48DFD0 和 0x48DF80，曾经命名为 `MovementZone_*`，现在是 `LandType__ToName` 和 `LandType__FromName`。 InfantryTypeClass pass发现0x522910，名为`BuildingClass__AddGarrisonOccupant`，与进入的步兵一起运行为`this`；它的铭牌上有证据。 AircraftTypeClass 传递发现 `HouseClass__CheckBuildLimit` 通过其类型参数读取 AirportBound，其中通过 AircraftClass +0x6C4 读取的扫描无法看到它；其盘有其规矩。 TechnoClass pass 重命名了 `this` 或代码与目的相矛盾的九个函数：0x4D0EF0 `FoggedObjectClass__Constructor_Building`、0x6B7D80 `SpawnManagerClass__CountLaunchingSpawns`、0x4C2BD0 `EBolt__SetOwner`、0x56DC20 `MapClass__Find_Nearby_Passable_Cell`、0x720440 `ThemeControl__Constructor` 和铁幕和空袭色调函数 0x70E380、0x70E4B0、0x70E5A0 和 0x70E920（曾经以时间、扭曲和间隙效果命名）。 FootClass pass 重命名为 0x4DFCB0 `FootClass__EnterBattleBunker`（一次 `Find_Nearest_Dock`）和 0x457CE0 `BuildingClass__CanBeOccupiedBy`（一次 `CanDock`；它测试 CanBeOccupied、Occupier 和 Assaulter，而不是对接）。 BuildingClass 通道名为 0x459840 `BuildingClass__GetSecretProduction` 和 0x68C050 `Assign_Secret_Lab_Production`，并更正了 HasTurret 0x4527D0 板（其循环遍历升级，而不是占用者）。每个板块都给出了证据。每个领域的分类账、检查和排练都在 `LOCAL.md` 中列出的研究文件夹中。阅读证实了这些事实。没有执行任何操作，因此端口将转换与原生预言机固定在一起。
 
-## 保留结果而不污染共享分析
+## 保留发现而不污染共享分析
 
 在授权的逆向工程过程中，通过重点标签、评论和缺失的参考来保留经过验证的身份和有用的证据。只读请求或`--no-sync-ghidra-labels`禁用这些写入； `--sync-ghidra-labels` 明确请求它们。此策略对于串行工作和委派工作是相同的。当简明的发现就足够时，不需要单独的候选人分类账。
 
