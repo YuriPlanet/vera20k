@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-`wasm-net` Zugriff auf die vorhandene Online-Lobby und das UDP-Relay für die Browserversion hinzufügen. Standard-Builds, Desktop-Netzwerke und eigenständige Pakete, bei denen nur `wasm` aktiviert ist, verwenden weiterhin den ursprünglichen Pfad. Die Zugriffsmethode ist eine transparente Konvertierung zwischen WS und UDP: Der ursprüngliche Lobby- und Relay-Server, das Nachrichtenformat, das Ticket, die Hop-by-Hop-Authentifizierung, ACK, die zuverlässige Nachricht und das Befehlssequenzierungsprotokoll werden nicht geändert.
+`wasm-net` Zugriff auf die vorhandene Online-Lobby und das UDP-Relay für die Browserversion hinzufügen. Standard-Builds, Desktop-Netzwerke und eigenständige Pakete, bei denen nur `wasm` aktiviert ist, verwenden weiterhin den ursprünglichen Pfad. Die Zugriffsmethode ist eine transparente Konvertierung zwischen WS und UDP: Die ursprüngliche Lobby und das Relay, das Nachrichtenformat, das Ticket, die Hop-by-Hop-Authentifizierung, ACK, die zuverlässige Nachricht und das Befehlssequenzierungsprotokoll werden nicht geändert.
 
 ## Bauen und Adressieren
 

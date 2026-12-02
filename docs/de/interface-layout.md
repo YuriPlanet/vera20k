@@ -359,7 +359,7 @@ Das Schlachtfeld enthält vier eigene Teile:
 | `Banner` | Das Bild oder der Text, der besagt, dass Sie gewonnen oder verloren haben | In der Mitte seiner Box |
 | `Powers` | [Phobos](phobos.md)'-Spalte mit Superwaffen-Schaltflächen, wenn ein Mod sie aktiviert | Am linken Rand des Schlachtfeldes |
 
-`Messages`, `Timers` und `Banner` haben jeweils eine Kiste auf dem Schlachtfeld. Im Original ist die Box das gesamte Schlachtfeld. Diese Tasten bewegen und skalieren es:
+`Messages`, `Timers` und `Banner` haben jeweils eine Box auf dem Schlachtfeld. Im Original ist die Box das gesamte Schlachtfeld. Diese Tasten bewegen und skalieren es:
 
 | Schlüssel | Bedeutung | Original |
 | --- | --- | --- |

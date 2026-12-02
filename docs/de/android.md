@@ -23,7 +23,7 @@ Alles Android-spezifische befindet sich in `android/`: Es ist sowohl das `vera20
 | `android/app/src/main/jniLibs/` | Wobei `cargo ndk -o` `libvera20k_android.so` schreibt. Generiert, git-ignoriert. |
 | `src/entry.rs` | Gemeinsamer Start mit der Desktop-Binärdatei: Protokollierung, Panic-Hook, Banner, Ereignisschleife, Exit-Status. `main.rs` besteht jetzt nur noch aus den CLI-Schaltern und einem Aufruf dazu. |
 
-Der Bibliotheksname muss synchron bleiben: Die Kiste ist `vera20k-android`, also ist das Artefakt `libvera20k_android.so` und das `android.app.lib_name` des Manifests ist `vera20k_android`.
+Der Bibliotheksname muss synchron bleiben: Das Crate ist `vera20k-android`, also ist das Artefakt `libvera20k_android.so` und das `android.app.lib_name` des Manifests ist `vera20k_android`.
 
 ## Gebäude
 
@@ -75,7 +75,7 @@ Nach der Änderung eines der Quellbilder neu generieren:
 python android/tools/make_launcher_icons.py
 ```
 
-Das VERA-Symbolfeld (`[VERA] VeraIcon`) der Optionsseite wählt zur Laufzeit zwischen ihnen aus. Ein Launcher-Symbol ist eine kompilierte Ressource, daher deklariert das Manifest zwei `activity-alias`-Einträge – `org.vera20k.LauncherRetail` (aktiviert) und `org.vera20k.LauncherVera` – und `VeraActivity.applyAppIcon` aktiviert einen und deaktiviert den anderen über `PackageManager` mit `DONT_KILL_APP`. Rust ruft es beim Start und bei jedem Umschalten über `vera20k::util::app_icon` auf, das die Android-Kiste in `android_main` einhakt.
+Das VERA-Symbolfeld (`[VERA] VeraIcon`) der Optionsseite wählt zur Laufzeit zwischen ihnen aus. Ein Launcher-Symbol ist eine kompilierte Ressource, daher deklariert das Manifest zwei `activity-alias`-Einträge – `org.vera20k.LauncherRetail` (aktiviert) und `org.vera20k.LauncherVera` – und `VeraActivity.applyAppIcon` aktiviert einen und deaktiviert den anderen über `PackageManager` mit `DONT_KILL_APP`. Rust ruft es beim Start und bei jedem Umschalten über `vera20k::util::app_icon` auf, das das Android-Crate in `android_main` einhakt.
 
 Zwei Verhaltensweisen, die zu erwarten sind. Erstens schließt das Ändern des Kästchens **das Spiel** ab: Durch das Deaktivieren des Alias, der die Aufgabe gestartet hat, wird diese Aufgabe entfernt, und ein Prozess kann keinen zweiten bedienen (winit erstellt eine einzelne Ereignisschleife pro Prozess), sodass die Aktivität absichtlich endet, anstatt einen Prozess ohne Kopf zurückzulassen. Öffnen Sie das Spiel erneut über sein neues Symbol. Es wurde versucht, es automatisch neu zu starten, aber aufgegeben: Es braucht einen Hintergrundaktivitätsstart, den Android ablehnt, sobald der Prozess nicht mehr im Vordergrund steht. Zweitens übernimmt der Startbildschirm das neue Symbol, wenn der Launcher seine Liste das nächste Mal neu lädt, und eine vor dem Schalter angeheftete Verknüpfung behält das Symbol der alten Komponente (der Launcher besitzt angeheftete Verknüpfungen, nicht die App). Der Eintrag des App-Umschalters wird sofort anhand der Aufgabenbeschreibung aktualisiert.
 

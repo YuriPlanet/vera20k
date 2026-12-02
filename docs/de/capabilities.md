@@ -27,7 +27,7 @@ python -m tools.capability_tests check                       # the CI sequence
 
 `test` ist der vollständige Lauf: Die eigenen Tests der Funktion sind in allgemein benannten Modulen enthalten, sodass keine Modulauswahlliste erschöpfend sein kann. `focus` ist der schnelle Durchlauf der Module, die dieser Funktion gewidmet sind; seine Selektoren sind beratend. Lokale Builds verwenden `tools/cargo_run.py` für die Build-Koordination. GitHub Actions-Jobs verwenden einfach `cargo`, da sie keine kooperierenden Arbeitsbäume haben; Legen Sie `CARGO_TARGET_DIR` fest, um einen lokalen Cache freizugeben.
 
-Die Suiten weisen derzeit Fehler auf, die vor dieser Abdeckung liegen, daher läuft `check` in CI mit `--soft-tests`: Bibliothek und Testkompilierung/-verknüpfung bleiben blockiert, und Cargo fährt mit der anderen Kiste fort, wenn die Tests einer Kiste fehlschlagen. Suite-Fehler werden anhand des Funktionsnamens gemeldet, ohne dass der Job beim Eintreffen rot wird. Löschen Sie das Flag, sobald die Liste leer ist (`tools/tests/test_capability_tests.py` pinnt beide Verhaltensweisen, sodass das Flag einen Kompilierungsfehler nicht stillschweigend verschlucken kann).
+Die Suiten weisen derzeit Fehler auf, die vor dieser Abdeckung liegen, daher läuft `check` in CI mit `--soft-tests`: Bibliothek und Testkompilierung/-verknüpfung bleiben blockiert, und Cargo fährt mit dem anderen Crate fort, wenn die Tests eines Crates fehlschlagen. Suite-Fehler werden anhand des Funktionsnamens gemeldet, ohne dass der Job beim Eintreffen rot wird. Löschen Sie das Flag, sobald die Liste leer ist (`tools/tests/test_capability_tests.py` pinnt beide Verhaltensweisen, sodass das Flag einen Kompilierungsfehler nicht stillschweigend verschlucken kann).
 
 ## Testkarten
 

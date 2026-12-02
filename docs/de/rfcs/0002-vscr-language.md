@@ -256,7 +256,7 @@ void OnFrame() {
 
 ## 20. Ausstehende Probleme
 
-1. `Fixed` Multiplikation und Division werden schließlich von `fixed` durchgeführt. Der Standardpfad der Kiste ist immer noch der vorhandene Pfad von `util::fixed_math` – er muss vor M1 ermittelt werden, sonst wird das plattformübergreifende Hashing instabil.
+1. `Fixed` Multiplikation und Division werden schließlich von `fixed` durchgeführt. Der Standardpfad des Crates ist immer noch der vorhandene Pfad von `util::fixed_math` – er muss vor M1 ermittelt werden, sonst wird das plattformübergreifende Hashing instabil.
 2. `OnFrame` Ob standardmäßig geöffnet werden soll (Standard ist einmal pro Sekunde) und ob die tatsächlichen Kosten von `CountUnits` unter 20.000 Einheiten liegen, muss M2 nachtesten, bevor die Budgetzahl eingefroren wird.
 3. Die INI-Schreibmethode des in die Karte eingebetteten Skripts (ob die mehrzeilige Zeichenfolge bei der INI-Analyse von gamemd intakt beibehalten werden kann) muss überprüft werden, bevor eine Entscheidung getroffen wird, andernfalls wird nur `File=` unterstützt.
 4. Schlüssellimit pro Objekt-Flag (16 sind ausreichend) und ob das Flag „nach Typ“ erforderlich ist.

@@ -22,11 +22,11 @@ Im aktuellen `main` befindet sich der zugehörige Code an zwei Stellen: Phobos `
 2. **Eine Laufzeit für Einheitenverhalten und Phobos `[AttachEffectTypes]`** Ein Regelgrenzen-Compiler `rules::phobos_ae_compiler` übersetzt Phobos `[AttachEffectTypes]`, Einheit `AttachEffect.*` und Waffen-Gating-Schlüssel in die gleichen internen Definitionen. Sobald vorhandene Phobos AE-Tests mit den alten Ergebnissen auf der neuen Engine übereinstimmen, werden die doppelte Laufzeit der `6,087`-Zeile in [sim/attach_effect.rs](../../src/sim/attach_effect.rs) und das AE-`#[cfg(feature = "phobos")]`-Gate entfernt, sodass ein Eigentümer im Repo verbleibt.
 3. **Retail-kartenauslöser beibehalten, drei Berührungspunkte überbrücken** [trigger_runtime.rs](../../src/sim/trigger_runtime.rs) reproduziert viele Macken der `gamemd.exe` (`strtok` Tokenisierung, zerstörte Objekte werden nicht dekrementiert `Tag.refs`, gemeinsame `TEvent+54` Weiterleitung, vorangestellte Ereignislisten). Es bleibt für die Kompatibilität von Retail-Kampagnen und Scharmützeln bestehen und teilt nur drei enge Berührungspunkte mit der neuen Engine: gemeinsame Emissionspunkte für Simulationsereignisse, gemeinsame globale/lokale Szenariovariablen und Aktionsaufrufe in den beiden Systemen.
 
-### 1.2 Platzierung der Kistenebene
+### 1.2 Platzierung der Crate-Ebene
 
 Die Modulplatzierung folgt [architecture_guards.rs](../../src/architecture_guards.rs) (`rules/` darf nicht von `sim/` oder `map/` abhängen; `map/` darf nicht von `sim/`, `render/` oder `app/` abhängen; `sim/` darf nicht von `render/`, `ui/`, `audio/` oder `net/` abhängen):
 
-| Kistenschicht | Modulpfad | Verantwortung |
+| Crate-Schicht | Modulpfad | Verantwortung |
 |---|---|---|
 | `vera20k-core::rules` | `rules::behavior_catalog`<br>`rules::vera_behavior_switch`<br>`rules::phobos_ae_compiler` | Liest sieben offene INI-Katalogabschnitte über [ini_value.rs](../../src/rules/ini_value.rs) in `BehaviorDef`, `RuleDef`, `EffectDef`, `ConditionDef`, `RecorderDef`, `OperatorDef`, `ButtonDef` und `ParamSlot`; senkt die Phobos AE-Definitionen auf die gleichen Typen; macht schreibgeschützte Kataloge und `vera_behaviors()` auf `RuleSet` verfügbar. |
 | `vera20k-core::map` | `map::rule_bindings` | Analysiert `[VeraMapRules]`, `[VeraGroups]` und `[VeraSpatialRegions]` aus Kartendateien, validiert Koordinaten und Referenzen und gibt statische Bindungen aus, ohne `sim/`, `render/` oder `app/` zu berühren. |

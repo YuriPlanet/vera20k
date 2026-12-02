@@ -57,7 +57,7 @@ Der gemeinsame Parser erkennt die 21 Modusnamen der installierten Ares-Tabelle. 
 
 Die ursprüngliche Implementierung und der gemeldete ra2-mono-Port stammen von **baixiong443**. Der Mitwirkende identifiziert die frühere Quelle als `src/Ra2.Logic/Domains/SupportSuperweapons/SuperweaponTargetPreflight.cs`, mit SHA-256 `CEF5E67CE6EE0B8D09CEB193D474A5C23F36CDBA619249D791DD262C99ECF4D7` beim ra2-mono-Commit `299548d1` und trägt diese Änderung unter VERAs GPLv3 bei. Dieses Spender-Repository war während der Überprüfung nicht verfügbar. Der Inhalt, der Hash und der Verlauf wurden nicht unabhängig überprüft. Die Zuordnung unten zeichnet die Namensnennung des Mitwirkenden auf. Für die Überprüfung wurden der eingereichte Rust, seine Produktionskonsumenten und die verfügbaren offiziellen Ares-Quellen verwendet.
 
-| ra2-mono-Quelle | Rostanpassung |
+| ra2-mono-Quelle | Rust-Anpassung |
 | --- | --- |
 | `TryParseTargetMask`, `TryParseHouseMask` | Replaced by Ares's own readers (`0x10034430`, `0x100341D0`): `TargetMask::read_ares`, `HouseMask::read_ares` |
 | `Evaluate` und seine Eingabe-/Ergebnistypen | `evaluate_target`; gleiches geordnetes Gelände/Inhalt/Haus/Leichenwand/Reichstore, eingegebene Ablehnungsgründe |

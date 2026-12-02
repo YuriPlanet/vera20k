@@ -650,7 +650,7 @@ Diese Ereignisse werden an sicheren Punkten ausgelöst. **Objekt + Waffe** ermö
 
 ### 4.4 Neue Wahlereignisse
 
-Alle sind `v1` ohne Entscheidungsform. Siehe [RFC 6a](0001-wasm-extension-modules.md#6a-triggers-events-filter-clauses-and-actions) für Abtastintervalle, Relay-Serverung und Triggerflanken. Standardmäßig vergleicht `op` den Messwert mit `EventDef.value`. `value` des Datensatzes ist der tatsächliche Messwert. Hausereignisse sind global und auf `house` festgelegt. Objektereignisse gesetzt `subject`.
+Alle sind `v1` ohne Entscheidungsform. Siehe [RFC 6a](0001-wasm-extension-modules.md#6a-triggers-events-filter-clauses-and-actions) für Abtastintervalle, Relay-Staffelung und Triggerflanken. Standardmäßig vergleicht `op` den Messwert mit `EventDef.value`. `value` des Datensatzes ist der tatsächliche Messwert. Hausereignisse sind global und auf `house` festgelegt. Objektereignisse gesetzt `subject`.
 
 | # | Ereignis | Lesen |
 | --- | --- | --- |

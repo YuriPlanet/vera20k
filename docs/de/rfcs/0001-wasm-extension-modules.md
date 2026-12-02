@@ -394,7 +394,7 @@ Dieselbe Quelle kann mit `tsc` typgeprüft und mit AssemblyScript kompiliert wer
 
 | Hostsprache | Wasmtime-Einstiegspunkt |
 | --- | --- |
-| Rost | `wasmtime` Kiste |
+| Rust | `wasmtime`-Crate |
 | C | `wasm.h`, `wasi.h`, `wasmtime.h` Header, erstellbar mit CMake |
 | C++ | `wasmtime.hh` Kopfzeile |
 | Python | `wasmtime` PyPI-Paket |
@@ -914,7 +914,7 @@ Vorausgesetzt, dass für jeden Host-Aufruf im Voraus Arbeit geleistet wird und d
 
 #### 15.3 SDK-Standardwerte
 
-SDKs und Vorlagen ermöglichen einen Relay-Serverung der regelmäßigen Arbeiten nach Objekt oder Haus. Verwenden Sie ein `get_many` für mehrere Objekte oder Eigenschaften. Verwenden Sie Filter für Bedingungen, die vor dem Einreihen in die Warteschlange überprüft werden können. Flächeneffekte nutzen langlebige Modifikatoren, die beim Eintritt hinzugefügt und beim Verlassen entfernt werden.
+SDKs und Vorlagen ermöglichen eine Staffelung der regelmäßigen Arbeiten nach Objekt oder Haus. Verwenden Sie ein `get_many` für mehrere Objekte oder Eigenschaften. Verwenden Sie Filter für Bedingungen, die vor dem Einreihen in die Warteschlange überprüft werden können. Flächeneffekte nutzen langlebige Modifikatoren, die beim Eintritt hinzugefügt und beim Verlassen entfernt werden.
 
 <a id="154-preview-values"></a>
 #### 15.4 Vorschauwerte
