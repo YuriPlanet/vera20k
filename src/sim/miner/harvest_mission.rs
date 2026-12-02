@@ -101,7 +101,35 @@ fn harvest_mission_step(
     let state_before = snap.state;
     let mut at = MinerAt::Enter;
     loop {
-        at = match process_miner(sim, rules, overlay_registry, snap, at)? {
+        at = match process_miner(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.production,
+            &sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.object_placement_scope,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &sim.team_script_vm,
+            &mut sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &sim.ares_firestorm,
+            &sim.ares_tunnels,
+            &sim.trigger_runtime,
+            rules,
+            overlay_registry,
+            snap,
+            at,
+        )? {
             MinerAsk::Done => break,
             // What the step's last call left, applied right after it.
             MinerAsk::Drain(next) => {
