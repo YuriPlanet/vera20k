@@ -52,10 +52,12 @@ use crate::rules::object_type::ObjectCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponType;
+use crate::sim::anim_class::EffectAnims;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::{DriveCoord, NavTargetRef};
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{
@@ -70,17 +72,24 @@ use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::movement::ground_pose::set_object_height;
 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileCoord;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::lightning_storm::LightningStorm;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::WorldMap;
@@ -737,7 +746,38 @@ impl Simulation {
         let blast = if height <= 0 {
             self.land_drop_pod(id, pod, rules, registry, effects)
         } else {
-            self.fly_drop_pod(id, pod, location, height, rules, registry)
+            fly_drop_pod(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &self.object_placement_scope,
+                &mut self.scenario_rng,
+                &mut self.main_rng,
+                &mut self.native_unique_ids,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.houses,
+                &mut self.map,
+                &mut self.dirty_cells,
+                &mut self.power_states,
+                &mut self.alpha_shapes,
+                &self.trigger_runtime,
+                id,
+                pod,
+                location,
+                height,
+                rules,
+                registry,
+            )
         };
         let Some(blast) = blast else {
             return;
@@ -756,128 +796,173 @@ impl Simulation {
             (id, None, warhead_ref),
             effects,
         );
-        self.drop_pod_explosion(blast, receipt.crit_active, rules);
-    }
-
-    /// The flight arm of [`Simulation::process_drop_pod_locomotor`] for the
-    /// pod carrying `id` at `location`, `height` above the ground: the move,
-    /// the trailer every sixth frame and, with a `DropPodWeapon=`, the strafe
-    /// every third. Answers the strafe's blast ([`drop_pod_strafe`]), which
-    /// that caller makes.
-    #[must_use = "blast it: apply_area_damage, then drop_pod_explosion"]
-    fn fly_drop_pod<'r>(
-        &mut self,
-        id: u64,
-        pod: DropPodFlight,
-        location: DriveCoord,
-        height: i32,
-        rules: &'r RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-    ) -> Option<DropPodBlast<'r>> {
-        let locomotor = &rules.ares_drop_pod().locomotor;
-        let Ok(angle) = X::load_f64(locomotor.angle) else {
-            return None;
-        };
-        let speed = X::load_i32((height / 10 + 2).max(locomotor.speed));
-        let trig = crate::util::retail_trig::TrigTable::embedded();
-        let run = X::mul(trig.cos_from_table(angle), speed);
-        let x = if pod.out_of_map {
-            X::add(run, X::load_i32(location.x))
-        } else {
-            X::sub(X::load_i32(location.x), run)
-        };
-        let drop = X::mul(trig.sin_from_table(angle), speed);
-        let moved = DriveCoord {
-            x: X::ftol_i32_low_masked(x),
-            y: location.y,
-            z: X::ftol_i32_low_masked(X::sub(X::load_i32(location.z), drop)),
-        };
-        foot_set_location_marked(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
+        drop_pod_explosion(
             &mut self.substrate,
-            &self.interner,
+            &mut self.interner,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
             &self.session,
-            &self.fog,
-            &mut self.lifecycle_test_events,
-            &mut self.houses,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            &mut self.map.overlay_grid,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            id,
-            moved,
-            rules,
-            registry,
-        );
-        let frame = self.session.binary_frame();
-        if frame % 6 == 0 {
-            // An unset trailer takes AnimTypeClass::Find("SMOKEY"), null
-            // when no such type exists.
-            let trailer = match &rules.ares_drop_pod().trailer {
-                Some(trailer) => trailer.as_deref(),
-                None => anim_type_exists(rules, "SMOKEY").then_some("SMOKEY"),
-            };
-            if let Some(trailer) = trailer {
-                super::spawn_super_anim(
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &mut self.terrain_objects,
-                    &self.ore_growth_config,
-                    &mut self.ore_growth_state,
-                    &self.session,
-                    &mut self.scenario_rng,
-                    &mut self.native_unique_ids,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &mut self.projectiles,
-                    &mut self.waves,
-                    &mut self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    &mut self.map.overlay_grid,
-                    &mut self.map.smudge_grid,
-                    &mut self.dirty_cells,
-                    &mut self.alpha_shapes,
-                    rules,
-                    trailer,
-                    [location.x, location.y, location.z],
-                );
-            }
-        }
-        let (Some(weapon), Some(destination)) = (locomotor.weapon.as_deref(), pod.destination())
-        else {
-            return None;
-        };
-        if frame % 3 != 0 {
-            return None;
-        }
-        drop_pod_strafe(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &self.substrate.occupancy,
-            &self.substrate.entities,
-            &self.interner,
+            &self.object_placement_scope,
             &mut self.scenario_rng,
-            &mut self.main_rng,
-            &self.house_alliances,
+            &mut self.native_unique_ids,
+            &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.map,
-            id,
-            weapon,
-            destination,
-            moved,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.houses,
+            &self.effect_anims,
+            &mut self.map,
+            &mut self.dirty_cells,
+            &self.lightning_storm,
+            &mut self.alpha_shapes,
+            blast,
+            receipt.crit_active,
             rules,
-        )
+        );
     }
+}
+
+/// The flight arm of [`Simulation::process_drop_pod_locomotor`] for the
+/// pod carrying `id` at `location`, `height` above the ground: the move,
+/// the trailer every sixth frame and, with a `DropPodWeapon=`, the strafe
+/// every third. Answers the strafe's blast ([`drop_pod_strafe`]), which
+/// that caller makes.
+#[must_use = "blast it: apply_area_damage, then drop_pod_explosion"]
+fn fly_drop_pod<'r>(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    main_rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &mut Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    triggers: &TriggerRuntime,
+    id: u64,
+    pod: DropPodFlight,
+    location: DriveCoord,
+    height: i32,
+    rules: &'r RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> Option<DropPodBlast<'r>> {
+    let locomotor = &rules.ares_drop_pod().locomotor;
+    let Ok(angle) = X::load_f64(locomotor.angle) else {
+        return None;
+    };
+    let speed = X::load_i32((height / 10 + 2).max(locomotor.speed));
+    let trig = crate::util::retail_trig::TrigTable::embedded();
+    let run = X::mul(trig.cos_from_table(angle), speed);
+    let x = if pod.out_of_map {
+        X::add(run, X::load_i32(location.x))
+    } else {
+        X::sub(X::load_i32(location.x), run)
+    };
+    let drop = X::mul(trig.sin_from_table(angle), speed);
+    let moved = DriveCoord {
+        x: X::ftol_i32_low_masked(x),
+        y: location.y,
+        z: X::ftol_i32_low_masked(X::sub(X::load_i32(location.z), drop)),
+    };
+    foot_set_location_marked(
+        playfield_bounds,
+        object_placement_scope.depth(),
+        substrate,
+        interner,
+        session,
+        fog,
+        lifecycle_test_events,
+        houses,
+        &mut map.zone_grid,
+        &mut map.path_grid,
+        &map.structure_navigation_cells,
+        &mut map.resolved_terrain,
+        &mut map.overlay_grid,
+        power_states,
+        triggers,
+        id,
+        moved,
+        rules,
+        registry,
+    );
+    let frame = session.binary_frame();
+    if frame % 6 == 0 {
+        // An unset trailer takes AnimTypeClass::Find("SMOKEY"), null
+        // when no such type exists.
+        let trailer = match &rules.ares_drop_pod().trailer {
+            Some(trailer) => trailer.as_deref(),
+            None => anim_type_exists(rules, "SMOKEY").then_some("SMOKEY"),
+        };
+        if let Some(trailer) = trailer {
+            super::spawn_super_anim(
+                object_placement_scope.depth(),
+                substrate,
+                interner,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                rng,
+                native_unique_ids_slot,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                waves,
+                &mut map.resolved_terrain,
+                &map.shared_cell_dummy,
+                &mut map.overlay_grid,
+                &mut map.smudge_grid,
+                dirty_cells,
+                alpha_shapes,
+                rules,
+                trailer,
+                [location.x, location.y, location.z],
+            );
+        }
+    }
+    let (Some(weapon), Some(destination)) = (locomotor.weapon.as_deref(), pod.destination()) else {
+        return None;
+    };
+    if frame % 3 != 0 {
+        return None;
+    }
+    drop_pod_strafe(
+        playfield_bounds,
+        playfield_size_height,
+        &substrate.occupancy,
+        &substrate.entities,
+        interner,
+        rng,
+        main_rng,
+        alliances,
+        sounds,
+        map,
+        id,
+        weapon,
+        destination,
+        moved,
+        rules,
+    )
 }
 
 /// A blast the pod owes: `Apply_area_damage(coord, damage, Foot, warhead,
 /// 1, NULL)`, then the warhead's explosion for that damage on Clear at the
-/// coordinate ([`Simulation::drop_pod_explosion`]). The strafe's
+/// coordinate ([`drop_pod_explosion`]). The strafe's
 /// ([`drop_pod_strafe`]) or a refused landing's, 100 `C4Warhead=`
 /// ([`Simulation::land_drop_pod`]); [`Simulation::process_drop_pod_locomotor`]
 /// makes both.
@@ -981,54 +1066,77 @@ fn drop_pod_strafe<'r>(
     })
 }
 
-impl Simulation {
-    /// A blast's second half, after its `Apply_area_damage`, whose
-    /// `crit_active` it reads: the warhead's explosion for the blast's damage
-    /// on Clear at its coordinate (`0x0048A4F0`, flags `0x2600`, the
-    /// `0x0048ACE0` Z adjust).
-    fn drop_pod_explosion(&mut self, blast: DropPodBlast<'_>, crit_active: bool, rules: &RuleSet) {
-        if let Some(effect) = crate::sim::combat::detonation_anim::explosion_effect(
-            &mut self.interner,
-            &mut self.scenario_rng,
-            self.map.resolved_terrain.as_ref(),
-            &self.map.shared_cell_dummy,
-            &self.lightning_storm,
+/// A blast's second half, after its `Apply_area_damage`, whose
+/// `crit_active` it reads: the warhead's explosion for the blast's damage
+/// on Clear at its coordinate (`0x0048A4F0`, flags `0x2600`, the
+/// `0x0048ACE0` Z adjust).
+fn drop_pod_explosion(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &mut Houses,
+    effect_anims: &EffectAnims,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    lightning_storm: &LightningStorm,
+    alpha_shapes: &mut AlphaShapes,
+    blast: DropPodBlast<'_>,
+    crit_active: bool,
+    rules: &RuleSet,
+) {
+    if let Some(effect) = crate::sim::combat::detonation_anim::explosion_effect(
+        interner,
+        rng,
+        map.resolved_terrain.as_ref(),
+        &map.shared_cell_dummy,
+        lightning_storm,
+        rules,
+        blast.warhead,
+        blast.damage,
+        0,
+        blast.coord,
+        blast.coord,
+        crit_active,
+    ) {
+        crate::sim::world::damage_consequences::admit_explosion_effect(
+            object_placement_scope.depth(),
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            houses,
+            effect_anims,
+            &mut map.resolved_terrain,
+            &map.shared_cell_dummy,
+            &mut map.overlay_grid,
+            &mut map.smudge_grid,
+            dirty_cells,
+            alpha_shapes,
             rules,
-            blast.warhead,
-            blast.damage,
-            0,
-            blast.coord,
-            blast.coord,
-            crit_active,
-        ) {
-            crate::sim::world::damage_consequences::admit_explosion_effect(
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &mut self.terrain_objects,
-                &self.ore_growth_config,
-                &mut self.ore_growth_state,
-                &self.session,
-                &mut self.scenario_rng,
-                &mut self.native_unique_ids,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &mut self.projectiles,
-                &mut self.waves,
-                &mut self.houses,
-                &self.effect_anims,
-                &mut self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                &mut self.map.overlay_grid,
-                &mut self.map.smudge_grid,
-                &mut self.dirty_cells,
-                &mut self.alpha_shapes,
-                rules,
-                effect,
-            );
-        }
+            effect,
+        );
     }
+}
 
+impl Simulation {
     /// The landing arm of [`Simulation::process_drop_pod_locomotor`]. A
     /// refused Unlimbo answers its 100 `C4Warhead=` blast at the Location,
     /// which that caller makes.

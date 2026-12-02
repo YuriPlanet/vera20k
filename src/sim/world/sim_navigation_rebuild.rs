@@ -587,7 +587,7 @@ pub(crate) fn publish_recalculated_cells(
     );
 }
 
-/// [`Self::publish_recalculated_cells`] with structure presence already
+/// [`publish_recalculated_cells`] with structure presence already
 /// scanned. A cache that cannot take one cell (mis-sized during a load
 /// transition) is rebuilt whole rather than left stale.
 fn publish_recalculated_cells_with_presence(

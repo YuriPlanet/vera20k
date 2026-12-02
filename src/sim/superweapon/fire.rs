@@ -1406,7 +1406,19 @@ fn launch(
         SuperWeaponKind::GenericWarhead => {
             // GenericWarhead.cpp::Activate: the aim, its DamageArea, then the
             // detonation; a refused aim reports no Ares activation.
-            let Some(blast) = super::generic_warhead::aim(sim, rules, owner, sw, (rx, ry)) else {
+            let Some(blast) = super::generic_warhead::aim(
+                &sim.substrate.entities,
+                &mut sim.interner,
+                &sim.session,
+                &sim.houses,
+                &sim.map,
+                &sim.power_states,
+                &sim.super_weapons,
+                rules,
+                owner,
+                sw,
+                (rx, ry),
+            ) else {
                 return None;
             };
             let receipt = crate::sim::combat::world_receiver::apply_area_damage(
@@ -1420,7 +1432,31 @@ fn launch(
                 (blast.source, Some(owner), blast.warhead_ref),
                 frame_effects,
             );
-            super::generic_warhead::detonate(sim, rules, &blast, receipt.crit_active);
+            super::generic_warhead::detonate(
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &sim.object_placement_scope,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.combat_light_requests,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.houses,
+                &sim.effect_anims,
+                &mut sim.map,
+                &mut sim.dirty_cells,
+                &sim.lightning_storm,
+                &mut sim.alpha_shapes,
+                rules,
+                &blast,
+                receipt.crit_active,
+            );
             super::finish_ares_launch(
                 &sim.interner,
                 &mut sim.sound_events,

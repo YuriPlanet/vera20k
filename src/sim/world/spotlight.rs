@@ -415,7 +415,7 @@ impl Simulation {
 }
 
 /// Every stored spotlight's id, ascending: what
-/// [`Self::building_spotlight`] answers.
+/// [`building_spotlight`] answers.
 pub fn spotlight_ids(
     spotlights: &crate::sim::world::spotlight::SpotlightStore,
 ) -> impl Iterator<Item = u64> + '_ {

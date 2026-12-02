@@ -794,7 +794,26 @@ impl Simulation {
                         .commit_direct_damage_receiver(rules, registry, event, effects)
                         .bridge_state_changed;
                 }
-                self.ares_immolation_anim(immolation, rules);
+                ares_immolation_anim(
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &self.object_placement_scope,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.map,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    immolation,
+                    rules,
+                );
             }
         }
         bridge_changed
@@ -844,7 +863,7 @@ pub(crate) struct Immolation {
 /// gone or without Health above 0. Its callers commit the burn
 /// ([`Simulation::commit_direct_damage_receiver`], whose
 /// `bridge_state_changed` says whether a bridge changed), then show the anim
-/// ([`Simulation::ares_immolation_anim`]).
+/// ([`ares_immolation_anim`]).
 ///
 /// RESIDUAL: an explicit `FirestormWarhead=none` passes a null warhead
 /// natively; VERA drops the hit (as for every null warhead, see
@@ -889,44 +908,61 @@ pub(crate) fn ares_immolation(
     })
 }
 
-impl Simulation {
-    /// The end of `ImmolateVictim` (destroy true), after the burn its caller
-    /// committed: `FirestormGroundAnim` (below 100 leptons) or
-    /// `FirestormAirAnim` burns at the victim's GetCoords, both read before
-    /// the burn ([`ares_immolation`]).
-    pub(crate) fn ares_immolation_anim(&mut self, immolation: Immolation, rules: &RuleSet) {
-        if let Some(name) = rules
-            .ares_firestorm_globals()
-            .victim_anim(immolation.height)
-        {
-            spawn_named_anim(
-                self.object_placement_scope.depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &mut self.terrain_objects,
-                &self.ore_growth_config,
-                &mut self.ore_growth_state,
-                &self.session,
-                &mut self.scenario_rng,
-                &mut self.native_unique_ids,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &mut self.projectiles,
-                &mut self.waves,
-                &mut self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                &mut self.map.overlay_grid,
-                &mut self.map.smudge_grid,
-                &mut self.dirty_cells,
-                &mut self.alpha_shapes,
-                rules,
-                name,
-                immolation.coords.into(),
-                0,
-                ANIM_FLAGS,
-                ANIM_Z_ADJUST,
-            );
-        }
+/// The end of `ImmolateVictim` (destroy true), after the burn its caller
+/// committed: `FirestormGroundAnim` (below 100 leptons) or
+/// `FirestormAirAnim` burns at the victim's GetCoords, both read before
+/// the burn ([`ares_immolation`]).
+pub(crate) fn ares_immolation_anim(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    immolation: Immolation,
+    rules: &RuleSet,
+) {
+    if let Some(name) = rules
+        .ares_firestorm_globals()
+        .victim_anim(immolation.height)
+    {
+        spawn_named_anim(
+            object_placement_scope.depth(),
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            &mut map.resolved_terrain,
+            &map.shared_cell_dummy,
+            &mut map.overlay_grid,
+            &mut map.smudge_grid,
+            dirty_cells,
+            alpha_shapes,
+            rules,
+            name,
+            immolation.coords.into(),
+            0,
+            ANIM_FLAGS,
+            ANIM_Z_ADJUST,
+        );
     }
 }
 

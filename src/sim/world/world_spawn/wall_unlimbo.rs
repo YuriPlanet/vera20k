@@ -22,6 +22,7 @@ use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::shroud_refresh::fog_viewers;
 use crate::sim::world::shroud_refresh::sight_height_grid;
 use crate::sim::world::shroud_refresh::sight_reveal_config;
+use crate::sim::world::world_commands::begin_wall_sale;
 use crate::sim::world::{FrameEffects, UninitContext};
 
 impl Simulation {
@@ -539,7 +540,15 @@ impl Simulation {
             });
             if owned {
                 //44065C/440720 ignore House4FCE80's answer; only the cue is suppressed.
-                if let Some(wall) = self.begin_wall_sale(
+                if let Some(wall) = begin_wall_sale(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &self.interner,
+                    &self.session,
+                    &mut self.sound_events,
+                    &self.houses,
+                    &mut self.map,
+                    &mut self.dirty_cells,
                     owner.into(),
                     None,
                     x as i16,

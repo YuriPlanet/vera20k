@@ -590,6 +590,7 @@ pub(crate) use cell_content::cell_overlay;
 pub(crate) use cell_content::first_ground_cell_object;
 pub(crate) use cell_content::native_cell_content;
 pub(crate) use cell_content::next_cell_object;
+pub(crate) use cell_content::remove_exploding_overlay;
 pub(crate) use crash::ares_kill_cargo;
 pub(crate) use crash::kill_passengers;
 pub(crate) use death_frames::defer_unit_death;
@@ -855,6 +856,7 @@ pub(crate) use trigger_strikes::trigger_nuke_strike;
 pub(crate) use voxel_anim_effects::trigger_play_voxel_anim_at_waypoint;
 pub(crate) use voxel_anim_effects::voxel_type_damage;
 pub(crate) use voxel_anim_effects::write_voxel_type_damage;
+pub(crate) use world_commands::begin_wall_sale;
 #[cfg(test)]
 pub(crate) use world_commands::decode_native_command_record;
 #[cfg(test)]

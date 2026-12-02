@@ -14,23 +14,34 @@ use crate::sim::world::{ObjectSubstrate, Simulation};
 use super::LifecycleTestEvent;
 use super::UninitContext;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::rules::sound_ini::SoundReference;
 use crate::sim::anim_class::AnimStore;
 use crate::sim::anim_class::submit_anim_display;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::particles::ParticleSystemStore;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::superweapon::SuperWeapons;
+use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::DeferredDeleteQueue;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::LogicVector;
+use crate::sim::world::SimSoundEvent;
+use crate::sim::world::WorldMap;
 use crate::sim::world::alpha_shape::AlphaShapes;
 use crate::sim::world::alpha_shape::unlimbo_alpha_shape;
 use crate::sim::world::client_world;
 use crate::sim::world::display_layers::DisplayLayers;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::lifecycle::reveal::trace_lifecycle_for_test;
 use crate::sim::world::object_sound::detach_custom_sound;
@@ -902,7 +913,7 @@ pub(crate) fn unregister_non_entity_object(
 
 /// What TerrainLimbo71C930 read before ObjectLimbo's expiry callback
 /// ([`begin_terrain_limbo`]), for the rest of it
-/// ([`Simulation::finish_terrain_limbo`]).
+/// ([`finish_terrain_limbo`]).
 #[derive(Debug, Clone, Copy)]
 pub(super) struct TerrainLimbo {
     /// The retained cell the navigation suffix recalculates.
@@ -917,7 +928,7 @@ pub(super) struct TerrainLimbo {
 /// precedes ObjectLimbo's expiry callback and Mark(UP); `None` when no
 /// Terrain holds `stable_id`. The caller announces a live object's expiry
 /// (ObjectLimbo5F4D61, [`Simulation::notify_pointer_expired`]), then
-/// finishes the Limbo ([`Simulation::finish_terrain_limbo`]).
+/// finishes the Limbo ([`finish_terrain_limbo`]).
 #[must_use = "a live one owes notify_pointer_expired; then finish_terrain_limbo"]
 pub(super) fn begin_terrain_limbo(
     terrain_objects: &TerrainObjectStore,
@@ -934,105 +945,115 @@ pub(super) fn begin_terrain_limbo(
     Some(TerrainLimbo { cell, was_live })
 }
 
-impl Simulation {
-    /// TerrainLimbo71C930 -> ObjectLimbo5F4D30 after [`begin_terrain_limbo`]
-    /// and, for a live object, the expiry callback its caller made: Mark(UP),
-    /// Display removal, ambient hard-stop5F4D81, custom detach5F4D89, Logic
-    /// removal5F4DD3, then Limbo flags. The Terrain-specific navigation
-    /// suffix follows, live or not.
-    pub(super) fn finish_terrain_limbo(
-        &mut self,
-        stable_id: u64,
-        limbo: TerrainLimbo,
-        mut context: UninitContext<'_>,
-    ) {
-        let TerrainLimbo { cell, was_live } = limbo;
-        if was_live {
-            let occupied_offsets = terrain_occupied_offsets(
-                &self.interner,
-                &self.terrain_objects,
+/// TerrainLimbo71C930 -> ObjectLimbo5F4D30 after [`begin_terrain_limbo`]
+/// and, for a live object, the expiry callback its caller made: Mark(UP),
+/// Display removal, ambient hard-stop5F4D81, custom detach5F4D89, Logic
+/// removal5F4DD3, then Limbo flags. The Terrain-specific navigation
+/// suffix follows, live or not.
+pub(super) fn finish_terrain_limbo(
+    playfield_bounds: Option<PlayfieldBounds>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    object_custom_sounds: &std::collections::BTreeMap<u64, SoundReference>,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    super_weapons: &SuperWeapons,
+    stable_id: u64,
+    limbo: TerrainLimbo,
+    mut context: UninitContext<'_>,
+) {
+    let TerrainLimbo { cell, was_live } = limbo;
+    if was_live {
+        let occupied_offsets =
+            terrain_occupied_offsets(interner, terrain_objects, stable_id, context.rules());
+        let recalculated = terrain_objects
+            .begin_limbo(
                 stable_id,
-                context.rules(),
-            );
-            let recalculated = self
-                .terrain_objects
-                .begin_limbo(
-                    stable_id,
-                    &mut self.substrate.raw_cell_occupation,
-                    self.map.resolved_terrain.as_mut(),
-                    &occupied_offsets,
-                )
-                .expect("live Terrain enters PickUp");
-            // MapPickUp5688EB/568911 Recalc each visited recipient. The
-            // TerrainLimbo71CA23..65 source-only zone/radar suffix is below,
-            // once after ObjectLimbo, never replayed for footprint cells.
-            publish_recalculated_cells(
-                self.playfield_bounds(),
-                &self.substrate.entities,
-                &self.interner,
-                &mut self.map.zone_grid,
-                &mut self.map.path_grid,
-                &mut self.map.structure_navigation_cells,
-                self.map.resolved_terrain.as_ref(),
-                self.map.bridge_state.as_ref(),
-                self.map.overlay_grid.as_ref(),
-                context.rules(),
-                &recalculated,
-            );
-            self.substrate.display.remove(stable_id);
-            object_sound_conceal(
-                &self.substrate.entities,
-                &self.interner,
-                &self.terrain_objects,
-                &mut self.sound_events,
-                &self.object_custom_sounds,
-                stable_id,
-                context.rules(),
-            );
-            let rules = context.rules();
-            context.effects().flush_sound(
-                || {
-                    client_world(
-                        &self.session,
-                        &self.interner,
-                        &self.houses,
-                        &self.house_alliances,
-                        &self.fog,
-                        self.map.resolved_terrain.as_ref(),
-                        &self.substrate.entities,
-                        &self.sound_events,
-                        &self.super_weapons,
-                    )
-                },
-                rules,
-            );
-            unregister_logic_object(
-                &mut self.substrate,
-                &mut self.terrain_objects,
-                &mut self.projectiles,
-                &mut self.waves,
-                self.map.smudge_grid.as_ref(),
-                stable_id,
-            );
-            self.terrain_objects.finish_limbo(stable_id);
-        }
-        finish_terrain_navigation_changes(
-            self.playfield_bounds(),
-            &self.substrate.entities,
-            &self.interner,
-            self.object_placement_scope.depth(),
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &mut self.map.structure_navigation_cells,
-            self.map.resolved_terrain.as_ref(),
-            self.map.bridge_state.as_ref(),
-            &mut self.map.overlay_grid,
-            &mut self.dirty_cells,
+                &mut substrate.raw_cell_occupation,
+                map.resolved_terrain.as_mut(),
+                &occupied_offsets,
+            )
+            .expect("live Terrain enters PickUp");
+        // MapPickUp5688EB/568911 Recalc each visited recipient. The
+        // TerrainLimbo71CA23..65 source-only zone/radar suffix is below,
+        // once after ObjectLimbo, never replayed for footprint cells.
+        publish_recalculated_cells(
+            playfield_bounds,
+            &substrate.entities,
+            interner,
+            &mut map.zone_grid,
+            &mut map.path_grid,
+            &mut map.structure_navigation_cells,
+            map.resolved_terrain.as_ref(),
+            map.bridge_state.as_ref(),
+            map.overlay_grid.as_ref(),
             context.rules(),
-            &[cell],
+            &recalculated,
         );
+        substrate.display.remove(stable_id);
+        object_sound_conceal(
+            &substrate.entities,
+            interner,
+            terrain_objects,
+            sounds,
+            object_custom_sounds,
+            stable_id,
+            context.rules(),
+        );
+        let rules = context.rules();
+        context.effects().flush_sound(
+            || {
+                client_world(
+                    session,
+                    interner,
+                    houses,
+                    alliances,
+                    fog,
+                    map.resolved_terrain.as_ref(),
+                    &substrate.entities,
+                    sounds,
+                    super_weapons,
+                )
+            },
+            rules,
+        );
+        unregister_logic_object(
+            substrate,
+            terrain_objects,
+            projectiles,
+            waves,
+            map.smudge_grid.as_ref(),
+            stable_id,
+        );
+        terrain_objects.finish_limbo(stable_id);
     }
+    finish_terrain_navigation_changes(
+        playfield_bounds,
+        &substrate.entities,
+        interner,
+        object_placement_scope.depth(),
+        &mut map.zone_grid,
+        &mut map.path_grid,
+        &mut map.structure_navigation_cells,
+        map.resolved_terrain.as_ref(),
+        map.bridge_state.as_ref(),
+        &mut map.overlay_grid,
+        dirty_cells,
+        context.rules(),
+        &[cell],
+    );
+}
 
+impl Simulation {
     /// Terminal Terrain/Bullet/Wave objects leave Logic immediately but retain
     /// their physical store identity until the common late delete drain.
     ///
@@ -1080,7 +1101,27 @@ impl Simulation {
                 if limbo.was_live {
                     self.notify_pointer_expired(stable_id, context.reborrow());
                 }
-                self.finish_terrain_limbo(stable_id, limbo, context.reborrow());
+                finish_terrain_limbo(
+                    self.playfield_bounds(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &mut self.terrain_objects,
+                    &self.session,
+                    &self.object_placement_scope,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &self.object_custom_sounds,
+                    &self.houses,
+                    &mut self.map,
+                    &mut self.dirty_cells,
+                    &self.super_weapons,
+                    stable_id,
+                    limbo,
+                    context.reborrow(),
+                );
             }
             self.terrain_objects.finish_uninit(stable_id);
         }

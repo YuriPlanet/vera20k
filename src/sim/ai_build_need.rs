@@ -22,7 +22,7 @@
 //! Selling mission (`production::sell_back`), and the deleted factories'
 //! step timers go with them. Detaches: each abandoned object's destruction
 //! (`production::abandon_house_factories`) and a sold wall's cell (the sweep
-//! after `Simulation::begin_wall_sale`).
+//! after `begin_wall_sale`).
 //!
 //! Evidence: instruction reading of the three bodies and the callees named
 //! on each function.
@@ -73,6 +73,7 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::production::ProductionState;
 use crate::sim::production::{SellOrder, can_sell_building, sell_back, techno_refund};
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::world::begin_wall_sale;
 use crate::sim::world::cost_of;
 use crate::sim::world::{FrameEffects, Simulation};
 
@@ -465,7 +466,23 @@ fn sell_node(
     if let Some(overlays) = registry {
         let (x, y) = unpack_base_plan_cell(node.packed_cell);
         // Original 0x4FDFC7 passes 0, as the Event SELL caller does.
-        if let Some(wall) = sim.begin_wall_sale(owner.into(), None, x, y, false, rules, overlays) {
+        if let Some(wall) = begin_wall_sale(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.interner,
+            &sim.session,
+            &mut sim.sound_events,
+            &sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            owner.into(),
+            None,
+            x,
+            y,
+            false,
+            rules,
+            overlays,
+        ) {
             // House4FD018 calls 70D4A0, then the sale's tail
             // (`sell_wall_at_cell` is the tests' composite).
             sim.stop_all_targeting_target(TargetKind::Cell(wall.rx, wall.ry), rules, effects);

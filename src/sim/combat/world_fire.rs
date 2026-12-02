@@ -14,6 +14,8 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::attach_effect::record_phobos_attach_firing;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::gattling::unit_fire_update_tail;
+use crate::sim::combat::parasite::finish_limbo_launch;
+use crate::sim::combat::parasite::prepare_limbo_launch;
 use crate::sim::deploy::packed_map_cell;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
@@ -3360,13 +3362,37 @@ fn fireat_tail(
     effects: &mut FrameEffects<'_>,
 ) {
     if weapon.limbo_launch
-        && let Some(launch) = world.prepare_limbo_launch(snap.stable_id, snap.target, rules)
+        && let Some(launch) = prepare_limbo_launch(
+            &mut world.substrate.entities,
+            &world.interner,
+            &world.session,
+            &mut world.team_script_vm,
+            &world.houses,
+            snap.stable_id,
+            snap.target,
+            rules,
+        )
     {
         world.techno_limbo_with_context(
             snap.stable_id,
             crate::sim::world::UninitContext::new(rules).with_effects(effects),
         );
-        world.finish_limbo_launch(snap.stable_id, launch, weapon, bullet, rules);
+        finish_limbo_launch(
+            &mut world.substrate,
+            &world.interner,
+            &mut world.terrain_objects,
+            &mut world.lifecycle_test_events,
+            &mut world.projectiles,
+            &mut world.waves,
+            &world.houses,
+            &world.map,
+            &mut world.alpha_shapes,
+            snap.stable_id,
+            launch,
+            weapon,
+            bullet,
+            rules,
+        );
     }
     // FireAt6FF872..6FF8EB uses its explicit argument, on both successful
     // and failed-launch tails. Unit mission Attack(1) bypasses this arm;

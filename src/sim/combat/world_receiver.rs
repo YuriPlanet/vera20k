@@ -112,6 +112,7 @@ use crate::sim::world::gated::ReceiverFixture;
 use crate::sim::world::gated::WarheadAnimRuntime;
 use crate::sim::world::house_is_human_player;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
+use crate::sim::world::remove_exploding_overlay;
 use crate::sim::world::roll_terrain_deformation;
 use crate::sim::world::submit_under_attack_warning;
 pub(crate) use receiver_death::handle_death;
@@ -3240,7 +3241,16 @@ fn continue_area_damage(
             .overlay_explodes(context.damage);
     if let (Some(cell), Some(registry)) = (cell, overlay_registry)
         && threshold_met
-        && let Some((rx, ry)) = world.remove_exploding_overlay(cell, rules, registry)
+        && let Some((rx, ry)) = remove_exploding_overlay(
+            world.playfield_bounds(),
+            &world.substrate.entities,
+            &world.interner,
+            &mut world.map,
+            &mut world.dirty_cells,
+            cell,
+            rules,
+            registry,
+        )
     {
         //AreaDamage48A2C4..48A319 ends with the cleared cell's detach sweep
         //(70D4A0), after remove_exploding_overlay's Recalc and AssignOrphaned.

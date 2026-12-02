@@ -88,16 +88,20 @@ use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
 use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::WorldMap;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::house_is_human_player;
 use crate::sim::world::lifecycle::LifecycleOutput;
 use crate::sim::world::lifecycle::register_projectile;
@@ -1475,7 +1479,7 @@ fn cell_clear_for(
 }
 
 /// What the LimboLaunch block of `TechnoClass::Fire` read before the firer's
-/// Limbo (`0x006FF7F3`), for [`Simulation::finish_limbo_launch`] after it.
+/// Limbo (`0x006FF7F3`), for [`finish_limbo_launch`] after it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct LimboLaunch {
     /// The current frame, from which a target's launch lock counts
@@ -1560,140 +1564,149 @@ impl Simulation {
             RevealOutcome::Revealed { .. }
         )
     }
+}
 
-    /// `TechnoClass::Fire @ 0x006FF749..0x006FF7E9`, the LimboLaunch block
-    /// up to the firer's Limbo (`0x006FF7F3`), after the shot's bullet was
-    /// launched: the ReselectIfLimboed memo and the team to rejoin. Answers
-    /// what [`Self::finish_limbo_launch`] needs; `None`, writing nothing, for
-    /// a firer that is gone or has no type. The world caller (`fireat_tail`)
-    /// then Limbos the firer (`techno_limbo_with_context`) and finishes.
-    #[must_use = "techno_limbo_with_context the firer, then finish_limbo_launch"]
-    pub(crate) fn prepare_limbo_launch(
-        &mut self,
-        firer: u64,
-        target: super::TargetKind,
-        rules: &RuleSet,
-    ) -> Option<LimboLaunch> {
-        let frame = self.session.binary_frame();
-        let entity = self.substrate.entities.get(firer)?;
-        let object = self.interner.object_type(entity.type_ref(), rules)?;
-        let target_id = match target {
-            super::TargetKind::Entity(id) => Some(id),
-            super::TargetKind::Cell(..) => None,
-        };
-        let target_entity = target_id.and_then(|id| self.substrate.entities.get(id));
-        let target_infantry =
-            target_entity.is_some_and(|target| target.category() == EntityCategory::Infantry);
-        // 0x006FF763..0x006FF79C: ReselectIfLimboed memo for a selected firer
-        // of a human player's house (IsHumanPlayer 0x0050B6F0, 0x006FF786)
-        // jumping an Infantry target.
-        let reselect = object.reselect_if_limboed
-            && entity.seldom.selection.is_selected()
-            && house_is_human_player(&self.session, &self.houses, entity.owner())
-            && target_infantry;
-        if reselect {
-            self.substrate
-                .entities
-                .get_mut(firer)
-                .unwrap()
-                .parasite
-                .limbo_reselect = true;
-        }
-        // 0x006FF7A3..0x006FF7E9: a RejoinTeamIfLimboed= Foot jumping an
-        // Infantry target remembers its team (+0x434) before the firer's
-        // Limbo takes it off the team (0x004D9744); its release re-adds it
-        // (`parasite_rejoin_team`).
-        if object.rejoin_team_if_limboed && target_infantry {
-            self.team_script_vm.remember_team_to_rejoin(firer);
-        }
-        Some(LimboLaunch { frame, target_id })
+/// `TechnoClass::Fire @ 0x006FF749..0x006FF7E9`, the LimboLaunch block
+/// up to the firer's Limbo (`0x006FF7F3`), after the shot's bullet was
+/// launched: the ReselectIfLimboed memo and the team to rejoin. Answers
+/// what [`finish_limbo_launch`] needs; `None`, writing nothing, for
+/// a firer that is gone or has no type. The world caller (`fireat_tail`)
+/// then Limbos the firer (`techno_limbo_with_context`) and finishes.
+#[must_use = "techno_limbo_with_context the firer, then finish_limbo_launch"]
+pub(crate) fn prepare_limbo_launch(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    teams: &mut TeamScriptVm,
+    houses: &Houses,
+    firer: u64,
+    target: super::TargetKind,
+    rules: &RuleSet,
+) -> Option<LimboLaunch> {
+    let frame = session.binary_frame();
+    let entity = entities.get(firer)?;
+    let object = interner.object_type(entity.type_ref(), rules)?;
+    let target_id = match target {
+        super::TargetKind::Entity(id) => Some(id),
+        super::TargetKind::Cell(..) => None,
+    };
+    let target_entity = target_id.and_then(|id| entities.get(id));
+    let target_infantry =
+        target_entity.is_some_and(|target| target.category() == EntityCategory::Infantry);
+    // 0x006FF763..0x006FF79C: ReselectIfLimboed memo for a selected firer
+    // of a human player's house (IsHumanPlayer 0x0050B6F0, 0x006FF786)
+    // jumping an Infantry target.
+    let reselect = object.reselect_if_limboed
+        && entity.seldom.selection.is_selected()
+        && house_is_human_player(session, houses, entity.owner())
+        && target_infantry;
+    if reselect {
+        entities.get_mut(firer).unwrap().parasite.limbo_reselect = true;
     }
+    // 0x006FF7A3..0x006FF7E9: a RejoinTeamIfLimboed= Foot jumping an
+    // Infantry target remembers its team (+0x434) before the firer's
+    // Limbo takes it off the team (0x004D9744); its release re-adds it
+    // (`parasite_rejoin_team`).
+    if object.rejoin_team_if_limboed && target_infantry {
+        teams.remember_team_to_rejoin(firer);
+    }
+    Some(LimboLaunch { frame, target_id })
+}
 
-    /// `TechnoClass::Fire @ 0x006FF749..0x006FF872`, the LimboLaunch block
-    /// after the firer's Limbo (`0x006FF7F3`), which the world caller
-    /// (`fireat_tail`) makes between [`Self::prepare_limbo_launch`] and this:
-    /// a `Parasite=` warhead's target lock and the re-fire of the shot's
-    /// `bullet` with the firer as its Owner.
-    pub(crate) fn finish_limbo_launch(
-        &mut self,
-        firer: u64,
-        launch: LimboLaunch,
-        weapon: &crate::rules::weapon_type::WeaponType,
-        bullet: Option<u64>,
-        rules: &RuleSet,
-    ) {
-        let LimboLaunch { frame, target_id } = launch;
-        let parasite = rules
-            .weapon_warhead(weapon)
-            .is_some_and(|warhead| warhead.parasite);
-        // 0x006FF809..0x006FF81F: lock a Foot target for 20 frames.
-        if parasite
-            && let Some(target) = target_id.and_then(|id| self.substrate.entities.get_mut(id))
-            && matches!(
-                target.category(),
-                EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
-            )
-        {
-            target.parasite.launch_lock = frame.wrapping_add(LAUNCH_LOCK_FRAMES);
-        }
-        // 0x006FF825..0x006FF86C: the firer's Limbo detached the bullet's
-        // Owner, so the bullet is Limboed, re-Constructed (`0x004664C0`) with
-        // the firer, the same target, damage, warhead, speed and bright, and
-        // re-fired (vtable `+0x1F0`) from the same launch coordinate and
-        // velocity. The state it rebuilds is the launch's own, except the
-        // Owner and the Logic slot, which moves to the tail. An Inviso one
-        // (`[SQDJUMP]`) is re-placed on its target and keeps the OnBridge
-        // flag FireAt copied (`0x006FF0B0`): Limbo `0x005F4D30`, Fire and
-        // Unlimbo's own body never write `+0x8C`.
-        if parasite && let Some(bullet) = bullet {
-            let flat = self.substrate.display.layer_of(bullet)
-                == Some(crate::sim::world::display_layers::DisplayLayer::SURFACE);
-            if unregister_non_entity_object(
-                &mut self.substrate,
-                &mut self.terrain_objects,
-                &mut self.projectiles,
-                &mut self.waves,
-                self.map.smudge_grid.as_ref(),
+/// `TechnoClass::Fire @ 0x006FF749..0x006FF872`, the LimboLaunch block
+/// after the firer's Limbo (`0x006FF7F3`), which the world caller
+/// (`fireat_tail`) makes between [`prepare_limbo_launch`] and this:
+/// a `Parasite=` warhead's target lock and the re-fire of the shot's
+/// `bullet` with the firer as its Owner.
+pub(crate) fn finish_limbo_launch(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    map: &WorldMap,
+    alpha_shapes: &mut AlphaShapes,
+    firer: u64,
+    launch: LimboLaunch,
+    weapon: &crate::rules::weapon_type::WeaponType,
+    bullet: Option<u64>,
+    rules: &RuleSet,
+) {
+    let LimboLaunch { frame, target_id } = launch;
+    let parasite = rules
+        .weapon_warhead(weapon)
+        .is_some_and(|warhead| warhead.parasite);
+    // 0x006FF809..0x006FF81F: lock a Foot target for 20 frames.
+    if parasite
+        && let Some(target) = target_id.and_then(|id| substrate.entities.get_mut(id))
+        && matches!(
+            target.category(),
+            EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
+        )
+    {
+        target.parasite.launch_lock = frame.wrapping_add(LAUNCH_LOCK_FRAMES);
+    }
+    // 0x006FF825..0x006FF86C: the firer's Limbo detached the bullet's
+    // Owner, so the bullet is Limboed, re-Constructed (`0x004664C0`) with
+    // the firer, the same target, damage, warhead, speed and bright, and
+    // re-fired (vtable `+0x1F0`) from the same launch coordinate and
+    // velocity. The state it rebuilds is the launch's own, except the
+    // Owner and the Logic slot, which moves to the tail. An Inviso one
+    // (`[SQDJUMP]`) is re-placed on its target and keeps the OnBridge
+    // flag FireAt copied (`0x006FF0B0`): Limbo `0x005F4D30`, Fire and
+    // Unlimbo's own body never write `+0x8C`.
+    if parasite && let Some(bullet) = bullet {
+        let flat = substrate.display.layer_of(bullet)
+            == Some(crate::sim::world::display_layers::DisplayLayer::SURFACE);
+        if unregister_non_entity_object(
+            substrate,
+            terrain_objects,
+            projectiles,
+            waves,
+            map.smudge_grid.as_ref(),
+            bullet,
+        ) {
+            projectiles.set_owner(bullet, firer);
+            Simulation::construct_bullet_scheme(
+                interner,
+                substrate,
+                houses,
+                projectiles,
                 bullet,
-            ) {
-                self.projectiles.set_owner(bullet, firer);
-                Self::construct_bullet_scheme(
-                    &self.interner,
-                    &self.substrate,
-                    &self.houses,
-                    &mut self.projectiles,
-                    bullet,
-                    rules,
-                );
-                let registered = register_projectile(
-                    &mut self.substrate,
-                    &mut self.terrain_objects,
-                    &mut self.lifecycle_test_events,
-                    &mut self.projectiles,
-                    &mut self.waves,
-                    self.map.smudge_grid.as_ref(),
-                    bullet,
-                    flat,
-                );
-                debug_assert!(registered);
-                unlimbo_alpha_shape(
-                    &self.substrate.entities,
-                    &self.substrate.anims,
-                    &self.substrate.voxel_anims,
-                    &self.substrate.particle_systems,
-                    &self.interner,
-                    &self.terrain_objects,
-                    &self.projectiles,
-                    self.map.resolved_terrain.as_ref(),
-                    &mut self.alpha_shapes,
-                    bullet,
-                    crate::sim::world::ObjectKind::Projectile,
-                    rules,
-                );
-            }
+                rules,
+            );
+            let registered = register_projectile(
+                substrate,
+                terrain_objects,
+                lifecycle_test_events,
+                projectiles,
+                waves,
+                map.smudge_grid.as_ref(),
+                bullet,
+                flat,
+            );
+            debug_assert!(registered);
+            unlimbo_alpha_shape(
+                &substrate.entities,
+                &substrate.anims,
+                &substrate.voxel_anims,
+                &substrate.particle_systems,
+                interner,
+                terrain_objects,
+                projectiles,
+                map.resolved_terrain.as_ref(),
+                alpha_shapes,
+                bullet,
+                crate::sim::world::ObjectKind::Projectile,
+                rules,
+            );
         }
     }
+}
 
+impl Simulation {
     /// FootClass::PointerExpired `0x004D998C..0x004D99CD`, after the Techno
     /// body, for one listener. `removed` is the expiry's control: UnInit
     /// rather than a cloak's Detach_All(false).

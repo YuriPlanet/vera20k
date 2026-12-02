@@ -69,6 +69,7 @@ use crate::sim::world::lifecycle::logic_objects::begin_terrain_limbo;
 use crate::sim::world::lifecycle::logic_objects::classify_object;
 use crate::sim::world::lifecycle::logic_objects::conceal_anim;
 use crate::sim::world::lifecycle::logic_objects::conceal_particle_system;
+use crate::sim::world::lifecycle::logic_objects::finish_terrain_limbo;
 use crate::sim::world::lifecycle::logic_objects::unregister_logic_object;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::lifecycle::pointer_expiry::notify_anim_pointer_expired;
@@ -387,75 +388,97 @@ impl Simulation {
     /// The tests' composite of the production retirement, the
     /// [`Teardown::RetireParticleSystem`](crate::sim::world::Teardown::RetireParticleSystem)
     /// arm of `apply_teardown` (`world/follow_ups.rs`):
-    /// [`Self::begin_particle_system_retirement`], the expiry announcement
-    /// it asks for, then [`Self::finish_particle_system_retirement`].
+    /// [`begin_particle_system_retirement`], the expiry announcement
+    /// it asks for, then [`finish_particle_system_retirement`].
     #[cfg(test)]
     pub(crate) fn retire_particle_system(&mut self, stable_id: u64, context: UninitContext<'_>) {
-        if let Some(expire) = self.begin_particle_system_retirement(stable_id) {
+        if let Some(expire) =
+            begin_particle_system_retirement(&mut self.substrate.particle_systems, stable_id)
+        {
             if expire {
                 self.notify_pointer_expired(stable_id, context);
             }
-            self.finish_particle_system_retirement(stable_id, expire);
-        }
-    }
-
-    /// The start of a done, empty particle system's retirement at the end of
-    /// its AI (SystemAI62FDC7..62FDE7). Particle systems stay resolvable
-    /// until the ordinary common late drain; their owned particles have
-    /// already emptied before this transition. It answers whether the system
-    /// is not yet in limbo, so the ObjectLimbo5F4D30 the AI calls while Alive
-    /// is still set runs its body: its literal control1 dispatch, which the
-    /// caller makes ([`Self::notify_pointer_expired`]), clears
-    /// Techno+308/+310 synchronously, before the late destructor. The caller
-    /// then finishes ([`Self::finish_particle_system_retirement`]). `None`
-    /// for a system that is not ready, and for a presentation system, which
-    /// nothing lists: it leaves its store at once.
-    #[must_use = "Some(true) owes notify_pointer_expired; then finish_particle_system_retirement"]
-    pub(crate) fn begin_particle_system_retirement(&mut self, stable_id: u64) -> Option<bool> {
-        let ready = self
-            .substrate
-            .particle_systems
-            .get(stable_id)
-            .is_some_and(|system| {
-                system.alive() && system.done_spawning() && system.particles().is_empty()
-            });
-        if !ready {
-            return None;
-        }
-        if crate::sim::particles::is_presented_particle_id(stable_id) {
-            self.substrate.particle_systems.retire_presented(stable_id);
-            return None;
-        }
-        self.substrate
-            .particle_systems
-            .get(stable_id)
-            .map(|system| !system.in_limbo())
-    }
-
-    /// The rest of SystemAI62FDC7..62FDE7's retirement after
-    /// [`Self::begin_particle_system_retirement`]: when the caller announced
-    /// the expiry (`expired`), the rest of ObjectLimbo5F4D30, which leaves
-    /// Display and Logic; then Alive is cleared and the deletion queued.
-    pub(crate) fn finish_particle_system_retirement(&mut self, stable_id: u64, expired: bool) {
-        if expired {
-            conceal_particle_system(
+            finish_particle_system_retirement(
                 &mut self.substrate,
                 &mut self.terrain_objects,
+                &mut self.lifecycle_test_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                self.map.smudge_grid.as_ref(),
+                &self.map,
                 stable_id,
+                expire,
             );
         }
-        self.substrate.particle_systems.enter_limbo(stable_id);
-        self.substrate.pending_delete.queue_object(stable_id);
-        #[cfg(any(test, feature = "test-support"))]
-        trace_lifecycle_for_test(
-            &mut self.lifecycle_test_events,
-            LifecycleTestEvent::PendingDeleteQueued { stable_id },
+    }
+}
+
+/// The start of a done, empty particle system's retirement at the end of
+/// its AI (SystemAI62FDC7..62FDE7). Particle systems stay resolvable
+/// until the ordinary common late drain; their owned particles have
+/// already emptied before this transition. It answers whether the system
+/// is not yet in limbo, so the ObjectLimbo5F4D30 the AI calls while Alive
+/// is still set runs its body: its literal control1 dispatch, which the
+/// caller makes ([`Simulation::notify_pointer_expired`]), clears
+/// Techno+308/+310 synchronously, before the late destructor. The caller
+/// then finishes ([`finish_particle_system_retirement`]). `None`
+/// for a system that is not ready, and for a presentation system, which
+/// nothing lists: it leaves its store at once.
+#[must_use = "Some(true) owes notify_pointer_expired; then finish_particle_system_retirement"]
+pub(crate) fn begin_particle_system_retirement(
+    particle_systems: &mut ParticleSystemStore,
+    stable_id: u64,
+) -> Option<bool> {
+    let ready = particle_systems.get(stable_id).is_some_and(|system| {
+        system.alive() && system.done_spawning() && system.particles().is_empty()
+    });
+    if !ready {
+        return None;
+    }
+    if crate::sim::particles::is_presented_particle_id(stable_id) {
+        particle_systems.retire_presented(stable_id);
+        return None;
+    }
+    particle_systems
+        .get(stable_id)
+        .map(|system| !system.in_limbo())
+}
+
+/// The rest of SystemAI62FDC7..62FDE7's retirement after
+/// [`begin_particle_system_retirement`]: when the caller announced
+/// the expiry (`expired`), the rest of ObjectLimbo5F4D30, which leaves
+/// Display and Logic; then Alive is cleared and the deletion queued.
+pub(crate) fn finish_particle_system_retirement(
+    substrate: &mut ObjectSubstrate,
+    terrain_objects: &mut TerrainObjectStore,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    map: &WorldMap,
+    stable_id: u64,
+    expired: bool,
+) {
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = lifecycle_test_events;
+    if expired {
+        conceal_particle_system(
+            substrate,
+            terrain_objects,
+            projectiles,
+            waves,
+            map.smudge_grid.as_ref(),
+            stable_id,
         );
     }
+    substrate.particle_systems.enter_limbo(stable_id);
+    substrate.pending_delete.queue_object(stable_id);
+    #[cfg(any(test, feature = "test-support"))]
+    trace_lifecycle_for_test(
+        lifecycle_test_events,
+        LifecycleTestEvent::PendingDeleteQueued { stable_id },
+    );
+}
 
+impl Simulation {
     /// A particle system deleted at once rather than retired: its vt+0x20
     /// with 1 (`0x00630230`) runs `~ParticleSystemClass @ 0x0062E070` and
     /// frees the body. The destructor announces the expiry (`0x0062E092`),
@@ -843,7 +866,27 @@ impl Simulation {
                 if limbo.was_live {
                     self.notify_pointer_expired(stable_id, context.reborrow());
                 }
-                self.finish_terrain_limbo(stable_id, limbo, context.reborrow());
+                finish_terrain_limbo(
+                    self.playfield_bounds(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &mut self.terrain_objects,
+                    &self.session,
+                    &self.object_placement_scope,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &self.object_custom_sounds,
+                    &self.houses,
+                    &mut self.map,
+                    &mut self.dirty_cells,
+                    &self.super_weapons,
+                    stable_id,
+                    limbo,
+                    context.reborrow(),
+                );
             }
         }
         if kind == Some(ObjectKind::Projectile) {

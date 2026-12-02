@@ -11,10 +11,34 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponType;
 use crate::rules::warhead_type::WarheadType;
+use crate::sim::anim_class::EffectAnims;
 use crate::sim::combat::{CombatLightRequest, RAD_NO_ATTACKER, detonation_anim};
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileCoord;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
+use crate::sim::superweapon::lightning_storm::LightningStorm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
+#[cfg(all(test, tests_sim_superweapon))]
 use crate::sim::world::Simulation;
+use crate::sim::world::WorldMap;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 
 #[cfg(all(test, tests_sim_superweapon))]
 #[path = "generic_warhead_tests.rs"]
@@ -54,13 +78,19 @@ pub(super) struct GenericWarheadBlast<'r> {
 /// `owner`), then [`detonate`].
 #[must_use = "apply_area_damage the blast, then detonate it"]
 pub(super) fn aim<'r>(
-    sim: &mut Simulation,
+    entities: &EntityStore,
+    interner: &mut StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    map: &WorldMap,
+    power_states: &PowerStates,
+    super_weapons: &SuperWeapons,
     rules: &'r RuleSet,
     owner: InternedId,
     sw: &SuperWeaponType,
     cell: (u16, u16),
 ) -> Option<GenericWarheadBlast<'r>> {
-    if !can_launch(sim.map.resolved_terrain.as_ref(), rules, sw, cell) {
+    if !can_launch(map.resolved_terrain.as_ref(), rules, sw, cell) {
         return None;
     }
     // ClickFire validates these before consuming readiness.
@@ -72,13 +102,13 @@ pub(super) fn aim<'r>(
         .warhead(settings.warhead.as_deref().expect("bound warhead"))
         .expect("resolved warhead");
     let source = super::targeting::launch_sites(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.session,
-        &sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        &sim.power_states,
-        &sim.super_weapons,
+        entities,
+        interner,
+        session,
+        houses,
+        map.resolved_terrain.as_ref(),
+        power_states,
+        super_weapons,
         rules,
         owner,
         sw,
@@ -95,8 +125,8 @@ pub(super) fn aim<'r>(
     })
     .map(|(id, _)| id)
     .unwrap_or(RAD_NO_ATTACKER);
-    let [x, y, z] = super::deck_coords(sim.map.resolved_terrain.as_ref(), cell);
-    let warhead_ref = sim.interner.intern(&warhead.id);
+    let [x, y, z] = super::deck_coords(map.resolved_terrain.as_ref(), cell);
+    let warhead_ref = interner.intern(&warhead.id);
     Some(GenericWarheadBlast {
         impact: ProjectileCoord::new(x, y, z),
         damage: settings.damage,
@@ -110,7 +140,26 @@ pub(super) fn aim<'r>(
 /// it reads: the warhead's damage animation and explosion at the impact,
 /// then its light.
 pub(super) fn detonate(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    combat_light_requests: &mut FrameChannel<CombatLightRequest>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &mut Houses,
+    effect_anims: &EffectAnims,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    lightning_storm: &LightningStorm,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     blast: &GenericWarheadBlast<'_>,
     crit_active: bool,
@@ -118,16 +167,16 @@ pub(super) fn detonate(
     // Ares selects its damage animation and flash after DamageArea (which
     // may synchronously destroy the source or change the target's land).
     let land = detonation_anim::land_at(
-        sim.map.resolved_terrain.as_ref(),
-        &sim.map.shared_cell_dummy,
+        map.resolved_terrain.as_ref(),
+        &map.shared_cell_dummy,
         blast.impact,
     );
     if let Some(effect) = detonation_anim::explosion_effect(
-        &mut sim.interner,
-        &mut sim.scenario_rng,
-        sim.map.resolved_terrain.as_ref(),
-        &sim.map.shared_cell_dummy,
-        &sim.lightning_storm,
+        interner,
+        rng,
+        map.resolved_terrain.as_ref(),
+        &map.shared_cell_dummy,
+        lightning_storm,
         rules,
         blast.warhead,
         blast.damage,
@@ -137,32 +186,32 @@ pub(super) fn detonate(
         crit_active,
     ) {
         crate::sim::world::damage_consequences::admit_explosion_effect(
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &mut sim.terrain_objects,
-            &sim.ore_growth_config,
-            &mut sim.ore_growth_state,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.houses,
-            &sim.effect_anims,
-            &mut sim.map.resolved_terrain,
-            &sim.map.shared_cell_dummy,
-            &mut sim.map.overlay_grid,
-            &mut sim.map.smudge_grid,
-            &mut sim.dirty_cells,
-            &mut sim.alpha_shapes,
+            object_placement_scope.depth(),
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            houses,
+            effect_anims,
+            &mut map.resolved_terrain,
+            &map.shared_cell_dummy,
+            &mut map.overlay_grid,
+            &mut map.smudge_grid,
+            dirty_cells,
+            alpha_shapes,
             rules,
             effect,
         );
     }
-    sim.combat_light_requests.emit(CombatLightRequest::Impact {
+    combat_light_requests.emit(CombatLightRequest::Impact {
         target_id: None,
         damage: blast.damage,
         warhead_ref: blast.warhead_ref,

@@ -297,7 +297,7 @@ pub(crate) fn is_carryall(
 ///
 /// Ares 3.0 AircraftClass_GetActionOnObject_CanTote (10048A60, hook
 /// 0x417D75) keeps the base action when CarryallCanLift refuses
-/// ([`Self::ares_carryall_can_lift`]), past the base action's cell rung
+/// ([`ares_carryall_can_lift`]), past the base action's cell rung
 /// (0x417DF6, [`CarryallTote::Kept`]).
 pub fn carryall_tote_action(
     occupancy: &OccupancyGrid,
