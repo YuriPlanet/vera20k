@@ -12,14 +12,14 @@ lang: zh-CN
 
 ```ini
 [General]
-TeamRetaliate=yes          ; a formed AI team takes its attacker as its focus
-CanMakeStuffUp=yes         ; April fools: Rules redrawn, infantry panic
+TeamRetaliate=yes          ; 成形的 AI 队伍把攻击者定为其焦点
+CanMakeStuffUp=yes         ; 愚人节：Rules 重画，步兵恐慌
 [GAPILL]                   ; BuildingType
-AIInnerBase=yes            ; the AI places it with the inner-base key
-EVA.Lost=EVA_StructureSold ; spoken when the player's building dies
+AIInnerBase=yes            ; AI 用内基地键放置它
+EVA.Lost=EVA_StructureSold ; 玩家建筑死亡时说出
 [E1]                       ; TechnoType
-EVA.Lost=none              ; a Foot loss stays silent (default EVA_UnitLost)
-DontScore=yes              ; ... as does any DontScore/Insignificant type
+EVA.Lost=none              ; Foot 损失保持静默（默认 EVA_UnitLost）
+DontScore=yes              ; ……任何 DontScore/Insignificant 类型同样
 ```
 
 ## VERA20K 拥有它的地方

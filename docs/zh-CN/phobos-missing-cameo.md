@@ -12,7 +12,7 @@ lang: zh-CN
 
 ```ini
 [AudioVisual]                 ; rulesmd.ini
-MissingCameo=XXICON.SHP       ; filename, including the .shp or .pcx extension
+MissingCameo=XXICON.SHP       ; 文件名，含 .shp 或 .pcx 扩展名
 ```
 
 默认为原版`XXICON.SHP`，游戏会为其自己的图标不加载的类型加载该原版。 `none` 或`<none>` 清除名称，从而保留原版文件。 Phobos 的两个钩子由小写名称决定：

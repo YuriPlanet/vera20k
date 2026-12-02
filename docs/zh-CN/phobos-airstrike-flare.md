@@ -16,7 +16,7 @@ AirstrikeLineColor=255,0,0    ; R,G,B, default 255,0,0
 AirstrikeLineZAdjust=0        ; integer, default 0
 
 [SOMETECHNO]                  ; a TechnoType
-LaserTargetColor=             ; [ColorAdd] index, defaults to [AudioVisual] LaserTargetColor
+LaserTargetColor=             ; [ColorAdd] 索引，默认取 [AudioVisual] LaserTargetColor
 AirstrikeLineColor=           ; R,G,B, defaults to [AudioVisual]
 ```
 

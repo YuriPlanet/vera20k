@@ -14,8 +14,8 @@ lang: zh-CN
 [SOMEBASE]                    ; rules: a BuildingType
 Turret=yes
 TurretAnim=SOMETUR            ; a name from [Animations]
-TurretAnimDamaged=SOMETURD    ; optional; the normal name when left out
-TurretAnimX=0                 ; pixel offsets from the building's draw origin
+TurretAnimDamaged=SOMETURD    ; 可选；省略时用普通名称
+TurretAnimX=0                 ; 相对建筑绘制原点的像素偏移
 TurretAnimY=0
 TurretAnimZAdjust=-15
 TurretAnimYSort=0

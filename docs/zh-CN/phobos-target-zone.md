@@ -12,7 +12,7 @@ lang: zh-CN
 
 ```ini
 [SOMETECHNO]             ; TechnoType
-TargetZoneScanType=same  ; same, any or inrange
+TargetZoneScanType=same  ; same、any 或 inrange
 ```
 
 狩猎单位或脚本攻击某种目标的团队成员（脚本操作 0 和 57）会检查地图上的每个对象，并跳过其自身移动区域之外的对象，该区域是其 `MovementZone` 让它从其所在位置到达的区域。

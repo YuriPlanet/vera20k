@@ -12,7 +12,7 @@ lang: zh-CN
 
 ```ini
 [SuperWeaponTypes]
-; Use the next unused list index in your mod.
+; 在你的 mod 中使用下一个未使用的列表索引。
 0=ReinforcementSpecial
 
 [ReinforcementSpecial]

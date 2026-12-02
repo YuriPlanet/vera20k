@@ -12,11 +12,11 @@ lang: zh-CN
 
 ```ini
 [Events]
-WARP=1,77,2,3,ChronoSphere   ; a ChronoSphere fired within 5 cells of waypoint 3
-LOST=1,85,0,1                ; this object was destroyed by House 1
-FEW=1,82,2,2,HTNK            ; the Trigger's House owns at most 2 HTNK
+WARP=1,77,2,3,ChronoSphere   ; ChronoSphere 在路径点 3 的 5 格内开火
+LOST=1,85,0,1                ; 该对象被阵营 1 摧毁
+FEW=1,82,2,2,HTNK            ; 触发器的阵营至多拥有 2 辆 HTNK
 [Actions]
-POWER=1,146,11,0,0,0,0,0,200 ; House 0 (Value) gains 200 power (token 8)
+POWER=1,146,11,0,0,0,0,0,200 ; 阵营 0（Value）获得 200 电力（第 8 个 token）
 ```
 
 这些端口遵循 Rust 旁边引用的已安装的 Ares 3.0 主体：TEventExt HasOccured `0x1004F7A0`（钩子 `0x71E949`）、GetFlags `0x1004F6A0`（钩子 `0x71F683`）、TActionExt 执行 `0x100396C0`（钩子 `0x6DD8D7`）和 GetFlags `0x10039930`（钩子 `0x6E3EE0`）。未加载 Ares DLL。

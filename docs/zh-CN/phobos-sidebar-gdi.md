@@ -11,7 +11,7 @@ lang: zh-CN
 使用 `--features phobos` 构建以选择每侧的硬编码侧边栏坐标表，独立于 SIDE MIX 图稿。
 
 ```ini
-[SOMESIDE]                    ; side section in rulesmd.ini
+[SOMESIDE]                    ; rulesmd.ini 的阵营节
 Sidebar.GDIPositions=         ; boolean
 ```
 

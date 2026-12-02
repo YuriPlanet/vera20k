@@ -15,7 +15,7 @@ gamemd 读取一些原版 INI 永远不会打开的规则键。设置它们的 m
 
 ```ini
 [SomeInfantry]
-Assaulter=yes   ; default no; retail sets it on no infantry (Boris, Tanya, the SEAL say no)
+Assaulter=yes   ; 默认 no；原版没有步兵设置它（Boris、Tanya、SEAL 都是 no）
 ```
 
 不是`Occupier=`而是`Assaulter=`的步兵可以进入驻防建筑，该建筑的阵营不将其自己视为盟友，而任何人都在里面（`BuildingClass::CanBeOccupiedBy @ 0x00457CE0`，`0x00457DAD..0x00457DD3`）。玩家获得与占领者相同的输入光标和捕获命令。当他到达建筑物时（`InfantryClass::AddGarrisonOccupant @ 0x00522910`，`0x00522A09..0x00522A45`）：
@@ -32,8 +32,8 @@ Assaulter=yes   ; default no; retail sets it on no infantry (Boris, Tanya, the S
 
 ```ini
 [CombatDamage]
-CanDetonateTimeBomb=no   ; default no; retail no
-CanDetonateDeathBomb=no  ; default no; retail no
+CanDetonateTimeBomb=no   ; 默认 no；原版 no
+CanDetonateDeathBomb=no  ; 默认 no；原版 no
 ```
 
 由`RulesClass::ReadCombatDamage` (`0x0066C545`, `0x0066C564`) 阅读。打开其中一个后，玩家选择一个单独携带玩家阵营炸弹的单位并单击它：光标位于拆除帧（动作0x37），炸弹立即爆炸（`TechnoClass::What_Action_OnObject``0x006FFF8D..0x00700003`）。不会询问该单位的所有者，因此选定的敌人也可以工作。死亡炸弹仅存在于 Ares 中，因此没有 Ares 的游戏仅使用 `CanDetonateTimeBomb`。一名工程师因自己被炸而自行拆除了炸弹。
@@ -47,14 +47,14 @@ CanDetonateDeathBomb=no  ; default no; retail no
 
 ```ini
 [General]
-SmallVisceroid=VISC_SML  ; retail names both types but defines neither
+SmallVisceroid=VISC_SML  ; 原版命名了两种类型，却都没有定义
 LargeVisceroid=VISC_LRG
 
 [VehicleTypes]
 900=VISC_SML
 
 [VISC_SML]
-SmallVisceroid=yes   ; UnitType key, default no
+SmallVisceroid=yes   ; UnitType 键，默认 no
 ; or LargeVisceroid=yes
 ```
 

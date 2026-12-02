@@ -11,8 +11,8 @@ lang: zh-CN
 使用`--features phobos` 构建，让`Locomotor=` 用文字而不是大括号 CLSID 命名运动类。
 
 ```ini
-[TANK]                         ; rulesmd.ini / artmd.ini type sections
-Locomotor=Drive                ; instead of {4A58CF27-E899-11EC-B909-0800200C9A66}
+[TANK]                         ; rulesmd.ini / artmd.ini 的类型节
+Locomotor=Drive                ; 代替 {4A58CF27-E899-11EC-B909-0800200C9A66}
 ```
 
 别名是一个不带前导 `{` 的值，不区分大小写地匹配 ASCII，在每个 TechnoType 和 WarheadType 读取使用的共享解析器中（Phobos `Utilities/TemplateDef.h`、`read<CLSID>`）：

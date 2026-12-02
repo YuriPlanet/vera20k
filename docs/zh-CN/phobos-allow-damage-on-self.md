@@ -15,7 +15,7 @@ lang: zh-CN
 AllowDamageOnSelf=false       ; boolean, default no
 
 [SOMEWARHEAD]                 ; a [Warheads] entry
-AllowDamageOnSelf=            ; boolean, defaults to [General]
+AllowDamageOnSelf=            ; 布尔，默认取 [General]
 ```
 
 弹头键是Phobos `Nullable<bool>`：`yes`和`no`覆盖全局，而空、`none`或无效值则将其留给`[General]`。

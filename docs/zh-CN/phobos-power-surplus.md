@@ -13,7 +13,7 @@ lang: zh-CN
 ```ini
 [AI]
 EnablePowerSurplus=false          ; boolean
-PowerSurplus=50                   ; integer, the original's own key
+PowerSurplus=50                   ; 整数，原版自身的键
 PowerSurplus.ScaleToDrainAmount=0 ; integer
 ```
 

@@ -11,23 +11,23 @@ lang: zh-CN
 泰伯利亚之日的 GDI 离子炮从轨道向一个单元格发射一束光束。尤里的复仇保留了爆炸，其“离子炮打击”触发动作仍在使用，但放弃了超级武器，因此gamemd将`Type=IonCannon`读取为未知名称。 VERA 将其添加回来，阅读方式与 Firestorm 2.0 的阅读方式相同。原版RULESMD.INI仍然保留泰伯利亚之日的`[IonCannonSpecial]`和`Type=IonCannon`，但没有将其列在`[SuperWeaponTypes]`下，并且没有原版地图这样做，因此原版游戏像以前一样玩。
 
 ```ini
-; A mod's RULESMD.INI, or a map
+; mod 的 RULESMD.INI，或地图
 [SuperWeaponTypes]
-; ...the retail entries 1 to 12, then:
+; ……原版条目 1 到 12，然后：
 13=IonCannonSpecial
 
-[IonCannonSpecial] ; retail RULESMD.INI has these keys; a map repeats them
+[IonCannonSpecial] ; 原版 RULESMD.INI 有这些键；地图可重复
 Type=IonCannon
-Action=IonCannon   ; the player aims it at a cell
+Action=IonCannon   ; 玩家把它瞄准某个格子
 RechargeTime=8.5   ; minutes
 IsPowered=true
 
-[MYUPLINK]         ; the building that grants it
+[MYUPLINK]         ; 授予它的建筑
 SuperWeapon=IonCannonSpecial
 
-; The blast reads keys Yuri's Revenge already has:
+; 爆炸读取尤里的复仇已有的键：
 [General]
-IonBlast=RING1     ; the ring (the last SplashList= anim on water)
+IonBlast=RING1     ; 环（水面上最后一个 SplashList= 动画）
 IonBeam=IONBEAM
 [CombatDamage]
 IonCannonDamage=751

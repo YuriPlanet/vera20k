@@ -19,7 +19,7 @@ lang: zh-CN
 0=SOMERADTYPE
 
 [SOMEWEAPON]                       ; WeaponType
-RadType=SOMERADTYPE                ; RadType to use instead of default of [Radiation]
+RadType=SOMERADTYPE                ; 使用的 RadType，替代默认的 [Radiation]
 
 [SOMERADTYPE]                      ; RadType
 RadDurationMultiple=1              ; integer
@@ -32,7 +32,7 @@ RadLightDelay=90                   ; integer
 RadLevelFactor=0.2                 ; floating point value
 RadLightFactor=0.1                 ; floating point value
 RadTintFactor=1.0                  ; floating point value
-RadColor=0,255,0                   ; integer - Red,Green,Blue
+RadColor=0,255,0                   ; 整数 - 红、绿、蓝
 RadSiteWarhead=RadSite             ; WarheadType
 RadSiteWarhead.Detonate=false      ; boolean
 RadSiteWarhead.Detonate.Full=true  ; boolean

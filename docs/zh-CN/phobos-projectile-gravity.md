@@ -12,7 +12,7 @@ lang: zh-CN
 
 ```ini
 [SOMEPROJECTILE]              ; a [Projectiles] entry
-Gravity=                      ; double, defaults to [General] Gravity= (retail 6)
+Gravity=                      ; double，默认取 [General] Gravity=（原版 6）
 ```
 
 关键是 Phobos `Nullable<double>`：空、`<default>` 或无效值使其未设置，射弹使用 `[General] Gravity=`。Phobos的 `BulletTypeExt::GetAdjustedGravity` 将适用于 `Floater=yes` 射弹的值减半。

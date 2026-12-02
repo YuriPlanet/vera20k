@@ -16,7 +16,7 @@ lang: zh-CN
 [HARV]                             ; VehicleType
 OreGathering.Anims=                ; Animation list
 OreGathering.FramesPerDir=15       ; integer list
-OreGathering.Tiberiums=0           ; integer list, [Tiberiums] indices
+OreGathering.Tiberiums=0           ; 整数列表，[Tiberiums] 索引
 ```
 
 `UnitTypeExt::LoadFromINI` 按顺序读取 UnitType 主体末尾的三个向量。每个`ValueableVector::Read` 在键存在时替换其整个列表，在键不存在时保留它，因此后面的规则、模式或映射层要么完全交换列表，要么保留它。 `Anims=` 根据注册的 `AnimType` 数组解析每个逗号分隔的标记，并删除该数组不包含的标记； `Tiberiums=` 和`FramesPerDir=` 将每个令牌扫描为`Parser<int>` 值，并删除不转换的令牌。

@@ -11,9 +11,9 @@ lang: zh-CN
 Ares 3.0 (`Misc/RMG.cpp`) 扩大了随机地图对话框，将城市区域添加到生成的地图中并修复了三个生成器错误。每个构建都会在加载 Ares.dll 时执行此操作：游戏以 Ares 方式读取，作为附带 `ares.mix` 或 [Ares setting](ares.md#the-ares-setting) On 的选定 mod。其他游戏会忽略下面的按键并保留常用对话框和生成器。
 
 ```ini
-; RMGMD.INI, read on the process's first RMGMD.INI read only
+; RMGMD.INI，仅在进程第一次读取 RMGMD.INI 时读取
 [General]
-GenerateUrbanAreas=no   ; the Urban Areas box's first value
+GenerateUrbanAreas=no   ; Urban Areas 框的第一个值
 
 [Urban]
 Structures=CABUNK01,CABUNK02,CAARMY01,CAARMY02,CAARMY03,CAARMY04,CACHIG03,CANEWY01,CANEWY14,CANWY09,CANWY26,CANWY25,CATEXS07

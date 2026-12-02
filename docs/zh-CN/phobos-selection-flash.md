@@ -12,10 +12,10 @@ lang: zh-CN
 
 ```ini
 [AudioVisual]                  ; rulesmd.ini
-SelectionFlashDuration=15      ; flash length in frames, 0 = off
+SelectionFlashDuration=15      ; 闪光帧数，0 = 关
 
-[Phobos]                       ; RA2MD.INI, imported into the VERA profile
-ShowFlashOnSelecting=yes       ; client switch, default no
+[Phobos]                       ; RA2MD.INI，导入 VERA 配置
+ShowFlashOnSelecting=yes       ; 客户端开关，默认 no
 ```
 
 当两个设置都允许时，选择会闪烁：客户端开关必须是`yes`且持续时间大于0，并且所选对象必须由当前玩家（`GetOwningHouse()->IsControlledByCurrentPlayer()`）控制。电脑拥有的单位从不闪烁。

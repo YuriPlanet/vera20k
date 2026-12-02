@@ -12,7 +12,7 @@ VERA 选项，默认关闭。关闭后，夜鹰等跳跃喷气机单位会像原
 
 ```ini
 [JumpjetControls]
-LandNearby=3   ; cells to search, default 0 (off), at most 8
+LandNearby=3   ; 搜索的格数，默认 0（关），至多 8
 ```
 
 mod的`rulesmd.ini`或地图可以设置它。在在线游戏中，每个玩家都需要相同的规则，规则兼容性检查会比较这些规则。

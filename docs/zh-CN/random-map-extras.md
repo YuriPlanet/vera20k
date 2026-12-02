@@ -77,12 +77,12 @@ lang: zh-CN
 [Extras]
 Farms=CAFARM01,CAFRMA,CABARN02,CATS01,CAFARM02,CAFRMB,CAWT01
 Landmarks=CAWSH12,CAPARS11,CAEURO05,CASTL04,CAWASH19,CAWASH14,CAWASH15,CAMEX01
-FairTech=CAOILD          ; one of [AI] NeutralTechBuildings=
-; Derelicts defaults to the Rules' [AI] BuildConst, BuildBarracks, BuildTech
-; and BuildWeapons lists. Set it here to override that derivation.
+FairTech=CAOILD          ; [AI] NeutralTechBuildings= 之一
+; Derelicts 默认取 Rules 的 [AI] BuildConst、BuildBarracks、BuildTech
+; 和 BuildWeapons 列表。在此设置可覆盖该推导。
 FarmFence=CAFNCW         ; an overlay
 TownFence=CAFNCB         ; an overlay
-GoldenHour=90,125,98,55  ; ambient light, red, green, blue, in percent
+GoldenHour=90,125,98,55  ; 环境光，红、绿、蓝，按百分比
 RedDusk=62,135,70,55
 Moonlight=52,55,85,130
 Overcast=68,88,92,98

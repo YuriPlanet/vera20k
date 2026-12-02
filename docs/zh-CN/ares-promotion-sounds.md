@@ -11,8 +11,8 @@ lang: zh-CN
 当游戏玩 Ares ([Ares](ares.md)) 时，每个版本都会让 TechnoType 选择将其升级为老手或精英游戏的声音。
 
 ```ini
-[HERO]                         ; rulesmd.ini TechnoType section
-Promote.VeteranSound=HeroVet   ; SoundDialogList name, or `none` to silence
+[HERO]                         ; rulesmd.ini 的 TechnoType 节
+Promote.VeteranSound=HeroVet   ; SoundDialogList 名称，或 `none` 静默
 Promote.EliteSound=HeroElite
 ```
 

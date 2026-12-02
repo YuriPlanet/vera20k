@@ -16,7 +16,7 @@ ProneSpeed.Crawls=            ; double, default 0.67
 ProneSpeed.NoCrawls=          ; double, default 1.5
 
 [INFANTRYTYPE]                ; an [InfantryTypes] entry
-ProneSpeed=                   ; double, default: the [General] value Crawls= selects
+ProneSpeed=                   ; double，默认：Crawls= 选中的 [General] 值
 ```
 
 全局键通过类型的 `Crawls=` art 标志选择乘数； InfantryType 键（如果存在）会覆盖两者。

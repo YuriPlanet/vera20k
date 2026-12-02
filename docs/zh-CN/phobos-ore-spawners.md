@@ -14,11 +14,11 @@ lang: zh-CN
 
 ```ini
 [TIBTRE01]                         ; TerrainType
-SpawnsTiberium=yes                 ; boolean, the stock gate
-SpawnsTiberium.Type=0              ; integer, [Tiberiums] list index
+SpawnsTiberium=yes                 ; 布尔，原版门
+SpawnsTiberium.Type=0              ; 整数，[Tiberiums] 列表索引
 SpawnsTiberium.Range=1             ; integer
-SpawnsTiberium.GrowthStage=3       ; integer or min,max
-SpawnsTiberium.CellsPerAnim=1      ; integer or min,max
+SpawnsTiberium.GrowthStage=3       ; 整数或 min,max
+SpawnsTiberium.CellsPerAnim=1      ; 整数或 min,max
 SpawnsTiberium.Particle=           ; ParticleType
 ```
 

@@ -31,7 +31,7 @@ lang: zh-CN
 [AlliedEnd]
 Country=Americans,British,French,Germans,Alliance
 
-; the verdict: the RA3 Allied card, whole and unclipped
+; 胜负结果：RA3 盟军卡，整张、未裁剪
 VictoryArt=ENDAWIN.SHP
 VictoryPalette=ENDAWIN.PAL
 VictoryMusic=Power
@@ -39,7 +39,7 @@ DefeatArt=ENDALOS.SHP
 DefeatPalette=ENDALOS.PAL
 DefeatMusic=InDeep
 
-; the score page: Allied artwork behind the score columns
+; 得分页：得分列后面的盟军美术
 ScoreVictoryArt=SCAWIN.SHP
 ScoreVictoryPalette=SCAWIN.PAL
 ScoreVictoryMusic=SCORE

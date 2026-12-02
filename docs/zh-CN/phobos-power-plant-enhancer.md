@@ -12,12 +12,12 @@ lang: zh-CN
 
 ```ini
 [SOMEBUILDING]                     ; rulesmd.ini BuildingType
-PowerPlantEnhancer.PowerPlants=    ; BuildingTypes this building enhances
-PowerPlantEnhancer.Range=0         ; cells, 0 for any distance
-PowerPlantEnhancer.Amount=0        ; added to each enhanced plant
-PowerPlantEnhancer.Factor=1.0      ; multiplies each enhanced plant
-PowerPlantEnhancer.MaxCount=-1     ; enhancers of this type per plant, <= 0 unlimited
-PowerPlant.DamageFactor=1.0        ; 0 ignores damage, 1 is the stock loss
+PowerPlantEnhancer.PowerPlants=    ; 此建筑增强的 BuildingTypes
+PowerPlantEnhancer.Range=0         ; 格，0 表示任意距离
+PowerPlantEnhancer.Amount=0        ; 加到每个被增强的电厂
+PowerPlantEnhancer.Factor=1.0      ; 乘到每个被增强的电厂
+PowerPlantEnhancer.MaxCount=-1     ; 每座电厂此类增强器数量，<= 0 不限
+PowerPlant.DamageFactor=1.0        ; 0 忽略伤害，1 为原版损失
 
 [AudioVisual]                      ; rulesmd.ini
 ShowPowerPlantEnhancerRange=true

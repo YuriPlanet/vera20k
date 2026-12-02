@@ -35,6 +35,7 @@
 - 术语表统一：德语 399 处（`Staffel`→`Relay-Server`、`Bewegungsapparat`→`Locomotor`、`Häkchen`→`Tick`、`Veranstaltung`→`Ereignis`、`Unterschrift`→`Signatur`、`Repräsentantenhaus`→`Haus` 等），中文 742 处（零售／库存／股票→原版、客串／浮雕→图标、接力→中继、刻度→tick、播放器／球员→玩家、计算机房→电脑阵营 等）；代码跨度内不动。
 - 德文分号大小写：119 篇 652 处句中小写。
 - 第三轮术语与分号：德语 9 篇（`Staaten`→`Zustände`、`pro Rahmen`→`pro Frame`、5 处分号后非名词小写），中文 9 篇（`技术类型`→`TechnoType`）。
+- 第三十八轮：其余页面示例注释中文化：`ares-warhead-residuals`、`dormant-stock-rules`、`ares-triggers`、`ts-ion-cannon`、`ts-limpets`、`ts-anim-sounds`、`terrain-deformation`、`random-map-extras`、`phobos-power-plant-enhancer`、`phobos-placement-preview`、`phobos-ore-spawners` 等 30 页；全局仅余 18 行英文，且都是枚举/键名清单。
 - 第三十七轮：修正示例配置注释的 `;` 分隔符（此前 25 页注释译文缺少分号，会破坏 INI 示例的可复制性），并在这 25 页上重做注释中文化：`ares-techno-types` 40、`phobos-attach-effect` 37、`ares-tiberium` 27、`ares-building-types` 26、`ares-ivan-bomb-abductor` 20、`ares-cursors` 7、`ares-building-hooks` 7 等。
 - 第三十六轮：注释中文化续：`ares-prism-forwarding`、`ares-weapon-visuals`、`phobos-critical-hit`、`ares-cloak-power`、`ares-line-of-fire`、`ares-techno-hooks`、`ares-firestorm`、`ares-subterranean`、`ares-veterancy`、`ts-webs` 共 104 条。
 - 第三十五轮：示例配置里的英文注释开始中文化：`ares-techno-types` 40 条、`phobos-attach-effect` 39 条、`ares-tiberium` 27 条、`ares-building-types` 26 条、`ares-ivan-bomb-abductor` 20 条，以及 `phobos-superweapon-sidebar`、`phobos-shields`、`ts-ice`、`phobos-digital-display` 的散文式注释。
@@ -1101,6 +1102,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：Ares INI 语法
 - 源文：`docs/ares-ini-syntax.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 译文缺少源文链接目标：../src/rules/ini_ares_syntax.rs
   - 正文段落数量差异：源文 12，译文 5
   - 7 段疑似残留英文正文：| `0x5260A2` | `10065280` | INIClass_Parse_IteratorChar1 | `ares_syntax::load_fresh` (`iterator_key`
@@ -1354,6 +1356,8 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 
 - 标题：可选的Ares每种类型的晋升声音
 - 源文：`docs/ares-promotion-sounds.md`
+- 需复核：
+  - 第 1 个代码块内容与源文不同
 - 说明：
   - 机器译；语义未逐句人工确认
 - 人工阅读发现：
@@ -1548,6 +1552,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：可选的 Ares 随机地图生成器扩展
 - 源文：`docs/ares-rmg.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 23，译文 3
   - 19 段疑似残留英文正文：| `0x545904` | `1006A920` | IsometricTileTypeClass_CreateFromINIList_MediansFix | IsometricTileTypeC
 - 说明：
@@ -2236,6 +2241,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：可选的Ares触发事件和动作
 - 源文：`docs/ares-triggers.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 18，译文 8
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -2289,6 +2295,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：可选的Ares单位交付
 - 源文：`docs/ares-unit-delivery.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 18，译文 10
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -2386,6 +2393,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：可选的Ares弹头、技术和人工智能残留
 - 源文：`docs/ares-warhead-residuals.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 10，译文 1
   - 6 段疑似残留英文正文：| `6EB432` | `1003A180` | TeamClass_AttackedBy_Retaliate | 移植 |
 - 说明：
@@ -2606,7 +2614,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 第 6 个代码块内容与源文不同
   - 第 7 个代码块内容与源文不同
   - 第 8 个代码块内容与源文不同
-  - 译文缺少行内代码：`vera_behaviors() == false`、`MyTakenDamageAmount + 114`、`AttachEffectClass::AI()`、`EntityRecorderSlot`、`AllOf(latch_mask)`
+  - 译文缺少行内代码：`MyTakenDamageAmount + 114`、`vera_behaviors() == false`、`AttachEffectClass::AI()`、`EntityRecorderSlot`、`AllOf(latch_mask)`
   - 译文缺少源文链接目标：../.github/workflows/wasm.yml、../AGENTS.md、../src/Cargo.toml、../src/architecture_guards.rs、../src/bin/sim-bench.rs
   - 1 段疑似残留英文正文：| `AffectTypes`、`IgnoreTypes`、`AffectsTarget`、`Groups`、`AllowTransfer*` | `attach_condition` + `grou
 - 人工阅读发现：
@@ -2622,7 +2630,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`SpecialFlags`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2642,7 +2650,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`SpecialFlags`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2668,7 +2676,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`SpecialFlags`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2685,7 +2693,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`SpecialFlags`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2702,7 +2710,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`SpecialFlags`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2718,7 +2726,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`SpecialFlags`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -3089,6 +3097,9 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：原版保留但未启用的规则
 - 源文：`docs/dormant-stock-rules.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
+  - 第 2 个代码块内容与源文不同
+  - 第 3 个代码块内容与源文不同
   - 正文段落数量差异：源文 14，译文 8
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -3825,6 +3836,8 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 
 - 标题：游戏结束画面
 - 源文：`docs/ini-end-game-screens.md`
+- 需复核：
+  - 第 2 个代码块内容与源文不同
 - 说明：
   - 机器译；语义未逐句人工确认
 - 人工阅读发现：
@@ -3930,6 +3943,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：SHP 建筑炮塔
 - 源文：`docs/ini-shp-turret-anims.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 10，译文 5
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -4038,6 +4052,8 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 
 - 标题：跳跃喷气机降落在被占格旁
 - 源文：`docs/jumpjet-land-nearby.md`
+- 需复核：
+  - 第 1 个代码块内容与源文不同
 - 说明：
   - 机器译；语义未逐句人工确认
 - 人工阅读发现：
@@ -4792,6 +4808,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：可选的Phobos空袭照明弹
 - 源文：`docs/phobos-airstrike-flare.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 10，译文 3
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -4910,6 +4927,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：可选的Phobos弹头自毁
 - 源文：`docs/phobos-allow-damage-on-self.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 7，译文 3
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -5267,6 +5285,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/phobos-custom-radiation.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
+  - 第 1 个代码块内容与源文不同
   - 译文缺少行内代码：`min(level, remaining share of RadLevelMa`
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -5324,6 +5343,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：可选的Phobos弹头隐形
 - 源文：`docs/phobos-decloak-damaged-targets.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 8，译文 3
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -5446,6 +5466,8 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 
 - 标题：可选的Phobos FlyNoWobbles
 - 源文：`docs/phobos-fly-no-wobbles.md`
+- 需复核：
+  - 第 1 个代码块内容与源文不同
 - 说明：
   - 机器译；语义未逐句人工确认
 - 人工阅读发现：
@@ -5505,6 +5527,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/phobos-harvester-gather-animations.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
+  - 第 1 个代码块内容与源文不同
 - 说明：
   - 机器译；语义未逐句人工确认
   - 标题与源文相同（可能是术语/专名）：residuals
@@ -5557,6 +5580,8 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 
 - 标题：可选的Phobos矿石阶段动画隐藏
 - 源文：`docs/phobos-hide-if-no-ore-threshold.md`
+- 需复核：
+  - 第 1 个代码块内容与源文不同
 - 说明：
   - 机器译；语义未逐句人工确认
   - 标题与源文相同（可能是术语/专名）：residuals
@@ -5616,6 +5641,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：可选的 Phobos InfantryAutoDeploy
 - 源文：`docs/phobos-infantry-auto-deploy.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 9，译文 4
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -5669,6 +5695,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：可选的 Phobos 语义运动别名
 - 源文：`docs/phobos-locomotor-aliases.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 1 段疑似残留英文正文：| `Tunnel` | 地下运动 (`TunnelLocomotionClass`, [ares-subterranean.md](ares-subterranean.md)) |
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -5724,6 +5751,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：可选的Phobos缺少图标
 - 源文：`docs/phobos-missing-cameo.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 13，译文 4
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -5781,6 +5809,8 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 
 - 标题：可选的Phobos定制矿石生成器
 - 源文：`docs/phobos-ore-spawners.md`
+- 需复核：
+  - 第 1 个代码块内容与源文不同
 - 说明：
   - 机器译；语义未逐句人工确认
   - 标题与源文相同（可能是术语/专名）：residuals
@@ -5898,6 +5928,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：可选的 Phobos 放置预览
 - 源文：`docs/phobos-placement-preview.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 18，译文 8
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -5958,6 +5989,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：可选的 Phobos 发电厂增强器
 - 源文：`docs/phobos-power-plant-enhancer.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 13，译文 3
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -6015,6 +6047,8 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 
 - 标题：可选配Phobos AI备用电源
 - 源文：`docs/phobos-power-surplus.md`
+- 需复核：
+  - 第 1 个代码块内容与源文不同
 - 说明：
   - 机器译；语义未逐句人工确认
 - 人工阅读发现：
@@ -6070,6 +6104,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：可选的Phobos弹丸重力
 - 源文：`docs/phobos-projectile-gravity.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 5 段疑似残留英文正文：| `BulletClass_AI_ApplyGravity` | `0x004671B9`，飞行步骤 | `sim/projectile.rs` |
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -6128,6 +6163,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：可选的 Phobos 俯卧移动速度
 - 源文：`docs/phobos-prone-speed.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 11，译文 5
   - 2 段疑似残留英文正文：| `Crawls=yes` | `speed - speed / 3` | `0x00521DA4..0x00521DBB` |
 - 说明：
@@ -6182,6 +6218,8 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 
 - 标题：可选 Phobos 选择闪光灯
 - 源文：`docs/phobos-selection-flash.md`
+- 需复核：
+  - 第 1 个代码块内容与源文不同
 - 说明：
   - 机器译；语义未逐句人工确认
 - 人工阅读发现：
@@ -6300,6 +6338,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：可选的 Phobos 侧边栏位置
 - 源文：`docs/phobos-sidebar-gdi.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 8，译文 4
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -6359,6 +6398,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：可选Phobos无限冲突颜色
 - 源文：`docs/phobos-skirmish-unlimited-colors.md`
 - 需复核：
+  - 第 2 个代码块内容与源文不同
   - 正文段落数量差异：源文 14，译文 5
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -6543,6 +6583,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：可选的 Phobos 目标区域扫描
 - 源文：`docs/phobos-target-zone.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 8，译文 4
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -6846,6 +6887,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：随机地图附加内容
 - 源文：`docs/random-map-extras.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 24，译文 13
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -7855,6 +7897,9 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 
 - 标题：地形变形
 - 源文：`docs/terrain-deformation.md`
+- 需复核：
+  - 第 1 个代码块内容与源文不同
+  - 第 2 个代码块内容与源文不同
 - 说明：
   - 机器译；语义未逐句人工确认
 - 人工阅读发现：
@@ -7916,6 +7961,8 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 
 - 标题：泰伯利亚之日碎片的声音
 - 源文：`docs/ts-anim-sounds.md`
+- 需复核：
+  - 第 1 个代码块内容与源文不同
 - 说明：
   - 机器译；语义未逐句人工确认
 - 人工阅读发现：
@@ -8053,6 +8100,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：泰伯利亚之日离子炮
 - 源文：`docs/ts-ion-cannon.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 8，译文 3
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -8123,6 +8171,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：泰伯利亚之日附着雷
 - 源文：`docs/ts-limpets.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 20，译文 4
 - 说明：
   - 机器译；语义未逐句人工确认

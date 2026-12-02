@@ -22,7 +22,7 @@ gamemd 将玩家颜色优先级转换为 `0x0069A310` 处的运行时颜色方�
 Phobos 在函数条目上写入七个字节：
 
 ```text
-mov eax, [esp+4]   ; the passed colour index
+mov eax, [esp+4]   ; 传入的颜色索引
 shl eax, 1
 inc eax
 ```

@@ -15,7 +15,7 @@ lang: zh-CN
 InfantryAutoDeploy=false  ; boolean, default no
 
 [SOMEINFANTRY]            ; InfantryType
-InfantryAutoDeploy=       ; boolean, defaults to [General]
+InfantryAutoDeploy=       ; 布尔，默认取 [General]
 ```
 
 `InfantryClass::Approach_Target @ 0x00522340` 在当前 Doing 上进行拆分：27..30 在 `0x00522378` 处获取部署的分支，每隔一个值在 `0x0052236E` 处运行 Foot 主体并在 `0x00522373` 处返回。那次返回是 RA2 部署检查的位置，这就是尤里的复仇 AI 步兵停止部署的原因。钩`InfantryClass_ApproachTarget_InfantryAutoDeploy` 将其替换为跳回`0x00522378`，因此，一旦 Foot 主体完成，未部署的人就会在`0x00522434` 处运行分支。

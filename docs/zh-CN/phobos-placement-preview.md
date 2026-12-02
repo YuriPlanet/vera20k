@@ -13,7 +13,7 @@ lang: zh-CN
 预览一次需要三个开关：规则全局`[AudioVisual] PlacementPreview=yes`、客户端`[Phobos] ShowPlacementPreview=yes`和建筑类型自己的`PlacementPreview=yes`（默认是）。
 
 ```ini
-[Phobos]                          ; RA2MD.INI, imported into VERA.INI
+[Phobos]                          ; RA2MD.INI，导入 VERA.INI
 ShowPlacementPreview=yes          ; source default yes
 
 [AudioVisual]
@@ -24,12 +24,12 @@ PlacementGrid.TranslucencyWithPreview= ; default = PlacementGrid.Translucency
 
 [SOMEBUILDING]
 PlacementPreview=yes                    ; default yes
-PlacementPreview.Shape=                 ; .shp name, `~~~` takes the theater suffix
-PlacementPreview.ShapeFrame=            ; integer; default 0, or the buildup's last frame
+PlacementPreview.Shape=                 ; .shp 名称，`~~~` 取场景后缀
+PlacementPreview.ShapeFrame=            ; 整数；默认 0，或建造动画的最后一帧
 PlacementPreview.Offset=0,-15,1         ; X,Y,Z leptons (X/Y are pixels)
 PlacementPreview.Remap=yes              ; default yes
-PlacementPreview.Palette=               ; palette file name (as written) used when Remap=no
-PlacementPreview.Translucency=          ; 0|25|50|75; unset inherits the global
+PlacementPreview.Palette=               ; 调色板文件名（按原样书写），Remap=no 时使用
+PlacementPreview.Translucency=          ; 0|25|50|75；未设置继承全局
 ```
 
 上面的 b36 名称取代了旧的 `BuildingPlacementGrid.TranslucentLevel`、`BuildingPlacementPreview.DefaultTranslucentLevel`、`PlacementPreview.Show` 和 `PlacementPreview.TranslucentLevel`。仅读取 b36 键。 `ShowBuildingPlacementPreview` 同样被`ShowPlacementPreview` 取代。

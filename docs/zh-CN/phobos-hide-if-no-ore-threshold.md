@@ -14,7 +14,7 @@ lang: zh-CN
 
 ```ini
 [TWNK1]                            ; AnimType
-HideIfNoOre=true                   ; boolean, the stock gate
+HideIfNoOre=true                   ; 布尔，原版门
 HideIfNoOre.Threshold=0            ; integer
 ```
 

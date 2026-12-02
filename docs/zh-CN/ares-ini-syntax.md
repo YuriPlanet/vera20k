@@ -14,9 +14,9 @@ Ares 的启动会钩子 gamemd 的 INI 文本阅读器 `INIClass::LoadFromStraw`
 [VehicleTypes]
 +=TANK2          ; becomes var_0, var_1, ...
 
-[TANK2]:[MTNK]   ; starts with MTNK's entries
+[TANK2]:[MTNK]   ; 以 MTNK 的条目开始
 Sight=9
-Sight=10         ; the later Sight wins
+Sight=10         ; 后出现的 Sight 获胜
 ```
 
 ## 行为

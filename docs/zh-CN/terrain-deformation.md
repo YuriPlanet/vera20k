@@ -15,10 +15,10 @@ lang: zh-CN
 ```ini
 [CombatDamage]
 TerrainDeformation=yes   ; default no
-DeformLowestLevel=-4     ; the lowest Level a dent digs to, default -4
+DeformLowestLevel=-4     ; 凹坑下探到的最低 Level，默认 -4
 
 [General]
-CraterLevel=1            ; how many dents a landing meteor makes, default 4; retail sets 1
+CraterLevel=1            ; 落下的陨石造几个坑，默认 4；原版设为 1
 ```
 
 gamemd 仍然读取每个弹头的 `Deform=` 和 `DeformThreshhold=` 但从不使用它们。一旦开启，放置它们的原版弹头（HE、V3WH、DMISLWH、CMISLWH、ARTYHE、SCHOPWH、ORCAHE 和 IonCannonWH）就会在地面上留下凹痕。核导弹的`NUKE`弹头两者都没有设置，因此该选项框还给了它`Deform=100%`和VERA的`DeformDepth=3`和`DeformRadius=10`，除非规则已经设置了它们。仅使用规则键，就可以自己给出：
@@ -26,8 +26,8 @@ gamemd 仍然读取每个弹头的 `Deform=` 和 `DeformThreshhold=` 但从不�
 ```ini
 [NUKE]
 Deform=100%
-DeformDepth=3    ; levels the middle of a crater sinks, default 1
-DeformRadius=10  ; cells around the hit cell that sink, default 0
+DeformDepth=3    ; 坑中心下沉的层数，默认 1
+DeformRadius=10  ; 命中格周围下沉的格数，默认 0
 ```
 
 关闭后，不会花费额外的随机抽取，不会加载额外的图块，不会向保存的游戏或其检查中添加任何内容，并且区域会像 gamemd 一样读取单元格级别。

@@ -11,14 +11,14 @@ lang: zh-CN
 Firestorm 的附着雷无人机（Limpet Drone）会部署成一枚雷，夹住第一辆经过的敌方车辆：车辆减速，攻击者能看到它所看到的，直到一次治疗或维修站把雷取下。尤里的复仇删掉了这段代码及其键。VERA 按 Firestorm 2.0 的方式读取它们。原版 INI 没有设置这些键，所以原版游戏照旧。
 
 ```ini
-; RULESMD.INI (or a map), Firestorm's own values
+; RULESMD.INI（或地图），Firestorm 自身的值
 [LIMPY]                  ; a warhead
-LimpetFactor=35          ; nonzero: every shot with this warhead is a limpet
+LimpetFactor=35          ; 非零：此弹头的每次射击都是附着雷
 Verses=0%,100%,100%,100%,100%
 
 [LimpetBullet]           ; a projectile
 Inviso=yes
-AV=yes                   ; its weapon looks for vehicles only
+AV=yes                   ; 其武器只寻找载具
 
 [LIMP]
 Damage=1

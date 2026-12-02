@@ -12,10 +12,10 @@ lang: zh-CN
 
 ```ini
 [AudioVisual]
-FlyNoWobbles=          ; boolean, unset keeps the retail rule
+FlyNoWobbles=          ; 布尔，未设置则保留原版规则
 
 [SOMETECHNO]           ; TechnoType, aircraft only
-FlyNoWobbles=          ; boolean, defaults to [AudioVisual] FlyNoWobbles
+FlyNoWobbles=          ; 布尔，默认取 [AudioVisual] FlyNoWobbles
 ```
 
 在原版中，摆动在`0x4CF8B1`、`FlyLocomotionClass::Draw_Point`内部的`TechnoType+C95` (`IsDropship`)上进行门控，因此模组只能通过采取所有其他`IsDropship`行为来停止摆动。 TechnoType 键获胜，然后是全局键，然后是原版规则：两者均未设置仍然意味着“除非该类型是 dropship，否则会摆动”，并且设置两者是 dropship 恢复摆动的方式。
