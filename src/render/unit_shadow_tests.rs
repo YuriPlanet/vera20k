@@ -35,6 +35,7 @@ fn stock_shadow_mask_uses_production_part_pixels_and_offsets() {
                         ..Default::default()
                     },
                     Some(&vpl),
+                    false,
                 );
                 // Retail GTNK/HTNK TurretOffset is zero in these static scenes.
                 // Each production part's own native/padded offset is its anchor.

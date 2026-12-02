@@ -119,7 +119,7 @@ HD index while the camera zooms in, the 1x one where the HD one has none;
 palette, house ramp and light are the voxel draw's own. Posed pictures
 (crashing, rocking or tilted bodies, pitched rockets, voxel debris:
 `render::unit_pose_cache`) are rasterized on the CPU while the camera zooms
-in (`vxl_raster::hd_poses`), so they get their HD picture too; at 100% or
+in (its `HdSwitches::poses`), so they get their HD picture too; at 100% or
 below they stay on the GPU raster. Voxel shadows stay native.
 
 ## Voxel pictures

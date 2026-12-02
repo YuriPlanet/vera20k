@@ -294,6 +294,7 @@ pub fn run(
         };
         // Composite body + turret + barrel through the same CPU path the atlas
         // bake uses, so a tank is drawn with its gun rather than without it.
+        // The contact sheet draws native pictures: no HD voxels.
         let sprite = composite_unit_vxl_cpu(
             asset_manager,
             &vxl,
@@ -301,6 +302,7 @@ pub fn run(
             &image,
             &params,
             vpl.as_ref(),
+            false,
         );
 
         let converted = sprite_to_rgba(&sprite, &render_palette);

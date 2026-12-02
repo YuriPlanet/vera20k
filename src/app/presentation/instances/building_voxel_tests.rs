@@ -203,7 +203,9 @@ fn retail_building_guns_draw_the_native_crop_at_the_native_origin() {
             "{building} {} {primary:#06x}/{elevation:#06x}",
             draw["part"]
         );
-        let (sprite, _) = model.render(&key, Some(&vpl), None, &mut None).unwrap();
+        let (sprite, _) = model
+            .render(&key, Some(&vpl), None, &mut None, false)
+            .unwrap();
         let rect: Vec<i64> = draw["rect"]
             .as_array()
             .unwrap()
