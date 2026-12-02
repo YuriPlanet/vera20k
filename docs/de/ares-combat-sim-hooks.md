@@ -50,7 +50,7 @@ Dies sind die Ares 3.0-Kampf-, Simulations- und INI-Hooks des Hook-Passes 2026-1
 | `0x760DE2` | `10057040` | WaveClass_Draw3 | gleich |
 | `0x7609E3` | `10057120` | WaveClass_Draw_NodLaser_Details | `app::presentation::fire_effects::build_weapon_wave_draws` (every laser is drawn) |
 | `0x686D7F` | `1002F680` | INIClass_ReadScenario_CacheSP | `CampaignLoadingMetadata::load_text_color` (MISSIONMD `LoadScreenText.Color`, default by the file name's `SOV`/`YUR`/`TUT` prefix); without a MISSIONMD the static keeps an earlier scenario's colour in Ares, the stock one in VERA |
-| `0x642B36` | `1002F870` | ProgressScreenClass_GetLoadTextColor | `app::loading::pump`: the campaign title and briefing take that scheme when it exists |
+| `0x642B36` | `1002F870` | ProgressScreenClass_GetLoadTextColor | `app::loading::pump`: Kampagnentitel und Briefing nehmen dieses Schema, wenn es existiert |
 | `0x642B91` | `1002F870` | ProgressScreenClass_GetSideColor | `NativeLoadingScreenState::resolve_player_colors`: the Country's `LoadScreenText.Color` (early `0x6847B7` read) after the observer LightGrey test |
 | `0x715320` | `10041DC0` | TechnoTypeClass_LoadFromINI_EarlyReader | `WaterImage=`, read in `rules::native_processing::pass_techno`; its VXL and SHP draws are in `app::presentation::instances` (`0x73B4A0`, `0x73C5FC`) |
 
@@ -73,11 +73,11 @@ Dies sind die Ares 3.0-Kampf-, Simulations- und INI-Hooks des Hook-Passes 2026-1
 | `0x70CEA0` | `10054310` | TechnoClass_EvalThreatRating_Verses1 | the threat score reads `WarheadType::interaction`, the Ares verses table (`sim::combat::greatest_threat`) |
 | `0x70CF45` | `100542E0` | TechnoClass_EvalThreatRating | gleich |
 | `0x76110B` | `10057180` | WaveClass_RecalculateAffectedCells_Clear | Ares zeroes the count instead of freeing; `Vec::clear` (`sim::wave`) |
-| `0x483226` | `1005F970` | CellClass_CrateBeingCollected_Firepower2 | ported with the crate multipliers (`sim::crates::effects`); storing the magnitude into a 1.0 slot is the stock product |
+| `0x483226` | `1005F970` | CellClass_CrateBeingCollected_Firepower2 | portiert mit den Kistenmultiplikatoren (`sim::crates::effects`); die Größe in einen 1.0-Slot zu schreiben ist das Originalprodukt |
 | `0x523932` | `10041890` | InfantryTypeClass_CTOR_Initialize | setzt die Klangfelder der Sequenz auf Null, die der Standardkonstruktor nicht gesetzt hat; Rust-Sequenzen beginnen auf Null |
 | `0x72FA1A` | `1002FA50` | Sides_MixFileYuriFiles1 | `Sidebar.YuriFileNames` picks RADARY/BKGD*Y in `render::sidebar_chrome` (`SidebarArtNames::for_yuri`, with siblings `1002FA60`/`1002FA70`) |
 | `0x6FFF9E` | `10056D70` | TechnoClass_GetActionOnObject_IvanBombsB | skips stock's self-detonate rung; `Simulation::bomb_detonate_action` answers the Ares predicate in its place |
-| `0x643BB9` | `1002F890` | ProgressScreenClass_UpdateSingleProgressBar | the campaign meter row shows no colour scheme: DrawFill `0x643400` draws through the SPLDBR convert at `+0x74`, `+0x71` draws no outline in mode 0, and the label is empty (`app::loading::pump::render`) |
+| `0x643BB9` | `1002F890` | ProgressScreenClass_UpdateSingleProgressBar | die Kampagnen-Zählerzeile zeigt kein Farbschema: DrawFill `0x643400` zeichnet über die SPLDBR-Konvertierung bei `+0x74`, `+0x71` zeichnet in Modus 0 keinen Umriss, und die Beschriftung ist leer (`app::loading::pump::render`) |
 | `0x55403D` | `1002F850` | LoadProgressMgr_Draw_SkipShadowOnNullString3 | the loading text draw adds its backing only behind laid-out glyphs, in every build (`app::loading::pump::render`); stock blends a box under an empty `GUI:LoadingEx` |
 
 ## Nicht zutreffend
@@ -95,7 +95,7 @@ Dies sind die Ares 3.0-Kampf-, Simulations- und INI-Hooks des Hook-Passes 2026-1
 
 | Haken | Ares.dll | Name | Grund |
 |---|---|---|---|
-| `0x5227A3` | `1002F9C0` | Sides_Disguise | the PermaDisguise arm of `InfantryClass::ClearDisguise` (`0x522780`) has no Rust caller (the damage reveal admits only non-PermaDisguise types); the construction arm `0x6F422F` of the same function is ported |
+| `0x5227A3` | `1002F9C0` | Sides_Disguise | der PermaDisguise-Zweig von `InfantryClass::ClearDisguise` (`0x522780`) hat keinen Rust-Aufrufer (die Schadensenttarnung lässt nur Typen ohne PermaDisguise zu); der Konstruktionszweig `0x6F422F` derselben Funktion ist portiert |
 | `0x4016F0` | `1005AF20` | IDXContainer_LoadSample | Ares lose WAV-Samples und zusätzliche Audio-Taschen (`Misc/Audio.cpp`); das Client-Audio hat weder |
 
 Hinweise zu den im Folgepass 2026-11-08 portierten Mechanismen:

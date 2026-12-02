@@ -20,7 +20,7 @@ Jeder Build verwendet diese, wenn das Spiel im Ares-Stil ([Ares](ares.md)) geles
 | `ListIndex=` | Dropdown-Position; Krawatten halten `[Countries]` Ordnung. Ein negativer Wert verbirgt die Zeile. Standard 100. |
 | `RandomSelectionWeight=` | Menschliches „zufälliges“ Ländergewicht. Standard 1. |
 | `AIRandomSelectionWeight=` | AI „Zufälliges“ Ländergewicht. Optional: Bis ein Lesevorgang es festlegt, verwenden AI-Zeilen `RandomSelectionWeight`. `ParentCountry` kopiert es nicht. |
-| `File.ObserverFlag=`, `File.ObserverBackground=`, `File.ObserverFlagAltPalette=` | Retained observer-strip art. Its only consumers are `StripClass_Draw_DrawObserverBackground @ 0x6AA0CA` and `StripClass_Draw_DrawObserverFlag @ 0x6AA164`; VERA's observer strip (`app::presentation::observer_strip`) does not read it yet. |
+| `File.ObserverFlag=`, `File.ObserverBackground=`, `File.ObserverFlagAltPalette=` | Zurückbehaltene Beobachterstreifen-Art. Ihre einzigen Verbraucher sind `StripClass_Draw_DrawObserverBackground @ 0x6AA0CA` und `StripClass_Draw_DrawObserverFlag @ 0x6AA164`; VERAs Beobachterstreifen (`app::presentation::observer_strip`) liest sie noch nicht. |
 
 `ParentCountry=` führt eine einmalige Kopie aus (`0x1001BDC0`), nachdem der primäre Regelblock (`0x1001C770`) die Schlüssel `File.*` und `MenuText.Status` des Kindes gelesen hat, sodass die Flagge, der Status, die Verspottung und die Beobachtergrafik des Elternteils diese überschreiben. Nur die nach dem Kopieren gelesenen gemeinsamen Schlüssel (`RandomSelectionWeight`, `AIRandomSelectionWeight`, `ListIndex`) überschreiben es; `ListIndex` wird zum übergeordneten Element + 1, es sei denn, das untergeordnete Element legt es fest. Die gleiche Kopie gilt für die Ladebildschirmfelder.
 

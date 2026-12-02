@@ -139,7 +139,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `5203F7` | InfantryClass_UpdateVehicleThief_Hijack | `100499A0` | früher portiert |
 | `52138C` | InfantryClass_UpdateDeployment_Deso2 | `100497F0` | früher portiert |
 | `5215F9` | InfantryClass_UpdateDeployment_Deso1 | `100497C0` | früher portiert |
-| `5240BD` | InfantryTypeClass_LoadFromINI_DamageSparks | `100499E0` | ported: the per-pass clear of the infantry spark flag is skipped (`RulesPassProcessor::process_techno_family`) |
+| `5240BD` | InfantryTypeClass_LoadFromINI_DamageSparks | `100499E0` | portiert: das Löschen des Infanterie-Funkenflags pro Durchlauf wird übersprungen (`RulesPassProcessor::process_techno_family`) |
 | `53C450` | TechnoClass_CanBePermaMC | `10049DA0` | früher portiert |
 | `54C767` | JumpjetLocomotionClass_State4_54C550_DeployDir | `100499F0` | portiert: Jumpjet DeployDir nur mit einem DeployingAnim |
 | `5F3FB2` | ObjectClass_Update_MaxFallRate | `10049BA0` | früher portiert |
@@ -213,7 +213,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `741613` | UnitClass_ApproachTarget_OmniCrusher | `1004BC10` | früher portiert |
 | `7418AA` | UnitClass_CrushCell_CrushDamage | `1004BCE0` | früher portiert |
 | `7441B6` | UnitClass_MarkOccupationBits | `1004BFF0` | ported: `track_host::track_raw_mark_at` records the marked plane (`GameEntity::ares_alt_occupation`) |
-| `744216` | UnitClass_UnmarkOccupationBits | `1004C3E0` | ported: `track_host::track_raw_mark_at` also clears the recorded plane; VERA's retail bridge crossings and collapses mark and clear one plane, so it matters only for a deck-high Unit over a Cell without the bridge bit |
+| `744216` | UnitClass_UnmarkOccupationBits | `1004C3E0` | portiert: `track_host::track_raw_mark_at` räumt auch die aufgezeichnete Ebene; VERAs Original-Brückenüberquerungen und Einstürze setzen und räumen eine Ebene, daher zählt es nur für eine deckhohe Einheit über einer Zelle ohne Brückenbit |
 | `74642C` | UnitClass_ReceiveGunner | `1004C110` | Rest: zeitlicher Wechsel des Schützen |
 | `74653C` | UnitClass_RemoveGunner | `1004C2A0` | Rest: zeitlicher Wechsel des Schützen |
 | `746B89` | UnitClass_GetUIName | `1004BF20` | früher portiert |
@@ -235,8 +235,8 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `51E440` | InfantryClass_GetActionOnObject_Deactivated | `1004CC30` | portiert: deaktivierte Sprossen (siehe Reste) |
 | `51F808` | InfantryClass_GetActionOnCell_Deactivated | `1004CC10` | portiert: deaktivierte Sprossen (siehe Reste) |
 | `5200B3` | InfantryClass_UpdatePanic | `1004CC80` | früher portiert |
-| `70FBE0` | TechnoClass_Activate | `1004CCB0` | ported: `Simulation::techno_reactivate`, with the factory queue refresh and the sound mutex |
-| `70FC90` | TechnoClass_Deactivate | `1004CDC0` | ported: `Simulation::techno_deactivate`, with the factory queue refresh and the sound mutex |
+| `70FBE0` | TechnoClass_Activate | `1004CCB0` | portiert: `Simulation::techno_reactivate`, mit der Aktualisierung der Fabrikschlange und dem Sound-Mutex |
+| `70FC90` | TechnoClass_Deactivate | `1004CDC0` | portiert: `Simulation::techno_deactivate`, mit der Aktualisierung der Fabrikschlange und dem Sound-Mutex |
 | `736135` | UnitClass_Update_Deactivated | `1004CFD0` | früher portiert |
 | `73C143` | UnitClass_DrawVXL_Deactivated | `1004CEA0` | früher portiert |
 | `73DBF9` | UnitClass_Mi_Unload_Decactivated | `1004CF80` | früher portiert |
@@ -300,8 +300,8 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `5F8084` | ObjectTypeClass_UnloadTurretArt | `100423B0` | Äquivalent: kein 18-Slot-Voxel an freies gebunden |
 | `5F8277` | ObjectTypeClass_Load3DArt_NoSpawnAlt1 | `10041280` | ported: a unit's NoSpawnAlt `<Image>WO` pair is required, whatever its `Turret=` (`rules::voxel_model_plan`) |
 | `5F848C` | ObjectTypeClass_Load3DArt_NoSpawnAlt2 | `100413A0` | ported: skips the stock WO load into the turret slot (`rules::voxel_model_plan`) |
-| `73B6E3` | UnitClass_DrawVXL_NoSpawnAlt | `10041460` | equivalent: the unit draw reads the `{type}WO` pair by name in every build (`voxel_frame_catalog::unit_atlas_variants`); residual: a `Turret=yes` NoSpawnAlt unit draws that body without its turret, where Ares draws the turret over it (retail and Brute Force have no such type) |
-| `5F9634` | ObjectTypeClass_LoadFromINI | `100413B0` | ported: a TechnoType read the Ares way reads `AlternateTheaterArt` (`ObjectImageState::read_ares_alternate_theater_art`); its consumer Load2DArt (`10041040`, hook `0x5F9070`) is ported in `ObjectImageState::load_unowned_shp`: Image plus the theater letter, once, when the art INI has that section, in place of AlternateArcticArt |
+| `73B6E3` | UnitClass_DrawVXL_NoSpawnAlt | `10041460` | äquivalent: das Einheitenzeichnen liest das `{type}WO`-Paar in jedem Build über den Namen (`voxel_frame_catalog::unit_atlas_variants`); Rest: eine `Turret=yes`-NoSpawnAlt-Einheit zeichnet diesen Rumpf ohne Turm, während Ares den Turm darüber zeichnet (Original und Brute Force haben keinen solchen Typ) |
+| `5F9634` | ObjectTypeClass_LoadFromINI | `100413B0` | portiert: ein auf die Ares-Art gelesener TechnoType liest `AlternateTheaterArt` (`ObjectImageState::read_ares_alternate_theater_art`); sein Verbraucher Load2DArt (`10041040`, Haken `0x5F9070`) ist in `ObjectImageState::load_unowned_shp` portiert: Image plus der Theaterbuchstabe, einmal, wenn die Art-INI diesen Abschnitt hat, anstelle von AlternateArcticArt |
 | `5F865F` | ObjectTypeClass_Load3DArt_Turrets | `10042220` | Äquivalent: Die Revolver-Voxel-Aufzählung hat keine 18-Grenze |
 | `5F887B` | ObjectTypeClass_Load3DArt_Barrels | `10042090` | Äquivalent: Barrel-Voxel-Aufzählung hat keine 18-Grenze |
 | `70DC70` | TechnoClass_SwitchGunner | `10042480` | früher portiert |

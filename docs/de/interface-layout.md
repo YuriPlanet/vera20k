@@ -262,19 +262,19 @@ Wo kein Teil gezeichnet wird, ist die Seitenleiste schwarz. Größere Bilder von
 
 | Teil | Was es ist | Innen | Original `X`, `Y` (Alliierte) | Original `X`, `Y` (Sowjetisch, Juri) |
 | --- | --- | --- | --- | --- |
-| `Credits` | The plate behind the money (`credits.shp`) | `Side` | 0, 0 | 0, 0 |
-| `Money` | The money number. Its `X` is measured from the middle of the plate | `Credits` | 0, 2 | 0, 2 |
-| `Top` | The strip behind the two top buttons (`top.shp`) | `Side` | 0, 16 | 0, 16 |
+| `Credits` | Die Platte hinter dem Geld (`credits.shp`) | `Side` | 0, 0 | 0, 0 |
+| `Money` | Die Geldzahl. Ihr `X` wird von der Mitte der Platte aus gemessen | `Credits` | 0, 2 | 0, 2 |
+| `Top` | Der Streifen hinter den beiden oberen Tasten (`top.shp`) | `Side` | 0, 16 | 0, 16 |
 | `Diplomacy` | Der Diplomatie-Button (`diplobtn.shp`) | `Top` | 11, 4 | 14, 5 |
 | `Options` | Die Optionsschaltfläche (`optbtn.shp`) | `Top` | 83, 4 | 86, 5 |
-| `Radar` | The radar's frame (`radar.shp`) | `Side` | 0, 48 | 0, 48 |
-| `Minimap` | The map picture inside the frame | `Radar` | 16, 1 | 16, 1 |
-| `Middle` | The panel behind Repair, Sell and the tabs (`side1.shp`) | `Side` | 0, 158 | 0, 158 |
+| `Radar` | Der Rahmen des Radars (`radar.shp`) | `Side` | 0, 48 | 0, 48 |
+| `Minimap` | Das Kartenbild im Rahmen | `Radar` | 16, 1 | 16, 1 |
+| `Middle` | Das Panel hinter Reparieren, Verkaufen und den Registerkarten (`side1.shp`) | `Side` | 0, 158 | 0, 158 |
 | `Repair` | Der Reparaturknopf (`repair.shp`) | `Middle` | 20, 8 | 33, 7 |
 | `Sell` | Der Verkauf-Button (`sell.shp`) | `Middle` | 84, 8 | 85, 7 |
 | `Tabs` | Die vier Tabulatorschaltflächen | `Middle` | 26, 39 | 20, 39 |
 | `Buildings`, `Defenses`, `Infantry`, `Vehicles` | Jeweils eine Tab-Schaltfläche (`tab00.shp` bis `tab03.shp`) | `Tabs` | 0, 29, 58, 87 quer, 0 runter | 0, 32, 64, 96 quer, 0 unten |
-| `Cameos` | The build pictures, the rows behind them (`side2.shp`) and the piece under them (`side3.shp`) | `Side` | 0, 227 | 0, 227 |
+| `Cameos` | Die Baubilder, die Zeilen dahinter (`side2.shp`) und das Stück darunter (`side3.shp`) | `Side` | 0, 227 | 0, 227 |
 | `ScrollDown`, `ScrollUp` | Die beiden Bildlaufschaltflächen (`r-dn.shp`, `r-up.shp`), gemessen vom unteren Ende der letzten Zeile | `Cameos` | 39, 7 und 85, 7 | 39, 7 und 84, 7 |
 | `Power` | Der Powerriegel. Es ist so hoch wie die Reihen der Baubilder | `Side` | 5, 227 | 0, 227 |
 
@@ -284,14 +284,14 @@ Einige Teile haben mehr Tasten:
 
 | Teil | Schlüssel | Bedeutung | Alliierte | Sowjet, Juri |
 | --- | --- | --- | --- | --- |
-| `Minimap` | `Width`, `Height` | The size of the map picture | 140, 108 | 140, 108 |
-| `Cameos` | `Columns` | How many build pictures are in a row. 1 to 8 | 2 | 2 |
-| `Cameos` | `CellWidth`, `CellHeight` | The size of one build picture | 60, 48 | 60, 48 |
-| `Cameos` | `CellX`, `CellY` | Where the first build picture sits, measured from the part's top-left corner | 22, 1 | 22, 1 |
+| `Minimap` | `Width`, `Height` | Die Größe des Kartenbilds | 140, 108 | 140, 108 |
+| `Cameos` | `Columns` | Wie viele Baubilder in einer Zeile stehen. 1 bis 8 | 2 | 2 |
+| `Cameos` | `CellWidth`, `CellHeight` | Die Größe eines Baubilds | 60, 48 | 60, 48 |
+| `Cameos` | `CellX`, `CellY` | Wo das erste Baubild sitzt, von der linken oberen Ecke des Teils aus gemessen | 22, 1 | 22, 1 |
 | `Cameos` | `ColumnWidth` | Vom linken Rand einer Spalte zum linken Rand der nächsten | 63 | 64 |
-| `Cameos` | `RowHeight` | From the top of one row to the top of the next. It also decides how many rows fit in the sidebar. 16 or more | 50 | 50 |
+| `Cameos` | `RowHeight` | Von der Oberkante einer Zeile zur Oberkante der nächsten. Bestimmt auch, wie viele Zeilen in die Seitenleiste passen. 16 oder mehr | 50 | 50 |
 | `Cameos` | `Footer` | Die unter der letzten Zeile freigehaltene Höhe für die Scroll-Buttons | 33 | 25 |
-| `Power` | `Step` | The height of one piece of the bar | 3 | 3 |
+| `Power` | `Step` | Die Höhe eines Abschnitts des Riegels | 3 | 3 |
 
 Jede Registerkarte und jede Bildlaufschaltfläche befindet sich dort, wo ihr eigenes `X` und `Y` steht. Dadurch werden die Tabs von rechts nach links durchlaufen:
 

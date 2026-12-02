@@ -64,7 +64,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `43CA80` | BuildingClass_ReceivedRadioCommand_DockUnloadCell | `10014540` | früher portiert |
 | `43FD2C` | BuildingClass_Update_ProduceCash | `100146E0` | ported: `credit_income::produce_cash_step` |
 | `44019D` | BuildingClass_Update_Battery | `10014690` | früher portiert |
-| `4409F4` | BuildingClass_Put_ProduceCash | `10014490` | ported: the upgrade's cash timer starts at Put for its `ProduceCashDelay` (`credit_income::ares_produce_cash_on_put`), then the factory plans of the upgrade being put, by its own type and Country, not the host's (`try_install_building_upgrade`) |
+| `4409F4` | BuildingClass_Put_ProduceCash | `10014490` | portiert: der Geld-Timer des Upgrades startet bei Put für sein `ProduceCashDelay` (`credit_income::ares_produce_cash_on_put`), danach die Fabrikpläne des gesetzten Upgrades, nach dessen eigenem Typ und Country, nicht nach denen des Wirts (`try_install_building_upgrade`) |
 | `440C08` | BuildingClass_Put_AIBaseNormal | `10014460` | früher portiert |
 | `44266B` | BuildingClass_ReceiveDamage_Destroyed | `10014520` | portiert: Ein durch Schaden zerstörtes Gebäude läuft `building_death_announcement` nach DestructionEffects ([ares-warhead-residuals.md](ares-warhead-residuals.md)) |
 | `444D26` | BuildingClass_KickOutUnit_ArmoryExitBug | `10014100` | ported: an Armory's exit takes the Hospital post (`production_queue::ExitProducer`) |
@@ -185,7 +185,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `535DB6` | SetStructureTabCommandClass_Execute_Power | `10025150` | ported: the structure-tab hotkey asks a powered factory (`dispatch::ready_tab_factory`) |
 | `535E76` | SetDefenseTabCommandClass_Execute_Power | `10025130` | ported: the defense-tab hotkey asks a powered factory (`dispatch::ready_tab_factory`) |
 | `6A9822` | StripClass_Draw_Power | `100251D0` | ported: a finished building shows Ready only while `FindFactory(1, 1)` finds a powered factory (`SidebarProjectionState::factory_statuses`) |
-| `6AB312` | SidebarClass_ProcessCameoClick_Power | `10025170` | ported: the cameo click asks `HouseExt::FindFactory(owner, type, 0, 1, 0, 1)` and ends silently with only unpowered factories (`dispatch::ready_cameo_factory`, `production::ares_object_factory`) |
+| `6AB312` | SidebarClass_ProcessCameoClick_Power | `10025170` | portiert: der Cameo-Klick fragt `HouseExt::FindFactory(owner, type, 0, 1, 0, 1)` und endet still, wenn nur unversorgte Fabriken da sind (`dispatch::ready_cameo_factory`, `production::ares_object_factory`) |
 
 ### House/Hooks.Academy.cpp
 
@@ -314,7 +314,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `451132` | BuildingClass_ProcessAnims_SuperWeaponsB | `10034B60` | Äquivalent: überspringt den zweiten Durchgang der Aktie |
 | `457630` | BuildingClass_SWAvailable | `10034BB0` | früher portiert |
 | `457690` | BuildingClass_SW2Available | `10034B70` | früher portiert |
-| `4AC20C` | DisplayClass_LeftMouseButtonUp | `10034BF0` | ported: with the Ares superweapons on, an Ares action names the armed type, a stock action names it only when it is the armed type's `Action=`, and anything else names none (`commands::special_place_type`) |
+| `4AC20C` | DisplayClass_LeftMouseButtonUp | `10034BF0` | portiert: mit den Ares-Superwaffen an nennt eine Ares-Aktion den scharfen Typ, eine Original-Aktion nennt ihn nur, wenn er das `Action=` des scharfen Typs ist, und alles andere nennt keinen (`commands::special_place_type`) |
 | `4F9004` | HouseClass_Update_TrySWFire | `10034CD0` | früher portiert |
 | `4FAE72` | HouseClass_SWFire_PreDependent | `10034C90` | früher portiert |
 | `4FAF2A` | HouseClass_SWDefendAgainst_Aborted | `10034C70` | ported: a still-charged Super alerts no house (`superweapon::fire`) |

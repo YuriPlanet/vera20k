@@ -40,7 +40,7 @@ Tests: `sim::ares_transports::tests` (Transport- und Garnisonsnutzlast, Eroberun
 
 | Haken | Ares.dll | Name | Disposition |
 |---|---|---|---|
-| `457DB7` | `10016FD0` | BuildingClass_CanBeOccupied_SpecificAssaulters | ported: `passenger::can_dock_occupier_garrison`'s assaulter arm also asks the building type's `Assaulter.Level` (not negative, at most the infantry type's); the stock arm and the assault are in [dormant-stock-rules.md](dormant-stock-rules.md#assaulters) |
+| `457DB7` | `10016FD0` | BuildingClass_CanBeOccupied_SpecificAssaulters | portiert: der Assaulter-Zweig von `passenger::can_dock_occupier_garrison` fragt auch das `Assaulter.Level` des Gebäudetyps (nicht negativ, höchstens das des Infanterietyps); der Original-Zweig und der Sturm stehen in [dormant-stock-rules.md](dormant-stock-rules.md#assaulters) |
 | `728EF0` | `10047DD0` | TunnelLocomotionClass_ILocomotion_Process_Dig | portiert ([ares-subterranean.md](ares-subterranean.md)) |
 | `7292CF` | `10047DF0` | TunnelLocomotionClass_sub_7291F0_Dig | portiert ([ares-subterranean.md](ares-subterranean.md)) |
 | `7293DA` | `10047E20` | TunnelLocomotionClass_sub_729370_Dig | portiert: sitzt in ProcessDiggingIn (0x00729370), das nichts aufruft ([ares-subterranean.md](ares-subterranean.md)) |

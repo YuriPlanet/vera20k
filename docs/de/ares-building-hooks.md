@@ -47,7 +47,7 @@ SizeLimit=15              ; the largest Size= that may enter
 
 | Haken | Ares.dll | Name | Disposition |
 |---|---|---|---|
-| `0x440709` | `100156F0` | BuildingClass_Put | ported: in the `Gate=` arm of `BuildingClass::Unlimbo`, a placed gate sells its owner's wall of any `Wall=yes` overlay under its foundation, the walls the placement hook `0x47C8AB` lets it stand on, not only overlays 0, 2 and 0x1A (`world_spawn::wall_unlimbo`) |
+| `0x440709` | `100156F0` | BuildingClass_Put | portiert: im `Gate=`-Zweig von `BuildingClass::Unlimbo` verkauft ein gesetztes Tor die Mauer seines Eigentümers aus jedem `Wall=yes`-Overlay unter seinem Fundament, den Mauern, auf denen der Platzierungshaken `0x47C8AB` es stehen lässt, nicht nur aus den Overlays 0, 2 und 0x1A (`world_spawn::wall_unlimbo`) |
 | `0x47C8AB` | `10015780` | CellClass_CanThisExistHere_GateOnWall | ported: `sim::build_site::overlay_admits` |
 | `0x480534` | `10015740` | CellClass_AttachesToNeighbourOverlay | ported: `sim::cell_kernel::wall_connection_step` |
 | `0x4574D2` | `10015E70` | BuildingClass_Infiltrate_Standard | nicht anwendbar: eine Neulackierung der Seitenleiste; VERA zeichnet die Seitenleiste bei jedem Frame neu |
@@ -57,11 +57,11 @@ SizeLimit=15              ; the largest Size= that may enter
 | `0x455923` | `10016DF0` | BuildingClass_SensorArray_BuildingRedraw | nicht zutreffend: wie oben |
 | `0x443414` | `10016F60` | BuildingClass_ActionOnObject | ported: `app::input::context_order::building_object_orders` raises event 0x60 (`AresTrenchRedirectRecord`; handler `Simulation::ares_respond_to_trench_redirect`); its Deactivated arm is `Simulation::click_order_receivers` ([ares-techno-hooks.md](ares-techno-hooks.md)) |
 | `0x44725F` | `100171B0` | BuildingClass_GetActionOnObject_TargetABuilding | ported: `app::input::cursor::capability_cursor_for_hover` and the click release, through `Simulation::ares_can_traverse_to` |
-| `0x4C6CCD` | `1006A540` | Networking_RespondToEvent | ported for 0x60: `decode_native_command_record` keeps the record raw and `apply_command` runs `Simulation::ares_respond_to_trench_redirect`; the 0x61 FirewallToggle arm has no raiser ([ares-firestorm.md](ares-firestorm.md)) |
+| `0x4C6CCD` | `1006A540` | Networking_RespondToEvent | portiert für 0x60: `decode_native_command_record` hält den Datensatz roh, und `apply_command` ruft `Simulation::ares_respond_to_trench_redirect`; der 0x61-FirewallToggle-Zweig hat keinen Auslöser ([ares-firestorm.md](ares-firestorm.md)) |
 | `0x64B704` | `1006A5F0` | sub_64B660_PayloadSize | ported: `sim::command::event_body_len` answers 10 for 0x60 (GetEventPayloadSize `1006A130`); 0x61 has no raiser |
 | `0x64BE83` | `1006A620` | sub_64BDD0_PayloadSize1 | portiert: Wie oben bedient die eine Nutzlasttabelle beide Richtungen |
 | `0x64C314` | `1006A660` | sub_64BDD0_PayloadSize2 | portiert: wie oben |
-| `0x4586CA` | `10017220` | BuildingClass_KillOccupiers_EachOccupierKilled | ported: `passenger::garrison_eject::kill_building_occupants` runs evalRaidStatus before each assaulted occupant's kill; the vector still holds them all there, so only the all-killed hook `0x458729` can return a raided building |
+| `0x4586CA` | `10017220` | BuildingClass_KillOccupiers_EachOccupierKilled | portiert: `passenger::garrison_eject::kill_building_occupants` führt evalRaidStatus vor dem Tod jedes angegriffenen Besatzungsmitglieds aus; der Vektor hält dort noch alle, daher kann nur der Alle-getötet-Haken `0x458729` ein ausgeraubtes Gebäude zurückgeben |
 | `0x43C326` | `100174E0` | BuildingClass_ReceivedRadioCommand_QueryCanEnter_Tunnel | ported: `sim::radio::receive::can_load`, IsPassengerAllowed included |
 | `0x43C716` | `100176B0` | BuildingClass_ReceivedRadioCommand_RequestCompleteEnter_Tunnel | ported: `sim::radio::receive` DOCK_NOW |
 | `0x44351A` | `100172F0` | BuildingClass_ActionOnObject_Tunnel | ported: the self-click `UnloadPassengers` (`app::input::context_order::self_click`), an Unload MegaMission on the building |

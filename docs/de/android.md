@@ -16,7 +16,7 @@ Alles Android-spezifische befindet sich in `android/`: Es ist sowohl das `vera20
 
 | Pfad | Was es ist |
 |---|---|
-| `android/Cargo.toml`, `android/src/lib.rs` | The `vera20k-android` cdylib: `android_main`, the working-directory fix, and the hand-off to `vera20k::entry::run_with_loop`. Body is `#![cfg(target_os = "android")]`, so desktop builds compile it empty. |
+| `android/Cargo.toml`, `android/src/lib.rs` | Die `vera20k-android`-cdylib: `android_main`, die Korrektur des Arbeitsverzeichnisses und die Übergabe an `vera20k::entry::run_with_loop`. Der Body ist `#![cfg(target_os = "android")]`, daher kompilieren Desktop-Builds sie leer. |
 | `android/app/` | Das einzige Gradle-Modul: `VeraActivity`, `hasCode="true"`. |
 | `android/app/src/main/java/org/vera20k/VeraActivity.kt` | Startet die Systemordnerauswahl und liest den ausgewählten Baum über Androids `ContentResolver`. |
 | `android/app/src/main/java/org/vera20k/AssetImportJob.kt` | Besitzt Einfuhrzulassung, Stornierung, sichere Zielpfade und atomare Veröffentlichung der fertigen Kopie. Seine Dateisystemtests laufen auf der JVM. |
