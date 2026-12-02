@@ -4,17 +4,17 @@ title: "Ares 钩子故意跳过"
 lang: zh-CN
 ---
 
-# Ares 钩子故意跳过
+# 有意跳过的 Ares 钩子
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-这些 Ares 3.0 钩子故意没有 Rust 端口。每一项要么与 VERA20K 已有的功能相当，要么在引擎中没有对应的功能。链因自身原因而跳过的钩子列在该链的文档中，而不是此处。
+这些 Ares 3.0 钩子有意不做 Rust 移植。每一项要么与 VERA20K 已有做法等价，要么在引擎里没有对应物。某条链因自身原因跳过的钩子写在该链自己的文档里，不列在本页。
 
-## ExtData 生命周期（等效）
+## ExtData 生命周期（等价）
 
-在其 gamemd 所有者旁边分配、释放、保存和加载 Ares ExtData 对象。 VERA20K 在类型或对象拥有的 Rust 结构中保持相同的状态，通过 serde 保存并折叠到世界哈希中，因此不需要钩子。
+在 gamemd 的所有者对象旁分配、释放、保存与加载 Ares 的 ExtData 对象。VERA20K 把同样的状态放在由类型或对象持有的 Rust 结构里，经 serde 保存并并入世界哈希，因此无需钩子。
 
-| 钩子 | Ares.dll | 名称 |来源 |
+| 钩子 | Ares.dll | 名称 | 来源 |
 |---|---|---|---|
 | `0x42784B` | `1000A740` | AnimTypeClass_CTOR | `Ext/AnimType/Body.cpp` |
 | `0x428800` | `1000A920` | AnimTypeClass_SaveLoad_Prefix | `Ext/AnimType/Body.cpp` |
@@ -112,9 +112,9 @@ lang: zh-CN
 
 ## ExtData 读取器入口点（等效）
 
-本机读取后运行 ExtData `LoadFromINI`。 VERA20K 在其类型传递的同一点运行匹配的 `src/rules/ares_*.rs` 阅读器；他们读取的每个键都被覆盖。
+在原版读取之后运行 ExtData 的 `LoadFromINI`。VERA20K 在类型遍历的同一位置运行对应的 `src/rules/ares_*.rs` 读取器，它们读取的每个键都已覆盖。
 
-| 钩子 | Ares.dll | 名称 |来源 |
+| 钩子 | Ares.dll | 名称 | 来源 |
 |---|---|---|---|
 | `0x46C41C` | `10019840` | BulletTypeClass_LoadFromINI | `Ext/BulletType/Body.cpp` |
 | `0x46C429` | `10019840` | BulletTypeClass_LoadFromINI | `Ext/BulletType/Body.cpp` |
@@ -122,11 +122,11 @@ lang: zh-CN
 | `0x6CEE50` | `100345B0` | SuperWeaponTypeClass_LoadFromINI | `Ext/SWType/Body.cpp` |
 | `0x75DEAF` | `10052EC0` | WarheadTypeClass_LoadFromINI | `Ext/WarheadType/Body.cpp` |
 
-## 扩展拆卸（等效）
+## 扩展拆卸（等价）
 
-当其离子爆炸、闪电、炸弹或波被删除时，每个对象的自由Ares状态。 Rust 所有权会随其所有者一起放弃该状态。
+在离子爆炸、闪电、炸弹或波被删除时释放该对象的 Ares 状态。Rust 的所有权会随其所有者一起丢弃该状态。
 
-| 钩子 | Ares.dll | 名称 |来源 |
+| 钩子 | Ares.dll | 名称 | 来源 |
 |---|---|---|---|
 | `0x53CB91` | `10053EF0` | IonBlastClass_DTOR | `Ext/WarheadType/Hooks.Ion.cpp` |
 | `0x53CC0D` | `10054190` | IonBlastClass_Update_DTOR | `Ext/WarheadType/Hooks.Ion.cpp` |
@@ -134,26 +134,26 @@ lang: zh-CN
 | `0x4393F2` | `100569F0` | BombClass_SDDTOR | `Ext/WeaponType/Hooks.IvanBomb.cpp` |
 | `0x763226` | `10056F40` | WaveClass_DTOR | `Ext/WeaponType/Hooks.Wave.cpp` |
 
-## 侧面保存和加载（不适用）
+## 阵营的保存与加载（不适用）
 
-在 gamemd 的保存流周围写入并跳过 Ares 的 SideExt 矢量。 VERA20K 的保存格式是它自己的。
+围绕 gamemd 的存档流写入并跳过 Ares 的 SideExt 向量。VERA20K 的存档格式是自己的。
 
-| 钩子 | Ares.dll | 名称 |来源 |
+| 钩子 | Ares.dll | 名称 | 来源 |
 |---|---|---|---|
 | `0x67D315` | `1002F8B0` | SaveGame_EarlySaveSides | `Ext/Side/Hooks.cpp` |
 | `0x67E09A` | `1002F8D0` | SaveGame_LateSkipSides | `Ext/Side/Hooks.cpp` |
 | `0x67E74A` | `1002F7A0` | LoadGame_EarlyLoadSides | `Ext/Side/Hooks.cpp` |
 | `0x67F281` | `1002F800` | LoadGame_LateSkipSides | `Ext/Side/Hooks.cpp` |
 
-## 保存流和标头（等效）
+## 存档流与存档头（等价）
 
-Ares 在 gamemd 的保存流之后写入自己的数据，将其读回，用 mod 和 Ares 版本标记保存头，并在加载对话框中隐藏来自另一个 mod 或 Ares 版本的保存（`0x559F48` 设置该行的其他版本标志）。 VERA20K 使用游戏的处理规则将 Ares 状态保存在其自己的快照 (serde) 中，并且其负载通过固定 ARTMD 哈希和 Ares 读取方式检查（`app::persistence::resource_load`、`rules::process_owner`）拒绝另一个游戏的保存。启动钩子和日志行仅修复日志。
+Ares 在 gamemd 的存档流之后写入自己的数据，再读回；它把 mod 与 Ares 版本写进存档头，并在读档对话框里隐藏其他 mod 或其他 Ares 版本的存档（`0x559F48` 置该行的“其他版本”标志）。VERA20K 把 Ares 状态存进自己的快照（serde），连同游戏处理后的规则；读档时用固定的 ARTMD 哈希与 Ares 读取方式检查拒绝另一款游戏的存档（`app::persistence::resource_load`、`rules::process_owner`）。两个启动钩子与日志行修正只影响日志。
 
-| 钩子 | Ares.dll | 名称 |来源 |
+| 钩子 | Ares.dll | 名称 | 来源 |
 |---|---|---|---|
 | `0x67D300` | `1006AEF0` | SaveGame_Start | `Misc/Savegame.cpp` |
 | `0x67E730` | `1006AE60` | LoadGame_Start | `Misc/Savegame.cpp` |
-| `0x67E42E` | `1006AED0` | 保存游戏 | `Misc/Savegame.cpp` |
+| `0x67E42E` | `1006AED0` | SaveGame | `Misc/Savegame.cpp` |
 | `0x67F7C8` | `1006AE50` | LoadGame_End | `Misc/Savegame.cpp` |
 | `0x67D04E` | `1006AE10` | Game_Save_SavegameInformation | `Misc/Savegame.cpp` |
 | `0x559F31` | `1006AE70` | LoadOptionsClass_GetFileInfo | `Misc/Savegame.cpp` |
@@ -161,9 +161,9 @@ Ares 在 gamemd 的保存流之后写入自己的数据，将其读回，用 mod
 
 ## 校验和与同步日志（不适用）
 
-Ares 取代了 gamemd 的 Checksummer 加法器，在网络游戏启动时记录 INI 校验和，并在不同步时写入自己的同步日志。 VERA20K 在对等体之间比较其自己的世界哈希和规则摘要，并且从不使用 gamemd 的校验和。
+Ares 替换了 gamemd 的 Checksummer 累加器，在联机对局开始时记录 INI 校验和，并在不同步时写自己的同步日志。VERA20K 在对等端之间比较自己的世界哈希与规则摘要，从不使用 gamemd 的校验和。
 
-| 钩子 | Ares.dll | 名称 |来源 |
+| 钩子 | Ares.dll | 名称 | 来源 |
 |---|---|---|---|
 | `0x4A1C10` | `1005F550` | Checksummer_Add_BYTE | `Misc/Checksum.cpp` |
 | `0x4A1CA0` | `1005F600` | Checksummer_Add_bool | `Misc/Checksum.cpp` |
@@ -176,35 +176,35 @@ Ares 取代了 gamemd 的 Checksummer 加法器，在网络游戏启动时记录
 
 ## 可执行启动、CD 和命令行（不适用）
 
-Ares 的启动和退出钩子、其命令行开关（`-LOG`、`-CD`、`-NOLOGO`、`-STRICT`、`-AI-CONTROL`、`-LOG-CSF`、`-AFFINITY:`）、CD 文件查找和 `Ares.ini` `DirectX.Force` 设置。 VERA20K有自己的启动器，不读取CD并使用wgpu绘制。
+Ares 的启动与退出钩子、命令行开关（`-LOG`、`-CD`、`-NOLOGO`、`-STRICT`、`-AI-CONTROL`、`-LOG-CSF`、`-AFFINITY:`）、CD 文件查找与 `Ares.ini` 的 `DirectX.Force` 设置。VERA20K 有自己的启动器，不读 CD，用 wgpu 绘制。
 
-| 钩子 | Ares.dll | 名称 |来源 |
+| 钩子 | Ares.dll | 名称 | 来源 |
 |---|---|---|---|
 | `0x47AE36` | `10003B00` | CDFileClass_SetFileName | `Ares.cpp` |
-| `0x47B026` | `10003B90` | 文件查找打开 | `Ares.cpp` |
+| `0x47B026` | `10003B90` | FileFindOpen | `Ares.cpp` |
 | `0x52C5E0` | `10003AE0` | Ares_NoLogo | `Ares.cpp` |
 | `0x52F639` | `10003C90` | YR_CmdLineParse | `Ares.cpp` |
-| `0x7CD810` | `10003B40` | 执行运行 | `Ares.cpp` |
-| `0x7CD8EF` | `10003B60` | 执行终止 | `Ares.cpp` |
-| `0x6BC0CD` | `10005820` | 加载RA2MD | `Ares.GlobalControls.cpp` |
+| `0x7CD810` | `10003B40` | ExeRun | `Ares.cpp` |
+| `0x7CD8EF` | `10003B60` | ExeTerminate | `Ares.cpp` |
+| `0x6BC0CD` | `10005820` | LoadRA2MD | `Ares.GlobalControls.cpp` |
 
-## 复制保护（同等）
+## 复制保护（等价）
 
-Ares 回答 CD 和启动器检查已通过，并跳过了炸毁玩家基地的复制保护检查（`0x55CFDF` -> `0x55D059`）。 VERA20K 没有这些检查，因此它的播放方式与 Ares 相同。
+Ares 让 CD 与启动器检查一律通过，并跳过会炸掉玩家基地的复制保护检查（`0x55CFDF` -> `0x55D059`）。VERA20K 没有这些检查，因此其表现与 Ares 一致。
 
-| 钩子 | Ares.dll | 名称 |来源 |
+| 钩子 | Ares.dll | 名称 | 来源 |
 |---|---|---|---|
 | `0x479110` | `1005F7F0` | CD_NeverAsk | `Misc/CopyProtection.cpp` |
 | `0x49F5C0` | `1005F820` | CopyProtection_IsLauncherRunning | `Misc/CopyProtection.cpp` |
 | `0x49F620` | `1005F830` | CopyProtection_NotifyLauncher | `Misc/CopyProtection.cpp` |
 | `0x49F7A0` | `1005F810` | CopyProtection_CheckProtectedData | `Misc/CopyProtection.cpp` |
-| `0x55CFDF` | `1005F7A0` | 吹爆我 | `Misc/CopyProtection.cpp` |
+| `0x55CFDF` | `1005F7A0` | BlowMeUp | `Misc/CopyProtection.cpp` |
 
 ## 调试日志和崩溃报告（不适用）
 
-Ares 的日志文件、异常对话框和处理程序，以及它提供的不同步报告（而不是重新连接错误）。 VERA20K 保留自己的日志、崩溃报告和异步处理。
+Ares 的日志文件、异常对话框与异常处理，以及它在重连错误之外提供的不同步报告。VERA20K 有自己的日志、崩溃报告与不同步处理。
 
-| 钩子 | Ares.dll | 名称 |来源 |
+| 钩子 | Ares.dll | 名称 | 来源 |
 |---|---|---|---|
 | `0x4068E0` | `100620D0` | Debug_Log | `Misc/Debug.cpp` |
 | `0x4A4AC0` | `100620D0` | Debug_Log | `Misc/Debug.cpp` |
@@ -214,11 +214,11 @@ Ares 的日志文件、异常对话框和处理程序，以及它提供的不同
 | `0x4C8FE0` | `100641A0` | Exception_Handler | `Misc/Exception.cpp` |
 | `0x64CCBF` | `1006A280` | DoList_ReplaceReconMessage | `Misc/Network.cpp` |
 
-## 保存指针混合（不适用）
+## 存档指针重绑（不适用）
 
-Ares 替代了 gamemd 加载后的指针修复。 VERA20K 的保存保存的是 ID，而不是指针，因此不会混淆任何内容。
+Ares 替代 gamemd 读档后的指针修正。VERA20K 的存档保存的是 id 而非指针，因此无需重绑。
 
-| 钩子 | Ares.dll | 名称 |来源 |
+| 钩子 | Ares.dll | 名称 | 来源 |
 |---|---|---|---|
 | `0x6CF240` | `1006C5B0` | SwizzleManagerClass_Swizzle | `Misc/Swizzle.cpp` |
 | `0x6CF2C0` | `1006C540` | SwizzleManagerClass_Here_I_Am | `Misc/Swizzle.cpp` |
@@ -226,9 +226,9 @@ Ares 替代了 gamemd 加载后的指针修复。 VERA20K 的保存保存的是 
 
 ## Win32 前端（不适用）
 
-主菜单、单人玩家和电影对话框按钮、uimd.ini 的所有者绘制控件颜色、对话框资源和副文本、电影列表和版本文本。 VERA20K 绘制自己的前端，并且没有这些 gamemd 对话框。
+主菜单、单人游戏与影片对话框的按钮、uimd.ini 指定的所有者绘制控件颜色、对话框资源与副文本、影片列表与版本文本。VERA20K 自绘前端，没有这些 gamemd 对话框。
 
-| 钩子 | Ares.dll | 名称 |来源 |
+| 钩子 | Ares.dll | 名称 | 来源 |
 |---|---|---|---|
 | `0x52D713` | `10065DB0` | SinglePlayer_hDlg_SkirmishButtonClick | `Misc/Interface.Buttons.cpp` |
 | `0x52D724` | `10065D80` | SinglePlayer_hDlg_CampaignButtonClick | `Misc/Interface.Buttons.cpp` |
@@ -265,38 +265,38 @@ Ares 替代了 gamemd 加载后的指针修复。 VERA20K 的保存保存的是 
 | `0x52CA37` | `1006B310` | InitGame_Delay | `Misc/Status.cpp` |
 | `0x531413` | `1006B140` | Game_Start | `Misc/Status.cpp` |
 | `0x532017` | `1006B0D0` | DlgProc_MainMenu_Version | `Misc/Status.cpp` |
-| `0x74FAE0` | `1006B2D0` | 获取模块内部版本 | `Misc/Status.cpp` |
-| `0x74FDC0` | `1006B2F0` | 获取模块版本 | `Misc/Status.cpp` |
-| `0x4A3B4B` | `10075E70` | 获取资源 | `UI/Dialogs.cpp` |
+| `0x74FAE0` | `1006B2D0` | GetModuleInternalVersion | `Misc/Status.cpp` |
+| `0x74FDC0` | `1006B2F0` | GetModuleVersion | `Misc/Status.cpp` |
+| `0x4A3B4B` | `10075E70` | FetchResource | `UI/Dialogs.cpp` |
 | `0x60411B` | `10075EC0` | Game_DialogFunc_Subtext_Load | `UI/Dialogs.cpp` |
 | `0x604136` | `10075F30` | Game_DialogFunc_Subtext_Propagate | `UI/Dialogs.cpp` |
 
-## DirectDraw 曲面（不适用）
+## DirectDraw 表面（不适用）
 
-表面创建、VRAM 和 WOL 分辨率检查以及位块传输缓冲区。 VERA20K 通过自己的 GPU 路径进行渲染。
+表面创建、VRAM 与 WOL 分辨率检查，以及一个 blit 缓冲。VERA20K 走自己的 GPU 渲染路径。
 
-| 钩子 | Ares.dll | 名称 |来源 |
+| 钩子 | Ares.dll | 名称 | 来源 |
 |---|---|---|---|
 | `0x437CCC` | `1006BB70` | BSurface_DrawSHPFrame1_Buffer | `Misc/Surfaces.cpp` |
 | `0x4BA61B` | `1006BBD0` | DSurface_CTOR_SkipVRAM | `Misc/Surfaces.cpp` |
 | `0x78997B` | `1006C000` | sub_789960_RemoveWOLResolutionCheck | `Misc/Surfaces.cpp` |
-| `0x7C89D4` | `1006BBE0` | DirectDraw创建 | `Misc/Surfaces.cpp` |
+| `0x7C89D4` | `1006BBE0` | DirectDrawCreate | `Misc/Surfaces.cpp` |
 
-## Dropship装载（不适用）
+## 运输机装载（不适用）
 
-泰伯利亚之日的运输船装载屏幕；没有 YR 场景可以打开它。
+泰伯利亚之日的运输机装载界面；没有任何 YR 场景会打开它。
 
-| 钩子 | Ares.dll | 名称 |来源 |
+| 钩子 | Ares.dll | 名称 | 来源 |
 |---|---|---|---|
 | `0x4B9A52` | `10006EF0` | DropshipLoadout_PrintArmor | `Enum/ArmorTypes.cpp` |
 | `0x4B769B` | `1002CCA0` | ScenarioClass_GenerateDropshipLoadout | `Ext/Rules/Hooks.Dropships.cpp` |
 | `0x4B93BD` | `1002CCC0` | ScenarioClass_GenerateDropshipLoadout_FreeAnims | `Ext/Rules/Hooks.Dropships.cpp` |
 | `0x4B99A2` | `1002CA30` | DropshipLoadout_WriteUnit | `Ext/Rules/Hooks.Dropships.cpp` |
 
-## EVA声表拆解（等效）
+## EVA 语音表拆卸（等价）
 
-出口处免费赠送Ares额外的EVA语音台； VERA20K 的 EVA 表拥有 Rust 值。
+退出时释放 Ares 额外的 EVA 语音表；VERA20K 的 EVA 表是由 Rust 持有的值。
 
-| 钩子 | Ares.dll | 名称 |来源 |
+| 钩子 | Ares.dll | 名称 | 来源 |
 |---|---|---|---|
 | `0x7531CF` | `100638D0` | VoxClass_DeleteAll | `Misc/EVAVoices.cpp` |
