@@ -401,7 +401,8 @@ pub(crate) enum CallFollowUp {
     },
     /// The rest of `CaptureManagerClass::DecideUnitFate` after the unit left
     /// its team (`0x004723E4..0x0047263C`,
-    /// [`Simulation::decide_unit_fate_tail`]) for `controller`'s `unit`,
+    /// [`decide_unit_fate_tail`](crate::sim::capture_manager::decide_unit_fate_tail))
+    /// for `controller`'s `unit`,
     /// behind the idle entry the leave left (`0x004723DF`), whose mission
     /// and team the rest reads.
     FateTail { controller: u64, unit: u64 },
@@ -1266,9 +1267,7 @@ impl Simulation {
                     victim,
                     attacker,
                     budget,
-                } => crate::sim::combat::base_defense_response::respond_to_base_attack_scan(
-                    self, rules, victim, attacker, budget,
-                ),
+                } => self.respond_to_base_attack_scan(rules, victim, attacker, budget),
                 CallFollowUp::TechRecheck { house } => {
                     if let Some(house) = self.houses.get_mut(&house) {
                         house.request_tech_recheck();

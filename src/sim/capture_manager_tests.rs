@@ -470,7 +470,31 @@ fn native_decide_unit_fate_corpus() {
         *sim.scenario_rng = SimRng::new(seed);
         assert_ne!(queued_mission(&sim, unit), Some(MissionType::Hunt));
 
-        sim.decide_unit_fate(yuri, unit, rules);
+        decide_unit_fate(
+            sim.playfield_bounds(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.object_placement_scope,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.team_script_vm,
+            &mut sim.houses,
+            &sim.map,
+            &mut sim.power_states,
+            &sim.ares_firestorm,
+            &sim.ares_tunnels,
+            &mut sim.trigger_runtime,
+            &sim.ext_modules,
+            yuri,
+            unit,
+            rules,
+        );
         sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
 
         let events = row["events"].as_array().unwrap();

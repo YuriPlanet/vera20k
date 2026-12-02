@@ -55,7 +55,30 @@ fn response_world(frame: u32, attacker_at: (u16, u16)) -> Simulation {
 /// The victim building (1) calls for help against the attacker (2).
 fn respond(sim: &mut Simulation, rules: &RuleSet) {
     *sim.interner = test_interner();
-    respond_to_base_attack(sim, rules, 1, 2);
+    respond_to_base_attack(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        &sim.map,
+        &sim.power_states,
+        &mut sim.trigger_runtime,
+        rules,
+        1,
+        2,
+    );
     sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
 }
 

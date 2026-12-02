@@ -17,6 +17,7 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ground_pose;
 use crate::sim::pathfinding::zone_map::ZoneQueryCell;
 use crate::sim::timer::CdTimer;
+#[cfg(all(test, tests_sim_combat_a_c))]
 use crate::sim::world::Simulation;
 use crate::util::fixed_math::ra2_speed_to_leptons_per_frame;
 use crate::util::native_x87::{NativeF64Bits, X87Chop53, object_distance};
@@ -338,19 +339,26 @@ pub(crate) fn add_assigned_threat(accumulated: i32, threat: i32, budget: i32) ->
 mod admission;
 
 use super::combat_weapon::is_armed;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::foot_should_be_on_bridge;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::suspend_teams_for_base_defense;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::WorldMap;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::owner_is_human;
 use admission::{
     candidate_admitted, current_target_disposition, destination_cell, primary_range_leptons,
@@ -455,13 +463,31 @@ impl BaseDefenseResponseState {
 /// ([`respond_to_base_attack_scan`]), and the notes are left for the
 /// caller, which applies them right after the call.
 pub(crate) fn respond_to_base_attack(
-    world: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    entity_store: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    string_interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    teams: &mut TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    power_states: &PowerStates,
+    triggers: &mut TriggerRuntime,
     rules: &RuleSet,
     victim_id: u64,
     attacker_id: u64,
 ) {
-    let entities = &world.substrate.entities;
-    let interner = &world.interner;
+    let entities = &*entity_store;
+    let interner = string_interner;
     let Some(victim) = entities.get(victim_id) else {
         return;
     };
@@ -478,16 +504,15 @@ pub(crate) fn respond_to_base_attack(
     let attacker_owner = attacker.owner();
     let budget = live_threat_posed(attacker, Some(attacker_object), entities, rules, interner)
         .wrapping_mul(rules.general.computer_base_defense_response);
-    let current_frame = world.session.binary_frame() as i32;
-    let campaign_base_defense = world.session.rule_policy().uses_campaign_base_defense();
+    let current_frame = session.binary_frame() as i32;
+    let campaign_base_defense = session.rule_policy().uses_campaign_base_defense();
 
-    if world
-        .house_alliances
+    if alliances
         .is_allied(interner, victim_owner, attacker_owner)
         // gamemd.exe, RespondToBaseAttack @ 0x00708080 (call at 0x007080F9):
         // HouseClass::IsControlledByHuman @ 0x0050B730 also rejects campaign
         // PlayerControl, before suspension, responder RNG and cooldown writes.
-        || owner_is_human(&world.session, &world.houses, victim_owner)
+        || owner_is_human(session, houses, victim_owner)
         || attacker.lifecycle.in_limbo()
         // `0x00708114`: `[g_GameMode 0x00A8B238] == 0 && this->Is_Armed
         // (vt+0x2AC)` — an armed victim in that game mode defends itself
@@ -511,23 +536,23 @@ pub(crate) fn respond_to_base_attack(
     // scan cannot be exact without both authorities; fail atomically before the
     // native Team suspension point instead of partially mutating the response.
     if budget > 0
-        && (world.map.zone_grid.is_none()
-            || world.map.resolved_terrain.is_none()
-            || world.playfield_bounds().is_none()
-            || world.playfield_size_height().is_none())
+        && (map.zone_grid.is_none()
+            || map.resolved_terrain.is_none()
+            || playfield_bounds.is_none()
+            || playfield_size_height.is_none())
     {
         return;
     }
 
-    let left = world.substrate.call_follow_ups.len();
+    let left = call_follow_ups.len();
     suspend_teams_for_base_defense(
-        &mut world.substrate.entities,
-        &mut world.substrate.call_follow_ups,
-        &world.session,
-        &world.object_placement_scope,
-        &mut world.team_script_vm,
-        &world.houses,
-        &mut world.trigger_runtime,
+        &mut *entity_store,
+        &mut *call_follow_ups,
+        session,
+        object_placement_scope,
+        &mut *teams,
+        houses,
+        &mut *triggers,
         victim_owner,
         rules.general.suspend_priority,
         response_delay_frames(rules.general.suspend_delay_minutes),
@@ -535,18 +560,76 @@ pub(crate) fn respond_to_base_attack(
     // The released members' idle entries apply before the responder scan
     // reads their missions and orders some of them (`0x007081A9`): when the
     // suspension left any, the scan waits behind them as a note.
-    if world.substrate.call_follow_ups.len() > left {
-        world
-            .substrate
-            .call_follow_ups
-            .push(crate::sim::world::CallFollowUp::BaseDefenseScan {
-                victim: victim_id,
-                attacker: attacker_id,
-                budget,
-            });
+    if call_follow_ups.len() > left {
+        call_follow_ups.push(crate::sim::world::CallFollowUp::BaseDefenseScan {
+            victim: victim_id,
+            attacker: attacker_id,
+            budget,
+        });
         return;
     }
-    respond_to_base_attack_scan(world, rules, victim_id, attacker_id, budget);
+    respond_to_base_attack_scan(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        entity_store,
+        call_follow_ups,
+        voxel_anims,
+        string_interner,
+        terrain_objects,
+        session,
+        rng,
+        fog,
+        alliances,
+        active_wave_links,
+        &*teams,
+        houses,
+        map,
+        power_states,
+        rules,
+        victim_id,
+        attacker_id,
+        budget,
+    );
+}
+
+impl crate::sim::world::Simulation {
+    /// The applier's call of [`respond_to_base_attack_scan`]
+    /// ([`CallFollowUp::BaseDefenseScan`](crate::sim::world::CallFollowUp::BaseDefenseScan)),
+    /// out of line: its owners would widen the applier's frame, which the
+    /// 2 MB Tag chain test bounds in unoptimized builds.
+    #[inline(never)]
+    pub(crate) fn respond_to_base_attack_scan(
+        &mut self,
+        rules: &RuleSet,
+        victim_id: u64,
+        attacker_id: u64,
+        budget: i32,
+    ) {
+        respond_to_base_attack_scan(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &self.active_wave_links,
+            &self.team_script_vm,
+            &self.houses,
+            &self.map,
+            &self.power_states,
+            rules,
+            victim_id,
+            attacker_id,
+            budget,
+        );
+    }
 }
 
 /// The responder scan and dispatch of `TechnoClass__RespondToBaseAttack`
@@ -557,27 +640,41 @@ pub(crate) fn respond_to_base_attack(
 /// Dispatch's notes are left for the caller, which applies them right
 /// after the call.
 pub(crate) fn respond_to_base_attack_scan(
-    world: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    entity_store: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    power_states: &PowerStates,
     rules: &RuleSet,
     victim_id: u64,
     attacker_id: u64,
     budget: i32,
 ) {
-    let campaign_base_defense = world.session.rule_policy().uses_campaign_base_defense();
+    let campaign_base_defense = session.rule_policy().uses_campaign_base_defense();
     // A nonpositive budget still reaches the shared cooldown exit through
     // `dispatch`; each class loop below stops first (`0x007081BF`, `0x007083F5`).
     let mut selection = ResponseSelection::new(budget);
 
     // Admission retains native lazy map-query effects on shared Dummy. Entity
     // and mission mutations follow the scan.
-    let sim: &Simulation = world;
-    let entities = &sim.substrate.entities;
+    let entities = &*entity_store;
     let (Some(victim), Some(attacker)) = (entities.get(victim_id), entities.get(attacker_id))
     else {
         return;
     };
-    let attacker_coord =
-        ground_pose::object_get_coords(attacker, sim.map.resolved_terrain.as_ref());
+    let attacker_coord = ground_pose::object_get_coords(attacker, map.resolved_terrain.as_ref());
     let attacker_coord = [attacker_coord.x, attacker_coord.y, attacker_coord.z];
     let victim_is_self_anchor = victim.archive_target() == Some(TargetKind::Entity(victim_id));
     for class in [ResponderClass::Infantry, ResponderClass::Unit] {
@@ -596,25 +693,24 @@ pub(crate) fn respond_to_base_attack_scan(
             let Some(candidate) = entities.get(candidate_id) else {
                 continue;
             };
-            let Some(candidate_object) = sim.interner.object_type(candidate.type_ref(), rules)
-            else {
+            let Some(candidate_object) = interner.object_type(candidate.type_ref(), rules) else {
                 continue;
             };
             if !candidate_admitted(
-                &sim.substrate.occupancy,
-                &sim.substrate.entities,
-                &sim.substrate.voxel_anims,
-                &sim.interner,
-                &sim.terrain_objects,
-                &sim.session,
-                &sim.fog,
-                &sim.house_alliances,
-                &sim.active_wave_links,
-                &sim.team_script_vm,
-                &sim.houses,
-                sim.map.resolved_terrain.as_ref(),
-                sim.map.overlay_grid.as_ref(),
-                &sim.power_states,
+                occupancy,
+                &*entity_store,
+                voxel_anims,
+                interner,
+                terrain_objects,
+                session,
+                fog,
+                alliances,
+                active_wave_links,
+                teams,
+                houses,
+                map.resolved_terrain.as_ref(),
+                map.overlay_grid.as_ref(),
+                power_states,
                 rules,
                 candidate,
                 candidate_object,
@@ -625,8 +721,7 @@ pub(crate) fn respond_to_base_attack_scan(
                 continue;
             }
 
-            let terrain = sim
-                .map
+            let terrain = map
                 .resolved_terrain
                 .as_ref()
                 .expect("positive scan validated terrain");
@@ -635,45 +730,41 @@ pub(crate) fn respond_to_base_attack_scan(
             // use the same Foot/ground owners as movement, never NavCom.
             let Ok(victim_destination) = destination_cell(
                 victim,
-                &sim.substrate.entities,
-                &sim.substrate.voxel_anims,
-                &sim.terrain_objects,
+                &*entity_store,
+                voxel_anims,
+                terrain_objects,
                 Some(terrain),
                 rules,
-                &sim.interner,
+                interner,
             ) else {
                 continue;
             };
             let Ok(destination) = destination_cell(
                 candidate,
-                &sim.substrate.entities,
-                &sim.substrate.voxel_anims,
-                &sim.terrain_objects,
+                &*entity_store,
+                voxel_anims,
+                terrain_objects,
                 Some(terrain),
                 rules,
-                &sim.interner,
+                interner,
             ) else {
                 continue;
             };
             let cells = NativeCellQuery::canonical(terrain);
             // Foot4DDC40 short-circuits before virtual+4C in a Tube.
             let Ok(source_should_be_on_bridge) = foot_should_be_on_bridge(
-                &sim.substrate.entities,
-                sim.map.resolved_terrain.as_ref(),
+                &*entity_store,
+                map.resolved_terrain.as_ref(),
                 candidate_id,
             ) else {
                 continue;
             };
-            let bounds = sim
-                .playfield_bounds()
-                .expect("positive scan validated bounds");
+            let bounds = playfield_bounds.expect("positive scan validated bounds");
             let size = (
                 bounds.base,
-                sim.playfield_size_height()
-                    .expect("positive scan validated Size"),
+                playfield_size_height.expect("positive scan validated Size"),
             );
-            if !sim
-                .map
+            if !map
                 .zone_grid
                 .as_ref()
                 .expect("positive scan validated zone grid")
@@ -703,7 +794,7 @@ pub(crate) fn respond_to_base_attack_scan(
                     Some(candidate_object),
                     entities,
                     rules,
-                    &sim.interner,
+                    interner,
                 ),
                 //4D985F/4D986E read virtual+38C=70EFE0, the retained
                 // type Speed+678, which a Tiberian Sun limpet lowers
@@ -721,17 +812,16 @@ pub(crate) fn respond_to_base_attack_scan(
                     candidate_object,
                     entities,
                     rules,
-                    &sim.interner,
+                    interner,
                 ),
                 existing_target: current_target_disposition(
                     candidate,
                     attacker_id,
                     entities,
                     rules,
-                    &sim.interner,
+                    interner,
                 ),
-                in_non_base_defense_team: sim
-                    .team_script_vm
+                in_non_base_defense_team: teams
                     .team_for_member(candidate_id)
                     .is_some_and(|(_, is_base_defense)| !is_base_defense),
                 mission_is_harvest: candidate.mission.current().known()
@@ -751,17 +841,17 @@ pub(crate) fn respond_to_base_attack_scan(
     }
 
     selection.dispatch(
-        &mut world.substrate.entities,
-        &mut world.substrate.call_follow_ups,
-        &world.substrate.voxel_anims,
-        &world.interner,
-        &world.terrain_objects,
-        &world.session,
-        &mut world.scenario_rng,
-        &world.house_alliances,
-        &world.team_script_vm,
-        &world.houses,
-        &world.map,
+        &mut *entity_store,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        &mut *rng,
+        alliances,
+        teams,
+        houses,
+        map,
         rules,
         victim_id,
         attacker_id,
