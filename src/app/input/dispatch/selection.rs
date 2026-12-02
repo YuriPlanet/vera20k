@@ -12,9 +12,9 @@ use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::UiSounds;
 use crate::sim::command::Command;
 use std::collections::{HashSet, VecDeque};
 
@@ -403,8 +403,8 @@ pub(super) fn apply_selection_mutation(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     mutation: SelectionMutation,
     voice_policy: SelectionVoicePolicy,
@@ -487,8 +487,8 @@ pub(super) fn apply_selection_mutation(
         diag,
         frontend,
         match_state,
-        process_assets,
-        sfx_player,
+        strings,
+        sounds,
         persistence,
         &owner,
         Command::Select {
@@ -698,8 +698,8 @@ pub(crate) fn queue_selection_snapshot_command(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     selected_ids: Vec<u64>,
     additive: bool,
@@ -710,8 +710,8 @@ pub(crate) fn queue_selection_snapshot_command(
         diag,
         frontend,
         match_state,
-        process_assets,
-        sfx_player,
+        strings,
+        sounds,
         persistence,
         SelectionMutation {
             clear: !additive,

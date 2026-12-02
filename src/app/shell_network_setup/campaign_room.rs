@@ -15,6 +15,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_network_setup::NetworkSetupProtocol;
+use crate::app::strings::Strings;
 use crate::map::campaign_manifest::{CampaignManifest, CampaignStage};
 use crate::map::houses::HouseRoster;
 use crate::map::source::{LoadedMapIni, LoadedMapSource, is_logical_name, valid_source_sha256};
@@ -588,6 +589,7 @@ pub(crate) fn report_local_files(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     verified: bool,
 ) -> Result<()> {
     let session = &mut match_state.session;
@@ -614,6 +616,7 @@ pub(crate) fn report_local_files(
             frontend,
             match_state,
             process_assets,
+            strings,
             "VERA:CampaignRoomUnavailable",
             &[],
         );
@@ -667,6 +670,7 @@ fn committed_room(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     room: Option<CampaignRoom>,
 ) -> Result<()> {
     let speed = speed_and_options(&match_state.session)?;
@@ -677,7 +681,14 @@ fn committed_room(
         &mut match_state.session,
     )?;
     if campaign {
-        report_local_files(renderer, frontend, match_state, process_assets, true)?;
+        report_local_files(
+            renderer,
+            frontend,
+            match_state,
+            process_assets,
+            strings,
+            true,
+        )?;
     }
     super::actions::queue(
         &mut frontend.network_setup_protocol,
@@ -691,6 +702,7 @@ pub(super) fn set_difficulty(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     difficulty: i32,
 ) -> Result<()> {
     let mut room = match_state
@@ -700,7 +712,14 @@ pub(super) fn set_difficulty(
         .clone();
     if room.difficulty != difficulty {
         room.difficulty = difficulty;
-        committed_room(renderer, frontend, match_state, process_assets, Some(room))?;
+        committed_room(
+            renderer,
+            frontend,
+            match_state,
+            process_assets,
+            strings,
+            Some(room),
+        )?;
     }
     Ok(())
 }
@@ -711,6 +730,7 @@ pub(crate) fn resume_after_wol_result<'a>(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     room: CampaignRoom,
     reopened_players: impl ExactSizeIterator<Item = &'a str> + Clone,
 ) -> Result<()> {
@@ -721,7 +741,14 @@ pub(crate) fn resume_after_wol_result<'a>(
         });
     // Keep the selected stage and carry-over in the reopened room even
     // when a missing player means the host must start it again manually.
-    committed_room(renderer, frontend, match_state, process_assets, Some(room))?;
+    committed_room(
+        renderer,
+        frontend,
+        match_state,
+        process_assets,
+        strings,
+        Some(room),
+    )?;
     if auto_start {
         super::actions::request_campaign_start(
             game_config,
@@ -729,6 +756,7 @@ pub(crate) fn resume_after_wol_result<'a>(
             frontend,
             match_state,
             process_assets,
+            strings,
         )?;
     }
     Ok(())
@@ -934,6 +962,7 @@ pub(super) fn select(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     control: u16,
     row: u8,
     value: i32,
@@ -945,7 +974,14 @@ pub(super) fn select(
         "only the host assigns campaign roles"
     );
     if control == CAMPAIGN_SERIES && value == 0 {
-        return committed_room(renderer, frontend, match_state, process_assets, None);
+        return committed_room(
+            renderer,
+            frontend,
+            match_state,
+            process_assets,
+            strings,
+            None,
+        );
     }
     if super::dialog(frontend, match_state).wol()
         && !crate::app::shell_wol::lobby_campaign_rooms(frontend.wol.as_ref())
@@ -955,6 +991,7 @@ pub(super) fn select(
             frontend,
             match_state,
             process_assets,
+            strings,
             "VERA:CampaignRoomOnlineUnsupported",
             &[],
         );
@@ -1037,7 +1074,14 @@ pub(super) fn select(
         Ok(Some(room))
     })();
     match next {
-        Ok(room) => committed_room(renderer, frontend, match_state, process_assets, room),
+        Ok(room) => committed_room(
+            renderer,
+            frontend,
+            match_state,
+            process_assets,
+            strings,
+            room,
+        ),
         Err(error) => {
             log::warn!("Campaign setup edit refused: {error:#}");
             super::chat_notice(
@@ -1045,6 +1089,7 @@ pub(super) fn select(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 "VERA:CampaignRoomUnavailable",
                 &[],
             );

@@ -23,6 +23,7 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::scenario_catalog::ScenarioCatalog;
 use crate::app::shell_network_setup::NetworkSetupProtocol;
+use crate::app::strings::Strings;
 use crate::skirmish_modes::SkirmishGameMode;
 use crate::util::config::GameConfig;
 /// What the slots read from the session: the scenario file names in catalog
@@ -325,7 +326,7 @@ fn select_scenario(
 pub(crate) fn chooser_rows(
     frontend: &mut FrontendState,
     session: &MatchSession,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     mode_id: i32,
     records: &[usize],
     clicked: bool,
@@ -363,22 +364,22 @@ pub(crate) fn chooser_rows(
         rows.into_iter()
             .map(|row| {
                 let Some(campaign) = row.campaign else {
-                    return (row.record, saved_row_label(process_assets));
+                    return (row.record, saved_row_label(strings));
                 };
                 let key = frontend
                     .multiplayer_shell_runtime
                     .cooperative_campaign_name(campaign)
                     .unwrap_or_default()
                     .to_owned();
-                let name = process_assets.csf_label(&key, &key);
+                let name = strings.label(&key, &key);
                 (row.record, format!("{}. {}", campaign + 1, name))
             })
             .collect(),
     )
 }
 
-fn saved_row_label(process_assets: &ProcessAssets) -> String {
-    process_assets.csf_label("TXT_COOP_USE_SAVE", "TXT_COOP_USE_SAVE")
+fn saved_row_label(strings: &Strings) -> String {
+    strings.label("TXT_COOP_USE_SAVE", "TXT_COOP_USE_SAVE")
 }
 
 /// Every scenario record's file name, as `[0xA8B8CC]` holds them.
@@ -453,6 +454,7 @@ pub(super) fn guest_joined(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
 ) -> anyhow::Result<()> {
     if !peer_mode_cooperative(frontend, &match_state.session) {
         return Ok(());
@@ -481,13 +483,13 @@ pub(super) fn guest_joined(
     match tail {
         SavedCampaignJoin::Nothing => {}
         SavedCampaignJoin::Notice => {
-            let text =
-                process_assets.csf_label("TXT_SAVE_CAMP_AVAILABLE", "TXT_SAVE_CAMP_AVAILABLE");
+            let text = strings.label("TXT_SAVE_CAMP_AVAILABLE", "TXT_SAVE_CAMP_AVAILABLE");
             crate::app::shell_lan::append_room_chat(
                 renderer,
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 crate::ui::lan_shell::LanChatLine {
                     text: text.encode_utf16().collect(),
                     color: u32::MAX,
@@ -495,7 +497,7 @@ pub(super) fn guest_joined(
             );
         }
         SavedCampaignJoin::Row(record) => {
-            let label = saved_row_label(process_assets);
+            let label = saved_row_label(strings);
             if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal.as_mut() {
                 modal.push_row(record, label);
             }

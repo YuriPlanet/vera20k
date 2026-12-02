@@ -151,6 +151,7 @@ fn target(state: &AppState) -> Option<(ImeTarget, RectPx)> {
             &state.frontend,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
             &state.persistence,
         )
     }
@@ -168,6 +169,7 @@ fn edit_target(
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     persistence: &crate::app::persistence::PersistenceState,
 ) -> Option<(ImeTarget, RectPx)> {
     use crate::app::input::precedence::{InputLayer, ScreenPage};
@@ -249,6 +251,7 @@ fn edit_target(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
             ),
         ),
         (
@@ -595,26 +598,43 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
         }
         GuiScreen::Setups => {
             if state.frontend.skirmish_shell_state.setups_browser.is_some() {
+                let mut sounds = crate::app::ui_sound::UiSounds::default();
                 crate::app::App::handle_skirmish_setups_key(
                     &state.platform.window,
                     &state.renderer,
                     &mut state.frontend,
                     &state.match_state,
-                    &state.process_assets,
-                    &mut state.audio.sfx_player,
+                    &state.strings,
+                    &mut sounds,
                     code,
                     text,
                 );
+                crate::app::ui_sound::play_ui_sounds(
+                    &state.frontend,
+                    &state.match_state,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
             } else {
+                let mut sounds = crate::app::ui_sound::UiSounds::default();
                 crate::app::App::handle_saved_seed_browser_key(
-                    state.platform.game_config.as_ref(),
+                    state.platform.game_config(),
                     &state.renderer,
                     &mut state.frontend,
                     &mut state.match_state,
                     &mut state.process_assets,
-                    &mut state.audio.sfx_player,
+                    &state.strings,
+                    &mut sounds,
                     code,
                     text,
+                );
+                crate::app::ui_sound::play_ui_sounds(
+                    &state.frontend,
+                    &state.match_state,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    sounds,
                 );
             }
         }

@@ -10,6 +10,7 @@ use crate::app::renderer_state::RendererState;
 use crate::app::shell_network_setup::maps::{self as shared_maps, GeneratedMapManifest};
 use crate::app::shell_network_setup::{accept_network_map_source, set_network_map_progress};
 use crate::app::shell_wol::WolVisit;
+use crate::app::strings::Strings;
 use crate::map::source::{LoadedTransferAsset, TransferResource};
 use crate::util::time::{Duration, Instant};
 use anyhow::{Result, anyhow, ensure};
@@ -174,6 +175,7 @@ pub(super) fn poll(
     platform: &PlatformState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     service: &mut LiveService,
 ) {
@@ -184,6 +186,7 @@ pub(super) fn poll(
             platform,
             match_state,
             process_assets,
+            strings,
             renderer,
             service,
         )
@@ -194,6 +197,7 @@ pub(super) fn poll(
             &platform.window,
             match_state,
             process_assets,
+            strings,
             renderer,
         );
     }
@@ -233,6 +237,7 @@ impl Transfers {
         window: &crate::app::state::PlatformWindow,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         renderer: &RendererState,
     ) {
         let can_retry = !match_state.session.host()
@@ -269,6 +274,7 @@ impl Transfers {
                     window,
                     match_state,
                     process_assets,
+                    strings,
                     renderer,
                     &crate::i18n::tr(key),
                 );
@@ -313,6 +319,7 @@ impl Transfers {
         platform: &PlatformState,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         renderer: &RendererState,
         service: &mut LiveService,
     ) -> Result<()> {
@@ -362,6 +369,7 @@ impl Transfers {
                 platform,
                 match_state,
                 process_assets,
+                strings,
                 renderer,
                 service,
                 resource,
@@ -443,6 +451,7 @@ impl Transfers {
         platform: &PlatformState,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         renderer: &RendererState,
         service: &mut LiveService,
         resource: TransferResource,
@@ -450,13 +459,12 @@ impl Transfers {
         let key = self.key.as_ref().expect("transfer key");
         let (digest, total) = key.asset(resource);
         let config = platform
-            .game_config
-            .as_ref()
+            .game_config()
             .ok_or_else(|| anyhow!("no asset directory"))?;
         let directory = config.paths.settings_dir().join("NetworkMaps");
         let host = match_state.session.host();
         let local = shared_maps::local_transfer_source(
-            platform.game_config.as_ref(),
+            platform.game_config(),
             frontend,
             &match_state.session,
             process_assets,
@@ -498,6 +506,7 @@ impl Transfers {
                     &platform.window,
                     match_state,
                     process_assets,
+                    strings,
                     renderer,
                     resource,
                 );
@@ -600,6 +609,7 @@ impl Transfers {
         window: &crate::app::state::PlatformWindow,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         renderer: &RendererState,
         room: Option<String>,
         digest: &str,
@@ -623,6 +633,7 @@ impl Transfers {
                     window,
                     match_state,
                     process_assets,
+                    strings,
                     renderer,
                     resource,
                 )
@@ -636,6 +647,7 @@ impl Transfers {
         window: &crate::app::state::PlatformWindow,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         renderer: &RendererState,
         resource: TransferResource,
     ) -> Result<()> {
@@ -661,6 +673,7 @@ impl Transfers {
             frontend,
             match_state,
             process_assets,
+            strings,
             source,
             effective,
         )?;
@@ -678,6 +691,7 @@ impl Transfers {
         platform: &PlatformState,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         renderer: &RendererState,
         loaded: LoadedTransferAsset,
         resource: TransferResource,
@@ -697,6 +711,7 @@ impl Transfers {
             &platform.window,
             match_state,
             process_assets,
+            strings,
             renderer,
             resource,
         )
@@ -714,6 +729,7 @@ impl Transfers {
         platform: &PlatformState,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         renderer: &RendererState,
         service: &mut LiveService,
         response: http::Response,
@@ -752,6 +768,7 @@ impl Transfers {
                 platform,
                 match_state,
                 process_assets,
+                strings,
                 renderer,
                 loaded,
                 resource,
@@ -819,8 +836,7 @@ impl Transfers {
                 if completed == total {
                     if resource == TransferResource::Preview {
                         let config = platform
-                            .game_config
-                            .as_ref()
+                            .game_config()
                             .ok_or_else(|| anyhow!("no asset directory"))?;
                         let source = crate::map::source::transfer_file_source(
                             &crate::map::source::random_map_dir(&config.paths.ra2_dir)
@@ -840,6 +856,7 @@ impl Transfers {
                         &platform.window,
                         match_state,
                         process_assets,
+                        strings,
                         renderer,
                         resource,
                     )?;
@@ -896,6 +913,7 @@ pub(super) fn response(
     platform: &PlatformState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     service: &mut LiveService,
     response: http::Response,
@@ -907,6 +925,7 @@ pub(super) fn response(
             platform,
             match_state,
             process_assets,
+            strings,
             renderer,
             service,
             response,
@@ -918,6 +937,7 @@ pub(super) fn response(
             &platform.window,
             match_state,
             process_assets,
+            strings,
             renderer,
         );
     }
@@ -928,6 +948,7 @@ pub(super) fn available(
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     service: &mut LiveService,
     digest: &str,
@@ -942,6 +963,7 @@ pub(super) fn available(
             window,
             match_state,
             process_assets,
+            strings,
             renderer,
             room,
             digest,
@@ -949,7 +971,14 @@ pub(super) fn available(
         )
         .is_err()
     {
-        maps.fail(frontend, window, match_state, process_assets, renderer);
+        maps.fail(
+            frontend,
+            window,
+            match_state,
+            process_assets,
+            strings,
+            renderer,
+        );
     }
     service.maps = maps;
     if service.maps.key.as_ref().is_some_and(|key| {

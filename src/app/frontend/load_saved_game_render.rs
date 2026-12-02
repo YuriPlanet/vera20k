@@ -19,6 +19,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::render::hud_paint::Material;
 use crate::render::movie_backdrop::WidePage;
 use crate::ui::skirmish_shell::saved_seed_browser::BROWSER_DIALOG;
@@ -31,6 +32,7 @@ pub(crate) fn render_load_saved_game_page(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
@@ -49,7 +51,7 @@ pub(crate) fn render_load_saved_game_page(
         crate::app::frontend::shell_layout::load_saved_game_layout(&renderer.gpu, frontend);
     let panel = page_panel_state(
         frontend,
-        process_assets,
+        strings,
         ShellSlideKind::LoadSavedGame,
         false,
         |frontend| crate::app::App::load_saved_game_status_key(frontend.load_saved_game.as_ref()),
@@ -88,7 +90,7 @@ pub(crate) fn render_load_saved_game_page(
         &renderer.bit_font,
         frontend,
         match_state,
-        process_assets,
+        strings,
         frontend.skirmish_shell_chrome.as_ref(),
         &layout.browser,
         browser,
@@ -102,7 +104,7 @@ pub(crate) fn render_load_saved_game_page(
             &renderer.bit_font,
             frontend,
             match_state,
-            process_assets,
+            strings,
             atlas,
             &layout.browser,
             browser,
@@ -117,7 +119,7 @@ pub(crate) fn render_load_saved_game_page(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
         encoder,
         destination,

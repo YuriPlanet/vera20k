@@ -33,11 +33,11 @@ pub(crate) fn load_hd_voxels(state: &mut AppState, camera_zoom: f32, hd_art_on: 
     let rules = crate::app::state::active_rules(&state.frontend, &state.match_state);
     let assets = state.process_assets.manager();
     atlas.bind_hd_voxels(
-        &gpu.device,
-        &gpu.queue,
+        gpu.device(),
+        gpu.queue(),
         &state.renderer.batch_renderer,
         camera_zoom,
-        crate::render::hd_art::twins_on(&gpu.device, camera_zoom, hd_art_on),
+        crate::render::hd_art::twins_on(gpu.device(), camera_zoom, hd_art_on),
         |image| assets?.get_shared(&crate::rules::art_data::voxel_asset_names(image).0),
         || rules.map(|rules| crate::render::picture_atlas::ramp_strip(&rules.house_color_ramps)),
     );

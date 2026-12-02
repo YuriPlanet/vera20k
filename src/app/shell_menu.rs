@@ -26,6 +26,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::ui::main_menu_dialogs::{OptionsDialogState, shell_menu};
 use crate::ui::shell::controller::gui_input;
 use crate::ui::shell::keyboard::KeyboardParent;
@@ -40,6 +41,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         launcher_audio_available: bool,
         options_profile: &RetailOptionsProfile,
         event: &KeyEvent,
@@ -50,7 +52,14 @@ impl App {
             || event.repeat
             || frontend.shell_message_box.is_some()
             || shell_transition::current_shell_slide_target(frontend, match_state).is_none()
-            || !Self::page_leaves_escape(renderer, frontend, match_state, process_assets, screen)
+            || !Self::page_leaves_escape(
+                renderer,
+                frontend,
+                match_state,
+                process_assets,
+                strings,
+                screen,
+            )
         {
             return false;
         }
@@ -74,6 +83,7 @@ impl App {
             renderer,
             frontend,
             process_assets,
+            strings,
             launcher_audio_available,
             options_profile,
         );
@@ -87,6 +97,7 @@ impl App {
         frontend: &FrontendState,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         screen: ScreenPage,
     ) -> bool {
         let chooser_open = frontend.skirmish_shell_state.choose_map_modal.is_some();
@@ -107,6 +118,7 @@ impl App {
                     frontend,
                     match_state,
                     process_assets,
+                    strings,
                 )
             }
             ScreenPage::Skirmish | ScreenPage::NetworkSetup => {
@@ -122,6 +134,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         launcher_audio_available: bool,
         options_profile: &RetailOptionsProfile,
     ) {
@@ -130,13 +143,13 @@ impl App {
         if frontend.skirmish_shell_chrome.is_none() {
             return;
         }
-        let csf = |key: &str, fallback: &str| process_assets.csf_label(key, fallback);
+        let csf = |key: &str, fallback: &str| strings.label(key, fallback);
         let shell_box = shell_menu(&csf);
         let settings = Box::new(Self::launcher_options_from_state(
             platform,
             &renderer.performance_overlay,
             frontend.shell_route,
-            process_assets,
+            strings,
             launcher_audio_available,
             options_profile,
         ));
@@ -160,6 +173,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
+        strings: &mut Strings,
         audio: &mut AppAudioRuntime,
         persistence: &mut PersistenceState,
         pressed: Option<bool>,
@@ -186,6 +200,7 @@ impl App {
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
         );
@@ -199,6 +214,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
+        strings: &mut Strings,
         audio: &mut AppAudioRuntime,
         persistence: &mut PersistenceState,
     ) -> bool {
@@ -213,6 +229,7 @@ impl App {
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
         );
@@ -236,6 +253,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
+        strings: &mut Strings,
         audio: &mut AppAudioRuntime,
         persistence: &mut PersistenceState,
     ) {
@@ -249,14 +267,15 @@ impl App {
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             output.cues,
             output.events,
         ) {
-            let csf = |key: &str, fallback: &str| process_assets.csf_label(key, fallback);
+            let csf = |key: &str, fallback: &str| strings.label(key, fallback);
             let shell_box = shell_menu(&csf);
-            let option_labels = Self::launcher_options_labels(frontend.shell_route, process_assets);
+            let option_labels = Self::launcher_options_labels(frontend.shell_route, strings);
             if let Some(message_box) = frontend.shell_message_box.as_mut() {
                 message_box.shell_box = shell_box;
                 if let Some(settings) = message_box.menu_settings_mut() {
@@ -314,6 +333,7 @@ impl App {
                             &state.renderer,
                             &mut state.frontend,
                             &state.process_assets,
+                            &state.strings,
                             &state.audio,
                             &state.persistence.options_profile,
                         )
@@ -324,6 +344,7 @@ impl App {
                     &state.renderer,
                     &mut state.frontend,
                     &state.process_assets,
+                    &state.strings,
                     &state.audio,
                     &state.persistence.options_profile,
                 ),
@@ -337,6 +358,7 @@ impl App {
                     &mut state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &mut state.audio,
                     &state.persistence,
                 );
@@ -363,6 +385,7 @@ impl App {
             &mut state.frontend,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             &mut state.audio,
             &mut state.persistence,
         );

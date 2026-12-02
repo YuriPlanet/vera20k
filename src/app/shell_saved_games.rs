@@ -11,6 +11,8 @@ use crate::app::persistence::PersistenceState;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSound, play_ui_sounds};
 use crate::map::rmg::SeedDescription;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::pause_menu::InGameMenuState;
@@ -52,6 +54,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &mut PersistenceState,
         mode: SavedSeedMode,
@@ -63,7 +66,7 @@ impl App {
         };
         let mut browser = Self::open_saved_game_rows(
             match_state,
-            process_assets,
+            strings,
             &persistence.repository,
             mode,
             saved_browser_rows(&layout),
@@ -79,6 +82,7 @@ impl App {
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             InGameMenuState::SavedGame(mode),
@@ -120,7 +124,7 @@ impl App {
 
     fn replace_saved_game_browser(state: &mut AppState, browser: SavedSeedBrowserState<PathBuf>) {
         if state.frontend.screen == GameScreen::MainMenu {
-            let title = state.process_assets.csf_text(browser.game_title_label().0);
+            let title = state.strings.text(browser.game_title_label().0);
             state
                 .frontend
                 .shell_page_title
@@ -146,7 +150,7 @@ impl App {
         );
         let mut browser = Self::open_saved_game_rows(
             &state.match_state,
-            &state.process_assets,
+            &state.strings,
             &state.persistence.repository,
             SavedSeedMode::Load,
             rows,
@@ -179,6 +183,7 @@ impl App {
                 &mut state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &mut state.audio,
                 &mut state.persistence,
                 InGameMenuState::Menu,
@@ -189,12 +194,12 @@ impl App {
     pub(super) fn show_saved_game_prompt(
         frontend: &mut FrontendState,
         presentation: &mut MatchPresentationState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         purpose: SavedSeedPromptPurpose<PathBuf>,
         body: String,
         confirm: bool,
     ) {
-        let prompt = Self::saved_browser_prompt(process_assets, purpose, body, confirm);
+        let prompt = Self::saved_browser_prompt(strings, purpose, body, confirm);
         if let Some(browser) = Self::saved_game_browser_slot(frontend, presentation).as_mut() {
             browser.show_prompt(prompt);
         }
@@ -224,7 +229,7 @@ impl App {
                     Self::show_saved_game_prompt(
                         &mut state.frontend,
                         &mut state.match_state.match_presentation,
-                        &state.process_assets,
+                        &state.strings,
                         SavedSeedPromptPurpose::Error,
                         crate::i18n::tr(error.message_key()),
                         false,
@@ -247,12 +252,12 @@ impl App {
         ) {
             Ok(_) => {
                 let body = state
-                    .process_assets
-                    .csf_label("TXT_GAME_WAS_SAVED", "The game was saved.");
+                    .strings
+                    .label("TXT_GAME_WAS_SAVED", "The game was saved.");
                 Self::show_saved_game_prompt(
                     &mut state.frontend,
                     &mut state.match_state.match_presentation,
-                    &state.process_assets,
+                    &state.strings,
                     SavedSeedPromptPurpose::Saved,
                     body,
                     false,
@@ -261,12 +266,12 @@ impl App {
             Err(error) => {
                 log::warn!("Save browser: {error}");
                 let body = state
-                    .process_assets
-                    .csf_label("TXT_ERROR_SAVING_GAME", "Error saving game.");
+                    .strings
+                    .label("TXT_ERROR_SAVING_GAME", "Error saving game.");
                 Self::show_saved_game_prompt(
                     &mut state.frontend,
                     &mut state.match_state.match_presentation,
-                    &state.process_assets,
+                    &state.strings,
                     SavedSeedPromptPurpose::Error,
                     body,
                     false,
@@ -341,12 +346,12 @@ impl App {
             } => {
                 if description.is_empty() {
                     let body = state
-                        .process_assets
-                        .csf_label("TXT_MUSTENTER_DESCRIPTION", "You must enter a description!");
+                        .strings
+                        .label("TXT_MUSTENTER_DESCRIPTION", "You must enter a description!");
                     Self::show_saved_game_prompt(
                         &mut state.frontend,
                         &mut state.match_state.match_presentation,
-                        &state.process_assets,
+                        &state.strings,
                         SavedSeedPromptPurpose::EmptyDescription,
                         body,
                         false,
@@ -361,12 +366,12 @@ impl App {
                         || state.persistence.repository.exists(path)
                 }) {
                     let body = state
-                        .process_assets
-                        .csf_label("TXT_CONFIRM_SAVE", "Overwrite existing save game?");
+                        .strings
+                        .label("TXT_CONFIRM_SAVE", "Overwrite existing save game?");
                     Self::show_saved_game_prompt(
                         &mut state.frontend,
                         &mut state.match_state.match_presentation,
-                        &state.process_assets,
+                        &state.strings,
                         SavedSeedPromptPurpose::Overwrite {
                             file_name,
                             description,
@@ -396,7 +401,7 @@ impl App {
                     Self::show_saved_game_prompt(
                         &mut state.frontend,
                         &mut state.match_state.match_presentation,
-                        &state.process_assets,
+                        &state.strings,
                         SavedSeedPromptPurpose::Error,
                         crate::i18n::tr("VERA:SaveFromOtherVersionText"),
                         false,
@@ -414,7 +419,7 @@ impl App {
                 );
                 let browser = Self::open_saved_game_rows(
                     &state.match_state,
-                    &state.process_assets,
+                    &state.strings,
                     &state.persistence.repository,
                     SavedSeedMode::Save,
                     rows,
@@ -424,8 +429,8 @@ impl App {
             }
             SavedSeedOutcome::Delete(file_name) => {
                 let prefix = state
-                    .process_assets
-                    .csf_label("TXT_DELETE_FILE_QUERY", "Delete this file?");
+                    .strings
+                    .label("TXT_DELETE_FILE_QUERY", "Delete this file?");
                 let description = state
                     .match_state
                     .match_presentation
@@ -437,7 +442,7 @@ impl App {
                 Self::show_saved_game_prompt(
                     &mut state.frontend,
                     &mut state.match_state.match_presentation,
-                    &state.process_assets,
+                    &state.strings,
                     SavedSeedPromptPurpose::Delete { file_name },
                     format!("{prefix}\n\n{description}"),
                     true,
@@ -452,6 +457,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &mut PersistenceState,
         path: &std::path::Path,
@@ -466,6 +472,7 @@ impl App {
                     frontend,
                     match_state,
                     process_assets,
+                    strings,
                     audio,
                     persistence,
                     InGameMenuState::Closed,
@@ -474,7 +481,7 @@ impl App {
             Err(error) => Self::report_saved_game_load_error(
                 frontend,
                 &mut match_state.match_presentation,
-                process_assets,
+                strings,
                 path,
                 &error,
             ),
@@ -484,12 +491,12 @@ impl App {
     pub(super) fn report_saved_game_load_error(
         frontend: &mut FrontendState,
         presentation: &mut MatchPresentationState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         path: &std::path::Path,
         error: &crate::app::persistence::PreparedLoadError,
     ) {
         log::warn!("Load Saved Game: {}: {error}", path.display());
-        let mut body = process_assets.csf_label("TXT_ERROR_LOADING_GAME", "Error loading game.");
+        let mut body = strings.label("TXT_ERROR_LOADING_GAME", "Error loading game.");
         if let crate::app::persistence::PreparedLoadError::Resources(detail) = error {
             body.push_str("\n\n");
             body.push_str(detail);
@@ -497,7 +504,7 @@ impl App {
         Self::show_saved_game_prompt(
             frontend,
             presentation,
-            process_assets,
+            strings,
             SavedSeedPromptPurpose::Error,
             body,
             false,
@@ -520,12 +527,12 @@ impl App {
                     }
                 }
                 // B7/2B4/2B5's action and Back are owner-draw (0x0061376B).
-                BrowserInputResult::Cue(cue) => Self::play_page_cue(
+                BrowserInputResult::Cue(cue) => play_ui_sounds(
                     &state.frontend,
                     &state.match_state,
                     &state.process_assets,
                     &mut state.audio.sfx_player,
-                    cue,
+                    UiSound::from(cue).into(),
                 ),
             }
         }

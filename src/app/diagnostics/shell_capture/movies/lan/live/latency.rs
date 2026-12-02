@@ -372,7 +372,7 @@ impl LatencyCapture {
     pub(super) fn step(&mut self, state: &mut AppState, limit: u32) -> Result<bool> {
         // Nonblocking dispatch of completion callbacks; delayed callbacks only
         // overestimate latency, unlike CPU submission timestamps.
-        let _ = state.renderer.gpu.device.poll(wgpu::PollType::Poll);
+        let _ = state.renderer.gpu.device().poll(wgpu::PollType::Poll);
         let now = ObservationTime::now();
         let sim = &state
             .match_state

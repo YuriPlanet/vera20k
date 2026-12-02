@@ -7,11 +7,13 @@ use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
-use crate::app::persistence::options::audio::{AudioVolume, apply_volume};
+use crate::app::persistence::options::audio::{AudioVolume, apply_volume, set_volume};
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::audio::theme::ThemeRuntime;
 use crate::ui::pause_menu::InGameMenuState;
 use crate::ui::shell::page::PageEvent;
@@ -52,10 +54,11 @@ pub(crate) fn open(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
 ) {
-    if !audio.launcher_audio_available {
+    if !audio.launcher_audio_available() {
         return;
     }
     // 4E2370 -> accepted4E1D9A: parent apply/write precede state6/B8. The
@@ -67,6 +70,7 @@ pub(crate) fn open(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
         InGameMenuState::Sound,
@@ -80,7 +84,7 @@ pub(crate) fn open(
         .filter(|(index, _)| audio.theme.is_allowed(*index as i32))
         .enumerate()
         .map(|(row, (index, entry))| {
-            let text = process_assets.csf_text(&entry.name_key);
+            let text = strings.text(&entry.name_key);
             // Native720480's localized Name buffer holds63 UTF16 units.
             let name = String::from_utf16_lossy(&text.encode_utf16().take(63).collect::<Vec<_>>());
             SoundTrackRow {
@@ -105,23 +109,16 @@ pub(crate) fn open(
 /// re-apply the three volumes; a zero score volume queues the current song
 /// and stops it. No RA2MD write.
 pub(crate) fn apply_back_volumes(
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
     audio: &mut AppAudioRuntime,
     options_profile: &mut RetailOptionsProfile,
     positions: [u8; 3],
 ) {
     for id in SoundSlider::ALL {
-        apply_volume(
-            frontend,
-            match_state,
-            process_assets,
+        set_volume(
             audio,
             options_profile,
             channel(id),
             (f64::from(positions[id as usize]) * 0.1) as f32,
-            false,
         );
         if id == SoundSlider::Music && positions[0] == 0 {
             let now = crate::app::match_runtime::frame_pacer::wall_clock_ms();
@@ -137,26 +134,15 @@ pub(crate) fn volume_positions(options_profile: &RetailOptionsProfile) -> [u8; 3
         .map(crate::ui::main_menu_dialogs::options::admitted_volume_position)
 }
 
-/// A changed slider applies live (`WM_HSCROLL`).
+/// A changed slider applies live (`WM_HSCROLL`); its beep goes in `sounds`.
 pub(crate) fn apply_slider_volume(
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
     audio: &mut AppAudioRuntime,
+    sounds: &mut UiSounds,
     options_profile: &mut RetailOptionsProfile,
     id: SoundSlider,
     volume: f32,
 ) {
-    apply_volume(
-        frontend,
-        match_state,
-        process_assets,
-        audio,
-        options_profile,
-        channel(id),
-        volume,
-        true,
-    );
+    apply_volume(audio, sounds, options_profile, channel(id), volume);
 }
 
 fn back(
@@ -165,20 +151,14 @@ fn back(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
 ) {
     let Some(dialog) = match_state.match_presentation.sound_dialog.take() else {
         return;
     };
-    apply_back_volumes(
-        frontend,
-        match_state,
-        process_assets,
-        audio,
-        &mut persistence.options_profile,
-        dialog.positions(),
-    );
+    apply_back_volumes(audio, &mut persistence.options_profile, dialog.positions());
     // State_Machine 0x0048C9F4 writes state 5 after B8 returns, where gamemd
     // recreates BBB. VERA's Game Controls is the in-game menu's page, so the
     // menu is what comes back.
@@ -188,6 +168,7 @@ fn back(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
         InGameMenuState::Menu,
@@ -199,6 +180,7 @@ fn activate(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
     id: SoundButton,
@@ -211,6 +193,7 @@ fn activate(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
         ),
@@ -328,6 +311,7 @@ pub(super) fn pointer(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
     down: Option<bool>,
@@ -344,31 +328,43 @@ pub(super) fn pointer(
     };
     let boxes = score_boxes(&persistence.options_profile);
     let sync = move |gui: &mut vera20k_gui::Gui, root| put_boxes(gui, root, boxes);
+    let mut sounds = UiSounds::default();
     let events = DIALOG.route(
         platform,
         renderer,
         frontend,
         match_state,
-        process_assets,
-        &mut audio.sfx_player,
+        &mut sounds,
         persistence,
         down,
         nodes,
         |id| layout.rect(id),
         sync,
     );
+    play_ui_sounds(
+        frontend,
+        match_state,
+        process_assets,
+        &mut audio.sfx_player,
+        sounds,
+    );
     platform.window.request_redraw();
     for event in events {
         if let Some((id, volume)) = sound::shell_sound_volume(&event) {
+            let mut sounds = UiSounds::default();
             apply_volume(
-                frontend,
-                match_state,
-                process_assets,
                 audio,
+                &mut sounds,
                 &mut persistence.options_profile,
                 channel(id),
                 volume,
-                true,
+            );
+            play_ui_sounds(
+                frontend,
+                match_state,
+                process_assets,
+                &mut audio.sfx_player,
+                sounds,
             );
             continue;
         }
@@ -382,6 +378,7 @@ pub(super) fn pointer(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 audio,
                 persistence,
                 button,

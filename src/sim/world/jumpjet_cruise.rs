@@ -936,13 +936,11 @@ impl JumpjetFlightHost for CruiseHost<'_> {
     fn crush_below(&mut self, runtime: &mut JumpjetRuntime) -> bool {
         let rules = self.rules;
         let id = self.stable_id;
-        let registry = Some(self.rules.overlay_registry());
         let frame_effects = &mut self.frame_effects;
         publish_owner_runtime(&mut self.sim.substrate.entities, id, runtime);
-        let impact = self.sim.dropped_impact(id, rules, registry, frame_effects);
+        let crash = self.sim.dropped_impact(id, rules, frame_effects);
         reclaim_owner_runtime(&self.sim.substrate.entities, id, runtime);
-        self.bridge_state_changed |= impact.bridge_state_changed;
-        impact.crash
+        crash
     }
     fn jumpjet_type(&self) -> bool {
         self.object_type().is_some_and(|object| object.jumpjet)

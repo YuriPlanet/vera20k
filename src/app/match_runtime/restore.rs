@@ -2,6 +2,7 @@
 
 use crate::app::AppState;
 use crate::app::match_runtime::sim_host::SimWrite;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 
 /// Apply the validated world/resources and the already-prepared asset bundle.
 /// Recoverable preparation has finished before any outgoing state is cleared.
@@ -23,6 +24,7 @@ pub(crate) fn commit_prepared_load(
         &state.frontend,
         &mut state.match_state,
         &state.process_assets,
+        &state.strings,
         &mut state.audio,
         &state.persistence,
         wall_ms,
@@ -96,8 +98,7 @@ pub(crate) fn commit_prepared_load(
             committed.map.source(),
             state
                 .platform
-                .game_config
-                .as_ref()
+                .game_config()
                 .map(|config| config.paths.ra2_dir.as_path()),
             launch_dir,
             state.process_assets.manager(),
@@ -186,7 +187,8 @@ pub(crate) fn commit_prepared_load(
         &mut state.renderer,
         &mut state.frontend,
         &mut state.match_state,
-        &mut state.process_assets,
+        &state.process_assets,
+        &mut state.strings,
         &state.persistence,
         map,
         committed.presentation,
@@ -213,15 +215,23 @@ pub(crate) fn commit_prepared_load(
     let message_list = &mut state.match_state.match_presentation.message_list;
     *message_list = crate::ui::messages::MessageList::scenario();
     message_list.set_width(tactical_w);
+    let mut sounds = UiSounds::default();
     crate::app::input::messages::post_art_problems(
         &state.platform,
         &state.renderer,
         &state.diag,
         &state.frontend,
         &mut state.match_state,
+        &state.strings,
+        &mut sounds,
+        &state.persistence,
+    );
+    play_ui_sounds(
+        &state.frontend,
+        &state.match_state,
         &state.process_assets,
         &mut state.audio.sfx_player,
-        &state.persistence,
+        sounds,
     );
     state
         .match_state
@@ -360,6 +370,7 @@ pub(crate) fn commit_prepared_load(
         &state.frontend,
         &mut state.match_state,
         &state.process_assets,
+        &state.strings,
         &mut state.audio,
         &state.persistence,
     );
@@ -397,8 +408,7 @@ pub(crate) fn commit_prepared_load(
             map_source,
             state
                 .platform
-                .game_config
-                .as_ref()
+                .game_config()
                 .map(|config| config.paths.ra2_dir.as_path()),
             launch_dir.as_deref(),
         ),

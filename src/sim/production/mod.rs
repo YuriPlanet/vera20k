@@ -66,12 +66,12 @@ pub use self::production_repair::{RepairControl, repair_remaining, repair_step_c
 pub use self::production_repair::{
     buildings_wanting_repair, can_repair_building, player_repair_type_admits,
 };
-pub(crate) use self::production_repair::{engineer_repair, update_repair_and_power};
+pub(crate) use self::production_repair::{engineer_repair, repair_step, update_repair_and_power};
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use self::production_sell::begin_selling;
 pub use self::production_sell::foot_can_be_sold;
 pub(crate) use self::production_sell::foot_on_sold;
-pub(crate) use self::production_sell::sell_back;
+pub(crate) use self::production_sell::{leave_sell_back, sell_back};
 #[cfg(any(test, feature = "test-support"))]
 pub use self::production_sell::sell_building_now_for_test;
 pub use self::production_sell::sell_stage_zero;

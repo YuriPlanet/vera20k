@@ -74,8 +74,10 @@ impl<T> PresentedFrameSlots<T> {
 /// Last cursor-free composition committed to successful presentation.
 #[derive(Default)]
 pub(crate) struct PresentedFrameCache {
-    // Shell draw lists borrow their source atlases while this derived GPU cache
-    // is staged. Keep this presentation-only mutation inside its single owner.
+    // A `RefCell`: the shell composition stages it through the
+    // `&RendererState` every shell page's paint holds, while the page's draw
+    // lists borrow their source atlases from the same state. Keep this
+    // presentation-only mutation inside its single owner.
     state: RefCell<PresentedFrameCacheState>,
 }
 

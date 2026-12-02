@@ -3,9 +3,11 @@
 
 use super::*;
 use crate::app::input::entity_pick::PickSource;
-use crate::app::input::hotkeys::{self, HotkeyCommand, HotkeyResolution};
+use crate::app::input::hotkeys::{HotkeyCommand, HotkeyResolution};
 use crate::app::input::{commands, dispatch, keyboard};
 use crate::app::match_runtime::sim_host::SimWrite;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::sim::combat::TargetKind;
 use crate::sim::command::{
     ArchiveRecord, Command, MegaMissionOrder, MegaMissionRecord, MegaMissionTarget, ObjectAction,
@@ -327,6 +329,7 @@ impl BattleOpening {
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
                         "GAPOWR",
@@ -349,6 +352,7 @@ impl BattleOpening {
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
                         "GAPOWR",
@@ -391,6 +395,7 @@ impl BattleOpening {
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
                         "GAPOWR",
@@ -415,6 +420,7 @@ impl BattleOpening {
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
                         "GAPOWR",
@@ -435,6 +441,7 @@ impl BattleOpening {
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
                         "GAPOWR",
@@ -459,6 +466,7 @@ impl BattleOpening {
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
                         "GAPOWR",
@@ -484,6 +492,7 @@ impl BattleOpening {
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
                         "GAPOWR",
@@ -503,17 +512,25 @@ impl BattleOpening {
                         self.yard.context("yard")?,
                         "GAPOWR",
                     )?;
+                    let mut sounds = UiSounds::default();
                     commands::place_ready_building_at_cell(
                         &state.platform,
                         &state.renderer,
                         &state.diag,
                         &state.frontend,
                         &mut state.match_state,
-                        &state.process_assets,
-                        &mut state.audio.sfx_player,
+                        &state.strings,
+                        &mut sounds,
                         &state.persistence,
                         "GAPOWR",
                         cursor,
+                    );
+                    play_ui_sounds(
+                        &state.frontend,
+                        &state.match_state,
+                        &state.process_assets,
+                        &mut state.audio.sfx_player,
+                        sounds,
                     );
                     action = Some("complete GAPOWR cameo and tactical PLACE");
                     self.step = Step::Placing;
@@ -538,6 +555,7 @@ impl BattleOpening {
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
                         "GAPILE",
@@ -571,6 +589,7 @@ impl BattleOpening {
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
                         "GAPILE",
@@ -590,17 +609,25 @@ impl BattleOpening {
                         self.yard.context("yard")?,
                         "GAPILE",
                     )?;
+                    let mut sounds = UiSounds::default();
                     commands::place_ready_building_at_cell(
                         &state.platform,
                         &state.renderer,
                         &state.diag,
                         &state.frontend,
                         &mut state.match_state,
-                        &state.process_assets,
-                        &mut state.audio.sfx_player,
+                        &state.strings,
+                        &mut sounds,
                         &state.persistence,
                         "GAPILE",
                         cursor,
+                    );
+                    play_ui_sounds(
+                        &state.frontend,
+                        &state.match_state,
+                        &state.process_assets,
+                        &mut state.audio.sfx_player,
+                        sounds,
                     );
                     self.step = Step::BarracksPlacing;
                     action = Some("ready GAPILE cameo and tactical PLACE");
@@ -667,6 +694,7 @@ impl BattleOpening {
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
                         "E1",
@@ -692,6 +720,7 @@ impl BattleOpening {
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
                         "E1",
@@ -933,6 +962,7 @@ impl BattleOpening {
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
                         "E1",
@@ -959,6 +989,7 @@ impl BattleOpening {
                     &mut state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &mut state.audio,
                     &mut state.persistence,
                     "E1",
@@ -3597,9 +3628,7 @@ fn force_fire_with_mouse(state: &mut AppState, gi: u64, target: u64) -> Result<(
     // The ordinary window handler and literal-key capture both enter this
     // physical-key owner; no direct modifier-view assignment belongs here.
     let modifier_edge = |state: &mut AppState, pressed| {
-        hotkeys::record_modifier_key(
-            &mut state.platform.held_modifier_keys,
-            &mut state.platform.live_modifiers,
+        state.platform.modifiers.record_key(
             &mut state.match_state.input.hotkey_modifiers,
             KeyCode::ControlLeft,
             pressed,
@@ -3953,6 +3982,7 @@ fn cameo(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
     type_id: &str,
@@ -3982,6 +4012,7 @@ fn cameo(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
         SidebarAction::CameoPress {

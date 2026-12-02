@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::app::diagnostics::shell_capture::LiveOnlineConfig;
+use crate::app::strings::Strings;
 use crate::ui::wol_lobby;
 
 mod watch;
@@ -316,6 +317,7 @@ impl LiveRoundFlow {
         frontend: &FrontendState,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         rendered: PresentedShell,
     ) {
         if self.last_heartbeat.elapsed() < std::time::Duration::from_secs(10) {
@@ -366,7 +368,7 @@ impl LiveRoundFlow {
         let local = setup.and_then(|launch| launch.humans.get(launch.local_player_index));
         let local_row = local.and_then(|human| human.raw_slot_index);
         let local_start = local.map(|human| human.slot.start_position);
-        let accept_enabled = setup::view(renderer, frontend, match_state, process_assets)
+        let accept_enabled = setup::view(renderer, frontend, match_state, process_assets, strings)
             .map(|view| view.accept_enabled);
         let desired_start = self.config.as_ref().and_then(|config| config.start);
         let sim = match_state
@@ -497,6 +499,7 @@ impl LiveRoundFlow {
             &state.frontend,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
             rendered,
         );
         if self.profile.is_none()
@@ -705,7 +708,7 @@ impl LiveRoundFlow {
                     .and_then(|visit| visit.lobby())
                     .is_some_and(|lobby| lobby.ui.popup.is_some());
                 if open {
-                    let size = &state.renderer.gpu.config;
+                    let size = state.renderer.gpu.config();
                     let layout = crate::ui::shell::modal::wol_create_game_layout(
                         size.width as i32,
                         size.height as i32,
@@ -793,6 +796,7 @@ impl LiveRoundFlow {
                     &state.frontend,
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                 )
                 .context("AI Player dropdown view")?;
                 let row = view
@@ -953,7 +957,7 @@ impl LiveRoundFlow {
                     && run.room_returned(
                         &state.frontend,
                         &state.match_state.session,
-                        &state.process_assets,
+                        &state.strings,
                         host,
                         &mut self.route,
                         frame,

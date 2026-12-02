@@ -37,19 +37,13 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
     {
         return Ok(false);
     }
-    let campaign = campaign_room::publication(
-        state.platform.game_config.as_ref(),
-        &state.match_state.session,
-    )?;
+    let campaign =
+        campaign_room::publication(state.platform.game_config(), &state.match_state.session)?;
     if let Some(room) = &campaign {
-        campaign_room::verify_current(
-            state.platform.game_config.as_ref(),
-            &state.process_assets,
-            room,
-        )?;
+        campaign_room::verify_current(state.platform.game_config(), &state.process_assets, room)?;
     }
     let agreement = crate::app::shell_network_setup::agreement::local(
-        state.platform.game_config.as_ref(),
+        state.platform.game_config(),
         &state.match_state.session,
         &mut state.process_assets,
     )?;
@@ -78,7 +72,7 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
         },
         None => TaggedOptionsBody::Stock {
             random_map: crate::app::shell_network_setup::maps::host_generated_manifest(
-                state.platform.game_config.as_ref(),
+                state.platform.game_config(),
                 &state.frontend.multiplayer_shell_runtime,
                 &state.match_state.session,
             )?,
@@ -153,6 +147,7 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
                     &mut state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     true,
                 )?;
             }
@@ -418,7 +413,7 @@ fn apply_host_room(
                 .accept_campaign_room(Some(room.clone()), envelope.game_speed)?;
             state.match_state.session.set_network_start_seed(*seed)?;
             let verified = campaign_room::verify_current(
-                state.platform.game_config.as_ref(),
+                state.platform.game_config(),
                 &state.process_assets,
                 room,
             );
@@ -430,6 +425,7 @@ fn apply_host_room(
                 &mut state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 verified.is_ok(),
             )?;
         }
@@ -531,6 +527,7 @@ pub(super) fn receive_extended(
                     &mut state.frontend,
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &crate::i18n::tr("VERA:LanOptionsInvalid"),
                 );
                 super::App::apply_step(state, step);

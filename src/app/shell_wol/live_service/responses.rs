@@ -9,6 +9,7 @@ use super::{
     wire,
 };
 use crate::app::shell_network_setup::NetworkSetupEvent;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::app::{App, AppState};
 use crate::i18n::tr;
 use crate::ui::wol_account::AccountSuccess;
@@ -37,6 +38,7 @@ pub(super) fn apply_response(
                 &state.platform,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 service,
                 response,
@@ -94,14 +96,14 @@ pub(super) fn apply_response(
             if !generated_guest {
                 if let Some(token) = sign_in_token {
                     remember_sign_in(
-                        settings_dir(state.platform.game_config.as_ref()),
+                        settings_dir(state.platform.game_config()),
                         service,
                         &nickname,
                         token,
                     );
                 }
                 remember_online_name(
-                    state.platform.game_config.as_ref(),
+                    state.platform.game_config(),
                     &mut state.persistence.options_profile,
                     &nickname,
                 );
@@ -140,7 +142,7 @@ pub(super) fn apply_response(
             bad_credential,
         } if attempt == service.auth_attempt => {
             if bad_credential && service.signing_in_remembered {
-                forget_sign_in(settings_dir(state.platform.game_config.as_ref()), service);
+                forget_sign_in(settings_dir(state.platform.game_config()), service);
             }
             state.frontend.wol_account.password.clear();
             service_event(state, WolServiceEvent::Login(Err(0)));
@@ -154,6 +156,7 @@ pub(super) fn apply_response(
                     &state.platform.window,
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     &message,
                 );
@@ -175,6 +178,7 @@ pub(super) fn apply_response(
                     &state.platform.window,
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     &text,
                 );
@@ -188,6 +192,7 @@ pub(super) fn apply_response(
                     &state.platform.window,
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     &text,
                 );
@@ -206,6 +211,7 @@ pub(super) fn apply_response(
                 &mut state.frontend,
                 &state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 super::lobby::WatchListRefresh::Failed,
             );
@@ -224,7 +230,7 @@ pub(super) fn apply_response(
                 service.take_legacy_refusal(id, watches, || {
                     options(
                         &state.frontend,
-                        state.platform.game_config.as_ref(),
+                        state.platform.game_config(),
                         &state.match_state,
                         &state.process_assets,
                     )
@@ -255,6 +261,7 @@ pub(super) fn apply_response(
                         &state.platform.window,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &state.renderer,
                         &tr("VERA:WatchingNotTaken"),
                     );
@@ -269,6 +276,7 @@ pub(super) fn apply_response(
                         &state.platform.window,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &state.renderer,
                         &tr(key),
                     );
@@ -298,6 +306,7 @@ pub(super) fn apply_response(
                     &mut state.frontend,
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     refresh,
                 );
@@ -316,6 +325,7 @@ pub(super) fn apply_response(
                     &state.platform.window,
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     &tr("VERA:InvalidLobbyUpdate"),
                 );
@@ -352,6 +362,7 @@ pub(super) fn apply_response(
                         &mut state.frontend,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &state.renderer,
                         id,
                         failure.wol_code(),
@@ -368,6 +379,7 @@ pub(super) fn apply_response(
                     &mut state.frontend,
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     id,
                     failure.wol_code(),
@@ -383,6 +395,7 @@ pub(super) fn apply_response(
                     &mut state.frontend,
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     id,
                     failure.wol_code(),
@@ -415,6 +428,7 @@ pub(super) fn apply_response(
                     &state.platform.window,
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     &tr("VERA:CampaignRoomOnlineUnsupported"),
                 );
@@ -433,6 +447,7 @@ pub(super) fn apply_response(
                         &state.platform.window,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &state.renderer,
                         &tr(key),
                     );
@@ -442,6 +457,7 @@ pub(super) fn apply_response(
                         &state.platform.window,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &state.renderer,
                         &tr("VERA:OnlineRequestRefused"),
                     );
@@ -465,6 +481,7 @@ pub(super) fn apply_response(
                     &state.platform.window,
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     &tr("VERA:ChoicesRefused"),
                 );
@@ -511,6 +528,7 @@ pub(super) fn apply_response(
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &state.renderer,
                     );
                 } else if first_failure && failure != http::CommandFailure::AlreadyFinished {
@@ -519,6 +537,7 @@ pub(super) fn apply_response(
                         &state.platform.window,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &state.renderer,
                         &tr("VERA:FinishingPreviousMatch"),
                     );
@@ -541,6 +560,7 @@ pub(super) fn apply_response(
                         &state.platform.window,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &state.renderer,
                         &tr("VERA:OnlineRequestRefused"),
                     );
@@ -551,6 +571,7 @@ pub(super) fn apply_response(
                 &state.platform.window,
                 &state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 &tr("VERA:OnlineRequestRefused"),
             ),
@@ -559,18 +580,27 @@ pub(super) fn apply_response(
             if let Some((line, target, reply)) =
                 service.translations.reply(id, outcome, Instant::now())
             {
+                let mut sounds = UiSounds::default();
                 super::translation::show(
                     &mut state.frontend,
                     &state.platform,
                     &mut state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     &state.diag,
-                    &mut state.audio.sfx_player,
+                    &mut sounds,
                     &state.persistence,
                     line,
                     target,
                     &reply,
+                );
+                play_ui_sounds(
+                    &state.frontend,
+                    &state.match_state,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    sounds,
                 );
             }
         }
@@ -578,7 +608,7 @@ pub(super) fn apply_response(
             if let Ok(AccountSuccess::Deleted(name)) = &answer {
                 forget_deleted_account(
                     &mut state.frontend,
-                    state.platform.game_config.as_ref(),
+                    state.platform.game_config(),
                     &mut state.persistence.options_profile,
                     &service.lobby,
                     name,
@@ -598,6 +628,7 @@ pub(super) fn apply_response(
             &state.platform.window,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
             &tr(label),
         ),
@@ -606,6 +637,7 @@ pub(super) fn apply_response(
             &state.platform.window,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
             &tr("VERA:OnlineNotResponding"),
         ),
@@ -614,6 +646,7 @@ pub(super) fn apply_response(
             &state.platform.window,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
             &tr("VERA:OnlineRespondingAgain"),
         ),
@@ -651,7 +684,7 @@ pub(super) fn apply_response(
                 && !super::service::show_text_box(
                     &mut state.frontend,
                     &state.platform.window,
-                    &state.process_assets,
+                    &state.strings,
                     &text,
                 )
             {
@@ -660,6 +693,7 @@ pub(super) fn apply_response(
                     &state.platform.window,
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     &text,
                 );

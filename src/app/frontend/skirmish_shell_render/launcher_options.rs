@@ -11,9 +11,9 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::movie_backdrop::{WidePage, beside_panel};
 use crate::render::bit_font::BitFont;
@@ -47,7 +47,7 @@ pub(crate) fn paint_page(
     bit_font: &BitFont,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     dialog: &OptionsDialogState,
     scale: ShellScale,
     column: ColumnArt,
@@ -77,7 +77,7 @@ pub(crate) fn paint_page(
             bit_font,
             frontend,
             match_state,
-            process_assets,
+            strings,
             gui,
             panel,
             scale,
@@ -106,7 +106,7 @@ pub(crate) fn paint_page(
                 bit_font,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 None,
                 gui,
                 node,
@@ -127,7 +127,7 @@ pub(crate) fn paint_options_settings(
     bit_font: &BitFont,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     layout: &LauncherOptionsLayout,
     settings: &OptionsDialogState,
 ) {
@@ -137,7 +137,7 @@ pub(crate) fn paint_options_settings(
         bit_font,
         frontend,
         match_state,
-        process_assets,
+        strings,
         settings,
         layout.scale,
         ColumnArt::Hidden,
@@ -222,7 +222,7 @@ pub(crate) fn render_launcher_options(
     renderer: &mut RendererState,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
@@ -276,7 +276,7 @@ pub(crate) fn render_launcher_options(
             .options_dialog
             .as_ref()
             .and_then(|dialog| dialog.shell_status_help())
-            .map(|key| process_assets.csf_text(key))
+            .map(|key| strings.text(key))
             .unwrap_or_default();
         let status = crate::app::frontend::menu_page_render::paint_shell_status_line(
             &mut frontend.shell_status_line,
@@ -337,7 +337,7 @@ pub(crate) fn render_launcher_options(
         &renderer.bit_font,
         frontend,
         match_state,
-        process_assets,
+        strings,
         [heading, status],
         scale,
     );
@@ -354,7 +354,7 @@ pub(crate) fn render_launcher_options(
             &renderer.bit_font,
             frontend,
             match_state,
-            process_assets,
+            strings,
             dialog,
             scale,
             column,

@@ -94,7 +94,7 @@ impl WindowUi {
         view: &wgpu::TextureView,
     ) -> WindowPass<'a> {
         let gpu = &renderer.gpu;
-        let window = (gpu.config.width, gpu.config.height);
+        let window = (gpu.config().width, gpu.config().height);
         let camera = CameraUniform {
             screen_size: [window.0 as f32, window.1 as f32],
             camera_pos: [0.0; 2],
@@ -105,7 +105,7 @@ impl WindowUi {
             native_z_origin_y: 0.0,
             native_z_pan: 0.0,
         };
-        gpu.queue
+        gpu.queue()
             .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&camera));
         let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Window UI"),
@@ -119,7 +119,7 @@ impl WindowUi {
                 },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &renderer.depth_view,
+                view: renderer.depth_target.view(),
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(1.0),
                     store: wgpu::StoreOp::Discard,

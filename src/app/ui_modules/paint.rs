@@ -192,6 +192,7 @@ pub(crate) fn build(state: &mut AppState) {
     let AppState {
         renderer,
         process_assets,
+        strings,
         match_state,
         ..
     } = state;
@@ -226,7 +227,7 @@ pub(crate) fn build(state: &mut AppState) {
     }
     let art = Some(ui.art.art());
     let font = &renderer.bit_font;
-    let csf = process_assets.csf.as_ref();
+    let csf = strings.table();
     let measure = FrameMeasure {
         font,
         csf,

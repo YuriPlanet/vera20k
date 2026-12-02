@@ -8,9 +8,9 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::sim_host::{SimHost, SimWrite};
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::UiSounds;
 use crate::map::entities::EntityCategory;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::intern::InternedId;
@@ -45,8 +45,8 @@ pub(crate) fn queue_build_by_type(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     type_id: &str,
     repeat: u32,
@@ -62,8 +62,8 @@ pub(crate) fn queue_build_by_type(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
+            strings,
+            sounds,
             persistence,
             &owner,
             Command::QueueProduction {
@@ -85,8 +85,8 @@ pub(crate) fn suspend_build(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     type_id: &str,
 ) {
@@ -109,8 +109,8 @@ pub(crate) fn suspend_build(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
+            strings,
+            sounds,
             persistence,
             &owner,
             Command::SynchronizedRecord { record },
@@ -129,8 +129,8 @@ pub(crate) fn cancel_build_by_type(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     type_id: &str,
     all: bool,
@@ -145,8 +145,8 @@ pub(crate) fn cancel_build_by_type(
         diag,
         frontend,
         match_state,
-        process_assets,
-        sfx_player,
+        strings,
+        sounds,
         persistence,
         &owner,
         Command::CancelProductionByType {
@@ -462,8 +462,8 @@ pub(crate) fn try_repair_sell_mode_click(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) -> bool {
     let repair = match_state
@@ -513,8 +513,8 @@ pub(crate) fn try_repair_sell_mode_click(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
+            strings,
+            sounds,
             persistence,
             &owner,
             payload,
@@ -551,8 +551,8 @@ pub(crate) fn try_repair_sell_mode_click(
                     diag,
                     frontend,
                     match_state,
-                    process_assets,
-                    sfx_player,
+                    strings,
+                    sounds,
                     persistence,
                     &command_owner,
                     payload,
@@ -572,8 +572,8 @@ pub(crate) fn place_ready_building_at_cell(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     type_id: &str,
     cursor_cell: (u16, u16),
@@ -657,8 +657,8 @@ pub(crate) fn place_ready_building_at_cell(
         diag,
         frontend,
         match_state,
-        process_assets,
-        sfx_player,
+        strings,
+        sounds,
         persistence,
         &owner,
         Command::PlaceReadyBuilding {
@@ -1364,8 +1364,8 @@ pub(crate) fn schedule_command(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     owner: &str,
     payload: Command,
@@ -1382,8 +1382,8 @@ pub(crate) fn schedule_command(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
+            strings,
+            sounds,
             persistence,
         );
     }
@@ -1395,8 +1395,8 @@ pub(super) fn selection_input_has_capacity(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     count: usize,
 ) -> bool {
@@ -1411,8 +1411,8 @@ pub(super) fn selection_input_has_capacity(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
+            strings,
+            sounds,
             persistence,
         );
     }

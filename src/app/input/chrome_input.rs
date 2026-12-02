@@ -42,6 +42,7 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use crate::app::ui_sound::{UiSound, play_ui_sounds};
 use vera20k_gui::{
     DialogId, Gui, InputEvent, InputResult, MouseButton as GuiButton, NodeId, NodeKind, Prop, Rect,
     Refused, UiEvent, Value,
@@ -61,7 +62,7 @@ use crate::app::presentation::sidebar_render::current_sidebar_view;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::strings::Strings;
 use crate::render::retained_hud::PICTURE;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::sidebar::{self, SidebarAction, SidebarPart, SidebarTab, SidebarView};
@@ -610,7 +611,7 @@ fn layout_rects(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
 ) -> Vec<Option<Rect>> {
     crate::app::presentation::layout_parts::placed(
@@ -618,7 +619,7 @@ fn layout_rects(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
     )
     .iter()
@@ -699,7 +700,7 @@ fn sync_key(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
 ) -> SyncKey {
     let presentation = &match_state.match_presentation;
@@ -727,7 +728,7 @@ fn sync_key(
             renderer,
             frontend,
             match_state,
-            process_assets,
+            strings,
             persistence,
         ),
         layout_parts: layout_parts(&match_state.match_presentation),
@@ -742,7 +743,7 @@ fn sync(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     force: bool,
 ) -> bool {
@@ -759,7 +760,7 @@ fn sync(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
     );
     let changed = !built || presentation.in_game_chrome.key.as_ref() != Some(&key);
@@ -1003,7 +1004,7 @@ pub(crate) fn mouse_button(
         &state.renderer,
         &state.frontend,
         &mut state.match_state,
-        &state.process_assets,
+        &state.strings,
         &state.persistence,
         true,
     ) {
@@ -1051,6 +1052,7 @@ pub(crate) fn mouse_button(
             &mut state.frontend,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             &mut state.audio,
             &mut state.persistence,
             node,
@@ -1073,7 +1075,7 @@ pub(crate) fn refresh(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
 ) -> bool {
     sync(
@@ -1081,7 +1083,7 @@ pub(crate) fn refresh(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
         true,
     )
@@ -1093,7 +1095,7 @@ pub(crate) fn refresh_pointer(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
 ) {
     if !crate::app::input::campaign_input::is_locked(match_state) {
@@ -1102,7 +1104,7 @@ pub(crate) fn refresh_pointer(
             renderer,
             frontend,
             match_state,
-            process_assets,
+            strings,
             persistence,
             false,
         );
@@ -1203,40 +1205,6 @@ fn apply_cameo_hover_tooltip(presentation: &mut MatchPresentationState, before: 
     }
 }
 
-/// [AudioVisual] GUITabSound — played on every consumed tab click, including
-/// a click on the tab that is already active (Sidebar Action `0x006A7A66`).
-fn play_gui_tab_sound(
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-) {
-    crate::app::App::play_shell_rules_sound(
-        frontend,
-        match_state,
-        process_assets,
-        sfx_player,
-        |rules| rules.general.gui_tab_sound.as_deref(),
-    );
-}
-
-/// [AudioVisual] GUIMainButtonSound — the in-game Repair/Sell toggle click
-/// sound (the same event the main-menu shell buttons play).
-pub(crate) fn play_gui_main_button_sound(
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-) {
-    crate::app::App::play_shell_rules_sound(
-        frontend,
-        match_state,
-        process_assets,
-        sfx_player,
-        |rules| rules.general.gui_main_button_sound.as_deref(),
-    );
-}
-
 /// Map a fired control id onto the existing app actions; `right` is the
 /// right-release (or right-press) marker, which a right-click scrolls with
 /// identically (study §2.2: `key & ~0x4000`). The retained sidebar view the
@@ -1248,7 +1216,8 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
         &state.diag,
         &mut state.frontend,
         &mut state.match_state,
-        &mut state.process_assets,
+        &state.process_assets,
+        &mut state.strings,
         &mut state.audio,
         &mut state.persistence,
         id,
@@ -1299,15 +1268,19 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &mut state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &mut state.audio,
                 &mut state.persistence,
                 SidebarAction::SelectTab(tab),
             );
-            play_gui_tab_sound(
+            // [AudioVisual] GUITabSound, on every consumed tab click, the
+            // active tab's included (Sidebar Action `0x006A7A66`).
+            play_ui_sounds(
                 &state.frontend,
                 &state.match_state,
                 &state.process_assets,
                 &mut state.audio.sfx_player,
+                UiSound::GuiTab.into(),
             );
         }
         ID_DIPLOMACY => {
@@ -1318,6 +1291,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &mut state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &mut state.audio,
                 &mut state.persistence,
                 SidebarAction::OpenDiplomacy,
@@ -1331,6 +1305,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &mut state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &mut state.audio,
                 &mut state.persistence,
                 SidebarAction::OpenPauseMenu,
@@ -1344,15 +1319,19 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &mut state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &mut state.audio,
                 &mut state.persistence,
                 SidebarAction::ToggleRepairMode,
             );
-            play_gui_main_button_sound(
+            // [AudioVisual] GUIMainButtonSound: the Repair/Sell toggle clicks
+            // as the main-menu shell buttons do.
+            play_ui_sounds(
                 &state.frontend,
                 &state.match_state,
                 &state.process_assets,
                 &mut state.audio.sfx_player,
+                UiSound::GuiMainButton.into(),
             );
         }
         ID_SELL => {
@@ -1363,15 +1342,17 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &mut state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &mut state.audio,
                 &mut state.persistence,
                 SidebarAction::ToggleSellMode,
             );
-            play_gui_main_button_sound(
+            play_ui_sounds(
                 &state.frontend,
                 &state.match_state,
                 &state.process_assets,
                 &mut state.audio.sfx_player,
+                UiSound::GuiMainButton.into(),
             );
         }
         // One page per click (mask 0x55 has no held bits ⇒ no repeat).
@@ -1386,18 +1367,17 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 side2_tiles,
                 side2_tiles,
             );
-            crate::app::App::play_shell_rules_sound(
+            let sound = if queued {
+                UiSound::GuiTab
+            } else {
+                UiSound::Scold
+            };
+            play_ui_sounds(
                 &state.frontend,
                 &state.match_state,
                 &state.process_assets,
                 &mut state.audio.sfx_player,
-                |rules| {
-                    if queued {
-                        rules.general.gui_tab_sound.as_deref()
-                    } else {
-                        rules.general.scold_sound.as_deref()
-                    }
-                },
+                sound.into(),
             );
         }
         // Cameo press (A2): map the fired id back to its SidebarItem and run the
@@ -1419,6 +1399,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                     &mut state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &mut state.audio,
                     &mut state.persistence,
                     action,
@@ -1441,6 +1422,7 @@ fn apply_sw(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut crate::app::audio_runtime::AppAudioRuntime,
     persistence: &mut PersistenceState,
     node: NodeId,
@@ -1452,11 +1434,12 @@ fn apply_sw(
     if node == nodes.sw_toggle {
         if !right {
             crate::app::presentation::sw_sidebar::toggle(&mut match_state.match_presentation);
-            play_gui_main_button_sound(
+            play_ui_sounds(
                 frontend,
                 match_state,
                 process_assets,
                 &mut audio.sfx_player,
+                UiSound::GuiMainButton.into(),
             );
         }
         return true;
@@ -1478,6 +1461,7 @@ fn apply_sw(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             SidebarAction::SuperWeaponPress { section, right },
@@ -1494,6 +1478,7 @@ fn apply_sw(
     _: &mut FrontendState,
     _: &mut MatchState,
     _: &ProcessAssets,
+    _: &Strings,
     _: &mut crate::app::audio_runtime::AppAudioRuntime,
     _: &mut PersistenceState,
     _: NodeId,

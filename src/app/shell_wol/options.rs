@@ -16,6 +16,8 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_main_menu::ClientStep;
 use crate::app::shell_wol::WolVisit;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::app::{App, AppState};
 use crate::render::gpu::GpuContext;
 use crate::ui::chat_translation::ChatTranslation;
@@ -85,6 +87,7 @@ fn page_mut(wol: Option<&mut WolVisit>) -> Option<&mut WolOptionsPage> {
 pub(crate) fn commit_open(
     frontend: &mut FrontendState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
     audio: &AppAudioRuntime,
@@ -105,13 +108,7 @@ pub(crate) fn commit_open(
         crate::ui::wol_options::DIALOG,
     );
     frontend.shell_controller.reset_to(DIALOG);
-    sync_gui(
-        frontend,
-        process_assets,
-        &renderer.gpu,
-        options_profile,
-        audio,
-    );
+    sync_gui(frontend, strings, &renderer.gpu, options_profile, audio);
 }
 
 /// `0x2BC`'s teardown has run (`CloseAndPop`). The caller re-shows the
@@ -163,12 +160,13 @@ pub(crate) fn commit_close(
 pub(crate) fn commit_open_sound(
     frontend: &mut FrontendState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
     audio: &AppAudioRuntime,
 ) {
     let positions = crate::app::input::sound::volume_positions(options_profile);
-    let sliders_enabled = audio.launcher_audio_available;
+    let sliders_enabled = audio.launcher_audio_available();
     let Some(page) = page_mut(frontend.wol.as_mut()) else {
         return;
     };
@@ -176,20 +174,14 @@ pub(crate) fn commit_open_sound(
     page.sound = Some((positions, sliders_enabled));
     super::leaf::open_art(frontend, process_assets, renderer, SHELL_SOUND_PAGE.dialog);
     frontend.shell_controller.reset_to(SHELL_SOUND_PAGE.dialog);
-    sync_gui(
-        frontend,
-        process_assets,
-        &renderer.gpu,
-        options_profile,
-        audio,
-    );
+    sync_gui(frontend, strings, &renderer.gpu, options_profile, audio);
 }
 
 /// `0xD6`'s teardown has run: `ShowWindow(0x2BC, 5)` (it slides in again)
 /// and `0x0072B930` frees the Sound Options art.
 pub(crate) fn commit_sound_back(
     frontend: &mut FrontendState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     gpu: &GpuContext,
     options_profile: &RetailOptionsProfile,
     audio: &AppAudioRuntime,
@@ -199,7 +191,7 @@ pub(crate) fn commit_sound_back(
         page.sound = None;
     }
     frontend.shell_controller.reset_to(DIALOG);
-    sync_gui(frontend, process_assets, gpu, options_profile, audio);
+    sync_gui(frontend, strings, gpu, options_profile, audio);
 }
 
 /// A control's action; a close or Sound Options' slide is the returned
@@ -219,7 +211,7 @@ fn dispatch(
                 Box::new(move |state: &mut AppState| {
                     crate::app::shell_wol::options::commit_close(
                         &mut state.frontend,
-                        state.platform.game_config.as_ref(),
+                        state.platform.game_config(),
                         &mut state.persistence.options_profile,
                         &mut state.audio,
                         Some((staged, translate)),
@@ -233,7 +225,7 @@ fn dispatch(
                 Box::new(move |state: &mut AppState| {
                     crate::app::shell_wol::options::commit_close(
                         &mut state.frontend,
-                        state.platform.game_config.as_ref(),
+                        state.platform.game_config(),
                         &mut state.persistence.options_profile,
                         &mut state.audio,
                         None,
@@ -254,6 +246,7 @@ fn dispatch(
                     crate::app::shell_wol::options::commit_open_sound(
                         &mut state.frontend,
                         &state.process_assets,
+                        &state.strings,
                         &state.renderer,
                         &state.persistence.options_profile,
                         &state.audio,
@@ -336,14 +329,14 @@ pub(crate) fn sound_positions(frontend: &FrontendState) -> Option<[u8; 3]> {
 /// once, and puts them on the current layout.
 pub(crate) fn sync_gui(
     frontend: &mut FrontendState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     gpu: &GpuContext,
     options_profile: &RetailOptionsProfile,
     audio: &AppAudioRuntime,
 ) {
     let options = layout(frontend.wol.as_ref(), gpu);
     let sound = sound_layout(gpu);
-    let off = process_assets.csf.as_ref().map_or_else(
+    let off = strings.table().map_or_else(
         || TRANSLATE_OFF_KEY.to_owned(),
         |csf| csf.text(TRANSLATE_OFF_KEY).into_owned(),
     );
@@ -353,7 +346,7 @@ pub(crate) fn sync_gui(
     let audio = modern(frontend.wol.as_ref()).then(|| {
         (
             crate::app::input::sound::volume_positions(options_profile),
-            audio.launcher_audio_available,
+            audio.launcher_audio_available(),
         )
     });
     let Some(WolPage::Options(page)) = frontend.wol.as_ref().map(|visit| &visit.page) else {
@@ -402,12 +395,12 @@ fn handle_events(state: &mut AppState) {
         let gui = state.frontend.shell_controller.gui();
         match event {
             PageEvent::Cue(cue) => {
-                App::play_page_cue(
+                play_ui_sounds(
                     &state.frontend,
                     &state.match_state,
                     &state.process_assets,
                     &mut state.audio.sfx_player,
-                    cue,
+                    UiSound::from(cue).into(),
                 );
                 if matches!(cue, PageCue::ComboOpen | PageCue::ComboClose) {
                     state.frontend.shell_status_line.repaint();
@@ -416,9 +409,6 @@ fn handle_events(state: &mut AppState) {
             PageEvent::Activated(id) if on_sound && id == SHELL_SOUND_PAGE.back.id => {
                 let positions = sound::shell_sound_positions(gui, root);
                 crate::app::input::sound::apply_back_volumes(
-                    &state.frontend,
-                    &state.match_state,
-                    &state.process_assets,
                     &mut state.audio,
                     &mut state.persistence.options_profile,
                     positions,
@@ -429,7 +419,7 @@ fn handle_events(state: &mut AppState) {
                     |state| {
                         crate::app::shell_wol::options::commit_sound_back(
                             &mut state.frontend,
-                            &state.process_assets,
+                            &state.strings,
                             &state.renderer.gpu,
                             &state.persistence.options_profile,
                             &state.audio,
@@ -439,14 +429,20 @@ fn handle_events(state: &mut AppState) {
             }
             _ if on_sound => {
                 if let Some((id, volume)) = sound::shell_sound_volume(&event) {
+                    let mut sounds = UiSounds::default();
                     crate::app::input::sound::apply_slider_volume(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
                         &mut state.audio,
+                        &mut sounds,
                         &mut state.persistence.options_profile,
                         id,
                         volume,
+                    );
+                    play_ui_sounds(
+                        &state.frontend,
+                        &state.match_state,
+                        &state.process_assets,
+                        &mut state.audio.sfx_player,
+                        sounds,
                     );
                 }
             }
@@ -462,7 +458,7 @@ fn handle_events(state: &mut AppState) {
                 {
                     let step = dispatch(
                         &mut state.frontend,
-                        state.platform.game_config.as_ref(),
+                        state.platform.game_config(),
                         &mut state.persistence.options_profile,
                         &mut state.audio,
                         action,
@@ -471,16 +467,22 @@ fn handle_events(state: &mut AppState) {
                         App::apply_step(state, step);
                     }
                 } else if modern && let Some((id, volume)) = sound::shell_sound_volume(&event) {
+                    let mut sounds = UiSounds::default();
                     crate::app::input::sound::apply_slider_volume(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
                         &mut state.audio,
+                        &mut sounds,
                         &mut state.persistence.options_profile,
                         id,
                         volume,
                     );
-                    if let Some(config) = state.platform.game_config.as_ref()
+                    play_ui_sounds(
+                        &state.frontend,
+                        &state.match_state,
+                        &state.process_assets,
+                        &mut state.audio.sfx_player,
+                        sounds,
+                    );
+                    if let Some(config) = state.platform.game_config()
                         && let Err(error) =
                             profile_file::update(config.paths.settings_dir(), |input| {
                                 transform_lobby_volumes(input, &state.persistence.options_profile)
@@ -498,7 +500,7 @@ pub(super) fn cursor_moved(state: &mut AppState) {
     let (x, y) = state.match_state.input.cursor_px();
     sync_gui(
         &mut state.frontend,
-        &state.process_assets,
+        &state.strings,
         &state.renderer.gpu,
         &state.persistence.options_profile,
         &state.audio,
@@ -512,7 +514,7 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
     let (x, y) = state.match_state.input.cursor_px();
     sync_gui(
         &mut state.frontend,
-        &state.process_assets,
+        &state.strings,
         &state.renderer.gpu,
         &state.persistence.options_profile,
         &state.audio,

@@ -9,9 +9,9 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::presentation::state::MatchPresentationState;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::rules::phobos_sw_sidebar::SuperWeaponSidebarUi;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;
@@ -138,7 +138,7 @@ pub(crate) fn plan(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     owner: InternedId,
     views: &[SuperWeaponView],
@@ -201,7 +201,7 @@ pub(crate) fn plan(
     let owner_mask = owner_house_mask(sim, rules, &owner);
     let selected = select(
         rules,
-        process_assets.csf.as_ref(),
+        strings.table(),
         sim.interner(),
         views,
         owner_mask,

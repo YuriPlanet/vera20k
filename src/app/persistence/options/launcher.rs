@@ -15,6 +15,8 @@ use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::ui::main_menu_dialogs::options::{
     LauncherCheckboxId as C, LauncherOptionsEvent, LauncherOptionsLabels, LauncherOptionsPacked,
     LauncherOptionsValues, LauncherParentResult, LauncherTrackbarId as S, OptionsDialogState, ROWS,
@@ -151,11 +153,14 @@ pub(crate) fn dispatch_launcher_preview_event(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &mut ProcessAssets,
+    strings: &mut Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
     event: LauncherOptionsEvent,
 ) {
     use LauncherOptionsEvent as E;
+    // A preview's beep, played as its event ends.
+    let mut sounds = UiSounds::default();
     let profile = &mut persistence.options_profile;
     match event {
         E::ZoomSelected(zoom) => {
@@ -194,16 +199,11 @@ pub(crate) fn dispatch_launcher_preview_event(
         // The open Options page reads its captions again once the events
         // have run.
         E::LanguageSelected(tag) => {
-            if crate::app::shell_main_menu::use_language(
-                frontend,
-                match_state,
-                process_assets,
-                &tag,
-            ) {
+            if crate::app::shell_main_menu::use_language(frontend, match_state, strings, &tag) {
                 persistence.options_profile.language = Some(tag);
             }
         }
-        E::SetWindowSizeRequested => App::restore_launch_window(platform),
+        E::SetWindowSizeRequested => platform.restore_launch_window(),
         // The in-game menu opens these dialogs, and starts the layout edit
         // mode, itself (`app::input::pause_menu`).
         E::InGameKeyboardRequested | E::InGameSoundRequested | E::EditLayoutRequested => {}
@@ -221,6 +221,7 @@ pub(crate) fn dispatch_launcher_preview_event(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 persistence,
                 id,
                 on,
@@ -230,36 +231,34 @@ pub(crate) fn dispatch_launcher_preview_event(
         // atlas that reads them.
         E::HouseColorStrengthChanged(strength) => profile.house_color_strength = strength,
         E::ScorePreview(volume) => apply_volume(
-            frontend,
-            match_state,
-            process_assets,
             audio,
+            &mut sounds,
             &mut persistence.options_profile,
             AudioVolume::Score,
             volume,
-            true,
         ),
         E::SoundPreview(volume) => apply_volume(
-            frontend,
-            match_state,
-            process_assets,
             audio,
+            &mut sounds,
             &mut persistence.options_profile,
             AudioVolume::Sound,
             volume,
-            true,
         ),
         E::VoicePreview(volume) => apply_volume(
-            frontend,
-            match_state,
-            process_assets,
             audio,
+            &mut sounds,
             &mut persistence.options_profile,
             AudioVolume::Voice,
             volume,
-            true,
         ),
     }
+    play_ui_sounds(
+        frontend,
+        match_state,
+        process_assets,
+        &mut audio.sfx_player,
+        sounds,
+    );
 }
 
 /// A VERA box's change beyond the profile value it stores.
@@ -269,6 +268,7 @@ fn apply_box(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &mut ProcessAssets,
+    strings: &mut Strings,
     persistence: &PersistenceState,
     id: C,
     on: bool,
@@ -295,10 +295,7 @@ fn apply_box(
             match_state,
             persistence,
         ),
-        C::LockCursor => {
-            platform.cursor_confined = on;
-            crate::app::input::cursor::apply_cursor_confinement(platform);
-        }
+        C::LockCursor => platform.choose_cursor_lock(on),
         C::VeraIcon => show_vera_icon(platform, &persistence.options_profile, on),
         C::VSync => {
             App::sync_present_mode(platform, &mut renderer.gpu, &persistence.options_profile)
@@ -311,11 +308,7 @@ fn apply_box(
         // titles follow, as on a language change.
         C::ShowStringKeys => {
             crate::i18n::set_show_string_keys(on);
-            crate::app::shell_main_menu::refresh_string_key_labels(
-                frontend,
-                match_state,
-                process_assets,
-            );
+            crate::app::shell_main_menu::refresh_string_key_labels(frontend, match_state, strings);
         }
         // A rule switch, as Terrain Deformation is: the next offline
         // scenario's rules read it, so a running match keeps what it started
@@ -348,8 +341,7 @@ fn show_vera_icon(
         return;
     }
     let ra2_dir = platform
-        .game_config
-        .as_ref()
+        .game_config()
         .map(|config| config.paths.ra2_dir.as_path());
     if let Some(icon) = crate::app::window_icon::WindowIcon::chosen(vera_icon, ra2_dir) {
         icon.show_on(&platform.window);
@@ -453,6 +445,7 @@ pub(crate) fn dispatch_launcher_parent_result(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
     dialog: OptionsDialogState,
@@ -480,6 +473,7 @@ pub(crate) fn dispatch_launcher_parent_result(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 audio,
                 persistence,
                 KeyboardParent::Launcher,
@@ -492,6 +486,7 @@ pub(crate) fn dispatch_launcher_parent_result(
                     renderer,
                     frontend,
                     process_assets,
+                    strings,
                     audio,
                     &persistence.options_profile,
                 );
@@ -501,7 +496,7 @@ pub(crate) fn dispatch_launcher_parent_result(
         // Mods page, whose Back builds the parent again.
         LauncherParentResult::Mods => {
             super::persist_options_profile(platform, &persistence.options_profile);
-            App::open_mods_page(platform.game_config.as_ref(), &renderer.gpu, frontend);
+            App::open_mods_page(platform.game_config(), &renderer.gpu, frontend);
         }
     }
 }

@@ -58,20 +58,24 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::StructureNavigationCells;
+use crate::sim::world::WorldMap;
 use crate::sim::world::cell_objects;
 use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::lifecycle::discover_techno;
 use crate::sim::world::native_cell_content;
 use crate::sim::world::next_cell_object;
 use crate::sim::world::object_coords_cell;
 use crate::sim::world::publish_recalculated_cells;
 use crate::sim::world::rebuild_dynamic_navigation;
+use crate::sim::world::{CallFollowUp, Teardown};
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// Building+0x584 (Special) holds the powered anim, Building+0x588
@@ -814,7 +818,7 @@ impl Simulation {
     /// RESIDUAL: an explicit `FirestormWarhead=none` passes a null warhead
     /// natively; VERA drops the hit (as for every null warhead, see
     /// `combat::receiver_call`) and still shows the anim.
-    fn ares_immolate_victim(
+    pub(crate) fn ares_immolate_victim(
         &mut self,
         owner: InternedId,
         victim: u64,
@@ -962,53 +966,52 @@ fn ares_immolate_bullet(
     }
 }
 
-impl Simulation {
-    /// Ares FootClass_Update (`10014BA0`, hook `0x4DA53E`), the firestorm
-    /// arm ahead of the tiberium heal: while any firestorm is up, a live
-    /// Foot that burns ([`Self::ares_firestorm_burns`]) standing in the cell
-    /// of an active firestorm wall (of any House) is immolated. Returns
-    /// whether a bridge changed.
-    pub(crate) fn ares_foot_firestorm(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        if !self.ares_firestorm.any_active()
-            || !ares_firestorm_burns(&self.substrate.entities, &self.interner, id, rules)
-        {
-            return false;
-        }
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        if !entity.is_object_alive() {
-            return false;
-        }
-        let Some(wall) = ares_cell_building(
-            &self.substrate.occupancy,
-            self.map.resolved_terrain.as_ref(),
-            i32::from(entity.position.rx()),
-            i32::from(entity.position.ry()),
-        ) else {
-            return false;
-        };
-        if !ares_is_active_firestorm_wall(
-            &self.substrate.entities,
-            &self.interner,
-            &self.ares_firestorm,
-            wall,
-            None,
-            rules,
-        ) {
-            return false;
-        }
-        let Some(owner) = self.substrate.entities.get(wall).map(GameEntity::owner) else {
-            return false;
-        };
-        self.ares_immolate_victim(owner, id, rules, registry, effects)
+/// Ares FootClass_Update (`10014BA0`, hook `0x4DA53E`), the firestorm
+/// arm ahead of the tiberium heal: while any firestorm is up, a live
+/// Foot that burns ([`ares_firestorm_burns`]) standing in the cell of an
+/// active firestorm wall (of any House) is immolated, the arm's last act,
+/// left for the world caller ([`CallFollowUp::ImmolateVictim`]). A
+/// bridge the burn changes reaches the frame's end through the damage
+/// commit's navigation request.
+pub(crate) fn ares_foot_firestorm(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    map: &WorldMap,
+    ares_firestorm: &crate::sim::ares_firestorm::FirestormHouses,
+    id: u64,
+    rules: &RuleSet,
+    registry: bool,
+) {
+    if !ares_firestorm.any_active() || !ares_firestorm_burns(entities, interner, id, rules) {
+        return;
     }
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    if !entity.is_object_alive() {
+        return;
+    }
+    let Some(wall) = ares_cell_building(
+        occupancy,
+        map.resolved_terrain.as_ref(),
+        i32::from(entity.position.rx()),
+        i32::from(entity.position.ry()),
+    ) else {
+        return;
+    };
+    if !ares_is_active_firestorm_wall(entities, interner, ares_firestorm, wall, None, rules) {
+        return;
+    }
+    let Some(owner) = entities.get(wall).map(GameEntity::owner) else {
+        return;
+    };
+    call_follow_ups.push(CallFollowUp::ImmolateVictim {
+        owner,
+        victim: id,
+        registry,
+    });
 }
 
 /// Ares BuildingClass_ReceiveDamage_FSW (`10014A90`, hook `0x4423E7`),
@@ -1193,78 +1196,89 @@ pub(crate) fn ares_fire_at_firestorm(
     }
 }
 
-impl Simulation {
-    /// Ares BulletClass_SetMovement_Obstacle (`1001A940`, hook `0x4688BD`),
-    /// the firestorm arm ahead of the obstacle walk of an `Inviso=` bullet's
-    /// BulletClass::Fire: an active firestorm wall not of its firer's House
-    /// between its Location and `placement` (whatever its type's
-    /// `IgnoresFirestorm=`) burns it at that cell's centre, on the cell's
-    /// floor, and UnInits it without a detonation (`0x468A3F`). Returns
-    /// whether it burnt.
-    pub(crate) fn ares_inviso_firestorm(
-        &mut self,
-        bullet: u64,
-        placement: ProjectileCoord,
-        rules: &RuleSet,
-    ) -> bool {
-        let Some(origin) = self.projectiles.get(bullet).map(|bullet| bullet.position()) else {
-            return false;
-        };
-        let house = ares_bullet_house(&self.substrate.entities, &self.projectiles, bullet);
-        let Some((x, y)) = ares_find_first_firestorm(
-            &self.substrate.occupancy,
-            &self.substrate.entities,
-            &self.interner,
-            self.map.resolved_terrain.as_ref(),
-            &self.ares_firestorm,
-            origin,
-            placement,
-            house,
-            rules,
-        ) else {
-            return false;
-        };
-        // SetLocation at the cell centre, Z MapClass::GetCellFloorHeight
-        // (`0x00578080`); the UnInit follows, so only the burn reads it.
-        let centre = ProjectileCoord::new(x * 256 + 128, y * 256 + 128, 0);
-        let floor = crate::sim::projectile::projectile_ground_z(
-            self.map.resolved_terrain.as_ref(),
-            &effective_shared_cell_dummy(
-                self.map.resolved_terrain.as_ref(),
-                &self.map.shared_cell_dummy,
-            ),
-            centre,
-        );
-        let at = ProjectileCoord::new(centre.x, centre.y, floor);
-        ares_immolate_bullet(
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &mut self.terrain_objects,
-            &self.ore_growth_config,
-            &mut self.ore_growth_state,
-            &self.session,
-            &mut self.scenario_rng,
-            &mut self.native_unique_ids,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &mut self.projectiles,
-            &mut self.waves,
-            &mut self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            &mut self.map.overlay_grid,
-            &mut self.map.smudge_grid,
-            &mut self.dirty_cells,
-            &mut self.alpha_shapes,
-            bullet,
-            at,
-            rules,
-        );
-        let retired =
-            self.retire_non_entity_object(bullet, crate::sim::world::UninitContext::new(rules));
-        debug_assert!(retired);
-        true
-    }
+/// Ares BulletClass_SetMovement_Obstacle (`1001A940`, hook `0x4688BD`),
+/// the firestorm arm ahead of the obstacle walk of an `Inviso=` bullet's
+/// BulletClass::Fire: an active firestorm wall not of its firer's House
+/// between its Location and `placement` (whatever its type's
+/// `IgnoresFirestorm=`) burns it at that cell's centre, on the cell's
+/// floor, and UnInits it without a detonation (`0x468A3F`). Returns
+/// whether it burnt.
+pub(crate) fn ares_inviso_firestorm(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    ares_firestorm: &crate::sim::ares_firestorm::FirestormHouses,
+    alpha_shapes: &mut AlphaShapes,
+    bullet: u64,
+    placement: ProjectileCoord,
+    rules: &RuleSet,
+) -> bool {
+    let Some(origin) = projectiles.get(bullet).map(|bullet| bullet.position()) else {
+        return false;
+    };
+    let house = ares_bullet_house(&substrate.entities, &*projectiles, bullet);
+    let Some((x, y)) = ares_find_first_firestorm(
+        &substrate.occupancy,
+        &substrate.entities,
+        &*interner,
+        map.resolved_terrain.as_ref(),
+        ares_firestorm,
+        origin,
+        placement,
+        house,
+        rules,
+    ) else {
+        return false;
+    };
+    // SetLocation at the cell centre, Z MapClass::GetCellFloorHeight
+    // (`0x00578080`); the UnInit follows, so only the burn reads it.
+    let centre = ProjectileCoord::new(x * 256 + 128, y * 256 + 128, 0);
+    let floor = crate::sim::projectile::projectile_ground_z(
+        map.resolved_terrain.as_ref(),
+        &effective_shared_cell_dummy(map.resolved_terrain.as_ref(), &map.shared_cell_dummy),
+        centre,
+    );
+    let at = ProjectileCoord::new(centre.x, centre.y, floor);
+    ares_immolate_bullet(
+        object_placement_scope.depth(),
+        &mut *substrate,
+        &mut *interner,
+        &mut *terrain_objects,
+        ore_growth_config,
+        &mut *ore_growth_state,
+        session,
+        &mut *rng,
+        &mut *native_unique_ids_slot,
+        &mut *lifecycle_test_events,
+        &mut *sounds,
+        &mut *projectiles,
+        &mut *waves,
+        &mut map.resolved_terrain,
+        &map.shared_cell_dummy,
+        &mut map.overlay_grid,
+        &mut map.smudge_grid,
+        &mut *dirty_cells,
+        &mut *alpha_shapes,
+        bullet,
+        at,
+        rules,
+    );
+    substrate
+        .call_follow_ups
+        .push(CallFollowUp::Teardown(Teardown::Retire { id: bullet }));
+    true
 }
 
 /// Ares BulletClass_Update_Ranged (`1001AC90`, hook `0x467B94`), the

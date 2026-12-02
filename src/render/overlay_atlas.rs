@@ -554,8 +554,8 @@ pub fn build_overlay_atlas(
     rubble_shadows: &mut Vec<Option<crate::render::picture_atlas::StoredPictureFrame>>,
 ) -> Option<OverlayAtlas> {
     build_overlay_atlas_on_device(
-        &gpu.device,
-        &gpu.queue,
+        gpu.device(),
+        gpu.queue(),
         batch,
         overlays,
         terrain_objects,

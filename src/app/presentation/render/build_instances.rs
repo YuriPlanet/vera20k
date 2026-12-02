@@ -37,6 +37,7 @@ mod ferry_lines;
 mod guard_zone_lines;
 #[path = "planning_lines.rs"]
 mod planning_lines;
+use crate::app::strings::Strings;
 
 // ---------------------------------------------------------------------------
 // Phase structs — group related instance vectors for clean data flow
@@ -224,6 +225,7 @@ pub(super) fn build_world_instances(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     sw: f32,
     sh: f32,
@@ -345,7 +347,7 @@ pub(super) fn build_world_instances(
     let smudge = smudges.instances;
 
     let objects_started = Instant::now();
-    renderer.vxl_pose_frame_cache.borrow_mut().begin_frame();
+    renderer.unit_frame.poses().borrow_mut().begin_frame();
     // Every voxel render shares the renderer's buffers and the UseBuffer
     // latch (`crate::render::voxel_image_cache`), so the objects draw in
     // the order Tactical draws them: the Display members, layer by layer
@@ -843,7 +845,7 @@ pub(super) fn build_world_instances(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
         &building_body_opportunities,
     );
@@ -1218,7 +1220,7 @@ pub(super) fn update_minimap(
     // VERA's HD radar draws at the sidebar's whole scale while it is on; a
     // fractional surface has none (a 1.5x radar has no whole pixel grid).
     let hd_scale = persistence
-        .hd_radar(platform.capture_choices())
+        .hd_radar(platform.capture.choices())
         .then(|| {
             crate::app::state::sidebar_frame(
                 platform,
@@ -1233,8 +1235,8 @@ pub(super) fn update_minimap(
         .map(|scale| scale as u32);
     if let Some(minimap) = match_state.match_presentation.minimap.as_mut() {
         minimap.set_hd_scale(
-            &renderer.gpu.device,
-            &renderer.gpu.queue,
+            renderer.gpu.device(),
+            renderer.gpu.queue(),
             &renderer.batch_renderer,
             hd_scale,
         );
@@ -1255,8 +1257,8 @@ pub(super) fn update_minimap(
             let view = runtime.view();
             Ok::<_, std::convert::Infallible>(
                 minimap.update_unit_dots(
-                    &renderer.gpu.device,
-                    &renderer.gpu.queue,
+                    renderer.gpu.device(),
+                    renderer.gpu.queue(),
                     frame,
                     view.logic_order(),
                     view.houses(),
@@ -1673,8 +1675,8 @@ fn build_placement_ghost(
     let presentation = &match_state.match_presentation;
     let mut art = presentation.placement_preview_art.borrow_mut();
     art.build_instance(
-        &renderer.gpu.device,
-        &renderer.gpu.queue,
+        renderer.gpu.device(),
+        renderer.gpu.queue(),
         &renderer.batch_renderer,
         assets,
         rules,
@@ -1703,7 +1705,7 @@ pub(super) fn build_sidebar_instances(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
 ) -> SidebarInstances {
     // Nothing below changes the retained view; the minimap build and the
@@ -1957,7 +1959,7 @@ pub(super) fn build_sidebar_instances(
                     )
                 })
                 .map_or(layout_spec.sidebar_width, |plate| plate.pixel_size[0]),
-            &process_assets.csf_text("TXT_TIME_FORMAT_HOURS"),
+            &strings.text("TXT_TIME_FORMAT_HOURS"),
             shown.as_deref(),
             money.align,
             // The layout's `[Money] Color=`.
@@ -1979,7 +1981,7 @@ pub(super) fn build_sidebar_instances(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
     );
     let layout_parts = &mut match_state.match_presentation.added_part_huds.side;

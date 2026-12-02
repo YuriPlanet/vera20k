@@ -20,12 +20,14 @@ use crate::sim::ext_modules::raise_module_global_stock_event;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
+use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::trigger_runtime::actions::live_action_house;
 use crate::sim::trigger_runtime::actions::tag_contains_live_trigger;
 use crate::sim::trigger_runtime::events::event_value_house;
 use crate::sim::vehicle_theft::ares_can_kill_driver;
 use crate::sim::world::CallFollowUps;
+use crate::sim::world::WorldMap;
 use crate::sim::world::base_reservation_house_index;
 use crate::sim::world::house_kind;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
@@ -355,189 +357,256 @@ impl Simulation {
         );
         self.apply_call_follow_ups(rules, frame_effects);
     }
+}
 
-    /// TActionExt::Execute (Ares.dll 100396C0, hook 0x6DD8D7) for Ares' own
-    /// actions 146..149 and the Firestorm actions 92/93; `None` keeps the
-    /// stock switch. 98's replacement lives in its stock owner.
-    pub(super) fn ares_execute_action(
-        &mut self,
-        action: &RuntimeAction,
-        context: TriggerActionContext,
-        effects: &mut Vec<TriggerEffect>,
-        rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Option<bool> {
-        let value = action.value;
-        Some(match action.entry.kind {
-            92 | 93 => {
-                // ActivateFirestorm/DeactivateFirestorm: the trigger's House
-                // raises or drops its firestorm (SetFirestormState 10022590)
-                // unless it already is so; handled either way. Native reads
-                // a null House; VERA refuses.
-                let Some(house) = context.incoming_house else {
-                    return Some(false);
-                };
-                self.ares_set_firestorm_state(
-                    house,
-                    action.entry.kind == 92,
-                    rules,
-                    overlay_registry,
-                    frame_effects,
-                );
-                true
+/// TActionExt::Execute (Ares.dll 100396C0, hook 0x6DD8D7) for Ares' own
+/// actions 146..149 and the Firestorm actions 92/93; `None` keeps the
+/// stock switch. 98's replacement lives in its stock owner.
+pub(super) fn ares_execute_action(
+    occupancy: &crate::sim::occupancy::OccupancyGrid,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    map: &WorldMap,
+    power_states: &mut PowerStates,
+    triggers: &crate::sim::trigger_runtime::TriggerRuntime,
+    action: &RuntimeAction,
+    context: TriggerActionContext,
+    effects: &mut Vec<TriggerEffect>,
+    rules: &RuleSet,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+) -> Option<bool> {
+    let value = action.value;
+    Some(match action.entry.kind {
+        92 | 93 => {
+            // ActivateFirestorm/DeactivateFirestorm: the trigger's House
+            // raises or drops its firestorm (SetFirestormState 10022590)
+            // unless it already is so; handled either way. Native reads
+            // a null House; VERA refuses. The call is the action's last
+            // act, left for Execute's caller.
+            let Some(house) = context.incoming_house else {
+                return Some(false);
+            };
+            call_follow_ups.push(crate::sim::world::CallFollowUp::FirestormState {
+                house,
+                active: action.entry.kind == 92,
+                registry: overlay_registry.is_some(),
+                recheck: false,
+            });
+            true
+        }
+        146 => {
+            // AuxPower: the House FindHouseByIndex6E45E0 selects by
+            // Value gains Value2 (+0x48) power. Native writes through a
+            // null House; VERA refuses.
+            let Some(house) = context.live_index.zip(value).and_then(|(live, value)| {
+                live_action_house(interner, session, houses, triggers, live, value, rules)
+            }) else {
+                return Some(false);
+            };
+            power_states
+                .house_mut(house)
+                .add_aux_power(action.entry.auxiliary_value());
+            true
+        }
+        147 => ares_leave_kill_drivers(
+            occupancy,
+            &*entities,
+            call_follow_ups,
+            interner,
+            session,
+            houses,
+            map,
+            triggers,
+            context,
+            value,
+            rules,
+            overlay_registry.is_some(),
+        ),
+        148 => {
+            // The EVA voice: VoxClass::EVAIndex = max(Value, -1) when
+            // Value is below the voice count (3 + EVATypes). That
+            // process cache belongs to the client's announcer.
+            let Some(index) = value else {
+                return Some(false);
+            };
+            effects.push(TriggerEffect::EvaVoice {
+                index: index.max(-1),
+            });
+            true
+        }
+        149 => {
+            // The triggering object's Group (TechnoClass+0x214) becomes
+            // Value; Execute passes no object once it is dead.
+            let Some(value) = value else {
+                return Some(false);
+            };
+            if let Some(entity) = context
+                .input
+                .actor
+                .and_then(|id| entities.get_mut(id))
+                .filter(|entity| entity.lifecycle.object_alive())
+            {
+                entity.assign_object_group(value);
             }
-            146 => {
-                // AuxPower: the House FindHouseByIndex6E45E0 selects by
-                // Value gains Value2 (+0x48) power. Native writes through a
-                // null House; VERA refuses.
-                let Some(house) = context.live_index.zip(value).and_then(|(live, value)| {
-                    live_action_house(
-                        &self.interner,
-                        &self.session,
-                        &self.houses,
-                        &self.trigger_runtime,
-                        live,
-                        value,
-                        rules,
-                    )
-                }) else {
-                    return Some(false);
-                };
-                self.power_states
-                    .house_mut(house)
-                    .add_aux_power(action.entry.auxiliary_value());
-                true
-            }
-            147 => self.ares_trigger_kill_drivers(
-                context,
-                value,
-                rules,
-                overlay_registry,
-                frame_effects,
-            ),
-            148 => {
-                // The EVA voice: VoxClass::EVAIndex = max(Value, -1) when
-                // Value is below the voice count (3 + EVATypes). That
-                // process cache belongs to the client's announcer.
-                let Some(index) = value else {
-                    return Some(false);
-                };
-                effects.push(TriggerEffect::EvaVoice {
-                    index: index.max(-1),
-                });
-                true
-            }
-            149 => {
-                // The triggering object's Group (TechnoClass+0x214) becomes
-                // Value; Execute passes no object once it is dead.
-                let Some(value) = value else {
-                    return Some(false);
-                };
-                if let Some(entity) = context
-                    .input
-                    .actor
-                    .and_then(|id| self.substrate.entities.get_mut(id))
-                    .filter(|entity| entity.lifecycle.object_alive())
-                {
-                    entity.assign_object_group(value);
-                }
-                true
-            }
-            _ => return None,
+            true
+        }
+        _ => return None,
+    })
+}
+
+/// Action 147: kill the drivers of every Foot whose Tag holds this
+/// Trigger ([`kill_driver_eligible`]). They go to the House
+/// FindHouseByIndex selects by Value, else to `Special`. True when any
+/// Foot qualified, which this answers at once: the first pass finds the
+/// first eligible Foot before any replacement. The passes are the
+/// action's last act, left for Execute's caller
+/// ([`crate::sim::world::CallFollowUp::KillDrivers`],
+/// [`Simulation::ares_kill_tagged_drivers`]).
+fn ares_leave_kill_drivers(
+    occupancy: &crate::sim::occupancy::OccupancyGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    map: &WorldMap,
+    triggers: &crate::sim::trigger_runtime::TriggerRuntime,
+    context: TriggerActionContext,
+    value: Option<i32>,
+    rules: &RuleSet,
+    registry: bool,
+) -> bool {
+    let Some(live) = context.live_index else {
+        return false;
+    };
+    let Some(owner) = value
+        .and_then(|value| {
+            live_action_house(interner, session, houses, triggers, live, value, rules)
         })
+        .or_else(|| {
+            house_kind(
+                interner,
+                houses,
+                crate::rules::ares_warhead::HouseSelector::Special,
+                None,
+                None,
+                None,
+                None,
+                rules,
+                None,
+            )
+        })
+    else {
+        return false;
+    };
+    let frame = session.binary_frame();
+    let any = (0..)
+        .map_while(|ordinal| entities.foot_registry_at(ordinal))
+        .any(|id| {
+            kill_driver_eligible(
+                occupancy,
+                entities,
+                interner,
+                map.resolved_terrain.as_ref(),
+                triggers,
+                frame,
+                live,
+                id,
+                rules,
+            )
+        });
+    if any {
+        call_follow_ups.push(crate::sim::world::CallFollowUp::KillDrivers {
+            live,
+            owner,
+            registry,
+        });
     }
+    any
+}
 
-    /// Action 147: kill the drivers of every Foot whose Tag holds this
-    /// Trigger: alive, positive Health, placed and not in Limbo, its driver
-    /// alive and CanKillDriver(1.0). They go to the House FindHouseByIndex
-    /// selects by Value, else to `Special`. A Foot whose owner changed is
-    /// visited again (the native index steps back), and the FootClass array
-    /// pass repeats until no owner changes. True when any Foot qualified.
-    fn ares_trigger_kill_drivers(
+impl Simulation {
+    /// Action 147's FootClass passes for the live trigger `live`
+    /// (`100396C0`): each eligible Foot ([`kill_driver_eligible`]) loses its
+    /// driver to `owner` ([`Self::ares_replace_driver`]). A Foot whose owner
+    /// changed is visited again (the native index steps back), and the pass
+    /// repeats until no owner changes.
+    pub(crate) fn ares_kill_tagged_drivers(
         &mut self,
-        context: TriggerActionContext,
-        value: Option<i32>,
+        live: usize,
+        owner: InternedId,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let Some(live) = context.live_index else {
-            return false;
-        };
-        let Some(owner) = value
-            .and_then(|value| {
-                live_action_house(
-                    &self.interner,
-                    &self.session,
-                    &self.houses,
-                    &self.trigger_runtime,
-                    live,
-                    value,
-                    rules,
-                )
-            })
-            .or_else(|| {
-                house_kind(
-                    &self.interner,
-                    &self.houses,
-                    crate::rules::ares_warhead::HouseSelector::Special,
-                    None,
-                    None,
-                    None,
-                    None,
-                    rules,
-                    None,
-                )
-            })
-        else {
-            return false;
-        };
-        let mut any = false;
+    ) {
         loop {
             let mut changed = false;
             let mut ordinal = 0;
             while let Some(id) = self.substrate.entities.foot_registry_at(ordinal) {
-                let eligible = self.substrate.entities.get(id).is_some_and(|foot| {
-                    foot.health.current() > 0
-                        && foot.lifecycle.object_alive()
-                        && foot.lifecycle.cell_marked()
-                        && !foot.lifecycle.in_limbo()
-                        && !foot.driver_killed()
-                }) && tag_contains_live_trigger(
-                    &self.trigger_runtime,
-                    super::TagAttachment::Object(id),
-                    live,
-                ) && ares_can_kill_driver(
+                if kill_driver_eligible(
                     &self.substrate.occupancy,
                     &self.substrate.entities,
                     &self.interner,
                     self.map.resolved_terrain.as_ref(),
+                    &self.trigger_runtime,
                     self.session.binary_frame(),
+                    live,
                     id,
-                    crate::util::native_x87::NativeF64Bits::ONE,
                     rules,
-                );
-                if eligible {
-                    any = true;
-                    if self.ares_replace_driver(
-                        id,
-                        None,
-                        owner,
-                        false,
-                        rules,
-                        overlay_registry,
-                        frame_effects,
-                    ) {
-                        changed = true;
-                        continue;
-                    }
+                ) && self.ares_replace_driver(
+                    id,
+                    None,
+                    owner,
+                    false,
+                    rules,
+                    overlay_registry,
+                    frame_effects,
+                ) {
+                    changed = true;
+                    continue;
                 }
                 ordinal += 1;
             }
             if !changed {
-                return any;
+                return;
             }
         }
     }
+}
+
+/// Whether action 147 takes the driver of the Foot `id` (`100396C0`): alive,
+/// positive Health, placed and not in Limbo, its driver alive, its Tag
+/// holding the live trigger `live`, and CanKillDriver(1.0).
+#[allow(clippy::too_many_arguments)]
+fn kill_driver_eligible(
+    occupancy: &crate::sim::occupancy::OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    trigger_runtime: &super::TriggerRuntime,
+    binary_frame: u32,
+    live: usize,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    entities.get(id).is_some_and(|foot| {
+        foot.health.current() > 0
+            && foot.lifecycle.object_alive()
+            && foot.lifecycle.cell_marked()
+            && !foot.lifecycle.in_limbo()
+            && !foot.driver_killed()
+    }) && tag_contains_live_trigger(trigger_runtime, super::TagAttachment::Object(id), live)
+        && ares_can_kill_driver(
+            occupancy,
+            entities,
+            interner,
+            resolved_terrain,
+            binary_frame,
+            id,
+            crate::util::native_x87::NativeF64Bits::ONE,
+            rules,
+        )
 }

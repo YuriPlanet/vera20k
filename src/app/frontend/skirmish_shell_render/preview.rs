@@ -13,6 +13,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::assets::asset_manager::AssetManager;
 use crate::map::preview::{DecodedPreview, PreviewSourceBounds};
 use crate::render::batch::{BatchTexture, SpriteInstance};
@@ -74,7 +75,7 @@ impl SkirmishPreviewTexture {
     /// `source` as a texture of its own size, a chooser map's thumbnail by
     /// default; none when the device cannot hold it.
     fn upload(renderer: &RendererState, source: DecodedPreview) -> Option<Self> {
-        let limit = renderer.gpu.device.limits().max_texture_dimension_2d;
+        let limit = renderer.gpu.device().limits().max_texture_dimension_2d;
         if !preview_fits_texture(source.width, source.height, source.rgba.len(), limit) {
             return None;
         }
@@ -280,7 +281,7 @@ pub(super) fn selected_preview_texture_is_current(
         cached.setup_preview_generation.is_none()
             && cached.received_preview.is_none()
             && cached.selected_map_idx == selected_map_idx
-            && cached.hd_setting == persistence.hd_map_previews(platform.capture_choices())
+            && cached.hd_setting == persistence.hd_map_previews(platform.capture.choices())
             && cached
                 .hd_picture
                 .is_none_or(|size| size == (preview_box.w, preview_box.h))
@@ -537,7 +538,7 @@ pub(super) fn ensure_map_preview_texture(
     {
         return;
     }
-    let hd_setting = persistence.hd_map_previews(platform.capture_choices());
+    let hd_setting = persistence.hd_map_previews(platform.capture.choices());
     let ra2_dir = crate::app::state::ra2_dir(platform, process_assets);
     let decoded = selected_entry
         .as_ref()
@@ -560,7 +561,7 @@ pub(super) fn ensure_map_preview_texture(
             picture.width,
             picture.height,
             picture.rgba.len(),
-            renderer.gpu.device.limits().max_texture_dimension_2d,
+            renderer.gpu.device().limits().max_texture_dimension_2d,
         )
     {
         // The picture shows the place of the map's own preview in that
@@ -624,8 +625,8 @@ fn picture_texture(
         None => (picture.width, picture.height, picture.rgba.as_slice()),
     };
     let (_, texture) = renderer.batch_renderer.create_updatable_texture(
-        &renderer.gpu.device,
-        &renderer.gpu.queue,
+        renderer.gpu.device(),
+        renderer.gpu.queue(),
         rgba,
         width,
         height,
@@ -718,6 +719,7 @@ pub(super) fn ensure_zoom_texture(
     frontend: &mut FrontendState,
     input: &MatchInputState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     scale: ShellScale,
     shown: bool,
 ) -> Option<ZoomLayout> {
@@ -745,6 +747,7 @@ pub(super) fn ensure_zoom_texture(
                     platform,
                     shared,
                     process_assets,
+                    strings,
                     preview.selected_map_idx,
                 )
             });

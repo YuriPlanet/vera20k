@@ -153,6 +153,7 @@ mod sidebar_projection_tests;
 pub(crate) mod spawn_frame_cost;
 pub(crate) mod spawn_probe;
 mod state;
+pub(crate) mod strings;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub mod system_dialog;
 #[cfg(feature = "telemetry-dashboard")]
@@ -163,6 +164,7 @@ pub(crate) mod telemetry_capture;
 pub(crate) mod telemetry_server;
 pub(crate) mod types;
 pub(crate) mod ui_modules;
+pub(crate) mod ui_sound;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) mod updater;
 pub(crate) mod web_link;

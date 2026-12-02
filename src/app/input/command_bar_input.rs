@@ -11,6 +11,8 @@ use crate::app::persistence::PersistenceState;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSound, play_ui_sounds};
 
 /// Where the command bar's twelve buttons take the pointer, in frame pixels
 /// (none: no button), and the thumb's id.
@@ -164,7 +166,8 @@ pub(super) fn apply(
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
-    process_assets: &mut ProcessAssets,
+    process_assets: &ProcessAssets,
+    strings: &mut Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
     id: u16,
@@ -187,18 +190,17 @@ pub(super) fn apply(
         // 6D0860/6D091A call750920 with Rules+198/+194, even when the
         // existing bar state already matches. Programmatic6D1610/6D1660
         // remain separate soundless paths. Reuse the fixed catalog/player.
-        crate::app::App::play_shell_rules_sound(
+        let sound = if opening {
+            UiSound::GuiOpen
+        } else {
+            UiSound::GuiClose
+        };
+        play_ui_sounds(
             frontend,
             match_state,
             process_assets,
             &mut audio.sfx_player,
-            |rules| {
-                if opening {
-                    rules.general.gui_open_sound()
-                } else {
-                    rules.general.gui_close_sound()
-                }
-            },
+            sound.into(),
         );
         match_state
             .match_presentation
@@ -218,6 +220,7 @@ pub(super) fn apply(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
         (id - 0xD6) as usize,

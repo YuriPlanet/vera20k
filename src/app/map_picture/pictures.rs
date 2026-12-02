@@ -77,7 +77,7 @@ pub(crate) fn picture_for_map(
     let folder = match &frontend.map_pictures.folder {
         Some(folder) => folder.clone(),
         None => {
-            let paths = &platform.game_config.as_ref()?.paths;
+            let paths = &platform.game_config()?.paths;
             let mods = &frontend.mods;
             let mod_folder = mods
                 .active
@@ -141,7 +141,7 @@ fn map_sha256(
     {
         return Some(identity.sha256.clone());
     }
-    let ra2_dir = &platform.game_config.as_ref()?.paths.ra2_dir;
+    let ra2_dir = &platform.game_config()?.paths.ra2_dir;
     let source = crate::map::source::map_source_identity(ra2_dir, map, process_assets.manager()?)
         .inspect_err(|error| log::debug!("No map file for {map}'s picture: {error:#}"))
         .ok()?;
@@ -256,7 +256,7 @@ pub(crate) fn poll(
     // A match and its loading get the machine to themselves, and unticking
     // HD Map Previews stops the drawing; a map stopped is drawn when next
     // shown.
-    if !persistence.hd_map_previews(platform.capture_choices())
+    if !persistence.hd_map_previews(platform.capture.choices())
         || frontend.screen != GameScreen::MainMenu
     {
         let pictures = &mut frontend.map_pictures;
@@ -329,7 +329,7 @@ pub(crate) fn poll_helper(
     frontend: &mut crate::app::frontend::state::FrontendState,
     persistence: &crate::app::persistence::PersistenceState,
 ) -> Option<Instant> {
-    let wanted = persistence.hd_map_previews(platform.capture_choices())
+    let wanted = persistence.hd_map_previews(platform.capture.choices())
         && frontend.screen == GameScreen::MainMenu;
     if !wanted {
         // A helper already started finishes in its own process, within its

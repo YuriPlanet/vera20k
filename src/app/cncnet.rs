@@ -775,7 +775,7 @@ impl App {
                             request.game_speed
                         );
                         return crate::app::lan_service::begin_direct_spawn(
-                            state.platform.game_config.as_ref(),
+                            state.platform.game_config(),
                             &mut state.frontend,
                             &mut state.match_state,
                             &mut state.process_assets,
@@ -829,8 +829,7 @@ impl App {
             || {
                 let map = map.context("launch has no map")?;
                 let root = &platform
-                    .game_config
-                    .as_ref()
+                    .game_config()
                     .context("no asset directory")?
                     .paths
                     .ra2_dir;
@@ -1111,6 +1110,7 @@ impl App {
                     &mut state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &mut state.audio,
                     &mut state.persistence,
                     crate::ui::pause_menu::InGameMenuState::AbortConfirm,
@@ -1128,6 +1128,7 @@ impl App {
                             &mut state.frontend,
                             &mut state.match_state,
                             &state.process_assets,
+                            &state.strings,
                             &mut state.audio,
                             &mut state.persistence,
                             AbortButton::Leave,
@@ -1142,6 +1143,7 @@ impl App {
                             &mut state.frontend,
                             &mut state.match_state,
                             &state.process_assets,
+                            &state.strings,
                             &mut state.audio,
                             &mut state.persistence,
                             AbortButton::Secondary,
@@ -1157,6 +1159,7 @@ impl App {
                             &mut state.frontend,
                             &mut state.match_state,
                             &state.process_assets,
+                            &state.strings,
                             &mut state.audio,
                             &mut state.persistence,
                             crate::ui::pause_menu::InGameMenuState::Closed,

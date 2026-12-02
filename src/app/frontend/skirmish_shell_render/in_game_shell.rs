@@ -11,9 +11,9 @@ use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::presentation::state::MatchPresentationState;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, Material};
@@ -273,7 +273,7 @@ impl<'a> InGamePaint<'a> {
         bit_font: &BitFont,
         frontend: &FrontendState,
         match_state: &MatchState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         ui: &DialogController,
         ids: &[u16],
         style: super::gui_paint::GuiStyle<'_>,
@@ -284,7 +284,7 @@ impl<'a> InGamePaint<'a> {
                 bit_font,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 ui.gui(),
                 root,
                 ids,
@@ -301,7 +301,7 @@ impl<'a> InGamePaint<'a> {
         bit_font: &BitFont,
         frontend: &FrontendState,
         match_state: &MatchState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         gui: &vera20k_gui::Gui,
         root: vera20k_gui::NodeId,
         ids: &[u16],
@@ -325,7 +325,7 @@ impl<'a> InGamePaint<'a> {
                 bit_font,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 atlas,
                 gui,
                 node,
@@ -354,7 +354,7 @@ pub(super) fn paint_dialog(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     dialog: &InGameDialog,
     extras: impl FnOnce(&mut InGamePaint<'_>, &DialogController),
@@ -376,10 +376,10 @@ pub(super) fn paint_dialog(
         match u16::try_from(id).ok()? {
             TITLE => dialog
                 .title
-                .map(|(key, fallback)| process_assets.csf_label(key, fallback)),
+                .map(|(key, fallback)| strings.label(key, fallback)),
             FOOTER => crate::app::input::dialog_page::help(ui, under)
-                .map(|key| process_assets.csf_label(key, (dialog.help_fallback)(key))),
-            _ => Some(process_assets.csf_label(key, fallback)),
+                .map(|key| strings.label(key, (dialog.help_fallback)(key))),
+            _ => Some(strings.label(key, fallback)),
         }
     };
     let style = super::gui_paint::GuiStyle {
@@ -394,7 +394,7 @@ pub(super) fn paint_dialog(
         bit_font,
         frontend,
         match_state,
-        process_assets,
+        strings,
         ui,
         &[lower, TITLE],
         style,
@@ -405,7 +405,7 @@ pub(super) fn paint_dialog(
         bit_font,
         frontend,
         match_state,
-        process_assets,
+        strings,
         ui,
         &[FOOTER],
         style,
@@ -694,16 +694,16 @@ pub(super) fn render_shell_frame(
         let gpu = &renderer.gpu;
         let surface = renderer.in_game_shell_surface.get_or_insert_with(|| {
             ScaledSurface::new(
-                &gpu.device,
+                gpu.device(),
                 "In-Game Shell Surface",
-                gpu.surface_format,
+                gpu.surface_format(),
                 (width, height),
                 Some(wgpu::TextureFormat::Depth32Float),
             )
         });
-        surface.resize(&gpu.device, (width, height));
+        surface.resize(gpu.device(), (width, height));
         surface.place(
-            &gpu.queue,
+            gpu.queue(),
             frame.layout_origin(),
             frame.scale(),
             frame.is_sharp(),
@@ -866,7 +866,7 @@ pub(super) fn render_shell_frame(
     let shell_surface = sidebar_frame.and(renderer.in_game_shell_surface.as_ref());
     let (color, depth) = match shell_surface {
         Some(surface) => (surface.color_view(), surface.depth_view()),
-        None => (&source, &renderer.depth_view),
+        None => (&source, renderer.depth_target.view()),
     };
     let color_load = match art {
         ShellFrameArt::Retained => wgpu::LoadOp::Load,
@@ -962,7 +962,7 @@ pub(super) fn render_shell_frame(
             encoder,
             label,
             &source,
-            &renderer.depth_view,
+            renderer.depth_target.view(),
             wgpu::LoadOp::Clear(wgpu::Color::BLACK),
             CLEAR_DEPTH,
         );
@@ -973,7 +973,7 @@ pub(super) fn render_shell_frame(
     if matches!(art, ShellFrameArt::Sidebar | ShellFrameArt::Launcher) {
         presenter.stage_cursor_free_composition(
             &renderer.retail_screenshot_frame_cache,
-            &gpu.device,
+            gpu.device(),
             encoder,
             (width, height),
         );
@@ -985,7 +985,7 @@ pub(super) fn render_shell_frame(
             encoder,
             "Shell cursor after retained composition",
             &source,
-            &renderer.depth_view,
+            renderer.depth_target.view(),
             wgpu::LoadOp::Load,
             wgpu::LoadOp::Load,
         );

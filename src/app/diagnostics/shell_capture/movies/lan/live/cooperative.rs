@@ -19,6 +19,8 @@
 use super::*;
 use crate::app::diagnostics::shell_capture::movies::abort_return::{AbortGoal, AbortReturnInput};
 use crate::app::match_runtime::sim_host::SimWrite;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 
 /// Both players open the menu at this committed frame, so each B6 still
 /// counts two live humans and offers Observe.
@@ -148,8 +150,8 @@ impl CooperativeRun {
                 let labels = click_cooperative_mode(state)?;
                 if self.saved {
                     let label = state
-                        .process_assets
-                        .csf_label("TXT_COOP_USE_SAVE", "TXT_COOP_USE_SAVE");
+                        .strings
+                        .label("TXT_COOP_USE_SAVE", "TXT_COOP_USE_SAVE");
                     let row = labels
                         .iter()
                         .position(|row| *row == label)
@@ -210,7 +212,7 @@ impl CooperativeRun {
         &mut self,
         frontend: &FrontendState,
         session: &MatchSession,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         host: bool,
         route: &mut Vec<Value>,
         frame: u32,
@@ -225,8 +227,7 @@ impl CooperativeRun {
             && next.is_some()
             && next != self.first_map
         {
-            let notice =
-                process_assets.csf_label("TXT_SAVE_CAMP_AVAILABLE", "TXT_SAVE_CAMP_AVAILABLE");
+            let notice = strings.label("TXT_SAVE_CAMP_AVAILABLE", "TXT_SAVE_CAMP_AVAILABLE");
             let shown = frontend.multiplayer_setup.as_ref().is_some_and(|setup| {
                 setup
                     .chat
@@ -543,12 +544,20 @@ fn press_score_button(state: &mut AppState, control: u16) -> Result<()> {
         &mut state.match_state.input,
         rect,
     );
+    let mut sounds = UiSounds::default();
     crate::app::input::coop_score::cursor_moved(
         &state.renderer,
         &mut state.frontend,
         &state.match_state,
+        &state.strings,
+        &mut sounds,
+    );
+    play_ui_sounds(
+        &state.frontend,
+        &state.match_state,
         &state.process_assets,
         &mut state.audio.sfx_player,
+        sounds,
     );
     crate::app::input::coop_score::mouse(state, MouseButton::Left, true);
     crate::app::input::coop_score::mouse(state, MouseButton::Left, false);

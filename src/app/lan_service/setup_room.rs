@@ -5,7 +5,7 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::strings::Strings;
 use crate::net::global::GlobalDestination;
 use crate::net::lan_messages::LanMessage;
 use crate::net::lan_messages::LanNamedMessage;
@@ -16,6 +16,7 @@ use super::{
     AppState, DueBroadcasts, SessionMode, active_game_name, chat_packet, direct, endpoint_id,
     local_control_proof, local_name, options, send, verify_setup_agreement,
 };
+use crate::app::ui_sound::UiSounds;
 
 pub(super) fn setup_liveness_active(
     frontend: &crate::app::frontend::state::FrontendState,
@@ -558,7 +559,8 @@ pub(super) fn observe_participant(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
     endpoint: SocketAddrV4,
     message: LanMessage,
     now: u32,
@@ -573,7 +575,14 @@ pub(super) fn observe_participant(
         return;
     };
     service.record_observed_participant(endpoint, message, now);
-    project_players(renderer, frontend, match_state, process_assets, sfx_player);
+    project_players(
+        renderer,
+        frontend,
+        match_state,
+        process_assets,
+        strings,
+        sounds,
+    );
 }
 
 pub(super) fn project_players(
@@ -581,7 +590,8 @@ pub(super) fn project_players(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
 ) {
     let Some(service) = match_state.lan_service.as_ref() else {
         return;
@@ -620,7 +630,8 @@ pub(super) fn project_players(
         frontend,
         match_state,
         process_assets,
-        sfx_player,
+        strings,
+        sounds,
         super::shell_lan::LanServiceEvent::Players {
             game_id: selected,
             players,

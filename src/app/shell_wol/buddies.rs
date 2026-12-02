@@ -18,8 +18,8 @@ use std::collections::{HashMap, VecDeque};
 
 use super::service::{self, WolLadderRecord, WolServiceRequest};
 use crate::app::frontend::state::FrontendState;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::ui::wol_lobby::{GAME_CHANNEL, WolChannel};
 
 /// The statuses the find sink stores (`0xB76990`); 6 has no writer.
@@ -284,7 +284,7 @@ pub(super) fn remove(frontend: &mut FrontendState, name: &str) {
 pub(super) fn buddy_list_received(
     frontend: &mut FrontendState,
     window: &crate::app::state::PlatformWindow,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     result: Result<Vec<String>, u32>,
 ) {
@@ -299,7 +299,7 @@ pub(super) fn buddy_list_received(
         }
     }
     request_ladder(frontend);
-    super::buddy::buddies_changed(frontend, window, process_assets, renderer, true);
+    super::buddy::buddies_changed(frontend, window, strings, renderer, true);
 }
 
 /// The find sink while a buddy locate is pending: the answer becomes that
@@ -308,7 +308,7 @@ pub(super) fn buddy_list_received(
 pub(super) fn located(
     frontend: &mut FrontendState,
     window: &crate::app::state::PlatformWindow,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     result: &Result<WolChannel, u32>,
 ) -> bool {
@@ -317,7 +317,7 @@ pub(super) fn located(
     };
     let games = super::lobby::games(frontend.wol.as_ref()).to_vec();
     frontend.wol_buddies.located(name, result, &games);
-    super::buddy::buddies_changed(frontend, window, process_assets, renderer, false);
+    super::buddy::buddies_changed(frontend, window, strings, renderer, false);
     kick_locate(frontend);
     true
 }
@@ -338,7 +338,7 @@ const LADDER_TABLE_LIMIT: usize = 2000;
 pub(super) fn ladder_received(
     frontend: &mut FrontendState,
     window: &crate::app::state::PlatformWindow,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     records: Vec<WolLadderRecord>,
 ) {
@@ -362,7 +362,7 @@ pub(super) fn ladder_received(
     }
     super::lobby::refill_players(frontend);
     request_ladder(frontend);
-    super::buddy::stats_changed(frontend, window, process_assets, renderer);
+    super::buddy::stats_changed(frontend, window, strings, renderer);
 }
 
 #[cfg(all(test, tests_app))]

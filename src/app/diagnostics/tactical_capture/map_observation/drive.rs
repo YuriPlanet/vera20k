@@ -54,17 +54,17 @@ impl TacticalCaptureSession {
             .context("map profile missing")?
             .value;
         ensure!(
-            renderer.gpu.config.width == profile.width
-                && renderer.gpu.config.height == profile.height,
+            renderer.gpu.config().width == profile.width
+                && renderer.gpu.config().height == profile.height,
             "map observation surface extent differs from request"
         );
         ensure!(
             matches!(
-                renderer.gpu.config.format,
+                renderer.gpu.config().format,
                 wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
             ) && renderer
                 .gpu
-                .config
+                .config()
                 .usage
                 .contains(wgpu::TextureUsages::COPY_SRC),
             "map observation requires BGRA8 COPY_SRC surface"
@@ -74,8 +74,7 @@ impl TacticalCaptureSession {
             "configured input delay differs from observation profile"
         );
         platform
-            .game_config
-            .as_ref()
+            .game_config()
             .context("map observation requires config.toml")?;
         ensure!(
             renderer.upscale_pass.is_none(),
@@ -580,7 +579,7 @@ impl TacticalCaptureSession {
                             &state.renderer,
                             &state.frontend,
                             &mut state.match_state,
-                            &state.process_assets,
+                            &state.strings,
                             &state.persistence,
                         );
                         Some(MapCommandBarGestureReceipt::capture(
@@ -642,7 +641,7 @@ impl TacticalCaptureSession {
                         &state.diag,
                         &state.frontend,
                         &mut state.match_state,
-                        &state.process_assets,
+                        &state.strings,
                         &state.persistence,
                     );
                     crate::app::input::dispatch::handle_cursor_moved_in_game(state);

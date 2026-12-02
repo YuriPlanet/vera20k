@@ -37,6 +37,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::assets::asset_manager::MediaArchiveMode;
 use crate::util::ares_launch::AresSetting;
 use crate::util::config::PathsConfig;
@@ -834,6 +835,7 @@ pub(crate) fn poll(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
 ) -> Option<Instant> {
     let mods = &frontend.mods;
@@ -862,6 +864,7 @@ pub(crate) fn poll(
             renderer,
             frontend,
             process_assets,
+            strings,
             &persistence.options_profile,
             text,
         );

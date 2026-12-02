@@ -133,18 +133,18 @@ pub(crate) struct BitFontCaptureObservation<'a> {
 pub struct BitFont {
     source_identity: Option<crate::assets::fnt_file::FntSourceIdentity>,
     /// The engine's glyph atlas as of this frame ([`Self::begin_frame`]).
-    pub(crate) atlas_texture: Option<BatchTexture>,
+    atlas_texture: Option<BatchTexture>,
     /// GAME.FNT's own drawings, without the code points it points at its
     /// shared placeholder box.
-    pub(crate) glyphs: HashMap<u16, GlyphEntry>,
-    pub(crate) missing_glyph: Option<GlyphEntry>,
-    pub(crate) cell_height: u32,
-    pub(crate) bitmap_rows: u32,
-    pub(crate) space_width: u32,
-    pub(crate) char_spacing: u32,
-    pub(crate) tab_width: u32,
-    pub(crate) tab_origin: u32,
-    pub(crate) darken_texture: Option<BatchTexture>,
+    glyphs: HashMap<u16, GlyphEntry>,
+    missing_glyph: Option<GlyphEntry>,
+    cell_height: u32,
+    bitmap_rows: u32,
+    space_width: u32,
+    char_spacing: u32,
+    tab_width: u32,
+    tab_origin: u32,
+    darken_texture: Option<BatchTexture>,
     /// A `RefCell`, like `fit` and `raster`: every text draw measures and
     /// lays out through the one `&BitFont` the renderer lends all passes.
     engine: RefCell<TextEngine>,
@@ -1105,6 +1105,21 @@ pub(crate) mod tests {
     /// for what it lacks, as [`BitFont::from_fnt`] builds it.
     pub(crate) fn make_original_test_font(fnt: &FntFile) -> BitFont {
         BitFont::with_fnt(fnt, None)
+    }
+
+    /// [`make_test_font`] with its cells as a corpus declares them: rows
+    /// `cell_height` apart, `bitmap_rows` drawn, `char_spacing` between letters.
+    pub(crate) fn make_test_font_with_cells(
+        glyph_widths: &[(u16, u32)],
+        space_width: u32,
+        [cell_height, bitmap_rows, char_spacing]: [u32; 3],
+    ) -> BitFont {
+        BitFont {
+            cell_height,
+            bitmap_rows,
+            char_spacing,
+            ..make_test_font(glyph_widths, space_width)
+        }
     }
 
     /// Build a measurement-only BitFont without a GPU context, for pure-logic

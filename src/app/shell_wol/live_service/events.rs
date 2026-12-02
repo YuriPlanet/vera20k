@@ -93,9 +93,10 @@ pub(super) fn apply_event(
             if let Err(error) = service.receive_watch_start(&id, awaited, || {
                 let start = prepare_watch(
                     &mut state.frontend,
-                    state.platform.game_config.as_ref(),
+                    state.platform.game_config(),
                     &mut state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     decode(payload)?,
                 )?;
@@ -114,7 +115,7 @@ pub(super) fn apply_event(
                     &mut state.frontend,
                     &state.platform.window,
                     &mut state.match_state,
-                    &state.process_assets,
+                    &state.strings,
                     service,
                     "VERA:WatchCouldNotStart",
                 );
@@ -386,6 +387,7 @@ pub(super) fn apply_event(
                         &state.platform,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &state.renderer,
                         service,
                     );
@@ -395,7 +397,7 @@ pub(super) fn apply_event(
             // own local map and rules to the same server admission gate.
             let agreement = local_agreement(
                 &state.frontend,
-                state.platform.game_config.as_ref(),
+                state.platform.game_config(),
                 &state.match_state.session,
                 &mut state.process_assets,
                 service.revision,
@@ -490,6 +492,7 @@ pub(super) fn apply_event(
                 &state.platform.window,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 service,
                 digest,
@@ -516,7 +519,7 @@ pub(super) fn apply_event(
             let options = p.hosted_pairing(&local).and_then(|pairing| {
                 super::quick_match::online_start_options(
                     &state.frontend,
-                    state.platform.game_config.as_ref(),
+                    state.platform.game_config(),
                     &state.match_state,
                     &state.process_assets,
                     pairing,
@@ -612,6 +615,7 @@ pub(super) fn apply_event(
                     &state.platform.window,
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                 );
                 begin_start(state, service, start)
@@ -638,6 +642,7 @@ pub(super) fn apply_event(
                         &state.platform.window,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &state.renderer,
                         &tr(line),
                     );
@@ -729,6 +734,7 @@ pub(super) fn apply_event(
             &state.platform.window,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
             &tr("VERA:OnlineServiceRefused"),
         ),

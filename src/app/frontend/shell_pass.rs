@@ -189,8 +189,8 @@ fn encode_composition(
     let batch = &renderer.batch_renderer;
     batch.update_camera(
         gpu,
-        gpu.config.width as f32,
-        gpu.config.height as f32,
+        gpu.config().width as f32,
+        gpu.config().height as f32,
         0.0,
         0.0,
         1.0,
@@ -220,7 +220,7 @@ fn encode_composition(
             },
         })],
         depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-            view: &renderer.depth_view,
+            view: renderer.depth_target.view(),
             depth_ops: Some(wgpu::Operations {
                 load: wgpu::LoadOp::Clear(1.0),
                 store: wgpu::StoreOp::Store,
@@ -242,15 +242,15 @@ fn encode_composition(
         renderer.bit_font.atlas(),
         text,
         &text_buffers,
-        (gpu.config.width, gpu.config.height),
+        (gpu.config().width, gpu.config().height),
     );
     drop(pass);
     let presenter = &renderer.shell_surface_presenter;
     presenter.stage_cursor_free_composition(
         &renderer.retail_screenshot_frame_cache,
-        &gpu.device,
+        gpu.device(),
         encoder,
-        (gpu.config.width, gpu.config.height),
+        (gpu.config().width, gpu.config().height),
     );
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("Shell cursor after retained composition"),
@@ -264,7 +264,7 @@ fn encode_composition(
             },
         })],
         depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-            view: &renderer.depth_view,
+            view: renderer.depth_target.view(),
             depth_ops: Some(wgpu::Operations {
                 load: wgpu::LoadOp::Load,
                 store: wgpu::StoreOp::Store,
@@ -281,7 +281,7 @@ fn encode_composition(
     drop(pass);
     match effects {
         Some(effects) => {
-            presenter.encode_present_with_effects(&gpu.queue, encoder, destination, effects)
+            presenter.encode_present_with_effects(gpu.queue(), encoder, destination, effects)
         }
         None => presenter.encode_present(encoder, destination),
     }
@@ -299,7 +299,7 @@ pub(crate) fn encode_sprite_pass(
     label: &str,
     draws: &[TexturedDraw<'_>],
 ) {
-    let (width, height) = (gpu.config.width as f32, gpu.config.height as f32);
+    let (width, height) = (gpu.config().width as f32, gpu.config().height as f32);
     let flat = crate::render::batch::DepthAxis::NONE;
     batch.update_camera(gpu, width, height, 0.0, 0.0, 1.0, flat);
     let buffers: Vec<_> = draws

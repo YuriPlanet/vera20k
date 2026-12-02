@@ -9,7 +9,7 @@ use super::wol_lobby::WolLobbyPaint;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::process_assets::ProcessAssets;
+use crate::app::strings::Strings;
 use crate::render::bit_font::BitFont;
 use crate::ui::wol_quick_match::{
     CAPTION, DIALOG, TRANSCRIPT, WolQuickMatchLayout, WolQuickMatchPage,
@@ -20,7 +20,7 @@ pub(crate) fn paint_wol_quick_match_children(
     bit_font: &BitFont,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     ui: &WolQuickMatchPage,
     layout: &WolQuickMatchLayout,
 ) -> WolLobbyPaint {
@@ -57,7 +57,7 @@ pub(crate) fn paint_wol_quick_match_children(
         bit_font,
         frontend,
         match_state,
-        process_assets,
+        strings,
         gui,
         root,
         [CAPTION, TRANSCRIPT],
