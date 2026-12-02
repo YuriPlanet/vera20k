@@ -34,7 +34,7 @@ use crate::sim::world::gated::LifecycleTestEvents;
 pub(crate) use receiver::ares_cell_spread_items;
 pub(crate) use receiver::ares_cell_spread_technos;
 pub(crate) use receiver::copy_ares_emp_to_undeployed;
-pub(crate) use receiver::recover_ares_emp_foot_mission;
+pub(crate) use receiver::finish_ares_emp_recovery;
 pub(crate) use receiver::update_ares_emp_operability;
 use std::hash::{Hash, Hasher};
 
@@ -598,7 +598,8 @@ mod receiver {
                 .emp
                 .remaining = remaining;
             if old > 0 && remaining == 0 {
-                self.disable_ares_emp(target, rules, effects);
+                self.disable_ares_emp(target, rules);
+                self.apply_call_follow_ups(rules, effects);
                 // Ares3.0 10062526..10062563: healing EMP raises65 then64.
                 // Natural expiry calls Disable directly and raises neither.
                 // Both calls resolve the current Tag; actions may remove it.
@@ -1014,12 +1015,13 @@ mod receiver {
     }
 
     impl Simulation {
-        fn disable_ares_emp(
-            &mut self,
-            target: u64,
-            rules: &RuleSet,
-            effects: &mut FrameEffects<'_>,
-        ) {
+        /// Ares EMPulse::DisableEMPEffect (`100627F0`). Reactivate's notes
+        /// apply before the rest ([`finish_ares_emp_recovery`]): when it
+        /// left any, the rest waits behind them as
+        /// [`CallFollowUp::AresEmpRecovery`](crate::sim::world::CallFollowUp::AresEmpRecovery).
+        /// The notes are left for the caller, which applies them right
+        /// after the call.
+        fn disable_ares_emp(&mut self, target: u64, rules: &RuleSet) {
             let building = self
                 .substrate
                 .entities
@@ -1067,7 +1069,6 @@ mod receiver {
                         true,
                         rules,
                     );
-                    self.apply_call_follow_ups(rules, effects);
                 }
                 //10062840..1006285E: RecheckRadar whatever the power.
                 if ares_emp_radar_provider(&self.substrate.entities, &self.interner, target, rules)
@@ -1075,6 +1076,10 @@ mod receiver {
                     self.power_states.house_mut(owner).recheck_radar();
                 }
             }
+            let ai_mission = rules
+                .ares_emp_ai_recover_mission()
+                .unwrap_or(MissionType::Hunt);
+            let mut focus = None;
             if operational
                 && self
                     .substrate
@@ -1082,13 +1087,14 @@ mod receiver {
                     .get(target)
                     .is_some_and(|entity| entity.deactivated.is_offline())
             {
-                let focus = building.then(|| {
+                focus = building.then(|| {
                     self.substrate
                         .entities
                         .get(target)
                         .unwrap()
                         .archive_target()
                 });
+                let left = self.substrate.call_follow_ups.len();
                 crate::sim::powered_unit::techno_reactivate(
                     self.playfield_bounds(),
                     self.playfield_size_height(),
@@ -1112,45 +1118,55 @@ mod receiver {
                     target,
                     rules,
                 );
-                self.apply_call_follow_ups(rules, effects);
-                if let Some(focus) = focus {
-                    self.substrate
-                        .entities
-                        .get_mut(target)
-                        .unwrap()
-                        .set_archive_target(focus);
+                if self.substrate.call_follow_ups.len() > left {
+                    self.substrate.call_follow_ups.push(
+                        crate::sim::world::CallFollowUp::AresEmpRecovery {
+                            id: target,
+                            focus,
+                            sparkle: true,
+                            ai_mission,
+                        },
+                    );
+                    return;
                 }
             }
-            // LAB_1006288A: updateSpawnManager (10063070, NULL Source)
-            // resumes the spawn timers, then the inlined ResumeWork.
-            crate::sim::powered_by::ares_update_spawn_manager(
+            finish_ares_emp_recovery(
                 &mut self.substrate,
                 &mut self.interner,
-                self.session.binary_frame(),
-                target,
-                None,
-                rules,
-            );
-            self.apply_call_follow_ups(rules, effects);
-            let frame = self.session.binary_frame() as i32;
-            self.substrate
-                .update_slave_manager(target, |manager| manager.resume_work(frame));
-            retire_ares_emp_sparkle(
-                &mut self.substrate.entities,
-                &mut self.substrate.anims,
-                target,
-            );
-            recover_ares_emp_foot_mission(
-                &self.substrate.occupancy,
-                &mut self.substrate.entities,
-                &self.interner,
                 &self.session,
                 &self.houses,
-                self.map.resolved_terrain.as_ref(),
+                &self.map,
                 target,
-                rules
-                    .ares_emp_ai_recover_mission()
-                    .unwrap_or(MissionType::Hunt),
+                focus,
+                true,
+                ai_mission,
+                rules,
+            );
+        }
+
+        /// The applier's call of [`finish_ares_emp_recovery`]
+        /// ([`CallFollowUp::AresEmpRecovery`](crate::sim::world::CallFollowUp::AresEmpRecovery)),
+        /// out of line: its owners would widen the applier's frame, which
+        /// the 2 MB Tag chain test bounds in unoptimized builds.
+        #[inline(never)]
+        pub(crate) fn finish_ares_emp_recovery(
+            &mut self,
+            target: u64,
+            focus: Option<Option<crate::sim::combat::TargetKind>>,
+            sparkle: bool,
+            ai_mission: MissionType,
+            rules: &RuleSet,
+        ) {
+            finish_ares_emp_recovery(
+                &mut self.substrate,
+                &mut self.interner,
+                &self.session,
+                &self.houses,
+                &self.map,
+                target,
+                focus,
+                sparkle,
+                ai_mission,
                 rules,
             );
         }
@@ -1204,6 +1220,57 @@ mod receiver {
         let house = entity.owner();
         call_follow_ups.push(crate::sim::world::CallFollowUp::Reactivate { id: target });
         call_follow_ups.push(crate::sim::world::CallFollowUp::TechRecheck { house });
+    }
+
+    /// The recovery after Reactivate shared by Ares's DisableEMPEffect
+    /// (`100627F0`, from `LAB_1006288A`) and PoweredBy's DisableEMPEffect2
+    /// (`10062650`): a building's Focus (`+0x218`) saved before Reactivate
+    /// is restored (`focus`), updateSpawnManager (`10063070`, NULL Source)
+    /// resumes the spawn timers, the inlined ResumeWork runs, the EMP
+    /// sparkle ends (`sparkle`, DisableEMPEffect only) and the Foot
+    /// recovers ([`recover_ares_emp_foot_mission`]). Its notes are left for
+    /// the caller.
+    pub(crate) fn finish_ares_emp_recovery(
+        substrate: &mut ObjectSubstrate,
+        interner: &mut StringInterner,
+        session: &ScenarioSession,
+        houses: &Houses,
+        map: &crate::sim::world::WorldMap,
+        target: u64,
+        focus: Option<Option<crate::sim::combat::TargetKind>>,
+        sparkle: bool,
+        ai_mission: MissionType,
+        rules: &RuleSet,
+    ) {
+        if let Some(focus) = focus
+            && let Some(entity) = substrate.entities.get_mut(target)
+        {
+            entity.set_archive_target(focus);
+        }
+        crate::sim::powered_by::ares_update_spawn_manager(
+            &mut *substrate,
+            &mut *interner,
+            session.binary_frame(),
+            target,
+            None,
+            rules,
+        );
+        let frame = session.binary_frame() as i32;
+        substrate.update_slave_manager(target, |manager| manager.resume_work(frame));
+        if sparkle {
+            retire_ares_emp_sparkle(&mut substrate.entities, &mut substrate.anims, target);
+        }
+        recover_ares_emp_foot_mission(
+            &substrate.occupancy,
+            &mut substrate.entities,
+            interner,
+            session,
+            houses,
+            map.resolved_terrain.as_ref(),
+            target,
+            ai_mission,
+            rules,
+        );
     }
 
     /// The Foot tail of disable100627F0 (100628B2..10062972), after the
@@ -1287,7 +1354,8 @@ mod receiver {
             let remaining = entity.emp.remaining;
             let delayed = !entity.deactivated.is_offline() && advisable(entity);
             if remaining == 0 {
-                self.disable_ares_emp(target, rules, effects);
+                self.disable_ares_emp(target, rules);
+                self.apply_call_follow_ups(rules, effects);
             } else if delayed {
                 // Installed10053E1A..3E: deferred deactivation saves rawAC then
                 // calls only Deactivate. First-hit House/Stuff writes and the

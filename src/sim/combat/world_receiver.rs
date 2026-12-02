@@ -113,7 +113,6 @@ fn respond_to_base_attack(
     _site: BaseDefenseResponseCallSite,
     victim_id: u64,
     attacker_id: u64,
-    effects: &mut FrameEffects<'_>,
 ) {
     #[cfg(test)]
     if let Some(fixture) = world.receiver_fixture.as_mut() {
@@ -136,7 +135,7 @@ fn respond_to_base_attack(
             });
         return;
     }
-    base_defense_response::respond_to_base_attack(world, rules, victim_id, attacker_id, effects);
+    base_defense_response::respond_to_base_attack(world, rules, victim_id, attacker_id);
 }
 
 /// Apply_area_damage's bridge flag (`0x00489E9F`, `sete` on the warhead
@@ -615,16 +614,22 @@ fn collect_area_at<'r>(
     }
 }
 
+/// Commit `requests`' smudges in order, or, while a receiver test fixture
+/// records callbacks, keep them in `deferred`. Each smudge's UnInit
+/// (`0x005F65F0`) is left for the caller, which applies them right after
+/// the call. Sim-scale deviation (native retires each smudge in its
+/// constructor `0x006B4A50`, before the next request): the UnInit draws no
+/// number, takes no ID and writes no cell, and no later request reads what
+/// it writes (the smudge object's alive byte and the pointer walk).
 pub(super) fn commit_smudges(
     world: &mut Simulation,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
     requests: Vec<SmudgeSpawnRequest>,
-    _deferred: &mut Vec<SmudgeSpawnRequest>,
+    deferred: &mut Vec<SmudgeSpawnRequest>,
 ) {
-    #[cfg(test)]
-    if world.receiver_fixture.is_some() {
-        _deferred.extend(requests);
+    if !callbacks_enabled(&world.receiver_fixture) {
+        deferred.extend(requests);
         return;
     }
     for request in requests {
@@ -649,7 +654,6 @@ pub(super) fn commit_smudges(
             overlay_registry,
             request,
         );
-        world.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
     }
 }
 
@@ -1208,8 +1212,8 @@ fn commit_entity(
                         BaseDefenseResponseCallSite::BuildingPrelude,
                         event.target_id,
                         event.attacker_id,
-                        run.effects(),
                     );
+                    world.apply_call_follow_ups(rules, run.effects());
                 }
             }
             BuildingReceivePrelude::Continue => {}
@@ -1869,8 +1873,8 @@ fn commit_entity(
                 BaseDefenseResponseCallSite::ProtectedTechno,
                 target_id,
                 attacker_id,
-                run.effects(),
             );
+            world.apply_call_follow_ups(rules, run.effects());
         }
 
         // Installed Ares702819 ->1004AB50 is a receiver aftermath, after
@@ -4500,6 +4504,7 @@ pub(crate) fn commit_projectile_detonations_inline(
                     outer_anim_requests,
                     &mut emit.effects.smudge_spawn_requests,
                 );
+                world.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
                 break;
             }
             let anim_start = emit.effects.smudge_spawn_requests.len();
@@ -4550,6 +4555,7 @@ pub(crate) fn commit_projectile_detonations_inline(
                 anim_requests,
                 &mut emit.effects.smudge_spawn_requests,
             );
+            world.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
             //46A2A1..46A2FB returns immediately after the nullify Anim.
             // The ordinary outer cluster successor still follows that return.
             if area_continuation.is_none() || area_result != AreaDamageResult::IronCurtain {

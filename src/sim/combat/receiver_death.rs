@@ -931,6 +931,10 @@ fn finish_concrete_death(
                     &mut effects.explosion_effects,
                     |world, request| {
                         commit_smudges(world, rules, overlay_registry, vec![request], deferred);
+                        world.apply_call_follow_ups(
+                            rules,
+                            &mut crate::sim::world::FrameEffects::default(),
+                        );
                     },
                     frame_effects,
                 );
@@ -958,6 +962,10 @@ fn finish_concrete_death(
                                 overlay_registry,
                                 vec![SmudgeSpawnRequest::BuildingSurvivor { cell_rx, cell_ry }],
                                 deferred,
+                            );
+                            world.apply_call_follow_ups(
+                                rules,
+                                &mut crate::sim::world::FrameEffects::default(),
                             );
                         },
                         frame_effects,

@@ -17,7 +17,6 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ground_pose;
 use crate::sim::pathfinding::zone_map::ZoneQueryCell;
 use crate::sim::timer::CdTimer;
-use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 use crate::util::fixed_math::ra2_speed_to_leptons_per_frame;
 use crate::util::native_x87::{NativeF64Bits, X87Chop53, object_distance};
@@ -451,13 +450,15 @@ impl BaseDefenseResponseState {
 /// Execute one complete native response transaction after the receiver owner
 /// has selected the exact Building or protected-Techno call site.
 ///
-/// gamemd-derived: `TechnoClass__RespondToBaseAttack @ 0x00708080`.
+/// gamemd-derived: `TechnoClass__RespondToBaseAttack @ 0x00708080`. The
+/// house's suspended teams' idle entries apply before the responder scan
+/// ([`respond_to_base_attack_scan`]), and the notes are left for the
+/// caller, which applies them right after the call.
 pub(crate) fn respond_to_base_attack(
     world: &mut Simulation,
     rules: &RuleSet,
     victim_id: u64,
     attacker_id: u64,
-    frame_effects: &mut FrameEffects<'_>,
 ) {
     let entities = &world.substrate.entities;
     let interner = &world.interner;
@@ -518,6 +519,7 @@ pub(crate) fn respond_to_base_attack(
         return;
     }
 
+    let left = world.substrate.call_follow_ups.len();
     suspend_teams_for_base_defense(
         &mut world.substrate.entities,
         &mut world.substrate.call_follow_ups,
@@ -530,9 +532,38 @@ pub(crate) fn respond_to_base_attack(
         rules.general.suspend_priority,
         response_delay_frames(rules.general.suspend_delay_minutes),
     );
-    // The released members' idle entries, before the responder scan reads
-    // their missions and orders some of them (`0x007081A9`).
-    world.apply_call_follow_ups(rules, frame_effects);
+    // The released members' idle entries apply before the responder scan
+    // reads their missions and orders some of them (`0x007081A9`): when the
+    // suspension left any, the scan waits behind them as a note.
+    if world.substrate.call_follow_ups.len() > left {
+        world
+            .substrate
+            .call_follow_ups
+            .push(crate::sim::world::CallFollowUp::BaseDefenseScan {
+                victim: victim_id,
+                attacker: attacker_id,
+                budget,
+            });
+        return;
+    }
+    respond_to_base_attack_scan(world, rules, victim_id, attacker_id, budget);
+}
+
+/// The responder scan and dispatch of `TechnoClass__RespondToBaseAttack`
+/// (`0x007081A9..`, after the suspension) for `victim_id` against
+/// `attacker_id` with the call's threat `budget`: run by
+/// [`respond_to_base_attack`], or behind the suspension's idle entries as
+/// [`CallFollowUp::BaseDefenseScan`](crate::sim::world::CallFollowUp::BaseDefenseScan).
+/// Dispatch's notes are left for the caller, which applies them right
+/// after the call.
+pub(crate) fn respond_to_base_attack_scan(
+    world: &mut Simulation,
+    rules: &RuleSet,
+    victim_id: u64,
+    attacker_id: u64,
+    budget: i32,
+) {
+    let campaign_base_defense = world.session.rule_policy().uses_campaign_base_defense();
     // A nonpositive budget still reaches the shared cooldown exit through
     // `dispatch`; each class loop below stops first (`0x007081BF`, `0x007083F5`).
     let mut selection = ResponseSelection::new(budget);
@@ -735,7 +766,6 @@ pub(crate) fn respond_to_base_attack(
         victim_id,
         attacker_id,
     );
-    world.apply_call_follow_ups(rules, frame_effects);
 }
 
 #[cfg(all(test, tests_sim_combat_a_c))]

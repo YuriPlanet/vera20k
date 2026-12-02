@@ -470,12 +470,8 @@ fn native_decide_unit_fate_corpus() {
         *sim.scenario_rng = SimRng::new(seed);
         assert_ne!(queued_mission(&sim, unit), Some(MissionType::Hunt));
 
-        sim.decide_unit_fate(
-            yuri,
-            unit,
-            rules,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
+        sim.decide_unit_fate(yuri, unit, rules);
+        sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
 
         let events = row["events"].as_array().unwrap();
         let has = |key: &str| events.iter().any(|event| event.get(key).is_some());
@@ -576,6 +572,36 @@ fn a_captive_sent_to_a_bio_reactor_does_not_hunt() {
     // The Infantry setter's Enter arm HELLOs the absorber (`0x0051ACD4`).
     assert_eq!(entity.seldom.radio_contacts.slot(0), Some(reactor));
     assert_eq!(sim.scenario_rng.state(), replay.state());
+}
+
+/// A computer's unarmed vehicle in its House's team, captured by a
+/// computer's Yuri: leaving the team (`0x004723DF`), it enters its idle
+/// mode, whose unarmed arm queues Guard (`0x00738AEA..0x00738B09`), before
+/// its fate (`0x004723E4..`), so the fate's Hunt (`0x004725E5`) is queued
+/// over that Guard, not under it.
+#[test]
+fn a_captive_leaving_its_team_hunts_after_its_idle_entry() {
+    let mut rules = rules();
+    rules.mind_control.ai_capture = std::array::from_fn(|_| vec![0, 0, 0, 100]);
+    let mut sim = sim(41);
+    let yuri = spawn(&mut sim, &rules, "YURI", "YuriCountry", 10, 10);
+    let tank = spawn(&mut sim, &rules, "HTNK", "Russians", 12, 10);
+    let russians = sim.interner.intern("Russians");
+    let script = sim.interner.intern("RUSSIAN_SCRIPT");
+    sim.team_script_vm
+        .create_team(russians, script, vec![tank], 0);
+
+    assert!(sim.capture_unit(
+        yuri,
+        tank,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+
+    assert_eq!(owner(&sim, tank), "YuriCountry");
+    assert_eq!(sim.team_script_vm.team_of(tank), None);
+    assert_eq!(queued_mission(&sim, tank), Some(MissionType::Hunt));
 }
 
 /// Original CaptureManagerClass::Update `0x00471A50` after the original

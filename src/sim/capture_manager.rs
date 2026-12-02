@@ -1441,7 +1441,8 @@ impl Simulation {
             rules,
         );
         self.apply_call_follow_ups(rules, frame_effects);
-        self.decide_unit_fate(controller_id, target_id, rules, frame_effects);
+        self.decide_unit_fate(controller_id, target_id, rules);
+        self.apply_call_follow_ups(rules, frame_effects);
         let ring = ring_anim
             .filter(|name| {
                 let upper = name.to_ascii_uppercase();
@@ -2260,7 +2261,8 @@ impl Simulation {
                 frame_effects,
             );
             // DecideUnitFate runs while `+0x2C0` still names the controller.
-            self.decide_unit_fate(controller_id, victim_id, rules, frame_effects);
+            self.decide_unit_fate(controller_id, victim_id, rules);
+            self.apply_call_follow_ups(rules, frame_effects);
             if let Some(victim) = self.substrate.entities.get_mut(victim_id) {
                 victim.seldom.mind_control.controller = None;
             }
@@ -2306,18 +2308,19 @@ impl Simulation {
     /// Reactor" sends it to the house's nearest absorber that takes it
     /// (`sim::building_entry`), else it hunts. "Put in Grinder" shares
     /// that module's Foot seek and also hunts only when no Grinder is found.
-    fn decide_unit_fate(
-        &mut self,
-        controller_id: u64,
-        unit_id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
+    ///
+    /// The idle entry the team leave leaves (`0x004723DF`) applies before the
+    /// rest ([`Self::decide_unit_fate_tail`]), which reads the unit's team
+    /// and mission: when there is one, the rest waits behind it as
+    /// [`CallFollowUp::FateTail`](crate::sim::world::CallFollowUp::FateTail).
+    /// The notes are left for the caller, which applies them right after
+    /// the call.
+    fn decide_unit_fate(&mut self, controller_id: u64, unit_id: u64, rules: &RuleSet) {
         let Some(unit) = self.substrate.entities.get(unit_id) else {
             return;
         };
-        let unit_is_foot = unit.category() != EntityCategory::Structure;
-        if unit_is_foot {
+        if unit.category() != EntityCategory::Structure {
+            let left = self.substrate.call_follow_ups.len();
             leave_team(
                 self.object_placement_scope_depth(),
                 &mut self.substrate.entities,
@@ -2329,8 +2332,33 @@ impl Simulation {
                 unit_id,
                 false,
             );
-            self.apply_call_follow_ups(rules, frame_effects);
+            if self.substrate.call_follow_ups.len() > left {
+                self.substrate
+                    .call_follow_ups
+                    .push(crate::sim::world::CallFollowUp::FateTail {
+                        controller: controller_id,
+                        unit: unit_id,
+                    });
+                return;
+            }
         }
+        self.decide_unit_fate_tail(controller_id, unit_id, rules);
+    }
+
+    /// The rest of `CaptureManagerClass::DecideUnitFate` after the unit left
+    /// its team (`0x004723E4..0x0047263C`): run by
+    /// [`Self::decide_unit_fate`], or behind the leave's idle entry as
+    /// [`CallFollowUp::FateTail`](crate::sim::world::CallFollowUp::FateTail).
+    /// Its notes are left for the caller: the riders' target clears
+    /// (`0x00472405`) and the released Temporal target's refresh change
+    /// nothing the roll (`0x004724E3`, the only draw) or a fate reads, and
+    /// each fate's notes are its last act.
+    pub(crate) fn decide_unit_fate_tail(
+        &mut self,
+        controller_id: u64,
+        unit_id: u64,
+        rules: &RuleSet,
+    ) {
         // 0x004723E4..0x004723F3: a unit holding a Temporal target lets go.
         Self::temporal_release_if_warping(
             &mut self.substrate,
@@ -2342,6 +2370,7 @@ impl Simulation {
         let Some(unit) = self.substrate.entities.get(unit_id) else {
             return;
         };
+        let unit_is_foot = unit.category() != EntityCategory::Structure;
         let Some(object) = self.object_type(unit.type_ref(), rules) else {
             return;
         };
@@ -2362,7 +2391,6 @@ impl Simulation {
             None,
             rules,
         );
-        self.apply_call_follow_ups(rules, frame_effects);
         let Some(unit) = self.substrate.entities.get(unit_id) else {
             return;
         };
@@ -2472,7 +2500,6 @@ impl Simulation {
                 rules,
             )
         {
-            self.apply_call_follow_ups(rules, frame_effects);
             return;
         }
         // 47260E..47261D ->4725E5: preserve PutInGrinder's Eaten and
@@ -2492,7 +2519,6 @@ impl Simulation {
                 unit_id,
                 rules,
             );
-            self.apply_call_follow_ups(rules, frame_effects);
             if found {
                 return;
             }
@@ -2516,7 +2542,6 @@ impl Simulation {
                 unit_id,
                 rules,
             );
-        self.apply_call_follow_ups(rules, frame_effects);
         if entered {
             return;
         }

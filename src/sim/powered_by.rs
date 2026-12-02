@@ -28,7 +28,7 @@ use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::building_art::set_building_stuff_enabled;
 use crate::sim::entity_store::EntityStore;
-use crate::sim::game_entity::recover_ares_emp_foot_mission;
+use crate::sim::game_entity::finish_ares_emp_recovery;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
@@ -275,7 +275,8 @@ impl Simulation {
                 && entity.emp_remaining() <= 0
                 && ares_is_operated(&self.substrate.entities, &self.interner, id, rules)
             {
-                self.ares_disable_emp_effect2(id, rules, effects);
+                self.ares_disable_emp_effect2(id, rules);
+                self.apply_call_follow_ups(rules, effects);
             }
             return true;
         }
@@ -538,13 +539,13 @@ impl Simulation {
     }
 
     /// Installed EMPulse::DisableEMPEffect2 10062650 for a returned power
-    /// source.
-    fn ares_disable_emp_effect2(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    /// source. Reactivate's notes apply before the rest
+    /// ([`finish_ares_emp_recovery`]): when it left any, the rest waits
+    /// behind them as
+    /// [`CallFollowUp::AresEmpRecovery`](crate::sim::world::CallFollowUp::AresEmpRecovery).
+    /// The notes are left for the caller, which applies them right after
+    /// the call.
+    fn ares_disable_emp_effect2(&mut self, id: u64, rules: &RuleSet) {
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
@@ -591,7 +592,6 @@ impl Simulation {
                     true,
                     rules,
                 );
-                self.apply_call_follow_ups(rules, effects);
             }
             if radar_provider {
                 self.power_states.house_mut(owner).recheck_radar();
@@ -613,6 +613,7 @@ impl Simulation {
                 .expect("same object")
                 .archive_target()
         });
+        let left = self.substrate.call_follow_ups.len();
         techno_reactivate(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -636,34 +637,28 @@ impl Simulation {
             id,
             rules,
         );
-        self.apply_call_follow_ups(rules, effects);
-        if let Some(focus) = focus
-            && let Some(entity) = self.substrate.entities.get_mut(id)
-        {
-            entity.set_archive_target(focus);
+        if self.substrate.call_follow_ups.len() > left {
+            self.substrate
+                .call_follow_ups
+                .push(crate::sim::world::CallFollowUp::AresEmpRecovery {
+                    id,
+                    focus,
+                    sparkle: false,
+                    ai_mission: MissionType::Hunt,
+                });
+            return;
         }
-        ares_update_spawn_manager(
-            &mut self.substrate,
-            &mut self.interner,
-            self.session.binary_frame(),
-            id,
-            None,
-            rules,
-        );
-        self.apply_call_follow_ups(rules, effects);
-        let frame = self.session.binary_frame() as i32;
-        self.substrate
-            .update_slave_manager(id, |manager| manager.resume_work(frame));
         // Driverless units go Harmless; harvesters resume their saved
         // mission (Enter for Guard); AI units Hunt.
-        recover_ares_emp_foot_mission(
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &self.interner,
+        finish_ares_emp_recovery(
+            &mut self.substrate,
+            &mut self.interner,
             &self.session,
             &self.houses,
-            self.map.resolved_terrain.as_ref(),
+            &self.map,
             id,
+            focus,
+            false,
             MissionType::Hunt,
             rules,
         );
