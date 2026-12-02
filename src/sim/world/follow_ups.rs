@@ -388,6 +388,35 @@ pub(crate) enum CallFollowUp {
         was_offline: bool,
         placement_depth: u32,
     },
+    /// The rest of Ares's DisableEMPEffect (`100627F0`) or PoweredBy's
+    /// DisableEMPEffect2 (`10062650`) after its Reactivate
+    /// ([`Simulation::finish_ares_emp_recovery`]) for `id`, behind the notes
+    /// Reactivate left (its Target(NULL) `0x0070F865`, stop notes and
+    /// [`CallFollowUp::ReactivateTail`]).
+    AresEmpRecovery {
+        id: u64,
+        focus: Option<Option<crate::sim::combat::TargetKind>>,
+        sparkle: bool,
+        ai_mission: crate::sim::mission::MissionType,
+    },
+    /// The rest of `CaptureManagerClass::DecideUnitFate` after the unit left
+    /// its team (`0x004723E4..0x0047263C`,
+    /// [`decide_unit_fate_tail`](crate::sim::capture_manager::decide_unit_fate_tail))
+    /// for `controller`'s `unit`,
+    /// behind the idle entry the leave left (`0x004723DF`), whose mission
+    /// and team the rest reads.
+    FateTail { controller: u64, unit: u64 },
+    /// The responder scan and dispatch of `TechnoClass__RespondToBaseAttack`
+    /// (`0x007081A9..`,
+    /// [`crate::sim::combat::base_defense_response::respond_to_base_attack_scan`])
+    /// for `victim` against `attacker` with the threat `budget`, behind the
+    /// idle entries the suspension of the house's teams left (`0x00708198`),
+    /// whose missions the scan reads.
+    BaseDefenseScan {
+        victim: u64,
+        attacker: u64,
+        budget: i32,
+    },
     /// The tech-tree recheck (House `+0x1FC`,
     /// [`HouseState::request_tech_recheck`](crate::sim::house_state::HouseState::request_tech_recheck))
     /// Ares's EMP recovery (`1004B528..575`) requests from `house` after
@@ -815,6 +844,9 @@ impl CallFollowUp {
             | Self::TechRecheck { .. }
             | Self::RaidOver { .. }
             | Self::TeamRemove { .. }
+            | Self::AresEmpRecovery { .. }
+            | Self::FateTail { .. }
+            | Self::BaseDefenseScan { .. }
             | Self::DestroyTeam { .. }
             | Self::FactoryQueues { .. }
             | Self::ExitBibNeighbours { .. }
@@ -1222,6 +1254,20 @@ impl Simulation {
                     was_offline,
                     placement_depth,
                 } => self.techno_reactivate_tail(id, was_offline, placement_depth, rules),
+                CallFollowUp::AresEmpRecovery {
+                    id,
+                    focus,
+                    sparkle,
+                    ai_mission,
+                } => self.finish_ares_emp_recovery(id, focus, sparkle, ai_mission, rules),
+                CallFollowUp::FateTail { controller, unit } => {
+                    self.decide_unit_fate_tail(controller, unit, rules);
+                }
+                CallFollowUp::BaseDefenseScan {
+                    victim,
+                    attacker,
+                    budget,
+                } => self.respond_to_base_attack_scan(rules, victim, attacker, budget),
                 CallFollowUp::TechRecheck { house } => {
                     if let Some(house) = self.houses.get_mut(&house) {
                         house.request_tech_recheck();

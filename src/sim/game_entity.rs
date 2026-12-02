@@ -68,7 +68,7 @@ pub(crate) use attach_effect::validate_attached_stats_after_restore;
 pub(crate) use emp::ares_cell_spread_items;
 pub(crate) use emp::ares_cell_spread_technos;
 pub(crate) use emp::copy_ares_emp_to_undeployed;
-pub(crate) use emp::recover_ares_emp_foot_mission;
+pub(crate) use emp::finish_ares_emp_recovery;
 pub(crate) use emp::update_ares_emp_operability;
 pub(crate) use type_conversion::store_techno_type;
 
