@@ -988,7 +988,6 @@ impl App {
                         }
                     }
                 }
-                let skirmish_shell_chrome = None;
                 let main_menu_shell_chrome = startup_asset_manager.as_ref().and_then(|assets| {
                     startup_asset_or_error(
                         crate::render::main_menu_shell_chrome::build_main_menu_shell_chrome_atlas(
@@ -1422,12 +1421,10 @@ impl App {
                     },
 
                     frontend: crate::app::frontend::state::FrontendState {
-                        shell_dialog_background: None,
                         screen: GameScreen::default(),
                         loading_session: None,
                         random_map_generation: None,
                         random_map_retention: RandomMapGenerationRetention::default(),
-                        skirmish_preview_texture: None,
                         preview_zoom: None,
                         loading_progress:
                             crate::app::loading::pump::LoadingProgressState::standard_skirmish(),
@@ -1439,17 +1436,16 @@ impl App {
                         skirmish_shell_state,
                         choose_map_last_mode_row: None,
                         multiplayer_shell_runtime,
-                        skirmish_shell_chrome,
                         main_menu_shell_state:
                             crate::ui::main_menu_shell::MainMenuShellState::default(),
                         single_player_shell_state:
                             crate::ui::single_player_shell::SinglePlayerShellState::default(),
-                        main_menu_shell_chrome,
+
                         main_menu_movie: None,
                         main_menu_movie_identity: None,
                         main_menu_movie_clock: Default::default(),
                         main_menu_shell_error,
-                        in_game_pictures: Default::default(),
+
                         shell_first_paint_slide: None,
                         shell_slide_active_shell: None,
                         shell_monitor: Default::default(),
@@ -1551,6 +1547,9 @@ impl App {
                     movies: Default::default(),
                     dialogs: crate::ui::shell::controller::DialogController::default(),
                     shell_layout: Default::default(),
+                    shell_art: crate::app::frontend::shell_art::ShellArt::new(
+                        main_menu_shell_chrome,
+                    ),
                 };
 
                 // The saved cursor-lock choice; the first focus applies it.

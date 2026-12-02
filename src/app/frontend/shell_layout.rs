@@ -8,6 +8,7 @@
 
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
@@ -97,6 +98,7 @@ pub(crate) fn window_takes_fitted_shell(size: (u32, u32)) -> bool {
 pub(crate) fn menu_cursor_scale<R>(
     platform: &PlatformState,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -113,6 +115,7 @@ pub(crate) fn menu_cursor_scale<R>(
     if crate::app::input::precedence::modal_page(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,

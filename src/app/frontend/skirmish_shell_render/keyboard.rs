@@ -16,6 +16,7 @@ use super::in_game_shell::{self, InGameShellFrame, ShellFrameArt, ShellFrameOver
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::menu_page_render::{PanelStatic, paint_panel_statics};
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::state::FrontendState;
@@ -40,6 +41,7 @@ use crate::util::time::Instant;
 pub(crate) fn render_keyboard_shell<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
+    shell_art: &ShellArt,
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -143,10 +145,7 @@ pub(crate) fn render_keyboard_shell<R>(
         )
     };
     let dialog = frontend.keyboard_dialog.as_ref().expect("active A3 state");
-    let atlas = frontend
-        .skirmish_shell_chrome
-        .as_ref()
-        .expect("A3 control art");
+    let atlas = shell_art.skirmish_chrome().expect("A3 control art");
     let wide_panel = (!active && layout.is_wide()).then(|| {
         crate::ui::skirmish_shell::compute_layout_on(layout.scale, width as u32, height as u32)
     });
@@ -180,7 +179,7 @@ pub(crate) fn render_keyboard_shell<R>(
         });
         in_game_shell::background_instances(
             renderer,
-            frontend,
+            shell_art,
             shell_layout,
             match_state,
             crate::app::shell_rules::active_rules(
@@ -222,6 +221,7 @@ pub(crate) fn render_keyboard_shell<R>(
         in_game_shell::render_shell_frame(
             platform,
             renderer,
+            shell_art,
             frontend,
             movie_player,
             movies,
@@ -329,7 +329,7 @@ pub(crate) fn render_keyboard_shell<R>(
                 &mut paint,
                 ime,
                 bit_font,
-                frontend,
+                shell_art,
                 dialogs,
                 crate::app::shell_rules::active_rules(
                     rules_source,
@@ -396,6 +396,7 @@ pub(crate) fn render_keyboard_shell<R>(
     texts.extend(paint_panel_statics(
         ime,
         bit_font,
+        shell_art,
         frontend,
         dialogs,
         crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
@@ -412,6 +413,7 @@ pub(crate) fn render_keyboard_shell<R>(
     in_game_shell::render_shell_frame(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,

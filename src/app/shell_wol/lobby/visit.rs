@@ -4,6 +4,7 @@
 //! settle here.
 
 use crate::app::AppState;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::shell_wol::WolPage;
 use crate::app::shell_wol::service::WolServiceRequest;
 use crate::ui::wol_lobby::*;
@@ -235,6 +236,7 @@ pub(super) fn selected_admits(
 /// Back to Room: the visitor leaves the public lobby, and their room, which
 /// went on meanwhile, shows as it is now.
 pub(super) fn back_to_room(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -247,6 +249,7 @@ pub(super) fn back_to_room(
     renderer: &RendererState,
 ) {
     if visit_ends(
+        shell_art,
         frontend,
         dialogs,
         shell_layout,
@@ -265,6 +268,7 @@ pub(super) fn back_to_room(
 /// Ends a visit here, for Back to Room or the room's start (the lobby ends
 /// it for a start itself): the room shows again. False without a visit.
 pub(in crate::app::shell_wol) fn visit_ends(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -296,6 +300,7 @@ pub(in crate::app::shell_wol) fn visit_ends(
     crate::app::shell_network_setup::show_room(
         window,
         renderer,
+        shell_art,
         frontend,
         dialogs,
         shell_layout,
@@ -342,6 +347,7 @@ pub(super) fn visit_failed(
 /// the hidden room is dropped through its owner. The lobby visited, if
 /// there was a visit.
 pub(super) fn take_visit(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     shell_layout: &ShellLayout,
     maps: &Maps,
@@ -352,6 +358,7 @@ pub(super) fn take_visit(
     runner.ui.set_visiting(false);
     if frontend.network_setup_protocol.is_some() {
         crate::app::shell_network_setup::abandon_for_wol_runner(
+            shell_art,
             frontend,
             shell_layout,
             maps,
@@ -368,6 +375,7 @@ pub(super) fn visit_room_left(state: &mut AppState) {
         .is_some_and(|lobby| matches!(lobby.step, Step::Leaving { .. }))
     {
         take_visit(
+            &mut state.shell_art,
             &mut state.frontend,
             &state.shell_layout,
             &state.maps,
@@ -391,6 +399,7 @@ pub(super) fn visit_room_left(state: &mut AppState) {
         &state.frontend.screen,
     );
     visit_settles(
+        &mut state.shell_art,
         &mut state.frontend,
         &mut state.dialogs,
         &state.shell_layout,
@@ -409,6 +418,7 @@ pub(super) fn visit_room_left(state: &mut AppState) {
 /// the public lobby they visit their channel, and its page stays, saying
 /// why with `line`.
 pub(super) fn visit_settles(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -421,7 +431,7 @@ pub(super) fn visit_settles(
     renderer: &RendererState,
     line: String,
 ) {
-    let Some(visit) = take_visit(frontend, shell_layout, maps, match_state) else {
+    let Some(visit) = take_visit(shell_art, frontend, shell_layout, maps, match_state) else {
         return;
     };
     frontend.wol_lobby_globals.lobby_number = visit.channel.joined_lobby_number();

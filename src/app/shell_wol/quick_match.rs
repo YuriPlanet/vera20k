@@ -23,6 +23,7 @@
 //! ([`crate::app::shell_network_setup`]). Quick Co-op (mode 2) runs the
 //! same runner; [`mode_active`] names where the two differ.
 
+use crate::app::frontend::shell_art::ShellArt;
 use crate::util::time::{Duration, Instant};
 
 use super::WolPage;
@@ -432,6 +433,7 @@ fn nickname(account: &WolAccountGlobals) -> String {
 /// RESIDUAL: `Network__InitUdpSession` `0x0052F3F0` (the UDP port the
 /// request's PRT names) belongs to the transport.
 pub(super) fn run(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     session: &mut MatchSession,
@@ -458,6 +460,7 @@ pub(super) fn run(
     globals.lobby = None;
     globals.search = None;
     lobby::open_runner(
+        shell_art,
         frontend,
         dialogs,
         session,
@@ -573,6 +576,7 @@ pub(super) fn lobbies_listed(state: &mut AppState) {
         globals.lobby = Some(found);
     }
     open_dialog(
+        &mut state.shell_art,
         &mut state.frontend,
         &mut state.dialogs,
         &state.shell_layout,
@@ -589,6 +593,7 @@ pub(super) fn lobbies_listed(state: &mut AppState) {
 /// `0x0079FE44..0x0079FE8B`: the art, then `0x117` created, its slide
 /// (`0x4A9`) and shown.
 fn open_dialog(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -605,7 +610,7 @@ fn open_dialog(
         help: None,
     }));
     frontend.shell_route = crate::app::shell_route::ShellRoute::Wol;
-    let _ = App::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, options_profile);
+    let _ = App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
     super::leaf::open_art(frontend, shell_layout, process_assets, renderer, DIALOG);
     dialogs.reset_to(DIALOG);
 }
@@ -632,6 +637,7 @@ pub(super) fn advance(state: &mut AppState) {
         &state.frontend.screen,
     );
     let step = lobby::quick_match_join(
+        &mut state.shell_art,
         &mut state.frontend,
         &mut state.dialogs,
         &state.shell_layout,
@@ -1741,6 +1747,7 @@ pub(super) fn games_listed(state: &mut AppState, games: &[WolChannel]) -> Option
             &state.frontend.screen,
         );
         return lobby::quick_match_join_game(
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &state.shell_layout,
@@ -2038,6 +2045,7 @@ pub(super) fn exit(state: &mut AppState) {
     // A game channel's nodes go with it.
     if state.frontend.network_setup_protocol.is_some() {
         crate::app::shell_network_setup::abandon_for_wol_runner(
+            &mut state.shell_art,
             &mut state.frontend,
             &state.shell_layout,
             &state.maps,
@@ -2164,6 +2172,7 @@ fn pump(state: &mut AppState) {
             // takes the game channel and its nodes (0x00785740).
             if state.frontend.network_setup_protocol.is_some() {
                 crate::app::shell_network_setup::abandon_for_wol_runner(
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &state.shell_layout,
                     &state.maps,
@@ -2318,6 +2327,7 @@ pub(super) fn postmatch(state: &mut AppState) {
     let local = nickname(&state.frontend.wol_account);
     if !disconnected && ask && state.frontend.wol_buddies.valid_new(&opponent, &local) {
         super::persona::open_add_buddy_query(
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &state.process_assets,

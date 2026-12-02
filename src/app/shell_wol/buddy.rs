@@ -9,6 +9,7 @@
 //! [`crate::ui::wol_buddy`]; the mirror is [`super::buddies`]. No RNG is
 //! drawn on these paths.
 
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::shell_route::ShellRoute;
 use crate::util::time::{Duration, Instant};
 
@@ -129,6 +130,7 @@ fn present(
 /// in one, since the lobby's Buddy List left its channel (API+0x24) and the
 /// welcome and `0x114` have none, so that wait is not modelled.
 pub(super) fn lobbies_listed(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -139,6 +141,7 @@ pub(super) fn lobbies_listed(
     options_profile: &RetailOptionsProfile,
 ) {
     open_dialog(
+        shell_art,
         frontend,
         dialogs,
         shell_layout,
@@ -154,6 +157,7 @@ pub(super) fn lobbies_listed(
 /// (`0x0079E62D..0x0079E7FE`): the mirror restarts and the 1000 ms timer
 /// runs. The rows wait for the buddy list.
 pub(super) fn open_dialog(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -174,7 +178,7 @@ pub(super) fn open_dialog(
         refresh_at: None,
     }));
     frontend.shell_route = ShellRoute::Wol;
-    let _ = App::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, options_profile);
+    let _ = App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
     super::leaf::open_art(frontend, shell_layout, process_assets, renderer, DIALOG);
     dialogs.reset_to(DIALOG);
     super::buddies::restart(frontend);
@@ -198,6 +202,7 @@ pub(super) fn dialog_ended(frontend: &mut FrontendState, dialogs: &mut DialogCon
 /// RESIDUAL: Create's stop path shows a set `[0xB77AD0]` in a box first;
 /// no path here leaves one set.
 pub(crate) fn stopped(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -211,6 +216,7 @@ pub(crate) fn stopped(
 ) {
     if frontend.shell_route == ShellRoute::NetworkSetup {
         crate::app::shell_network_setup::abandon_for_wol_runner(
+            shell_art,
             frontend,
             shell_layout,
             maps,
@@ -220,6 +226,7 @@ pub(crate) fn stopped(
     dialog_ended(frontend, dialogs);
     super::lobby::buddy_runner_resumes(frontend.wol.as_mut());
     open_dialog(
+        shell_art,
         frontend,
         dialogs,
         shell_layout,
@@ -266,6 +273,7 @@ fn returned(
 /// runner and Join's slide are the returned step.
 #[must_use]
 pub(crate) fn commit_close(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -293,10 +301,18 @@ pub(crate) fn commit_close(
         }
         CREATE => {
             dialog_ended(frontend, dialogs);
-            super::lobby::begin_create(frontend, dialogs, strings, renderer, options_profile);
+            super::lobby::begin_create(
+                shell_art,
+                frontend,
+                dialogs,
+                strings,
+                renderer,
+                options_profile,
+            );
             None
         }
         JOIN => join_selected(
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -313,6 +329,7 @@ pub(crate) fn commit_close(
         _ => {
             dialog_ended(frontend, dialogs);
             open_dialog(
+                shell_art,
                 frontend,
                 dialogs,
                 shell_layout,
@@ -331,6 +348,7 @@ pub(crate) fn commit_close(
 /// runner or the join's slide is the returned step.
 #[must_use]
 fn join_selected(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -352,6 +370,7 @@ fn join_selected(
     let status = buddies.status(&name);
     let Some(channel) = buddies.channel(&name).cloned().filter(|_| !name.is_empty()) else {
         open_dialog(
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -388,6 +407,7 @@ fn join_selected(
             returned(frontend, &mut match_state.session, audio)
         }
         Some(5) => game_listed(
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -405,6 +425,7 @@ fn join_selected(
         ),
         _ => {
             open_dialog(
+                shell_art,
                 frontend,
                 dialogs,
                 shell_layout,
@@ -425,6 +446,7 @@ fn join_selected(
 /// without a box.
 #[must_use]
 pub(super) fn game_listed(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -446,6 +468,7 @@ pub(super) fn game_listed(
         .cloned();
     match (game, again) {
         (Some(game), _) => super::lobby::buddy_join(
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -467,6 +490,7 @@ pub(super) fn game_listed(
         (None, true) => {
             log::debug!("WOL Buddy List Join: no game {name} (Find Channel by name failed)");
             open_dialog(
+                shell_art,
                 frontend,
                 dialogs,
                 shell_layout,
@@ -640,6 +664,7 @@ fn apply(state: &mut AppState, action: WolBuddyAction) {
                 shell_transition::ShellSlideKind::WolBuddyList,
                 move |state| {
                     let step = crate::app::shell_wol::buddy::commit_close(
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,

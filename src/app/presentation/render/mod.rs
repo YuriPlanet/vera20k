@@ -728,6 +728,7 @@ pub(crate) fn render_game(
         &state.platform,
         &state.config,
         &state.renderer,
+        &state.shell_art,
         &state.frontend,
         &mut state.match_state,
         rules_source,
@@ -1124,6 +1125,7 @@ pub(crate) fn render_game(
     draw_passes::dispatch_draw_passes(
         &state.platform,
         &mut state.renderer,
+        &state.shell_art,
         &state.frontend,
         &state.dialogs,
         &mut state.match_state,

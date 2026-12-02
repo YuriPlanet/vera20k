@@ -640,6 +640,7 @@ impl LiveRoundFlow {
                         MainMenuCaptureSnapshot::from_state(
                             &state.platform,
                             &state.renderer,
+                            &state.shell_art,
                             &state.frontend,
                             &state.match_state,
                             crate::app::shell_rules::active_rules(
@@ -1500,6 +1501,7 @@ impl LiveRoundFlow {
                         MainMenuCaptureSnapshot::from_state(
                             &state.platform,
                             &state.renderer,
+                            &state.shell_art,
                             &state.frontend,
                             &state.match_state,
                             crate::app::shell_rules::active_rules(

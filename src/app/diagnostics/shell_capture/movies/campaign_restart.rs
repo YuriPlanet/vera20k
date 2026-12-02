@@ -791,7 +791,7 @@ impl RestartCapture {
             }
             Step::AwaitVictoryScore => {
                 if rendered == PresentedShell::Score
-                    && App::campaign_score_shell_active(&state.frontend)
+                    && App::campaign_score_shell_active(&state.shell_art, &state.frontend)
                     && state
                         .frontend
                         .campaign_score_page
@@ -1077,6 +1077,7 @@ impl RestartCapture {
                     && steady_main_menu_capture_ready(MainMenuCaptureSnapshot::from_state(
                         &state.platform,
                         &state.renderer,
+                        &state.shell_art,
                         &state.frontend,
                         &state.match_state,
                         rules,

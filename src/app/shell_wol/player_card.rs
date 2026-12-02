@@ -10,6 +10,7 @@ use winit::keyboard::KeyCode;
 
 use super::service::WolServiceRequest;
 use crate::app::PlatformState;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -99,7 +100,12 @@ fn buttons(layout: &WolPlayerCardLayout, own: bool) -> [(u16, RectPx); 4] {
 
 /// Puts the open card's buttons on its box, the first one by whose card it
 /// is, each taking a press while it can act.
-pub(super) fn sync(frontend: &mut FrontendState, strings: &Strings, gpu: &GpuContext) {
+pub(super) fn sync(
+    shell_art: &ShellArt,
+    frontend: &mut FrontendState,
+    strings: &Strings,
+    gpu: &GpuContext,
+) {
     let Some(name) = card(frontend.wol.as_ref()).map(|card| card.name.clone()) else {
         return;
     };
@@ -128,7 +134,7 @@ pub(super) fn sync(frontend: &mut FrontendState, strings: &Strings, gpu: &GpuCon
     // on it, as the player list draws it.
     let badge = super::lobby::player_badge(&frontend.wol_lobby_globals, &name)
         .filter(|_| badged)
-        .and_then(|file| frontend.skirmish_shell_chrome.as_ref()?.wol_badge(file))
+        .and_then(|file| shell_art.skirmish_chrome()?.wol_badge(file))
         .zip(layout.rows.first())
         .map(|(entry, &(_, value))| {
             let base = scale.base_rect(value);

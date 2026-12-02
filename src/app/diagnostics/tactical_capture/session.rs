@@ -5,6 +5,7 @@
 //! the real renderer, and publishes one transactional final readback. It does
 //! not focus the window, inject desktop input, or grant simulation state.
 
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::util::time::{Duration, Instant};
 use std::path::Path;
@@ -376,7 +377,7 @@ impl TacticalCaptureSession {
 
         state.frontend.shell_route = crate::app::shell_route::ShellRoute::MainMenu;
         state.frontend.shell_first_paint_slide = None;
-        state.frontend.skirmish_preview_texture = None;
+        state.shell_art.clear_map_preview();
         let accepted_random_map = state
             .frontend
             .random_map_retention
@@ -443,6 +444,7 @@ impl TacticalCaptureSession {
                 &state.platform,
                 &state.config,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
@@ -1074,6 +1076,7 @@ impl TacticalCaptureSession {
         config: &crate::app::config::Config,
         renderer: &RendererState,
         diag: &DiagnosticsState,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         match_state: &mut MatchState,
         rules_source: crate::app::shell_rules::RulesSource,
@@ -1099,6 +1102,7 @@ impl TacticalCaptureSession {
                 config,
                 renderer,
                 diag,
+                shell_art,
                 frontend,
                 match_state,
                 rules_source,
@@ -1113,6 +1117,7 @@ impl TacticalCaptureSession {
                 config,
                 renderer,
                 &diag.overlays,
+                shell_art,
                 frontend,
                 match_state,
                 crate::app::shell_rules::active_rules(
@@ -1161,6 +1166,7 @@ impl TacticalCaptureSession {
         config: &crate::app::config::Config,
         renderer: &RendererState,
         overlays: &DebugOverlays,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         match_state: &MatchState,
         rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -1250,6 +1256,7 @@ impl TacticalCaptureSession {
         let cursor_ready = crate::app::state::use_software_cursor(
             platform,
             renderer,
+            shell_art,
             frontend,
             match_state,
             rules,

@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_layout::random_map_setup_layout;
 use crate::app::frontend::shell_transition::ShellSlideKind;
@@ -1269,6 +1270,7 @@ impl App {
         platform: &PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         maps: &mut Maps,
         process_assets: &ProcessAssets,
@@ -1305,6 +1307,7 @@ impl App {
             platform,
             config,
             renderer,
+            shell_art,
             frontend,
             maps,
             process_assets,
@@ -1584,6 +1587,7 @@ impl App {
                         &state.platform,
                         &state.config,
                         &state.renderer,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
@@ -1641,6 +1645,7 @@ impl App {
         platform: &PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         shell_layout: &ShellLayout,
@@ -1665,6 +1670,7 @@ impl App {
             platform,
             config,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -1730,6 +1736,7 @@ impl App {
         platform: &PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         shell_layout: &ShellLayout,
@@ -1778,6 +1785,7 @@ impl App {
             }
             Self::commit_choose_map_use(
                 config.game_config(),
+                shell_art,
                 frontend,
                 dialogs,
                 shell_layout,
@@ -1817,6 +1825,7 @@ impl App {
     pub(super) fn handle_random_map_setup_mouse_down(
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
+        shell_art: &ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         match_state: &MatchState,
@@ -1837,7 +1846,14 @@ impl App {
             .as_ref();
         let resting =
             modal.is_some_and(|modal| !modal.generating && dialogs.gui().popup().is_none());
-        if !(resting && preview_zoom::press_on_box(frontend, dialogs, &match_state.input, preview))
+        if !(resting
+            && preview_zoom::press_on_box(
+                shell_art,
+                frontend,
+                dialogs,
+                &match_state.input,
+                preview,
+            ))
         {
             Self::random_map_pointer(
                 window,
@@ -1918,6 +1934,7 @@ impl App {
         platform: &mut PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         maps: &mut Maps,
@@ -2129,6 +2146,7 @@ impl App {
                 platform,
                 config,
                 renderer,
+                shell_art,
                 frontend,
                 maps,
                 process_assets,
@@ -2186,6 +2204,7 @@ impl App {
                         &state.platform,
                         &state.config,
                         &state.renderer,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,

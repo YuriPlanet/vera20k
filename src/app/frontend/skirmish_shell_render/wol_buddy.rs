@@ -7,7 +7,7 @@
 
 use super::gui_paint::{ButtonArt, CellRow, GuiStyle, Picture, paint_gui_styled};
 use super::wol_lobby::{WolLobbyPaint, row_rgb};
-use crate::app::frontend::state::FrontendState;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::input::ime::ImeState;
 use crate::app::strings::Strings;
 use crate::render::bit_font::BitFont;
@@ -20,7 +20,7 @@ use crate::ui::wol_buddy::*;
 pub(crate) fn paint_wol_buddy_children(
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
+    shell_art: &ShellArt,
     dialogs: &DialogController,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
@@ -29,7 +29,7 @@ pub(crate) fn paint_wol_buddy_children(
     art: Option<&WolPageArt>,
 ) -> WolLobbyPaint {
     let mut paint = WolLobbyPaint::default();
-    if frontend.skirmish_shell_chrome.is_none() {
+    if shell_art.skirmish_chrome().is_none() {
         return paint;
     }
     let scale = layout.page.scale;
@@ -72,7 +72,7 @@ pub(crate) fn paint_wol_buddy_children(
         let widgets = paint_gui_styled(
             ime,
             bit_font,
-            frontend,
+            shell_art,
             dialogs,
             rules,
             strings,
@@ -115,7 +115,7 @@ pub(crate) fn paint_wol_buddy_children(
     let list = paint_gui_styled(
         ime,
         bit_font,
-        frontend,
+        shell_art,
         dialogs,
         rules,
         strings,

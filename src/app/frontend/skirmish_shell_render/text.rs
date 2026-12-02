@@ -4,6 +4,7 @@
 //! status help text, and start-marker number labels.
 
 use crate::app::frontend::main_menu_shell_render::shell_reveal_path_a;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::i18n::{tr, tr_count, tr_fill};
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
@@ -449,6 +450,7 @@ pub(crate) fn skirmish_labels(
 pub(super) fn random_map_paint(
     ime: &ImeState,
     bit_font: &BitFont,
+    shell_art: &ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -557,7 +559,7 @@ pub(super) fn random_map_paint(
     let mut paint = paint_gui_with(
         ime,
         bit_font,
-        frontend,
+        shell_art,
         dialogs,
         rules,
         strings,
@@ -583,7 +585,7 @@ pub(super) fn random_map_paint(
         let over = paint_gui_with(
             ime,
             bit_font,
-            frontend,
+            shell_art,
             dialogs,
             rules,
             strings,
@@ -610,6 +612,7 @@ pub(super) fn random_map_paint(
 pub(super) fn choose_map_paint(
     ime: &ImeState,
     bit_font: &BitFont,
+    shell_art: &ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     maps: &Maps,
@@ -691,7 +694,7 @@ pub(super) fn choose_map_paint(
     let mut paint = paint_gui_with(
         ime,
         bit_font,
-        frontend,
+        shell_art,
         dialogs,
         rules,
         strings,

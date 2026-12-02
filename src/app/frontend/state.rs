@@ -19,28 +19,16 @@ pub(crate) struct FrontendState {
     /// Cooperative progress authority.
     pub(crate) multiplayer_shell_runtime:
         crate::app::frontend::skirmish_session::MultiplayerShellRuntime,
-    pub(crate) skirmish_shell_chrome:
-        Option<crate::render::skirmish_shell_chrome::SkirmishShellChromeAtlas>,
-    /// The `DialogBackground.Image/.Palette` pair the shell chrome atlas was
-    /// built with. A game load that resolves a different pair drops the atlas
-    /// so it rebuilds with the side's three dialog slots.
-    pub(crate) shell_dialog_background: Option<(String, String)>,
     pub(crate) main_menu_shell_state: crate::ui::main_menu_shell::MainMenuShellState,
     pub(crate) single_player_shell_state: crate::ui::single_player_shell::SinglePlayerShellState,
-    /// Built at startup, dropped while a match runs and built again for the
-    /// first shell screen after it (`App::ensure_main_menu_shell_chrome`).
-    pub(crate) main_menu_shell_chrome:
-        Option<crate::render::main_menu_shell_chrome::MainMenuShellChromeAtlas>,
+
     pub(crate) main_menu_movie: Option<crate::render::bink_movie::BinkMovieSurface>,
     pub(crate) main_menu_movie_identity:
         Option<crate::app::frontend::main_menu_shell_render::Ra2tsMovieSessionIdentity>,
     pub(crate) main_menu_movie_clock: super::main_menu_shell_render::MenuMovieClock,
     /// Terminal menu failure; retained for the error screen and input gate.
     pub(crate) main_menu_shell_error: Option<String>,
-    /// VERA: the pictures behind a match's menus, read as the match starts
-    /// and released as it retires
-    /// (`skirmish_shell_render::prepare_in_game_pictures`).
-    pub(crate) in_game_pictures: crate::render::movie_backdrop::PlayerPictures,
+
     /// Active shell first-paint controls-reveal slide (presentation only). gamemd
     /// plays this on the first paint of every shell dialog (menu / single-player /
     /// skirmish); the wave swaps each owner-draw button's SDBTNANM frame index.
@@ -168,8 +156,6 @@ pub(crate) struct FrontendState {
     pub(crate) random_map_generation: Option<RandomMapGenerationJob>,
     /// Exact setup-generated map retained through OK until loading owns it.
     pub(crate) random_map_retention: RandomMapGenerationRetention,
-    pub(crate) skirmish_preview_texture:
-        Option<crate::app::frontend::skirmish_shell_render::SkirmishPreviewTexture>,
     /// VERA's enlarged map preview, while it shows.
     pub(crate) preview_zoom: Option<crate::app::frontend::preview_zoom::PreviewZoom>,
     pub(crate) loading_progress: crate::app::loading::pump::LoadingProgressState,

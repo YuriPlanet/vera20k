@@ -8,6 +8,7 @@ use super::chrome::type3_button_frames;
 use super::gui_paint::{ButtonArt, GuiStyle, paint_gui_with};
 use super::text::button_label_color_for_disabled;
 use super::wol_lobby::POPUP_DEPTHS;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
 use crate::app::strings::Strings;
@@ -27,6 +28,7 @@ pub(super) fn push_game_options_box(
     texts: &mut Vec<ShellTextDraw>,
     ime: &ImeState,
     bit_font: &BitFont,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     dialogs: &mut DialogController,
     rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -69,7 +71,7 @@ pub(super) fn push_game_options_box(
         let ok = paint_gui_with(
             ime,
             bit_font,
-            frontend,
+            shell_art,
             dialogs,
             rules,
             strings,
@@ -86,7 +88,7 @@ pub(super) fn push_game_options_box(
     let widgets = paint_gui_with(
         ime,
         bit_font,
-        frontend,
+        shell_art,
         dialogs,
         rules,
         strings,

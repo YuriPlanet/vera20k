@@ -3,6 +3,7 @@
 //! for decoding, effective rules, map identity and retained loading sources.
 
 use crate::app::PlatformState;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
@@ -225,6 +226,7 @@ pub(crate) fn accept_transfer_asset(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     maps: &mut Maps,
     session: &mut MatchSession,
@@ -316,6 +318,7 @@ pub(crate) fn accept_transfer_asset(
                     platform,
                     config,
                     renderer,
+                    shell_art,
                     frontend,
                     maps,
                     process_assets,
@@ -337,6 +340,7 @@ fn keep_for_choose_map(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     maps: &mut Maps,
     process_assets: &ProcessAssets,
@@ -358,6 +362,7 @@ fn keep_for_choose_map(
                 platform,
                 config,
                 renderer,
+                shell_art,
                 frontend,
                 maps,
                 process_assets,

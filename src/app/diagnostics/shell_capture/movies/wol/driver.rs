@@ -28,6 +28,7 @@ impl WolCapture {
                         MainMenuCaptureSnapshot::from_state(
                             &state.platform,
                             &state.renderer,
+                            &state.shell_art,
                             &state.frontend,
                             &state.match_state,
                             crate::app::shell_rules::active_rules(
@@ -608,6 +609,7 @@ impl WolCapture {
                         MainMenuCaptureSnapshot::from_state(
                             &state.platform,
                             &state.renderer,
+                            &state.shell_art,
                             &state.frontend,
                             &state.match_state,
                             crate::app::shell_rules::active_rules(
@@ -2353,6 +2355,7 @@ impl WolCapture {
                         .context("a two-player map")?;
                     crate::app::shell_network_setup::commit_map_selection(
                         state.config.game_config(),
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &state.shell_layout,
                         &state.maps,

@@ -10,6 +10,7 @@ use super::shell_box::{BoxLook, push_skirmish_box, skirmish_parts};
 use super::{SHELL_LABEL_TEXT_RGB, SHELL_MODAL_PANEL_RGB};
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
@@ -87,7 +88,7 @@ fn row_cells<I>(
 pub(crate) fn paint_saved_browser<I>(
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
+    shell_art: &ShellArt,
     dialogs: &DialogController,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
@@ -127,7 +128,7 @@ pub(crate) fn paint_saved_browser<I>(
         &mut paint,
         ime,
         bit_font,
-        frontend,
+        shell_art,
         dialogs,
         rules,
         strings,
@@ -146,7 +147,7 @@ pub(crate) fn paint_saved_browser<I>(
 pub(crate) fn push_saved_browser_box<I>(
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
+    shell_art: &ShellArt,
     dialogs: &DialogController,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
@@ -168,8 +169,8 @@ pub(crate) fn push_saved_browser_box<I>(
     // Its widgets, which the browser's input put on it.
     let tree = super::controller_tree(&browser.ui, PROMPT_DIALOG);
     push_skirmish_box(
-        ime, bit_font, frontend, dialogs, rules, strings, atlas, tree, &shell_box, &parts, pressed,
-        look, sprites, texts,
+        ime, bit_font, shell_art, dialogs, rules, strings, atlas, tree, &shell_box, &parts,
+        pressed, look, sprites, texts,
     );
 }
 
@@ -178,7 +179,7 @@ pub(crate) fn push_saved_browser_box<I>(
 pub(super) fn seed_browser_paint<I>(
     ime: &ImeState,
     renderer: &RendererState,
-    frontend: &FrontendState,
+    shell_art: &ShellArt,
     dialogs: &DialogController,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
@@ -190,7 +191,7 @@ pub(super) fn seed_browser_paint<I>(
     let mut paint = paint_saved_browser(
         ime,
         &renderer.bit_font,
-        frontend,
+        shell_art,
         dialogs,
         rules,
         strings,
@@ -219,7 +220,7 @@ pub(super) fn seed_browser_paint<I>(
         push_saved_browser_box(
             ime,
             &renderer.bit_font,
-            frontend,
+            shell_art,
             dialogs,
             rules,
             strings,
@@ -238,6 +239,7 @@ pub(super) fn seed_browser_paint<I>(
 pub(crate) fn render_saved_game_shell<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -256,6 +258,7 @@ pub(crate) fn render_saved_game_shell<R>(
         let mut paint = InGamePaint::new(
             platform,
             renderer,
+            shell_art,
             frontend,
             shell_layout,
             match_state,
@@ -283,7 +286,7 @@ pub(crate) fn render_saved_game_shell<R>(
         let widgets = paint_saved_browser(
             ime,
             bit_font,
-            frontend,
+            shell_art,
             dialogs,
             crate::app::shell_rules::active_rules(
                 rules_source,
@@ -291,7 +294,7 @@ pub(crate) fn render_saved_game_shell<R>(
                 &match_state.sim_runtime,
             ),
             strings,
-            frontend.skirmish_shell_chrome.as_ref(),
+            shell_art.skirmish_chrome(),
             &layout,
             browser,
             ButtonArt::Host,
@@ -360,7 +363,7 @@ pub(crate) fn render_saved_game_shell<R>(
             paint.nodes_in(
                 ime,
                 bit_font,
-                frontend,
+                shell_art,
                 dialogs,
                 crate::app::shell_rules::active_rules(
                     rules_source,
@@ -385,7 +388,7 @@ pub(crate) fn render_saved_game_shell<R>(
         push_saved_browser_box(
             ime,
             bit_font,
-            frontend,
+            shell_art,
             dialogs,
             crate::app::shell_rules::active_rules(
                 rules_source,
@@ -393,7 +396,7 @@ pub(crate) fn render_saved_game_shell<R>(
                 &match_state.sim_runtime,
             ),
             strings,
-            frontend.skirmish_shell_chrome.as_ref(),
+            shell_art.skirmish_chrome(),
             &layout,
             browser,
             prompt_side,
@@ -405,6 +408,7 @@ pub(crate) fn render_saved_game_shell<R>(
     render_in_game_shell_frame(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,

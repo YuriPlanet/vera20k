@@ -1,6 +1,7 @@
 //! Presentation and transport of a completed authored campaign stage.
 //! MatchSession owns the immutable options, vote, and handoff.
 
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::ShellMessageBoxPurpose;
 use crate::app::lan_service::CampaignControlSend;
 use crate::app::shell_network_setup::campaign_room;
@@ -40,6 +41,7 @@ pub(crate) fn open(state: &mut AppState, outcome: HouseOutcomeKind) {
     present(
         &state.platform.window,
         &state.renderer,
+        &mut state.shell_art,
         &mut state.frontend,
         &mut state.dialogs,
         &state.match_state.session,
@@ -78,6 +80,7 @@ fn capture(
 fn present(
     window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut crate::app::frontend::state::FrontendState,
     dialogs: &mut crate::ui::shell::controller::DialogController,
     session: &super::session::MatchSession,
@@ -109,6 +112,7 @@ fn present(
     App::open_shell_message_box(
         window,
         renderer,
+        shell_art,
         frontend,
         dialogs,
         process_assets,
@@ -130,6 +134,7 @@ pub(crate) fn answer(state: &mut AppState, index: Option<usize>, response: usize
             present(
                 &state.platform.window,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.match_state.session,
@@ -155,6 +160,7 @@ pub(crate) fn answer(state: &mut AppState, index: Option<usize>, response: usize
             App::open_shell_message_box(
                 &state.platform.window,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.process_assets,
@@ -312,6 +318,7 @@ fn abort(state: &mut AppState, notice: Option<&str>) {
         App::open_shell_notice(
             &state.platform.window,
             &state.renderer,
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &state.process_assets,

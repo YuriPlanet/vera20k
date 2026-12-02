@@ -180,6 +180,7 @@ impl AbortReturnInput {
                         && crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(
                             &state.platform,
                             &state.renderer,
+                            &state.shell_art,
                             &state.frontend,
                             &state.match_state,
                             rules,
@@ -360,6 +361,7 @@ impl AbortReturnInput {
                         && crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(
                             &state.platform,
                             &state.renderer,
+                            &state.shell_art,
                             &state.frontend,
                             &state.match_state,
                             rules,
@@ -419,7 +421,7 @@ impl AbortReturnInput {
             AbortInputPhase::SurrenderBox => {
                 ensure!(
                     state.match_state.match_presentation.in_game_menu == InGameMenuState::Surrender
-                        && state.frontend.skirmish_shell_chrome.is_some(),
+                        && state.shell_art.skirmish_chrome().is_some(),
                     "the Surrender box did not present with its loaded artwork"
                 );
                 let layout =

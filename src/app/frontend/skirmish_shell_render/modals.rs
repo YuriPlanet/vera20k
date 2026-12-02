@@ -4,6 +4,7 @@
 
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
@@ -42,6 +43,7 @@ const VALIDATION_MODAL_SPRITE_DEPTHS: shell_paint::ModalDepths = shell_paint::Mo
 pub(crate) fn render_saved_game_loading<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -84,10 +86,7 @@ pub(crate) fn render_saved_game_loading<R>(
             ShellFrameArt::Clear
         }
     };
-    let atlas = frontend
-        .skirmish_shell_chrome
-        .as_ref()
-        .expect("loading shell chrome");
+    let atlas = shell_art.skirmish_chrome().expect("loading shell chrome");
     // 559D60 shows F0 before 69BB40 clears Session+30D8. An active load thus
     // starts with its current side; a menu load starts with the neutral assets.
     let in_match = frontend.screen == crate::ui::game_screen::GameScreen::InGame;
@@ -134,7 +133,7 @@ pub(crate) fn render_saved_game_loading<R>(
     let modal = super::paint_shell_box(
         &platform.ime,
         &renderer.bit_font,
-        frontend,
+        shell_art,
         dialogs,
         crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         strings,
@@ -148,6 +147,7 @@ pub(crate) fn render_saved_game_loading<R>(
     let painted = super::in_game_shell::render_shell_frame(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,

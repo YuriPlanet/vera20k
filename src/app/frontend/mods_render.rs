@@ -13,6 +13,7 @@ use crate::app::frontend::menu_page_render::{
 };
 use crate::app::frontend::movies_credits_render::family_list_hovered;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::skirmish_shell_render::gui_paint::{CellRow, GuiStyle, paint_gui_into};
@@ -128,6 +129,7 @@ fn mods_status_key(shell_controller: &DialogController) -> Option<&'static str> 
 pub(crate) fn render_mods_page<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -143,7 +145,7 @@ pub(crate) fn render_mods_page<R>(
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<bool> {
-    if !family_art_ready(renderer, frontend, process_assets, settings) {
+    if !family_art_ready(renderer, shell_art, process_assets, settings) {
         return Ok(false);
     }
     let layout =
@@ -162,11 +164,12 @@ pub(crate) fn render_mods_page<R>(
     // Android: the name dialog's widgets; the dialog itself is drawn after
     // the page, in `App::draw_name_dialog_over`.
     #[cfg(target_os = "android")]
-    crate::app::App::sync_name_dialog(&renderer.gpu, frontend, dialogs);
+    crate::app::App::sync_name_dialog(&renderer.gpu, shell_art, frontend, dialogs);
     sync_texts(frontend, dialogs, selected);
     let status = |_: &FrontendState| mods_status_key(dialogs).map(str::to_owned);
     let kind = ShellSlideKind::Mods;
     let panel = page_panel_state(
+        shell_art,
         frontend,
         strings,
         kind,
@@ -181,8 +184,13 @@ pub(crate) fn render_mods_page<R>(
         .on(dialogs, dialog, &tree);
     let is_wide = layout.page.is_wide();
     frame.backdrop = !is_wide;
-    frame.wide =
-        main_menu::wide_still_draws(renderer, frontend, &layout.page, WidePage::Options);
+    frame.wide = main_menu::wide_still_draws(
+        renderer,
+        shell_art,
+        frontend,
+        &layout.page,
+        WidePage::Options,
+    );
     // Android: the name dialog is painted over the finished page, so the
     // page's pass must not draw the cursor under the dialog's art; the
     // dialog's own pass draws it last.
@@ -234,14 +242,14 @@ pub(crate) fn render_mods_page<R>(
             ..Default::default()
         };
         // Without the control art none of it paints.
-        let atlas = frontend.skirmish_shell_chrome.as_ref();
+        let atlas = shell_art.skirmish_chrome();
         if let Some(atlas) = atlas {
             let over = &mut frame.over;
             paint_gui_into(
                 over,
                 &platform.ime,
                 &renderer.bit_font,
-                frontend,
+                shell_art,
                 dialogs,
                 crate::app::shell_rules::active_rules(
                     rules_source,
@@ -259,7 +267,7 @@ pub(crate) fn render_mods_page<R>(
         }
         if is_wide {
             let grounds = [layout.list, layout.details];
-            let draw = main_menu::wide_grounds(frontend, &grounds);
+            let draw = main_menu::wide_grounds(shell_art, &grounds);
             frame.under.extend(draw);
         } else {
             frame.list_boxes.push((layout.list, geometry.scrollbar));
@@ -282,7 +290,7 @@ pub(crate) fn render_mods_page<R>(
                 over,
                 &platform.ime,
                 &renderer.bit_font,
-                frontend,
+                shell_art,
                 dialogs,
                 crate::app::shell_rules::active_rules(
                     rules_source,
@@ -302,6 +310,7 @@ pub(crate) fn render_mods_page<R>(
     encode_family_page(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,
@@ -323,6 +332,7 @@ pub(crate) fn render_mods_page<R>(
     crate::app::App::draw_name_dialog_over(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,

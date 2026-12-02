@@ -7,6 +7,7 @@ use super::*;
 use crate::app::App;
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::shell_route::ShellRoute;
 use crate::app::strings::Strings;
@@ -435,6 +436,7 @@ impl MoviesCapture {
                 App::poll_mod_files(
                     &state.platform.window,
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.process_assets,
@@ -827,6 +829,7 @@ impl MoviesCapture {
                 let snapshot = MainMenuCaptureSnapshot::from_state(
                     &state.platform,
                     &state.renderer,
+                    &state.shell_art,
                     &state.frontend,
                     &state.match_state,
                     rules,
@@ -1987,6 +1990,7 @@ impl MoviesCapture {
                 if steady_main_menu_capture_ready(MainMenuCaptureSnapshot::from_state(
                     &state.platform,
                     &state.renderer,
+                    &state.shell_art,
                     &state.frontend,
                     &state.match_state,
                     rules,
@@ -2105,6 +2109,7 @@ impl MoviesCapture {
                     if steady_main_menu_capture_ready(MainMenuCaptureSnapshot::from_state(
                         &state.platform,
                         &state.renderer,
+                        &state.shell_art,
                         &state.frontend,
                         &state.match_state,
                         crate::app::shell_rules::active_rules(
@@ -2138,6 +2143,7 @@ impl MoviesCapture {
         &self,
         platform: &PlatformState,
         renderer: &RendererState,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         movie_player: &MoviePlayer<MovieReturn>,
         movies: &MoviesPage,
@@ -2183,6 +2189,7 @@ impl MoviesCapture {
             return steady_main_menu_capture_ready(MainMenuCaptureSnapshot::from_state(
                 platform,
                 renderer,
+                shell_art,
                 frontend,
                 match_state,
                 rules,
@@ -2388,6 +2395,7 @@ impl MoviesCapture {
             } => {
                 frontend.shell_exit.is_none()
                     && crate::app::frontend::shell_transition::current_shell_slide_target(
+                        shell_art,
                         frontend,
                         movie_player,
                         movies,
@@ -2481,6 +2489,7 @@ impl MoviesCapture {
         platform: &PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         movie_player: &MoviePlayer<MovieReturn>,
         dialogs: &crate::ui::shell::controller::DialogController,
@@ -2511,6 +2520,7 @@ impl MoviesCapture {
             } else if crate::app::state::use_software_cursor(
                 platform,
                 renderer,
+                shell_art,
                 frontend,
                 match_state,
                 rules,
@@ -2855,6 +2865,7 @@ fn check_loaded_sidebar_buttons(state: &mut AppState) -> Result<()> {
             &mut state.platform,
             &state.config,
             &state.renderer,
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &state.shell_layout,

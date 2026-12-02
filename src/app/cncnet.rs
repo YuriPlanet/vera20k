@@ -890,6 +890,7 @@ impl App {
                     &mut state.platform,
                     &state.config,
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
@@ -919,6 +920,7 @@ impl App {
                             &state.config,
                             &state.renderer,
                             &state.diag,
+                            &mut state.shell_art,
                             &mut state.frontend,
                             &mut state.dialogs,
                             &state.shell_layout,
@@ -945,6 +947,7 @@ impl App {
                             &state.config,
                             &state.renderer,
                             &state.diag,
+                            &mut state.shell_art,
                             &mut state.frontend,
                             &mut state.dialogs,
                             &state.shell_layout,
@@ -972,6 +975,7 @@ impl App {
                             &mut state.platform,
                             &state.config,
                             &state.renderer,
+                            &mut state.shell_art,
                             &mut state.frontend,
                             &mut state.dialogs,
                             &state.shell_layout,
@@ -993,7 +997,7 @@ impl App {
             GameScreen::MissionResult { .. } => {
                 if action == SpawnAction::Leave {
                     log::info!("Spawn action: pressing Continue on the score screen");
-                    if Self::score_shell_active(&state.frontend) {
+                    if Self::score_shell_active(&state.shell_art, &state.frontend) {
                         Self::leave_shell_dialog(
                             state,
                             crate::app::frontend::shell_transition::ShellSlideKind::Score,

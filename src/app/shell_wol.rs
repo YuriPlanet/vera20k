@@ -21,6 +21,7 @@ pub(crate) mod buddies;
 pub(crate) mod buddy;
 pub(crate) mod leaf;
 mod live_service;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 pub(crate) use live_service::{gallery_categories_get, lobby_get};
 pub(crate) mod lobby;
@@ -90,6 +91,7 @@ pub(crate) fn poll(state: &mut AppState) -> Option<crate::util::time::Instant> {
                 &state.frontend.screen,
             );
             let (at, step) = lobby::poll(
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
@@ -540,6 +542,7 @@ pub(crate) fn message_box(strings: &Strings, key: &str) -> crate::ui::shell::mod
 /// ends the same way here.
 pub(crate) fn start_aborted(state: &mut AppState) {
     crate::app::shell_network_setup::abandon_for_wol_runner(
+        &mut state.shell_art,
         &mut state.frontend,
         &state.shell_layout,
         &state.maps,
@@ -608,6 +611,7 @@ pub(crate) fn open_lobby(state: &mut AppState, postmatch: bool) {
             quick_match::postmatch(state);
         } else {
             quick_match::run(
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &mut state.match_state.session,
@@ -625,6 +629,7 @@ pub(crate) fn open_lobby(state: &mut AppState, postmatch: bool) {
         .is_some_and(|lobby| lobby.runner == lobby::Runner::Buddy);
     match (buddy_mode, postmatch, buddy_runner) {
         (true, false, true) => buddy::stopped(
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &state.shell_layout,
@@ -637,6 +642,7 @@ pub(crate) fn open_lobby(state: &mut AppState, postmatch: bool) {
             &state.settings,
         ),
         (true, _, _) => lobby::open_runner(
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &mut state.match_state.session,
@@ -711,6 +717,7 @@ impl App {
     /// backdrop (`0x00798DE0`); the normal online visit signs in instead.
     /// That first page is the returned step.
     pub(super) fn open_wol_welcome_page(
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         shell_layout: &ShellLayout,
@@ -726,7 +733,7 @@ impl App {
         );
         Self::destroy_current_shell_dialog(frontend, dialogs);
         // The message boxes paint from the skirmish chrome atlas.
-        let _ = Self::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, settings);
+        let _ = Self::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings);
         read_wol_settings(frontend, settings);
         let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
         let lobby_music = frontend.wol_preferences.lobby_music != 0;

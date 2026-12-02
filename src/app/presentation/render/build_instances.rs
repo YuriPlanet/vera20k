@@ -9,6 +9,7 @@
 
 use crate::app::diagnostics::debug_overlays::{self, DebugOverlay, DebugOverlays};
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::commands::preferred_local_owner;
 use crate::app::match_runtime::state::MatchState;
@@ -1363,6 +1364,7 @@ pub(super) fn build_ui_instances(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
@@ -1376,6 +1378,7 @@ pub(super) fn build_ui_instances(
         platform,
         config,
         renderer,
+        shell_art,
         frontend,
         match_state,
         rules_source,

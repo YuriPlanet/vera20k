@@ -3,6 +3,7 @@
 
 mod start;
 use super::*;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
@@ -128,6 +129,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             start::request_start(
                 state.config.game_config(),
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
@@ -1417,7 +1419,7 @@ pub(super) fn try_commit_start(state: &mut AppState, agreed_seed: u32) -> anyhow
     }
     state.frontend.multiplayer_setup = None;
     state.frontend.network_setup_protocol = None;
-    state.frontend.skirmish_preview_texture = None;
+    state.shell_art.clear_map_preview();
     crate::app::loading::pump::begin_loading(
         state,
         crate::app::loading::pump::LoadingRequest::network(startup)
@@ -1468,6 +1470,7 @@ pub(crate) fn open_choose_map(
 /// Cancel never calls this path and leaves every accepted choice untouched.
 pub(crate) fn commit_map_selection(
     game_config: Option<&GameConfig>,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     shell_layout: &ShellLayout,
     maps: &Maps,
@@ -1539,7 +1542,7 @@ pub(crate) fn commit_map_selection(
     frontend
         .multiplayer_shell_runtime
         .set_preferred_game_mode(mode_id);
-    frontend.skirmish_preview_texture = None;
+    shell_art.clear_map_preview();
     if let Some(protocol) = frontend.network_setup_protocol.as_mut() {
         protocol.invalidate_received_preview(map_changed);
     }

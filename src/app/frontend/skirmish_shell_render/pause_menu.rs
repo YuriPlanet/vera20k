@@ -6,6 +6,7 @@ use super::in_game_shell::{self, InGamePaint};
 use super::launcher_options;
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
@@ -33,6 +34,7 @@ use crate::ui::shell::pause_menu::{
 pub(crate) fn render_pause_menu_shell<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -70,6 +72,7 @@ pub(crate) fn render_pause_menu_shell<R>(
         let mut paint = InGamePaint::new(
             platform,
             renderer,
+            shell_art,
             frontend,
             shell_layout,
             match_state,
@@ -140,7 +143,7 @@ pub(crate) fn render_pause_menu_shell<R>(
         paint.nodes(
             ime,
             bit_font,
-            frontend,
+            shell_art,
             dialogs,
             crate::app::shell_rules::active_rules(
                 rules_source,
@@ -155,7 +158,7 @@ pub(crate) fn render_pause_menu_shell<R>(
         paint.nodes(
             ime,
             bit_font,
-            frontend,
+            shell_art,
             dialogs,
             crate::app::shell_rules::active_rules(
                 rules_source,
@@ -179,7 +182,7 @@ pub(crate) fn render_pause_menu_shell<R>(
             let mut widgets = launcher_options::paint_page(
                 ime,
                 bit_font,
-                frontend,
+                shell_art,
                 dialogs,
                 crate::app::shell_rules::active_rules(
                     rules_source,
@@ -201,7 +204,7 @@ pub(crate) fn render_pause_menu_shell<R>(
         // FF's group box, then each plaque trackbar with its caption and
         // value static (60B7A0), where its page shows them and the control
         // art is there.
-        if frontend.skirmish_shell_chrome.is_some() {
+        if shell_art.skirmish_chrome().is_some() {
             let [connection, speed] = InternetSlider::ALL.map(InternetSlider::id);
             let internet = [
                 INTERNET_GROUP,
@@ -215,7 +218,7 @@ pub(crate) fn render_pause_menu_shell<R>(
             paint.nodes(
                 ime,
                 bit_font,
-                frontend,
+                shell_art,
                 dialogs,
                 crate::app::shell_rules::active_rules(
                     rules_source,
@@ -233,6 +236,7 @@ pub(crate) fn render_pause_menu_shell<R>(
     in_game_shell::render_shell_frame(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,

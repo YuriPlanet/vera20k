@@ -7,6 +7,7 @@
 
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::shell_route::ShellRoute;
 use crate::util::time::{Duration, Instant};
@@ -2342,6 +2343,7 @@ impl MainMenuCaptureSnapshot {
     fn from_state(
         platform: &PlatformState,
         renderer: &RendererState,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         match_state: &MatchState,
         rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -2377,10 +2379,11 @@ impl MainMenuCaptureSnapshot {
                     )
                     .movie_base
             }),
-            chrome_loaded: frontend.main_menu_shell_chrome.is_some(),
+            chrome_loaded: shell_art.main_menu_chrome().is_some(),
             software_cursor_active: crate::app::state::use_software_cursor(
                 platform,
                 renderer,
+                shell_art,
                 frontend,
                 match_state,
                 rules,
@@ -2840,6 +2843,7 @@ impl ShellCaptureSession {
         &self,
         platform: &PlatformState,
         renderer: &RendererState,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         dialogs: &DialogController,
         shell_layout: &ShellLayout,
@@ -2858,6 +2862,7 @@ impl ShellCaptureSession {
             return capture.ready(
                 platform,
                 renderer,
+                shell_art,
                 frontend,
                 movie_player,
                 movies,
@@ -2872,15 +2877,16 @@ impl ShellCaptureSession {
             );
         }
         if let Some(capture) = &self.score {
-            return capture.ready(frontend);
+            return capture.ready(shell_art, frontend);
         }
         if let Some(capture) = &self.campaign_score {
-            return capture.ready(frontend, dialogs);
+            return capture.ready(shell_art, frontend, dialogs);
         }
         match &self.skirmish {
             Some(capture) => capture.ready(
                 platform,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 maps,
@@ -2892,6 +2898,7 @@ impl ShellCaptureSession {
                 let mut snapshot = MainMenuCaptureSnapshot::from_state(
                     platform,
                     renderer,
+                    shell_art,
                     frontend,
                     match_state,
                     rules,
@@ -2939,6 +2946,7 @@ impl ShellCaptureSession {
         &mut self,
         platform: &PlatformState,
         renderer: &RendererState,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         dialogs: &DialogController,
         shell_layout: &ShellLayout,
@@ -2979,6 +2987,7 @@ impl ShellCaptureSession {
         let ready = self.steady_ready(
             platform,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -3006,6 +3015,7 @@ impl ShellCaptureSession {
     pub(crate) fn should_capture_after_render(
         &mut self,
         gpu: &GpuContext,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         dialogs: &DialogController,
         shell_layout: &ShellLayout,
@@ -3021,13 +3031,14 @@ impl ShellCaptureSession {
         let should_capture = if capture.is_animation_sequence() {
             capture.should_capture_animation_frame(
                 gpu,
+                shell_art,
                 frontend,
                 shell_layout,
                 rendered,
                 self.frames_seen,
             )?
         } else {
-            capture.should_capture_steady_frame(frontend, dialogs)?
+            capture.should_capture_steady_frame(shell_art, frontend, dialogs)?
         };
         self.readback_started = should_capture;
         Ok(should_capture)
@@ -3039,6 +3050,7 @@ impl ShellCaptureSession {
         &mut self,
         platform: &PlatformState,
         renderer: &RendererState,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         match_state: &MatchState,
         rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -3063,6 +3075,7 @@ impl ShellCaptureSession {
         let snapshot = MainMenuCaptureSnapshot::from_state(
             platform,
             renderer,
+            shell_art,
             frontend,
             match_state,
             rules,
@@ -3167,6 +3180,7 @@ impl ShellCaptureSession {
         platform: &PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         dialogs: &DialogController,
         shell_layout: &ShellLayout,
@@ -3209,6 +3223,7 @@ impl ShellCaptureSession {
                     .as_mut()
                     .expect("animation sequence has a campaign capture");
                 capture.record_animation_sample(
+                    shell_art,
                     frontend,
                     self.request.width,
                     self.request.height,
@@ -3276,6 +3291,7 @@ impl ShellCaptureSession {
             self.steady_ready(
                 platform,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 shell_layout,
@@ -3313,6 +3329,7 @@ impl ShellCaptureSession {
                 platform,
                 config,
                 renderer,
+                shell_art,
                 frontend,
                 movie_player,
                 dialogs,

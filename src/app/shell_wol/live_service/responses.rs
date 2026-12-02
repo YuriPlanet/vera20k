@@ -38,6 +38,7 @@ pub(super) fn apply_response(
                 &state.frontend.screen,
             );
             maps::response(
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
