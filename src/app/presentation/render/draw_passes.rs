@@ -1889,7 +1889,7 @@ mod tests {
 
     #[test]
     fn ground_marks_follow_the_kept_ground_and_precede_buildings_and_objects() {
-        let kept = source_offset(".keep(&renderer.gpu.device, encoder)");
+        let kept = source_offset(".keep(renderer.gpu.device(), encoder)");
         let marks = source_offset("\"ground_marks\"");
         let rings = source_offset("\"ground_strokes\"");
         let building_bases = source_offset("ObjectDrawPhase::BuildingBase");
@@ -1906,7 +1906,7 @@ mod tests {
     /// tiles and smudges and the cell content (0x006D3290).
     #[test]
     fn fogged_snapshots_draw_between_the_ground_and_the_cell_bodies() {
-        let ground = source_offset(".keep_ground(&renderer.gpu.device, encoder, ground)");
+        let ground = source_offset(".keep_ground(renderer.gpu.device(), encoder, ground)");
         let fogged = source_offset("pool.get(\"fogged_objects\")");
         let cell_bodies = source_offset("\"cell_body\",");
         let bridge_shadows = source_offset("pool.get(\"overlay_bridge_body_shadow\")");
