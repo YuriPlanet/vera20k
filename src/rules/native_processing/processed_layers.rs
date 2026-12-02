@@ -43,6 +43,10 @@ impl ProcessedRulesLayers {
         &self.npatch_inputs
     }
 
+    pub(crate) fn phobos_inputs(&self) -> &crate::rules::phobos_switch::PhobosInputs {
+        &self.phobos_inputs
+    }
+
     pub(crate) fn ares_global_controls(&self) -> &AresGlobalControls {
         &self
             .native_type_construction_trace

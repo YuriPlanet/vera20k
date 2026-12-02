@@ -178,6 +178,7 @@ pub(super) fn controls(
                 ("VERA:ExtensionsAresHeading", Combo::Ares, x, upper),
                 ("VERA:KratosSetting", Combo::Kratos, right, upper),
                 ("VERA:NPatchSetting", Combo::Npatch, x, lower),
+                ("VERA:PhobosSetting", Combo::Phobos, x, lower + 64),
             ] {
                 row(
                     Control::Label(PageLabel::Localized(heading)),
@@ -305,12 +306,7 @@ impl WideColumns {
 }
 
 /// `category`'s heading over a column at `x`; where its first row starts.
-fn wide_heading(
-    row: &mut impl FnMut(Control, RectPx),
-    category: Category,
-    x: i32,
-    y: i32,
-) -> i32 {
+fn wide_heading(row: &mut impl FnMut(Control, RectPx), category: Category, x: i32, y: i32) -> i32 {
     row(
         Control::Label(PageLabel::Section(category)),
         RectPx::new(x, y, WIDE_COLUMN_W, 17),

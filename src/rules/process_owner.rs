@@ -149,6 +149,9 @@ struct NativeRulesSourceSnapshot {
     /// which decides `RuleSet::npatch` and `RuleSet::npatch_fixes` in every
     /// game this process loads.
     npatch_setting: crate::util::npatch_launch::NpatchSetting,
+    /// VERA: the player's Phobos setting (AssetManager::phobos_setting),
+    /// which decides RuleSet::phobos in every game this process loads.
+    phobos_setting: crate::util::phobos_launch::PhobosSetting,
 }
 
 impl NativeRulesSourceSnapshot {
@@ -388,6 +391,7 @@ impl NativeRulesProcessOwner {
             false,
             crate::util::kratos_launch::KratosSetting::Auto,
             crate::util::npatch_launch::NpatchSetting::Auto,
+            crate::util::phobos_launch::PhobosSetting::Auto,
             false,
         )
     }
@@ -411,6 +415,7 @@ impl NativeRulesProcessOwner {
         ares_keys_off: bool,
         kratos_setting: crate::util::kratos_launch::KratosSetting,
         npatch_setting: crate::util::npatch_launch::NpatchSetting,
+        phobos_setting: crate::util::phobos_launch::PhobosSetting,
         mod_rules: bool,
     ) -> Result<Self, RulesError> {
         let movies = crate::rules::movies::MovieRegistry::from_art(&fixed_art);
@@ -430,6 +435,7 @@ impl NativeRulesProcessOwner {
             ares_keys_off,
             kratos_setting,
             npatch_setting,
+            phobos_setting,
             mod_rules,
         };
         let cold_trace = sources.cold_registry()?;
@@ -473,6 +479,7 @@ impl NativeRulesProcessOwner {
             sources.ares_keys_off,
             sources.kratos_setting,
             sources.npatch_setting,
+            sources.phobos_setting,
             sources.mod_rules,
         )
         .expect("the same sources cold-started once already")
@@ -1450,7 +1457,8 @@ impl NativeRulesProcessOwner {
             .with_ares_mix(self.sources.ships_ares)
             .with_ares_keys_off(self.sources.ares_keys_off)
             .with_kratos_setting(self.sources.kratos_setting)
-            .with_npatch_setting(self.sources.npatch_setting);
+            .with_npatch_setting(self.sources.npatch_setting)
+            .with_phobos_setting(self.sources.phobos_setting);
         if let Some(langrule) = langrule {
             layers.push(RulesLayerKind::LangRule, langrule.clone());
         }

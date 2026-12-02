@@ -45,6 +45,9 @@ pub(crate) struct ProcessAssets {
     /// The launch's NPatch setting (`util::npatch_launch::NpatchSetting`),
     /// kept so a rebuilt manager selects the same games.
     npatch_setting: crate::util::npatch_launch::NpatchSetting,
+    /// The launch's Phobos setting (`util::phobos_launch::PhobosSetting`),
+    /// kept so a rebuilt manager selects the same games.
+    phobos_setting: crate::util::phobos_launch::PhobosSetting,
     /// Whether that setting on Auto mounts `ares.mix` for this game
     /// (`AssetManager::auto_mounts_ares`), and whether set to Off it keeps
     /// the startup Rules' own Ares keys from turning Ares on
@@ -53,6 +56,9 @@ pub(crate) struct ProcessAssets {
     auto_mounts_ares: bool,
     /// Whether the resolved startup rules play Kratos, retained while assets are leased.
     startup_kratos: bool,
+    /// Whether the resolved startup Rules play Phobos, retained while assets
+    /// are leased and compared as the `phobos` setting part.
+    startup_phobos: bool,
     /// Whether the resolved startup Rules play any NPatch feature, retained
     /// while assets are leased and compared as the `npatch` setting part.
     startup_npatch: bool,
@@ -218,6 +224,8 @@ impl ProcessAssets {
             ares_setting: Default::default(),
             kratos_setting: Default::default(),
             npatch_setting: Default::default(),
+            phobos_setting: Default::default(),
+            startup_phobos: false,
             auto_mounts_ares: false,
             startup_kratos: false,
             startup_npatch: false,
@@ -304,6 +312,14 @@ impl ProcessAssets {
         self
     }
 
+    pub(crate) fn with_phobos_setting(
+        mut self,
+        setting: crate::util::phobos_launch::PhobosSetting,
+    ) -> Self {
+        self.phobos_setting = setting;
+        self
+    }
+
     /// VERA: the launch's Ares setting where it decides which game this is,
     /// else Auto (`AresSetting::where_it_decides`), which other players'
     /// games must share: the rules digest counts it, the rules parts and the
@@ -324,6 +340,10 @@ impl ProcessAssets {
 
     pub(crate) fn startup_kratos(&self) -> bool {
         self.startup_kratos
+    }
+
+    pub(crate) fn startup_phobos(&self) -> bool {
+        self.startup_phobos
     }
 
     /// The player opened a multiplayer menu: start reading the mod's files
@@ -482,6 +502,7 @@ impl ProcessAssets {
         .with_mod_sources(&self.resources);
         assets.set_kratos_setting(self.kratos_setting);
         assets.set_npatch_setting(self.npatch_setting);
+        assets.set_phobos_setting(self.phobos_setting);
         Ok(if let Some(roots) = &self.selected_ini_roots {
             assets.with_selected_ini_roots(roots.clone())
         } else {
@@ -563,6 +584,7 @@ impl ProcessAssets {
         self.native_rules = Some(owner);
         self.auto_mounts_ares = assets.auto_mounts_ares();
         self.startup_kratos = rules.as_ref().is_some_and(|rules| rules.kratos());
+        self.startup_phobos = rules.as_ref().is_some_and(|rules| rules.phobos());
         self.startup_npatch = rules.as_ref().is_some_and(|rules| rules.npatch());
         self.startup_npatch_fixes = rules.as_ref().is_some_and(|rules| rules.npatch_fixes());
         self.rules_keep_ares_off = rules.as_ref().is_some_and(|rules| rules.ares_kept_off());
@@ -1030,6 +1052,7 @@ impl ProcessAssets {
             kratos: self.startup_kratos,
             npatch: self.startup_npatch,
             npatch_fixes: self.startup_npatch_fixes,
+            phobos: self.startup_phobos,
             ini_roots_stock: self.stock_ini_roots(),
             // As the digest counts it.
             ra2: crate::util::ra2_launch::enabled(),
@@ -1043,6 +1066,7 @@ impl ProcessAssets {
                 assets.ares_setting(),
                 self.kratos_setting,
                 self.npatch_setting,
+                self.phobos_setting,
                 crate::util::ra2_launch::enabled(),
                 rules.personal_rules(),
             ),

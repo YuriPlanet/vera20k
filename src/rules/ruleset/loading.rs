@@ -51,10 +51,18 @@ impl RuleSet {
         );
         let (rules, reads) = crate::rules::ares_switch::record(|| Self::project(processed));
         let mut rules = rules?;
-        rules.ares = processed.ares_inputs().decide(&reads);
-        rules.ares_kept_off = processed.ares_inputs().kept_off(&reads);
-        rules.phobos = crate::rules::phobos_switch::decide(&reads);
-        rules.kratos = processed.kratos_inputs().decide(&reads);
+        rules.ares = processed
+            .ares_inputs()
+            .decide(rules.general.ares_enabled, &reads);
+        rules.ares_kept_off = processed
+            .ares_inputs()
+            .kept_off(rules.general.ares_enabled, &reads);
+        rules.phobos = processed
+            .phobos_inputs()
+            .decide(rules.general.phobos_enabled, &reads);
+        rules.kratos = processed
+            .kratos_inputs()
+            .decide(rules.general.kratos_enabled, &reads);
         let npatch_inputs = processed.npatch_inputs();
         let npatch_global = rules.general.npatch_enabled;
         rules.npatch = npatch_inputs.decide(npatch_global, &reads);

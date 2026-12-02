@@ -138,6 +138,7 @@ pub(crate) fn dispatch_launcher_preview_event(
         // opened its files with.
         E::AresSelected(setting) => settings.choose_ares(setting),
         E::KratosSelected(setting) => settings.choose_kratos(setting),
+        E::PhobosSelected(setting) => settings.choose_phobos(setting),
         E::NpatchSelected(setting) => settings.choose_npatch(setting),
         // Read at the next start (`startup_backend`): this launch keeps the
         // API it draws through.

@@ -1054,6 +1054,12 @@ impl OptionsDialogState {
                 |s| super::npatch_label(*s),
                 E::NpatchSelected,
             ),
+            LauncherComboId::Phobos => LauncherList::new(
+                super::phobos_choices(),
+                &v.phobos,
+                |s| super::phobos_label(*s),
+                E::PhobosSelected,
+            ),
             LauncherComboId::GraphicsApi => LauncherList::new(
                 super::GraphicsApi::choices(),
                 &v.graphics_api,
@@ -1684,7 +1690,12 @@ mod tests {
                 assert!(npatch.y <= rect.y && rect.y + rect.h < hd.y);
             }
 
-            for (id, face) in [(Ares, ares), (Kratos, kratos), (Npatch, npatch), (HdLook, hd)] {
+            for (id, face) in [
+                (Ares, ares),
+                (Kratos, kratos),
+                (Npatch, npatch),
+                (HdLook, hd),
+            ] {
                 let mut dialog = state();
                 dialog.select_category(Category::Extensions);
                 dialog.values.hd_look_available = true;
@@ -1694,7 +1705,10 @@ mod tests {
                 assert!(popup.rect.y + popup.rect.h <= layout.status_help.y);
                 for (other, rect) in layout.settings() {
                     if other != Setting::List(id) {
-                        assert!(disjoint(popup.rect, rect), "{id:?} dropdown overlaps {other:?}");
+                        assert!(
+                            disjoint(popup.rect, rect),
+                            "{id:?} dropdown overlaps {other:?}"
+                        );
                     }
                 }
                 let first = popup.row_rect(0);

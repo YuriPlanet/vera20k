@@ -99,6 +99,11 @@ pub(crate) struct RulesSettings {
     /// original parts.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) npatch_fixes: bool,
+    /// Phobos plays in the startup rules: a Phobos key, `[General] Phobos=yes`,
+    /// or the launch setting On. Left out while off, so stock games keep their
+    /// original parts.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) phobos: bool,
     /// The INI roots listed under `resources` and the theater suffix are all
     /// YR's (`ProcessAssets::stock_ini_roots`).
     pub(crate) ini_roots_stock: bool,
@@ -126,7 +131,8 @@ pub(crate) type AgreedIni =
     std::collections::BTreeMap<&'static str, std::collections::BTreeMap<&'static str, String>>;
 
 /// The VERA.INI keys whose values a launcher's network match plays and its
-/// rules digest covers: the launch settings (Ares, Kratos, NPatch, RA2 Mode)
+/// rules digest covers: the launch settings (Ares, Kratos, NPatch, Phobos, RA2
+/// Mode)
 /// and the player's own rule switches that match plays (`cncnet::start_spawn`,
 /// which leaves the Building Production Queue and Original AI off). A new
 /// VERA.INI setting that changes the digest is named here in the same change.
@@ -134,6 +140,7 @@ pub(crate) fn agreed_ini(
     ares: crate::util::ares_launch::AresSetting,
     kratos: crate::util::kratos_launch::KratosSetting,
     npatch: crate::util::npatch_launch::NpatchSetting,
+    phobos: crate::util::phobos_launch::PhobosSetting,
     ra2: bool,
     personal: &crate::rules::personal_rules::PersonalRules,
 ) -> AgreedIni {
@@ -142,6 +149,7 @@ pub(crate) fn agreed_ini(
         ("Ares", ares.ini_value().to_owned()),
         ("Kratos", kratos.ini_value().to_owned()),
         ("NPatch", npatch.ini_value().to_owned()),
+        ("Phobos", phobos.ini_value().to_owned()),
         ("RA2Mode", yes_no(ra2)),
         ("TerrainDeformation", yes_no(personal.terrain_deformation())),
         ("SuperweaponLimit", personal.superweapon_limit().to_string()),
@@ -282,6 +290,7 @@ impl RulesParts {
                 kratos: false,
                 npatch: false,
                 npatch_fixes: false,
+                phobos: false,
                 ini_roots_stock: true,
                 ra2: false,
                 resources: None,
@@ -365,7 +374,11 @@ mod tests {
         queue.building_production_queue = true;
         let queue = RulesParts::new(vec![file("rules", false)], queue, None);
         assert_ne!(queue.digest, parts.digest);
-        assert!(queue.json().contains(r#""superweapon_limit":0,"building_production_queue":true,"#));
+        assert!(
+            queue
+                .json()
+                .contains(r#""superweapon_limit":0,"building_production_queue":true,"#)
+        );
         let mut ra2 = settings();
         ra2.ra2 = true;
         let ra2 = RulesParts::new(vec![file("rules", false)], ra2, None);
@@ -385,10 +398,8 @@ mod tests {
         all.wasm_budget = 1;
         all.automation_allowed = true;
         let settings = serde_json::to_value(&all).unwrap();
-        let personal = serde_json::to_value(
-            crate::rules::personal_rules::PersonalRules::default(),
-        )
-        .unwrap();
+        let personal =
+            serde_json::to_value(crate::rules::personal_rules::PersonalRules::default()).unwrap();
         for key in personal.as_object().unwrap().keys() {
             assert!(
                 settings.get(key).is_some(),

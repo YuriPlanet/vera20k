@@ -237,6 +237,9 @@ pub struct RetailRulesSources {
     /// every game this owner loads carries into `RuleSet::npatch` and
     /// `RuleSet::npatch_fixes`.
     npatch_setting: crate::util::npatch_launch::NpatchSetting,
+    /// The player's Phobos setting (AssetManager::phobos_setting), which
+    /// every game this owner loads carries into RuleSet::phobos.
+    phobos_setting: crate::util::phobos_launch::PhobosSetting,
     /// The selected mod supplies the rules root (`AssetManager::mod_supplies`):
     /// its computers play Original AI unless that root sets `[General] VeraAI=`.
     mod_rules: bool,
@@ -279,6 +282,7 @@ impl RetailRulesSources {
             ares_keys_off: assets.ares_setting() == crate::util::ares_launch::AresSetting::Off,
             kratos_setting: assets.kratos_setting(),
             npatch_setting: assets.npatch_setting(),
+            phobos_setting: assets.phobos_setting(),
             mod_rules: assets.mod_supplies(assets.ini_roots().rules()),
         })
     }
@@ -318,6 +322,7 @@ impl RetailRulesSources {
             self.ares_keys_off,
             self.kratos_setting,
             self.npatch_setting,
+            self.phobos_setting,
             self.mod_rules,
         )
         .map_err(|error| format!("Native rules cold startup failed: {error}"))?;
