@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Erstellen Sie mit `--features phobos`, um `[AttachEffectTypes]` zu registrieren, fügen Sie diese Effekte von Sprengköpfen und TechnoTypes hinzu und lesen Sie die Werte, Waffen, Tönungen, Abwürfe und Blöcke für kritische Treffer, die jeder Effekt enthält. Standard-Builds haben nirgendwo im Spiel einen Anhängevektor, Instanzlebenszyklus oder Waffenauslöser.
+Ein Build mit `--features phobos` ist nötig, um `[AttachEffectTypes]` zu registrieren, diese Effekte von Sprengköpfen und TechnoTypes hinzuzufügen und die Werte, Waffen, Tönungen, Abwürfe und Blöcke für kritische Treffer zu lesen, die jeder Effekt enthält. Standard-Builds haben nirgendwo im Spiel einen Anhängevektor, Instanzlebenszyklus oder Waffenauslöser.
 
 ```ini
 [AttachEffectTypes]

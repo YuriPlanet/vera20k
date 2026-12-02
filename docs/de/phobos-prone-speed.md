@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Erstellen Sie mit `--features phobos`, um die beiden hartcodierten Liegendgeschwindigkeitsmultiplikatoren in `InfantryClass::GetMovementSpeed` durch konfigurierbare zu ersetzen.
+Ein Build mit `--features phobos` ist nötig, um die beiden hartcodierten Liegendgeschwindigkeitsmultiplikatoren in `InfantryClass::GetMovementSpeed` durch konfigurierbare zu ersetzen.
 
 ```ini
 [General]                     ; rulesmd.ini

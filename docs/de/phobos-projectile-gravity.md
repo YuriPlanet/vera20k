@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Bauen Sie mit `--features phobos`, um einem Projektil seine eigene ballistische Schwerkraft anstelle der globalen zu verleihen.
+Ein Build mit `--features phobos` ist nötig, um einem Projektil seine eigene ballistische Schwerkraft anstelle der globalen zu verleihen.
 
 ```ini
 [SOMEPROJECTILE]              ; a [Projectiles] entry

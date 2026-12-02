@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Erstellen Sie mit `--features phobos`, um `[DigitalDisplayTypes]` zu registrieren und numerische Einheiteninformationen in der Nähe der Gesundheitsleiste anzuzeigen. Das Feature folgt Phobos `DigitalDisplayTypeClass` (`src/New/Type/DigitalDisplayTypeClass.{h,cpp}`) und `TechnoExt::ProcessDigitalDisplays`/`GetValuesForDisplay` (`src/Ext/Techno/Body.Visuals.cpp`), die innerhalb von `TechnoClass::DrawHealthBar` an den Hooks `0x6F65D1` (Gebäude) und `0x6F683C` (Mobile) laufen. Die Wertezuordnung befindet sich in `sim::digital_display`; Positionierung, Sichtbarkeit und Zeichnen live in `app::presentation::digital_display`.
+Ein Build mit `--features phobos` ist nötig, um `[DigitalDisplayTypes]` zu registrieren und numerische Einheiteninformationen in der Nähe der Gesundheitsleiste anzuzeigen. Das Feature folgt Phobos `DigitalDisplayTypeClass` (`src/New/Type/DigitalDisplayTypeClass.{h,cpp}`) und `TechnoExt::ProcessDigitalDisplays`/`GetValuesForDisplay` (`src/Ext/Techno/Body.Visuals.cpp`), die innerhalb von `TechnoClass::DrawHealthBar` an den Hooks `0x6F65D1` (Gebäude) und `0x6F683C` (Mobile) laufen. Die Wertezuordnung befindet sich in `sim::digital_display`; Positionierung, Sichtbarkeit und Zeichnen live in `app::presentation::digital_display`.
 
 Standard-Builds behalten die Standardzustandsleiste bei und registrieren den Abschnitt nicht. Für einen `phobos` Build muss der Client noch eingeschaltet sein:
 

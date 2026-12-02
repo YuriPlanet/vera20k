@@ -28,11 +28,11 @@ Die Reichweite von Waffen und Wachen kann sich über die gesamte Karte erstrecke
 
 **Du kannst:**
 
-- Ändern Sie Kosten, Gesundheit, Schaden, Geschwindigkeit und andere Statistiken.
+- Ändert Kosten, Gesundheit, Schaden, Geschwindigkeit und andere Statistiken.
 - Fügen Sie neue Einheiten, Gebäude und Waffen hinzu.
 - Ersetzen Sie Bilder, Modelle, Töne und Musik.
 - Ändere die KI, die Spielmodi und den Spieltext.
-- Erstellen Sie größere Karten mit bis zu 120 Startpositionen. Offline-Gefechte können alle 120 nutzen. LAN- und Online-Spiele können bis zu 30 nutzen.
+- Erstellt größere Karten mit bis zu 120 Startpositionen. Offline-Gefechte können alle 120 nutzen; LAN- und Online-Spiele bis zu 30.
 - Spielen Sie Ihren Mod online, wenn alle die gleichen Dateien haben.
 
 **Nur teilweise:**
@@ -44,7 +44,7 @@ Die Reichweite von Waffen und Wachen kann sich über die gesamte Karte erstrecke
 
 **Sie können nicht:**
 
-- Laden Sie DLLs, Syringe oder ein gepatchtes `gamemd.exe`.
+- Lädt DLLs, Syringe oder ein gepatchtes `gamemd.exe`.
 - Fügen Sie neues Verhalten mit einem Skript oder Plugin hinzu. VERA20k hat keines von beidem, daher muss der Code geändert werden.
 - Spielen Sie ohne das Originalspiel.
 
@@ -193,7 +193,7 @@ Ein Schalter hinter dem Programmnamen wählt einen Mod für einen Start aus, ega
 | `--mod MyMod` | Spielt mit dem Mod in `Mods/MyMod`. |
 | `--no-mod` | Spielt das Originalspiel. |
 
-#### Starten Sie einen neuen Mod <a id="start-a-new-mod"></a>
+#### Einen neuen Mod starten <a id="start-a-new-mod"></a>
 
 Drücken Sie im Mods-Menü auf **Neuer Mod**. Das Spiel erstellt in `Mods` einen Ordner namens `New Mod` (`New Mod 2` und weitere, falls dieser Name verwendet wird) und kopiert diese Dateien aus Ihrem Originalspiel hinein: `rulesmd.ini`, `artmd.ini`, `aimd.ini`, `soundmd.ini`, `evamd.ini` und `thememd.ini`. Es schreibt außerdem ein `mod.ini` und ein `veraui.ini`, wobei jede Zeile auskommentiert ist und von Ihnen eingegeben werden kann: Name und Hersteller des Mods, [match screen layout](interface-layout.md) und ein Beispiel zum Ausprobieren. Die Kopien sind das, was das Spiel ohne Mod spielt. Bis Sie sie ändern, spielt sich der neue Mod wie das Originalspiel.
 
@@ -245,7 +245,7 @@ Kopieren Sie diejenigen, die Sie ändern möchten, in den Ordner Ihres Mods.
 
 [ModEnc](https://modenc.renegadeprojects.com/) erklärt, was die Tasten bewirken. Die Originalauswahl lautet `rulesmd.ini` und `artmd.ini`; Andere Root-Namen benötigen eine Deklaration in `mod.ini`.
 
-### Ändern Sie eine Einheit
+### Eine Einheit ändern
 
 Erstellen Sie einen Mod mit [New Mod](#start-a-new-mod), öffnen Sie dessen `rulesmd.ini` und suchen Sie den Abschnitt der Einheit, z. B. `[E1]` für den GI. Ändern Sie die gewünschten Schlüssel und lassen Sie den Rest unverändert. Dadurch wird der GI günstiger und robuster:
 

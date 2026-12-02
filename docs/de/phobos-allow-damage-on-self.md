@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Bauen Sie mit `--features phobos`, damit ein Sprengkopf das Objekt, das ihn abgefeuert hat, beschädigen kann, auch wenn der Typ dieses Objekts `DamageSelf=no` behält.
+Ein Build mit `--features phobos` ist nötig, damit ein Sprengkopf das Objekt, das ihn abgefeuert hat, beschädigen kann, auch wenn der Typ dieses Objekts `DamageSelf=no` behält.
 
 ```ini
 [General]                     ; rulesmd.ini

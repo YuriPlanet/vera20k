@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Erstellen Sie mit `--features phobos`, um den Platzhalter zu ersetzen, den die Seitenleiste für einen Typ anzeigt, dessen Cameo-Grafik fehlt.
+Ein Build mit `--features phobos` ist nötig, um den Platzhalter zu ersetzen, den die Seitenleiste für einen Typ anzeigt, dessen Cameo-Grafik fehlt.
 
 ```ini
 [AudioVisual]                 ; rulesmd.ini

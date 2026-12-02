@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Erstellen Sie mit `--features phobos`, um die fest codierte Seitenleisten-Koordinatentabelle pro Seite auszuwählen, unabhängig von der SIDE MIX-Grafik.
+Ein Build mit `--features phobos` ist nötig, um die fest codierte Seitenleisten-Koordinatentabelle pro Seite auszuwählen, unabhängig von der SIDE MIX-Grafik.
 
 ```ini
 [SOMESIDE]                    ; side section in rulesmd.ini

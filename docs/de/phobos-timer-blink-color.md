@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Bauen Sie mit `--features phobos`, um die Farbe auszuwählen, in der ein Superwaffen-Timer blinkt, sobald der Countdown abgelaufen ist.
+Ein Build mit `--features phobos` ist nötig, um die Farbe auszuwählen, in der ein Superwaffen-Timer blinkt, sobald der Countdown abgelaufen ist.
 
 ```ini
 [AudioVisual]                  ; rulesmd.ini

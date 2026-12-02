@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Bauen Sie mit `--features phobos`, um pro Sprengkopf zu wählen, ob ein getarntes Objekt, das beschädigt wird, sich zu enttarnen beginnt.
+Ein Build mit `--features phobos` ist nötig, um pro Sprengkopf zu wählen, ob ein getarntes Objekt, das beschädigt wird, sich zu enttarnen beginnt.
 
 ```ini
 [General]                     ; rulesmd.ini

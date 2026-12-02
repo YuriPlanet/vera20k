@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Erstellen Sie mit `--features phobos` und legen Sie `[General] SkirmishUnlimitedColors=yes` fest, damit ein Spawner jeden `[Colors]`-Eintrag als Spielerfarbe ansprechen kann. Das Feature ist Phobos `Phobos.INI.cpp`, Hook `InitRules_ThingsThatShouldntBeSerailized` bei `0x0052D21F` (6 Bytes), das den Schlüssel mit `CCINIClass::ReadBool` liest und dann `Game_GetLinkedColor` (`0x0069A310`) für den Rest des Prozesses patcht.
+Nötig sind ein Build mit `--features phobos` und `[General] SkirmishUnlimitedColors=yes`, damit ein Spawner jeden `[Colors]`-Eintrag als Spielerfarbe ansprechen kann. Das Feature ist Phobos `Phobos.INI.cpp`, Hook `InitRules_ThingsThatShouldntBeSerailized` bei `0x0052D21F` (6 Bytes), das den Schlüssel mit `CCINIClass::ReadBool` liest und dann `Game_GetLinkedColor` (`0x0069A310`) für den Rest des Prozesses patcht.
 
 ```ini
 [General]

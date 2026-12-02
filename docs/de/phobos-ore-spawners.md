@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Erstellen Sie mit `--features phobos`, um die fünf `SpawnsTiberium.*`-Schlüssel von Phobos `TerrainTypeExt` auf einem `TerrainTypes`-Eintrag zu lesen. Standard-Builds behalten den Standard-Spawner: eine Zelle der Dichte 3 des eigenen Ressourcentyps der Quelle in einem der acht Nachbarn.
+Ein Build mit `--features phobos` ist nötig, um die fünf `SpawnsTiberium.*`-Schlüssel von Phobos `TerrainTypeExt` auf einem `TerrainTypes`-Eintrag zu lesen. Standard-Builds behalten den Standard-Spawner: eine Zelle der Dichte 3 des eigenen Ressourcentyps der Quelle in einem der acht Nachbarn.
 
 In `rulesmd.ini`:
 

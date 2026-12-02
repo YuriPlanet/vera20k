@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Erstellen Sie mit `--features phobos` und setzen Sie `[Sidebar] SuperWeaponSidebar=yes` in `uimd.ini`, um Superwaffen-Cameos in einer Spalte am linken Rand wie C&C3 zu platzieren. Der Standardwert ist `no`.
+Nötig sind ein Build mit `--features phobos` und `[Sidebar] SuperWeaponSidebar=yes` in `uimd.ini`, um Superwaffen-Cameos in einer Spalte am linken Rand wie C&C3 zu platzieren. Der Standardwert ist `no`.
 
 ```ini
 [Sidebar]

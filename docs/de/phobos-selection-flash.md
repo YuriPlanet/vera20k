@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Erstellen Sie mit `--features phobos`, um eine Einheit kurz zu blinken, wenn der lokale Spieler sie auswählt.
+Ein Build mit `--features phobos` ist nötig, um eine Einheit kurz zu blinken, wenn der lokale Spieler sie auswählt.
 
 ```ini
 [AudioVisual]                  ; rulesmd.ini

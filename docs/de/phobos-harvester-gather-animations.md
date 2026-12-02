@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Erstellen Sie mit `--features phobos`, um die drei `OreGathering.*`-Schlüssel von Phobos `UnitTypeExt` auf einem `VehicleTypes`-Eintrag zu lesen. Standard-Builds zeichnen das wörtliche `OREGATH.SHP` mit seinen 15 Frames pro Fläche, genau wie das Original.
+Ein Build mit `--features phobos` ist nötig, um die drei `OreGathering.*`-Schlüssel von Phobos `UnitTypeExt` auf einem `VehicleTypes`-Eintrag zu lesen. Standard-Builds zeichnen das wörtliche `OREGATH.SHP` mit seinen 15 Frames pro Fläche, genau wie das Original.
 
 In `rulesmd.ini`:
 

@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Bauen Sie mit `--features phobos`, um die Grafik eines Gebäudes auf dem Platzierungsraster zu zeichnen. Die Funktion folgt den Phobos `BuildingTypeExt`-Platzierungsfeldern und ihren beiden Hooks: `TacticalClass_DrawPlacement_PlacementPreview @ 0x6D528A` (`src/Ext/BuildingType/Hooks.cpp`) und `CellClass_Draw_It_SetPlacementGridTranslucency @ 0x47EFAE`.
+Ein Build mit `--features phobos` ist nötig, um die Grafik eines Gebäudes auf dem Platzierungsraster zu zeichnen. Die Funktion folgt den Phobos `BuildingTypeExt`-Platzierungsfeldern und ihren beiden Hooks: `TacticalClass_DrawPlacement_PlacementPreview @ 0x6D528A` (`src/Ext/BuildingType/Hooks.cpp`) und `CellClass_Draw_It_SetPlacementGridTranslucency @ 0x47EFAE`.
 
 Die Vorschau benötigt drei Schalter gleichzeitig: den globalen Regel `[AudioVisual] PlacementPreview=yes`, den Client `[Phobos] ShowPlacementPreview=yes` und den eigenen Gebäudetyp `PlacementPreview=yes` (Standard: ja).
 

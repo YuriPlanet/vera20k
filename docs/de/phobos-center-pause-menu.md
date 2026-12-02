@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Erstellen Sie mit `--features phobos` und setzen Sie `[Sidebar] CenterPauseMenuBackground=yes` in `uimd.ini`, um den modalen Hintergrund des aktiven Szenarios in seiner eigenen Größe in der Mitte des Schlachtfelds zu platzieren. Der Standardwert ist `no`, wobei VERA die Grafik stattdessen über das gesamte Schlachtfeld ausdehnt, da VERAs Rahmen jede Größe annehmen (`InGameShellLayout::with_battlefield_background`).
+Nötig sind ein Build mit `--features phobos` und `[Sidebar] CenterPauseMenuBackground=yes` in `uimd.ini`, um den modalen Hintergrund des aktiven Szenarios in seiner eigenen Größe in der Mitte des Schlachtfelds zu platzieren. Der Standardwert ist `no`, wobei VERA die Grafik stattdessen über das gesamte Schlachtfeld ausdehnt, da VERAs Rahmen jede Größe annehmen (`InGameShellLayout::with_battlefield_background`).
 
 ```ini
 [Sidebar]

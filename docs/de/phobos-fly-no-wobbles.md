@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Bauen Sie mit `--features phobos`, um zu entscheiden, ob Technos auf `Locomotor=Fly` wackeln, unabhängig von `IsDropship`.
+Ein Build mit `--features phobos` ist nötig, um zu entscheiden, ob Technos auf `Locomotor=Fly` wackeln, unabhängig von `IsDropship`.
 
 ```ini
 [AudioVisual]

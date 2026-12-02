@@ -16,7 +16,7 @@ Geladene PE-Bilder können mit Nullen gefüllte virtuelle Enden ohne Originaldat
 
 Für schreibgeschützte Vorher-/Probe-Vergleiche von Dekompilierungsartefakten, bekannten Aufrufern und nativen vs. P-Code-Stack-Frames verwenden Sie [`python -m tools.ghidra_compare`](../../tools/ghidra_compare.md). Stellen Sie explizite Programme und Census-Pfade bereit. Unvollständige Lesevorgänge können nicht bestanden werden; Erkenntnisse erfordern immer noch eine Interpretation auf Instruktionsebene und nicht eine automatische Akzeptanz.
 
-## Stellen Sie eine Verbindung zum vorgesehenen Programm her
+## Verbindung zum vorgesehenen Programm herstellen
 
 Entdecken Sie die Instanz und bestätigen Sie den Programmpfad, die binäre Identität und die Image-Basis, bevor Sie sich auf Adressen verlassen. Verwenden Sie explizite Programmselektoren, wenn das Tool sie verfügbar macht. Eine andere Sitzung kann das gemeinsam genutzte aktuelle Programm ändern.
 

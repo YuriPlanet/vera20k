@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Erstellen Sie mit `--features phobos`, um Phobos `AnimTypeExt`s `HideIfNoOre.Threshold=` auf einem `Animations`-Eintrag zu lesen. Standard-Builds behalten den ursprünglichen Test bei: Die Animation wird ausgeblendet, wenn ihre Zelle überhaupt keinen Ressourcenwert enthält.
+Ein Build mit `--features phobos` ist nötig, um Phobos `AnimTypeExt`s `HideIfNoOre.Threshold=` auf einem `Animations`-Eintrag zu lesen. Standard-Builds behalten den ursprünglichen Test bei: Die Animation wird ausgeblendet, wenn ihre Zelle überhaupt keinen Ressourcenwert enthält.
 
 In `artmd.ini`:
 

@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Bauen Sie mit `--features phobos`, um Sprengköpfen eine Chance auf einen kritischen Treffer zu geben: Ein Treffer kann zusätzlichen Schaden verursachen, einen zweiten Sprengkopf auf das Ziel abfeuern und eine Animation abspielen. Standard-Builds führen nie zu einem kritischen Treffer.
+Ein Build mit `--features phobos` ist nötig, um Sprengköpfen eine Chance auf einen kritischen Treffer zu geben: Ein Treffer kann zusätzlichen Schaden verursachen, einen zweiten Sprengkopf auf das Ziel abfeuern und eine Animation abspielen. Standard-Builds führen nie zu einem kritischen Treffer.
 
 ```ini
 [WarheadType]                       ; rulesmd.ini

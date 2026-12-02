@@ -151,7 +151,7 @@ fn check_waves() {
 
 Jedes SDK erstellt `rules.wasm` oder `ui.wasm` mit einem Befehl. Aus den Anhangstabellen werden Funktionen wie `Techno.setMission` und `Trigger.on` generiert. Jeder Wrapper führt nur die in [appendix section 3](0001-wasm-extension-modules-api.md#3-sdk-mappings) aufgeführten Host-Aufrufe durch, normalerweise genau einen (Abschnitt 5a). Paketnamen sind Platzhalter.
 
-### Beispiel: Starten Sie eine Atombombe, wenn die erste Einheit feuert
+### Beispiel: Eine Atombombe starten, wenn die erste Einheit feuert
 
 Binden Sie einen `Fire`-Auslöser an die erste Einheit auf der Karte, indem Sie ihn seriell erstellen. Wenn es abgefeuert wird, wirft die Modulaktion eine Atombombe auf die Zielzelle.
 

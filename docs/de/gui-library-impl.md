@@ -78,7 +78,7 @@ Die Bibliothekstests verwenden nur Dinge in `gui/`. Testen nativer Ausführungse
 - `set_dialog_scale(id, ShellScale)`: Native Steuerungsarithmetik, die Gerätekoordinaten wieder den Basisabmessungen zuordnet.
 - `set_base_scale(ShellScale)`: Die unskalierte Zuordnung des Hosts, d. h. die Skalierung des neuen Dialogfelds vor `set_dialog_scale` und der Basis des Schiebereglers `ScaleScreen` entsprechend seiner rechteckigen Größe `in_window`; wenn es nicht festgelegt ist, ist es `ShellScale::IDENTITY` (das Rechteck wird so zugeordnet, wie es ist).
 
-## 4. Geben Sie ein
+## 4. Eingabe
 
 `input(InputEvent, now: UiMs) -> InputResult { consumed }`. Die Zeit wird vom Host bereitgestellt (Millisekunden); `poll(now)` führt den Timer aus (Bildlaufpfeil platzt) und gibt die nächste Frist zurück.
 

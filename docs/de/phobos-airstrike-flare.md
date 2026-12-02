@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Erstellen Sie mit `--features phobos`, um die Ziellinie, den Punkt und den Farbton des Ziels pro TechnoType einzufärben. Die Linie erhält auch den Tiefenfix von Phobos.
+Ein Build mit `--features phobos` ist nötig, um die Ziellinie, den Punkt und den Farbton des Ziels pro TechnoType einzufärben. Die Linie erhält auch den Tiefenfix von Phobos.
 
 ```ini
 [AudioVisual]                 ; rulesmd.ini

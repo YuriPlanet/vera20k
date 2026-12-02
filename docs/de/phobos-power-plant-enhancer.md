@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Bauen Sie mit `--features phobos`, damit Gebäude die Leistung von Kraftwerken in der Nähe erhöhen, den Schadensverlust einer Anlage skalieren und beim Platzieren einer Anlage die Reichweite der Verstärker anzeigen können.
+Ein Build mit `--features phobos` ist nötig, damit Gebäude die Leistung von Kraftwerken in der Nähe erhöhen, den Schadensverlust einer Anlage skalieren und beim Platzieren einer Anlage die Reichweite der Verstärker anzeigen können.
 
 ```ini
 [SOMEBUILDING]                     ; rulesmd.ini BuildingType

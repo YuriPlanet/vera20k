@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Bauen Sie mit `--features phobos`, um zu wählen, welche Typen ein `Airstrike=` Sprengkopf unabhängig von `CanC4=` bezeichnen kann, und um das Flugzeug einem Ziel zu folgen, das sich nicht im Gebäude befindet, anstatt der Zelle, auf der es stand.
+Ein Build mit `--features phobos` ist nötig, um zu wählen, welche Typen ein `Airstrike=` Sprengkopf unabhängig von `CanC4=` bezeichnen kann, und um das Flugzeug einem Ziel zu folgen, das sich nicht im Gebäude befindet, anstatt der Zelle, auf der es stand.
 
 ```ini
 [SOMETECHNO]                  ; a TechnoType

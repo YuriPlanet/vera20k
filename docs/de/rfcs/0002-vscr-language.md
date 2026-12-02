@@ -39,7 +39,7 @@ Budget=100000
 
 Die Karte kann auch ein Segment mit demselben Namen schreiben, `File=` ist relativ zum Kartenverzeichnis; `Stride=` deckt die Schrittgröße von `OnFrame` ab und `Budget=` deckt das Budget für einen einzelnen Callback-Schritt ab.
 
-## 3. Geben Sie ein
+## 3. Eingabe
 
 | Geben Sie | ein Darstellung | Semantik |
 |---|---|---|

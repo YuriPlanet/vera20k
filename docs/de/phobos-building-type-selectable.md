@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Bauen Sie mit `--features phobos`, damit die Typauswahl Gebäude auswählen kann, die die Retail-ID-Übereinstimmung ablehnt, in einem Spiel, das auf die Art von Ares ([Ares](ares.md)) gelesen wird, da ein ausgewählter Mod, der `ares.mix` liefert, es schafft.
+Ein Build mit `--features phobos` ist nötig, damit die Typauswahl Gebäude auswählen kann, die die Retail-ID-Übereinstimmung ablehnt, in einem Spiel, das auf die Art von Ares ([Ares](ares.md)) gelesen wird, da ein ausgewählter Mod, der `ares.mix` liefert, es schafft.
 
 ```ini
 [General]                       ; rulesmd.ini

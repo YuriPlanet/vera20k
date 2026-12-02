@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Erstellen Sie mit `--features phobos`, um `[ShieldTypes]` zu registrieren, binden Sie einen Techno mit `ShieldType=` und lesen Sie die `Shield.*`-Überschreibungen auf der Sprengkopfseite. Standard-Builds haben keinen Schildstatus und lassen den Empfänger von gamemd unberührt.
+Ein Build mit `--features phobos` ist nötig, um `[ShieldTypes]` zu registrieren, einen Techno mit `ShieldType=` zu binden und die `Shield.*`-Überschreibungen auf der Sprengkopfseite zu lesen. Standard-Builds haben keinen Schildstatus und lassen den Empfänger von gamemd unberührt.
 
 ```ini
 [ShieldTypes]
