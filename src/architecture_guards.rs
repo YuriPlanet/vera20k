@@ -1468,6 +1468,7 @@ fn app_state_contains_only_named_owners() {
         "match_state",
         "process_assets",
         "strings",
+        "shell_rules",
         "audio",
         "persistence",
         "settings",
@@ -1488,8 +1489,9 @@ fn app_state_contains_only_named_owners() {
         "AppState must contain exactly the owners listed here, in this order. A \
          new per-match fact belongs in MatchState (or one of its owners); a new \
          process fact belongs in the platform/config/renderer/diagnostics/frontend/\
-         process-assets/strings/audio/persistence/settings/external-launch/random/startup/exit/\
-         device-loss/maps/movie-player/movies/dialogs/shell-layout owner it is scoped to."
+         process-assets/strings/shell-rules/audio/persistence/settings/external-launch/\
+         random/startup/exit/device-loss/maps/movie-player/movies/dialogs/shell-layout \
+         owner it is scoped to."
     );
 }
 

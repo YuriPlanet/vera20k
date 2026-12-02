@@ -129,6 +129,7 @@ impl Layers {
         movie_player: &MoviePlayer<R>,
         movies: &MoviesPage,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         settings: &RetailOptionsProfile,
         saved_games: &SavedGamesPage,
     ) -> Self {
@@ -164,6 +165,7 @@ impl Layers {
                 renderer,
                 frontend,
                 match_state,
+                rules,
                 settings,
             ),
             coop_score: crate::app::input::coop_score::active(frontend),
@@ -286,6 +288,7 @@ pub(crate) fn presented<R>(
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
 ) -> (Option<ModalPage>, ScreenPage) {
@@ -296,6 +299,7 @@ pub(crate) fn presented<R>(
         movie_player,
         movies,
         match_state,
+        rules,
         settings,
         saved_games,
     );
@@ -310,6 +314,7 @@ pub(crate) fn modal_page<R>(
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
 ) -> Option<ModalPage> {
@@ -320,6 +325,7 @@ pub(crate) fn modal_page<R>(
         movie_player,
         movies,
         match_state,
+        rules,
         settings,
         saved_games,
     )
@@ -334,6 +340,7 @@ pub(crate) fn input_layer<R>(
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
     exit: &crate::app::process_exit::ProcessExit,
@@ -349,6 +356,7 @@ pub(crate) fn input_layer<R>(
             movie_player,
             movies,
             match_state,
+            rules,
             settings,
             saved_games,
         )

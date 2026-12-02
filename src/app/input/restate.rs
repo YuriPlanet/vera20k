@@ -53,6 +53,8 @@ pub(crate) fn open(
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
@@ -84,6 +86,8 @@ pub(crate) fn open(
         dialogs,
         shell_layout,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
         strings,
         audio,
@@ -114,6 +118,8 @@ pub(crate) fn sync(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
 ) -> Option<restate::RestateLayout> {
     let layout = super::dialog_page::layout(
@@ -121,6 +127,7 @@ pub(crate) fn sync(
         renderer,
         frontend,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         settings,
         restate::restate_layout,
     )?;
@@ -157,6 +164,8 @@ pub(super) fn pointer(
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
@@ -170,6 +179,7 @@ pub(super) fn pointer(
         renderer,
         frontend,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         settings,
         restate::restate_layout,
     ) else {
@@ -190,9 +200,8 @@ pub(super) fn pointer(
         super::dialog_page::no_sync,
     );
     play_ui_sounds(
-        frontend,
-        match_state,
-        process_assets,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        process_assets.audio_catalog(),
         &mut audio.sfx_player,
         sounds,
     );
@@ -207,6 +216,8 @@ pub(super) fn pointer(
             dialogs,
             shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,

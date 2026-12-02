@@ -48,6 +48,8 @@ pub(crate) fn render_saved_game_loading<R>(
     dialogs: &DialogController,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     saved_games: &mut SavedGamesPage,
@@ -90,7 +92,14 @@ pub(crate) fn render_saved_game_loading<R>(
     // starts with its current side; a menu load starts with the neutral assets.
     let in_match = frontend.screen == crate::ui::game_screen::GameScreen::InGame;
     let side = in_match.then(|| {
-        crate::app::presentation::sidebar_render::current_sidebar_theme(frontend, match_state)
+        crate::app::presentation::sidebar_render::current_sidebar_theme(
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+        )
     });
     let (width, height) = (frame.0 as i32, frame.1 as i32);
     // F0 is CE's box: its body over a Cancel it keeps hidden.
@@ -127,7 +136,7 @@ pub(crate) fn render_saved_game_loading<R>(
         &renderer.bit_font,
         frontend,
         dialogs,
-        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         strings,
         Some(atlas),
         tree,
@@ -144,6 +153,8 @@ pub(crate) fn render_saved_game_loading<R>(
         movies,
         shell_layout,
         match_state,
+        rules_source,
+        shell_rules,
         settings,
         saved_games,
         encoder,

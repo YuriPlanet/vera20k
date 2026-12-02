@@ -136,6 +136,7 @@ pub(crate) fn native_in_game_shell_active(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> bool {
     frontend.screen == crate::app::GameScreen::InGame
@@ -154,9 +155,9 @@ pub(crate) fn native_in_game_shell_active(
             crate::ui::pause_menu::InGameMenuState::Menu
                 | crate::ui::pause_menu::InGameMenuState::AbortConfirm
         ) || frontend.skirmish_shell_chrome.is_some())
-        && crate::app::presentation::sidebar_render::current_sidebar_chrome(frontend, match_state)
+        && crate::app::presentation::sidebar_render::current_sidebar_chrome(match_state, rules)
             .is_some_and(|atlas| atlas.in_game_shell.panel_tile.is_some())
-        && current_in_game_shell_layout(platform, renderer, frontend, match_state, settings)
+        && current_in_game_shell_layout(platform, renderer, frontend, match_state, rules, settings)
             .is_some()
 }
 
@@ -165,10 +166,11 @@ pub(crate) fn current_in_game_shell_layout(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> Option<InGameShellGeometry> {
     let atlas =
-        crate::app::presentation::sidebar_render::current_sidebar_chrome(frontend, match_state)?;
+        crate::app::presentation::sidebar_render::current_sidebar_chrome(match_state, rules)?;
     let (width, height) = in_game_shell_size(
         platform,
         renderer,
@@ -223,22 +225,37 @@ impl<'a> InGamePaint<'a> {
         frontend: &'a FrontendState,
         shell_layout: &ShellLayout,
         match_state: &'a MatchState,
+        rules: Option<&'a crate::rules::ruleset::RuleSet>,
         settings: &RetailOptionsProfile,
     ) -> Self {
-        let shell =
-            current_in_game_shell_layout(platform, renderer, frontend, match_state, settings)
-                .expect("active-game shell geometry");
+        let shell = current_in_game_shell_layout(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            rules,
+            settings,
+        )
+        .expect("active-game shell geometry");
         let atlas =
-            crate::app::presentation::sidebar_render::current_sidebar_chrome(frontend, match_state)
+            crate::app::presentation::sidebar_render::current_sidebar_chrome(match_state, rules)
                 .expect("active-game shell art");
         InGamePaint {
             atlas,
             shell,
             theme: crate::app::presentation::sidebar_render::current_sidebar_theme(
-                frontend,
                 match_state,
+                rules,
             ),
-            art: background_instances(renderer, frontend, shell_layout, match_state, atlas, &shell),
+            art: background_instances(
+                renderer,
+                frontend,
+                shell_layout,
+                match_state,
+                rules,
+                atlas,
+                &shell,
+            ),
             controls: Vec::new(),
             texts: Vec::new(),
         }
@@ -278,7 +295,7 @@ impl<'a> InGamePaint<'a> {
         bit_font: &BitFont,
         frontend: &FrontendState,
         dialogs: &DialogController,
-        match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         strings: &Strings,
         ui: &DialogController,
         ids: &[u16],
@@ -290,7 +307,7 @@ impl<'a> InGamePaint<'a> {
                 bit_font,
                 frontend,
                 dialogs,
-                match_state,
+                rules,
                 strings,
                 ui.gui(),
                 root,
@@ -308,7 +325,7 @@ impl<'a> InGamePaint<'a> {
         bit_font: &BitFont,
         frontend: &FrontendState,
         dialogs: &DialogController,
-        match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         strings: &Strings,
         gui: &vera20k_gui::Gui,
         root: vera20k_gui::NodeId,
@@ -333,7 +350,7 @@ impl<'a> InGamePaint<'a> {
                 bit_font,
                 frontend,
                 dialogs,
-                match_state,
+                rules,
                 strings,
                 atlas,
                 gui,
@@ -365,6 +382,7 @@ pub(super) fn paint_dialog(
     dialogs: &DialogController,
     shell_layout: &ShellLayout,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     dialog: &InGameDialog,
@@ -378,6 +396,7 @@ pub(super) fn paint_dialog(
         frontend,
         shell_layout,
         match_state,
+        rules,
         settings,
     );
     let (lower, (key, fallback)) = dialog.lower;
@@ -406,7 +425,7 @@ pub(super) fn paint_dialog(
         bit_font,
         frontend,
         dialogs,
-        match_state,
+        rules,
         strings,
         ui,
         &[lower, TITLE],
@@ -418,7 +437,7 @@ pub(super) fn paint_dialog(
         bit_font,
         frontend,
         dialogs,
-        match_state,
+        rules,
         strings,
         ui,
         &[FOOTER],
@@ -467,15 +486,13 @@ fn wide_picture<'a>(
     frontend: &'a FrontendState,
     shell_layout: &ShellLayout,
     match_state: &MatchState,
+    rules: Option<&'a crate::rules::ruleset::RuleSet>,
     shell: &InGameShellGeometry,
 ) -> Option<(&'a MovieBackdrop, RectPx)> {
     if !shell_layout.wide() || shell.width * 3 <= shell.height * 4 {
         return None;
     }
-    let theme = crate::app::presentation::sidebar_render::current_sidebar_theme(
-        frontend,
-        match_state,
-    );
+    let theme = crate::app::presentation::sidebar_render::current_sidebar_theme(match_state, rules);
     let pictures = &frontend.in_game_pictures;
     let page = WidePage::in_game(theme);
     let picture = pictures.own(&renderer.gpu, &renderer.batch_renderer, page)?;
@@ -491,6 +508,7 @@ pub(crate) fn prepare_in_game_pictures(
     frontend: &mut FrontendState,
     shell_layout: &ShellLayout,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     settings_dir: Option<&std::path::Path>,
 ) {
     let folder = shell_layout
@@ -498,8 +516,7 @@ pub(crate) fn prepare_in_game_pictures(
         .then(|| crate::render::movie_backdrop::picture_folder(settings_dir));
     frontend.in_game_pictures =
         crate::render::movie_backdrop::PlayerPictures::new(folder.flatten());
-    let theme =
-        crate::app::presentation::sidebar_render::current_sidebar_theme(frontend, match_state);
+    let theme = crate::app::presentation::sidebar_render::current_sidebar_theme(match_state, rules);
     let page = WidePage::in_game(theme);
     let _ = (frontend.in_game_pictures).own(&renderer.gpu, &renderer.batch_renderer, page);
 }
@@ -511,10 +528,12 @@ pub(super) fn background_instances(
     frontend: &FrontendState,
     shell_layout: &ShellLayout,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     atlas: &SidebarChromeAtlas,
     shell: &InGameShellGeometry,
 ) -> Vec<SpriteInstance> {
-    let pictured = wide_picture(renderer, frontend, shell_layout, match_state, shell).is_some();
+    let pictured =
+        wide_picture(renderer, frontend, shell_layout, match_state, rules, shell).is_some();
     shell_art_instances(atlas, shell.layout, shell.width, shell.height, pictured)
 }
 
@@ -609,6 +628,8 @@ pub(super) fn render_in_game_shell_frame<R>(
     movies: &MoviesPage,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
@@ -623,6 +644,8 @@ pub(super) fn render_in_game_shell_frame<R>(
         movies,
         shell_layout,
         match_state,
+        rules_source,
+        shell_rules,
         settings,
         saved_games,
         encoder,
@@ -693,6 +716,8 @@ pub(super) fn render_shell_frame<R>(
     movies: &MoviesPage,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
@@ -757,6 +782,8 @@ pub(super) fn render_shell_frame<R>(
             movies,
             shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             settings,
             saved_games,
             super::SHELL_CURSOR_DEPTH,
@@ -769,8 +796,12 @@ pub(super) fn render_shell_frame<R>(
     let background_texture = match art {
         ShellFrameArt::Sidebar => Some(
             &crate::app::presentation::sidebar_render::current_sidebar_chrome(
-                frontend,
                 match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
             )
             .expect("active side art")
             .texture,
@@ -844,11 +875,32 @@ pub(super) fn render_shell_frame<R>(
         });
     let in_game = (sidebar_frame.as_ref())
         .and_then(|_| {
-            current_in_game_shell_layout(platform, renderer, frontend, match_state, settings)
+            current_in_game_shell_layout(
+                platform,
+                renderer,
+                frontend,
+                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                settings,
+            )
         })
         .and_then(|shell| {
-            let (picture, area) =
-                wide_picture(renderer, frontend, shell_layout, match_state, &shell)?;
+            let (picture, area) = wide_picture(
+                renderer,
+                frontend,
+                shell_layout,
+                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                &shell,
+            )?;
             let quads = picture.framed(area, super::SHELL_PARENT_BACKGROUND_DEPTH);
             Some((picture, batch.create_instance_buffer(gpu, &quads)?))
         });

@@ -1305,6 +1305,14 @@ pub(crate) fn cancel_network_loading(state: &mut AppState, text: &str) -> bool {
     // The failure has reopened the lobby. Native returns without a word;
     // VERA's lobbies say why the load stopped.
     if !state.shell_layout.native_controls() && !state.external_launch.is_external() {
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         crate::app::shell_lan::append_chat(
             &state.renderer,
             &mut state.frontend,
@@ -1312,6 +1320,7 @@ pub(crate) fn cancel_network_loading(state: &mut AppState, text: &str) -> bool {
             &state.shell_layout,
             &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
             &state.strings,
             crate::ui::lan_shell::LanChatLine {
@@ -1451,12 +1460,18 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
         .multiplayer_shell_runtime
         .begin_fresh_scenario_load();
     let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     crate::app::radar_movie::retire(
         &state.platform,
         &state.renderer,
         &state.diag,
         &state.frontend,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.process_assets,
         &state.strings,
         &mut state.audio,
@@ -1478,8 +1493,15 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
         request.startup(),
     );
     let mut request = request.with_skirmish_colors(
-        crate::app::state::active_rules(&state.frontend, &state.match_state)
-            .map(crate::rules::ruleset::RuleSet::skirmish_colors),
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        )
+        .map(crate::rules::ruleset::RuleSet::skirmish_colors),
     );
     if request.startup().session_mode() == crate::sim::scenario_session::ScenarioGameMode::Skirmish
         && request.startup().match_spec().rules().uses_room_options()
@@ -1502,7 +1524,14 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     // `state.rules` is reachable (the native ctor only sees the launch session).
     if let (Some(native), Some(rules)) = (
         session.native.as_mut(),
-        crate::app::state::active_rules(&state.frontend, &state.match_state),
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
     ) {
         // ReadScenario68479D..6847C9 projects raw HouseType+BC; ctor-only
         // countries retain -1. Only observer country selection maps to entry0.
@@ -2988,6 +3017,8 @@ pub(crate) fn ensure_native_loading_atlas(
     frontend: &mut crate::app::frontend::state::FrontendState,
     shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     match_state: &mut crate::app::match_runtime::state::MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &mut crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
     audio: &mut crate::app::audio_runtime::AppAudioRuntime,
@@ -3072,7 +3103,12 @@ pub(crate) fn ensure_native_loading_atlas(
         // Ares way.
         let ares = process_assets.reads_ares_way();
         let ares_text_rgb = if ares {
-            crate::app::state::active_rules(frontend, match_state).and_then(|rules| {
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            )
+            .and_then(|rules| {
                 let schemes = &rules.color_schemes;
                 scheme_entry_by_name(schemes, metadata.load_text_color())
                     .and_then(|entry| scheme_hsv_by_entry(schemes, entry))
@@ -3178,7 +3214,11 @@ pub(crate) fn ensure_native_loading_atlas(
                 .as_ref()
                 .map(|composition| (composition, native.progress_row.skirmish_colors))
         })
-        .zip(crate::app::state::active_rules(frontend, match_state))
+        .zip(crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            &match_state.sim_runtime,
+        ))
         .map(|((composition, skirmish_colors), rules)| {
             composition
                 .markers
@@ -3214,7 +3254,11 @@ pub(crate) fn ensure_native_loading_atlas(
                 variant: row.variant,
                 ramp: row.ramp,
                 side_icon: loading_row_insignia(
-                    crate::app::state::active_rules(frontend, match_state),
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        &match_state.sim_runtime,
+                    ),
                     row.variant,
                     row.country_index,
                 ),
@@ -3313,12 +3357,18 @@ pub(crate) fn render_loading_screen(
     destination: &wgpu::Texture,
 ) -> LoadingRenderResult {
     let failure_policy = loading_failure_policy(&state.frontend);
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     match encode_loading_screen(
         &state.config,
         &state.renderer,
         &mut state.frontend,
         &state.shell_layout,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &mut state.process_assets,
         &state.strings,
         &mut state.audio,
@@ -3339,6 +3389,8 @@ fn encode_loading_screen(
     frontend: &mut crate::app::frontend::state::FrontendState,
     shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     match_state: &mut crate::app::match_runtime::state::MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &mut crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
     audio: &mut crate::app::audio_runtime::AppAudioRuntime,
@@ -3362,6 +3414,8 @@ fn encode_loading_screen(
         frontend,
         shell_layout,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
         strings,
         audio,
@@ -3423,12 +3477,18 @@ pub(crate) fn advance_hidden_network_loading(state: &mut AppState) {
     if !network_loading_active(&state.frontend) {
         return;
     }
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     if let Err(error) = ensure_native_loading_atlas(
         &state.config,
         &state.renderer,
         &mut state.frontend,
         &state.shell_layout,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &mut state.process_assets,
         &state.strings,
         &mut state.audio,
@@ -3460,21 +3520,33 @@ fn advance_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<
             super::transitions::finish_fresh_scenario_read(state, *result);
             for destroyed in disconnected {
                 let mut sounds = UiSounds::default();
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 crate::app::match_runtime::network_match::post_connection_line(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.strings,
                     &mut sounds,
                     &state.settings,
                     destroyed,
                 );
                 play_ui_sounds(
-                    &state.frontend,
-                    &state.match_state,
-                    &state.process_assets,
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
                     sounds,
                 );
@@ -3654,6 +3726,8 @@ pub(crate) fn present_saved_game_loading(
     dialogs: &crate::ui::shell::controller::DialogController,
     shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     match_state: &mut crate::app::match_runtime::state::MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
@@ -3687,6 +3761,8 @@ pub(crate) fn present_saved_game_loading(
         dialogs,
         shell_layout,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         settings,
         saved_games,

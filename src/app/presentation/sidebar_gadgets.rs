@@ -7,7 +7,6 @@
 //! tabs 0 and 1, and ShapeButton StartFlashing 69DFC0 has no other live caller.
 //! Phase, catch-up and gadget state belong to `SidebarGadgetState`.
 
-use crate::app::frontend::state::FrontendState;
 use crate::app::input::commands::preferred_local_owner_name;
 use crate::app::match_runtime::state::MatchState;
 use crate::sim::intern::InternedId;
@@ -105,8 +104,9 @@ pub(crate) fn current_sidebar_action_visits(match_state: &MatchState, sidebar_ac
 /// ([`sidebar_action_visits`]); the view is rebuilt from the moved row by the
 /// pass's republish that follows.
 pub(crate) fn update_sidebar_gadget_state(
-    frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     visits: u64,
 ) {
     // TabClass::ReceiveNotice @ 0x006D1770 (the planning notice sink) turns the
@@ -130,7 +130,9 @@ pub(crate) fn update_sidebar_gadget_state(
     else {
         return;
     };
-    let Some(rules) = crate::app::state::active_rules(frontend, match_state) else {
+    let Some(rules) =
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+    else {
         return;
     };
     let Some(owner) = preferred_local_owner_name(match_state) else {

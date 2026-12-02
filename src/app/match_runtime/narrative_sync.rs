@@ -246,12 +246,18 @@ pub(crate) fn service(state: &mut AppState, wall_ms: u64) {
         state.match_state.scenario_elapsed_clock.pause(wall_ms);
         super::sim_tick::prepare_replay_recording(&mut state.match_state, &state.process_assets);
         if movie_pause {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             scenario_pause::apply_pause_service(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.process_assets,
                 &state.strings,
                 &mut state.audio,
@@ -279,12 +285,18 @@ pub(crate) fn service(state: &mut AppState, wall_ms: u64) {
         // A viewer projects the same services at this boundary, while the
         // ordered stream supplies the live relay hold and resume markers.
         if !chrono {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             release(
                 &mut state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.process_assets,
                 &state.strings,
                 &mut state.audio,
@@ -434,18 +446,26 @@ fn finish_or_wait(state: &mut AppState, chrono: bool, wall_ms: u64) {
             .is_some_and(|batch| live.is_some_and(|live| live.global().batch_delivered(batch)));
         match sync.host_release(delivered) {
             HostRelease::Wait => {}
-            HostRelease::Complete => release(
-                &mut state.platform,
-                &state.renderer,
-                &state.diag,
-                &state.frontend,
-                &mut state.match_state,
-                &state.process_assets,
-                &state.strings,
-                &mut state.audio,
-                &state.settings,
-                wall_ms,
-            ),
+            HostRelease::Complete => {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                release(
+                    &mut state.platform,
+                    &state.renderer,
+                    &state.diag,
+                    &state.frontend,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &state.strings,
+                    &mut state.audio,
+                    &state.settings,
+                    wall_ms,
+                )
+            }
             HostRelease::Send => {
                 if let Some(CampaignControlSend::Queued(batch)) =
                     crate::app::lan_service::send_campaign_control(
@@ -470,12 +490,18 @@ fn finish_or_wait(state: &mut AppState, chrono: bool, wall_ms: u64) {
                             barrier.release_batch = Some(batch);
                         }
                     } else {
+                        let rules_source = crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        );
                         release(
                             &mut state.platform,
                             &state.renderer,
                             &state.diag,
                             &state.frontend,
                             &mut state.match_state,
+                            rules_source,
+                            &state.shell_rules,
                             &state.process_assets,
                             &state.strings,
                             &mut state.audio,
@@ -487,12 +513,18 @@ fn finish_or_wait(state: &mut AppState, chrono: bool, wall_ms: u64) {
             }
         }
     } else if ready && sync.release == Some(point) {
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         release(
             &mut state.platform,
             &state.renderer,
             &state.diag,
             &state.frontend,
             &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
             &state.process_assets,
             &state.strings,
             &mut state.audio,
@@ -508,6 +540,8 @@ fn release(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
@@ -531,6 +565,8 @@ fn release(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
@@ -545,6 +581,8 @@ fn release(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,

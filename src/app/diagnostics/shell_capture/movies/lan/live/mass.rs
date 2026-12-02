@@ -38,9 +38,25 @@ impl MassInput {
         self.observe_executions(&mut state.match_state.match_diagnostics)?;
         if !self.initialized && frame >= 10 {
             battle::combatants_with_keyboard(state)?;
-            self.selected = battle::projected_selection(&state.frontend, &state.match_state);
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
+            self.selected = battle::projected_selection(&state.match_state, rules);
             self.selected_set = self.selected.iter().copied().collect();
-            let expected = local_combatants(&state.frontend, &state.match_state)?;
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
+            let expected = local_combatants(&state.match_state, rules)?;
             ensure!(
                 self.selected_set == expected,
                 "CombatantSelect omitted local combatants or selected foreign actors"
@@ -145,8 +161,16 @@ impl MassInput {
             }
         }
         if self.pending.is_none() && self.order < 4 {
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             ensure!(
-                battle::projected_selection(&state.frontend, &state.match_state) == self.selected,
+                battle::projected_selection(&state.match_state, rules) == self.selected,
                 "full selection changed before the next command"
             );
             // Capacity includes the existing DoList's retained slots, even
@@ -555,9 +579,12 @@ fn positions(sim_runtime: &SimHost, ids: &[u64]) -> Result<Vec<DriveCoord>> {
         })
         .collect()
 }
-fn local_combatants(frontend: &FrontendState, match_state: &MatchState) -> Result<BTreeSet<u64>> {
+fn local_combatants(
+    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+) -> Result<BTreeSet<u64>> {
     let sim = simulation(&match_state.sim_runtime)?;
-    let rules = crate::app::state::active_rules(frontend, match_state).context("mass rules")?;
+    let rules = rules.context("mass rules")?;
     let owner = sim.session().current_house().context("local House")?;
     Ok(sim
         .entities()

@@ -42,6 +42,7 @@ pub(crate) fn places(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> CommandBarPlaces {
     let layout = crate::app::presentation::sidebar_build::command_bar::layout_and_slots(
@@ -49,6 +50,7 @@ pub(crate) fn places(
         renderer,
         frontend,
         match_state,
+        rules,
         settings,
     );
     let closed = match_state
@@ -174,6 +176,8 @@ pub(super) fn apply(
     shell_layout: &ShellLayout,
     maps: &mut Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &mut Strings,
     audio: &mut AppAudioRuntime,
@@ -206,9 +210,12 @@ pub(super) fn apply(
             UiSound::GuiClose
         };
         play_ui_sounds(
-            frontend,
-            match_state,
-            process_assets,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            process_assets.audio_catalog(),
             &mut audio.sfx_player,
             sound.into(),
         );
@@ -233,6 +240,8 @@ pub(super) fn apply(
         shell_layout,
         maps,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
         strings,
         audio,

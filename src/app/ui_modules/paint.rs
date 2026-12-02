@@ -169,7 +169,16 @@ pub(crate) fn build(state: &mut AppState) {
     let values = ui.tree.shows_values().then(|| {
         TextValue::ALL.map(|value| crate::app::presentation::layout_parts::value_text(&state.match_state, value))
     });
-    let side = crate::app::presentation::sidebar_render::current_sidebar_side(&state.frontend, &state.match_state);
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
+    let side =
+        crate::app::presentation::sidebar_render::current_sidebar_side(&state.match_state, rules);
     let screen = Rect::new(
         0,
         0,

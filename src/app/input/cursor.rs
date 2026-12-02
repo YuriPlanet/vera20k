@@ -102,18 +102,18 @@ pub(crate) struct CursorTargets {
 impl CursorTargets {
     pub(crate) fn read(
         config: &crate::app::config::Config,
-        frontend: &FrontendState,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
     ) -> Self {
         crate::app::match_runtime::sim_host::home_answer(
             &match_state.sim_runtime,
             &match_state.input.cursor_targets_seen,
             || Self {
-                selected: crate::app::input::dispatch::selected_in_order(frontend, match_state),
+                selected: crate::app::input::dispatch::selected_in_order(match_state, rules),
                 hover: crate::app::input::entity_pick::cursor_hover_object(
                     config,
-                    frontend,
                     match_state,
+                    rules,
                 ),
             },
         )
@@ -129,6 +129,8 @@ pub(crate) fn current_cursor_feedback_kind(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     settings: &RetailOptionsProfile,
     targets: &CursorTargets,
 ) -> Option<CursorFeedbackKind> {
@@ -142,6 +144,8 @@ pub(crate) fn current_cursor_feedback_kind(
                 renderer,
                 frontend,
                 match_state,
+                rules,
+                overlay_registry,
                 settings,
                 targets,
             )
@@ -160,16 +164,20 @@ pub(crate) fn answer_kept_questions(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) {
-    let targets = CursorTargets::read(config, frontend, match_state);
+    let targets = CursorTargets::read(config, match_state, rules);
     current_cursor_feedback_kind(
         platform,
         config,
         renderer,
         frontend,
         match_state,
+        rules,
+        overlay_registry,
         settings,
         &targets,
     );
@@ -180,6 +188,7 @@ pub(crate) fn answer_kept_questions(
         renderer,
         frontend,
         match_state,
+        rules,
         settings,
     );
     crate::app::input::tooltips::answer_kept_tactical_tip(
@@ -188,6 +197,7 @@ pub(crate) fn answer_kept_questions(
         renderer,
         frontend,
         match_state,
+        rules,
         strings,
         settings,
     );
@@ -199,6 +209,8 @@ fn find_cursor_feedback_kind(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     settings: &RetailOptionsProfile,
     targets: &CursorTargets,
 ) -> Option<CursorFeedbackKind> {
@@ -239,9 +251,15 @@ fn find_cursor_feedback_kind(
     ) {
         return kind;
     }
-    if let Some(radar) =
-        crate::app::input::radar::cursor(platform, renderer, frontend, match_state, settings)
-    {
+    if let Some(radar) = crate::app::input::radar::cursor(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        rules,
+        overlay_registry,
+        settings,
+    ) {
         use crate::app::input::radar::RadarCursor;
         return match radar {
             RadarCursor::Kept => match_state.input.shown_cursor(),
@@ -284,7 +302,7 @@ fn find_cursor_feedback_kind(
         |rt| {
             super::context_order::projected_order_selection(
                 &rt.simulation,
-                crate::app::state::active_rules(frontend, match_state),
+                rules,
                 &targets.selected,
                 targets
                     .hover
@@ -333,15 +351,15 @@ fn find_cursor_feedback_kind(
         }
         if !crate::app::input::commands::super_weapon_pointer_target_at_cursor_is_valid(
             config,
-            frontend,
             match_state,
+            rules,
             section,
         ) {
             return Some(CursorFeedbackKind::SuperWeaponTarget(
                 CursorId::NoForceShield,
             ));
         }
-        let cursor_id = crate::app::state::active_rules(frontend, match_state)
+        let cursor_id = rules
             .and_then(|r| r.super_weapon(section))
             .and_then(|sw| sw.action.as_deref())
             .and_then(super_weapon_cursor_id)
@@ -377,8 +395,8 @@ fn find_cursor_feedback_kind(
         if !repair
             && crate::app::input::commands::own_sellable_unit_under_point(
                 config,
-                frontend,
                 match_state,
+                rules,
                 wx,
                 wy,
             )
@@ -389,8 +407,8 @@ fn find_cursor_feedback_kind(
         let valid = if repair {
             crate::app::input::commands::own_repairable_building_under_point(
                 config,
-                frontend,
                 match_state,
+                rules,
                 wx,
                 wy,
             )
@@ -398,16 +416,17 @@ fn find_cursor_feedback_kind(
         } else {
             crate::app::input::commands::own_sellable_building_under_point(
                 config,
-                frontend,
                 match_state,
+                rules,
                 wx,
                 wy,
             )
             .is_some()
                 || crate::app::input::commands::sell_wall_under_cursor_is_eligible(
                     config,
-                    frontend,
                     match_state,
+                    overlay_registry,
+                    rules,
                 )
         };
         return Some(if repair {
@@ -421,13 +440,13 @@ fn find_cursor_feedback_kind(
     // entries.
     if matches!(pointer_mode, super::state::TacticalPointerMode::Power) {
         let kind = CursorFeedbackKind::TogglePower(
-            super::power_mode::building_under_cursor(config, frontend, match_state).is_some(),
+            super::power_mode::building_under_cursor(config, match_state, rules).is_some(),
         );
         return Some(super::ares_cursor::tactical(
             kind,
             &super::ares_cursor::CursorOverrides::default(),
             0,
-            crate::app::state::active_rules(frontend, match_state),
+            rules,
         ));
     }
     // No early return for an empty selection here. `242c79ad0` carried
@@ -468,6 +487,7 @@ fn find_cursor_feedback_kind(
         renderer,
         frontend,
         match_state,
+        rules,
         settings,
     )
     .is_some()
@@ -500,7 +520,7 @@ fn find_cursor_feedback_kind(
     );
     // The cursor update asks the Cell's What_Action with mouse-over set
     // (`0x0069300B`).
-    let query = ActionQuery::new(frontend, match_state, sim, selected, true);
+    let query = ActionQuery::new(match_state, rules, overlay_registry, sim, selected, true);
     // Ares DisplayClass_SetAction_CustomCursor 10057F10 (hook 0x4AB35A)
     // draws the What_Action answer with the cursor its hooks chose.
     let ares = |kind: CursorFeedbackKind, overrides: &super::ares_cursor::CursorOverrides| {
@@ -565,8 +585,9 @@ pub(crate) struct ActionQuery<'a> {
 
 impl<'a> ActionQuery<'a> {
     pub(crate) fn new(
-        frontend: &'a FrontendState,
         match_state: &'a MatchState,
+        rules: Option<&'a crate::rules::ruleset::RuleSet>,
+        overlay_registry: Option<&'a crate::rules::overlay_types::OverlayTypeRegistry>,
         sim: &'a crate::sim::world::Simulation,
         selected: &'a [u64],
         mouse_over: bool,
@@ -578,11 +599,7 @@ impl<'a> ActionQuery<'a> {
         );
         let force_move_key = crate::app::input::dispatch::is_alt_held(&match_state.input);
         if modifier == super::context_order::OrderModifier::AttackMove
-            && !super::context_order::selection_can_attack_move(
-                sim,
-                crate::app::state::active_rules(frontend, match_state),
-                selected,
-            )
+            && !super::context_order::selection_can_attack_move(sim, rules, selected)
         {
             modifier = if force_move_key {
                 super::context_order::OrderModifier::ForceMove
@@ -592,8 +609,8 @@ impl<'a> ActionQuery<'a> {
         }
         Self {
             sim,
-            rules: crate::app::state::active_rules(frontend, match_state),
-            overlays: crate::app::state::active_overlay_registry(frontend, match_state),
+            rules,
+            overlays: overlay_registry,
             viewer: preferred_local_owner_name(match_state)
                 .and_then(|owner| sim.interner().get(&owner)),
             selected,

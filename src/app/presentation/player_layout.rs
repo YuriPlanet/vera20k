@@ -9,7 +9,6 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
-use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
@@ -80,8 +79,9 @@ pub(crate) fn write(
 pub(crate) fn install(
     platform: &PlatformState,
     config: &crate::app::config::Config,
-    frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
     mod_file: Option<IniFile>,
 ) {
@@ -90,7 +90,14 @@ pub(crate) fn install(
     presentation.mod_layout_ini = mod_file;
     presentation.player_layout_text = player;
     presentation.layout_edit = None;
-    rebuild(platform, frontend, match_state, settings, true);
+    rebuild(
+        platform,
+        match_state,
+        rules_source,
+        shell_rules,
+        settings,
+        true,
+    );
 }
 
 /// Read the two layers again into the layouts the match uses, and lay the
@@ -98,8 +105,9 @@ pub(crate) fn install(
 /// match does once.
 pub(crate) fn rebuild(
     platform: &PlatformState,
-    frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
     log: bool,
 ) {
@@ -141,9 +149,18 @@ pub(crate) fn rebuild(
     match_state.match_presentation.sidebar_layout_spec =
         crate::app::presentation::sidebar_render::sidebar_layout_spec(
             platform,
-            frontend,
             match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             settings,
         );
-    crate::app::presentation::sidebar_render::refresh_added_parts(platform, frontend, match_state);
+    crate::app::presentation::sidebar_render::refresh_added_parts(
+        platform,
+        match_state,
+        rules_source,
+        shell_rules,
+    );
 }

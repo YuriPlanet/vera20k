@@ -104,6 +104,8 @@ pub(crate) fn on_mouse_move(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) {
@@ -123,6 +125,8 @@ pub(crate) fn on_mouse_move(
             renderer,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             settings,
             TextDemand::At(x, y),
@@ -141,6 +145,8 @@ pub(crate) fn on_mouse_move(
                 renderer,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 settings,
                 TextDemand::At(x, y),
@@ -188,6 +194,8 @@ pub(crate) fn update(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) -> u64 {
@@ -202,6 +210,8 @@ pub(crate) fn update(
             renderer,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             settings,
             TextDemand::Pass(now),
@@ -499,8 +509,8 @@ fn unit_turret_tip_text(
 
 fn tactical_tip_text(
     config: &crate::app::config::Config,
-    frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
 ) -> String {
     let input = &match_state.input;
@@ -516,13 +526,13 @@ fn tactical_tip_text(
     }
     // CursorCheat returns coordinates before reaching the entity picker.
     if input.cursor_coordinates {
-        return tactical_tip_at_cursor(config, frontend, match_state, strings, view);
+        return tactical_tip_at_cursor(config, match_state, rules, strings, view);
     }
     tactical_hover_text(
         &match_state.sim_runtime,
         &input.tactical_tip_seen,
         input.cursor_px(),
-        || tactical_tip_at_cursor(config, frontend, match_state, strings, view),
+        || tactical_tip_at_cursor(config, match_state, rules, strings, view),
     )
 }
 
@@ -545,8 +555,8 @@ fn tactical_hover_text(
 
 fn tactical_tip_at_cursor(
     config: &crate::app::config::Config,
-    frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     view: crate::sim::runtime::SimView<'_>,
 ) -> String {
@@ -557,7 +567,7 @@ fn tactical_tip_at_cursor(
         input.cursor_y,
     );
     let source =
-        crate::app::input::entity_pick::presented(config, frontend, match_state, view.simulation());
+        crate::app::input::entity_pick::presented(config, match_state, rules, view.simulation());
     tactical_world_tip_text_for_viewer(
         view,
         source,
@@ -574,6 +584,7 @@ pub(crate) fn answer_kept_tactical_tip(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) {
@@ -597,7 +608,7 @@ pub(crate) fn answer_kept_tactical_tip(
     {
         // Prepare during the show delay as well. It can expire while the
         // tick owns the world, before the next opportunity to pick.
-        let text = tactical_tip_text(config, frontend, match_state, strings);
+        let text = tactical_tip_text(config, match_state, rules, strings);
         *input.tactical_tip_seen.borrow_mut() = (input.cursor_px(), text);
     } else {
         input.tactical_tip_seen.borrow_mut().1.clear();
@@ -767,6 +778,8 @@ fn sync_in_game_regions(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     demand: TextDemand,
@@ -777,6 +790,7 @@ fn sync_in_game_regions(
         renderer,
         frontend,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         strings,
         settings,
         demand,
@@ -797,6 +811,7 @@ fn in_game_regions(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     demand: TextDemand,
@@ -837,7 +852,7 @@ fn in_game_regions(
         ),
         &|| {
             dynamic_tip_text(cursor, || {
-                tactical_tip_text(config, frontend, match_state, strings)
+                tactical_tip_text(config, match_state, rules, strings)
             })
         },
     ));
@@ -907,7 +922,7 @@ fn in_game_regions(
                         .super_weapon_section
                         .as_deref()
                         .and_then(|name| {
-                            let rules = crate::app::state::active_rules(frontend, match_state)?;
+                            let rules = rules?;
                             Some(crate::sim::superweapon::financial_type(
                                 rules,
                                 rules.super_weapon(name)?,
@@ -941,6 +956,7 @@ fn in_game_regions(
             renderer,
             frontend,
             match_state,
+            rules,
             settings,
         ),
     ) {
@@ -959,7 +975,7 @@ fn in_game_regions(
         if sw.ui.enabled && presentation.sidebar_projection.model.sw_sidebar_expanded() {
             for (index, entry) in sw.entries.iter().enumerate() {
                 let text = dynamic_tip_text(cursor, || {
-                    let amount = crate::app::state::active_rules(frontend, match_state)
+                    let amount = rules
                         .and_then(|rules| {
                             let super_type = rules.super_weapon(&entry.type_id)?;
                             Some(crate::sim::superweapon::financial_type(rules, super_type))
@@ -990,6 +1006,7 @@ pub(crate) fn build_tooltip_instances(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     hud: &mut TextHud,
 ) -> (
     Vec<SpriteInstance>,
@@ -1013,7 +1030,7 @@ pub(crate) fn build_tooltip_instances(
             runtime
                 .resources
                 .rules
-                .side_tooltip_color(current_sidebar_side(frontend, match_state))
+                .side_tooltip_color(current_sidebar_side(match_state, rules))
         })
         .map(|rgb| rgb.map(|channel| f32::from(channel) / 255.0))
         .unwrap_or_else(|| {

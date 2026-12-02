@@ -142,6 +142,10 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
                     .session
                     .accept_campaign_room(Some(room), game_speed)?;
                 super::maps::clear_campaign_transfer(&mut state.frontend, &mut state.match_state);
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 campaign_room::report_local_files(
                     &state.renderer,
                     &mut state.frontend,
@@ -149,6 +153,8 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
                     &state.shell_layout,
                     &state.maps,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.process_assets,
                     &state.strings,
                     true,
@@ -423,6 +429,10 @@ fn apply_host_room(
             if let Err(error) = &verified {
                 log::info!("Campaign room files refused: {error:#}");
             }
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             campaign_room::report_local_files(
                 &state.renderer,
                 &mut state.frontend,
@@ -430,6 +440,8 @@ fn apply_host_room(
                 &state.shell_layout,
                 &state.maps,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.process_assets,
                 &state.strings,
                 verified.is_ok(),
@@ -528,6 +540,14 @@ pub(super) fn receive_extended(
                 .map_err(anyhow::Error::from)
                 .and_then(|options| receive_host_options(state, scope, options, host));
             if result.is_err() {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let step = super::reject_setup_compatibility(
                     &state.renderer,
                     &mut state.frontend,
@@ -535,6 +555,7 @@ pub(super) fn receive_extended(
                     &state.shell_layout,
                     &state.maps,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
                     &state.strings,
                     &crate::i18n::tr("VERA:LanOptionsInvalid"),

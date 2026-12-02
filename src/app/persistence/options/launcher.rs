@@ -113,6 +113,8 @@ pub(crate) fn dispatch_launcher_preview_event(
     frontend: &mut FrontendState,
     maps: &mut Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &mut ProcessAssets,
     strings: &mut Strings,
     audio: &mut AppAudioRuntime,
@@ -159,8 +161,15 @@ pub(crate) fn dispatch_launcher_preview_event(
         // The open Options page reads its captions again once the events
         // have run.
         E::LanguageSelected(tag) => {
-            if crate::app::shell_main_menu::use_language(frontend, maps, match_state, strings, &tag)
-            {
+            if crate::app::shell_main_menu::use_language(
+                frontend,
+                maps,
+                match_state,
+                rules_source,
+                shell_rules,
+                strings,
+                &tag,
+            ) {
                 settings.choose_language(tag);
             }
         }
@@ -181,6 +190,8 @@ pub(crate) fn dispatch_launcher_preview_event(
                 frontend,
                 maps,
                 match_state,
+                rules_source,
+                shell_rules,
                 process_assets,
                 strings,
                 settings,
@@ -202,9 +213,8 @@ pub(crate) fn dispatch_launcher_preview_event(
         }
     }
     play_ui_sounds(
-        frontend,
-        match_state,
-        process_assets,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        process_assets.audio_catalog(),
         &mut audio.sfx_player,
         sounds,
     );
@@ -218,6 +228,8 @@ fn apply_box(
     frontend: &mut FrontendState,
     maps: &mut Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &mut ProcessAssets,
     strings: &mut Strings,
     settings: &RetailOptionsProfile,
@@ -256,6 +268,8 @@ fn apply_box(
                 frontend,
                 maps,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
             );
         }
@@ -396,6 +410,8 @@ pub(crate) fn dispatch_launcher_parent_result(
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
@@ -429,6 +445,8 @@ pub(crate) fn dispatch_launcher_parent_result(
                 dialogs,
                 shell_layout,
                 match_state,
+                rules_source,
+                shell_rules,
                 process_assets,
                 strings,
                 audio,

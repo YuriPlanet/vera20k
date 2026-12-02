@@ -29,11 +29,13 @@ pub(crate) fn execute_command(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
 ) {
-    if !crate::app::state::active_rules(frontend, match_state)
+    if !crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
         .is_some_and(|rules| rules.ares() && rules.ares_toggle_power_allowed())
     {
         return;
@@ -54,6 +56,8 @@ pub(crate) fn execute_command(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             sounds,
             settings,
@@ -103,28 +107,18 @@ pub(crate) fn admits(sim: &Simulation, rules: &RuleSet, stable_id: u64) -> bool 
 /// The building under the cursor that [`admits`] power mode's switch.
 pub(crate) fn building_under_cursor(
     config: &crate::app::config::Config,
-    frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> Option<u64> {
     let (world_x, world_y) = crate::app::match_runtime::sim_tick::screen_point_to_world(
         &match_state.input,
         match_state.input.cursor_x,
         match_state.input.cursor_y,
     );
-    let id = super::commands::visible_object_under_point(
-        config,
-        frontend,
-        match_state,
-        world_x,
-        world_y,
-    )?;
+    let id =
+        super::commands::visible_object_under_point(config, match_state, rules, world_x, world_y)?;
     let runtime = match_state.sim_runtime.runtime()?;
-    admits(
-        &runtime.simulation,
-        crate::app::state::active_rules(frontend, match_state)?,
-        id,
-    )
-    .then_some(id)
+    admits(&runtime.simulation, rules?, id).then_some(id)
 }
 
 /// `DisplayClass::BandBox_LeftUp @ 0x004AB9B0`'s TogglePower arm
@@ -139,11 +133,17 @@ pub(crate) fn click(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
 ) {
-    let Some(entity_id) = building_under_cursor(config, frontend, match_state) else {
+    let Some(entity_id) = building_under_cursor(
+        config,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    ) else {
         return;
     };
     let Some(online) = match_state
@@ -163,6 +163,8 @@ pub(crate) fn click(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,

@@ -63,6 +63,8 @@ pub(crate) fn handle_type_select_key_edge(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -100,6 +102,8 @@ pub(crate) fn handle_type_select_key_edge(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             sounds,
             settings,
@@ -114,6 +118,8 @@ fn execute_type_select_tap(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -143,7 +149,11 @@ fn execute_type_select_tap(
         let map_order = map_entity_creation_order(sim.entities());
         let current = selected_stable_ids_in_order(
             match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-            crate::app::state::active_rules(frontend, match_state),
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             &match_state.input.selection_order,
             match_state.input.selection_order_pending,
         );
@@ -156,7 +166,11 @@ fn execute_type_select_tap(
             &current,
             fog,
             preferred_local_owner_name(match_state).as_deref(),
-            crate::app::state::active_rules(frontend, match_state),
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             Some(sim.interner()),
             match_state.input.type_select.across_map,
             sim.playfield_bounds().is_some(),
@@ -170,6 +184,8 @@ fn execute_type_select_tap(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -186,6 +202,8 @@ fn execute_type_select_tap(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         settings,
         outcome.csf_key(),
@@ -222,25 +240,37 @@ fn handle_hotkey_pressed_inner(
         return;
     }
     match resolution {
-        HotkeyResolution::Command(command) => dispatch_retail_hotkey(
-            &mut state.platform,
-            &state.config,
-            &mut state.renderer,
-            &state.diag,
-            &mut state.frontend,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &mut state.maps,
-            &mut state.match_state,
-            &state.process_assets,
-            &mut state.strings,
-            &mut state.audio,
-            &state.persistence,
-            &mut state.settings,
-            &state.startup,
-            command,
-        ),
+        HotkeyResolution::Command(command) => {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
+            dispatch_retail_hotkey(
+                &mut state.platform,
+                &state.config,
+                &mut state.renderer,
+                &state.diag,
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &mut state.maps,
+                &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
+                &state.process_assets,
+                &mut state.strings,
+                &mut state.audio,
+                &state.persistence,
+                &mut state.settings,
+                &state.startup,
+                command,
+            )
+        }
         HotkeyResolution::Fallback(HotkeyFallback::DiplomacyDialog) => {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             crate::app::input::diplomacy::open(
                 &mut state.platform,
                 &state.config,
@@ -249,6 +279,8 @@ fn handle_hotkey_pressed_inner(
                 &mut state.dialogs,
                 &state.shell_layout,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.process_assets,
                 &state.strings,
                 &mut state.audio,
@@ -276,12 +308,18 @@ fn handle_hotkey_pressed_inner(
             let _ = physical_code;
         }
     }
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     crate::app::presentation::sidebar_render::refresh_sidebar_projection(
         &state.platform,
         &state.renderer,
         &state.diag,
         &state.frontend,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.process_assets,
         &state.strings,
         &mut state.audio,
@@ -304,6 +342,8 @@ fn select_sidebar_tab_command(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -328,6 +368,8 @@ fn select_sidebar_tab_command(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             sounds,
             settings,
@@ -350,6 +392,8 @@ pub(crate) fn place_ready_building_for_tab(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -391,7 +435,16 @@ pub(crate) fn place_ready_building_for_tab(
         .input
         .begin_building_placement(&held_type, held, owner_id)
     {
-        centre_placement_on_factory(platform, renderer, frontend, match_state, settings, builder);
+        centre_placement_on_factory(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            settings,
+            builder,
+        );
         // ManualPlace4FB881 calls UnselectAll48DC90 only on entry.
         queue_selection_snapshot_command(
             platform,
@@ -399,6 +452,8 @@ pub(crate) fn place_ready_building_for_tab(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             sounds,
             settings,
@@ -432,6 +487,8 @@ pub(super) fn centre_placement_on_factory(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
     factory: u64,
 ) {
@@ -454,6 +511,8 @@ pub(super) fn centre_placement_on_factory(
         renderer,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         settings,
         FoundationCentre::Cell(cell),
     );
@@ -469,6 +528,8 @@ fn dispatch_retail_hotkey(
     shell_layout: &ShellLayout,
     maps: &mut Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &mut Strings,
     audio: &mut AppAudioRuntime,
@@ -490,6 +551,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             &mut sounds,
             settings,
@@ -501,6 +564,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             &mut sounds,
             settings,
@@ -511,6 +576,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             &mut sounds,
             settings,
@@ -522,6 +589,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             &mut sounds,
             settings,
@@ -537,6 +606,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             &mut sounds,
             settings,
@@ -547,6 +618,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             &mut sounds,
             settings,
@@ -557,6 +630,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             &mut sounds,
             settings,
@@ -570,6 +645,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             &mut sounds,
             settings,
@@ -581,6 +658,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             &mut sounds,
             settings,
@@ -592,6 +671,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             &mut sounds,
             settings,
@@ -603,6 +684,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             &mut sounds,
             settings,
@@ -619,6 +702,8 @@ fn dispatch_retail_hotkey(
             dialogs,
             shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
@@ -636,6 +721,8 @@ fn dispatch_retail_hotkey(
             dialogs,
             shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
@@ -644,9 +731,15 @@ fn dispatch_retail_hotkey(
             startup,
             SidebarAction::ToggleSellMode,
         ),
-        HotkeyCommand::CenterBase => {
-            jump_camera_to_base(platform, renderer, frontend, match_state, settings)
-        }
+        HotkeyCommand::CenterBase => jump_camera_to_base(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            settings,
+        ),
         HotkeyCommand::CenterOnRadarEvent => {
             // Native's eight-cell review ring lives in RadarClass and holds
             // the cell of every accepted event, whatever its type.
@@ -672,6 +765,8 @@ fn dispatch_retail_hotkey(
                     renderer,
                     frontend,
                     match_state,
+                    rules_source,
+                    shell_rules,
                     settings,
                     crate::app::match_runtime::sim_tick::FoundationCentre::Cursor,
                 );
@@ -686,6 +781,8 @@ fn dispatch_retail_hotkey(
             renderer,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             settings,
             slot,
         ),
@@ -703,6 +800,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             &mut sounds,
             settings,
@@ -715,6 +814,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             &mut sounds,
             settings,
@@ -727,6 +828,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             &mut sounds,
             settings,
@@ -739,6 +842,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             &mut sounds,
             settings,
@@ -776,6 +881,8 @@ fn dispatch_retail_hotkey(
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 process_assets,
                 strings,
                 audio,
@@ -790,6 +897,8 @@ fn dispatch_retail_hotkey(
             dialogs,
             shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
@@ -802,10 +911,12 @@ fn dispatch_retail_hotkey(
             renderer,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             settings,
         ),
         HotkeyCommand::Follow => {
-            crate::app::input::camera::toggle_follow_target(frontend, match_state)
+            crate::app::input::camera::toggle_follow_target(match_state, rules_source, shell_rules)
         }
         HotkeyCommand::PlanningMode => crate::app::input::planning_mode::toggle(
             platform,
@@ -813,6 +924,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             settings,
             false,
@@ -829,6 +942,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             &mut sounds,
             settings,
@@ -840,14 +955,18 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             &mut sounds,
             settings,
             crate::app::types::CategoryNavigationKind::Veterancy,
         ),
-        HotkeyCommand::ToggleAlliance => {
-            crate::app::input::diplomacy::toggle_alliance_hotkey(frontend, match_state)
-        }
+        HotkeyCommand::ToggleAlliance => crate::app::input::diplomacy::toggle_alliance_hotkey(
+            match_state,
+            rules_source,
+            shell_rules,
+        ),
         // `TauntCommandClass::Execute 0x00536350`; the command's +4
         // parameter is the catalog's `n + 1`.
         HotkeyCommand::Taunt(n) => crate::app::input::taunt::execute(
@@ -864,14 +983,20 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             &mut sounds,
             settings,
         ),
         #[cfg(feature = "phobos")]
         HotkeyCommand::FireTacticalSw(index) => {
-            if crate::app::state::active_rules(frontend, match_state)
-                .is_some_and(|rules| rules.sw_sidebar.keys_enabled)
+            if crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            )
+            .is_some_and(|rules| rules.sw_sidebar.keys_enabled)
                 && let Some(entry) = crate::app::presentation::sw_sidebar::positional_entry(
                     &match_state.match_presentation,
                     index,
@@ -885,6 +1010,8 @@ fn dispatch_retail_hotkey(
                     diag,
                     frontend,
                     match_state,
+                    rules_source,
+                    shell_rules,
                     strings,
                     &mut sounds,
                     settings,
@@ -893,9 +1020,12 @@ fn dispatch_retail_hotkey(
                     false,
                 );
                 play_ui_sounds(
-                    frontend,
-                    match_state,
-                    process_assets,
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        &match_state.sim_runtime,
+                    ),
+                    process_assets.audio_catalog(),
                     &mut audio.sfx_player,
                     sounds,
                 );
@@ -903,14 +1033,21 @@ fn dispatch_retail_hotkey(
         }
         #[cfg(feature = "phobos")]
         HotkeyCommand::ToggleSwSidebar => {
-            if crate::app::state::active_rules(frontend, match_state)
-                .is_some_and(|rules| rules.sw_sidebar.toggle_key_enabled)
+            if crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            )
+            .is_some_and(|rules| rules.sw_sidebar.toggle_key_enabled)
                 && crate::app::presentation::sw_sidebar::toggle(&mut match_state.match_presentation)
             {
                 play_ui_sounds(
-                    frontend,
-                    match_state,
-                    process_assets,
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        &match_state.sim_runtime,
+                    ),
+                    process_assets.audio_catalog(),
                     &mut audio.sfx_player,
                     UiSound::GuiMainButton.into(),
                 );
@@ -920,6 +1057,8 @@ fn dispatch_retail_hotkey(
                     diag,
                     frontend,
                     match_state,
+                    rules_source,
+                    shell_rules,
                     process_assets,
                     strings,
                     audio,
@@ -933,12 +1072,18 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             &mut sounds,
             settings,
         ),
         HotkeyCommand::FpsCounter => {
-            crate::app::presentation::ares_tactical_text::execute_fps_counter(frontend, match_state)
+            crate::app::presentation::ares_tactical_text::execute_fps_counter(
+                match_state,
+                rules_source,
+                shell_rules,
+            )
         }
         HotkeyCommand::TogglePower => crate::app::input::power_mode::execute_command(
             platform,
@@ -946,6 +1091,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             &mut sounds,
             settings,
@@ -962,6 +1109,8 @@ fn dispatch_retail_hotkey(
             frontend,
             maps,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             settings,
             command,
@@ -975,6 +1124,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
@@ -1017,14 +1168,19 @@ fn dispatch_retail_hotkey(
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 &mut sounds,
                 settings,
             );
             play_ui_sounds(
-                frontend,
-                match_state,
-                process_assets,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                process_assets.audio_catalog(),
                 &mut audio.sfx_player,
                 sounds,
             );
@@ -1042,14 +1198,19 @@ fn dispatch_retail_hotkey(
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 &mut sounds,
                 settings,
             );
             play_ui_sounds(
-                frontend,
-                match_state,
-                process_assets,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                process_assets.audio_catalog(),
                 &mut audio.sfx_player,
                 sounds,
             );
@@ -1086,15 +1247,20 @@ fn dispatch_retail_hotkey(
                     diag,
                     frontend,
                     match_state,
+                    rules_source,
+                    shell_rules,
                     strings,
                     &mut sounds,
                     settings,
                     None,
                 );
                 play_ui_sounds(
-                    frontend,
-                    match_state,
-                    process_assets,
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        &match_state.sim_runtime,
+                    ),
+                    process_assets.audio_catalog(),
                     &mut audio.sfx_player,
                     sounds,
                 );
@@ -1110,15 +1276,20 @@ fn dispatch_retail_hotkey(
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 &mut sounds,
                 settings,
                 Some(on),
             );
             play_ui_sounds(
-                frontend,
-                match_state,
-                process_assets,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                process_assets.audio_catalog(),
                 &mut audio.sfx_player,
                 sounds,
             );
@@ -1160,9 +1331,8 @@ fn dispatch_retail_hotkey(
         }
     }
     play_ui_sounds(
-        frontend,
-        match_state,
-        process_assets,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        process_assets.audio_catalog(),
         &mut audio.sfx_player,
         sounds,
     );
@@ -1198,6 +1368,8 @@ pub(crate) fn run_window_command(
     frontend: &mut FrontendState,
     maps: &mut Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &mut Strings,
     options_profile: &RetailOptionsProfile,
     command: HotkeyCommand,
@@ -1228,6 +1400,8 @@ pub(crate) fn run_window_command(
             frontend,
             maps,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
         ),
         _ => return,
@@ -1244,6 +1418,8 @@ pub(super) fn press_super_weapon(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1251,8 +1427,9 @@ pub(super) fn press_super_weapon(
     right: bool,
     gui_sound: bool,
 ) {
-    let ares = crate::app::state::active_rules(frontend, match_state)
-        .is_some_and(crate::rules::ruleset::RuleSet::ares_form);
+    let ares =
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+            .is_some_and(crate::rules::ruleset::RuleSet::ares_form);
     let selection = (|| {
         let runtime = match_state.sim_runtime.runtime()?;
         let sim = &runtime.simulation;
@@ -1285,13 +1462,17 @@ pub(super) fn press_super_weapon(
                 }
             }) =>
         {
-            let cue = crate::app::state::active_rules(frontend, match_state)
-                .and_then(|rules| {
-                    rules
-                        .super_weapon(section)
-                        .map(|sw| crate::sim::superweapon::financial_type(rules, sw))
-                })
-                .and_then(|sw| sw.insufficient_funds_eva.clone());
+            let cue = crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            )
+            .and_then(|rules| {
+                rules
+                    .super_weapon(section)
+                    .map(|sw| crate::sim::superweapon::financial_type(rules, sw))
+            })
+            .and_then(|sw| sw.insufficient_funds_eva.clone());
             if let Some(cue) = cue {
                 push_local_eva(&mut match_state.match_audio, &cue);
             }
@@ -1303,6 +1484,8 @@ pub(super) fn press_super_weapon(
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 sounds,
                 settings,
@@ -1313,9 +1496,13 @@ pub(super) fn press_super_weapon(
             // Ares 10034D60 (hook 6AAF9D) plays the type's EVA.SelectTarget,
             // whose constructor default is the stock literal.
             let cue = if ares {
-                crate::app::state::active_rules(frontend, match_state)
-                    .and_then(|rules| rules.super_weapon(section))
-                    .and_then(|sw| sw.select_target_eva.clone())
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                )
+                .and_then(|rules| rules.super_weapon(section))
+                .and_then(|sw| sw.select_target_eva.clone())
             } else {
                 Some(sidebar_eva::EVA_SELECT_TARGET.to_owned())
             };
@@ -1341,9 +1528,13 @@ pub(super) fn press_super_weapon(
     {
         // 10034DA0: CanFire's refusal plays EVA.Impatient (default -1).
         if refusal == crate::sim::superweapon::AresCameoRefusal::NotReady
-            && let Some(cue) = crate::app::state::active_rules(frontend, match_state)
-                .and_then(|rules| rules.super_weapon(section))
-                .and_then(|sw| sw.impatient_eva.clone())
+            && let Some(cue) = crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            )
+            .and_then(|rules| rules.super_weapon(section))
+            .and_then(|sw| sw.impatient_eva.clone())
         {
             push_local_eva(&mut match_state.match_audio, &cue);
         }
@@ -1353,6 +1544,8 @@ pub(super) fn press_super_weapon(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             sounds,
             settings,
@@ -1375,6 +1568,8 @@ pub(crate) fn dispatch_command_bar(
     shell_layout: &ShellLayout,
     maps: &mut Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &mut Strings,
     audio: &mut AppAudioRuntime,
@@ -1401,6 +1596,8 @@ pub(crate) fn dispatch_command_bar(
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 &mut sounds,
                 settings,
@@ -1408,9 +1605,12 @@ pub(crate) fn dispatch_command_bar(
                 GroupPress::CommandBar,
             );
             play_ui_sounds(
-                frontend,
-                match_state,
-                process_assets,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                process_assets.audio_catalog(),
                 &mut audio.sfx_player,
                 sounds,
             );
@@ -1424,14 +1624,19 @@ pub(crate) fn dispatch_command_bar(
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 &mut sounds,
                 settings,
             );
             play_ui_sounds(
-                frontend,
-                match_state,
-                process_assets,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                process_assets.audio_catalog(),
                 &mut audio.sfx_player,
                 sounds,
             );
@@ -1453,14 +1658,19 @@ pub(crate) fn dispatch_command_bar(
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 &mut sounds,
                 settings,
             );
             play_ui_sounds(
-                frontend,
-                match_state,
-                process_assets,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                process_assets.audio_catalog(),
                 &mut audio.sfx_player,
                 sounds,
             );
@@ -1474,6 +1684,8 @@ pub(crate) fn dispatch_command_bar(
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 settings,
                 true,
@@ -1493,6 +1705,8 @@ pub(crate) fn dispatch_command_bar(
         shell_layout,
         maps,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
         strings,
         audio,
@@ -1513,6 +1727,10 @@ pub(crate) fn dispatch_hud_hotkey(state: &mut AppState, command: HotkeyCommand) 
     if crate::app::input::campaign_input::is_locked(&state.match_state) {
         return;
     }
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     dispatch_retail_hotkey(
         &mut state.platform,
         &state.config,
@@ -1523,6 +1741,8 @@ pub(crate) fn dispatch_hud_hotkey(state: &mut AppState, command: HotkeyCommand) 
         &state.shell_layout,
         &mut state.maps,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.process_assets,
         &mut state.strings,
         &mut state.audio,
@@ -1541,20 +1761,32 @@ pub(crate) fn dispatch_hud_hotkey(state: &mut AppState, command: HotkeyCommand) 
 ))]
 pub(crate) fn dispatch_hud_type_select(state: &mut AppState) {
     let mut sounds = UiSounds::default();
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     execute_type_select_tap(
         &state.platform,
         &state.renderer,
         &state.diag,
         &state.frontend,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.strings,
         &mut sounds,
         &state.settings,
     );
     play_ui_sounds(
-        &state.frontend,
-        &state.match_state,
-        &state.process_assets,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
         sounds,
     );
@@ -1570,6 +1802,8 @@ pub(super) fn open_pause_menu(
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
@@ -1597,6 +1831,8 @@ pub(super) fn open_pause_menu(
             dialogs,
             shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
@@ -1622,6 +1858,8 @@ fn handle_options_hotkey(
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
@@ -1649,6 +1887,8 @@ fn handle_options_hotkey(
             dialogs,
             shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
@@ -1666,6 +1906,8 @@ fn jump_camera_to_base(
     renderer: &mut RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
 ) {
     let coord = match_state.sim_runtime.runtime().and_then(|runtime| {
@@ -1673,17 +1915,20 @@ fn jump_camera_to_base(
             .simulation
             .resolved_terrain()
             .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
-        crate::app::state::active_rules(frontend, match_state).and_then(|rules| {
-            runtime
-                .simulation
-                .home_camera_coordinate(rules, cells.as_ref())
-        })
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+            .and_then(|rules| {
+                runtime
+                    .simulation
+                    .home_camera_coordinate(rules, cells.as_ref())
+            })
     });
     crate::app::input::camera::apply_home_camera(
         platform,
         renderer,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         settings,
         coord,
     );

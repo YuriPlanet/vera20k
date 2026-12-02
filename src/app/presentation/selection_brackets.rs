@@ -3,7 +3,6 @@
 //! Frame-local line commands use the existing selection, Display, projection
 //! and surface A/Z owners. There is no bracket raster or retained state here.
 
-use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::map::entities::EntityCategory;
 use crate::render::surface_line::{SurfaceLine, SurfaceLineBlend};
@@ -131,8 +130,8 @@ pub(super) fn building_bracket_lines(
 /// Palette entries are the existing PALETTE.PAL Convert's packed indices 15/12.
 /// GetHeight 5F5F40 chooses 12 below -4; DrawExtras 6F51AA skips sinking objects.
 pub(crate) fn build_selection_bracket_lines(
-    frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     camera: [i32; 2],
     palette: [u16; 2],
     parents: impl IntoIterator<Item = u64>,
@@ -144,7 +143,7 @@ pub(crate) fn build_selection_bracket_lines(
     else {
         return BTreeMap::new();
     };
-    let Some(rules) = crate::app::state::active_rules(frontend, match_state) else {
+    let Some(rules) = rules else {
         return BTreeMap::new();
     };
     let Some(frame) = match_state.sim_runtime.frame() else {

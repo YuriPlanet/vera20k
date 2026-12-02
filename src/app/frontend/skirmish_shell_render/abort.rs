@@ -30,15 +30,24 @@ pub(crate) fn render_abort_shell<R>(
     dialogs: &DialogController,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
-    let layout =
-        crate::app::input::abort::sync(platform, renderer, frontend, match_state, settings)
-            .expect("active B6 geometry");
+    let layout = crate::app::input::abort::sync(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        rules_source,
+        shell_rules,
+        settings,
+    )
+    .expect("active B6 geometry");
     let secondary = layout.secondary_kind;
     let frame = super::in_game_shell::paint_dialog(
         platform,
@@ -47,6 +56,7 @@ pub(crate) fn render_abort_shell<R>(
         dialogs,
         shell_layout,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         strings,
         settings,
         &DIALOG,
@@ -79,7 +89,11 @@ pub(crate) fn render_abort_shell<R>(
                 bit_font,
                 frontend,
                 dialogs,
-                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 strings,
                 ui,
                 &ids,
@@ -95,6 +109,8 @@ pub(crate) fn render_abort_shell<R>(
         movies,
         shell_layout,
         match_state,
+        rules_source,
+        shell_rules,
         settings,
         saved_games,
         encoder,

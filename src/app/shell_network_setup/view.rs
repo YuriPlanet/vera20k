@@ -28,8 +28,7 @@ fn label(strings: &Strings, key: &str) -> String {
     strings.label(key, key)
 }
 pub(crate) fn choice(
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     item: SkirmishComboItem,
 ) -> SetupChoice {
@@ -50,7 +49,7 @@ pub(crate) fn choice(
     };
     SetupChoice {
         value,
-        text: combo_item_label(frontend, match_state, strings, item),
+        text: combo_item_label(rules, strings, item),
         swatch: if let SkirmishComboItem::Color(index) = item {
             Some(index)
         } else {
@@ -62,17 +61,11 @@ pub(crate) fn choice(
 
 /// A team's letter as the Team list shows it.
 pub(super) fn team_letter(
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     team: u8,
 ) -> String {
-    combo_item_label(
-        frontend,
-        match_state,
-        strings,
-        SkirmishComboItem::Team(i32::from(team)),
-    )
+    combo_item_label(rules, strings, SkirmishComboItem::Team(i32::from(team)))
 }
 
 /// A row of VERA's room list: a seat or spectator row, a header over the
@@ -319,6 +312,7 @@ pub(crate) fn view(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
 ) -> Option<SetupView> {
@@ -430,7 +424,7 @@ pub(crate) fn view(
                     SetupGroup::Team(team) => (
                         crate::i18n::tr_fill(
                             "VERA:TeamGroup",
-                            &[("letter", &team_letter(frontend, match_state, strings, team))],
+                            &[("letter", &team_letter(rules, strings, team))],
                         ),
                         joins(LaunchTeam::Team(team)).then(join),
                     ),
@@ -708,8 +702,8 @@ pub(crate) fn view(
             continue;
         }
         // VERA's room bans leave their countries off the list.
-        let banned = super::bans::banned_countries(frontend, match_state, launch.options.bans);
-        let mut countries: Vec<_> = crate::app::state::active_rules(frontend, match_state)
+        let banned = super::bans::banned_countries(match_state, rules, launch.options.bans);
+        let mut countries: Vec<_> = rules
             .map(skirmish_shell::country_choices)
             .unwrap_or_default()
             .into_iter()
@@ -717,7 +711,7 @@ pub(crate) fn view(
                 !matches!(item, SkirmishComboItem::Country(SkirmishCountryChoice::Country(country))
                     if banned.contains(country))
             })
-            .map(|item| choice(frontend, match_state, strings, item))
+            .map(|item| choice(rules, strings, item))
             .collect();
         if let Some(player_countries) = coop.as_ref().and_then(|coop| coop.player_countries) {
             //5C23B0 rebuilds country entries in the campaign's authored order.
@@ -736,8 +730,7 @@ pub(crate) fn view(
                 .unwrap_or_default()
             {
                 allowed.push(choice(
-                    frontend,
-                    match_state,
+                    rules,
                     strings,
                     SkirmishComboItem::Country(SkirmishCountryChoice::Country(country)),
                 ));
@@ -780,7 +773,7 @@ pub(crate) fn view(
                     .filter(|ai| ai.raw_slot_index != row && !ai.color_random)
                     .map(|ai| usize::from(ai.color_index)),
             );
-        let lobby_colors = crate::app::state::lobby_colors(frontend, match_state);
+        let lobby_colors = crate::app::shell_rules::lobby_colors(rules);
         let color_claims = color_claims.filter(|_| {
             launch.humans.len() + launch.opponents.len() <= lobby_colors.lobby_color_count()
         });
@@ -790,7 +783,7 @@ pub(crate) fn view(
             color_claims,
         )
         .into_iter()
-        .map(|item| choice(frontend, match_state, strings, item))
+        .map(|item| choice(rules, strings, item))
         .collect::<Vec<_>>();
         // VERA shared control: when the mode policy allows shared start
         // positions, a player may pick a start another player holds to join
@@ -816,7 +809,7 @@ pub(crate) fn view(
         let starts = skirmish_shell::available_start_choices(Some(start), start_claims, capacity)
             .into_iter()
             .map(|item| {
-                let mut choice = choice(frontend, match_state, strings, item);
+                let mut choice = choice(rules, strings, item);
                 if shares
                     && let SkirmishComboItem::Start(held @ LaunchStartPosition::Position(_)) = item
                     && human_starts.contains(&held)
@@ -839,7 +832,7 @@ pub(crate) fn view(
         };
         let team_items = team_items
             .into_iter()
-            .map(|item| choice(frontend, match_state, strings, item))
+            .map(|item| choice(rules, strings, item))
             .collect::<Vec<_>>();
         for (column, value, choices) in [
             (SetupColumn::Country, country, countries),

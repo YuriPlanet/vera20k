@@ -258,9 +258,15 @@ impl App {
             down,
         );
         play_ui_sounds(
-            &state.frontend,
-            &state.match_state,
-            &state.process_assets,
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
             sounds,
         );
@@ -1384,6 +1390,8 @@ impl App {
         dialogs: &DialogController,
         shell_layout: &ShellLayout,
         match_state: &mut MatchState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         settings: &RetailOptionsProfile,
         saved_games: &SavedGamesPage,
         encoder: &mut wgpu::CommandEncoder,
@@ -1512,6 +1520,8 @@ impl App {
             movies,
             shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             settings,
             saved_games,
             shell_paint::CURSOR_DEPTH,
@@ -1686,6 +1696,7 @@ impl App {
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         match_state: &mut MatchState,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         process_assets: &ProcessAssets,
         strings: &Strings,
         audio: &mut AppAudioRuntime,
@@ -1712,6 +1723,8 @@ impl App {
             exit.ask_restart(crate::app::restart::Restart::Mod);
             // As Exit Game leaves: from the empty backdrop, the page gone.
             Self::close_mods_page(frontend, dialogs);
+            let rules_source =
+                crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
             Self::confirm_quit(
                 platform,
                 config,
@@ -1720,6 +1733,8 @@ impl App {
                 frontend,
                 dialogs,
                 match_state,
+                rules_source,
+                shell_rules,
                 process_assets,
                 strings,
                 audio,

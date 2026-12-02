@@ -51,23 +51,17 @@ fn auto_login_names(frontend: &FrontendState, game_config: Option<&GameConfig>) 
 /// `0x4E3A00`'s rows: `GUI:RandomEx` (-2), then the multiplayer countries
 /// by their item data.
 fn country_rows(
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
 ) -> Vec<MyInfoRow> {
-    let items = crate::app::state::active_rules(frontend, match_state)
+    let items = rules
         .map(crate::ui::skirmish_shell::country_choices)
         .unwrap_or_default();
     items
         .into_iter()
         .map(|item| match item {
             SkirmishComboItem::Country(SkirmishCountryChoice::Country(country)) => MyInfoRow::text(
-                crate::app::frontend::skirmish_shell_render::combo_item_label(
-                    frontend,
-                    match_state,
-                    strings,
-                    item,
-                ),
+                crate::app::frontend::skirmish_shell_render::combo_item_label(rules, strings, item),
                 crate::app::frontend::skirmish_shell_render::side_item_data_for_country(country),
             ),
             _ => MyInfoRow::text(strings.text("GUI:RandomEx"), -2),
@@ -78,13 +72,9 @@ fn country_rows(
 /// `0x4E43C0` releases every colour, so `0x4E45A0` lists
 /// `GUI:RandomAsSymbols` (-2) and every swatch: gamemd's eight, then VERA's
 /// extra lobby colours.
-fn color_rows(
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    strings: &Strings,
-) -> Vec<MyInfoRow> {
+fn color_rows(rules: Option<&crate::rules::ruleset::RuleSet>, strings: &Strings) -> Vec<MyInfoRow> {
     crate::ui::skirmish_shell::available_color_choices(
-        crate::app::state::lobby_colors(frontend, match_state),
+        crate::app::shell_rules::lobby_colors(rules),
         None,
         [],
     )
@@ -96,12 +86,7 @@ fn color_rows(
             swatch: Some(index),
         },
         _ => MyInfoRow::text(
-            crate::app::frontend::skirmish_shell_render::combo_item_label(
-                frontend,
-                match_state,
-                strings,
-                item,
-            ),
+            crate::app::frontend::skirmish_shell_render::combo_item_label(rules, strings, item),
             -2,
         ),
     })
@@ -117,7 +102,7 @@ pub(super) fn open(
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     game_config: Option<&GameConfig>,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -129,8 +114,8 @@ pub(super) fn open(
     let auto_login = auto_login_names(frontend, game_config);
     let default_text = strings.text(DEFAULT_KEY);
     let unknown = strings.text(UNKNOWN_STATS_KEY);
-    let countries = country_rows(frontend, match_state, strings);
-    let colors = color_rows(frontend, match_state, strings);
+    let countries = country_rows(rules, strings);
+    let colors = color_rows(rules, strings);
     let Some(visit) = frontend.wol.as_ref() else {
         return;
     };
@@ -438,9 +423,15 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
         if pressed { Pointer::Down } else { Pointer::Up },
     );
     play_ui_sounds(
-        &state.frontend,
-        &state.match_state,
-        &state.process_assets,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
         sounds,
     );

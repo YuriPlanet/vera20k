@@ -102,6 +102,7 @@ pub(crate) fn menu_cursor_scale<R>(
     movies: &MoviesPage,
     shell_layout: &ShellLayout,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
 ) -> f32 {
@@ -116,6 +117,7 @@ pub(crate) fn menu_cursor_scale<R>(
         movie_player,
         movies,
         match_state,
+        rules,
         settings,
         saved_games,
     )

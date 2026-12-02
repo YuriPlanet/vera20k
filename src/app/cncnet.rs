@@ -882,6 +882,10 @@ impl App {
                 }
                 // The player's route: open the abort box (its init picks
                 // Observe/Leave from the live match), then press a button.
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 Self::enter_in_game_menu_state(
                     &mut state.platform,
                     &state.config,
@@ -890,6 +894,8 @@ impl App {
                     &mut state.dialogs,
                     &state.shell_layout,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.process_assets,
                     &state.strings,
                     &mut state.audio,
@@ -904,6 +910,10 @@ impl App {
                         log::info!(
                             "Spawn action: pressing Leave (abort box secondary {secondary:?})"
                         );
+                        let rules_source = crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        );
                         crate::app::input::abort::activate(
                             &mut state.platform,
                             &state.config,
@@ -913,6 +923,8 @@ impl App {
                             &mut state.dialogs,
                             &state.shell_layout,
                             &mut state.match_state,
+                            rules_source,
+                            &state.shell_rules,
                             &state.process_assets,
                             &state.strings,
                             &mut state.audio,
@@ -924,6 +936,10 @@ impl App {
                     }
                     SpawnAction::Resign if secondary == AbortSecondary::Observe => {
                         log::info!("Spawn action: resigning through the abort box's Observe");
+                        let rules_source = crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        );
                         crate::app::input::abort::activate(
                             &mut state.platform,
                             &state.config,
@@ -933,6 +949,8 @@ impl App {
                             &mut state.dialogs,
                             &state.shell_layout,
                             &mut state.match_state,
+                            rules_source,
+                            &state.shell_rules,
                             &state.process_assets,
                             &state.strings,
                             &mut state.audio,
@@ -946,6 +964,10 @@ impl App {
                         log::warn!(
                             "Spawn action: resign unavailable (abort box secondary {secondary:?}); nothing pressed"
                         );
+                        let rules_source = crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        );
                         Self::enter_in_game_menu_state(
                             &mut state.platform,
                             &state.config,
@@ -954,6 +976,8 @@ impl App {
                             &mut state.dialogs,
                             &state.shell_layout,
                             &mut state.match_state,
+                            rules_source,
+                            &state.shell_rules,
                             &state.process_assets,
                             &state.strings,
                             &mut state.audio,

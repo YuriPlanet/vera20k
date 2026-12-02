@@ -100,6 +100,8 @@ fn draw_sidebar_surface(
     renderer: &mut RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
     encoder: &mut wgpu::CommandEncoder,
     data: &DrawPassData<'_>,
@@ -122,8 +124,10 @@ fn draw_sidebar_surface(
         ),
         crate::app::presentation::sidebar_surface::ColumnText::Surface(_)
     );
-    let side_index =
-        crate::app::presentation::sidebar_render::current_sidebar_side(frontend, match_state);
+    let side_index = crate::app::presentation::sidebar_render::current_sidebar_side(
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    );
     let presentation = &match_state.match_presentation;
     let chrome = presentation
         .sidebar_chrome
@@ -391,6 +395,8 @@ pub(super) fn dispatch_draw_passes(
     frontend: &FrontendState,
     dialogs: &DialogController,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -424,6 +430,8 @@ pub(super) fn dispatch_draw_passes(
         renderer,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         settings,
         encoder,
         data,
@@ -1017,7 +1025,9 @@ pub(super) fn dispatch_draw_passes(
     // Ares Tactical_Draw_FlyingStrings hooks 6D4684, right after the radial
     // indicators 6D467F and before BeaconManager 6D46B6, and draws the copied
     // signed credit labels (->10064430) with the shared GAME.FNT passthrough.
-    if crate::app::state::active_rules(frontend, match_state).is_some_and(|rules| rules.ares()) {
+    if crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        .is_some_and(|rules| rules.ares())
+    {
         draw_pooled_ui_passthrough(
             &mut pass,
             &renderer.batch_renderer,
@@ -1281,8 +1291,15 @@ pub(super) fn dispatch_draw_passes(
         &mut pass,
         &renderer.batch_renderer,
         pool,
-        crate::app::presentation::sidebar_render::current_sidebar_chrome(frontend, match_state)
-            .map(|atlas| &atlas.texture),
+        crate::app::presentation::sidebar_render::current_sidebar_chrome(
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+        )
+        .map(|atlas| &atlas.texture),
         "layout_field_art",
     );
 
@@ -1324,6 +1341,11 @@ pub(super) fn dispatch_draw_passes(
             frontend,
             dialogs,
             match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             strings,
         );
     renderer.window_ui.set_surrender_texts(surrender_texts);
@@ -1409,8 +1431,14 @@ pub(super) fn dispatch_draw_passes(
     #[cfg(feature = "phobos")]
     {
         let presentation = &match_state.match_presentation;
-        let chrome =
-            crate::app::presentation::sidebar_render::current_sidebar_chrome(frontend, match_state);
+        let chrome = crate::app::presentation::sidebar_render::current_sidebar_chrome(
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+        );
         draw_pooled_ui(
             &mut pass,
             &renderer.batch_renderer,

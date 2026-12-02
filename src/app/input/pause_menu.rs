@@ -119,6 +119,8 @@ fn refit_match(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
@@ -131,6 +133,8 @@ fn refit_match(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
         strings,
         audio,
@@ -162,6 +166,7 @@ pub(crate) fn current_layout(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> Option<PauseMenuLayout> {
     let shell = crate::app::frontend::skirmish_shell_render::current_in_game_shell_layout(
@@ -169,6 +174,7 @@ pub(crate) fn current_layout(
         renderer,
         frontend,
         match_state,
+        rules,
         settings,
     )?;
     let mut layout = pause_menu_layout(
@@ -211,6 +217,7 @@ pub(crate) fn options_page_layout(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> Option<LauncherOptionsLayout> {
     let page = match_state.match_presentation.options_page.as_ref()?;
@@ -219,10 +226,11 @@ pub(crate) fn options_page_layout(
         renderer,
         frontend,
         match_state,
+        rules,
         settings,
     )?;
     let battle = App::match_zoom_geometry(platform, &renderer.gpu, settings);
-    let menu = current_layout(platform, renderer, frontend, match_state, settings)?;
+    let menu = current_layout(platform, renderer, frontend, match_state, rules, settings)?;
     Some(
         LauncherOptionsLayout::in_game(
             (shell.width, shell.height),
@@ -250,6 +258,8 @@ fn run_options_page(
     shell_layout: &ShellLayout,
     maps: &mut Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &mut ProcessAssets,
     strings: &mut Strings,
     audio: &mut AppAudioRuntime,
@@ -297,6 +307,8 @@ fn run_options_page(
         frontend,
         maps,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
         strings,
         audio,
@@ -311,6 +323,8 @@ fn run_options_page(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
@@ -334,6 +348,8 @@ fn run_options_page(
             dialogs,
             shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
@@ -350,6 +366,8 @@ fn run_options_page(
             dialogs,
             shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
@@ -371,6 +389,8 @@ fn run_options_page(
             dialogs,
             shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
@@ -386,14 +406,19 @@ fn run_options_page(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             &mut sounds,
             settings,
         );
         play_ui_sounds(
-            frontend,
-            match_state,
-            process_assets,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            process_assets.audio_catalog(),
             &mut audio.sfx_player,
             sounds,
         );
@@ -413,6 +438,8 @@ fn options_page_pointer(
     shell_layout: &ShellLayout,
     maps: &mut Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &mut ProcessAssets,
     strings: &mut Strings,
     audio: &mut AppAudioRuntime,
@@ -421,8 +448,14 @@ fn options_page_pointer(
     startup: &crate::app::startup::Startup,
     pressed: Option<bool>,
 ) -> bool {
-    let Some(layout) = options_page_layout(platform, renderer, frontend, match_state, settings)
-    else {
+    let Some(layout) = options_page_layout(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        settings,
+    ) else {
         return false;
     };
     let (x, y) = crate::app::frontend::skirmish_shell_render::in_game_shell_cursor(
@@ -451,6 +484,8 @@ fn options_page_pointer(
         shell_layout,
         maps,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
         strings,
         audio,
@@ -485,6 +520,8 @@ pub(crate) fn close_options_list(
     shell_layout: &ShellLayout,
     maps: &mut Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &mut ProcessAssets,
     strings: &mut Strings,
     audio: &mut AppAudioRuntime,
@@ -508,6 +545,8 @@ pub(crate) fn close_options_list(
             shell_layout,
             maps,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
@@ -627,6 +666,8 @@ pub(crate) fn chat_command(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -643,6 +684,8 @@ pub(crate) fn chat_command(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             sounds,
             settings,
@@ -726,6 +769,8 @@ pub(crate) fn on_close(
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
@@ -741,6 +786,8 @@ pub(crate) fn on_close(
         dialogs,
         shell_layout,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
         strings,
         audio,
@@ -763,6 +810,8 @@ pub(crate) fn on_match_end(
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
@@ -778,6 +827,8 @@ pub(crate) fn on_match_end(
         dialogs,
         shell_layout,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
         strings,
         audio,
@@ -796,6 +847,8 @@ fn close_page(
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
@@ -839,6 +892,8 @@ fn close_page(
             dialogs,
             shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
@@ -953,11 +1008,27 @@ pub(crate) fn sync(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
     states: &[PauseMenuButtonState; 8],
 ) -> Option<(PauseMenuLayout, Option<LauncherOptionsLayout>)> {
-    let layout = current_layout(platform, renderer, frontend, match_state, settings)?;
-    let page_layout = options_page_layout(platform, renderer, frontend, match_state, settings);
+    let layout = current_layout(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        settings,
+    )?;
+    let page_layout = options_page_layout(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        settings,
+    );
     if let (Some(page_layout), Some(page)) = (
         &page_layout,
         match_state.match_presentation.options_page.as_mut(),
@@ -988,6 +1059,8 @@ pub(super) fn pointer(
     shell_layout: &ShellLayout,
     maps: &mut Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &mut ProcessAssets,
     strings: &mut Strings,
     audio: &mut AppAudioRuntime,
@@ -996,7 +1069,14 @@ pub(super) fn pointer(
     startup: &crate::app::startup::Startup,
     down: Option<bool>,
 ) {
-    let Some(layout) = current_layout(platform, renderer, frontend, match_state, settings) else {
+    let Some(layout) = current_layout(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        settings,
+    ) else {
         return;
     };
     if options_page_pointer(
@@ -1009,6 +1089,8 @@ pub(super) fn pointer(
         shell_layout,
         maps,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
         strings,
         audio,
@@ -1050,9 +1132,8 @@ pub(super) fn pointer(
     let mut sounds = UiSounds::default();
     let events = super::dialog_page::take_cues(&mut sounds, events);
     play_ui_sounds(
-        frontend,
-        match_state,
-        process_assets,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        process_assets.audio_catalog(),
         &mut audio.sfx_player,
         sounds,
     );
@@ -1069,6 +1150,8 @@ pub(super) fn pointer(
                         dialogs,
                         shell_layout,
                         match_state,
+                        rules_source,
+                        shell_rules,
                         process_assets,
                         strings,
                         audio,
@@ -1092,9 +1175,12 @@ pub(super) fn pointer(
                         .set(slider, value)
                 {
                     play_ui_sounds(
-                        frontend,
-                        match_state,
-                        process_assets,
+                        crate::app::shell_rules::active_rules(
+                            rules_source,
+                            shell_rules,
+                            &match_state.sim_runtime,
+                        ),
+                        process_assets.audio_catalog(),
                         &mut audio.sfx_player,
                         UiSound::GenericClick.into(),
                     );
@@ -1114,6 +1200,8 @@ fn activate(
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
@@ -1138,14 +1226,19 @@ fn activate(
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 &mut sounds,
                 settings,
             );
             play_ui_sounds(
-                frontend,
-                match_state,
-                process_assets,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                process_assets.audio_catalog(),
                 &mut audio.sfx_player,
                 sounds,
             );
@@ -1157,6 +1250,8 @@ fn activate(
                 dialogs,
                 shell_layout,
                 match_state,
+                rules_source,
+                shell_rules,
                 process_assets,
                 strings,
                 audio,
@@ -1183,6 +1278,8 @@ fn activate(
                     dialogs,
                     shell_layout,
                     match_state,
+                    rules_source,
+                    shell_rules,
                     process_assets,
                     strings,
                     audio,
@@ -1199,6 +1296,8 @@ fn activate(
                     dialogs,
                     shell_layout,
                     match_state,
+                    rules_source,
+                    shell_rules,
                     process_assets,
                     strings,
                     audio,
@@ -1217,6 +1316,8 @@ fn activate(
             dialogs,
             shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
@@ -1233,6 +1334,8 @@ fn activate(
             dialogs,
             shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
@@ -1249,6 +1352,8 @@ fn activate(
             dialogs,
             shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
@@ -1269,6 +1374,8 @@ fn activate(
             dialogs,
             shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
@@ -1340,6 +1447,8 @@ fn resume_internet_events(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1382,6 +1491,8 @@ fn resume_internet_events(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             sounds,
             settings,
@@ -1396,6 +1507,8 @@ fn resume_internet_events(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             sounds,
             settings,
