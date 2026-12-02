@@ -701,6 +701,7 @@ pub(crate) use shroud_refresh::reveal_talk_bubble_actor;
 pub(crate) use shroud_refresh::reveal_uncached_object_sight;
 pub(crate) use shroud_refresh::sight_height_grid;
 pub(crate) use shroud_refresh::sight_reveal_config;
+pub(crate) use shroud_refresh::trigger_conceal_area;
 pub(crate) use shroud_refresh::trigger_reveal_at_waypoint;
 #[cfg(test)]
 pub(crate) use shroud_refresh::update_object_sight_in_view;

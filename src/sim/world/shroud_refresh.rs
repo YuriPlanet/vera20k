@@ -31,6 +31,7 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::LifecycleOutput;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::TypeTechLevels;
+use crate::sim::world::WorldMap;
 use crate::sim::world::display_layers::DisplayLayers;
 use crate::sim::world::fog_objects::clean_fog;
 use crate::sim::world::fog_objects::fog_cell;
@@ -396,8 +397,8 @@ pub(crate) fn deselect_over_player_shroud(
 }
 
 /// Map567F70's circle around Action101's waypoint and the represented maps
-/// it conceals ([`Simulation::trigger_conceal_area`]). Action101's world
-/// caller (`execute_live_trigger_action`) walks the maps in order:
+/// it conceals ([`trigger_conceal_area`]). Action101's world caller
+/// (`execute_live_trigger_action`) walks the maps in order:
 /// [`Self::conceal_next_map`] conceals one, then the caller runs its
 /// Map578100 update ([`Simulation::update_shroud_edges`]) before the next.
 pub(crate) struct ConcealArea {
@@ -434,73 +435,76 @@ impl ConcealArea {
     }
 }
 
-impl Simulation {
-    /// Original Execute1016DE8B7 ->6E1A70 ->567F70 ->578100. Action+90
-    /// names the waypoint; current Player+240 gates both local conceal and
-    /// the immediate whole-map update independently of the Trigger House.
-    /// The signed half-level and bridge100/400 receiver match Action17,
-    /// while conceal geometry and the complete two-pass sweep stay shared
-    /// with their own owners. Steam gamemd, executed13 empty-resident
-    /// controls in tools/spatial_oracle/trigger_conceal_area.json. No own
-    /// RNG draw, timer or detach; resident callbacks use5865F0's owner.
-    ///
-    /// This answers 6E1A70's admission and Map567F70's circle: `Break` with
-    /// Action101's answer when nothing is concealed (false without a
-    /// represented map or a terrain, true when every map is revealed whole),
-    /// otherwise the [`ConcealArea`]. Action101's world caller
-    /// (`execute_live_trigger_action`) conceals it map by map and runs each
-    /// map's Map578100 update ([`Self::update_shroud_edges`]) before the
-    /// next, then answers true.
-    pub(crate) fn trigger_conceal_area(
-        &self,
-        index: i32,
-        context: &UninitContext<'_>,
-    ) -> ControlFlow<bool, ConcealArea> {
-        let viewers = represented_player_maps(&self.session, &self.houses);
-        if viewers.is_empty() {
-            return ControlFlow::Break(false);
-        }
-        if viewers
-            .iter()
-            .all(|&viewer| self.fog.whole_map_revealed_for_owner(viewer))
-        {
-            return ControlFlow::Break(true);
-        }
-        let rules = context.rules();
-        let cell = self.session.waypoint_cell(index).unwrap_or((0, 0));
-        let coord = {
-            let Some(terrain) = context.terrain().or(self.map.resolved_terrain.as_ref()) else {
-                return ControlFlow::Break(false);
-            };
-            let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-            let bridge = cells.flags(cells.lookup(cell)) & 0x100 != 0
-                || cells.flags(cells.lookup(cell)) & 0x400 != 0;
-            let level = i32::from(cells.ground_fields(cells.lookup(cell)).0 as i8)
-                + if bridge { 4 } else { 0 };
-            let half = (level / 2) as i16;
-            [
-                i32::from(cell.0.wrapping_sub(half))
-                    .wrapping_shl(8)
-                    .wrapping_add(128),
-                i32::from(cell.1.wrapping_sub(half))
-                    .wrapping_shl(8)
-                    .wrapping_add(128),
-                level * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS,
-            ]
-        };
-        let cells = vision::conceal_area_cells(coord, rules.reveal_trigger_radius());
-        #[cfg(any(test, feature = "test-support"))]
-        REVEAL_CALLS.with_borrow_mut(|trace| {
-            if let Some(trace) = trace {
-                trace.walks.push(cells.clone());
-            }
-        });
-        ControlFlow::Continue(ConcealArea {
-            viewers: viewers.into_iter(),
-            cells,
-        })
+/// Original Execute1016DE8B7 ->6E1A70 ->567F70 ->578100. Action+90
+/// names the waypoint; current Player+240 gates both local conceal and
+/// the immediate whole-map update independently of the Trigger House.
+/// The signed half-level and bridge100/400 receiver match Action17,
+/// while conceal geometry and the complete two-pass sweep stay shared
+/// with their own owners. Steam gamemd, executed13 empty-resident
+/// controls in tools/spatial_oracle/trigger_conceal_area.json. No own
+/// RNG draw, timer or detach; resident callbacks use5865F0's owner.
+///
+/// This answers 6E1A70's admission and Map567F70's circle: `Break` with
+/// Action101's answer when nothing is concealed (false without a
+/// represented map or a terrain, true when every map is revealed whole),
+/// otherwise the [`ConcealArea`]. Action101's world caller
+/// (`execute_live_trigger_action`) conceals it map by map and runs each
+/// map's Map578100 update ([`Simulation::update_shroud_edges`]) before
+/// the next, then answers true.
+pub(crate) fn trigger_conceal_area(
+    session: &ScenarioSession,
+    fog: &FogState,
+    houses: &Houses,
+    map: &WorldMap,
+    index: i32,
+    context: &UninitContext<'_>,
+) -> ControlFlow<bool, ConcealArea> {
+    let viewers = represented_player_maps(session, houses);
+    if viewers.is_empty() {
+        return ControlFlow::Break(false);
     }
+    if viewers
+        .iter()
+        .all(|&viewer| fog.whole_map_revealed_for_owner(viewer))
+    {
+        return ControlFlow::Break(true);
+    }
+    let rules = context.rules();
+    let cell = session.waypoint_cell(index).unwrap_or((0, 0));
+    let coord = {
+        let Some(terrain) = context.terrain().or(map.resolved_terrain.as_ref()) else {
+            return ControlFlow::Break(false);
+        };
+        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+        let bridge = cells.flags(cells.lookup(cell)) & 0x100 != 0
+            || cells.flags(cells.lookup(cell)) & 0x400 != 0;
+        let level =
+            i32::from(cells.ground_fields(cells.lookup(cell)).0 as i8) + if bridge { 4 } else { 0 };
+        let half = (level / 2) as i16;
+        [
+            i32::from(cell.0.wrapping_sub(half))
+                .wrapping_shl(8)
+                .wrapping_add(128),
+            i32::from(cell.1.wrapping_sub(half))
+                .wrapping_shl(8)
+                .wrapping_add(128),
+            level * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS,
+        ]
+    };
+    let cells = vision::conceal_area_cells(coord, rules.reveal_trigger_radius());
+    #[cfg(any(test, feature = "test-support"))]
+    REVEAL_CALLS.with_borrow_mut(|trace| {
+        if let Some(trace) = trace {
+            trace.walks.push(cells.clone());
+        }
+    });
+    ControlFlow::Continue(ConcealArea {
+        viewers: viewers.into_iter(),
+        cells,
+    })
+}
 
+impl Simulation {
     /// Logic55B29A/55B2AD's admission is outside the578100 owner: Action101
     /// invokes that same complete update immediately, at any frame. Each
     /// represented viewer has its own native map plane and notification

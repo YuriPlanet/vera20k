@@ -46,6 +46,7 @@ use crate::sim::world::request_player_outcome;
 use crate::sim::world::reveal_talk_bubble_actor;
 use crate::sim::world::set_spotlight_behavior;
 use crate::sim::world::trigger_chemical_strike;
+use crate::sim::world::trigger_conceal_area;
 use crate::sim::world::trigger_explosion_at_waypoint;
 use crate::sim::world::trigger_nuke_strike;
 use crate::sim::world::trigger_play_sound_at_random_waypoint;
@@ -1505,11 +1506,17 @@ impl Simulation {
                 };
                 // Execute1016DE8B7 ->6E1A70: Map567F70 conceals each
                 // represented map's circle, then Map578100 updates that map
-                // before the next one. The tests' `trigger_conceal_at_waypoint`
-                // (shroud_refresh_tests.rs) runs this same sequence.
+                // before the next one.
                 let mut conceal_context =
                     crate::sim::world::UninitContext::new(rules).with_effects(frame_effects);
-                let mut area = match self.trigger_conceal_area(waypoint, &conceal_context) {
+                let mut area = match trigger_conceal_area(
+                    &self.session,
+                    &self.fog,
+                    &self.houses,
+                    &self.map,
+                    waypoint,
+                    &conceal_context,
+                ) {
                     std::ops::ControlFlow::Continue(area) => area,
                     std::ops::ControlFlow::Break(handled) => return handled,
                 };
@@ -2613,5 +2620,43 @@ impl Simulation {
             _ => return false,
         }
         true
+    }
+}
+
+#[cfg(test)]
+impl Simulation {
+    /// Action `kind` with `value` (`[Actions] A=1,kind,0,value,0,0,0,0,A`),
+    /// run by itself through [`Self::apply_live_trigger_action`] with no live
+    /// trigger, House or overlay registry: for tests outside
+    /// `trigger_runtime` that check an action's production path against its
+    /// native run.
+    pub(crate) fn run_trigger_action_for_test(
+        &mut self,
+        kind: i32,
+        value: &str,
+        rules: &crate::rules::ruleset::RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        let ini = crate::rules::ini_parser::IniFile::from_str(&format!(
+            "[Actions]\nA=1,{kind},0,{value},0,0,0,0,A\n"
+        ));
+        let entry = crate::map::actions::parse_actions(&ini)
+            .remove("A")
+            .expect("the action line parses")
+            .entries()[0]
+            .clone();
+        let action = super::RuntimeDefinitions::default().resolve_action(entry, None, None, None);
+        self.apply_live_trigger_action(
+            &action,
+            TriggerActionContext {
+                live_index: None,
+                incoming_house: None,
+                input: TagEventInput::default(),
+            },
+            &mut Vec::new(),
+            rules,
+            None,
+            frame_effects,
+        )
     }
 }
