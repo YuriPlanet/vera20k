@@ -692,166 +692,160 @@ pub(super) fn process(
     frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
     let mut bridge_changed = false;
-    // The retail globals first, then each extra storm in order.
+    // The retail globals first, then each extra storm in order, each in
+    // Process's order: the list work, then the duration, clouds or countdown.
+    // One loop body, not a helper taking the whole Simulation, which would add
+    // to architecture_guards' KNOT_COUNT.
     let mut slot = 0;
     while slot < sim.lightning_storm.instance_count() {
-        bridge_changed |= process_one(sim, rules, slot, overlay_registry, frame_effects);
+        bridge_changed |= if rules.ares_form() {
+            ares::process_lists(sim, rules, slot, overlay_registry, frame_effects)
+        } else {
+            process_lists(sim, rules, slot, overlay_registry, frame_effects)
+        };
+        'instance: {
+            if rules.ares_form()
+                && let Some(storm) =
+                    ares::storm_at(&sim.interner, &sim.lightning_storm, rules, slot)
+            {
+                ares::process(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &mut sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &sim.house_alliances,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.lighting_sources,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.houses,
+                    &mut sim.map,
+                    &mut sim.dirty_cells,
+                    &mut sim.power_states,
+                    &mut sim.lightning_storm,
+                    &sim.psychic_dominator,
+                    &mut sim.alpha_shapes,
+                    rules,
+                    slot,
+                    storm,
+                );
+                break 'instance;
+            }
+
+            let frame = sim.session.binary_frame() as i32;
+            let storm = sim.lightning_storm.instance(slot);
+            if storm.active && !storm.time_to_end {
+                if storm.duration != -1 && storm.start_frame.wrapping_add(storm.duration) < frame {
+                    sim.lightning_storm.instance_mut(slot).time_to_end = true;
+                    break 'instance;
+                }
+                let general = &rules.general;
+                if frame.checked_rem(general.lightning_hit_delay) == Some(0) {
+                    let cell = sim.lightning_storm.instance(slot).cell;
+                    create_cloud_bolt_on(
+                        sim.object_placement_scope_depth(),
+                        &mut sim.substrate,
+                        &mut sim.interner,
+                        &mut sim.terrain_objects,
+                        &sim.ore_growth_config,
+                        &mut sim.ore_growth_state,
+                        &sim.session,
+                        &mut sim.scenario_rng,
+                        &mut sim.native_unique_ids,
+                        &mut sim.lifecycle_test_events,
+                        &mut sim.sound_events,
+                        &mut sim.projectiles,
+                        &mut sim.waves,
+                        &mut sim.map.resolved_terrain,
+                        &sim.map.shared_cell_dummy,
+                        &mut sim.map.overlay_grid,
+                        &mut sim.map.smudge_grid,
+                        &mut sim.dirty_cells,
+                        &mut sim.lightning_storm,
+                        &mut sim.alpha_shapes,
+                        rules,
+                        slot,
+                        cell,
+                    );
+                }
+                if frame.checked_rem(general.lightning_scatter_delay) == Some(0) {
+                    scatter(
+                        sim.playfield_bounds(),
+                        sim.playfield_size_height(),
+                        sim.object_placement_scope_depth(),
+                        &mut sim.substrate,
+                        &mut sim.interner,
+                        &mut sim.terrain_objects,
+                        &sim.ore_growth_config,
+                        &mut sim.ore_growth_state,
+                        &sim.session,
+                        &mut sim.scenario_rng,
+                        &mut sim.native_unique_ids,
+                        &mut sim.lifecycle_test_events,
+                        &mut sim.sound_events,
+                        &mut sim.projectiles,
+                        &mut sim.waves,
+                        &mut sim.map.resolved_terrain,
+                        &sim.map.shared_cell_dummy,
+                        &mut sim.map.overlay_grid,
+                        &mut sim.map.smudge_grid,
+                        &mut sim.dirty_cells,
+                        &mut sim.lightning_storm,
+                        &mut sim.alpha_shapes,
+                        rules,
+                        slot,
+                    );
+                }
+                break 'instance;
+            }
+
+            let storm = sim.lightning_storm.instance_mut(slot);
+            if storm.deferment > 0 {
+                storm.deferment -= 1;
+                if storm.deferment == 0 {
+                    let (duration, cell, owner) = (storm.duration, storm.cell, storm.owner);
+                    // A countdown resumes on its own instance.
+                    start_on(
+                        sim.playfield_bounds(),
+                        sim.playfield_size_height(),
+                        &sim.interner,
+                        &mut sim.session,
+                        &mut sim.scenario_rng,
+                        &sim.house_alliances,
+                        &mut sim.sound_events,
+                        &mut sim.lighting_sources,
+                        &mut sim.houses,
+                        sim.map.resolved_terrain.as_ref(),
+                        &mut sim.power_states,
+                        &mut sim.lightning_storm,
+                        &sim.psychic_dominator,
+                        rules,
+                        slot,
+                        duration,
+                        0,
+                        cell,
+                        owner,
+                    );
+                } else if storm.deferment % APPROACHING_INTERVAL == 0
+                    && rules.general.lightning_print_text
+                {
+                    sim.sound_events
+                        .emit(SimSoundEvent::LightningStormApproaching);
+                }
+            }
+        }
         slot += 1;
     }
     if sim.lightning_storm.instance_count() > 1 {
         sim.lightning_storm.retain_unfinished();
-    }
-    bridge_changed
-}
-
-/// [`process`] for the instance at `slot`, in Process's order: the list
-/// work, then the duration, clouds or countdown.
-fn process_one(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    slot: usize,
-    overlay_registry: Option<&OverlayTypeRegistry>,
-    frame_effects: &mut FrameEffects<'_>,
-) -> bool {
-    let bridge_changed = if rules.ares_form() {
-        ares::process_lists(sim, rules, slot, overlay_registry, frame_effects)
-    } else {
-        process_lists(sim, rules, slot, overlay_registry, frame_effects)
-    };
-    if rules.ares_form()
-        && let Some(storm) = ares::storm_at(&sim.interner, &sim.lightning_storm, rules, slot)
-    {
-        ares::process(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &mut sim.terrain_objects,
-            &sim.ore_growth_config,
-            &mut sim.ore_growth_state,
-            &mut sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &sim.house_alliances,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &mut sim.lighting_sources,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.houses,
-            &mut sim.map,
-            &mut sim.dirty_cells,
-            &mut sim.power_states,
-            &mut sim.lightning_storm,
-            &sim.psychic_dominator,
-            &mut sim.alpha_shapes,
-            rules,
-            slot,
-            storm,
-        );
-        return bridge_changed;
-    }
-
-    let frame = sim.session.binary_frame() as i32;
-    let storm = sim.lightning_storm.instance(slot);
-    if storm.active && !storm.time_to_end {
-        if storm.duration != -1 && storm.start_frame.wrapping_add(storm.duration) < frame {
-            sim.lightning_storm.instance_mut(slot).time_to_end = true;
-            return bridge_changed;
-        }
-        let general = &rules.general;
-        if frame.checked_rem(general.lightning_hit_delay) == Some(0) {
-            let cell = sim.lightning_storm.instance(slot).cell;
-            create_cloud_bolt_on(
-                sim.object_placement_scope_depth(),
-                &mut sim.substrate,
-                &mut sim.interner,
-                &mut sim.terrain_objects,
-                &sim.ore_growth_config,
-                &mut sim.ore_growth_state,
-                &sim.session,
-                &mut sim.scenario_rng,
-                &mut sim.native_unique_ids,
-                &mut sim.lifecycle_test_events,
-                &mut sim.sound_events,
-                &mut sim.projectiles,
-                &mut sim.waves,
-                &mut sim.map.resolved_terrain,
-                &sim.map.shared_cell_dummy,
-                &mut sim.map.overlay_grid,
-                &mut sim.map.smudge_grid,
-                &mut sim.dirty_cells,
-                &mut sim.lightning_storm,
-                &mut sim.alpha_shapes,
-                rules,
-                slot,
-                cell,
-            );
-        }
-        if frame.checked_rem(general.lightning_scatter_delay) == Some(0) {
-            scatter(
-                sim.playfield_bounds(),
-                sim.playfield_size_height(),
-                sim.object_placement_scope_depth(),
-                &mut sim.substrate,
-                &mut sim.interner,
-                &mut sim.terrain_objects,
-                &sim.ore_growth_config,
-                &mut sim.ore_growth_state,
-                &sim.session,
-                &mut sim.scenario_rng,
-                &mut sim.native_unique_ids,
-                &mut sim.lifecycle_test_events,
-                &mut sim.sound_events,
-                &mut sim.projectiles,
-                &mut sim.waves,
-                &mut sim.map.resolved_terrain,
-                &sim.map.shared_cell_dummy,
-                &mut sim.map.overlay_grid,
-                &mut sim.map.smudge_grid,
-                &mut sim.dirty_cells,
-                &mut sim.lightning_storm,
-                &mut sim.alpha_shapes,
-                rules,
-                slot,
-            );
-        }
-        return bridge_changed;
-    }
-
-    let storm = sim.lightning_storm.instance_mut(slot);
-    if storm.deferment > 0 {
-        storm.deferment -= 1;
-        if storm.deferment == 0 {
-            let (duration, cell, owner) = (storm.duration, storm.cell, storm.owner);
-            // A countdown resumes on its own instance.
-            start_on(
-                sim.playfield_bounds(),
-                sim.playfield_size_height(),
-                &sim.interner,
-                &mut sim.session,
-                &mut sim.scenario_rng,
-                &sim.house_alliances,
-                &mut sim.sound_events,
-                &mut sim.lighting_sources,
-                &mut sim.houses,
-                sim.map.resolved_terrain.as_ref(),
-                &mut sim.power_states,
-                &mut sim.lightning_storm,
-                &sim.psychic_dominator,
-                rules,
-                slot,
-                duration,
-                0,
-                cell,
-                owner,
-            );
-        } else if storm.deferment % APPROACHING_INTERVAL == 0 && rules.general.lightning_print_text
-        {
-            sim.sound_events
-                .emit(SimSoundEvent::LightningStormApproaching);
-        }
     }
     bridge_changed
 }
