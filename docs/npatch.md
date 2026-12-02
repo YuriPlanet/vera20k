@@ -346,6 +346,15 @@ The sections follow the behavior chains of #3024.
   (`0x0044B357..0x0044B4BD`) refuses a tower in body state 0
   (Building+534), so unfinished towers no longer contribute beams during
   base build-up. A tower being sold is in the same state and is refused too.
+- #2972 (NPExt changelog item 12): a player-built `SensorArray=` building
+  stamps its `SensorsSight=` and `DetectDisguiseRange=` circles at opening
+  despite the Construction mission, and limbo removes exactly that stamped
+  deposit. Native `AddSensorArrayAt @ 0x00455820` refuses an effective
+  Construction mission (the mission a built NAPSIS still holds), while its
+  removal re-read the live owner and the signed `CloakRadiusInCells=` byte,
+  leaving negative fringe counts and erasing the captor's coverage. The
+  builder keeps its circle after a capture (native owner asymmetry, residual).
+  Ares' counted sensor slot stays out of the path while this switch is on.
 - #2960 (NPExt changelog item 71): an industrial plant does not discount an
   organic VehicleType (dolphin, squid). Native
   `TechnoTypeClass::Cost_Of` (0x00711F00) picks the UnitsCostBonus slot by

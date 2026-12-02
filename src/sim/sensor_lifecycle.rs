@@ -26,6 +26,7 @@ use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::Simulation;
 use crate::sim::world::building_operational_state;
+use crate::sim::world::building_operational_state_ignoring_construction;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::lifecycle::LifecycleOutput;
 use crate::sim::world::lifecycle::object_placement_scope_active;
@@ -69,6 +70,21 @@ impl SensorArrayCounter {
     fn count(self) -> i32 {
         self.0
     }
+}
+
+/// NPATCH (#2972): the circle a building's opening actually stamped, so the
+/// limbo removal debits exactly that owner, centre and radius pair. Native
+/// re-reads the live owner and `CloakRadiusInCells=` at removal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub(crate) struct BuildingSensorDeposit {
+    owner: InternedId,
+    center: (u16, u16),
+    sight: Option<u16>,
+    detect_radius: Option<u16>,
+}
+
+fn building_sensor_deposit(fog: &FogState, id: u64) -> Option<BuildingSensorDeposit> {
+    fog.npatch_sensor_deposit(id)
 }
 
 #[cfg(test)]
@@ -442,6 +458,57 @@ pub(crate) fn add_building_sensor_circles_at_opening(
     }) else {
         return;
     };
+    // NPATCH (#2972): restore detection for a player-built array. Native
+    // Place4 0x004467A1 asks Is_Operational, which refuses the Construction
+    // mission the build path still holds, so the circle was never stamped.
+    // Stamp both circles here, ignoring only that mission, and remember the
+    // deposit for the paired removal.
+    if rules.npatch_fixes() {
+        if building_sensor_deposit(fog, stable_id).is_some()
+            || (sight.is_none() && detect_radius.is_none())
+        {
+            return;
+        }
+        if building_operational_state_ignoring_construction(
+            &*entities,
+            interner,
+            power_states,
+            session.binary_frame(),
+            stable_id,
+            rules,
+        ) != Some(true)
+        {
+            return;
+        }
+        if let Some(radius) = sight {
+            apply_sensor_add(
+                occupancy,
+                entities,
+                call_follow_ups,
+                session,
+                fog,
+                lifecycle_outputs,
+                houses,
+                owner,
+                center,
+                radius,
+                registry,
+            );
+        }
+        if let Some(radius) = detect_radius {
+            fog.disguise_detect_add_at(owner, center, radius);
+        }
+        fog.set_npatch_sensor_deposit(
+            stable_id,
+            BuildingSensorDeposit {
+                owner,
+                center,
+                sight,
+                detect_radius,
+            },
+        );
+        return;
+    }
     // Ares SensorArrayActivate10016D60 (hook455828) replaces the array's
     // Is_Operational gate with its own, counted one.
     let sight = if rules.ares_form() {
@@ -533,6 +600,37 @@ pub(crate) fn remove_building_sensor_before_limbo(
     if object_placement_scope_active(object_placement_scope_depth) {
         return;
     }
+    // NPATCH (#2972): remove exactly the deposit the opening stamped.
+    // Native re-reads the live owner and `CloakRadiusInCells=`, which
+    // debits a radius the add never credited (and, after a capture, the
+    // captor instead of the builder). A building that stamped nothing
+    // removes nothing. The builder keeps its circle after a capture —
+    // the native owner asymmetry, recorded as a residual.
+    if rules.npatch_fixes() {
+        let Some(deposit) = building_sensor_deposit(fog, stable_id) else {
+            return;
+        };
+        if let Some(radius) = deposit.sight {
+            apply_building_sensor_remove(
+                occupancy,
+                entities,
+                call_follow_ups,
+                session,
+                fog,
+                lifecycle_outputs,
+                houses,
+                deposit.owner,
+                deposit.center,
+                radius,
+                registry,
+            );
+        }
+        if let Some(radius) = deposit.detect_radius {
+            fog.disguise_detect_remove_at(deposit.owner, deposit.center, radius);
+        }
+        fog.clear_npatch_sensor_deposit(stable_id);
+        return;
+    }
     let Some((owner, center, cloak_radius, detect_radius)) =
         entities.get(stable_id).and_then(|entity| {
             if entity.category() != EntityCategory::Structure || entity.lifecycle.in_limbo() {
@@ -612,6 +710,11 @@ pub(crate) fn ares_sensor_array_activate(
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
 ) {
+    // NPATCH (#2972) owns the building array's circles through its stamped
+    // deposit; do not also run Ares' counted slot.
+    if rules.npatch_fixes() {
+        return;
+    }
     if building_operational_state(
         &*entities,
         interner,
@@ -674,6 +777,11 @@ pub(crate) fn ares_sensor_array_deactivate(
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
 ) {
+    // NPATCH (#2972): the building removes through its stamped deposit in
+    // limbo; the Ares counted slot is not in use.
+    if rules.npatch_fixes() {
+        return;
+    }
     let Some(entity) = entities.get_mut(stable_id) else {
         return;
     };
@@ -1542,5 +1650,59 @@ mod tests {
         let outside = sim.substrate.entities.get(outside.unwrap()).unwrap();
         assert!(!outside.in_playfield());
         assert!(outside.lifecycle.cell_marked());
+    }
+
+    /// NPATCH #2972: a player-built NAPSIS stamps its SensorsSight and
+    /// DetectDisguise circles at opening despite the Construction mission,
+    /// and limbo removes exactly that deposit — no negative fringe and no
+    /// `CloakRadiusInCells=` debit.
+    #[test]
+    fn npatch_a_built_napsis_stamps_and_removes_the_same_circles() {
+        let mut rules = rules();
+        rules.set_npatch_fixes_for_test(true);
+        let mut sim = sim_with_map_authority();
+        sim.spawn_object_at_height("NAPOWR", "Soviet", 30, 40, 0, 0, &rules)
+            .unwrap();
+        let id = sim
+            .spawn_object_limbo_at_height("NAPSIS", "Soviet", 40, 40, 0, 0, &rules)
+            .unwrap();
+        let owner = sim.substrate.entities.get(id).unwrap().owner();
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .install_building_up(
+                crate::sim::building_construction::BuildingUp::completing_in_ticks(1, 0),
+                0,
+            );
+        assert!(
+            sim.reveal_constructed_object_at_height(
+                id,
+                40,
+                40,
+                0,
+                0,
+                crate::sim::world::PlacementEvidence::EvaluateMark,
+                &rules,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .is_some()
+        );
+        sim.advance_tick(&[], Some(&rules), None, None, 67);
+        assert!(sim.fog.has_sensor_for_house(owner, 41, 41));
+        assert!(sim.fog.detects_disguise_for_house(owner, 41, 41));
+        assert!(sim.fog.npatch_sensor_deposit(id).is_some());
+
+        sim.techno_limbo_with_rules(id, &rules);
+        let row = 41 * usize::from(sim.fog.width());
+        assert_eq!(sim.fog.sensors_by_house()[&owner][row + 41], 0);
+        assert_eq!(
+            sim.fog.sensors_by_house()[&owner][row + 60],
+            0,
+            "removal uses SensorsSight, not CloakRadiusInCells"
+        );
+        assert_eq!(sim.fog.disguise_detect_by_house()[&owner][row + 41], 0);
+        assert_eq!(sim.fog.disguise_detect_by_house()[&owner][row + 55], 0);
+        assert!(sim.fog.npatch_sensor_deposit(id).is_none());
     }
 }

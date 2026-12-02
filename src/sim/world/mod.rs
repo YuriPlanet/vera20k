@@ -609,6 +609,7 @@ pub(crate) use follow_ups::{
     SelfDestructTail, Teardown,
 };
 pub(crate) use gap_generator::building_operational_state;
+pub(crate) use gap_generator::building_operational_state_ignoring_construction;
 pub(crate) use gap_generator::building_power_outage;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use house_base::append_house_base_building_for_test;
