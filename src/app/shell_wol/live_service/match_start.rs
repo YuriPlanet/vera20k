@@ -11,7 +11,7 @@ use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_network_setup::NetworkSetupEvent;
@@ -601,7 +601,7 @@ pub(super) fn poll_spawned_exit(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     service: &mut LiveService,
 ) {
     let result = crate::app::App::match_result(frontend)
@@ -637,7 +637,7 @@ pub(super) fn poll_spawned_exit(
             process_assets,
             strings,
             audio,
-            persistence,
+            settings,
         );
     }
 }

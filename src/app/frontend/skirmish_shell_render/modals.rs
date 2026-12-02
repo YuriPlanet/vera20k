@@ -4,7 +4,7 @@
 
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
@@ -40,7 +40,7 @@ pub(crate) fn render_saved_game_loading(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
@@ -106,7 +106,7 @@ pub(crate) fn render_saved_game_loading(
         renderer,
         &frontend.screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
         false,
     )
     .unwrap_or(crate::render::bit_font::TextRaster::NATIVE);
@@ -134,7 +134,7 @@ pub(crate) fn render_saved_game_loading(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
         encoder,
         destination,
         InGameShellFrame {

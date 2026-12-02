@@ -9,7 +9,7 @@
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::commands::preferred_local_owner_name;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -24,14 +24,14 @@ pub(crate) fn sound_listener(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> crate::audio::sfx::SpatialListener {
     let (tactical_width, tactical_height) = crate::app::input::camera::tactical_viewport_size(
         platform,
         renderer,
         screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     // The listener sits at the battlefield's corner, which a layout may set
     // in from the frame's corner, where the camera is.
@@ -40,7 +40,7 @@ pub(crate) fn sound_listener(
         renderer,
         screen,
         match_state,
-        persistence,
+        settings,
     );
     crate::audio::sfx::SpatialListener {
         tactical_width: tactical_width as i32,
@@ -60,9 +60,9 @@ pub(crate) fn refresh_coordinate_sound_gains(
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
-    let listener = sound_listener(platform, renderer, screen, match_state, persistence);
+    let listener = sound_listener(platform, renderer, screen, match_state, settings);
     let sim = match_state
         .sim_runtime
         .presentation()
@@ -420,7 +420,7 @@ pub(crate) fn update_power_bar_anim(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     wall_ms: u64,
     visits: u64,
 ) {
@@ -430,7 +430,7 @@ pub(crate) fn update_power_bar_anim(
         renderer,
         screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     // The theoretical total walks the house's buildings: the frame's answer.
     match_state.sim_runtime.ensure_frame();
@@ -473,14 +473,14 @@ pub(crate) fn power_bar_budget_px(
     renderer: &RendererState,
     screen: &GameScreen,
     presentation: &MatchPresentationState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> i32 {
     let layout = crate::app::presentation::sidebar_render::current_sidebar_layout(
         platform,
         renderer,
         screen,
         presentation,
-        persistence,
+        settings,
     );
     // 63FB20: segment budget is (native strip height + 3) / 3.
     layout.cameo_grid_height() as i32 + 3
@@ -594,7 +594,7 @@ pub(crate) fn drain_sound_events(
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     drain_sound_events_inner(
         platform,
@@ -603,7 +603,7 @@ pub(crate) fn drain_sound_events(
         match_state,
         process_assets,
         sfx_player,
-        persistence,
+        settings,
         true,
     );
 }
@@ -617,7 +617,7 @@ pub(crate) fn drain_pending_sound_events(
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     drain_sound_events_inner(
         platform,
@@ -626,7 +626,7 @@ pub(crate) fn drain_pending_sound_events(
         match_state,
         process_assets,
         sfx_player,
-        persistence,
+        settings,
         false,
     );
 }
@@ -638,13 +638,13 @@ fn drain_sound_events_inner(
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     redrive_owners: bool,
 ) {
     use crate::audio::sfx::{SpatialSource, spatial_gain};
 
     let events = match_state.match_audio.sound_events.drain();
-    let listener = sound_listener(platform, renderer, screen, match_state, persistence);
+    let listener = sound_listener(platform, renderer, screen, match_state, settings);
     let local_owner = preferred_local_owner_name(match_state);
     // The bombs' and owners' coordinates are the frame's
     // (`presentation::frame`).

@@ -287,7 +287,7 @@ impl FailureCapture {
                         &state.renderer,
                         &state.frontend,
                         &state.match_state,
-                        &state.persistence,
+                        &state.settings,
                     )
                     .map(|shell| {
                         crate::ui::shell::connection::connection_layout(

@@ -18,7 +18,7 @@ use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::session::{MatchSession, WallBucketTimer};
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
@@ -248,7 +248,7 @@ pub(crate) fn post_connection_line(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     destroyed: ConnectionDestroyed,
 ) {
     let color = crate::app::input::messages::HouseLineColor::Country;
@@ -261,7 +261,7 @@ pub(crate) fn post_connection_line(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             destroyed.key,
             destroyed.owner,
             &player,
@@ -275,7 +275,7 @@ pub(crate) fn post_connection_line(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             destroyed.key,
             destroyed.owner,
             color,
@@ -294,7 +294,7 @@ pub(crate) fn drain_departures(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     // A tick on the simulation thread stops a network frame at Queue_AI,
     // before the dispatch that executes departures, so it has none; taking
@@ -323,7 +323,7 @@ pub(crate) fn drain_departures(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             source,
             ConnectionError::Left,
         );
@@ -350,7 +350,7 @@ pub(crate) fn drain_departures(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             source,
             ConnectionError::Lost,
         );
@@ -370,7 +370,7 @@ pub(crate) fn post_speed_changes(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     let changes = match_state
         .live_network
@@ -403,7 +403,7 @@ pub(crate) fn post_speed_changes(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             &text,
         );
     }
@@ -421,7 +421,7 @@ pub(crate) fn post_pause_changes(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     let changes = match_state
         .live_network
@@ -446,7 +446,7 @@ pub(crate) fn post_pause_changes(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             &text,
         );
     }
@@ -466,7 +466,7 @@ pub(crate) fn post_connection_changes(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     let (connections, lags) = match_state
         .live_network
@@ -506,7 +506,7 @@ pub(crate) fn post_connection_changes(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             &text,
         );
     }
@@ -565,7 +565,7 @@ pub(crate) fn post_caught_up(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     let reached = match_state.multiplayer_paused();
     let Some((frame, defeated)) = match_state.sim_runtime.runtime().map(|runtime| {
@@ -590,7 +590,7 @@ pub(crate) fn post_caught_up(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             &text,
         );
     }
@@ -1006,7 +1006,7 @@ fn kick(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     source_index: usize,
     error: ConnectionError,
 ) {
@@ -1028,7 +1028,7 @@ fn kick(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             destroyed,
         );
     }
@@ -1040,14 +1040,14 @@ fn list_metrics(
     renderer: &crate::app::renderer_state::RendererState,
     screen: &crate::ui::game_screen::GameScreen,
     match_state: &crate::app::match_runtime::state::MatchState,
-    persistence: &crate::app::persistence::PersistenceState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) -> (i32, usize) {
     let (width, height) = crate::app::frontend::skirmish_shell_render::in_game_shell_size(
         platform,
         renderer,
         screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     let rect = crate::ui::shell::connection::list_rect(width, height);
     let page = match_state.network_wait.page();
@@ -1067,10 +1067,10 @@ fn append_line(
     renderer: &crate::app::renderer_state::RendererState,
     screen: &crate::ui::game_screen::GameScreen,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    persistence: &crate::app::persistence::PersistenceState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     text: &str,
 ) {
-    let (width, visible) = list_metrics(platform, renderer, screen, match_state, persistence);
+    let (width, visible) = list_metrics(platform, renderer, screen, match_state, settings);
     let font = &renderer.bit_font;
     if let Some(page) = match_state.network_wait.page_mut() {
         crate::ui::lan_shell::append_list_message(
@@ -1093,11 +1093,11 @@ fn append_line_and_show_last(
     renderer: &crate::app::renderer_state::RendererState,
     screen: &crate::ui::game_screen::GameScreen,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    persistence: &crate::app::persistence::PersistenceState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     text: &str,
 ) {
-    append_line(platform, renderer, screen, match_state, persistence, text);
-    let (_, visible) = list_metrics(platform, renderer, screen, match_state, persistence);
+    append_line(platform, renderer, screen, match_state, settings, text);
+    let (_, visible) = list_metrics(platform, renderer, screen, match_state, settings);
     if let Some(page) = match_state.network_wait.page_mut() {
         page.trim_and_show_last(visible);
     }
@@ -1129,7 +1129,7 @@ fn open_dialog(
     renderer: &crate::app::renderer_state::RendererState,
     screen: &crate::ui::game_screen::GameScreen,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    persistence: &crate::app::persistence::PersistenceState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     strings: &crate::app::strings::Strings,
     elapsed: u64,
 ) {
@@ -1165,7 +1165,7 @@ fn open_dialog(
             renderer,
             screen,
             match_state,
-            persistence,
+            settings,
             &strings.text("TXT_WAITING_FOR_CONNECTIONS"),
         );
         return;
@@ -1184,7 +1184,7 @@ fn open_dialog(
         strings.text("TXT_RECONNECT_HELP1"),
     ];
     for line in lines {
-        append_line(platform, renderer, screen, match_state, persistence, &line);
+        append_line(platform, renderer, screen, match_state, settings, &line);
     }
 }
 
@@ -1194,7 +1194,7 @@ fn add_vote(
     renderer: &crate::app::renderer_state::RendererState,
     screen: &crate::ui::game_screen::GameScreen,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    persistence: &crate::app::persistence::PersistenceState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     strings: &crate::app::strings::Strings,
     voter: usize,
     target: usize,
@@ -1215,7 +1215,7 @@ fn add_vote(
             crate::assets::csf_file::CsfArg::Str(&participant_name(session, target)),
         ],
     );
-    append_line_and_show_last(platform, renderer, screen, match_state, persistence, &line);
+    append_line_and_show_last(platform, renderer, screen, match_state, settings, &line);
 }
 
 /// The kick tally (`0x006491A0..0x00649226`): a node with
@@ -1229,7 +1229,7 @@ fn tally_votes(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     let votes = match match_state.network_wait.wait.as_ref() {
         Some(wait) => wait.votes.clone(),
@@ -1244,7 +1244,7 @@ fn tally_votes(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             source,
             error,
         );
@@ -1291,7 +1291,7 @@ pub(crate) fn service_wait(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     now_ms: u64,
 ) -> WaitPass {
     let now = super::frame_pacer::frame_bucket(now_ms);
@@ -1356,7 +1356,7 @@ pub(crate) fn service_wait(
                 renderer,
                 &frontend.screen,
                 match_state,
-                persistence,
+                settings,
                 strings,
                 u64::from(elapsed),
             );
@@ -1398,7 +1398,7 @@ pub(crate) fn service_wait(
                 renderer,
                 &frontend.screen,
                 match_state,
-                persistence,
+                settings,
                 strings,
                 voter,
                 target,
@@ -1412,7 +1412,7 @@ pub(crate) fn service_wait(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
         );
     }
     if let Some(timeout) = match_state.network_wait.timeout_action(now) {
@@ -1468,7 +1468,7 @@ pub(crate) fn service_wait(
                 match_state,
                 strings,
                 sounds,
-                persistence,
+                settings,
                 source,
                 ConnectionError::Lost,
             );
@@ -1530,7 +1530,7 @@ pub(crate) fn propose_kick(
     renderer: &crate::app::renderer_state::RendererState,
     screen: &crate::ui::game_screen::GameScreen,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    persistence: &crate::app::persistence::PersistenceState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     strings: &crate::app::strings::Strings,
     row: usize,
 ) {
@@ -1546,7 +1546,7 @@ pub(crate) fn propose_kick(
     };
     if target == local {
         let line = strings.text("TXT_RECONNECT_KICK_SELF");
-        append_line_and_show_last(platform, renderer, screen, match_state, persistence, &line);
+        append_line_and_show_last(platform, renderer, screen, match_state, settings, &line);
         return;
     }
     // The initial names stay fixed while nodes can disappear during a wait.
@@ -1564,7 +1564,7 @@ pub(crate) fn propose_kick(
         renderer,
         screen,
         match_state,
-        persistence,
+        settings,
         strings,
         local,
         target,

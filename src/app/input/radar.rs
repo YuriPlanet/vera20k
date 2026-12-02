@@ -39,7 +39,7 @@ use crate::app::input::cursor::ActionQuery;
 use crate::app::input::dispatch::LeftUp;
 use crate::app::input::entity_pick::HoverObject;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::app::types::{CursorFeedbackKind, CursorId};
@@ -347,11 +347,11 @@ pub(crate) fn minimap_beacon_armed(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> bool {
-    persistence.options_profile.minimap_beacons
+    settings.minimap_beacons()
         && crate::app::input::beacon::mode_active(&match_state.match_presentation)
-        && hover(platform, renderer, frontend, match_state, persistence)
+        && hover(platform, renderer, frontend, match_state, settings)
             .is_some_and(|hover| hover.action == Some(RadarAction::PlaceBeacon))
 }
 
@@ -373,14 +373,14 @@ fn hover(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Option<Hover> {
     if !crate::app::presentation::sidebar_render::is_cursor_over_minimap(
         platform,
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
     ) {
         return None;
     }
@@ -389,7 +389,7 @@ fn hover(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
     )?;
     if target.cell == (0, 0) {
         return None;
@@ -423,7 +423,7 @@ fn hover(
         });
     let action = with_minimap_beacon(
         action(&query, armed, target.cell, object),
-        persistence.options_profile.minimap_beacons,
+        settings.minimap_beacons(),
         crate::app::input::beacon::mode_active(&match_state.match_presentation),
         selected.is_empty(),
         match_state.input.armed_super_weapon_type().is_some(),
@@ -458,19 +458,18 @@ pub(crate) fn cursor(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Option<RadarCursor> {
     use crate::app::presentation::sidebar_render as sidebar;
-    if !sidebar::is_cursor_over_radar_gadget(platform, renderer, frontend, match_state, persistence)
-    {
+    if !sidebar::is_cursor_over_radar_gadget(platform, renderer, frontend, match_state, settings) {
         return None;
     }
     Some(written_cursor(
         match_state.input.tactical_mouse.left_held(),
         sidebar::minimap_shown(&match_state.match_presentation),
-        sidebar::is_cursor_over_minimap(platform, renderer, frontend, match_state, persistence),
+        sidebar::is_cursor_over_minimap(platform, renderer, frontend, match_state, settings),
         || {
-            hover(platform, renderer, frontend, match_state, persistence).map(|hover| {
+            hover(platform, renderer, frontend, match_state, settings).map(|hover| {
                 hover.action.map_or(CursorId::DefaultMini, |action| {
                     action.cursor(hover.shrouded, hover.lead_moves_to_shroud)
                 })
@@ -507,7 +506,7 @@ pub(crate) fn begin_order_press(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     button: MouseButton,
 ) -> bool {
     if !crate::app::presentation::sidebar_render::is_cursor_over_minimap(
@@ -515,7 +514,7 @@ pub(crate) fn begin_order_press(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
     ) {
         return false;
     }
@@ -529,19 +528,19 @@ pub(crate) fn begin_context_press(
     renderer: &mut RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     if begin_order_press(
         platform,
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
         MouseButton::Left,
-    ) && hover(platform, renderer, frontend, match_state, persistence)
+    ) && hover(platform, renderer, frontend, match_state, settings)
         .is_none_or(|hover| hover.action.is_none())
     {
-        centre_view_on_pick(platform, renderer, frontend, match_state, persistence);
+        centre_view_on_pick(platform, renderer, frontend, match_state, settings);
     }
 }
 
@@ -561,7 +560,7 @@ pub(crate) fn finish_order_press(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     button: MouseButton,
 ) {
     if !match_state.input.finish_minimap_press(button) {
@@ -571,7 +570,7 @@ pub(crate) fn finish_order_press(
         target,
         action: Some(action),
         ..
-    }) = hover(platform, renderer, frontend, match_state, persistence)
+    }) = hover(platform, renderer, frontend, match_state, settings)
     else {
         return;
     };
@@ -596,7 +595,7 @@ pub(crate) fn finish_order_press(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         LeftUp::Radar {
             target,
             super_weapon,
@@ -612,16 +611,16 @@ pub(crate) fn centre_view_at_cursor(
     renderer: &mut RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     if crate::app::presentation::sidebar_render::is_cursor_over_minimap(
         platform,
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
     ) {
-        centre_view_on_pick(platform, renderer, frontend, match_state, persistence);
+        centre_view_on_pick(platform, renderer, frontend, match_state, settings);
     }
 }
 
@@ -632,14 +631,14 @@ fn centre_view_on_pick(
     renderer: &mut RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     if crate::app::presentation::sidebar_render::minimap_input_target(
         platform,
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
     )
     .is_some_and(|target| target.cell == (0, 0))
     {
@@ -650,7 +649,7 @@ fn centre_view_on_pick(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
     );
     // A complete redraw, and the Z seed back to DEFAULT_Z (`0x00653EA5..0x00653EBA`).
     renderer.native_z_seed.reset();

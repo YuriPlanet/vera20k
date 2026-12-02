@@ -16,7 +16,7 @@
 //! - Part of the app layer — may depend on everything.
 
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::phobos_version;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
@@ -57,7 +57,7 @@ pub(crate) fn build_instances(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> (Vec<SpriteInstance>, Vec<SpriteInstance>) {
     if !crate::rules::PHOBOS_ENABLED
         || !phobos_version::SHOWS_DESCRIPTION
@@ -71,7 +71,7 @@ pub(crate) fn build_instances(
         renderer,
         screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     // Screen-space lanes add back the world camera the UI shader subtracts,
     // and the battlefield's corner: `place` works in the view's own pixels.
@@ -80,7 +80,7 @@ pub(crate) fn build_instances(
         renderer,
         screen,
         match_state,
-        persistence,
+        settings,
     );
     let font = &renderer.bit_font;
     let text = description();

@@ -95,7 +95,7 @@ pub(crate) fn mouse(
     renderer: &mut crate::app::renderer_state::RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &crate::app::persistence::PersistenceState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     button: MouseButton,
     pressed: bool,
 ) {
@@ -112,7 +112,7 @@ pub(crate) fn mouse(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
     ) {
         if matches!(button, MouseButton::Left | MouseButton::Right) {
             crate::app::input::radar::centre_view_at_cursor(
@@ -120,7 +120,7 @@ pub(crate) fn mouse(
                 renderer,
                 frontend,
                 match_state,
-                persistence,
+                settings,
             );
         }
         return;
@@ -132,7 +132,7 @@ pub(crate) fn mouse(
                 renderer,
                 &frontend.screen,
                 match_state,
-                persistence,
+                settings,
             ) && match_state.input.tactical_mouse.press_may_arm() =>
         {
             let cursor = (match_state.input.cursor_x, match_state.input.cursor_y);
@@ -144,7 +144,7 @@ pub(crate) fn mouse(
                 renderer,
                 &frontend.screen,
                 match_state,
-                persistence,
+                settings,
             );
         }
         _ => {}

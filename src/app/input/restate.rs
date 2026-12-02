@@ -24,6 +24,7 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
@@ -50,7 +51,8 @@ pub(crate) fn open(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
 ) {
     let Some(file_name) = scenario_file_name(&match_state.sim_runtime) else {
@@ -78,6 +80,7 @@ pub(crate) fn open(
         strings,
         audio,
         persistence,
+        settings,
         startup,
         InGameMenuState::MissionBriefing,
     );
@@ -103,14 +106,14 @@ pub(crate) fn sync(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Option<restate::RestateLayout> {
     let layout = super::dialog_page::layout(
         platform,
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
         restate::restate_layout,
     )?;
     let rect = |id| layout.rect(id);
@@ -146,7 +149,8 @@ pub(super) fn pointer(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
     down: Option<bool>,
 ) {
@@ -155,7 +159,7 @@ pub(super) fn pointer(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
         restate::restate_layout,
     ) else {
         return;
@@ -168,7 +172,7 @@ pub(super) fn pointer(
         frontend,
         match_state,
         &mut sounds,
-        persistence,
+        settings,
         down,
         restate::spec,
         rect,
@@ -193,6 +197,7 @@ pub(super) fn pointer(
             strings,
             audio,
             persistence,
+            settings,
             startup,
             InGameMenuState::Closed,
         );

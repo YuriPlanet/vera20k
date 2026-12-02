@@ -150,7 +150,7 @@ impl MapPictureSession {
         renderer: &crate::app::renderer_state::RendererState,
         screen: &GameScreen,
         match_state: &mut crate::app::match_runtime::state::MatchState,
-        persistence: &crate::app::persistence::PersistenceState,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     ) -> Result<()> {
         ensure!(self.outcome.is_none(), "the map picture already ended");
         ensure!(
@@ -165,7 +165,7 @@ impl MapPictureSession {
             _ => bail!("{} did not load", self.request.map),
         }
         if self.plan.is_none() {
-            self.plan = Some(self.plan(platform, renderer, screen, match_state, persistence)?);
+            self.plan = Some(self.plan(platform, renderer, screen, match_state, settings)?);
             // The battle starts with the cursor at the battlefield's centre
             // (`loading::transitions`); it rests on the sidebar instead,
             // outside every frame's battlefield.
@@ -187,7 +187,7 @@ impl MapPictureSession {
             platform,
             renderer,
             match_state,
-            persistence,
+            settings,
             width,
             height,
         );
@@ -204,7 +204,7 @@ impl MapPictureSession {
         renderer: &crate::app::renderer_state::RendererState,
         screen: &GameScreen,
         match_state: &crate::app::match_runtime::state::MatchState,
-        persistence: &crate::app::persistence::PersistenceState,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     ) -> Result<Plan> {
         let view = crate::app::input::camera::tactical_view_area(&match_state.sim_runtime)
             .and_then(WorldRect::of_view_area)
@@ -230,7 +230,7 @@ impl MapPictureSession {
             renderer,
             screen,
             &match_state.match_presentation,
-            persistence,
+            settings,
         );
         let tiles = tiles(area, battlefield);
         let canvas = Canvas::new(area, largest).context("the picture's area is empty")?;

@@ -582,7 +582,7 @@ fn apply(state: &mut AppState, action: WolBuddyAction) {
                         &state.process_assets,
                         &state.strings,
                         &state.renderer,
-                        &state.persistence.options_profile,
+                        &state.settings,
                         &mut state.audio,
                         control,
                     );

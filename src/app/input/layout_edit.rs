@@ -28,7 +28,7 @@ use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::presentation::text_hud::{self, TextHud};
 use crate::app::presentation::{field_parts, layout_parts, sidebar_render};
@@ -137,7 +137,7 @@ pub(crate) fn toggle(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     if active(&match_state.match_presentation) {
         finish(
@@ -149,7 +149,7 @@ pub(crate) fn toggle(
             process_assets,
             strings,
             audio,
-            persistence,
+            settings,
             false,
         );
     } else {
@@ -162,7 +162,7 @@ pub(crate) fn toggle(
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
         );
         play_ui_sounds(
             frontend,
@@ -184,7 +184,7 @@ pub(crate) fn start(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     if frontend.screen != crate::ui::game_screen::GameScreen::InGame
         || active(&match_state.match_presentation)
@@ -212,7 +212,7 @@ pub(crate) fn start(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         crate::app::input::messages::LayoutEditLine::On,
     );
 }
@@ -227,7 +227,7 @@ pub(crate) fn cancel(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     finish(
         platform,
@@ -238,7 +238,7 @@ pub(crate) fn cancel(
         process_assets,
         strings,
         audio,
-        persistence,
+        settings,
         false,
     );
 }
@@ -254,7 +254,7 @@ fn finish(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     save: bool,
 ) {
     let presentation = &mut match_state.match_presentation;
@@ -276,7 +276,7 @@ fn finish(
             process_assets,
             strings,
             audio,
-            persistence,
+            settings,
         );
     }
     let mut sounds = UiSounds::default();
@@ -288,7 +288,7 @@ fn finish(
         match_state,
         strings,
         &mut sounds,
-        persistence,
+        settings,
         if save {
             crate::app::input::messages::LayoutEditLine::Saved
         } else {
@@ -315,7 +315,7 @@ fn reset(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     let Some(side) = sidebar_render::local_side_name(frontend, match_state).map(str::to_owned)
     else {
@@ -338,7 +338,7 @@ fn reset(
         process_assets,
         strings,
         audio,
-        persistence,
+        settings,
     );
 }
 
@@ -353,13 +353,13 @@ fn relayout(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     crate::app::presentation::player_layout::rebuild(
         platform,
         frontend,
         match_state,
-        persistence,
+        settings,
         false,
     );
     sidebar_render::refresh_sidebar_projection(
@@ -371,7 +371,7 @@ fn relayout(
         process_assets,
         strings,
         audio,
-        persistence,
+        settings,
     );
 }
 
@@ -396,13 +396,13 @@ pub(crate) fn targets(
     frontend: &FrontendState,
     match_state: &MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Vec<Target> {
     let presentation = &match_state.match_presentation;
     let spec = presentation.sidebar_layout_spec;
     let frame = crate::app::state::sidebar_frame(
         platform,
-        persistence,
+        settings,
         renderer,
         &frontend.screen,
         &match_state.match_presentation.sidebar_layout_spec,
@@ -420,7 +420,7 @@ pub(crate) fn targets(
         renderer,
         &frontend.screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     let atlas = sidebar_render::current_sidebar_chrome(frontend, match_state);
     let view = sidebar_render::current_sidebar_view(&match_state.match_presentation);
@@ -475,7 +475,7 @@ pub(crate) fn targets(
             renderer,
             &frontend.screen,
             &match_state.match_presentation,
-            persistence,
+            settings,
             part,
         );
         let rect = match part {
@@ -504,14 +504,7 @@ pub(crate) fn targets(
 
     // What the layout added: buttons, texts, rows and columns as a whole,
     // and grids of build pictures.
-    let placed = layout_parts::placed(
-        platform,
-        renderer,
-        frontend,
-        match_state,
-        strings,
-        persistence,
-    );
+    let placed = layout_parts::placed(platform, renderer, frontend, match_state, strings, settings);
     let view = sidebar_render::current_sidebar_view(&match_state.match_presentation);
     for (index, part) in presentation.added_parts.iter().enumerate() {
         let part_scale = match part.holder {
@@ -530,7 +523,7 @@ pub(crate) fn targets(
                     renderer,
                     &frontend.screen,
                     &match_state.match_presentation,
-                    persistence,
+                    settings,
                     placed,
                 )
             }),
@@ -560,7 +553,7 @@ fn buttons(
     renderer: &RendererState,
     screen: &GameScreen,
     presentation: &MatchPresentationState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> [(EditButton, String, [i32; 4]); 2] {
     let font = &renderer.bit_font;
     let labels = [
@@ -580,7 +573,7 @@ fn buttons(
         renderer,
         screen,
         presentation,
-        persistence,
+        settings,
     );
     let [x, y, w, h] = [x, y, w, h].map(|v| v as i32);
     let left = x + (w - 2 * width - gap) / 2;
@@ -605,22 +598,15 @@ fn sync_nodes(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Vec<Target> {
-    let targets = targets(
-        platform,
-        renderer,
-        frontend,
-        match_state,
-        strings,
-        persistence,
-    );
+    let targets = targets(platform, renderer, frontend, match_state, strings, settings);
     let buttons = buttons(
         platform,
         renderer,
         &frontend.screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     let ui = &mut match_state.match_presentation.dialog_ui;
     if ui.root_in(EDIT_DIALOG).is_none() {
@@ -681,7 +667,7 @@ pub(crate) fn mouse(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     button: winit::event::MouseButton,
     pressed: bool,
 ) {
@@ -690,14 +676,7 @@ pub(crate) fn mouse(
     }
     let cursor = match_state.input.cursor_px();
     if pressed {
-        let targets = sync_nodes(
-            platform,
-            renderer,
-            frontend,
-            match_state,
-            strings,
-            persistence,
-        );
+        let targets = sync_nodes(platform, renderer, frontend, match_state, strings, settings);
         let ui = &mut match_state.match_presentation.dialog_ui;
         ui.on_pointer_move(cursor.0, cursor.1);
         ui.on_pointer_down(cursor.0, cursor.1);
@@ -742,7 +721,7 @@ pub(crate) fn mouse(
             process_assets,
             strings,
             audio,
-            persistence,
+            settings,
             true,
         ),
         Some(EditButton::Reset) => reset(
@@ -754,7 +733,7 @@ pub(crate) fn mouse(
             process_assets,
             strings,
             audio,
-            persistence,
+            settings,
         ),
         None => {}
     }
@@ -770,7 +749,7 @@ pub(crate) fn cursor_moved(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     let cursor = match_state.input.cursor_px();
     let Some(edit) = &mut match_state.match_presentation.layout_edit else {
@@ -810,7 +789,7 @@ pub(crate) fn cursor_moved(
         process_assets,
         strings,
         audio,
-        persistence,
+        settings,
     );
 }
 
@@ -854,7 +833,7 @@ pub(crate) fn instances(
     frontend: &FrontendState,
     match_state: &MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     hud: &mut TextHud,
 ) -> (
     Vec<SpriteInstance>,
@@ -862,14 +841,7 @@ pub(crate) fn instances(
     Vec<SpriteInstance>,
 ) {
     let camera = [match_state.input.camera_x, match_state.input.camera_y];
-    let pieces = pieces(
-        platform,
-        renderer,
-        frontend,
-        match_state,
-        strings,
-        persistence,
-    );
+    let pieces = pieces(platform, renderer, frontend, match_state, strings, settings);
     draw_pieces(&renderer.bit_font, &pieces, camera, hud)
 }
 
@@ -891,7 +863,7 @@ fn pieces(
     frontend: &FrontendState,
     match_state: &MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Vec<EditPiece> {
     let Some(edit) = &match_state.match_presentation.layout_edit else {
         return Vec::new();
@@ -916,14 +888,7 @@ fn pieces(
     // their names one under the other.
     let mut named: Vec<[f32; 2]> = Vec::new();
     let line = font.cell_height() + 2.0;
-    for target in targets(
-        platform,
-        renderer,
-        frontend,
-        match_state,
-        strings,
-        persistence,
-    ) {
+    for target in targets(platform, renderer, frontend, match_state, strings, settings) {
         let rect = target.rect.map(|v| v as f32);
         let colour = if grabbed == Some(target.name.as_str()) {
             [1.0; 3]
@@ -956,7 +921,7 @@ fn pieces(
         renderer,
         &frontend.screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     ) {
         let [x, y, w, h] = rect.map(|v| v as f32);
         let colour = if pressed_button(&match_state.match_presentation) == Some(button) {

@@ -14,7 +14,7 @@ use super::helpers::{
 };
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::render::draw_plan_lowering::{
     NativeDisplayOrder, ObjectPieceInstance, ObjectTexture, PlannedBuildingPieceInstance,
     PlannedObjects,
@@ -119,7 +119,7 @@ pub(crate) fn shp_inputs<'a>(
     frontend: &'a FrontendState,
     match_state: &'a MatchState,
     process_assets: &'a ProcessAssets,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     local_owner: Option<&'a str>,
 ) -> Option<ShpInputs<'a>> {
     let runtime = match_state.sim_runtime.presentation()?;
@@ -130,7 +130,7 @@ pub(crate) fn shp_inputs<'a>(
         renderer,
         &frontend.screen,
         match_state,
-        persistence,
+        settings,
     );
     Some(ShpInputs {
         motion: presentation

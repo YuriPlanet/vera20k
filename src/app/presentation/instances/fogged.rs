@@ -4,7 +4,7 @@
 //! house, and XYZ. Neither a source entity nor its current art state is read.
 
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::render::draw_plan_lowering::{
     ObjectLayerPass, ObjectPieceInstance, ObjectTexture, lower_fogged_object_pieces,
 };
@@ -31,7 +31,7 @@ pub(crate) fn build_fogged_instances(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> ObjectLayerPass {
     let (Some(runtime), Some(atlas)) = (
         match_state.sim_runtime.presentation(),
@@ -65,7 +65,7 @@ pub(crate) fn build_fogged_instances(
             renderer,
             screen,
             match_state,
-            persistence,
+            settings,
         )
         .camera[0],
         zshape_skips: &presentation.zshape_skips,

@@ -35,8 +35,7 @@ impl App {
     /// lost Simulation is still resident, retire it, then play the Lose movie.
     pub(super) fn begin_campaign_defeat(state: &mut AppState) {
         let retry =
-            Self::prepare_campaign_restart(&state.match_state, &state.persistence.options_profile)
-                .map(Box::new);
+            Self::prepare_campaign_restart(&state.match_state, &state.settings).map(Box::new);
         let movie = state
             .match_state
             .map_basic
@@ -62,7 +61,7 @@ impl App {
                 &mut state.frontend,
                 &state.process_assets,
                 &state.strings,
-                &state.persistence.options_profile,
+                &state.settings,
                 defeat,
             ),
         }

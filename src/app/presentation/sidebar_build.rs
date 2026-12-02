@@ -14,7 +14,7 @@
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::picture_hud::{ChromeHud, ChromePieces, PictureHud, covering};
 use crate::app::presentation::sidebar_render::{current_sidebar_chrome, current_sidebar_view};
 use crate::app::presentation::text_hud::TextHud;
@@ -113,12 +113,12 @@ pub(crate) fn build_command_bar_instances(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Vec<SpriteInstance> {
     if current_sidebar_chrome(frontend, match_state).is_none() {
         return Vec::new();
     }
-    let bar = command_bar::layout_and_slots(platform, renderer, frontend, match_state, persistence);
+    let bar = command_bar::layout_and_slots(platform, renderer, frontend, match_state, settings);
     let Some(nodes) =
         crate::app::input::chrome_input::paint_nodes(&mut match_state.match_presentation)
     else {

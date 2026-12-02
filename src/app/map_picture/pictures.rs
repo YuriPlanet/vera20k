@@ -251,12 +251,12 @@ fn start(
 pub(crate) fn poll(
     platform: &crate::app::PlatformState,
     frontend: &mut crate::app::frontend::state::FrontendState,
-    persistence: &crate::app::persistence::PersistenceState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) -> Option<Instant> {
     // A match and its loading get the machine to themselves, and unticking
     // HD Map Previews stops the drawing; a map stopped is drawn when next
     // shown.
-    if !persistence.hd_map_previews(platform.capture.choices())
+    if !settings.shows_hd_map_previews(platform.capture.choices())
         || frontend.screen != GameScreen::MainMenu
     {
         let pictures = &mut frontend.map_pictures;
@@ -327,9 +327,9 @@ fn end(mut child: std::process::Child) {
 pub(crate) fn poll_helper(
     platform: &crate::app::PlatformState,
     frontend: &mut crate::app::frontend::state::FrontendState,
-    persistence: &crate::app::persistence::PersistenceState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) -> Option<Instant> {
-    let wanted = persistence.hd_map_previews(platform.capture.choices())
+    let wanted = settings.shows_hd_map_previews(platform.capture.choices())
         && frontend.screen == GameScreen::MainMenu;
     if !wanted {
         // A helper already started finishes in its own process, within its

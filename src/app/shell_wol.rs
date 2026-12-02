@@ -91,7 +91,7 @@ pub(crate) fn poll(state: &mut AppState) -> Option<crate::util::time::Instant> {
                 &state.process_assets,
                 &state.strings,
                 &state.renderer,
-                &state.persistence.options_profile,
+                &state.settings,
             );
             if let Some(step) = step {
                 App::apply_step(state, step);
@@ -129,7 +129,7 @@ pub(crate) fn read_wol_settings(
     frontend: &mut FrontendState,
     options_profile: &RetailOptionsProfile,
 ) {
-    frontend.wol_preferences = options_profile.wol_preferences;
+    frontend.wol_preferences = options_profile.wol_preferences();
     frontend.multiplayer_shell_runtime.reload_observer_mode();
 }
 
@@ -600,7 +600,7 @@ pub(crate) fn open_lobby(state: &mut AppState, postmatch: bool) {
                 &state.process_assets,
                 &state.strings,
                 &state.renderer,
-                &state.persistence.options_profile,
+                &state.settings,
             );
         }
         return;
@@ -617,7 +617,7 @@ pub(crate) fn open_lobby(state: &mut AppState, postmatch: bool) {
             &state.process_assets,
             &state.strings,
             &state.renderer,
-            &state.persistence.options_profile,
+            &state.settings,
         ),
         (true, _, _) => lobby::open_runner(
             &mut state.frontend,
@@ -625,7 +625,7 @@ pub(crate) fn open_lobby(state: &mut AppState, postmatch: bool) {
             &state.process_assets,
             &state.strings,
             &state.renderer,
-            &state.persistence.options_profile,
+            &state.settings,
             lobby::Runner::Buddy,
         ),
         (false, _, _) => lobby::open(state, postmatch),
@@ -670,7 +670,7 @@ pub(crate) fn reenter_after_match(state: &mut AppState) {
         return;
     }
     persona::enter_wol_main(&mut state.frontend, state.platform.game_config());
-    read_wol_settings(&mut state.frontend, &state.persistence.options_profile);
+    read_wol_settings(&mut state.frontend, &state.settings);
     let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     let lobby_music = state.frontend.wol_preferences.lobby_music != 0;
     let saved_shuffle = state.audio.enter_wol_lobby_music(lobby_music, now_ms);
@@ -692,18 +692,17 @@ impl App {
         game_config: Option<&GameConfig>,
         process_assets: &ProcessAssets,
         renderer: &RendererState,
-        options_profile: &mut RetailOptionsProfile,
+        settings: &mut RetailOptionsProfile,
         audio: &mut AppAudioRuntime,
     ) -> ClientStep {
         crate::app::shell_main_menu::clear_typed_codes_for_network_session(
             &mut frontend.main_menu_shell_state,
-            options_profile,
+            settings,
         );
         Self::destroy_current_shell_dialog(frontend);
         // The message boxes paint from the skirmish chrome atlas.
-        let _ =
-            Self::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, options_profile);
-        read_wol_settings(frontend, options_profile);
+        let _ = Self::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, settings);
+        read_wol_settings(frontend, settings);
         let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
         let lobby_music = frontend.wol_preferences.lobby_music != 0;
         let saved_shuffle = audio.enter_wol_lobby_music(lobby_music, now_ms);
@@ -1081,7 +1080,7 @@ impl App {
                         &state.process_assets,
                         &state.strings,
                         &state.renderer,
-                        &state.persistence.options_profile,
+                        &state.settings,
                         &state.exit,
                         &mut sounds,
                         pressed,
@@ -1200,7 +1199,7 @@ impl App {
                         options::commit_close(
                             &mut state.frontend,
                             state.platform.game_config(),
-                            &mut state.persistence.options_profile,
+                            &mut state.settings,
                             &mut state.audio,
                             None,
                         )
@@ -1217,7 +1216,7 @@ impl App {
                     &state.process_assets,
                     &state.strings,
                     &state.renderer,
-                    &state.persistence.options_profile,
+                    &state.settings,
                 );
                 if let Some(step) = step {
                     App::apply_step(state, step);

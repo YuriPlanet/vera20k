@@ -18,7 +18,6 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::frontend::state::{ModFilesBox, ShellMessageBoxPurpose};
 use crate::app::match_runtime::state::MatchState;
 use crate::app::mod_files::{Against, Checked, PageCheck, Step};
-use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -247,7 +246,7 @@ impl App {
                 &mut state.frontend,
                 &state.process_assets,
                 &state.strings,
-                &state.persistence.options_profile,
+                &state.settings,
             ),
             #[cfg(any(
                 windows,
@@ -272,7 +271,7 @@ impl App {
                         &state.renderer,
                         &mut state.frontend,
                         &state.process_assets,
-                        &state.persistence.options_profile,
+                        &state.settings,
                         folder,
                     ),
                     None => Self::open_add_mod(
@@ -280,7 +279,7 @@ impl App {
                         &state.renderer,
                         &mut state.frontend,
                         &state.process_assets,
-                        &state.persistence.options_profile,
+                        &state.settings,
                     ),
                 }
             }
@@ -303,7 +302,7 @@ impl App {
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
-                &state.persistence.options_profile,
+                &state.settings,
             ),
             #[cfg(target_os = "android")]
             Some(mods_shell::PIN) => Self::pin_picked_mod(
@@ -312,7 +311,7 @@ impl App {
                 &mut state.frontend,
                 &state.process_assets,
                 &state.strings,
-                &state.persistence.options_profile,
+                &state.settings,
             ),
             #[cfg(target_os = "android")]
             Some(mods_shell::OPEN_FOLDER) => Self::ask_export_picked_mod(
@@ -320,7 +319,7 @@ impl App {
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
-                &state.persistence.options_profile,
+                &state.settings,
             ),
             #[cfg(not(target_os = "android"))]
             Some(mods_shell::OPEN_FOLDER) => Self::open_mods_folder(
@@ -329,7 +328,7 @@ impl App {
                 &mut state.frontend,
                 &state.process_assets,
                 &state.strings,
-                &state.persistence.options_profile,
+                &state.settings,
             ),
             Some(mods_shell::CHECK) => Self::check_picked_mod(
                 &state.platform,
@@ -337,7 +336,7 @@ impl App {
                 &mut state.frontend,
                 &state.process_assets,
                 &state.strings,
-                &state.persistence.options_profile,
+                &state.settings,
             ),
             // Android asks for the new mod's name first.
             #[cfg(target_os = "android")]
@@ -351,7 +350,7 @@ impl App {
                 &mut state.frontend,
                 &state.process_assets,
                 &state.strings,
-                &state.persistence.options_profile,
+                &state.settings,
                 &tr("VERA:ModNewFolder"),
             ),
             Some(mods_shell::BACK) => {
@@ -364,7 +363,7 @@ impl App {
                         &state.process_assets,
                         &state.strings,
                         &state.audio,
-                        &state.persistence.options_profile,
+                        &state.settings,
                     );
                 })
             }
@@ -1161,7 +1160,7 @@ impl App {
                     &mut state.frontend,
                     &state.process_assets,
                     &state.strings,
-                    &state.persistence.options_profile,
+                    &state.settings,
                     &name,
                 );
             }
@@ -1171,7 +1170,7 @@ impl App {
                 &mut state.frontend,
                 &state.process_assets,
                 &state.strings,
-                &state.persistence.options_profile,
+                &state.settings,
                 &from,
                 &text,
             ),
@@ -1249,7 +1248,7 @@ impl App {
         renderer: &RendererState,
         frontend: &FrontendState,
         match_state: &mut MatchState,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
         encoder: &mut wgpu::CommandEncoder,
         destination: &wgpu::Texture,
     ) {
@@ -1373,7 +1372,7 @@ impl App {
             renderer,
             frontend,
             match_state,
-            persistence,
+            settings,
             shell_paint::CURSOR_DEPTH,
         );
         crate::app::frontend::shell_pass::encode_shell_pass_over_page(
@@ -1534,7 +1533,7 @@ impl App {
         process_assets: &ProcessAssets,
         strings: &Strings,
         audio: &mut AppAudioRuntime,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
         exit: &mut crate::app::process_exit::ProcessExit,
         folder: Option<String>,
         restart: bool,
@@ -1548,7 +1547,7 @@ impl App {
             frontend,
             process_assets,
             strings,
-            &persistence.options_profile,
+            settings,
             folder.as_deref(),
         ) {
             log::info!("Mods: restarting to use {folder:?}");
@@ -1564,7 +1563,7 @@ impl App {
                 process_assets,
                 strings,
                 audio,
-                persistence,
+                settings,
             );
         }
     }

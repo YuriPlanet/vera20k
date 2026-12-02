@@ -190,7 +190,7 @@ pub(crate) fn match_panel<'a>(
     renderer: &crate::app::renderer_state::RendererState,
     screen: &crate::ui::game_screen::GameScreen,
     match_state: &'a crate::app::match_runtime::state::MatchState,
-    persistence: &crate::app::persistence::PersistenceState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) -> Option<MatchPanel<'a>> {
     if *screen != crate::ui::game_screen::GameScreen::InGame {
         return None;
@@ -202,7 +202,7 @@ pub(crate) fn match_panel<'a>(
         renderer,
         screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     let (scale, origin) = renderer
         .tactical_zoom(screen)

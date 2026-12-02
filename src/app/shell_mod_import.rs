@@ -31,7 +31,6 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::frontend::state::ShellMessageBox;
 use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -1043,7 +1042,7 @@ impl App {
         process_assets: &ProcessAssets,
         strings: &Strings,
         audio: &mut AppAudioRuntime,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
         exit: &mut crate::app::process_exit::ProcessExit,
     ) -> Option<Instant> {
         #[cfg(target_os = "android")]
@@ -1052,7 +1051,7 @@ impl App {
             renderer,
             frontend,
             process_assets,
-            &persistence.options_profile,
+            settings,
         );
         let ShellMessageBoxPurpose::ModImport(dialog) =
             &frontend.shell_message_box.as_ref()?.purpose
@@ -1090,7 +1089,7 @@ impl App {
                     frontend,
                     process_assets,
                     strings,
-                    &persistence.options_profile,
+                    settings,
                     tr_fill(
                         "VERA:ModAppended",
                         &[("mod", &folder), ("count", &count.to_string())],
@@ -1106,7 +1105,7 @@ impl App {
                 process_assets,
                 strings,
                 audio,
-                persistence,
+                settings,
                 exit,
                 folder,
                 play,
@@ -1117,7 +1116,7 @@ impl App {
                 frontend,
                 process_assets,
                 strings,
-                &persistence.options_profile,
+                settings,
                 error,
             ),
         }
@@ -1133,7 +1132,7 @@ impl App {
         process_assets: &ProcessAssets,
         strings: &Strings,
         audio: &mut AppAudioRuntime,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
         exit: &mut crate::app::process_exit::ProcessExit,
         folder: String,
         play: bool,
@@ -1155,7 +1154,7 @@ impl App {
                 process_assets,
                 strings,
                 audio,
-                persistence,
+                settings,
                 exit,
                 Some(folder),
                 true,
@@ -1183,7 +1182,7 @@ impl App {
             frontend,
             process_assets,
             strings,
-            &persistence.options_profile,
+            settings,
             title,
         );
     }

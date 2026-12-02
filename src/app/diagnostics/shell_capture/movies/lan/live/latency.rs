@@ -408,7 +408,7 @@ impl LatencyCapture {
                             &state.renderer,
                             &state.frontend.screen,
                             &state.match_state.match_presentation,
-                            &state.persistence,
+                            &state.settings,
                         ),
                         first_draw: None,
                         maintained: true,
@@ -461,7 +461,7 @@ impl LatencyCapture {
                             &state.renderer,
                             &state.frontend.screen,
                             &state.match_state.match_presentation,
-                            &state.persistence,
+                            &state.settings,
                         ))
             {
                 prepared.maintained = false;

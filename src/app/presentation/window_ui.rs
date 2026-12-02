@@ -25,7 +25,7 @@
 
 use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
@@ -288,7 +288,7 @@ pub(crate) fn shell_raster(
     renderer: &RendererState,
     screen: &GameScreen,
     presentation: &MatchPresentationState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     sidebar: bool,
 ) -> Option<TextRaster> {
     if *screen != crate::ui::game_screen::GameScreen::InGame {
@@ -297,7 +297,7 @@ pub(crate) fn shell_raster(
     let ((left, top), scale) = if sidebar {
         let frame = crate::app::state::sidebar_frame(
             platform,
-            persistence,
+            settings,
             renderer,
             screen,
             &presentation.sidebar_layout_spec,
@@ -336,7 +336,7 @@ pub(crate) fn draw_battlefield(
     renderer: &mut RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     encoder: &mut wgpu::CommandEncoder,
     view: &wgpu::TextureView,
     software_cursor: Option<crate::app::presentation::ui_overlays::SoftwareCursorDraw>,
@@ -364,13 +364,13 @@ pub(crate) fn draw_battlefield(
         // the copy within the column; the timers keep to the
         // tactical view, so drawing them after it changes nothing.
         if let ColumnText::Window(_) =
-            sidebar_surface::column_text(platform, renderer, screen, match_state, persistence)
+            sidebar_surface::column_text(platform, renderer, screen, match_state, settings)
         {
             let column = window_rect(
                 zoom,
                 crate::app::state::sidebar_frame(
                     platform,
-                    persistence,
+                    settings,
                     renderer,
                     screen,
                     &match_state.match_presentation.sidebar_layout_spec,
@@ -389,7 +389,7 @@ pub(crate) fn draw_battlefield(
                 renderer,
                 screen,
                 &match_state.match_presentation,
-                persistence,
+                settings,
             ),
         );
         layer(&mut pass, white, "super_timer_fill", tactical);

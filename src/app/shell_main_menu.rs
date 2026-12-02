@@ -89,27 +89,16 @@ pub(crate) fn toggle_string_keys_view(
     window.request_redraw();
 }
 
-/// The options profile's `[Video]` bytes behind HIRES and TOGGLE, which the
-/// native writer never saves. VERA's Options page has no resolution list to
-/// read AllowHiResModes (`0x0056017A..0x005601FA`), and AllowModeToggle is
-/// read only at startup, so neither code changes anything else this session.
-fn typed_code_video_flags(
-    profile: &mut crate::app::persistence::options_profile::RetailOptionsProfile,
-) -> crate::ui::main_menu_shell::VideoCodeFlags<'_> {
-    crate::ui::main_menu_shell::VideoCodeFlags {
-        allow_hi_res_modes: &mut profile.allow_hi_res_modes,
-        allow_mode_toggle: &mut profile.allow_mode_toggle,
-    }
-}
-
-/// `Main__PrepareSession` before a LAN or WOL session.
+/// `Main__PrepareSession` before a LAN or WOL session: the typed-code buffer's
+/// flags, then the options profile's `HIRES` byte.
 pub(crate) fn clear_typed_codes_for_network_session(
     main_menu_shell_state: &mut MainMenuShellState,
-    options_profile: &mut RetailOptionsProfile,
+    settings: &mut RetailOptionsProfile,
 ) {
     main_menu_shell_state
         .typed_codes
-        .clear_for_network_session(typed_code_video_flags(options_profile));
+        .clear_for_network_session();
+    settings.prepare_network_session();
 }
 
 /// The startup error card's title and text, in the language in use: the card
@@ -635,7 +624,7 @@ impl App {
         let campaign_victory = Self::take_campaign_victory(
             &mut state.match_state,
             &state.process_assets,
-            &state.persistence.options_profile,
+            &state.settings,
         );
         Self::close_finished_scenario(state);
         match campaign_victory {
@@ -748,7 +737,7 @@ impl App {
                     &state.process_assets,
                     &state.strings,
                     &mut state.audio,
-                    &state.persistence,
+                    &state.settings,
                 );
             }
             return;
@@ -765,7 +754,7 @@ impl App {
                 &mut state.match_state,
                 &mut state.process_assets,
                 &state.strings,
-                &state.persistence.options_profile,
+                &state.settings,
                 &state.random,
             );
         }
@@ -1026,7 +1015,7 @@ impl App {
         dialog.set_languages(crate::i18n::choices(), crate::i18n::selected_language());
         // VERA's Output Device list reads the devices plugged in now.
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        read_audio_outputs(&mut dialog, options_profile.audio_output.clone());
+        read_audio_outputs(&mut dialog, options_profile.audio_output().to_owned());
         let launch = platform.launch_window.size();
         dialog.set_launch_window_size((launch.width, launch.height));
         dialog
@@ -1066,7 +1055,7 @@ impl App {
         process_assets: &mut ProcessAssets,
         strings: &mut Strings,
         audio: &mut AppAudioRuntime,
-        persistence: &mut PersistenceState,
+        settings: &mut RetailOptionsProfile,
         cues: Vec<PageCue>,
         events: Vec<crate::ui::main_menu_dialogs::options::LauncherOptionsEvent>,
     ) -> bool {
@@ -1092,7 +1081,7 @@ impl App {
                 process_assets,
                 strings,
                 audio,
-                persistence,
+                settings,
                 event,
             );
         }
@@ -1119,7 +1108,7 @@ impl App {
                     &state.platform,
                     &state.renderer,
                     &state.frontend.screen,
-                    &state.persistence.options_profile,
+                    &state.settings,
                     Category::LauncherMain,
                 );
                 {
@@ -1158,7 +1147,7 @@ impl App {
             &mut state.process_assets,
             &mut state.strings,
             &mut state.audio,
-            &mut state.persistence,
+            &mut state.settings,
             output.cues,
             output.events,
         ) {
@@ -1185,7 +1174,8 @@ impl App {
                         &state.process_assets,
                         &state.strings,
                         &mut state.audio,
-                        &mut state.persistence,
+                        &state.persistence,
+                        &mut state.settings,
                         &state.startup,
                         result,
                     )
@@ -1200,7 +1190,8 @@ impl App {
                     &state.process_assets,
                     &state.strings,
                     &mut state.audio,
-                    &mut state.persistence,
+                    &state.persistence,
+                    &mut state.settings,
                     &state.startup,
                     dialog,
                     result,
@@ -1223,7 +1214,8 @@ impl App {
                             &state.process_assets,
                             &state.strings,
                             &mut state.audio,
-                            &mut state.persistence,
+                            &state.persistence,
+                            &mut state.settings,
                             &state.startup,
                             LauncherParentResult::Back,
                         );
@@ -1233,7 +1225,7 @@ impl App {
                             &mut state.frontend,
                             &state.process_assets,
                             &state.strings,
-                            &state.persistence.options_profile,
+                            &state.settings,
                         );
                     });
                 }
@@ -1252,7 +1244,8 @@ impl App {
         process_assets: &ProcessAssets,
         strings: &Strings,
         audio: &mut AppAudioRuntime,
-        persistence: &mut PersistenceState,
+        persistence: &PersistenceState,
+        settings: &mut RetailOptionsProfile,
         startup: &crate::app::startup::Startup,
         result: crate::ui::main_menu_dialogs::options::LauncherParentResult,
     ) {
@@ -1278,6 +1271,7 @@ impl App {
             strings,
             audio,
             persistence,
+            settings,
             startup,
             dialog,
             result,
@@ -1295,7 +1289,8 @@ impl App {
         process_assets: &ProcessAssets,
         strings: &Strings,
         audio: &mut AppAudioRuntime,
-        persistence: &mut PersistenceState,
+        persistence: &PersistenceState,
+        settings: &mut RetailOptionsProfile,
         startup: &crate::app::startup::Startup,
         dialog: crate::ui::main_menu_dialogs::OptionsDialogState,
         opened: crate::ui::main_menu_dialogs::options::LauncherOptionsPacked,
@@ -1309,6 +1304,7 @@ impl App {
             strings,
             audio,
             persistence,
+            settings,
             startup,
             dialog,
             LauncherParentResult::Back,
@@ -1332,7 +1328,7 @@ impl App {
             &state.platform,
             &state.renderer,
             &state.frontend.screen,
-            &state.persistence.options_profile,
+            &state.settings,
             dialog.category(),
         );
         match down {
@@ -1369,7 +1365,8 @@ impl App {
         process_assets: &ProcessAssets,
         strings: &Strings,
         audio: &mut AppAudioRuntime,
-        persistence: &mut PersistenceState,
+        persistence: &PersistenceState,
+        settings: &mut RetailOptionsProfile,
         startup: &crate::app::startup::Startup,
     ) {
         let Some(dialog) = frontend.options_dialog.take() else {
@@ -1384,6 +1381,7 @@ impl App {
             strings,
             audio,
             persistence,
+            settings,
             startup,
             dialog,
             LauncherParentResult::Terminal,
@@ -1559,7 +1557,7 @@ impl App {
             &state.match_state,
             &mut sounds,
             page,
-            state.persistence.options_profile.wide_main_menu,
+            state.settings.wide_main_menu(),
             down,
         );
         play_ui_sounds(
@@ -1608,7 +1606,7 @@ impl App {
                             let step = App::handle_movies_credits_action(
                                 &state.renderer.gpu,
                                 &mut state.frontend,
-                                &state.persistence.options_profile,
+                                &state.settings,
                                 action,
                             );
                             if let Some(step) = step {
@@ -1654,7 +1652,7 @@ impl App {
             &mut state.process_assets,
             &mut state.strings,
             &mut state.audio,
-            &mut state.persistence,
+            &mut state.settings,
             Some(down),
         ) && down
         {
@@ -1699,7 +1697,7 @@ impl App {
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
-                &state.persistence.options_profile,
+                &state.settings,
                 id,
             );
             return;
@@ -1777,7 +1775,7 @@ impl App {
                 &state.process_assets,
                 &state.strings,
                 &mut state.audio,
-                &state.persistence,
+                &state.settings,
             ),
             Purpose::SwitchEdition { ra2 } if yes => Self::confirm_edition_switch(state, ra2),
             Purpose::ExitGame | Purpose::SwitchEdition { .. } | Purpose::Notice => {
@@ -1795,7 +1793,7 @@ impl App {
                 &mut state.frontend,
                 &state.process_assets,
                 &state.strings,
-                &mut state.persistence.options_profile,
+                &mut state.settings,
                 answer,
             ),
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
@@ -1805,7 +1803,7 @@ impl App {
                 &mut state.frontend,
                 &state.process_assets,
                 &state.strings,
-                &state.persistence.options_profile,
+                &state.settings,
             ),
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
             Purpose::UpdateCheck => crate::app::updater::cancel_check(&mut state.frontend),
@@ -1818,7 +1816,7 @@ impl App {
                 &state.process_assets,
                 &state.strings,
                 &mut state.audio,
-                &state.persistence,
+                &state.settings,
                 &mut state.exit,
                 folder,
                 yes,
@@ -1829,7 +1827,7 @@ impl App {
                 &mut state.frontend,
                 &state.process_assets,
                 &state.strings,
-                &state.persistence.options_profile,
+                &state.settings,
                 which,
                 yes,
             ),
@@ -1842,7 +1840,7 @@ impl App {
                 &mut state.frontend,
                 &state.process_assets,
                 &state.strings,
-                &state.persistence.options_profile,
+                &state.settings,
                 &folder,
                 yes,
             ),
@@ -1852,7 +1850,7 @@ impl App {
                 &mut state.frontend,
                 &state.process_assets,
                 &state.strings,
-                &state.persistence.options_profile,
+                &state.settings,
                 &dir,
                 yes,
             ),
@@ -1868,7 +1866,7 @@ impl App {
                 &mut state.frontend,
                 &state.process_assets,
                 &state.strings,
-                &state.persistence.options_profile,
+                &state.settings,
                 *dialog,
                 answer,
             ),
@@ -1884,14 +1882,14 @@ impl App {
                     &state.renderer,
                     &mut state.frontend,
                     &state.process_assets,
-                    &state.persistence.options_profile,
+                    &state.settings,
                 ),
                 2 => Self::open_append_import(
                     &state.platform.window,
                     &state.renderer,
                     &mut state.frontend,
                     &state.process_assets,
-                    &state.persistence.options_profile,
+                    &state.settings,
                     folder,
                 ),
                 _ => {}
@@ -1904,7 +1902,7 @@ impl App {
                     &mut state.frontend,
                     &state.process_assets,
                     &state.strings,
-                    &state.persistence.options_profile,
+                    &state.settings,
                     &folder,
                     answer == 0,
                 ),
@@ -1926,10 +1924,10 @@ impl App {
         process_assets: &ProcessAssets,
         strings: &Strings,
         audio: &mut AppAudioRuntime,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
     ) {
         Self::close_shell_message_box_from_controller(frontend);
-        Self::persist_settings_on_quit(platform, &persistence.options_profile);
+        Self::persist_settings_on_quit(platform, settings);
         Self::start_quit_cascade(
             platform,
             renderer,
@@ -1939,7 +1937,7 @@ impl App {
             process_assets,
             strings,
             audio,
-            persistence,
+            settings,
         );
     }
 
@@ -1957,7 +1955,8 @@ impl App {
             &state.process_assets,
             &state.strings,
             &mut state.audio,
-            &mut state.persistence,
+            &state.persistence,
+            &mut state.settings,
             &state.startup,
         );
         crate::app::input::pause_menu::on_match_end(
@@ -1968,7 +1967,8 @@ impl App {
             &state.process_assets,
             &state.strings,
             &mut state.audio,
-            &mut state.persistence,
+            &state.persistence,
+            &mut state.settings,
             &state.startup,
         );
         if crate::app::input::precedence::route_page(&state.frontend)
@@ -2147,7 +2147,7 @@ impl App {
     pub(super) fn handle_main_menu_typed_code_key(
         frontend: &mut FrontendState,
         sounds: &mut UiSounds,
-        options_profile: &mut RetailOptionsProfile,
+        settings: &mut RetailOptionsProfile,
         event: &winit::event::KeyEvent,
     ) -> bool {
         if frontend.screen != GameScreen::MainMenu
@@ -2173,10 +2173,11 @@ impl App {
         let matched = frontend
             .main_menu_shell_state
             .typed_codes
-            .key_down(virtual_key, typed_code_video_flags(options_profile));
-        if matched.is_none() {
+            .key_down(virtual_key);
+        let Some(code) = matched else {
             return true;
-        }
+        };
+        settings.toggle_typed_code(code);
         // 0x00531ECB..0x00531EDB: PlayGlobal(Rules->OptionsChanged, centre, 1.0).
         sounds.push(UiSound::OptionsChanged);
         // RESIDUAL: 0x00531EE4..0x00531EFA paints the empty backdrop with
@@ -2237,7 +2238,7 @@ impl App {
                 &mut state.match_state,
                 &mut state.process_assets,
                 &state.strings,
-                &state.persistence.options_profile,
+                &state.settings,
                 &state.random,
             ),
             Action::MainMenu => Self::close_single_player_shell(&mut state.frontend),
@@ -2252,7 +2253,7 @@ impl App {
             Action::LoadSavedGame => {}
             Action::NewCampaign => Self::open_campaign_page(
                 &mut state.frontend,
-                &state.persistence.options_profile,
+                &state.settings,
                 &mut state.process_assets,
             ),
         }
@@ -2273,7 +2274,7 @@ impl App {
                 &mut state.frontend,
                 &state.process_assets,
                 &state.strings,
-                &state.persistence.options_profile,
+                &state.settings,
             ),
             Action::SwitchEdition => {
                 let ra2 = !crate::util::ra2_launch::enabled();
@@ -2283,7 +2284,7 @@ impl App {
                     &mut state.frontend,
                     &state.process_assets,
                     &state.strings,
-                    &state.persistence.options_profile,
+                    &state.settings,
                     Purpose::SwitchEdition { ra2 },
                 );
             }
@@ -2297,7 +2298,7 @@ impl App {
                 &state.process_assets,
                 &state.strings,
                 &state.audio,
-                &state.persistence.options_profile,
+                &state.settings,
             ),
             Action::MoviesAndCredits => Self::open_movies_credits_page(&mut state.frontend),
             Action::Network | Action::WwOnline if state.process_assets.uses_client_catalog() => {
@@ -2307,7 +2308,7 @@ impl App {
                     &mut state.frontend,
                     &state.process_assets,
                     &state.strings,
-                    &state.persistence.options_profile,
+                    &state.settings,
                     "This mod's client catalog is available in Skirmish. Choose No mod under Options, Mods to play online or on a network.".into(),
                 );
             }
@@ -2323,7 +2324,7 @@ impl App {
                         &mut state.process_assets,
                         &state.strings,
                         &mut state.audio.sfx_player,
-                        &mut state.persistence.options_profile,
+                        &mut state.settings,
                         &state.random,
                     ),
                     _ => {
@@ -2332,7 +2333,7 @@ impl App {
                             state.platform.game_config(),
                             &state.process_assets,
                             &state.renderer,
-                            &mut state.persistence.options_profile,
+                            &mut state.settings,
                             &mut state.audio,
                         );
                         Self::apply_step(state, step);
@@ -2394,14 +2395,11 @@ impl App {
     }
 
     fn confirm_edition_switch(state: &mut AppState, ra2: bool) {
-        let mut profile = state.persistence.options_profile.clone();
-        profile.ra2_mode = ra2;
-        let result = state
+        let settings_dir = state
             .platform
             .game_config()
-            .ok_or_else(|| std::io::Error::other("no game configuration"))
-            .and_then(|config| profile.commit_settings(config.paths.settings_dir()));
-        if let Err(error) = result {
+            .map(|config| config.paths.settings_dir());
+        if let Err(error) = state.settings.save_edition(ra2, settings_dir) {
             log::warn!("Could not save the selected game edition: {error}");
             Self::open_shell_notice(
                 &state.platform.window,
@@ -2409,13 +2407,12 @@ impl App {
                 &mut state.frontend,
                 &state.process_assets,
                 &state.strings,
-                &state.persistence.options_profile,
+                &state.settings,
                 crate::i18n::tr("VERA:SwitchEditionNotSaved"),
             );
             return;
         }
 
-        state.persistence.options_profile = profile;
         state
             .exit
             .ask_restart(crate::app::restart::Restart::Edition);
@@ -2428,7 +2425,7 @@ impl App {
             &state.process_assets,
             &state.strings,
             &mut state.audio,
-            &state.persistence,
+            &state.settings,
         );
     }
 

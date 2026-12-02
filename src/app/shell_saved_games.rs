@@ -8,6 +8,7 @@ use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -29,7 +30,7 @@ impl App {
         renderer: &RendererState,
         frontend: &FrontendState,
         match_state: &MatchState,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
         mode: SavedSeedMode,
     ) -> Option<SavedSeedLayout> {
         let shell = crate::app::frontend::skirmish_shell_render::current_in_game_shell_layout(
@@ -37,7 +38,7 @@ impl App {
             renderer,
             frontend,
             match_state,
-            persistence,
+            settings,
         )?;
         Some(crate::ui::shell::saved_games::saved_game_layout(
             mode,
@@ -56,12 +57,13 @@ impl App {
         process_assets: &ProcessAssets,
         strings: &Strings,
         audio: &mut AppAudioRuntime,
-        persistence: &mut PersistenceState,
+        persistence: &PersistenceState,
+        settings: &mut RetailOptionsProfile,
         startup: &crate::app::startup::Startup,
         mode: SavedSeedMode,
     ) {
         let Some(layout) =
-            Self::saved_game_layout(platform, renderer, frontend, match_state, persistence, mode)
+            Self::saved_game_layout(platform, renderer, frontend, match_state, settings, mode)
         else {
             return;
         };
@@ -86,6 +88,7 @@ impl App {
             strings,
             audio,
             persistence,
+            settings,
             startup,
             InGameMenuState::SavedGame(mode),
         );
@@ -107,7 +110,7 @@ impl App {
         renderer: &RendererState,
         frontend: &FrontendState,
         match_state: &MatchState,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
         mode: SavedSeedMode,
     ) -> usize {
         if frontend.screen == GameScreen::MainMenu {
@@ -118,7 +121,7 @@ impl App {
             );
             saved_browser_rows(&layout.browser)
         } else {
-            Self::saved_game_layout(platform, renderer, frontend, match_state, persistence, mode)
+            Self::saved_game_layout(platform, renderer, frontend, match_state, settings, mode)
                 .as_ref()
                 .map_or(1, saved_browser_rows)
         }
@@ -147,7 +150,7 @@ impl App {
             &state.renderer,
             &state.frontend,
             &state.match_state,
-            &state.persistence,
+            &state.settings,
             SavedSeedMode::Load,
         );
         let mut browser = Self::open_saved_game_rows(
@@ -187,7 +190,8 @@ impl App {
                 &state.process_assets,
                 &state.strings,
                 &mut state.audio,
-                &mut state.persistence,
+                &state.persistence,
+                &mut state.settings,
                 &state.startup,
                 InGameMenuState::Menu,
             );
@@ -247,6 +251,7 @@ impl App {
             &state.frontend.screen,
             &mut state.match_state,
             &state.persistence,
+            &state.settings,
             &state.audio,
             &state.diag,
             &state.process_assets,
@@ -319,7 +324,7 @@ impl App {
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
-                    &state.persistence,
+                    &state.settings,
                     SavedSeedMode::Delete,
                 );
                 let rows = layout.as_ref().map_or(1, saved_browser_rows);
@@ -417,7 +422,7 @@ impl App {
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
-                    &state.persistence,
+                    &state.settings,
                     SavedSeedMode::Save,
                 );
                 let browser = Self::open_saved_game_rows(
@@ -462,7 +467,8 @@ impl App {
         process_assets: &ProcessAssets,
         strings: &Strings,
         audio: &mut AppAudioRuntime,
-        persistence: &mut PersistenceState,
+        persistence: &PersistenceState,
+        settings: &mut RetailOptionsProfile,
         startup: &crate::app::startup::Startup,
         path: &std::path::Path,
         result: Result<(), crate::app::persistence::PreparedLoadError>,
@@ -479,6 +485,7 @@ impl App {
                     strings,
                     audio,
                     persistence,
+                    settings,
                     startup,
                     InGameMenuState::Closed,
                 );
@@ -571,7 +578,7 @@ impl App {
             &state.renderer,
             &state.frontend,
             &state.match_state,
-            &state.persistence,
+            &state.settings,
             mode,
         ) else {
             return;
@@ -582,7 +589,7 @@ impl App {
             &state.renderer,
             &state.frontend.screen,
             &state.match_state,
-            &state.persistence,
+            &state.settings,
         );
         if let Some(browser) = Self::saved_game_browser_slot(
             &mut state.frontend,
@@ -619,7 +626,7 @@ impl App {
             &state.renderer,
             &state.frontend,
             &state.match_state,
-            &state.persistence,
+            &state.settings,
             mode,
         ) else {
             return;

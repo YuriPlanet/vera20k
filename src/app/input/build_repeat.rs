@@ -16,7 +16,7 @@ use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
@@ -128,7 +128,7 @@ pub(crate) fn top_up(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     if match_state.input.build_repeat.types.is_empty() {
         return;
@@ -160,7 +160,7 @@ pub(crate) fn top_up(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             &type_id,
             1,
         );

@@ -7,7 +7,7 @@
 //! - Part of the app layer — may depend on everything.
 
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::frame::ObjectRecord;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::renderer_state::RendererState;
@@ -304,14 +304,14 @@ pub(crate) fn tactical_screen_entity_encounter_order(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Vec<u64> {
     tactical_bounded_entity_encounter_order(
         platform,
         renderer,
         screen,
         match_state,
-        persistence,
+        settings,
         false,
     )
 }
@@ -323,16 +323,9 @@ pub(crate) fn tactical_band_preflight_entity_encounter_order(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Vec<u64> {
-    tactical_bounded_entity_encounter_order(
-        platform,
-        renderer,
-        screen,
-        match_state,
-        persistence,
-        true,
-    )
+    tactical_bounded_entity_encounter_order(platform, renderer, screen, match_state, settings, true)
 }
 
 fn tactical_bounded_entity_encounter_order(
@@ -340,7 +333,7 @@ fn tactical_bounded_entity_encounter_order(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     bulk_register_live_buildings: bool,
 ) -> Vec<u64> {
     let Some(sim) = match_state
@@ -369,7 +362,7 @@ fn tactical_bounded_entity_encounter_order(
         renderer,
         screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     let left = match_state.input.camera_x + left_px as f32 / zoom;
     let top = match_state.input.camera_y + top_px as f32 / zoom;
@@ -856,7 +849,7 @@ impl TacticalAdmission {
         renderer: &RendererState,
         screen: &GameScreen,
         match_state: &MatchState,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
     ) -> Self {
         let input = &match_state.input;
         let (x, y, width, height) = crate::app::input::camera::tactical_viewport_px(
@@ -864,7 +857,7 @@ impl TacticalAdmission {
             renderer,
             screen,
             &match_state.match_presentation,
-            persistence,
+            settings,
         );
         Self::of(
             [input.camera_x, input.camera_y],
@@ -953,7 +946,7 @@ impl PassByWindow {
         renderer: &RendererState,
         screen: &GameScreen,
         match_state: &MatchState,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
         building_view: Option<crate::app::presentation::target_lines::TacticalViewport>,
     ) -> Self {
         let input = &match_state.input;
@@ -964,7 +957,7 @@ impl PassByWindow {
             renderer,
             screen,
             &match_state.match_presentation,
-            persistence,
+            settings,
         );
         let from_camera = |width: u32, height: u32| {
             [

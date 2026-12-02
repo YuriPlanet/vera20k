@@ -6,7 +6,7 @@ use super::in_game_shell::{self, InGamePaint};
 use super::launcher_options;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
@@ -31,7 +31,7 @@ pub(crate) fn render_pause_menu_shell(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
     buttons: [PauseMenuButtonState; 8],
@@ -41,7 +41,7 @@ pub(crate) fn render_pause_menu_shell(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
         &buttons,
     )
     .expect("active shell");
@@ -53,7 +53,7 @@ pub(crate) fn render_pause_menu_shell(
         PauseMenuTemplate::Internet => "Active Pause Menu FF",
     };
     let frame = {
-        let mut paint = InGamePaint::new(platform, renderer, frontend, match_state, persistence);
+        let mut paint = InGamePaint::new(platform, renderer, frontend, match_state, settings);
         let (ime, bit_font) = (&platform.ime, &renderer.bit_font);
         let ui = &match_state.match_presentation.dialog_ui;
         let pause = &match_state.match_presentation.internet_pause;
@@ -189,7 +189,7 @@ pub(crate) fn render_pause_menu_shell(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
         encoder,
         destination,
         frame,

@@ -15,4 +15,4 @@ pub use state::{
     MAIN_MENU_DIALOG, MainMenuControlId, MainMenuShellAction, MainMenuShellState,
     action_for_control, hovered_control, pressed_control, return_code_for_action,
 };
-pub use typed_codes::{MainMenuTypedCode, MainMenuTypedCodes, VideoCodeFlags};
+pub use typed_codes::{MainMenuTypedCode, MainMenuTypedCodes};

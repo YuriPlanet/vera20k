@@ -6,7 +6,6 @@
 //! with what it draws under and over them. [`FamilyPage`] names the pages
 //! whose buttons are `ui::shell::menu_page` specs.
 
-use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_route::ShellRoute;
@@ -537,7 +536,7 @@ pub(crate) fn render_active_menu_page(
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<MenuPageRenderResult> {
@@ -549,7 +548,7 @@ pub(crate) fn render_active_menu_page(
             match_state,
             process_assets,
             strings,
-            persistence,
+            settings,
             encoder,
             destination,
             page,
@@ -567,7 +566,7 @@ pub(crate) fn render_menu_page(
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
     page: FamilyPage,
@@ -577,16 +576,11 @@ pub(crate) fn render_menu_page(
         renderer,
         frontend,
         process_assets,
-        &persistence.options_profile,
+        settings,
         page.movie_owner(),
     )?;
     if frontend.main_menu_shell_error.is_some()
-        || !family_art_ready(
-            renderer,
-            frontend,
-            process_assets,
-            &persistence.options_profile,
-        )
+        || !family_art_ready(renderer, frontend, process_assets, settings)
     {
         frontend
             .main_menu_shell_error
@@ -605,7 +599,7 @@ pub(crate) fn render_menu_page(
     if !movie::step_ra2ts_movie(platform, &renderer.gpu, frontend, !sliding) {
         return Ok(MenuPageRenderResult::Fallback);
     }
-    let wide_main_menu = persistence.options_profile.wide_main_menu;
+    let wide_main_menu = settings.wide_main_menu();
     let tree = page.tree(&renderer.gpu, frontend, wide_main_menu);
     let layout = page.layout(&renderer.gpu, wide_main_menu);
     movie::sync_wide_backdrop(renderer, frontend, &layout, page.wide_page());
@@ -633,7 +627,7 @@ pub(crate) fn render_menu_page(
         frontend,
         match_state,
         strings,
-        persistence,
+        settings,
         encoder,
         destination,
         frame,
@@ -749,7 +743,7 @@ pub(crate) fn encode_family_page(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
     frame: FamilyFrame<'_>,
@@ -897,7 +891,7 @@ pub(crate) fn encode_family_page(
                     renderer,
                     frontend,
                     match_state,
-                    persistence,
+                    settings,
                     CURSOR_DEPTH,
                 )
             } else {

@@ -15,7 +15,7 @@ use crate::app::input::dispatch::selected_stable_ids_in_order;
 use crate::app::input::entity_pick::HoverTargetKindWithId;
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::app::types::{HoverTargetKind, OrderMode};
@@ -612,7 +612,7 @@ pub(super) fn finish_order(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     mut queued: Vec<CommandEnvelope>,
     speaker_id: Option<u64>,
     rally_announce: bool,
@@ -655,7 +655,7 @@ pub(super) fn finish_order(
             frontend,
             match_state,
             strings,
-            persistence,
+            settings,
             &selected,
             queued,
             clicked_cell,
@@ -708,7 +708,7 @@ pub(super) fn finish_order(
                 match_state,
                 strings,
                 sounds,
-                persistence,
+                settings,
             );
         }
         accepted

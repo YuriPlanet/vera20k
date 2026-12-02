@@ -26,7 +26,7 @@ pub(crate) fn commit_prepared_load(
         &state.process_assets,
         &state.strings,
         &mut state.audio,
-        &state.persistence,
+        &state.settings,
         wall_ms,
     );
     crate::app::chrono_screen::retire(
@@ -189,7 +189,7 @@ pub(crate) fn commit_prepared_load(
         &mut state.match_state,
         &state.process_assets,
         &mut state.strings,
-        &state.persistence,
+        &state.settings,
         map,
         committed.presentation,
     );
@@ -209,7 +209,7 @@ pub(crate) fn commit_prepared_load(
         &state.renderer,
         &state.frontend.screen,
         &state.match_state.match_presentation,
-        &state.persistence,
+        &state.settings,
     )
     .0 as i32;
     let message_list = &mut state.match_state.match_presentation.message_list;
@@ -224,7 +224,7 @@ pub(crate) fn commit_prepared_load(
         &mut state.match_state,
         &state.strings,
         &mut sounds,
-        &state.persistence,
+        &state.settings,
     );
     play_ui_sounds(
         &state.frontend,
@@ -281,7 +281,7 @@ pub(crate) fn commit_prepared_load(
     if let Some(assets) = state.process_assets.manager() {
         state.audio.restore_saved_theme(
             committed.map.theme_slots(),
-            state.persistence.options_profile.in_game_music,
+            state.settings.in_game_music(),
             assets,
             music_now_ms,
         );
@@ -353,7 +353,7 @@ pub(crate) fn commit_prepared_load(
         &mut state.renderer,
         &state.frontend.screen,
         &mut state.match_state,
-        &state.persistence,
+        &state.settings,
         committed.details.tactical_view,
     );
 
@@ -372,7 +372,7 @@ pub(crate) fn commit_prepared_load(
         &state.process_assets,
         &state.strings,
         &mut state.audio,
-        &state.persistence,
+        &state.settings,
     );
     // The incoming chrome owns the footer allowance; refresh its layout
     // before initializing derived geometry, including on a cold/different-side
@@ -382,7 +382,7 @@ pub(crate) fn commit_prepared_load(
         &state.renderer,
         &state.frontend.screen,
         &state.match_state.match_presentation,
-        &state.persistence,
+        &state.settings,
     );
     state
         .match_state

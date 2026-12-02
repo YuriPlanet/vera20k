@@ -13,7 +13,6 @@ use super::input::hotkeys::HotkeyCommand;
 use super::input::precedence::{InputLayer, ModalPage, ScreenPage};
 use super::input::state::MatchInputState;
 use super::match_runtime::state::MatchState;
-use super::persistence::PersistenceState;
 use super::persistence::options_profile::RetailOptionsProfile;
 use super::presentation::state::MatchPresentationState;
 use super::process_assets::ProcessAssets;
@@ -106,7 +105,7 @@ impl App {
                 &mut state.process_assets,
                 &mut state.strings,
                 &mut state.audio,
-                &mut state.persistence,
+                &mut state.settings,
             )
         {
             return true;
@@ -180,14 +179,14 @@ impl App {
         process_assets: &ProcessAssets,
         strings: &Strings,
         audio: &mut AppAudioRuntime,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
         size: PhysicalSize<u32>,
     ) {
         renderer.resize_surface(size.width, size.height);
         // The frame-index wave is driven by wall-clock ticks and repaints every
         // frame, so a mid-flight resize simply lets it finish; no snap/cancel.
         Self::invalidate_main_menu_movie_if_base_changed(&renderer.gpu, frontend);
-        Self::sync_zoom_pass(platform, renderer, &persistence.options_profile);
+        Self::sync_zoom_pass(platform, renderer, settings);
         crate::app::presentation::sidebar_render::refresh_sidebar_projection(
             platform,
             renderer,
@@ -197,7 +196,7 @@ impl App {
             process_assets,
             strings,
             audio,
-            persistence,
+            settings,
         );
     }
 
@@ -234,7 +233,7 @@ impl App {
         gpu: &mut GpuContext,
         profile: &RetailOptionsProfile,
     ) {
-        let vsync = profile.vsync || platform.capture.running();
+        let vsync = profile.vsync() || platform.capture.running();
         gpu.set_vsync(vsync);
     }
 
@@ -254,19 +253,19 @@ impl App {
             target_os = "android",
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
         ))]
-        let original_shape = profile.original_shape && !crate::app::mobile_hud::active();
+        let original_shape = profile.original_shape() && !crate::app::mobile_hud::active();
         #[cfg(not(any(
             target_os = "android",
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
         )))]
-        let original_shape = profile.original_shape;
+        let original_shape = profile.original_shape();
         let (percent, shape) = if let Some(capture) = platform.capture.choices() {
             let zoom = capture.zoom;
             (zoom.percent(width, height), FrameShape::Window)
         } else if original_shape {
-            (profile.zoom.percent(width, height), FrameShape::Original)
+            (profile.zoom().percent(width, height), FrameShape::Original)
         } else {
-            (profile.zoom.percent(width, height), FrameShape::Window)
+            (profile.zoom().percent(width, height), FrameShape::Window)
         };
         ZoomGeometry::new(width, height, percent, shape)
     }
@@ -298,7 +297,7 @@ impl App {
         }
         let window = platform.window.clone();
         let displays = crate::app::display_target::current_displays(&window);
-        let target = profile.display.clone();
+        let target = profile.display().clone();
         crate::app::display_target::center_windowed(&window, &displays, &target);
         window.set_fullscreen(Some(crate::app::display_target::fullscreen_for(
             &displays, &target,
@@ -319,7 +318,7 @@ impl App {
         platform: &mut PlatformState,
         frontend: &mut FrontendState,
         presentation: &mut MatchPresentationState,
-        profile: &mut RetailOptionsProfile,
+        settings: &mut RetailOptionsProfile,
     ) {
         if platform.capture.running() {
             return;
@@ -329,9 +328,8 @@ impl App {
         if !full_screen {
             show_menu_bar_and_dock_after_full_screen();
         }
-        platform.follow_window_placement(full_screen, profile.full_screen, &profile.display);
-        let changed = profile.full_screen != full_screen;
-        profile.full_screen = full_screen;
+        platform.follow_window_placement(full_screen, settings.full_screen(), settings.display());
+        let changed = settings.follow_full_screen(full_screen);
         if let Some(dialog) = frontend.options_dialog.as_mut() {
             dialog.sync_full_screen(full_screen);
         }
@@ -341,7 +339,7 @@ impl App {
         Self::shell_menu_follow_full_screen(
             platform,
             &mut frontend.shell_message_box,
-            profile,
+            settings,
             full_screen,
             changed,
         );
@@ -363,7 +361,7 @@ impl App {
         process_assets: &ProcessAssets,
         strings: &Strings,
         audio: &mut AppAudioRuntime,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
     ) {
         if platform.capture.running() {
             return;
@@ -392,7 +390,7 @@ impl App {
             process_assets,
             strings,
             audio,
-            persistence,
+            settings,
             size,
         );
         platform.apply_cursor_confinement();
@@ -449,7 +447,7 @@ impl App {
                     &mut state.frontend,
                     &state.match_state,
                     &mut sounds,
-                    state.persistence.options_profile.wide_main_menu,
+                    state.settings.wide_main_menu(),
                     down,
                 );
                 play_ui_sounds(
@@ -573,7 +571,7 @@ impl App {
             &state.renderer,
             &state.frontend,
             &state.match_state,
-            &state.persistence,
+            &state.settings,
             &state.exit,
         );
         // The blocking layers take every input first.
@@ -642,7 +640,7 @@ impl App {
                     &mut state.frontend,
                     &mut state.match_state,
                     &mut state.strings,
-                    &state.persistence,
+                    &state.settings,
                     event,
                 ) =>
             {
@@ -671,7 +669,7 @@ impl App {
                 &state.frontend,
                 &mut state.match_state,
                 &state.strings,
-                &state.persistence,
+                &state.settings,
             ),
             Input::Button(..) => tooltips::on_button_event(&state.diag, &mut state.match_state),
             Input::Key(_) | Input::Wheel(_) => {}
@@ -693,7 +691,7 @@ impl App {
                             &mut state.match_state,
                             &state.strings,
                             &mut sounds,
-                            &state.persistence,
+                            &state.settings,
                         );
                         play_ui_sounds(
                             &state.frontend,
@@ -758,7 +756,7 @@ impl App {
                             &mut state.process_assets,
                             &mut state.strings,
                             &mut state.audio,
-                            &mut state.persistence,
+                            &mut state.settings,
                             None,
                         );
                     }
@@ -828,7 +826,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         strings: &mut Strings,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
         event: &KeyEvent,
     ) -> bool {
         // Host delivery adaptation: dialogs may consume ordinary keys,
@@ -846,7 +844,7 @@ impl App {
                 frontend,
                 match_state,
                 strings,
-                persistence,
+                settings,
                 crate::app::input::hotkeys::HotkeyResolution::Unhandled,
                 code,
                 event.state,
@@ -908,7 +906,7 @@ impl App {
                 frontend,
                 match_state,
                 strings,
-                &persistence.options_profile,
+                settings,
                 command,
             );
         }
@@ -983,7 +981,7 @@ impl App {
                 &state.platform,
                 &mut state.frontend,
                 &mut state.process_assets,
-                &mut state.persistence.options_profile,
+                &mut state.settings,
             );
             return true;
         }
@@ -1077,7 +1075,7 @@ impl App {
             &state.renderer,
             &state.frontend,
             &state.match_state,
-            &state.persistence,
+            &state.settings,
             &state.exit,
         );
         let crate::app::input::precedence::InputLayer::Screen(page) = layer else {
@@ -1141,7 +1139,7 @@ impl App {
             &state.renderer,
             &state.frontend,
             &state.match_state,
-            &state.persistence,
+            &state.settings,
             &state.exit,
         );
         let screen = match layer {
@@ -1178,7 +1176,7 @@ impl App {
                     if let Some(step) = Self::handle_movies_credits_action(
                         &state.renderer.gpu,
                         &mut state.frontend,
-                        &state.persistence.options_profile,
+                        &state.settings,
                         crate::ui::movies_credits_shell::MoviesCreditsAction::MainMenu,
                     ) {
                         Self::apply_step(state, step);
@@ -1200,7 +1198,7 @@ impl App {
                     &state.process_assets,
                     &state.strings,
                     &state.audio,
-                    &state.persistence.options_profile,
+                    &state.settings,
                 );
             }),
             // VERA's campaign catalog closes on Escape; the retail campaign
@@ -1338,7 +1336,8 @@ impl App {
                 &mut state.process_assets,
                 &mut state.strings,
                 &mut state.audio,
-                &mut state.persistence,
+                &state.persistence,
+                &mut state.settings,
                 &state.startup,
             );
         }
@@ -1382,7 +1381,7 @@ impl App {
                 &state.process_assets,
                 &state.strings,
                 state.audio.launcher_audio_available(),
-                &state.persistence.options_profile,
+                &state.settings,
                 event,
                 screen,
             )
@@ -1415,7 +1414,7 @@ impl App {
                     &state.renderer,
                     &mut state.frontend,
                     &state.match_state,
-                    &state.persistence,
+                    &state.settings,
                     &state.exit,
                     event,
                 ) =>
@@ -1536,7 +1535,7 @@ impl App {
                         &state.renderer,
                         &mut state.frontend,
                         &mut state.process_assets,
-                        &mut state.persistence.options_profile,
+                        &mut state.settings,
                         key,
                     );
                 }
@@ -1606,7 +1605,7 @@ impl App {
         let typed_code = Self::handle_main_menu_typed_code_key(
             &mut state.frontend,
             &mut sounds,
-            &mut state.persistence.options_profile,
+            &mut state.settings,
             event,
         );
         play_ui_sounds(
@@ -1671,7 +1670,8 @@ impl App {
                         &state.process_assets,
                         &state.strings,
                         &mut state.audio,
-                        &mut state.persistence,
+                        &state.persistence,
+                        &mut state.settings,
                         &state.startup,
                     );
                 }
@@ -1701,7 +1701,8 @@ impl App {
                         &state.process_assets,
                         &state.strings,
                         &mut state.audio,
-                        &mut state.persistence,
+                        &state.persistence,
+                        &mut state.settings,
                         &state.startup,
                         crate::ui::shell::abort::AbortButton::Resume,
                     );
@@ -1742,7 +1743,8 @@ impl App {
                 &mut state.process_assets,
                 &mut state.strings,
                 &mut state.audio,
-                &mut state.persistence,
+                &state.persistence,
+                &mut state.settings,
                 &state.startup,
             );
         }
@@ -1810,7 +1812,7 @@ impl App {
                     &state.renderer,
                     &state.frontend.screen,
                     &mut state.match_state,
-                    &state.persistence,
+                    &state.settings,
                     lines,
                 ) {
                     return;
@@ -1819,13 +1821,13 @@ impl App {
                 // zooms the camera continuously, toward the point under the
                 // cursor. Over the sidebar and the bottom strip it keeps
                 // gamemd's native SidebarUp/SidebarDown routing.
-                if state.persistence.options_profile.mouse_wheel_zoom
+                if state.settings.mouse_wheel_zoom()
                     && crate::app::input::camera::cursor_over_battlefield(
                         &state.platform,
                         &state.renderer,
                         &state.frontend.screen,
                         &state.match_state,
-                        &state.persistence,
+                        &state.settings,
                     )
                 {
                     crate::app::input::camera::wheel_zoom(&mut state.match_state.input, lines);
@@ -1839,7 +1841,7 @@ impl App {
                         &state.renderer,
                         &state.frontend.screen,
                         &mut state.match_state,
-                        &state.persistence,
+                        &state.settings,
                         action,
                     );
                 }
@@ -1937,7 +1939,7 @@ impl App {
                     &state.process_assets,
                     &state.strings,
                     &mut state.audio,
-                    &state.persistence,
+                    &state.settings,
                 );
                 // A hidden replay-video run begins the same loading request
                 // from its session: the visible handoff must not install a
@@ -2005,7 +2007,7 @@ impl App {
                         &mut state.frontend,
                         &mut state.match_state,
                         &mut state.strings,
-                        &mut state.persistence,
+                        &mut state.settings,
                     );
                 }
                 if let Some(session) = self.hidden_run.as_mut()
@@ -2195,7 +2197,7 @@ impl ApplicationHandler for App {
                     &state.process_assets,
                     &state.strings,
                     &mut state.audio,
-                    &state.persistence,
+                    &state.settings,
                 );
                 state.platform.window.request_redraw();
             }
@@ -2477,7 +2479,7 @@ impl ApplicationHandler for App {
                         &state.renderer,
                         &state.frontend.screen,
                         &state.match_state,
-                        &state.persistence,
+                        &state.settings,
                     )
                 {
                     crate::app::input::camera::pinch_zoom(&mut state.match_state.input, factor);
@@ -2636,7 +2638,7 @@ impl ApplicationHandler for App {
                             &mut state.renderer,
                             &state.frontend,
                             &mut state.match_state,
-                            &state.persistence,
+                            &state.settings,
                             *button,
                             button_state.is_pressed(),
                         );
@@ -2701,7 +2703,7 @@ impl ApplicationHandler for App {
                             &state.process_assets,
                             &state.strings,
                             &mut state.audio,
-                            &state.persistence,
+                            &state.settings,
                             size,
                         );
                     } else {
@@ -2769,7 +2771,7 @@ impl ApplicationHandler for App {
                             &state.process_assets,
                             &state.strings,
                             &mut state.audio,
-                            &state.persistence,
+                            &state.settings,
                             size,
                         );
                     }
@@ -2896,7 +2898,7 @@ impl ApplicationHandler for App {
             &state.frontend,
             &mut state.match_state,
             &state.process_assets,
-            &state.persistence,
+            &state.settings,
             &mut state.startup,
             &state.exit,
             &event,
@@ -2944,7 +2946,7 @@ impl ApplicationHandler for App {
                         &state.process_assets,
                         &state.strings,
                         &mut state.audio,
-                        &state.persistence,
+                        &state.settings,
                         size,
                     );
                     // A resized window changes the rectangle the cursor is
@@ -3056,7 +3058,7 @@ impl ApplicationHandler for App {
                     &mut state.frontend,
                     &mut state.match_state,
                     &state.strings,
-                    &state.persistence,
+                    &state.settings,
                     &mut state.audio,
                     active,
                 );
@@ -3146,7 +3148,7 @@ impl ApplicationHandler for App {
                 if edge.is_pressed() {
                     state
                         .platform
-                        .relock_cursor_on_click(state.persistence.options_profile.lock_cursor);
+                        .relock_cursor_on_click(state.settings.lock_cursor());
                 }
                 Self::route_input(state, Input::Button(button, edge));
             }
@@ -3163,7 +3165,7 @@ impl ApplicationHandler for App {
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
-                &state.persistence.options_profile,
+                &state.settings,
                 path,
             ),
             WindowEvent::Ime(ime) => crate::app::input::ime::event(state, ime),
@@ -3294,7 +3296,7 @@ impl ApplicationHandler for App {
                 &mut state.platform,
                 &mut state.frontend,
                 &mut state.match_state.match_presentation,
-                &mut state.persistence.options_profile,
+                &mut state.settings,
             );
             // cursor lock: the OS drops the clip on focus loss /
             // Windows key, so re-assert the player's choice every frame while
@@ -3360,6 +3362,7 @@ impl ApplicationHandler for App {
                         &state.frontend.screen,
                         &mut state.match_state,
                         &mut state.persistence,
+                        &state.settings,
                         &state.audio,
                         &state.diag,
                         &state.process_assets,
@@ -3412,7 +3415,7 @@ impl ApplicationHandler for App {
                         &mut state.frontend,
                         &state.process_assets,
                         &state.strings,
-                        &state.persistence.options_profile,
+                        &state.settings,
                     )
                 },
                 #[cfg(any(
@@ -3431,7 +3434,7 @@ impl ApplicationHandler for App {
                         &state.process_assets,
                         &state.strings,
                         &mut state.audio,
-                        &state.persistence,
+                        &state.settings,
                         &mut state.exit,
                     )
                 },
@@ -3448,7 +3451,7 @@ impl ApplicationHandler for App {
                         &state.renderer,
                         &mut state.frontend,
                         &state.match_state,
-                        &state.persistence,
+                        &state.settings,
                         &state.exit,
                     )
                 },
@@ -3481,7 +3484,7 @@ impl ApplicationHandler for App {
                         crate::app::map_picture::poll_helper(
                             &state.platform,
                             &mut state.frontend,
-                            &state.persistence,
+                            &state.settings,
                         )
                     }
                     #[cfg(not(target_os = "android"))]
@@ -3489,7 +3492,7 @@ impl ApplicationHandler for App {
                         crate::app::map_picture::poll(
                             &state.platform,
                             &mut state.frontend,
-                            &state.persistence,
+                            &state.settings,
                         )
                     }
                 },
@@ -3501,7 +3504,7 @@ impl ApplicationHandler for App {
                         &state.match_state,
                         &state.process_assets,
                         &state.strings,
-                        &state.persistence,
+                        &state.settings,
                         &state.startup,
                         &state.exit,
                     )

@@ -6,7 +6,6 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
 use crate::app::persistence::SaveRepository;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
@@ -131,7 +130,7 @@ impl App {
         renderer: &RendererState,
         frontend: &FrontendState,
         match_state: &MatchState,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
         exit: &ProcessExit,
     ) -> Option<crate::ui::shell::geom::RectPx> {
         use crate::app::input::precedence::{InputLayer, ScreenPage};
@@ -141,7 +140,7 @@ impl App {
                 renderer,
                 frontend,
                 match_state,
-                persistence,
+                settings,
                 exit,
             ),
             InputLayer::Screen(ScreenPage::NetworkSetup | ScreenPage::Skirmish)
@@ -170,7 +169,7 @@ impl App {
             &state.renderer,
             &mut state.frontend,
             &state.match_state,
-            &state.persistence,
+            &state.settings,
             &state.exit,
             vera20k_gui::InputEvent::Key(vera20k_gui::Key::Backspace),
         )
@@ -183,7 +182,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
         exit: &ProcessExit,
         text: &str,
     ) -> bool {
@@ -193,7 +192,7 @@ impl App {
             renderer,
             frontend,
             match_state,
-            persistence,
+            settings,
             exit,
             vera20k_gui::InputEvent::Text(text),
         )
@@ -207,7 +206,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
         exit: &ProcessExit,
         event: vera20k_gui::InputEvent,
     ) -> bool {
@@ -216,7 +215,7 @@ impl App {
             renderer,
             frontend,
             match_state,
-            persistence,
+            settings,
             exit,
         )
         .is_none()
@@ -384,7 +383,7 @@ impl App {
     ) -> bool {
         let yr_original_style = options_profile.plays_yr_original_style();
         // VERA: the wide pages' art comes and goes with `[VERA] WideMainMenu=`.
-        let wide = options_profile.wide_main_menu;
+        let wide = options_profile.wide_main_menu();
         if frontend
             .skirmish_shell_chrome
             .as_ref()
@@ -502,14 +501,13 @@ impl App {
     /// VERA's Switch Layout: the wide page's map preview goes between large
     /// under the player rows and the right panel, and VERA.INI keeps it.
     fn switch_skirmish_layout(state: &mut AppState) {
-        let profile = &mut state.persistence.options_profile;
-        profile.skirmish_panel_map = !profile.skirmish_panel_map;
-        crate::app::persistence::options::persist_options_profile(&state.platform, profile);
+        state.settings.switch_skirmish_layout();
+        crate::app::persistence::options::persist_options_profile(&state.platform, &state.settings);
         // The next press already finds the new page.
         crate::app::frontend::shell_layout::sync_skirmish_wide(
             &state.renderer,
             &mut state.frontend,
-            &state.persistence.options_profile,
+            &state.settings,
         );
         state.platform.window.request_redraw();
     }
@@ -523,9 +521,9 @@ impl App {
         use crate::ui::skirmish_shell::game_options::{GameOptionsBox, MatchRules};
         let profile = options_profile;
         let rules = MatchRules {
-            superweapon_limit: profile.superweapon_limit,
-            terrain_deformation: profile.terrain_deformation,
-            skirmish_cheats: profile.skirmish_cheats,
+            superweapon_limit: profile.superweapon_limit(),
+            terrain_deformation: profile.terrain_deformation(),
+            skirmish_cheats: profile.skirmish_cheats(),
             session: skirmish_shell.session,
             short_game: skirmish_shell.short_game,
         };
@@ -539,7 +537,7 @@ impl App {
         platform: &PlatformState,
         frontend: &mut FrontendState,
         process_assets: &mut ProcessAssets,
-        options_profile: &mut RetailOptionsProfile,
+        settings: &mut RetailOptionsProfile,
     ) {
         let shell = &mut frontend.skirmish_shell_state;
         let Some(open) = shell.game_options.take() else {
@@ -554,20 +552,22 @@ impl App {
         // Game unticking Bases may have unticked.
         shell.session = rules.session;
         shell.short_game = rules.short_game;
-        let profile = &mut *options_profile;
-        let shared_rules_changed = (profile.superweapon_limit, profile.terrain_deformation)
+        let shared_rules_changed = (settings.superweapon_limit(), settings.terrain_deformation())
             != (rules.superweapon_limit, rules.terrain_deformation);
+        let changed = shared_rules_changed || settings.skirmish_cheats() != rules.skirmish_cheats;
+        settings.keep_skirmish_rules(
+            rules.superweapon_limit,
+            rules.terrain_deformation,
+            rules.skirmish_cheats,
+        );
         if shared_rules_changed {
-            profile.superweapon_limit = rules.superweapon_limit;
-            profile.terrain_deformation = rules.terrain_deformation;
             // The next offline game reads them, and a room's host starts
             // its room with them.
             process_assets.set_superweapon_limit(i32::from(rules.superweapon_limit));
             process_assets.set_terrain_deformation(rules.terrain_deformation);
         }
-        if shared_rules_changed || profile.skirmish_cheats != rules.skirmish_cheats {
-            profile.skirmish_cheats = rules.skirmish_cheats;
-            crate::app::persistence::options::persist_options_profile(platform, options_profile);
+        if changed {
+            crate::app::persistence::options::persist_options_profile(platform, settings);
         }
         // The pointer still reads as over the box's opener (its release may not
         // have reached the page), so clear the help line directly rather than
@@ -588,7 +588,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &mut ProcessAssets,
-        options_profile: &mut RetailOptionsProfile,
+        settings: &mut RetailOptionsProfile,
         key: vera20k_gui::Key,
     ) {
         use crate::ui::skirmish_shell::game_options;
@@ -600,7 +600,7 @@ impl App {
             key,
         );
         if close {
-            Self::close_skirmish_game_options(platform, frontend, process_assets, options_profile);
+            Self::close_skirmish_game_options(platform, frontend, process_assets, settings);
         }
     }
 
@@ -612,7 +612,7 @@ impl App {
         process_assets: &mut ProcessAssets,
         strings: &Strings,
         sounds: &mut UiSounds,
-        options_profile: &mut RetailOptionsProfile,
+        settings: &mut RetailOptionsProfile,
         at: Pointer,
     ) -> bool {
         use crate::ui::skirmish_shell::game_options;
@@ -631,7 +631,7 @@ impl App {
         );
         sounds.extend(cues.into_iter().map(UiSound::from));
         if close {
-            Self::close_skirmish_game_options(platform, frontend, process_assets, options_profile);
+            Self::close_skirmish_game_options(platform, frontend, process_assets, settings);
         }
         platform.window.request_redraw();
         if at != Pointer::Down {
@@ -656,7 +656,7 @@ impl App {
             frontend.scenario_catalog.shell_maps(),
             &frontend.skirmish_modes,
             crate::ui::skirmish_shell::start_skips_side_gates(
-                options_profile.solo_skirmish,
+                options_profile.solo_skirmish(),
                 frontend.frontend_rules.as_ref(),
             ),
         ) {
@@ -1130,11 +1130,11 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
         exit: &ProcessExit,
     ) -> Option<Instant> {
         use crate::app::input::precedence::{InputLayer, ScreenPage, input_layer};
-        if input_layer(platform, renderer, frontend, match_state, persistence, exit)
+        if input_layer(platform, renderer, frontend, match_state, settings, exit)
             != InputLayer::Screen(ScreenPage::Skirmish)
         {
             return None;
@@ -1484,7 +1484,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
         exit: &ProcessExit,
         event: &winit::event::KeyEvent,
     ) -> bool {
@@ -1498,7 +1498,7 @@ impl App {
                 renderer,
                 frontend,
                 match_state,
-                persistence,
+                settings,
                 exit,
                 backspace,
             );
@@ -1510,7 +1510,7 @@ impl App {
                 renderer,
                 frontend,
                 match_state,
-                persistence,
+                settings,
                 exit,
                 typed,
             )
@@ -1959,7 +1959,7 @@ impl App {
                     &mut state.process_assets,
                     &state.strings,
                     &mut sounds,
-                    &mut state.persistence.options_profile,
+                    &mut state.settings,
                     at,
                 );
                 play_ui_sounds(
@@ -2249,7 +2249,7 @@ impl App {
                 &mut state.process_assets,
                 &state.strings,
                 &mut sounds,
-                &state.persistence.options_profile,
+                &state.settings,
                 Pointer::Down,
             );
             play_ui_sounds(
@@ -2286,7 +2286,7 @@ impl App {
             &mut state.process_assets,
             &state.strings,
             &mut sounds,
-            &state.persistence.options_profile,
+            &state.settings,
             Pointer::Down,
         );
         play_ui_sounds(
@@ -2345,7 +2345,7 @@ impl App {
             &mut state.process_assets,
             &state.strings,
             &mut sounds,
-            &state.persistence.options_profile,
+            &state.settings,
             Pointer::Up,
         );
         play_ui_sounds(
@@ -2393,7 +2393,7 @@ impl App {
                 &mut state.process_assets,
                 &state.strings,
                 &mut sounds,
-                &state.persistence.options_profile,
+                &state.settings,
                 Pointer::Move,
             );
             play_ui_sounds(

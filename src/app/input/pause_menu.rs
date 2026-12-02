@@ -119,9 +119,9 @@ fn refit_match(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
-    App::sync_zoom_pass(platform, renderer, &persistence.options_profile);
+    App::sync_zoom_pass(platform, renderer, settings);
     crate::app::presentation::sidebar_render::refresh_sidebar_projection(
         platform,
         renderer,
@@ -131,7 +131,7 @@ fn refit_match(
         process_assets,
         strings,
         audio,
-        persistence,
+        settings,
     );
 }
 
@@ -159,14 +159,14 @@ pub(crate) fn current_layout(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Option<PauseMenuLayout> {
     let shell = crate::app::frontend::skirmish_shell_render::current_in_game_shell_layout(
         platform,
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
     )?;
     let mut layout = pause_menu_layout(
         shell.width,
@@ -208,7 +208,7 @@ pub(crate) fn options_page_layout(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Option<LauncherOptionsLayout> {
     let page = match_state.match_presentation.options_page.as_ref()?;
     let shell = crate::app::frontend::skirmish_shell_render::current_in_game_shell_layout(
@@ -216,10 +216,10 @@ pub(crate) fn options_page_layout(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
     )?;
-    let battle = App::match_zoom_geometry(platform, &renderer.gpu, &persistence.options_profile);
-    let menu = current_layout(platform, renderer, frontend, match_state, persistence)?;
+    let battle = App::match_zoom_geometry(platform, &renderer.gpu, settings);
+    let menu = current_layout(platform, renderer, frontend, match_state, settings)?;
     Some(
         LauncherOptionsLayout::in_game(
             (shell.width, shell.height),
@@ -246,7 +246,8 @@ fn run_options_page(
     process_assets: &mut ProcessAssets,
     strings: &mut Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
 ) {
     let Some(page) = match_state.match_presentation.options_page.as_mut() else {
@@ -290,7 +291,7 @@ fn run_options_page(
         process_assets,
         strings,
         audio,
-        persistence,
+        settings,
         output.cues,
         output.events,
     );
@@ -304,7 +305,7 @@ fn run_options_page(
             process_assets,
             strings,
             audio,
-            persistence,
+            settings,
         );
     }
     if language {
@@ -325,6 +326,7 @@ fn run_options_page(
             strings,
             audio,
             persistence,
+            settings,
             startup,
             crate::ui::shell::keyboard::KeyboardParent::GameControls,
         ),
@@ -337,6 +339,7 @@ fn run_options_page(
             strings,
             audio,
             persistence,
+            settings,
             startup,
         ),
         _ => {}
@@ -354,6 +357,7 @@ fn run_options_page(
             strings,
             audio,
             persistence,
+            settings,
             startup,
             PauseMenuButton::Resume,
         );
@@ -366,7 +370,7 @@ fn run_options_page(
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
         );
         play_ui_sounds(
             frontend,
@@ -390,11 +394,12 @@ fn options_page_pointer(
     process_assets: &mut ProcessAssets,
     strings: &mut Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
     pressed: Option<bool>,
 ) -> bool {
-    let Some(layout) = options_page_layout(platform, renderer, frontend, match_state, persistence)
+    let Some(layout) = options_page_layout(platform, renderer, frontend, match_state, settings)
     else {
         return false;
     };
@@ -403,7 +408,7 @@ fn options_page_pointer(
         renderer,
         &frontend.screen,
         match_state,
-        persistence,
+        settings,
     );
     let Some(page) = match_state.match_presentation.options_page.as_mut() else {
         return false;
@@ -424,6 +429,7 @@ fn options_page_pointer(
         strings,
         audio,
         persistence,
+        settings,
         startup,
     );
     was_taken || match_state.match_presentation.options_page.is_none()
@@ -452,7 +458,8 @@ pub(crate) fn close_options_list(
     process_assets: &mut ProcessAssets,
     strings: &mut Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
 ) -> bool {
     let closed = match_state
@@ -471,6 +478,7 @@ pub(crate) fn close_options_list(
             strings,
             audio,
             persistence,
+            settings,
             startup,
         );
     }
@@ -587,7 +595,7 @@ pub(crate) fn chat_command(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     want: bool,
 ) {
     let paused = live_pause(match_state).is_some_and(|pause| pause.paused);
@@ -603,7 +611,7 @@ pub(crate) fn chat_command(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             &crate::i18n::tr(label),
         );
     }
@@ -684,7 +692,8 @@ pub(crate) fn on_close(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
 ) {
     close_page(
@@ -696,6 +705,7 @@ pub(crate) fn on_close(
         strings,
         audio,
         persistence,
+        settings,
         startup,
         true,
     );
@@ -713,7 +723,8 @@ pub(crate) fn on_match_end(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
 ) {
     close_page(
@@ -725,6 +736,7 @@ pub(crate) fn on_match_end(
         strings,
         audio,
         persistence,
+        settings,
         startup,
         false,
     );
@@ -738,7 +750,8 @@ fn close_page(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
     apply_speed: bool,
 ) {
@@ -765,10 +778,10 @@ fn close_page(
     if let Some(stored) = speed {
         let options = &mut match_state.match_presentation.in_game_options;
         options.game_speed = u32::try_from(stored).unwrap_or(0);
-        persistence.options_profile.game_speed = stored;
+        settings.choose_game_speed(stored);
         crate::app::persistence::options::apply_in_game_speed(match_state);
     }
-    if speed.is_some() || !page.untouched(&persistence.options_profile) {
+    if speed.is_some() || !page.untouched(settings) {
         App::commit_in_game_options_page(
             platform,
             renderer,
@@ -778,6 +791,7 @@ fn close_page(
             strings,
             audio,
             persistence,
+            settings,
             startup,
             page.dialog,
             page.opened,
@@ -887,11 +901,11 @@ pub(crate) fn sync(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     states: &[PauseMenuButtonState; 8],
 ) -> Option<(PauseMenuLayout, Option<LauncherOptionsLayout>)> {
-    let layout = current_layout(platform, renderer, frontend, match_state, persistence)?;
-    let page_layout = options_page_layout(platform, renderer, frontend, match_state, persistence);
+    let layout = current_layout(platform, renderer, frontend, match_state, settings)?;
+    let page_layout = options_page_layout(platform, renderer, frontend, match_state, settings);
     if let (Some(page_layout), Some(page)) = (
         &page_layout,
         match_state.match_presentation.options_page.as_mut(),
@@ -921,12 +935,12 @@ pub(super) fn pointer(
     process_assets: &mut ProcessAssets,
     strings: &mut Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
     down: Option<bool>,
 ) {
-    let Some(layout) = current_layout(platform, renderer, frontend, match_state, persistence)
-    else {
+    let Some(layout) = current_layout(platform, renderer, frontend, match_state, settings) else {
         return;
     };
     if options_page_pointer(
@@ -939,6 +953,7 @@ pub(super) fn pointer(
         strings,
         audio,
         persistence,
+        settings,
         startup,
         down,
     ) {
@@ -952,7 +967,7 @@ pub(super) fn pointer(
         renderer,
         &frontend.screen,
         match_state,
-        persistence,
+        settings,
         down,
     );
     let ui = &mut match_state.match_presentation.dialog_ui;
@@ -995,6 +1010,7 @@ pub(super) fn pointer(
                         strings,
                         audio,
                         persistence,
+                        settings,
                         startup,
                         button,
                     );
@@ -1035,7 +1051,8 @@ fn activate(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
     button: PauseMenuButton,
 ) {
@@ -1057,7 +1074,7 @@ fn activate(
                 match_state,
                 strings,
                 &mut sounds,
-                persistence,
+                settings,
             );
             play_ui_sounds(
                 frontend,
@@ -1075,6 +1092,7 @@ fn activate(
                 strings,
                 audio,
                 persistence,
+                settings,
                 startup,
                 InGameMenuState::Closed,
             )
@@ -1097,6 +1115,7 @@ fn activate(
                     strings,
                     audio,
                     persistence,
+                    settings,
                     startup,
                 );
             } else {
@@ -1109,6 +1128,7 @@ fn activate(
                     strings,
                     audio,
                     persistence,
+                    settings,
                     startup,
                     InGameMenuState::AbortConfirm,
                 )
@@ -1123,6 +1143,7 @@ fn activate(
             strings,
             audio,
             persistence,
+            settings,
             startup,
             SavedSeedMode::Load,
         ),
@@ -1135,6 +1156,7 @@ fn activate(
             strings,
             audio,
             persistence,
+            settings,
             startup,
             SavedSeedMode::Save,
         ),
@@ -1147,6 +1169,7 @@ fn activate(
             strings,
             audio,
             persistence,
+            settings,
             startup,
             SavedSeedMode::Delete,
         ),
@@ -1163,6 +1186,7 @@ fn activate(
             strings,
             audio,
             persistence,
+            settings,
             startup,
             crate::ui::shell::keyboard::KeyboardParent::GameControls,
         ),
@@ -1231,7 +1255,7 @@ fn resume_internet_events(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     let local_defeated = match_state
         .sim_runtime
@@ -1273,7 +1297,7 @@ fn resume_internet_events(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             &owner,
             crate::sim::command::Command::SetLatencyFudge { value },
         );
@@ -1287,7 +1311,7 @@ fn resume_internet_events(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             &owner,
             crate::sim::command::Command::LiveGameSpeed { speed: speed as u8 },
         );
@@ -1302,7 +1326,9 @@ mod tests {
     /// capture's stand-in options, for one, must never reach the file.
     #[test]
     fn only_a_moved_control_or_live_change_commits_the_page() {
-        use crate::ui::main_menu_dialogs::options::{LauncherOptionsLabels, LauncherTrackbarId};
+        use crate::ui::main_menu_dialogs::options::{
+            LauncherCheckboxId, LauncherOptionsLabels, LauncherTrackbarId,
+        };
         let profile = RetailOptionsProfile::default();
         let dialog = crate::app::persistence::options::launcher::launcher_dialog_from_profile(
             &profile,
@@ -1336,10 +1362,8 @@ mod tests {
         page.dialog.select_category(Category::Display);
         assert!(page.untouched(&profile), "a page only shows other controls");
 
-        let live = RetailOptionsProfile {
-            shift_queue: !profile.shift_queue,
-            ..profile.clone()
-        };
+        let mut live = profile.clone();
+        live.tick_box(LauncherCheckboxId::ShiftQueue, !profile.shift_queue());
         assert!(!page.untouched(&live), "a list or box that applies at once");
 
         let row = |row| crate::ui::shell::geom::RectPx::new(653, 227 + row * 25, 125, 25);

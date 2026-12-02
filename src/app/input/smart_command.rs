@@ -18,7 +18,7 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::input::commands::{preferred_local_owner_name, schedule_command};
 use crate::app::input::dispatch::selected_stable_ids_in_order;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
@@ -631,7 +631,7 @@ pub(crate) fn hotkey_pressed(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     if !match_state.session_mode().is_single_player() {
         return;
@@ -670,7 +670,7 @@ pub(crate) fn hotkey_pressed(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             &owner,
             order,
         );
@@ -683,7 +683,7 @@ pub(crate) fn hotkey_pressed(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         count,
     );
     log::info!("Smart command: issued {count} orders");

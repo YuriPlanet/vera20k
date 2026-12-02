@@ -15,7 +15,7 @@ use crate::app::input::chrome_input::{
 };
 use crate::app::input::cursor::CursorVisibility;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::sidebar_render::{current_sidebar_side, current_sidebar_view};
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::presentation::text_hud::{self, TextHud};
@@ -104,7 +104,7 @@ pub(crate) fn on_mouse_move(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     let now = now_ms(diag, match_state);
     if match_state.paused() || frontend.keyboard_dialog.is_some() {
@@ -122,7 +122,7 @@ pub(crate) fn on_mouse_move(
             frontend,
             match_state,
             strings,
-            persistence,
+            settings,
             TextDemand::At(x, y),
         );
         match_state
@@ -139,7 +139,7 @@ pub(crate) fn on_mouse_move(
                 frontend,
                 match_state,
                 strings,
-                persistence,
+                settings,
                 TextDemand::At(x, y),
             );
         }
@@ -185,7 +185,7 @@ pub(crate) fn update(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> u64 {
     let now = now_ms(diag, match_state);
     if frontend.screen == GameScreen::InGame
@@ -198,7 +198,7 @@ pub(crate) fn update(
             frontend,
             match_state,
             strings,
-            persistence,
+            settings,
             TextDemand::Pass(now),
         );
     } else {
@@ -572,7 +572,7 @@ pub(crate) fn answer_kept_tactical_tip(
     frontend: &FrontendState,
     match_state: &MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     let input = &match_state.input;
     let tips = &match_state.match_presentation.tooltips;
@@ -588,7 +588,7 @@ pub(crate) fn answer_kept_tactical_tip(
                 renderer,
                 &frontend.screen,
                 &match_state.match_presentation,
-                persistence,
+                settings,
             ),
         )
     {
@@ -606,14 +606,14 @@ fn tactical_tip_rect(
     renderer: &RendererState,
     screen: &GameScreen,
     presentation: &MatchPresentationState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> TipRect {
     let (x, y, width, height) = crate::app::input::camera::tactical_viewport_px(
         platform,
         renderer,
         screen,
         presentation,
-        persistence,
+        settings,
     );
     TipRect::new(x as i32, y as i32, width as i32, height as i32)
 }
@@ -764,7 +764,7 @@ fn sync_in_game_regions(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     demand: TextDemand,
 ) {
     let regions = in_game_regions(
@@ -773,7 +773,7 @@ fn sync_in_game_regions(
         frontend,
         match_state,
         strings,
-        persistence,
+        settings,
         demand,
     );
     match_state
@@ -792,7 +792,7 @@ fn in_game_regions(
     frontend: &FrontendState,
     match_state: &MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     demand: TextDemand,
 ) -> Vec<TipRegion> {
     let Some(view) = current_sidebar_view(&match_state.match_presentation) else {
@@ -810,7 +810,7 @@ fn in_game_regions(
     };
     let frame = crate::app::state::sidebar_frame(
         platform,
-        persistence,
+        settings,
         renderer,
         &frontend.screen,
         &match_state.match_presentation.sidebar_layout_spec,
@@ -827,7 +827,7 @@ fn in_game_regions(
             renderer,
             &frontend.screen,
             &match_state.match_presentation,
-            persistence,
+            settings,
         ),
         &|| {
             dynamic_tip_text(cursor, || {
@@ -935,7 +935,7 @@ fn in_game_regions(
             renderer,
             frontend,
             match_state,
-            persistence,
+            settings,
         ),
     ) {
         regions.push(region(

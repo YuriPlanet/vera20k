@@ -162,7 +162,7 @@ pub(crate) fn install_world_presentation(
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &mut crate::app::strings::Strings,
-    persistence: &crate::app::persistence::PersistenceState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     map: MapPresentationInputs,
     assets: init::PresentationLoadAssets,
 ) {
@@ -239,8 +239,8 @@ pub(crate) fn install_world_presentation(
     // the window; the original keeps the Options page's shape.
     #[cfg(target_os = "android")]
     {
-        crate::touch_hud::set_enabled(persistence.options_profile.touch_controls);
-        crate::app::App::sync_zoom_pass(platform, renderer, &persistence.options_profile);
+        crate::touch_hud::set_enabled(settings.touch_controls());
+        crate::app::App::sync_zoom_pass(platform, renderer, settings);
     }
     // The side's layout, the mod's with the player's own over it, sizes the
     // sidebar, and with it the battlefield, from the world's first frame.
@@ -248,7 +248,7 @@ pub(crate) fn install_world_presentation(
         platform,
         frontend,
         match_state,
-        persistence,
+        settings,
         assets.match_layout_ini,
     );
     #[cfg(feature = "phobos")]
@@ -324,11 +324,11 @@ pub(crate) fn install_world_presentation(
     match_state.match_presentation.relation_color_map = None;
     // VERA's Super Weapon Building Timers start from the saved switch; a
     // match's own hotkey flips it from there.
-    let saved_timers = persistence.options_profile.superweapon_building_timers;
+    let saved_timers = settings.superweapon_building_timers();
     match_state.match_presentation.superweapon_building_timers = saved_timers;
     // VERA's Convenience Help starts each scenario from the saved switch too;
     // Ctrl+Alt+H flips it from there and writes it back to the profile.
-    let help = persistence.options_profile.convenience_help;
+    let help = settings.convenience_help();
     match_state.match_presentation.convenience_help = help;
     match_state.sim_runtime.show_status_rows(help);
     match_state.match_presentation.house_roster = map.house_roster;
@@ -635,7 +635,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         &state.process_assets,
         &state.strings,
         &mut state.audio,
-        &state.persistence,
+        &state.settings,
         wall_ms,
     );
     crate::app::chrono_screen::retire(
@@ -756,7 +756,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         &mut state.match_state,
         &state.process_assets,
         &mut state.strings,
-        &state.persistence,
+        &state.settings,
         MapPresentationInputs {
             campaign_names: result.scenario.campaign_names,
             basic: result.scenario.basic,
@@ -830,14 +830,14 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             &state.renderer,
             &state.frontend.screen,
             &state.match_state.match_presentation,
-            &state.persistence,
+            &state.settings,
         );
     let (centring_width, centring_height) = crate::app::input::camera::tactical_centring_size(
         &state.platform,
         &state.renderer,
         &state.frontend.screen,
         &state.match_state.match_presentation,
-        &state.persistence,
+        &state.settings,
     );
     let (camera_x, camera_y) = crate::app::input::camera::tactical_camera_top_left(
         (
@@ -861,7 +861,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         &state.renderer,
         &state.frontend.screen,
         &mut state.match_state,
-        &state.persistence,
+        &state.settings,
         result.scenario.opening_view_cell,
     );
     state.match_state.input.reset_targeting_for_new_world();
@@ -894,7 +894,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         &mut state.match_state,
         &state.strings,
         &mut sounds,
-        &state.persistence,
+        &state.settings,
     );
     crate::app::input::messages::post_art_problems(
         &state.platform,
@@ -904,7 +904,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         &mut state.match_state,
         &state.strings,
         &mut sounds,
-        &state.persistence,
+        &state.settings,
     );
     play_ui_sounds(
         &state.frontend,
@@ -1126,7 +1126,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         &state.process_assets,
         &state.strings,
         &mut state.audio,
-        &state.persistence,
+        &state.settings,
     );
 }
 

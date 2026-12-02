@@ -156,7 +156,7 @@ matrices as its selection model.
 | Profile field / default / read / write | `src/app/persistence/options_profile.rs:173-177`, `:336`, `:582-586`, `:717-796` |
 | **Fixed-size array** | `options_profile.rs:363-371`: `vera: [...; 31]`, key appended last |
 | Event chain | `src/app/persistence/options/launcher.rs:24-66`, `:101-148`, `:157-234`; `src/app/shell_main_menu.rs:86-242` |
-| Per-frame accessor | `src/app/state.rs:62-66` (`health_bar_mode()` is the template) |
+| Per-frame accessor | `RetailOptionsProfile::color_vision_matrix` in `src/app/persistence/options_profile.rs` (`health_bar_mode()` is the template) |
 | i18n | `src/i18n/vera20k.*.ini` (10 files); 7 new keys (label, help, 5 rows); `VERA:` prefix; `src/i18n/mod.rs:1426-1432` fails if a language is missing one |
 
 Two non-obvious constraints found while checking the code:
@@ -223,7 +223,7 @@ repainted synchronously, outside the frame loop: `pump/render.rs`
 (`render_and_present`) each acquire a frame, submit and call `output.present`
 themselves. A filter attached only to `frame.rs` therefore showed uncorrected
 colours for the whole load. `GpuContext` owns the filter and publishes the matrix once per frame
-(`PersistenceState::color_vision_matrix`); all five present paths call
+(`RetailOptionsProfile::color_vision_matrix`); all five present paths call
 `gpu.encode_color_vision(...)` before their `submit`. Startup publishes the
 persisted mode before the first splash, since no `AppState` exists yet, and
 `Off` still skips all GPU work. The test
@@ -281,7 +281,7 @@ All of it is VERA-only presentation code:
   / splash present paths encode the same published matrix.
 - Settings: `ColorVisionMode` enum + `Setting::List` on the Display page,
   `[VERA] ColorVisionMode=`, the launcher event chain, a per-frame accessor
-  in `app/state.rs`, and 7 new `VERA:ColorVision*` keys in all 10 language
+  on the options profile, and 7 new `VERA:ColorVision*` keys in all 10 language
   files. `docs/index.md` links this file as a feature doc.
 - Map-load repaints bypass the frame loop, so all five present paths now
   share `GpuContext::encode_color_vision`, pinned by a source guard.

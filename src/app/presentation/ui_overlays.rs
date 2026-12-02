@@ -8,7 +8,7 @@ use crate::app::input::cursor::{
 };
 use crate::app::input::entity_pick::HoverObject;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::frame::{ObjectRecord, PresentationFrame};
 use crate::app::presentation::instances::in_view;
 use crate::app::presentation::state::MatchPresentationState;
@@ -1097,7 +1097,7 @@ pub(crate) fn build_control_group_status_instances(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     local_owner: Option<&str>,
     hovered_entity_id: Option<u64>,
     sw: f32,
@@ -1120,7 +1120,7 @@ pub(crate) fn build_control_group_status_instances(
             renderer,
             &frontend.screen,
             &match_state.match_presentation,
-            persistence,
+            settings,
         );
     let zoom = match_state.input.zoom_level;
     let tactical_clip = [
@@ -1479,7 +1479,7 @@ pub(crate) fn build_building_status_instances(
     frontend: &FrontendState,
     match_state: &MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     body_opportunities: &BTreeSet<u64>,
 ) -> BuildingStatusTextInstances {
     let (Some(runtime), Some(rules), Some(csf)) = (
@@ -1505,7 +1505,7 @@ pub(crate) fn build_building_status_instances(
         renderer,
         &frontend.screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     let zoom = match_state.input.zoom_level;
     build_building_status_render_instances(
@@ -3235,18 +3235,12 @@ fn active_cursor_id(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     targets: &CursorTargets,
 ) -> Option<CursorId> {
     match_state.match_presentation.software_cursor.as_ref()?;
-    let kind = current_cursor_feedback_kind(
-        platform,
-        renderer,
-        frontend,
-        match_state,
-        persistence,
-        targets,
-    );
+    let kind =
+        current_cursor_feedback_kind(platform, renderer, frontend, match_state, settings, targets);
     match_state.input.note_shown_cursor(kind);
     let id: CursorId = kind
         .and_then(cursor_id_for_feedback)
@@ -3269,7 +3263,7 @@ pub(crate) fn shown_cursor_id(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Option<CursorId> {
     let targets = CursorTargets::read(platform, frontend, match_state);
     active_cursor_id(
@@ -3277,7 +3271,7 @@ pub(crate) fn shown_cursor_id(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
         &targets,
     )
 }
@@ -3289,15 +3283,10 @@ pub(crate) fn static_default_cursor(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> bool {
-    if !crate::app::state::use_software_cursor(
-        platform,
-        renderer,
-        frontend,
-        match_state,
-        persistence,
-    ) {
+    if !crate::app::state::use_software_cursor(platform, renderer, frontend, match_state, settings)
+    {
         return false;
     }
     let targets = CursorTargets::read(platform, frontend, match_state);
@@ -3306,7 +3295,7 @@ pub(crate) fn static_default_cursor(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
         &targets,
     )
     .is_some_and(|id| {
@@ -3330,27 +3319,16 @@ pub(crate) fn build_software_cursor_instances(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     targets: &CursorTargets,
 ) -> (Vec<SpriteInstance>, Option<SoftwareCursorDraw>) {
-    if !crate::app::state::use_software_cursor(
-        platform,
-        renderer,
-        frontend,
-        match_state,
-        persistence,
-    ) || !match_state.input.cursor_visibility.is_visible()
+    if !crate::app::state::use_software_cursor(platform, renderer, frontend, match_state, settings)
+        || !match_state.input.cursor_visibility.is_visible()
     {
         return (Vec::new(), None);
     }
-    let Some(id) = active_cursor_id(
-        platform,
-        renderer,
-        frontend,
-        match_state,
-        persistence,
-        targets,
-    ) else {
+    let Some(id) = active_cursor_id(platform, renderer, frontend, match_state, settings, targets)
+    else {
         return (Vec::new(), None);
     };
     let Some(sequence) = loaded_cursor_sequence(&match_state.match_presentation, id) else {
@@ -3367,7 +3345,7 @@ pub(crate) fn build_software_cursor_instances(
             renderer,
             frontend,
             match_state,
-            persistence,
+            settings,
         )
         .is_some()
     {

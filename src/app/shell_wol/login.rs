@@ -62,7 +62,7 @@ pub(super) fn open(
     options_profile: &RetailOptionsProfile,
 ) {
     let remembered = super::live_service::remembered_name(frontend.wol.as_ref(), game_config);
-    let last = &options_profile.online_name;
+    let last = options_profile.online_name();
     let Some(visit) = frontend.wol.as_mut() else {
         return;
     };
@@ -75,7 +75,7 @@ pub(super) fn open(
     };
     let online = visit.provider == super::WolProvider::Online;
     let login = if online {
-        WolLoginState::open_online(cx, remembered.as_deref(), Some(last.as_str()))
+        WolLoginState::open_online(cx, remembered.as_deref(), Some(last))
     } else {
         WolLoginState::open(cx)
     };

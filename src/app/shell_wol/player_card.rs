@@ -243,16 +243,14 @@ fn open_countries(frontend: &mut FrontendState, strings: &Strings, gpu: &GpuCont
 fn choose_country(
     frontend: &mut FrontendState,
     game_config: Option<&GameConfig>,
-    options_profile: &mut RetailOptionsProfile,
+    settings: &mut RetailOptionsProfile,
     locale: i32,
 ) {
-    if options_profile.online_locale != locale {
-        options_profile.online_locale = locale;
-        if let Some(config) = game_config
-            && let Err(error) = options_profile.commit_online_locale(config.paths.settings_dir())
-        {
-            log::warn!("Could not save the online country: {error}");
-        }
+    if settings.choose_online_locale(locale)
+        && let Some(config) = game_config
+        && let Err(error) = settings.commit_online_locale(config.paths.settings_dir())
+    {
+        log::warn!("Could not save the online country: {error}");
     }
     super::service::send_locale(frontend, locale);
 }
@@ -261,11 +259,11 @@ fn choose_country(
 pub(super) fn country_picked(
     frontend: &mut FrontendState,
     game_config: Option<&GameConfig>,
-    options_profile: &mut RetailOptionsProfile,
+    settings: &mut RetailOptionsProfile,
     row: usize,
 ) {
     if let Some(locale) = card_ui(frontend.wol.as_ref()).and_then(|ui| ui.country_locale(row)) {
-        choose_country(frontend, game_config, options_profile, locale);
+        choose_country(frontend, game_config, settings, locale);
     }
 }
 

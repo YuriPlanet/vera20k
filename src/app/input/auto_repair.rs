@@ -98,7 +98,7 @@ fn start_sounds(sim: &Simulation, rules: &RuleSet, building: u64) -> Vec<QuietSo
 /// Once per logic frame: every [`CHECK_INTERVAL`] frames, while the option is
 /// on, send the Repair order to the local player's buildings that want it.
 pub(crate) fn frame_pass(match_state: &mut MatchState, options_profile: &RetailOptionsProfile) {
-    if !options_profile.auto_repair {
+    if !options_profile.auto_repair() {
         match_state.input.auto_repair.sent.clear();
         return;
     }

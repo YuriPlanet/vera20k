@@ -539,7 +539,7 @@ pub(super) fn lobbies_listed(state: &mut AppState) {
         &mut state.frontend,
         &state.process_assets,
         &state.renderer,
-        &state.persistence.options_profile,
+        &state.settings,
     );
     // 0x0079FEAC..0x0079FF3E: the buddy mirror restarts (API+0xDC; modes
     // 1-3 skip 0x0079CE70), then the ladder queue.
@@ -593,7 +593,7 @@ pub(super) fn advance(state: &mut AppState) {
         &state.process_assets,
         &state.strings,
         &state.renderer,
-        &state.persistence.options_profile,
+        &state.settings,
         target,
         QUICK_MATCH_KEY,
     );
@@ -608,7 +608,7 @@ pub(super) fn advance(state: &mut AppState) {
         &state.process_assets,
         &state.strings,
         &state.renderer,
-        &state.persistence.options_profile,
+        &state.settings,
     );
 }
 
@@ -1542,7 +1542,7 @@ pub(super) fn games_listed(state: &mut AppState, games: &[WolChannel]) -> Option
             &state.process_assets,
             &state.strings,
             &state.renderer,
-            &state.persistence.options_profile,
+            &state.settings,
             game,
         );
     }
@@ -2018,7 +2018,7 @@ pub(super) fn postmatch(state: &mut AppState) {
             &state.process_assets,
             &state.strings,
             &state.renderer,
-            &state.persistence.options_profile,
+            &state.settings,
             &opponent,
         );
         return;

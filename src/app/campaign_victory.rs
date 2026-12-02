@@ -327,7 +327,7 @@ impl App {
                     (Some(scenario), Some(counter)) => campaign.next_mission(
                         scenario,
                         counter + 1,
-                        profile.difficulty,
+                        profile.difficulty(),
                         sim.session().game_options().game_speed,
                         sim.save_campaign_carry_over(),
                         &mut crate::app::match_bootstrap::OrdinaryMatchSeedClock,
@@ -388,7 +388,7 @@ impl App {
                     &state.renderer,
                     &mut state.frontend,
                     &state.process_assets,
-                    &state.persistence.options_profile,
+                    &state.settings,
                     shell_box,
                     crate::app::frontend::state::ShellMessageBoxPurpose::CampaignVictory(Box::new(
                         CampaignVictory {

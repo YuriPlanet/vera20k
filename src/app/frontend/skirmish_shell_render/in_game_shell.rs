@@ -9,7 +9,7 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::input::dialog_page::InGameDialog;
 use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
@@ -72,11 +72,11 @@ pub(crate) fn in_game_shell_size(
     renderer: &RendererState,
     screen: &GameScreen,
     presentation: &MatchPresentationState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> (i32, i32) {
     let (width, height) = crate::app::state::sidebar_frame(
         platform,
-        persistence,
+        settings,
         renderer,
         screen,
         &presentation.sidebar_layout_spec,
@@ -92,12 +92,12 @@ pub(crate) fn in_game_shell_cursor(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> (i32, i32) {
     let (x, y) = match_state.input.cursor_position();
     crate::app::state::sidebar_frame(
         platform,
-        persistence,
+        settings,
         renderer,
         screen,
         &match_state.match_presentation.sidebar_layout_spec,
@@ -132,7 +132,7 @@ pub(crate) fn native_in_game_shell_active(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> bool {
     frontend.screen == crate::app::GameScreen::InGame
         && matches!(
@@ -152,7 +152,7 @@ pub(crate) fn native_in_game_shell_active(
         ) || frontend.skirmish_shell_chrome.is_some())
         && crate::app::presentation::sidebar_render::current_sidebar_chrome(frontend, match_state)
             .is_some_and(|atlas| atlas.in_game_shell.panel_tile.is_some())
-        && current_in_game_shell_layout(platform, renderer, frontend, match_state, persistence)
+        && current_in_game_shell_layout(platform, renderer, frontend, match_state, settings)
             .is_some()
 }
 
@@ -161,7 +161,7 @@ pub(crate) fn current_in_game_shell_layout(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Option<InGameShellGeometry> {
     let atlas =
         crate::app::presentation::sidebar_render::current_sidebar_chrome(frontend, match_state)?;
@@ -170,7 +170,7 @@ pub(crate) fn current_in_game_shell_layout(
         renderer,
         &frontend.screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     // The Phobos switch is absent from builds without the capability, so those
     // keep the native top-left placement.
@@ -218,10 +218,10 @@ impl<'a> InGamePaint<'a> {
         renderer: &RendererState,
         frontend: &'a FrontendState,
         match_state: &'a MatchState,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
     ) -> Self {
         let shell =
-            current_in_game_shell_layout(platform, renderer, frontend, match_state, persistence)
+            current_in_game_shell_layout(platform, renderer, frontend, match_state, settings)
                 .expect("active-game shell geometry");
         let atlas =
             crate::app::presentation::sidebar_render::current_sidebar_chrome(frontend, match_state)
@@ -355,23 +355,17 @@ pub(super) fn paint_dialog(
     frontend: &FrontendState,
     match_state: &MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     dialog: &InGameDialog,
     extras: impl FnOnce(&mut InGamePaint<'_>, &DialogController),
 ) -> InGameShellFrame {
     use crate::ui::shell::in_game_shell::{FOOTER, TITLE};
     let ui = (dialog.ui)(&match_state.match_presentation).expect("the open dialog's controls");
-    let mut paint = InGamePaint::new(platform, renderer, frontend, match_state, persistence);
+    let mut paint = InGamePaint::new(platform, renderer, frontend, match_state, settings);
     let (lower, (key, fallback)) = dialog.lower;
-    let under = dialog.help_under_held.then(|| {
-        in_game_shell_cursor(
-            platform,
-            renderer,
-            &frontend.screen,
-            match_state,
-            persistence,
-        )
-    });
+    let under = dialog
+        .help_under_held
+        .then(|| in_game_shell_cursor(platform, renderer, &frontend.screen, match_state, settings));
     let text_of = |id: i32| -> Option<String> {
         match u16::try_from(id).ok()? {
             TITLE => dialog
@@ -589,7 +583,7 @@ pub(super) fn render_in_game_shell_frame(
     renderer: &mut RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
     frame: InGameShellFrame,
@@ -599,7 +593,7 @@ pub(super) fn render_in_game_shell_frame(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
         encoder,
         destination,
         frame,
@@ -665,7 +659,7 @@ pub(super) fn render_shell_frame(
     renderer: &mut RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
     frame: InGameShellFrame,
@@ -680,7 +674,7 @@ pub(super) fn render_shell_frame(
     let sidebar_frame = matches!(art, ShellFrameArt::Sidebar).then(|| {
         crate::app::state::sidebar_frame(
             platform,
-            persistence,
+            settings,
             renderer,
             &frontend.screen,
             &match_state.match_presentation.sidebar_layout_spec,
@@ -725,7 +719,7 @@ pub(super) fn render_shell_frame(
             renderer,
             frontend,
             match_state,
-            persistence,
+            settings,
             super::SHELL_CURSOR_DEPTH,
         )
         .map(|(_, instance)| cursor_raster.map_or(instance, |raster| raster.quad(instance)))
@@ -811,13 +805,7 @@ pub(super) fn render_shell_frame(
         });
     let in_game = (sidebar_frame.as_ref())
         .and_then(|_| {
-            current_in_game_shell_layout(
-                platform,
-                renderer,
-                frontend,
-                match_state,
-                persistence,
-            )
+            current_in_game_shell_layout(platform, renderer, frontend, match_state, settings)
         })
         .and_then(|shell| {
             let (picture, area) = wide_picture(renderer, frontend, match_state, &shell)?;

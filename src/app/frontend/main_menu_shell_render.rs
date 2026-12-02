@@ -20,7 +20,6 @@ use crate::app::frontend::state::ShellMessageBox;
 use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::mods::Mods;
-use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -571,8 +570,7 @@ pub(crate) fn ensure_movie_for_current_layout(
     options_profile: &RetailOptionsProfile,
     requested_owner: Ra2tsDialogOwner,
 ) -> Result<()> {
-    let layout =
-        shell_layout::main_menu_layout(&renderer.gpu, options_profile.wide_main_menu);
+    let layout = shell_layout::main_menu_layout(&renderer.gpu, options_profile.wide_main_menu());
     let yr_original_style = options_profile.plays_yr_original_style();
     let requested_identity =
         Ra2tsMovieSessionIdentity::new(requested_owner, layout.movie_base, yr_original_style);
@@ -740,7 +738,7 @@ pub(crate) fn render_main_menu_shell(
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<MainMenuShellRenderResult> {
@@ -768,7 +766,7 @@ pub(crate) fn render_main_menu_shell(
             match_state,
             process_assets,
             strings,
-            persistence,
+            settings,
             encoder,
             destination,
             title_window,
@@ -790,7 +788,7 @@ fn render_main_menu(
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
     title_window: Option<Kind1RevealWindow>,
@@ -809,17 +807,12 @@ fn render_main_menu(
             renderer,
             frontend,
             process_assets,
-            &persistence.options_profile,
+            settings,
             Ra2tsDialogOwner::MainMenu0xE2,
         )?;
     }
     if frontend.main_menu_shell_error.is_some()
-        || !super::menu_page_render::family_art_ready(
-            renderer,
-            frontend,
-            process_assets,
-            &persistence.options_profile,
-        )
+        || !super::menu_page_render::family_art_ready(renderer, frontend, process_assets, settings)
     {
         frontend
             .main_menu_shell_error
@@ -837,7 +830,7 @@ fn render_main_menu(
         return Ok(false);
     }
 
-    let wide_main_menu = persistence.options_profile.wide_main_menu;
+    let wide_main_menu = settings.wide_main_menu();
     let layout = shell_layout::main_menu_layout(&renderer.gpu, wide_main_menu);
     let page = layout.page();
     sync_wide_backdrop(renderer, frontend, &page, WidePage::MainMenu);
@@ -897,7 +890,7 @@ fn render_main_menu(
         frontend,
         match_state,
         strings,
-        persistence,
+        settings,
         encoder,
         destination,
         frame,
@@ -909,7 +902,7 @@ fn render_main_menu(
             frontend,
             match_state,
             strings,
-            persistence,
+            settings,
             encoder,
             destination,
         );
@@ -935,7 +928,7 @@ pub(crate) fn render_shell_message_box_over_page(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) {
@@ -972,14 +965,14 @@ pub(crate) fn render_shell_message_box_over_page(
     }];
     // Over the online client's pages the box matches the page. Read before
     // the cursor's sprite borrows the match state.
-    let smooth_art = persistence.smooth_online_menus(frontend.native_shell_ui)
+    let smooth_art = settings.draws_smooth_online_menus(frontend.native_shell_ui)
         && matches!(
             crate::app::input::precedence::presented(
                 platform,
                 renderer,
                 frontend,
                 match_state,
-                persistence
+                settings
             )
             .1,
             crate::app::input::precedence::ScreenPage::Wol
@@ -998,7 +991,7 @@ pub(crate) fn render_shell_message_box_over_page(
                 renderer,
                 frontend,
                 match_state,
-                persistence,
+                settings,
                 CURSOR_DEPTH,
             ),
             effects: None,

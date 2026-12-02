@@ -22,7 +22,6 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::frontend::state::{ShellMessageBox, ShellMessageBoxPurpose};
 use crate::app::input::precedence::ScreenPage;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -175,11 +174,11 @@ impl App {
         process_assets: &mut ProcessAssets,
         strings: &mut Strings,
         audio: &mut AppAudioRuntime,
-        persistence: &mut PersistenceState,
+        settings: &mut RetailOptionsProfile,
         pressed: Option<bool>,
     ) -> bool {
         let size = shell_layout::shell_screen_size(&renderer.gpu);
-        let Some(settings) = frontend
+        let Some(dialog) = frontend
             .shell_message_box
             .as_mut()
             .and_then(ShellMessageBox::menu_settings_mut)
@@ -188,11 +187,11 @@ impl App {
         };
         let layout = shell_layout::shell_menu_settings_layout(size, &renderer.bit_font);
         let (x, y) = match_state.input.cursor_px();
-        let list_open = settings.shell_list_open();
+        let list_open = dialog.shell_list_open();
         match pressed {
-            Some(true) => settings.shell_mouse_down(x, y, &layout),
-            Some(false) => settings.shell_mouse_up(x, y, &layout),
-            None => settings.shell_mouse_move(x, y, &layout),
+            Some(true) => dialog.shell_mouse_down(x, y, &layout),
+            Some(false) => dialog.shell_mouse_up(x, y, &layout),
+            None => dialog.shell_mouse_move(x, y, &layout),
         }
         Self::run_shell_menu_settings(
             platform,
@@ -202,7 +201,7 @@ impl App {
             process_assets,
             strings,
             audio,
-            persistence,
+            settings,
         );
         list_open && pressed == Some(true)
     }
@@ -216,10 +215,10 @@ impl App {
         process_assets: &mut ProcessAssets,
         strings: &mut Strings,
         audio: &mut AppAudioRuntime,
-        persistence: &mut PersistenceState,
+        settings: &mut RetailOptionsProfile,
     ) -> bool {
         if !Self::shell_menu_settings(&mut frontend.shell_message_box)
-            .is_some_and(|settings| settings.shell_close_list())
+            .is_some_and(|dialog| dialog.shell_close_list())
         {
             return false;
         }
@@ -231,7 +230,7 @@ impl App {
             process_assets,
             strings,
             audio,
-            persistence,
+            settings,
         );
         true
     }
@@ -255,12 +254,12 @@ impl App {
         process_assets: &mut ProcessAssets,
         strings: &mut Strings,
         audio: &mut AppAudioRuntime,
-        persistence: &mut PersistenceState,
+        settings: &mut RetailOptionsProfile,
     ) {
-        let Some(settings) = Self::shell_menu_settings(&mut frontend.shell_message_box) else {
+        let Some(dialog) = Self::shell_menu_settings(&mut frontend.shell_message_box) else {
             return;
         };
-        let output = settings.drain_output();
+        let output = dialog.drain_output();
         if Self::run_launcher_options_events(
             platform,
             renderer,
@@ -269,7 +268,7 @@ impl App {
             process_assets,
             strings,
             audio,
-            persistence,
+            settings,
             output.cues,
             output.events,
         ) {
@@ -278,14 +277,11 @@ impl App {
             let option_labels = Self::launcher_options_labels(frontend.shell_route, strings);
             if let Some(message_box) = frontend.shell_message_box.as_mut() {
                 message_box.shell_box = shell_box;
-                if let Some(settings) = message_box.menu_settings_mut() {
-                    settings.set_labels(option_labels);
+                if let Some(dialog) = message_box.menu_settings_mut() {
+                    dialog.set_labels(option_labels);
                 }
             }
-            crate::app::persistence::options::persist_options_profile(
-                platform,
-                &persistence.options_profile,
-            );
+            crate::app::persistence::options::persist_options_profile(platform, settings);
         }
     }
 
@@ -335,7 +331,7 @@ impl App {
                             &state.process_assets,
                             &state.strings,
                             &state.audio,
-                            &state.persistence.options_profile,
+                            &state.settings,
                         )
                     });
                 }
@@ -346,7 +342,7 @@ impl App {
                     &state.process_assets,
                     &state.strings,
                     &state.audio,
-                    &state.persistence.options_profile,
+                    &state.settings,
                 ),
             },
             2 => {
@@ -360,7 +356,7 @@ impl App {
                     &state.process_assets,
                     &state.strings,
                     &mut state.audio,
-                    &state.persistence,
+                    &state.settings,
                 );
             }
             _ => {}
@@ -387,7 +383,8 @@ impl App {
             &state.process_assets,
             &state.strings,
             &mut state.audio,
-            &mut state.persistence,
+            &state.persistence,
+            &mut state.settings,
             &state.startup,
         );
         if state

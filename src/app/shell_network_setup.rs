@@ -780,7 +780,7 @@ fn open_service_lobby(state: &mut AppState, dialog: SetupDialog) {
             &mut state.process_assets,
             &state.strings,
             &mut state.audio.sfx_player,
-            &mut state.persistence.options_profile,
+            &mut state.settings,
             &state.random,
         );
     }

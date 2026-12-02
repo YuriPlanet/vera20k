@@ -174,7 +174,7 @@ impl AbortReturnInput {
                             &state.renderer,
                             &state.frontend,
                             &state.match_state,
-                            &state.persistence
+                            &state.settings
                         ),
                     "the in-game menu did not present with its required loaded artwork"
                 );
@@ -205,7 +205,7 @@ impl AbortReturnInput {
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
-                    &state.persistence,
+                    &state.settings,
                 )
                 .context("B5 has no loaded hit geometry")?;
                 if self.stop_at_menu {
@@ -231,7 +231,7 @@ impl AbortReturnInput {
                                 &state.renderer,
                                 &state.frontend,
                                 &state.match_state,
-                                &state.persistence,
+                                &state.settings,
                             )
                             .context("FF has no loaded hit geometry")?;
                             route.push(json!({"frame": frame, "action": step,
@@ -327,7 +327,7 @@ impl AbortReturnInput {
                             &state.renderer,
                             &state.frontend,
                             &state.match_state,
-                            &state.persistence
+                            &state.settings
                         ),
                     "B6 did not present with its required loaded artwork"
                 );
@@ -336,7 +336,7 @@ impl AbortReturnInput {
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
-                    &state.persistence,
+                    &state.settings,
                 )
                 .context("B6 has no loaded geometry")?;
                 route.push(
@@ -455,7 +455,7 @@ impl AbortReturnInput {
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
-                    &state.persistence,
+                    &state.settings,
                 )
                 .context("B6 has no loaded geometry")?
                 .secondary_kind;
@@ -540,7 +540,7 @@ impl AbortReturnInput {
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
-                    &state.persistence,
+                    &state.settings,
                 )
                 .context("B6 has no loaded geometry")?
                 .secondary_kind

@@ -92,7 +92,7 @@ pub(crate) fn commit_open(
     options_profile: &RetailOptionsProfile,
     audio: &AppAudioRuntime,
 ) {
-    let shown = (frontend.wol_preferences, options_profile.chat_translation);
+    let shown = (frontend.wol_preferences, options_profile.chat_translation());
     let Some(visit) = frontend.wol.as_mut() else {
         return;
     };
@@ -119,7 +119,7 @@ pub(crate) fn commit_open(
 pub(crate) fn commit_close(
     frontend: &mut FrontendState,
     game_config: Option<&GameConfig>,
-    options_profile: &mut RetailOptionsProfile,
+    settings: &mut RetailOptionsProfile,
     audio: &mut AppAudioRuntime,
     staged: Option<(WolPreferences, ChatTranslation)>,
 ) {
@@ -136,15 +136,13 @@ pub(crate) fn commit_close(
     frontend.shell_controller.reset_to(super::WOL_LOBBY_DIALOG);
     if let Some((staged, translate)) = staged {
         frontend.wol_preferences = staged;
-        options_profile.wol_preferences = staged;
-        let translate_changed = options_profile.chat_translation != translate;
-        options_profile.chat_translation = translate;
+        let translate_changed = settings.accept_wol_options(staged, translate);
         if let Some(config) = game_config {
             let dir = config.paths.settings_dir();
-            if let Err(error) = options_profile.commit_wol_preferences(dir) {
+            if let Err(error) = settings.commit_wol_preferences(dir) {
                 log::warn!("Could not save the WOL options: {error}");
             }
-            if translate_changed && let Err(error) = options_profile.commit_chat_translation(dir) {
+            if translate_changed && let Err(error) = settings.commit_chat_translation(dir) {
                 log::warn!("Could not save the chat translation settings: {error}");
             }
         }
@@ -200,7 +198,7 @@ pub(crate) fn commit_sound_back(
 fn dispatch(
     frontend: &mut FrontendState,
     game_config: Option<&GameConfig>,
-    options_profile: &mut RetailOptionsProfile,
+    settings: &mut RetailOptionsProfile,
     audio: &mut AppAudioRuntime,
     action: WolOptionsAction,
 ) -> Option<ClientStep> {
@@ -212,7 +210,7 @@ fn dispatch(
                     crate::app::shell_wol::options::commit_close(
                         &mut state.frontend,
                         state.platform.game_config(),
-                        &mut state.persistence.options_profile,
+                        &mut state.settings,
                         &mut state.audio,
                         Some((staged, translate)),
                     )
@@ -226,7 +224,7 @@ fn dispatch(
                     crate::app::shell_wol::options::commit_close(
                         &mut state.frontend,
                         state.platform.game_config(),
-                        &mut state.persistence.options_profile,
+                        &mut state.settings,
                         &mut state.audio,
                         None,
                     )
@@ -248,7 +246,7 @@ fn dispatch(
                         &state.process_assets,
                         &state.strings,
                         &state.renderer,
-                        &state.persistence.options_profile,
+                        &state.settings,
                         &state.audio,
                     )
                 }),
@@ -258,24 +256,20 @@ fn dispatch(
         WolOptionsAction::LobbyMusic(checked) => {
             let preferences = &mut frontend.wol_preferences;
             preferences.lobby_music = i32::from(checked);
-            options_profile.wol_preferences.lobby_music = preferences.lobby_music;
+            settings.choose_lobby_music(preferences.lobby_music);
             apply_lobby_music(audio, checked);
             if let Some(config) = game_config
-                && let Err(error) =
-                    options_profile.commit_wol_preferences(config.paths.settings_dir())
+                && let Err(error) = settings.commit_wol_preferences(config.paths.settings_dir())
             {
                 log::warn!("Could not save the WOL options: {error}");
             }
         }
         WolOptionsAction::Translation(translate) => {
-            if options_profile.chat_translation != translate {
-                options_profile.chat_translation = translate;
-                if let Some(config) = game_config
-                    && let Err(error) =
-                        options_profile.commit_chat_translation(config.paths.settings_dir())
-                {
-                    log::warn!("Could not save the chat translation settings: {error}");
-                }
+            if settings.choose_chat_translation(translate)
+                && let Some(config) = game_config
+                && let Err(error) = settings.commit_chat_translation(config.paths.settings_dir())
+            {
+                log::warn!("Could not save the chat translation settings: {error}");
             }
         }
     }
@@ -410,7 +404,7 @@ fn handle_events(state: &mut AppState) {
                 let positions = sound::shell_sound_positions(gui, root);
                 crate::app::input::sound::apply_back_volumes(
                     &mut state.audio,
-                    &mut state.persistence.options_profile,
+                    &mut state.settings,
                     positions,
                 );
                 App::leave_shell_dialog(
@@ -421,7 +415,7 @@ fn handle_events(state: &mut AppState) {
                             &mut state.frontend,
                             &state.strings,
                             &state.renderer.gpu,
-                            &state.persistence.options_profile,
+                            &state.settings,
                             &state.audio,
                         )
                     },
@@ -433,7 +427,7 @@ fn handle_events(state: &mut AppState) {
                     crate::app::input::sound::apply_slider_volume(
                         &mut state.audio,
                         &mut sounds,
-                        &mut state.persistence.options_profile,
+                        &mut state.settings,
                         id,
                         volume,
                     );
@@ -459,7 +453,7 @@ fn handle_events(state: &mut AppState) {
                     let step = dispatch(
                         &mut state.frontend,
                         state.platform.game_config(),
-                        &mut state.persistence.options_profile,
+                        &mut state.settings,
                         &mut state.audio,
                         action,
                     );
@@ -471,7 +465,7 @@ fn handle_events(state: &mut AppState) {
                     crate::app::input::sound::apply_slider_volume(
                         &mut state.audio,
                         &mut sounds,
-                        &mut state.persistence.options_profile,
+                        &mut state.settings,
                         id,
                         volume,
                     );
@@ -485,7 +479,7 @@ fn handle_events(state: &mut AppState) {
                     if let Some(config) = state.platform.game_config()
                         && let Err(error) =
                             profile_file::update(config.paths.settings_dir(), |input| {
-                                transform_lobby_volumes(input, &state.persistence.options_profile)
+                                transform_lobby_volumes(input, &state.settings)
                             })
                     {
                         log::warn!("Could not save the audio volumes: {error}");
@@ -502,7 +496,7 @@ pub(super) fn cursor_moved(state: &mut AppState) {
         &mut state.frontend,
         &state.strings,
         &state.renderer.gpu,
-        &state.persistence.options_profile,
+        &state.settings,
         &state.audio,
     );
     state.frontend.shell_controller.on_pointer_move(x, y);
@@ -516,7 +510,7 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
         &mut state.frontend,
         &state.strings,
         &state.renderer.gpu,
-        &state.persistence.options_profile,
+        &state.settings,
         &state.audio,
     );
     let controller = &mut state.frontend.shell_controller;
@@ -566,10 +560,11 @@ mod tests {
 
     #[test]
     fn live_lobby_audio_write_preserves_every_non_volume_key() {
+        use crate::app::persistence::options::audio::AudioVolume;
         let mut profile = RetailOptionsProfile::default();
-        profile.sound_volume = 0.6;
-        profile.voice_volume = 0.9;
-        profile.score_volume = 0.2;
+        profile.store_volume(AudioVolume::Sound, 0.6);
+        profile.store_volume(AudioVolume::Voice, 0.9);
+        profile.store_volume(AudioVolume::Score, 0.2);
         let input = b"[Audio]\r\nSoundVolume=0.1\r\nVoiceVolume=0.1\r\nScoreVolume=0.1\r\n\
                       IsScoreRepeat=yes\r\nOpaque=\xE9\r\n[Video]\r\nScreenWidth=641\r\n[WOnline]\r\nLobMusic=0\r\n";
         let expected = b"[Audio]\r\nSoundVolume=0.600000\r\nVoiceVolume=0.900000\r\nScoreVolume=0.200000\r\n\

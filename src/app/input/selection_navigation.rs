@@ -7,7 +7,7 @@ use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::app::types::CategoryNavigationKind;
@@ -98,7 +98,7 @@ pub(super) fn execute_object_navigation(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     direction: ObjectDirection,
 ) {
     // Next/Previous Object (0x00536610/0x00536A80) first call
@@ -137,7 +137,7 @@ pub(super) fn execute_object_navigation(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         SelectionMutation {
             clear: true,
             select: vec![id],
@@ -150,7 +150,7 @@ pub(super) fn execute_object_navigation(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
     );
     platform.window.request_redraw();
     // No selected-action-line timer start, Scenario draw or Detach in this path.
@@ -255,7 +255,7 @@ pub(super) fn execute_combatant_selection(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     if match_state
         .sim_runtime
@@ -286,7 +286,7 @@ pub(super) fn execute_combatant_selection(
                 renderer,
                 &frontend.screen,
                 match_state,
-                persistence,
+                settings,
             ),
             &super::map_entity_creation_order(sim.entities()),
             &selected,
@@ -302,7 +302,7 @@ pub(super) fn execute_combatant_selection(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         result.mutation,
         super::SelectionVoicePolicy::EveryAdded,
     );
@@ -330,7 +330,7 @@ pub(super) fn execute_combatant_selection(
         frontend,
         match_state,
         strings,
-        persistence,
+        settings,
         outcome.csf_key(),
     );
     super::apply_selection_action_line_policy(
@@ -528,7 +528,7 @@ pub(super) fn execute_category_navigation(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     kind: CategoryNavigationKind,
 ) {
     // Reject before asking the presentation owner for its tactical array.
@@ -559,7 +559,7 @@ pub(super) fn execute_category_navigation(
             renderer,
             &frontend.screen,
             match_state,
-            persistence,
+            settings,
         )
     } else {
         Vec::new()
@@ -590,7 +590,7 @@ pub(super) fn execute_category_navigation(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         result.mutation,
         super::SelectionVoicePolicy::EveryAdded,
     );
@@ -642,7 +642,7 @@ pub(super) fn execute_category_navigation(
         diag,
         frontend,
         match_state,
-        persistence,
+        settings,
         &text,
     );
     let input = &mut match_state.input;

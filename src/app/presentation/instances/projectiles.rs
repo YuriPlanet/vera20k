@@ -4,7 +4,7 @@
 
 use super::helpers::{TacticalAdmission, projection_admitted};
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::render::draw_plan_lowering::{
     NativeDisplayOrder, ObjectPieceInstance, ObjectTexture, PlannedObjects,
 };
@@ -76,7 +76,7 @@ pub(crate) fn projectile_visitor<'a>(
     screen: &'a GameScreen,
     match_state: &'a MatchState,
     process_assets: &'a ProcessAssets,
-    persistence: &'a PersistenceState,
+    settings: &'a RetailOptionsProfile,
     order: &'a NativeDisplayOrder,
 ) -> Option<impl FnMut(&mut PlannedObjects, u64) + 'a> {
     let rt = match_state.sim_runtime.presentation()?;
@@ -87,8 +87,7 @@ pub(crate) fn projectile_visitor<'a>(
     let terrain = sim.resolved_terrain()?;
     let rules = &rt.resources.rules;
     let ares = rules.ares_form();
-    let admission =
-        TacticalAdmission::of_state(platform, renderer, screen, match_state, persistence);
+    let admission = TacticalAdmission::of_state(platform, renderer, screen, match_state, settings);
     let axis = super::helpers::depth_axis(&match_state.match_presentation);
     // Bullet468090's FirersPalette arm (`0x004683A1..0x004683D1`): the
     // retained +114 House's scheme, else the local player's.

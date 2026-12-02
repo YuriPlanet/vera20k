@@ -17,7 +17,7 @@ use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::launch::ReplayVideoRequest;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::render::GameRenderOutput;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -189,7 +189,7 @@ impl ReplayVideoSession {
                 &state.renderer,
                 &state.frontend.screen,
                 &mut state.match_state,
-                &state.persistence,
+                &state.settings,
             )
             .context("frame the whole map for the replay video")?;
             self.full_map_framed = true;
@@ -247,7 +247,7 @@ impl ReplayVideoSession {
         _frontend: &FrontendState,
         _match_state: &mut MatchState,
         _process_assets: &ProcessAssets,
-        _persistence: &PersistenceState,
+        _settings: &RetailOptionsProfile,
         _output: &GameRenderOutput,
     ) -> Result<bool> {
         let due = self.capture_due;
@@ -266,7 +266,7 @@ impl ReplayVideoSession {
         _frontend: &FrontendState,
         match_state: &MatchState,
         _process_assets: &ProcessAssets,
-        _persistence: &PersistenceState,
+        _settings: &RetailOptionsProfile,
         _format: wgpu::TextureFormat,
         pixels: &[u8],
     ) -> Result<()> {

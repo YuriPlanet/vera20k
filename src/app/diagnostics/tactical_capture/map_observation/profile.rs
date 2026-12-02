@@ -97,7 +97,7 @@ impl MapPresentationProfile {
             &state.renderer,
             &state.frontend.screen,
             &mut state.match_state,
-            &state.persistence,
+            &state.settings,
             target,
         );
         for _ in 0..256 {
@@ -109,7 +109,7 @@ impl MapPresentationProfile {
                 &state.renderer,
                 &state.frontend.screen,
                 &mut state.match_state,
-                &state.persistence,
+                &state.settings,
             );
         }
         let zoom = state.match_state.input.zoom_level;

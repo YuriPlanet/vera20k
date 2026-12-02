@@ -2,7 +2,7 @@
 //! selection, placement, sidebar and command-bar state seen around each gesture.
 
 use super::*;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 
 #[derive(Debug, Serialize)]
 pub(super) struct MapCommandReceipt {
@@ -726,7 +726,7 @@ impl MapCommandBarGestureReceipt {
         renderer: &RendererState,
         frontend: &FrontendState,
         match_state: &MatchState,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
         command: &str,
     ) -> Result<(Self, vera20k_gui::NodeId)> {
         let (layout, slots) =
@@ -735,7 +735,7 @@ impl MapCommandBarGestureReceipt {
                 renderer,
                 frontend,
                 match_state,
-                persistence,
+                settings,
             )
             .context("command-bar layout is absent")?;
         let (gui, nodes) = crate::app::input::chrome_input::chrome(&match_state.match_presentation)

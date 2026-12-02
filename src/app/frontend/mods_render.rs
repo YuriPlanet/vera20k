@@ -16,7 +16,7 @@ use crate::app::frontend::skirmish_shell_render::gui_paint::{CellRow, GuiStyle, 
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::mods::Listed;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
@@ -128,16 +128,11 @@ pub(crate) fn render_mods_page(
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<bool> {
-    if !family_art_ready(
-        renderer,
-        frontend,
-        process_assets,
-        &persistence.options_profile,
-    ) {
+    if !family_art_ready(renderer, frontend, process_assets, settings) {
         return Ok(false);
     }
     let layout =
@@ -299,7 +294,7 @@ pub(crate) fn render_mods_page(
         frontend,
         match_state,
         strings,
-        persistence,
+        settings,
         encoder,
         destination,
         frame,
@@ -312,7 +307,7 @@ pub(crate) fn render_mods_page(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
         encoder,
         destination,
     );

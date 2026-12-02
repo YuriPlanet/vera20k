@@ -15,7 +15,7 @@ use crate::app::frontend::shell_pass::TexturedDraw;
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
@@ -288,16 +288,11 @@ pub(crate) fn render_campaign_page(
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<bool> {
-    if !family_art_ready(
-        renderer,
-        frontend,
-        process_assets,
-        &persistence.options_profile,
-    ) {
+    if !family_art_ready(renderer, frontend, process_assets, settings) {
         return Ok(false);
     }
     if let Some(rows) = process_assets.client_campaigns() {
@@ -307,7 +302,7 @@ pub(crate) fn render_campaign_page(
             frontend,
             match_state,
             strings,
-            persistence,
+            settings,
             encoder,
             destination,
             rows,
@@ -444,7 +439,7 @@ pub(crate) fn render_campaign_page(
         frontend,
         match_state,
         strings,
-        persistence,
+        settings,
         encoder,
         destination,
         frame,
@@ -460,7 +455,7 @@ fn render_catalog(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
     rows: &[crate::assets::client_install::ClientCampaign],
@@ -603,7 +598,7 @@ fn render_catalog(
         frontend,
         match_state,
         strings,
-        persistence,
+        settings,
         encoder,
         destination,
         frame,

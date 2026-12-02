@@ -89,7 +89,7 @@ pub(super) fn forget_sign_in(settings: Option<&std::path::Path>, service: &LiveS
 pub(super) fn forget_deleted_account(
     frontend: &mut FrontendState,
     game_config: Option<&GameConfig>,
-    options_profile: &mut RetailOptionsProfile,
+    settings: &mut RetailOptionsProfile,
     lobby: &str,
     name: &str,
 ) {
@@ -98,8 +98,8 @@ pub(super) fn forget_deleted_account(
     {
         log::warn!("Could not forget the deleted account's sign-in: {error}");
     }
-    if options_profile.online_name.eq_ignore_ascii_case(name) {
-        remember_online_name(game_config, options_profile, "");
+    if settings.online_name().eq_ignore_ascii_case(name) {
+        remember_online_name(game_config, settings, "");
     }
     let globals = &mut frontend.wol_account;
     if globals.nickname.eq_ignore_ascii_case(name) {
@@ -117,15 +117,14 @@ pub(super) fn forget_deleted_account(
 /// ([`crate::ui::wol_login::WolLoginState::open_online`]).
 pub(super) fn remember_online_name(
     game_config: Option<&GameConfig>,
-    options_profile: &mut RetailOptionsProfile,
+    settings: &mut RetailOptionsProfile,
     nickname: &str,
 ) {
-    if options_profile.online_name == nickname {
+    if !settings.remember_online_name(nickname) {
         return;
     }
-    options_profile.online_name = nickname.to_owned();
     if let Some(config) = game_config
-        && let Err(error) = options_profile.commit_online_name(config.paths.settings_dir())
+        && let Err(error) = settings.commit_online_name(config.paths.settings_dir())
     {
         log::warn!("Could not save the online name: {error}");
     }

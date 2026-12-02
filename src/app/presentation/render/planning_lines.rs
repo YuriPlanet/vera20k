@@ -6,7 +6,7 @@
 
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::presentation::target_lines::{TacticalViewport, push_rect};
 use crate::app::renderer_state::RendererState;
@@ -27,7 +27,7 @@ pub(super) fn build(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     view: TacticalViewport,
     wall_ms: u32,
 ) -> (Vec<SurfaceStroke>, Vec<SurfaceStroke>) {
@@ -64,7 +64,7 @@ pub(super) fn build(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
     ));
     let highlighted = node(match_state.input.planning.highlighted_node());
     let phase = stroke_phase(wall_ms);

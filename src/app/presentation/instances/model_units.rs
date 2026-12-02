@@ -242,7 +242,7 @@ pub(super) struct ModelUnitContext<'a> {
     pub renderer: &'a crate::app::renderer_state::RendererState,
     pub frontend: &'a crate::app::frontend::state::FrontendState,
     pub match_state: &'a crate::app::match_runtime::state::MatchState,
-    pub persistence: &'a crate::app::persistence::PersistenceState,
+    pub settings: &'a crate::app::persistence::options_profile::RetailOptionsProfile,
 }
 
 pub(super) fn emit_model_unit(
@@ -305,7 +305,7 @@ pub(super) fn emit_model_unit(
         state.renderer,
         &state.frontend.screen,
         state.match_state,
-        state.persistence,
+        state.settings,
         draw.entity,
         draw.draw_state,
         bounds,

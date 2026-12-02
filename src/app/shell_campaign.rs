@@ -58,7 +58,7 @@ impl App {
         Self::destroy_current_shell_dialog(frontend);
         process_assets.refresh_empty_campaigns_if_available();
         let menu = Self::campaign_menu(frontend.frontend_rules.as_ref(), process_assets);
-        frontend.campaign = Some(CampaignShellState::open(options_profile.difficulty, menu));
+        frontend.campaign = Some(CampaignShellState::open(options_profile.difficulty(), menu));
         Self::show_shell_page(frontend, ShellRoute::Campaign, CAMPAIGN_DIALOG);
     }
 
@@ -452,7 +452,7 @@ impl App {
             // CampaignDialog52F28B rearms the process's initial-save attempt.
             state.persistence.arm_initial_campaign_save();
         }
-        state.persistence.options_profile.difficulty = difficulty;
+        state.settings.choose_difficulty(difficulty);
         if let Some(slot) = voice {
             Self::play_campaign_voice(
                 &state.process_assets,
@@ -470,7 +470,7 @@ impl App {
         let mut clock = crate::app::match_bootstrap::OrdinaryMatchSeedClock;
         let startup = state.process_assets.campaigns().and_then(|campaigns| {
             use crate::app::match_bootstrap::CampaignLaunchOptions;
-            let profile = &state.persistence.options_profile;
+            let profile = &state.settings;
             let (index, difficulty, options) = match selection {
                 // Ares hook 0x52F232 looks the slot's Battle up instead.
                 Selection::Emblem(slot) => (
@@ -483,18 +483,18 @@ impl App {
                             .campaign(slot)?
                             .battle,
                     )?,
-                    profile.difficulty,
+                    profile.difficulty(),
                     CampaignLaunchOptions::for_speed_control(
                         state.startup.campaign_speed_control(),
-                        profile.game_speed,
+                        profile.game_speed(),
                     ),
                 ),
                 Selection::AresListed(index) => (
                     index,
-                    profile.difficulty,
+                    profile.difficulty(),
                     CampaignLaunchOptions::for_speed_control(
                         state.startup.campaign_speed_control(),
-                        profile.game_speed,
+                        profile.game_speed(),
                     ),
                 ),
                 Selection::Listed(index) => {
@@ -504,10 +504,10 @@ impl App {
                         if row.no_difficulty {
                             1
                         } else {
-                            profile.difficulty
+                            profile.difficulty()
                         },
                         Some(CampaignLaunchOptions {
-                            game_speed: profile.game_speed.max(1),
+                            game_speed: profile.game_speed().max(1),
                             build_off_ally: row.build_off_ally,
                             scenario_directory: None,
                         }),

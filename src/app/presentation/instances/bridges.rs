@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
 use crate::map::lighting::CellLightGrid;
@@ -466,7 +466,7 @@ pub(crate) fn build_bridge_shadow_instances(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     out: &mut Vec<SpriteInstance>,
 ) {
     let Some(sim) = match_state
@@ -496,7 +496,7 @@ pub(crate) fn build_bridge_shadow_instances(
         renderer,
         &frontend.screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     let zoom = match_state.input.zoom_level.max(f32::EPSILON);
     let (sw, sh) = (width as f32 / zoom, height as f32 / zoom);

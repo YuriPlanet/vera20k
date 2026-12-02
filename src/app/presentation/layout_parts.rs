@@ -24,7 +24,7 @@ use crate::app::AppState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::hotkeys::HotkeyCommand;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
@@ -273,7 +273,7 @@ pub(crate) fn placed(
     frontend: &FrontendState,
     match_state: &MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Vec<Placed> {
     let parts = &match_state.match_presentation.added_parts;
     if parts.is_empty() {
@@ -282,7 +282,7 @@ pub(crate) fn placed(
     let font = &renderer.bit_font;
     let side = crate::app::state::sidebar_frame(
         platform,
-        persistence,
+        settings,
         renderer,
         &frontend.screen,
         &match_state.match_presentation.sidebar_layout_spec,
@@ -293,7 +293,7 @@ pub(crate) fn placed(
         renderer,
         &frontend.screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     let field = [x as i32, y as i32, width as i32, height as i32];
     let art =
@@ -468,7 +468,7 @@ pub(crate) fn click_rect(
     renderer: &RendererState,
     screen: &GameScreen,
     presentation: &MatchPresentationState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     placed: &Placed,
 ) -> [i32; 4] {
     let [x, y, width, height] = placed.rect;
@@ -476,7 +476,7 @@ pub(crate) fn click_rect(
         Holder::Field | Holder::Group(_) => placed.rect,
         Holder::Side => crate::app::state::sidebar_frame(
             platform,
-            persistence,
+            settings,
             renderer,
             screen,
             &presentation.sidebar_layout_spec,
@@ -525,7 +525,8 @@ pub(crate) fn run(state: &mut AppState, command: ButtonCommand, right: bool) {
             &state.process_assets,
             &mut state.strings,
             &mut state.audio,
-            &mut state.persistence,
+            &state.persistence,
+            &mut state.settings,
             &state.startup,
             id,
             right,

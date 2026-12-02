@@ -146,7 +146,7 @@ mod tests {
         import_legacy(&config.paths).unwrap();
         let profile = RetailOptionsLoad::from_settings(&settings, &RetailStartupOptions::default())
             .retained_profile;
-        assert_eq!(profile.sound_volume, 0.6);
+        assert_eq!(profile.sound_volume(), 0.6);
         assert_eq!(
             keyboard::reload(&settings, None).first_key(HotkeyCommand::StopObject),
             Some(88)

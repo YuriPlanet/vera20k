@@ -9,6 +9,7 @@ use crate::app::input::hotkeys::{self, BindingAssignmentError, catalog::register
 use crate::app::keyboard_shim::KeyEventExtModifierSupplement;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
@@ -148,7 +149,7 @@ pub(crate) fn in_game_key_edge(
             &state.frontend,
             &mut state.match_state,
             &state.strings,
-            &state.persistence,
+            &state.settings,
             resolution,
             edge.physical,
             edge.state,
@@ -164,7 +165,7 @@ pub(crate) fn in_game_key_edge(
                 &mut state.match_state,
                 &state.strings,
                 &mut sounds,
-                &state.persistence,
+                &state.settings,
                 resolution,
                 edge.physical,
                 edge.state,
@@ -245,9 +246,9 @@ pub(crate) fn layout(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Option<KeyboardLayout> {
-    layout_and_pointer(platform, renderer, frontend, match_state, persistence)
+    layout_and_pointer(platform, renderer, frontend, match_state, settings)
         .map(|(layout, _)| layout)
 }
 
@@ -258,7 +259,7 @@ fn layout_and_pointer(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Option<(KeyboardLayout, (i32, i32))> {
     let dialog = frontend.keyboard_dialog.as_ref()?;
     let (width, height, shell, pointer) = if dialog.parent == KeyboardParent::GameControls {
@@ -267,7 +268,7 @@ fn layout_and_pointer(
             renderer,
             frontend,
             match_state,
-            persistence,
+            settings,
         )?;
         (
             shell.width,
@@ -278,7 +279,7 @@ fn layout_and_pointer(
                 renderer,
                 &frontend.screen,
                 match_state,
-                persistence,
+                settings,
             ),
         )
     } else {
@@ -310,9 +311,9 @@ pub(crate) fn sync(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Option<KeyboardLayout> {
-    let layout = layout(platform, renderer, frontend, match_state, persistence)?;
+    let layout = layout(platform, renderer, frontend, match_state, settings)?;
     let dialog = frontend.keyboard_dialog.as_ref()?;
     let catalog = registered_commands();
     let bindings = &match_state.input.hotkey_bindings;
@@ -405,7 +406,8 @@ pub(crate) fn open(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
     parent: KeyboardParent,
 ) {
@@ -422,6 +424,7 @@ pub(crate) fn open(
             strings,
             audio,
             persistence,
+            settings,
             startup,
             crate::ui::pause_menu::InGameMenuState::Keyboard,
         );
@@ -557,7 +560,8 @@ fn close(state: &mut AppState, exit: KeyboardExit) {
                     &state.process_assets,
                     &state.strings,
                     &mut state.audio,
-                    &mut state.persistence,
+                    &state.persistence,
+                    &mut state.settings,
                     &state.startup,
                     exit,
                 )
@@ -572,7 +576,8 @@ fn close(state: &mut AppState, exit: KeyboardExit) {
             &state.process_assets,
             &state.strings,
             &mut state.audio,
-            &mut state.persistence,
+            &state.persistence,
+            &mut state.settings,
             &state.startup,
             exit,
         );
@@ -588,7 +593,8 @@ pub(crate) fn commit_close(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
     exit: KeyboardExit,
 ) {
@@ -619,7 +625,7 @@ pub(crate) fn commit_close(
             process_assets,
             strings,
             audio,
-            &persistence.options_profile,
+            settings,
         ),
         // State_Machine 0x0048CA0D writes state 5 after A3 returns, where
         // gamemd recreates BBB. VERA's Game Controls is the in-game menu's
@@ -633,6 +639,7 @@ pub(crate) fn commit_close(
             strings,
             audio,
             persistence,
+            settings,
             startup,
             crate::ui::pause_menu::InGameMenuState::Menu,
         ),
@@ -736,7 +743,7 @@ fn pointer(state: &mut AppState, down: Option<bool>) {
         &state.renderer,
         &state.frontend,
         &state.match_state,
-        &state.persistence,
+        &state.settings,
     ) else {
         return;
     };
@@ -778,7 +785,7 @@ pub(crate) fn wheel(state: &mut AppState, lines: f32) {
         &state.renderer,
         &state.frontend,
         &state.match_state,
-        &state.persistence,
+        &state.settings,
     ) else {
         return;
     };

@@ -12,6 +12,7 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::session::SessionMode;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
@@ -89,7 +90,7 @@ pub(crate) fn current_abort_layout(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Option<AbortLayout> {
     let secondary = match_state.match_presentation.abort_secondary;
     super::dialog_page::layout(
@@ -97,7 +98,7 @@ pub(crate) fn current_abort_layout(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
         |w, h, shell, size| abort_layout(w, h, shell, size, secondary),
     )
 }
@@ -109,9 +110,9 @@ pub(crate) fn sync(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Option<AbortLayout> {
-    let layout = current_abort_layout(platform, renderer, frontend, match_state, persistence)?;
+    let layout = current_abort_layout(platform, renderer, frontend, match_state, settings)?;
     let nodes = || abort::spec(layout.secondary_kind);
     let rect_of = |id| layout.rect(id);
     DIALOG.sync(
@@ -133,11 +134,12 @@ pub(super) fn pointer(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
     down: Option<bool>,
 ) {
-    let Some(layout) = current_abort_layout(platform, renderer, frontend, match_state, persistence)
+    let Some(layout) = current_abort_layout(platform, renderer, frontend, match_state, settings)
     else {
         return;
     };
@@ -149,7 +151,7 @@ pub(super) fn pointer(
         frontend,
         match_state,
         &mut sounds,
-        persistence,
+        settings,
         down,
         nodes,
         |id| layout.rect(id),
@@ -176,6 +178,7 @@ pub(super) fn pointer(
                 strings,
                 audio,
                 persistence,
+                settings,
                 startup,
                 button,
             );
@@ -194,11 +197,12 @@ pub(crate) fn activate(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
     button: AbortButton,
 ) {
-    let Some(layout) = current_abort_layout(platform, renderer, frontend, match_state, persistence)
+    let Some(layout) = current_abort_layout(platform, renderer, frontend, match_state, settings)
     else {
         return;
     };
@@ -220,6 +224,7 @@ pub(crate) fn activate(
         strings,
         audio,
         persistence,
+        settings,
         startup,
         resolve_abort_action(action),
     );

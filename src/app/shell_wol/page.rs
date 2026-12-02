@@ -15,7 +15,7 @@ use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_wol::WolVisit;
@@ -282,7 +282,7 @@ pub(super) fn current_window_line(
     renderer: &RendererState,
     diag: &DiagnosticsState,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     line: LanChatLine,
 ) -> bool {
     if page_dialog(frontend.wol.as_ref()).is_some() {
@@ -305,7 +305,7 @@ pub(super) fn current_window_line(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             &text,
         );
         return true;

@@ -13,7 +13,7 @@ use crate::app::input::entity_pick::SelectionMutation;
 use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
@@ -270,7 +270,7 @@ pub(super) fn handle_control_group_command(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     group_idx: usize,
     press: GroupPress,
 ) {
@@ -344,7 +344,7 @@ pub(super) fn handle_control_group_command(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             crate::app::input::beacon::BeaconModeRequest::Off,
         );
     }
@@ -366,7 +366,7 @@ pub(super) fn handle_control_group_command(
                     match_state,
                     strings,
                     sounds,
-                    persistence,
+                    settings,
                     selection,
                 );
             }
@@ -375,7 +375,7 @@ pub(super) fn handle_control_group_command(
                 renderer,
                 frontend,
                 match_state,
-                persistence,
+                settings,
             );
         }
         GroupPressAction::AddToSelection => {
@@ -388,7 +388,7 @@ pub(super) fn handle_control_group_command(
                     match_state,
                     strings,
                     sounds,
-                    persistence,
+                    settings,
                     selection,
                 );
             }
@@ -407,7 +407,7 @@ pub(super) fn handle_control_group_command(
                     match_state,
                     strings,
                     sounds,
-                    persistence,
+                    settings,
                     selection,
                 );
             }
@@ -426,7 +426,7 @@ fn queue_team_selection(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     selection: TeamSelection,
 ) {
     apply_selection_mutation(
@@ -437,7 +437,7 @@ fn queue_team_selection(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         SelectionMutation {
             clear: selection.clear,
             select: selection.select,

@@ -13,7 +13,7 @@ use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::presentation::text_hud::{self, TextHud};
 use crate::app::renderer_state::RendererState;
@@ -54,7 +54,7 @@ pub(crate) fn post_trigger_message(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     csf_key: &str,
 ) {
     let Some((rgb, timeout)) = trigger_message_style(match_state) else {
@@ -68,7 +68,7 @@ pub(crate) fn post_trigger_message(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         &crate::ui::messages::MessagePost {
             prefix: None,
             text: csf_key,
@@ -102,7 +102,7 @@ pub(crate) fn post_module_message(state: &mut crate::app::AppState, text: &str, 
         &mut state.match_state,
         &state.strings,
         &mut sounds,
-        &state.persistence,
+        &state.settings,
         &crate::ui::messages::MessagePost {
             prefix: None,
             text: &resolved,
@@ -204,7 +204,7 @@ pub(crate) fn post_type_select_feedback(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     csf_key: &str,
 ) {
     post_silent_house_feedback(
@@ -214,7 +214,7 @@ pub(crate) fn post_type_select_feedback(
         frontend,
         match_state,
         strings,
-        persistence,
+        settings,
         csf_key,
         TYPE_SELECT_MESSAGE_TIMEOUT_MS,
     );
@@ -230,7 +230,7 @@ pub(crate) fn post_planning_message(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     csf_key: &str,
 ) {
     post_silent_house_feedback(
@@ -240,7 +240,7 @@ pub(crate) fn post_planning_message(
         frontend,
         match_state,
         strings,
-        persistence,
+        settings,
         csf_key,
         0x1E0 * 16,
     );
@@ -253,11 +253,11 @@ fn post_silent_house_feedback(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     csf_key: &str,
     timeout_ms: u64,
 ) {
-    sync_view(platform, renderer, frontend, match_state, persistence);
+    sync_view(platform, renderer, frontend, match_state, settings);
     let now = message_now_ms(diag, match_state);
     let rgb = house_message_rgb(
         crate::app::input::commands::preferred_local_owner_name(match_state).as_deref(),
@@ -338,10 +338,10 @@ pub(crate) fn post_selection_navigation_text(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     text: &str,
 ) {
-    sync_view(platform, renderer, frontend, match_state, persistence);
+    sync_view(platform, renderer, frontend, match_state, settings);
     let now = message_now_ms(diag, match_state);
     let rgb = house_message_rgb(
         crate::app::input::commands::preferred_local_owner_name(match_state).as_deref(),
@@ -546,7 +546,7 @@ pub(crate) fn post_ares_superweapon_refusal(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     section: &str,
     refusal: crate::sim::superweapon::AresCameoRefusal,
 ) {
@@ -566,7 +566,7 @@ pub(crate) fn post_ares_superweapon_refusal(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         section,
         message,
         owner.as_deref(),
@@ -583,12 +583,12 @@ pub(crate) fn post_ares_superweapon_message(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     section: &str,
     message: crate::rules::superweapon_type::AresSuperWeaponMessage,
     firer: Option<&str>,
 ) {
-    let Some(settings) = crate::app::state::active_rules(frontend, match_state)
+    let Some(sw_messages) = crate::app::state::active_rules(frontend, match_state)
         .and_then(|rules| rules.super_weapon(section))
         .map(|sw| sw.ares_messages().clone())
     else {
@@ -599,7 +599,7 @@ pub(crate) fn post_ares_superweapon_message(
         return;
     };
     let Some(post) = ares_message_post(
-        &settings,
+        &sw_messages,
         message,
         &rules.color_schemes,
         &match_state.match_presentation.house_color_map,
@@ -617,7 +617,7 @@ pub(crate) fn post_ares_superweapon_message(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         &post,
     );
 }
@@ -635,7 +635,7 @@ pub(crate) fn post_hud_message(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     message: HudMessage,
 ) {
     if let HudMessage::AresSuperWeaponRefused(sw_type) = message {
@@ -655,7 +655,7 @@ pub(crate) fn post_hud_message(
                 match_state,
                 strings,
                 sounds,
-                persistence,
+                settings,
                 &section,
                 crate::sim::superweapon::AresCameoRefusal::CannotFire,
             );
@@ -684,7 +684,7 @@ pub(crate) fn post_hud_message(
                 match_state,
                 strings,
                 sounds,
-                persistence,
+                settings,
                 &section,
                 message,
                 firer.as_deref(),
@@ -724,7 +724,7 @@ pub(crate) fn post_hud_message(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             &post,
         );
         return;
@@ -739,7 +739,7 @@ pub(crate) fn post_hud_message(
                 match_state,
                 strings,
                 sounds,
-                persistence,
+                settings,
                 label,
                 &name,
             );
@@ -755,7 +755,7 @@ pub(crate) fn post_hud_message(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             label,
         );
         return;
@@ -772,7 +772,7 @@ pub(crate) fn post_hud_message(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             key,
             house,
             HouseLineColor::Player,
@@ -788,7 +788,7 @@ pub(crate) fn post_hud_message(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             key,
             &[owner, other],
             HouseLineColor::Country,
@@ -812,7 +812,7 @@ pub(crate) fn post_hud_message(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             &post,
         );
     }
@@ -867,7 +867,7 @@ pub(crate) fn post_eva_production_start(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     eva_line: &str,
     type_key: &str,
 ) {
@@ -884,7 +884,7 @@ pub(crate) fn post_eva_production_start(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         label,
         type_key,
     );
@@ -901,7 +901,7 @@ pub(crate) fn post_eva_cancel(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     type_key: &str,
     structure: bool,
 ) {
@@ -918,7 +918,7 @@ pub(crate) fn post_eva_cancel(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         label,
         type_key,
     );
@@ -932,11 +932,11 @@ fn post_eva_type_line(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     label: &str,
     type_key: &str,
 ) {
-    if !persistence.options_profile.detailed_eva_text {
+    if !settings.detailed_eva_text() {
         return;
     }
     let Some(name) = crate::app::state::active_rules(frontend, match_state)
@@ -952,7 +952,7 @@ fn post_eva_type_line(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         label,
         &name,
     );
@@ -973,7 +973,7 @@ pub(crate) fn post_eva_new_construction(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     post_eva_plain_text(
         platform,
@@ -983,7 +983,7 @@ pub(crate) fn post_eva_new_construction(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         "VERA:EvaNewConstruction",
     );
 }
@@ -1000,10 +1000,10 @@ fn post_eva_plain_text(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     label: &str,
 ) {
-    if !persistence.options_profile.detailed_eva_text {
+    if !settings.detailed_eva_text() {
         return;
     }
     let Some(text) = crate::i18n::find(label) else {
@@ -1026,7 +1026,7 @@ fn post_eva_plain_text(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         &crate::ui::messages::MessagePost {
             prefix: None,
             text: &text,
@@ -1045,11 +1045,11 @@ fn post_eva_text(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     label: &str,
     name: &str,
 ) {
-    if !persistence.options_profile.detailed_eva_text {
+    if !settings.detailed_eva_text() {
         return;
     }
     let Some(template) = crate::i18n::find(label) else {
@@ -1073,7 +1073,7 @@ fn post_eva_text(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         &crate::ui::messages::MessagePost {
             prefix: None,
             text: &text,
@@ -1101,10 +1101,10 @@ pub(crate) fn post_eva_auto_loaded(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     count: usize,
 ) {
-    if !persistence.options_profile.detailed_eva_text {
+    if !settings.detailed_eva_text() {
         return;
     }
     let Some(text) = auto_loaded_line(count) else {
@@ -1127,7 +1127,7 @@ pub(crate) fn post_eva_auto_loaded(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         &crate::ui::messages::MessagePost {
             prefix: None,
             text: &text,
@@ -1161,7 +1161,7 @@ pub(crate) fn post_house_line(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     key: &str,
     house: crate::sim::intern::InternedId,
     color: HouseLineColor,
@@ -1174,7 +1174,7 @@ pub(crate) fn post_house_line(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         key,
         &[house],
         color,
@@ -1191,7 +1191,7 @@ pub(crate) fn post_player_house_line(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     key: &str,
     house: crate::sim::intern::InternedId,
     name: &str,
@@ -1205,7 +1205,7 @@ pub(crate) fn post_player_house_line(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         key,
         house,
         &[name.to_owned()],
@@ -1222,7 +1222,7 @@ fn post_house_names_line(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     key: &str,
     houses: &[crate::sim::intern::InternedId],
     color: HouseLineColor,
@@ -1247,7 +1247,7 @@ fn post_house_names_line(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         key,
         house,
         &names,
@@ -1264,7 +1264,7 @@ fn post_named_house_line(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     key: &str,
     house: crate::sim::intern::InternedId,
     names: &[String],
@@ -1317,7 +1317,7 @@ fn post_named_house_line(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         &crate::ui::messages::MessagePost {
             prefix: None,
             text: &text,
@@ -1374,7 +1374,7 @@ pub(crate) fn post_chat_line(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     name: &str,
     text: &str,
     rgb: [f32; 3],
@@ -1391,7 +1391,7 @@ pub(crate) fn post_chat_line(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         &crate::ui::messages::MessagePost {
             prefix: Some(name),
             text,
@@ -1412,7 +1412,7 @@ pub(crate) fn post_movie_subtitle(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     text: &str,
     duration: u32,
 ) {
@@ -1428,7 +1428,7 @@ pub(crate) fn post_movie_subtitle(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         &movie_subtitle_post(text, duration, rgb),
     );
 }
@@ -1459,7 +1459,7 @@ pub(crate) fn post_observer_refusal(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     post_grey_row(
         platform,
@@ -1469,7 +1469,7 @@ pub(crate) fn post_observer_refusal(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         "TXT_OBSERVER_CANT_SEND",
         true,
         true,
@@ -1487,7 +1487,7 @@ pub(crate) fn post_wol_row(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     text: &str,
 ) {
     post_grey_row(
@@ -1498,7 +1498,7 @@ pub(crate) fn post_wol_row(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         text,
         false,
         false,
@@ -1516,7 +1516,7 @@ pub(crate) fn post_wol_connection_lost(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     post_grey_row(
         platform,
@@ -1526,7 +1526,7 @@ pub(crate) fn post_wol_connection_lost(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         "TXT_WOL_CONNLOST",
         true,
         false,
@@ -1544,7 +1544,7 @@ pub(crate) fn post_cooperative_save_result(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     saved: bool,
 ) {
     let key = if saved {
@@ -1560,7 +1560,7 @@ pub(crate) fn post_cooperative_save_result(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         key,
         true,
         false,
@@ -1590,7 +1590,7 @@ fn post_grey_row(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     text: &str,
     localize: bool,
     silent: bool,
@@ -1608,7 +1608,7 @@ fn post_grey_row(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         &crate::ui::messages::MessagePost {
             prefix: None,
             text,
@@ -1631,7 +1631,7 @@ pub(crate) fn post_relay_notice(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     text: &str,
 ) {
     post_grey_row(
@@ -1642,7 +1642,7 @@ pub(crate) fn post_relay_notice(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         text,
         false,
         false,
@@ -1659,7 +1659,7 @@ pub(crate) fn post_chat_command_answer(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     text: &str,
 ) {
     post_grey_row(
@@ -1670,7 +1670,7 @@ pub(crate) fn post_chat_command_answer(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         text,
         false,
         false,
@@ -1689,7 +1689,7 @@ pub(crate) fn show_status_notices(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     use crate::ui::messages::NoticeSlot;
     if frontend.screen != GameScreen::InGame {
@@ -1712,7 +1712,7 @@ pub(crate) fn show_status_notices(
         None
     };
     let replay = diagnostics.playback_status();
-    sync_view(platform, renderer, frontend, match_state, persistence);
+    sync_view(platform, renderer, frontend, match_state, settings);
     let now = message_now_ms(diag, match_state);
     let font = &renderer.bit_font;
     let list = &mut match_state.match_presentation.message_list;
@@ -1744,7 +1744,7 @@ pub(crate) fn post_layout_problem(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     let Some(place) = match_state
         .match_presentation
@@ -1764,7 +1764,7 @@ pub(crate) fn post_layout_problem(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         &text,
         false,
         false,
@@ -1788,7 +1788,7 @@ pub(crate) fn post_art_problems(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     let problems = crate::rules::art_problems::take();
     let mut post = |text: &str, silent: bool| {
@@ -1800,7 +1800,7 @@ pub(crate) fn post_art_problems(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             text,
             false,
             silent,
@@ -1837,7 +1837,7 @@ pub(crate) fn post_layout_edit(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     line: LayoutEditLine,
 ) {
     let key = match line {
@@ -1853,7 +1853,7 @@ pub(crate) fn post_layout_edit(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         &crate::i18n::tr(key),
         false,
         false,
@@ -1871,7 +1871,7 @@ pub(crate) fn post_formation_lock(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     locked: bool,
     units: usize,
 ) {
@@ -1888,7 +1888,7 @@ pub(crate) fn post_formation_lock(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         &text,
         false,
         true,
@@ -1906,7 +1906,7 @@ pub(crate) fn post_primary_rotation(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     factories: usize,
 ) {
     let text = if factories > 0 {
@@ -1922,7 +1922,7 @@ pub(crate) fn post_primary_rotation(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         &text,
         false,
         true,
@@ -1939,7 +1939,7 @@ pub(crate) fn post_hd_art(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     on: Option<bool>,
 ) {
     let text = crate::i18n::tr(match on {
@@ -1955,7 +1955,7 @@ pub(crate) fn post_hd_art(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         &text,
         false,
         true,
@@ -1970,7 +1970,7 @@ pub(super) fn post_command_backpressure(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     post_grey_row(
         platform,
@@ -1980,7 +1980,7 @@ pub(super) fn post_command_backpressure(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         &crate::i18n::tr("VERA:CommandsStillSending"),
         false,
         true,
@@ -1996,7 +1996,7 @@ fn post_localized_message(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     post: &crate::ui::messages::MessagePost<'_>,
 ) {
     post_message(
@@ -2007,7 +2007,7 @@ fn post_localized_message(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         post,
         true,
     );
@@ -2022,7 +2022,7 @@ fn post_resolved_message(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     post: &crate::ui::messages::MessagePost<'_>,
 ) {
     post_message(
@@ -2033,7 +2033,7 @@ fn post_resolved_message(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         post,
         false,
     );
@@ -2047,11 +2047,11 @@ fn post_message(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     post: &crate::ui::messages::MessagePost<'_>,
     localize: bool,
 ) {
-    sync_view(platform, renderer, frontend, match_state, persistence);
+    sync_view(platform, renderer, frontend, match_state, settings);
     let now = message_now_ms(diag, match_state);
     let font = &renderer.bit_font;
     let outcome = add_localized_message(
@@ -2114,7 +2114,7 @@ pub(crate) fn update(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     main_tick_admitted: bool,
 ) -> Option<u64> {
     if frontend.screen != GameScreen::InGame
@@ -2122,7 +2122,7 @@ pub(crate) fn update(
     {
         return None;
     }
-    sync_view(platform, renderer, frontend, match_state, persistence);
+    sync_view(platform, renderer, frontend, match_state, settings);
     let now = message_now_ms(diag, match_state);
     match_state.match_presentation.message_list.manage(now);
     Some(now)
@@ -2170,7 +2170,7 @@ fn sync_view(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     let typing = frontend
         .multiplayer_shell_runtime
@@ -2188,7 +2188,7 @@ fn sync_view(
         renderer,
         &frontend.screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
         crate::ui::field_layout::FieldPart::Messages,
     );
     let (_, tactical_y, _, _) = crate::app::input::camera::tactical_viewport_px(
@@ -2196,7 +2196,7 @@ fn sync_view(
         renderer,
         &frontend.screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     let top = renderer.performance_overlay.message_top();
     // Android: the battle view fills the window, so the screen's rounded
@@ -2261,7 +2261,7 @@ fn post_chat_hint(state: &mut AppState) {
         &state.renderer,
         &state.frontend,
         &mut state.match_state,
-        &state.persistence,
+        &state.settings,
     );
     let text = crate::i18n::tr("VERA:TouchToChat");
     let now = message_now_ms(&state.diag, &state.match_state);

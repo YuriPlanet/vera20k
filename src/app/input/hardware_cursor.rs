@@ -28,7 +28,7 @@ use crate::app::PlatformState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::types::CursorId;
 use crate::render::cursor_atlas::OsCursorImage;
@@ -154,7 +154,7 @@ pub(crate) fn show(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     run: &dyn crate::app::RunHost,
     arrow: bool,
 ) {
@@ -165,7 +165,7 @@ pub(crate) fn show(
             renderer,
             frontend,
             match_state,
-            persistence,
+            settings,
             run,
             id,
             frame,
@@ -200,7 +200,7 @@ fn prepare_image(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     run: &dyn crate::app::RunHost,
     id: CursorId,
     frame: usize,
@@ -210,7 +210,7 @@ fn prepare_image(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
     ) * zoom_scale(renderer, &frontend.screen);
     let backing = platform.window.scale_factor();
     let art = match_state.match_presentation.software_cursor.as_ref()?;

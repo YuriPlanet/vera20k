@@ -73,6 +73,7 @@ fn save_match(state: &mut AppState) -> Option<String> {
         &state.frontend.screen,
         &mut state.match_state,
         &state.persistence,
+        &state.settings,
         &state.audio,
         &state.diag,
         &state.process_assets,

@@ -21,7 +21,7 @@ use super::{
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
@@ -44,7 +44,7 @@ pub(crate) fn render_multiplayer_setup(
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
@@ -109,7 +109,7 @@ pub(crate) fn render_multiplayer_setup(
             renderer,
             frontend,
             process_assets,
-            persistence,
+            settings,
             index,
             layout.map_preview,
         );
@@ -259,10 +259,9 @@ pub(crate) fn render_multiplayer_setup(
     let mut controls = Vec::new();
     let mut texts = Vec::new();
     let mut overlay = ShellFrameOverlay {
-        smooth_art: persistence.smooth_online_menus(frontend.native_shell_ui),
-        wide_background: pictured.then(|| {
-            super::launcher_options::wide_background(WidePage::Skirmish, &chrome_layout)
-        }),
+        smooth_art: settings.draws_smooth_online_menus(frontend.native_shell_ui),
+        wide_background: pictured
+            .then(|| super::launcher_options::wide_background(WidePage::Skirmish, &chrome_layout)),
         ..Default::default()
     };
     let sized =
@@ -827,7 +826,7 @@ pub(crate) fn render_multiplayer_setup(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
         encoder,
         destination,
         InGameShellFrame {

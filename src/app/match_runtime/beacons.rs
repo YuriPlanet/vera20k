@@ -381,7 +381,7 @@ pub(crate) fn place_beacon(
     match_state: &mut crate::app::match_runtime::state::MatchState,
     strings: &crate::app::strings::Strings,
     sounds: &mut UiSounds,
-    persistence: &crate::app::persistence::PersistenceState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     house: usize,
     coord: [i32; 3],
     slot: Option<usize>,
@@ -422,7 +422,7 @@ pub(crate) fn place_beacon(
                 match_state,
                 strings,
                 sounds,
-                persistence,
+                settings,
                 HudMessage::BeaconHelp("TXT_BEACON_HELP1"),
             );
             post_hud_message(
@@ -433,7 +433,7 @@ pub(crate) fn place_beacon(
                 match_state,
                 strings,
                 sounds,
-                persistence,
+                settings,
                 HudMessage::BeaconHelp("TXT_BEACON_HELP2"),
             );
             crate::app::input::dispatch::push_local_eva(
@@ -617,7 +617,7 @@ pub(crate) fn local_player_defeated(
     match_state: &mut crate::app::match_runtime::state::MatchState,
     strings: &crate::app::strings::Strings,
     sounds: &mut UiSounds,
-    persistence: &crate::app::persistence::PersistenceState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) {
     if let Some(local) = local_house_index(&match_state.sim_runtime) {
         delete_all_beacons(match_state, local);
@@ -630,7 +630,7 @@ pub(crate) fn local_player_defeated(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         crate::app::input::beacon::BeaconModeRequest::Off,
     );
 }
@@ -646,7 +646,7 @@ pub(crate) fn receive(
     match_state: &mut crate::app::match_runtime::state::MatchState,
     strings: &crate::app::strings::Strings,
     sounds: &mut UiSounds,
-    persistence: &crate::app::persistence::PersistenceState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     record: BeaconRecord,
 ) {
     match record {
@@ -663,7 +663,7 @@ pub(crate) fn receive(
                     match_state,
                     strings,
                     sounds,
-                    persistence,
+                    settings,
                     house,
                     coord,
                     Some(slot),

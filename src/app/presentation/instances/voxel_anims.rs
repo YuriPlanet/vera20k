@@ -24,7 +24,7 @@ use glam::IVec3;
 
 use super::helpers::{TacticalAdmission, projection_admitted};
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::render::draw_plan_lowering::{
     NativeDisplayOrder, ObjectPieceInstance, ObjectTexture, PlannedObjects,
 };
@@ -155,7 +155,7 @@ pub(crate) fn voxel_anim_visitor<'a>(
     screen: &'a GameScreen,
     match_state: &'a MatchState,
     process_assets: &'a ProcessAssets,
-    persistence: &'a PersistenceState,
+    settings: &'a RetailOptionsProfile,
     order: &'a NativeDisplayOrder,
 ) -> Option<impl FnMut(&mut PlannedObjects, u64) + 'a> {
     let (Some(rt), Some(assets)) = (
@@ -172,13 +172,7 @@ pub(crate) fn voxel_anim_visitor<'a>(
     let rules = &rt.resources.rules;
     let view = DebrisView {
         terrain,
-        admission: TacticalAdmission::of_state(
-            platform,
-            renderer,
-            screen,
-            match_state,
-            persistence,
-        ),
+        admission: TacticalAdmission::of_state(platform, renderer, screen, match_state, settings),
         axis: super::helpers::depth_axis(&match_state.match_presentation),
     };
     let presentation = &match_state.match_presentation;

@@ -9,7 +9,7 @@ use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
@@ -31,7 +31,7 @@ pub(crate) fn execute_command(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     if !crate::app::state::active_rules(frontend, match_state)
         .is_some_and(|rules| rules.ares() && rules.ares_toggle_power_allowed())
@@ -56,7 +56,7 @@ pub(crate) fn execute_command(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
         );
     }
 }
@@ -140,7 +140,7 @@ pub(crate) fn click(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     let Some(entity_id) = building_under_cursor(platform, frontend, match_state) else {
         return;
@@ -164,7 +164,7 @@ pub(crate) fn click(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         &owner,
         Command::SetBuildingOnLine {
             entity_id,

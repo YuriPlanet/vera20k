@@ -13,7 +13,7 @@ use super::in_game_shell::{
 use super::preview::{build_preview_surface_instance, ensure_map_preview_texture};
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
@@ -34,18 +34,14 @@ pub(crate) fn render_coop_score(
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<bool> {
     // The match dropped this art when it started; nothing before BC6 need
     // have built it again.
-    if !crate::app::App::ensure_skirmish_shell_chrome(
-        renderer,
-        frontend,
-        process_assets,
-        &persistence.options_profile,
-    ) {
+    if !crate::app::App::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, settings)
+    {
         return Ok(false);
     }
     let Some(view) = crate::app::cooperative_round::view(frontend, match_state, strings) else {
@@ -71,7 +67,7 @@ pub(crate) fn render_coop_score(
                 renderer,
                 frontend,
                 process_assets,
-                persistence,
+                settings,
                 index,
                 preview,
             )
@@ -305,7 +301,7 @@ pub(crate) fn render_coop_score(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
         encoder,
         destination,
         InGameShellFrame {

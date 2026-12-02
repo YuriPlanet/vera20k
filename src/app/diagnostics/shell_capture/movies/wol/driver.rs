@@ -30,7 +30,7 @@ impl WolCapture {
                             &state.renderer,
                             &state.frontend,
                             &state.match_state,
-                            &state.persistence,
+                            &state.settings,
                         )
                         .scaled_as_reference(),
                         // The narrow summary capture uses the 640 shell movie.
@@ -604,7 +604,7 @@ impl WolCapture {
                             &state.renderer,
                             &state.frontend,
                             &state.match_state,
-                            &state.persistence,
+                            &state.settings,
                         )
                         .scaled_as_reference(),
                     )? =>

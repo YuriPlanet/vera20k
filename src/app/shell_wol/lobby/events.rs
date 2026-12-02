@@ -22,7 +22,6 @@ use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -71,7 +70,7 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
                         &state.process_assets,
                         &state.strings,
                         &state.renderer,
-                        &state.persistence.options_profile,
+                        &state.settings,
                         &name,
                         true,
                     );
@@ -100,7 +99,7 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
                     &state.process_assets,
                     &state.strings,
                     &state.renderer,
-                    &state.persistence.options_profile,
+                    &state.settings,
                 );
             } else if let Step::ListingLobbies { .. } = lobby.step {
                 show_wait(&mut state.frontend, &state.strings, "TXT_JOINLOB");
@@ -461,7 +460,7 @@ pub(in crate::app::shell_wol) fn located(
     renderer: &RendererState,
     diag: &DiagnosticsState,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     result: Result<WolChannel, u32>,
 ) {
     // 0x007A9986: a pending buddy locate takes any answer first.
@@ -514,7 +513,7 @@ pub(in crate::app::shell_wol) fn located(
         renderer,
         diag,
         sounds,
-        persistence,
+        settings,
         line,
     ) {
         log::info!("WOL find result outside a transcript: {text}");
@@ -538,7 +537,7 @@ pub(in crate::app::shell_wol) fn page_result(
     renderer: &RendererState,
     diag: &DiagnosticsState,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     result: Result<(), u32>,
 ) {
     let key = match result {
@@ -563,7 +562,7 @@ pub(in crate::app::shell_wol) fn page_result(
             renderer,
             diag,
             sounds,
-            persistence,
+            settings,
             line,
         );
     }
@@ -608,7 +607,7 @@ pub(in crate::app::shell_wol) fn net_status(state: &mut AppState, status: u32) {
             &mut state.match_state,
             &state.strings,
             &mut sounds,
-            &state.persistence,
+            &state.settings,
         );
         play_ui_sounds(
             &state.frontend,
@@ -867,7 +866,7 @@ pub(in crate::app::shell_wol) fn page_received(
     renderer: &RendererState,
     diag: &DiagnosticsState,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     from: WolMember,
     text: Vec<u16>,
     ansi: bool,
@@ -903,7 +902,7 @@ pub(in crate::app::shell_wol) fn page_received(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             &row,
         );
     } else {

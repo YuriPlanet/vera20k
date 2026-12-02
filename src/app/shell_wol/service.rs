@@ -912,7 +912,7 @@ fn after_server_list(state: &mut AppState) {
             state.platform.game_config(),
             &state.process_assets,
             &state.renderer,
-            &state.persistence.options_profile,
+            &state.settings,
         );
         return;
     }
@@ -968,7 +968,7 @@ fn after_server_list(state: &mut AppState) {
         state.platform.game_config(),
         &state.process_assets,
         &state.renderer,
-        &state.persistence.options_profile,
+        &state.settings,
     );
 }
 
@@ -1070,7 +1070,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
                 &state.renderer,
                 &state.diag,
                 &mut sounds,
-                &state.persistence,
+                &state.settings,
                 from,
                 text,
                 ansi,
@@ -1095,7 +1095,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
                 &state.renderer,
                 &state.diag,
                 &mut sounds,
-                &state.persistence,
+                &state.settings,
                 result,
             );
             play_ui_sounds(
@@ -1125,7 +1125,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
                 &state.process_assets,
                 &state.strings,
                 &state.renderer,
-                &state.persistence.options_profile,
+                &state.settings,
                 super::lobby::ReceivedMessage {
                     from,
                     text,
@@ -1156,7 +1156,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
                 &state.process_assets,
                 &state.strings,
                 &state.renderer,
-                &state.persistence.options_profile,
+                &state.settings,
                 super::lobby::ReceivedMessage {
                     from,
                     text,
@@ -1183,7 +1183,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
                 &state.renderer,
                 &state.diag,
                 &mut sounds,
-                &state.persistence,
+                &state.settings,
                 result,
             );
             play_ui_sounds(
@@ -1419,7 +1419,7 @@ fn apply(state: &mut AppState, step: WolStep) {
                     &state.process_assets,
                     &state.strings,
                     &state.renderer,
-                    &state.persistence.options_profile,
+                    &state.settings,
                 );
             } else {
                 after_server_list(state);
@@ -1430,7 +1430,7 @@ fn apply(state: &mut AppState, step: WolStep) {
             state.platform.game_config(),
             &state.process_assets,
             &state.renderer,
-            &state.persistence.options_profile,
+            &state.settings,
         ),
         WolStep::Accepted => connect_succeeded(state),
         WolStep::AutoLoginFailed => auto_login_failed(state),
@@ -1521,7 +1521,7 @@ fn connect_succeeded(state: &mut AppState) {
         state.frontend.wol.as_mut().expect("WOL visit").flow = None;
         // VERA: the lobby forgets a locale at sign-out, so the country the
         // player chose on their card goes again after each sign-in.
-        let locale = state.persistence.options_profile.online_locale;
+        let locale = state.settings.online_locale();
         if locale != 0 {
             send_locale(&mut state.frontend, locale);
         }

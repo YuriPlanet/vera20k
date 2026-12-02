@@ -102,11 +102,7 @@ pub(super) fn apply_response(
                         token,
                     );
                 }
-                remember_online_name(
-                    state.platform.game_config(),
-                    &mut state.persistence.options_profile,
-                    &nickname,
-                );
+                remember_online_name(state.platform.game_config(), &mut state.settings, &nickname);
             }
             service.player_id = player_id;
             state.frontend.wol_account.nickname = nickname;
@@ -591,7 +587,7 @@ pub(super) fn apply_response(
                     &state.renderer,
                     &state.diag,
                     &mut sounds,
-                    &state.persistence,
+                    &state.settings,
                     line,
                     target,
                     &reply,
@@ -610,7 +606,7 @@ pub(super) fn apply_response(
                 forget_deleted_account(
                     &mut state.frontend,
                     state.platform.game_config(),
-                    &mut state.persistence.options_profile,
+                    &mut state.settings,
                     &service.lobby,
                     name,
                 );
