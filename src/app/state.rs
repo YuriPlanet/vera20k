@@ -1,9 +1,10 @@
-//! Application orchestration through eight explicit state owners.
+//! Application orchestration through explicit state owners.
 //!
-//! Platform, renderer, diagnostics, frontend, match, process assets, audio and
-//! persistence each own their state and lifecycle. AppState coordinates these
-//! owners; match-scoped input and presentation live inside MatchState.
-//! The architecture guards keep unrelated flat fields from returning.
+//! Platform, renderer, diagnostics, frontend, match, process assets, strings,
+//! audio and persistence each own their state and lifecycle. AppState
+//! coordinates these owners; match-scoped input and presentation live inside
+//! MatchState. The architecture guards keep unrelated flat fields from
+//! returning.
 
 use super::OverlayTypeRegistry;
 use crate::app::shell_route::ShellRoute;
@@ -31,6 +32,9 @@ pub(crate) struct AppState {
     /// Process-wide asset ownership (F11): the one retail MIX manager for
     /// the process, leased to the loading pipeline and always returned.
     pub(crate) process_assets: crate::app::process_assets::ProcessAssets,
+    /// The game's string table in the language in use, and the language
+    /// files' watch.
+    pub(crate) strings: crate::app::strings::Strings,
     /// Process-wide audio owner (F12): players and registries.
     pub(crate) audio: crate::app::audio_runtime::AppAudioRuntime,
     /// Save repository, cached listing, and last save/load metadata.

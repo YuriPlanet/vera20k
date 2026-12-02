@@ -41,6 +41,7 @@ pub(super) fn join_failed_tail(state: &mut AppState, close: bool) {
                 &mut state.frontend,
                 &state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 false,
             );
@@ -59,6 +60,7 @@ pub(super) fn join_failed_tail(state: &mut AppState, close: bool) {
             &state.platform.window,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
             &state.persistence.options_profile,
         );
@@ -78,6 +80,7 @@ pub(super) fn join_failed_tail(state: &mut AppState, close: bool) {
             &mut state.frontend,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
         );
         if let Some(lobby) = lobby_mut(state.frontend.wol.as_mut()) {
@@ -92,7 +95,7 @@ pub(super) fn join_failed_tail(state: &mut AppState, close: bool) {
     lobby.shown = true;
     lobby.covered = false;
     close_wait(&mut state.frontend);
-    refill_games(&mut state.frontend, &state.process_assets);
+    refill_games(&mut state.frontend, &state.strings);
     refill_players(&mut state.frontend);
     if close {
         close_runner(state);
@@ -218,6 +221,7 @@ pub(super) fn joined(state: &mut AppState, result: Result<WolJoined, u32>) {
             state.platform.game_config(),
             &state.match_state,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
             &state.persistence.options_profile,
         );
@@ -227,18 +231,19 @@ pub(super) fn joined(state: &mut AppState, result: Result<WolJoined, u32>) {
         let name = match joined.channel.lobby_number() {
             Some(number) => WolLobbyRow::joined_name(
                 number,
-                &base_names(state.frontend.wol.as_ref(), &state.process_assets),
+                &base_names(state.frontend.wol.as_ref(), &state.strings),
             ),
             None => joined.channel.name.clone(),
         };
         let text = crate::assets::csf_file::format_csf(
-            &state.process_assets.csf_text("TXT_JOINED_S"),
+            &state.strings.text("TXT_JOINED_S"),
             &[crate::assets::csf_file::CsfArg::Str(&name)],
         );
         message_line(
             &mut state.frontend,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
             text,
         );
@@ -247,6 +252,7 @@ pub(super) fn joined(state: &mut AppState, result: Result<WolJoined, u32>) {
         &mut state.frontend,
         &state.match_state,
         &state.process_assets,
+        &state.strings,
         &state.renderer,
     );
     if let Some(lobby) = lobby_mut(state.frontend.wol.as_mut()) {
@@ -295,7 +301,7 @@ pub(super) fn enter_game_as_guest(state: &mut AppState) {
         super::persona::take_side_and_color(
             &mut state.frontend,
             state.platform.game_config(),
-            &state.process_assets,
+            &state.strings,
             &me,
         );
         setup::send_first_choices(&mut state.frontend, &state.match_state.session);
@@ -304,6 +310,7 @@ pub(super) fn enter_game_as_guest(state: &mut AppState) {
                 &mut state.frontend,
                 &state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 true,
             );
@@ -317,6 +324,7 @@ pub(super) fn enter_game_as_guest(state: &mut AppState) {
                 &mut state.frontend,
                 &state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 line,
             );
@@ -401,11 +409,12 @@ fn join_error(state: &mut AppState, code: u32) {
     {
         // 0x7A5961..0x7A5D2A: modes 1-3 print these as lines (colour -1)
         // instead of the boxes; every failure sets event 5.
-        let text = state.process_assets.csf_text(key);
+        let text = state.strings.text(key);
         message_line(
             &mut state.frontend,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
             text,
         );
@@ -433,22 +442,23 @@ fn join_error(state: &mut AppState, code: u32) {
             }
             show_box(
                 &mut state.frontend,
-                &state.process_assets,
+                &state.strings,
                 key,
                 false,
                 BoxThen::JoinFailed { close },
             );
         }
         JoinErrorReply::Chat => {
-            let text = state.process_assets.csf_text("TXT_CANT_JOINCHAN").replacen(
-                "%X",
-                &format!("{code:X}"),
-                1,
-            );
+            let text =
+                state
+                    .strings
+                    .text("TXT_CANT_JOINCHAN")
+                    .replacen("%X", &format!("{code:X}"), 1);
             message_line(
                 &mut state.frontend,
                 &state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 text,
             );
@@ -494,7 +504,7 @@ pub(super) fn created(state: &mut AppState, result: Result<Vec<WolMember>, u32>)
             } else {
                 BoxThen::CreateFailed
             };
-            show_box(&mut state.frontend, &state.process_assets, key, false, then);
+            show_box(&mut state.frontend, &state.strings, key, false, then);
             if code == ROOM_NAME_TAKEN {
                 replace_box_body(
                     state.frontend.wol.as_mut(),
@@ -521,6 +531,7 @@ pub(super) fn created(state: &mut AppState, result: Result<Vec<WolMember>, u32>)
                         &state.platform.window,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &state.renderer,
                         &state.persistence.options_profile,
                     );

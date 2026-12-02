@@ -309,6 +309,7 @@ fn abort(state: &mut AppState, notice: Option<&str>) {
             &state.renderer,
             &mut state.frontend,
             &state.process_assets,
+            &state.strings,
             &state.persistence.options_profile,
             crate::i18n::tr(notice),
         );

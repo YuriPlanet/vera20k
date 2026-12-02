@@ -25,6 +25,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::hud_paint::Material;
 use crate::render::movie_backdrop::WidePage;
@@ -42,13 +43,18 @@ pub(crate) fn render_multiplayer_setup(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
-    let Some(view) =
-        crate::app::shell_network_setup::view(renderer, frontend, match_state, process_assets)
-    else {
+    let Some(view) = crate::app::shell_network_setup::view(
+        renderer,
+        frontend,
+        match_state,
+        process_assets,
+        strings,
+    ) else {
         crate::app::frontend::preview_zoom::close(&platform.window, frontend);
         return Ok(());
     };
@@ -57,6 +63,7 @@ pub(crate) fn render_multiplayer_setup(
         frontend,
         match_state,
         process_assets,
+        strings,
     );
     crate::app::shell_network_setup::verify_sync(&renderer.gpu, frontend, match_state);
     let layout = crate::app::input::multiplayer_setup::layout_of(
@@ -117,10 +124,11 @@ pub(crate) fn render_multiplayer_setup(
         frontend,
         &match_state.input,
         process_assets,
+        strings,
         scale,
         !sliding,
     );
-    let heading = process_assets.csf_label(view.page().title_key, view.page().title_key);
+    let heading = strings.label(view.page().title_key, view.page().title_key);
     let accept_highlight = frontend
         .multiplayer_setup
         .as_mut()
@@ -285,15 +293,8 @@ pub(crate) fn render_multiplayer_setup(
     // The room's widgets paint from its trees, in the order the room drew.
     let controller = &frontend.shell_controller;
     let page_root = controller.root_in(view.page().dialog);
-    let text_of = |id: i32| {
-        widget_text(
-            &frontend.skirmish_shell_state,
-            process_assets,
-            &view,
-            &layout,
-            id,
-        )
-    };
+    let text_of =
+        |id: i32| widget_text(&frontend.skirmish_shell_state, strings, &view, &layout, id);
     let room_style = GuiStyle {
         buttons: ButtonArt::Modal,
         text_of: Some(&text_of),
@@ -316,7 +317,7 @@ pub(crate) fn render_multiplayer_setup(
                 &renderer.bit_font,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 controller.gui(),
                 root,
                 ids.iter().copied(),
@@ -337,7 +338,7 @@ pub(crate) fn render_multiplayer_setup(
                 &renderer.bit_font,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 controller.gui(),
                 node,
                 scale,
@@ -706,7 +707,7 @@ pub(crate) fn render_multiplayer_setup(
             let text_of = |id: i32| match u16::try_from(id).ok()? {
                 MAP_OFFER_BODY => Some(body.clone()),
                 MAP_OFFER_DOWNLOAD => Some(crate::i18n::tr(offer.button_key)),
-                MAP_OFFER_LEAVE => Some(process_assets.csf_label("GUI:Leave", "Leave")),
+                MAP_OFFER_LEAVE => Some(strings.label("GUI:Leave", "Leave")),
                 _ => None,
             };
             // Download greys while the map comes, but still takes a press.
@@ -738,7 +739,7 @@ pub(crate) fn render_multiplayer_setup(
                         &renderer.bit_font,
                         frontend,
                         match_state,
-                        process_assets,
+                        strings,
                         controller.gui(),
                         root,
                         scale,
@@ -773,7 +774,7 @@ pub(crate) fn render_multiplayer_setup(
             &renderer.bit_font,
             frontend,
             match_state,
-            process_assets,
+            strings,
             Some(atlas),
             tree,
             notice,
@@ -790,7 +791,7 @@ pub(crate) fn render_multiplayer_setup(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
     ) {
         overlay.controls.extend(page.controls);
         overlay.texts.extend(page.texts);
@@ -807,7 +808,7 @@ pub(crate) fn render_multiplayer_setup(
             renderer,
             frontend,
             match_state,
-            process_assets,
+            strings,
             verify,
             &crate::app::shell_network_setup::verify_layout(&renderer.gpu, frontend, match_state),
         );
@@ -1009,7 +1010,7 @@ fn room_picture(view: &SetupView, id: i32) -> Option<Picture> {
 /// map's description.
 fn widget_text(
     skirmish_shell_state: &SkirmishShellState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     view: &SetupView,
     layout: &MultiplayerSetupLayout,
     id: i32,
@@ -1031,7 +1032,7 @@ fn widget_text(
         COOPERATIVE_TEXT => return view.cooperative_description.clone(),
         id if (COLUMN_LABEL..ROSTER_PAGE_LINE).contains(&id) => {
             let (key, _) = column_label(view, layout, usize::from(id - COLUMN_LABEL))?;
-            return Some(process_assets.csf_label(key, key));
+            return Some(strings.label(key, key));
         }
         _ => {}
     }
@@ -1054,7 +1055,7 @@ fn widget_text(
     if let Some(spec) = view.page().button(id) {
         let key = spec.csf_key;
         let label = view.dialog.button_label(id);
-        return Some(label.map_or_else(|| process_assets.csf_label(key, key), crate::i18n::tr));
+        return Some(label.map_or_else(|| strings.label(key, key), crate::i18n::tr));
     }
     let bar = view.trackbars.iter().find(|bar| bar.id == id)?;
     Some(match id {

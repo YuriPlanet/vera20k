@@ -18,6 +18,7 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, UiSounds};
 use crate::ui::shell::saved_file_input::{self, BrowserInputResult};
 use crate::ui::skirmish_shell::SkirmishShellState;
@@ -52,7 +53,7 @@ impl App {
         game_config: Option<&GameConfig>,
         renderer: &RendererState,
         frontend: &mut FrontendState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         mode: SavedSeedMode,
     ) {
         let entries = Self::random_map_dir(game_config)
@@ -63,7 +64,7 @@ impl App {
         let current = modal
             .map(|modal| modal.options.description.clone())
             .unwrap_or_default();
-        let empty = process_assets.csf_label("TXT_EMPTY_SLOT", "[EMPTY SLOT]");
+        let empty = strings.label("TXT_EMPTY_SLOT", "[EMPTY SLOT]");
         let rows = saved_browser_rows(&shell_layout::saved_seed_layout(
             renderer,
             frontend,
@@ -92,17 +93,17 @@ impl App {
 
     /// The saved-file browsers' message box: Yes/No to confirm, else OK.
     pub(super) fn saved_browser_prompt<I>(
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         purpose: SavedSeedPromptPurpose<I>,
         body: String,
         confirm: bool,
     ) -> SavedSeedPrompt<I> {
         let affirmative = if confirm {
-            process_assets.csf_label("TXT_YES", "Yes")
+            strings.label("TXT_YES", "Yes")
         } else {
-            process_assets.csf_label("TXT_OK", "OK")
+            strings.label("TXT_OK", "OK")
         };
-        let negative = confirm.then(|| process_assets.csf_label("TXT_NO", "No"));
+        let negative = confirm.then(|| strings.label("TXT_NO", "No"));
         SavedSeedPrompt {
             purpose,
             body,
@@ -113,12 +114,12 @@ impl App {
 
     fn show_saved_seed_prompt(
         skirmish_shell: &mut SkirmishShellState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         purpose: SavedSeedPromptPurpose,
         body: String,
         confirm: bool,
     ) {
-        let prompt = Self::saved_browser_prompt(process_assets, purpose, body, confirm);
+        let prompt = Self::saved_browser_prompt(strings, purpose, body, confirm);
         if let Some(browser) = Self::saved_seed_browser(skirmish_shell) {
             browser.show_prompt(prompt);
         }
@@ -128,7 +129,7 @@ impl App {
         game_config: Option<&GameConfig>,
         renderer: &RendererState,
         frontend: &mut FrontendState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         file_name: SavedSeedFile,
         description: SeedDescription,
         action: SeedWrite,
@@ -136,7 +137,7 @@ impl App {
         let Some(dir) = Self::random_map_dir(game_config) else {
             Self::show_saved_seed_error(
                 &mut frontend.skirmish_shell_state,
-                process_assets,
+                strings,
                 "VERA:RandomMapSaveFailed",
             );
             return;
@@ -152,16 +153,16 @@ impl App {
             log::warn!("saved seed: could not save {file_name}: {error}");
             Self::show_saved_seed_error(
                 &mut frontend.skirmish_shell_state,
-                process_assets,
+                strings,
                 "VERA:RandomMapSaveFailed",
             );
             return;
         }
         Self::refresh_saved_random_maps(game_config, renderer, frontend);
-        let body = process_assets.csf_label("GUI:MapSaved", "Map Saved");
+        let body = strings.label("GUI:MapSaved", "Map Saved");
         Self::show_saved_seed_prompt(
             &mut frontend.skirmish_shell_state,
-            process_assets,
+            strings,
             SavedSeedPromptPurpose::Saved,
             body,
             false,
@@ -172,7 +173,7 @@ impl App {
         game_config: Option<&GameConfig>,
         renderer: &RendererState,
         frontend: &mut FrontendState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         affirmative: bool,
     ) {
         let Some(prompt) = Self::saved_seed_browser(&mut frontend.skirmish_shell_state)
@@ -199,7 +200,7 @@ impl App {
                     game_config,
                     renderer,
                     frontend,
-                    process_assets,
+                    strings,
                     file_name,
                     description,
                     SeedWrite::Overwrite,
@@ -235,12 +236,12 @@ impl App {
 
     fn show_saved_seed_error(
         skirmish_shell: &mut SkirmishShellState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         key: &str,
     ) {
         Self::show_saved_seed_prompt(
             skirmish_shell,
-            process_assets,
+            strings,
             SavedSeedPromptPurpose::Error,
             crate::i18n::tr(key),
             false,
@@ -254,12 +255,12 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
+        strings: &Strings,
         file: &SavedSeedFile,
         use_map: bool,
     ) {
         let dir = Self::random_map_dir(game_config);
-        let default =
-            process_assets.csf_label(RANDOM_MAP_DESCRIPTION_KEY, RANDOM_MAP_DESCRIPTION_FALLBACK);
+        let default = strings.label(RANDOM_MAP_DESCRIPTION_KEY, RANDOM_MAP_DESCRIPTION_FALLBACK);
         let Some(modal) = frontend
             .skirmish_shell_state
             .random_map_setup_modal
@@ -288,7 +289,7 @@ impl App {
                 } else {
                     Self::show_saved_seed_error(
                         &mut frontend.skirmish_shell_state,
-                        process_assets,
+                        strings,
                         "VERA:RandomMapOpenFailed",
                     );
                 }
@@ -339,6 +340,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
+        strings: &Strings,
         outcome: SavedSeedOutcome,
     ) {
         match outcome {
@@ -351,6 +353,7 @@ impl App {
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 &file_name,
                 false,
             ),
@@ -359,12 +362,12 @@ impl App {
                 description,
             } => {
                 if description.is_empty() {
-                    let body = process_assets
-                        .csf_label("TXT_MUSTENTER_DESCRIPTION", "You must enter a description!");
+                    let body =
+                        strings.label("TXT_MUSTENTER_DESCRIPTION", "You must enter a description!");
                     let purpose = SavedSeedPromptPurpose::EmptyDescription;
                     Self::show_saved_seed_prompt(
                         &mut frontend.skirmish_shell_state,
-                        process_assets,
+                        strings,
                         purpose,
                         body,
                         false,
@@ -372,15 +375,14 @@ impl App {
                     return;
                 }
                 if let Some(file_name) = file_name {
-                    let body = process_assets
-                        .csf_label("TXT_CONFIRM_SAVE", "Overwrite existing save game?");
+                    let body = strings.label("TXT_CONFIRM_SAVE", "Overwrite existing save game?");
                     let purpose = SavedSeedPromptPurpose::Overwrite {
                         file_name,
                         description,
                     };
                     Self::show_saved_seed_prompt(
                         &mut frontend.skirmish_shell_state,
-                        process_assets,
+                        strings,
                         purpose,
                         body,
                         true,
@@ -390,7 +392,7 @@ impl App {
                 let Some(dir) = Self::random_map_dir(game_config) else {
                     Self::show_saved_seed_error(
                         &mut frontend.skirmish_shell_state,
-                        process_assets,
+                        strings,
                         "VERA:RandomMapSaveFailed",
                     );
                     return;
@@ -405,7 +407,7 @@ impl App {
                         game_config,
                         renderer,
                         frontend,
-                        process_assets,
+                        strings,
                         file_name,
                         description,
                         SeedWrite::New,
@@ -414,14 +416,14 @@ impl App {
                         log::warn!("saved seed: could not create a new slot: {error}");
                         Self::show_saved_seed_error(
                             &mut frontend.skirmish_shell_state,
-                            process_assets,
+                            strings,
                             "VERA:RandomMapSaveFailed",
                         );
                     }
                 }
             }
             SavedSeedOutcome::Delete(file_name) => {
-                let prefix = process_assets.csf_label("TXT_DELETE_FILE_QUERY", "Delete this file?");
+                let prefix = strings.label("TXT_DELETE_FILE_QUERY", "Delete this file?");
                 let browser = frontend.skirmish_shell_state.saved_seed_browser.as_ref();
                 let row = browser.and_then(|browser| browser.selected_entry());
                 let description = row.map(|row| row.description.display_text());
@@ -429,7 +431,7 @@ impl App {
                 let purpose = SavedSeedPromptPurpose::Delete { file_name };
                 Self::show_saved_seed_prompt(
                     &mut frontend.skirmish_shell_state,
-                    process_assets,
+                    strings,
                     purpose,
                     body,
                     true,
@@ -444,6 +446,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
+        strings: &Strings,
         sounds: &mut UiSounds,
         results: Vec<BrowserInputResult<SavedSeedFile>>,
     ) {
@@ -455,13 +458,14 @@ impl App {
                     frontend,
                     match_state,
                     process_assets,
+                    strings,
                     outcome,
                 ),
                 BrowserInputResult::PromptAnswer(answer) => Self::resolve_saved_seed_prompt(
                     game_config,
                     renderer,
                     frontend,
-                    process_assets,
+                    strings,
                     answer,
                 ),
                 BrowserInputResult::Cue(cue) => sounds.push(UiSound::from(cue)),
@@ -475,6 +479,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
+        strings: &Strings,
         sounds: &mut UiSounds,
         code: Option<KeyCode>,
         text: Option<&str>,
@@ -487,6 +492,7 @@ impl App {
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 sounds,
                 results,
             );
@@ -501,6 +507,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
+        strings: &Strings,
         sounds: &mut UiSounds,
         down: Option<bool>,
     ) -> bool {
@@ -520,6 +527,7 @@ impl App {
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 sounds,
                 results,
             );
@@ -535,6 +543,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
+        strings: &Strings,
         sounds: &mut UiSounds,
         pointer_moved: bool,
     ) {
@@ -545,6 +554,7 @@ impl App {
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 sounds,
                 None,
             );

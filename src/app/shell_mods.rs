@@ -23,6 +23,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_route::ShellRoute;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::i18n::{tr, tr_fill};
 use crate::render::gpu::GpuContext;
@@ -245,6 +246,7 @@ impl App {
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
+                &state.strings,
                 &state.persistence.options_profile,
             ),
             #[cfg(any(
@@ -309,6 +311,7 @@ impl App {
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
+                &state.strings,
                 &state.persistence.options_profile,
             ),
             #[cfg(target_os = "android")]
@@ -325,6 +328,7 @@ impl App {
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
+                &state.strings,
                 &state.persistence.options_profile,
             ),
             Some(mods_shell::CHECK) => Self::check_picked_mod(
@@ -332,6 +336,7 @@ impl App {
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
+                &state.strings,
                 &state.persistence.options_profile,
             ),
             // Android asks for the new mod's name first.
@@ -345,6 +350,7 @@ impl App {
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
+                &state.strings,
                 &state.persistence.options_profile,
                 &tr("VERA:ModNewFolder"),
             ),
@@ -356,6 +362,7 @@ impl App {
                         &state.renderer,
                         &mut state.frontend,
                         &state.process_assets,
+                        &state.strings,
                         &state.audio,
                         &state.persistence.options_profile,
                     );
@@ -379,13 +386,14 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         options_profile: &RetailOptionsProfile,
         text: String,
     ) {
         if frontend.shell_message_box.is_some() {
             Self::close_shell_message_box_from_controller(frontend);
         }
-        let ok = process_assets.csf_label("TXT_OK", "OK");
+        let ok = strings.label("TXT_OK", "OK");
         Self::open_shell_message_box(
             window,
             renderer,
@@ -431,6 +439,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         options_profile: &RetailOptionsProfile,
         folder: &str,
         delete: bool,
@@ -457,6 +466,7 @@ impl App {
                         renderer,
                         frontend,
                         process_assets,
+                        strings,
                         options_profile,
                         None,
                     );
@@ -474,6 +484,7 @@ impl App {
             renderer,
             frontend,
             process_assets,
+            strings,
             options_profile,
             text,
         );
@@ -517,6 +528,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         options_profile: &RetailOptionsProfile,
         folder: &str,
         zip: bool,
@@ -536,6 +548,7 @@ impl App {
                 renderer,
                 frontend,
                 process_assets,
+                strings,
                 options_profile,
                 failed,
             );
@@ -550,6 +563,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         options_profile: &RetailOptionsProfile,
     ) {
         let Some(folder) = Self::picked_folder(frontend) else {
@@ -568,6 +582,7 @@ impl App {
                 renderer,
                 frontend,
                 process_assets,
+                strings,
                 options_profile,
                 tr("VERA:ModActionFailed"),
             );
@@ -581,6 +596,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         options_profile: &RetailOptionsProfile,
     ) {
         let opened = platform
@@ -592,6 +608,7 @@ impl App {
                 renderer,
                 frontend,
                 process_assets,
+                strings,
                 options_profile,
                 &folder,
             );
@@ -631,10 +648,11 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         options_profile: &RetailOptionsProfile,
         text: String,
     ) {
-        let ok = process_assets.csf_label("TXT_OK", "OK");
+        let ok = strings.label("TXT_OK", "OK");
         let purpose = ShellMessageBoxPurpose::ModFiles(ModFilesBox::Found);
         Self::open_mods_box(
             window,
@@ -655,6 +673,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         options_profile: &RetailOptionsProfile,
         folder: &std::path::Path,
     ) {
@@ -664,6 +683,7 @@ impl App {
             renderer,
             frontend,
             process_assets,
+            strings,
             options_profile,
             text,
         );
@@ -677,6 +697,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         options_profile: &RetailOptionsProfile,
     ) {
         let selected = Self::mods_selected(&frontend.shell_controller);
@@ -714,6 +735,7 @@ impl App {
                     renderer,
                     frontend,
                     process_assets,
+                    strings,
                     options_profile,
                     tr_fill("VERA:ModFilesNotRead", &[("mod", &title)]),
                 );
@@ -730,6 +752,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         options_profile: &RetailOptionsProfile,
     ) -> Option<Instant> {
         use std::sync::mpsc::TryRecvError;
@@ -760,6 +783,7 @@ impl App {
                 renderer,
                 frontend,
                 process_assets,
+                strings,
                 options_profile,
                 tr_fill("VERA:ModFilesNotRead", &[("mod", &title)]),
             );
@@ -794,6 +818,7 @@ impl App {
                 renderer,
                 frontend,
                 process_assets,
+                strings,
                 options_profile,
                 text,
             ),
@@ -828,6 +853,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         options_profile: &RetailOptionsProfile,
         which: ModFilesBox,
         confirmed: bool,
@@ -863,6 +889,7 @@ impl App {
                     renderer,
                     frontend,
                     process_assets,
+                    strings,
                     options_profile,
                     text,
                 );
@@ -880,6 +907,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         options_profile: &RetailOptionsProfile,
         name: &str,
     ) {
@@ -908,6 +936,7 @@ impl App {
                     renderer,
                     frontend,
                     process_assets,
+                    strings,
                     options_profile,
                     tr_fill("VERA:ModNotMade", &[("folder", &mods_dir.display())]),
                 );
@@ -932,6 +961,7 @@ impl App {
             renderer,
             frontend,
             process_assets,
+            strings,
             options_profile,
             text,
         );
@@ -1130,6 +1160,7 @@ impl App {
                     &state.renderer,
                     &mut state.frontend,
                     &state.process_assets,
+                    &state.strings,
                     &state.persistence.options_profile,
                     &name,
                 );
@@ -1139,6 +1170,7 @@ impl App {
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
+                &state.strings,
                 &state.persistence.options_profile,
                 &from,
                 &text,
@@ -1157,6 +1189,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         options_profile: &RetailOptionsProfile,
         from: &str,
         typed: &str,
@@ -1184,6 +1217,7 @@ impl App {
                 renderer,
                 frontend,
                 process_assets,
+                strings,
                 options_profile,
                 tr("VERA:ModRenameFailed"),
             );
@@ -1198,6 +1232,7 @@ impl App {
                 renderer,
                 frontend,
                 process_assets,
+                strings,
                 options_profile,
                 Some(name),
             );
@@ -1377,6 +1412,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         options_profile: &RetailOptionsProfile,
         dir: &std::path::Path,
         open: bool,
@@ -1387,6 +1423,7 @@ impl App {
                 renderer,
                 frontend,
                 process_assets,
+                strings,
                 options_profile,
                 dir,
             );
@@ -1410,6 +1447,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         options_profile: &RetailOptionsProfile,
     ) {
         let selected = Self::mods_selected(&frontend.shell_controller);
@@ -1424,6 +1462,7 @@ impl App {
                 renderer,
                 frontend,
                 process_assets,
+                strings,
                 options_profile,
                 folder.as_deref(),
             );
@@ -1456,6 +1495,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         options_profile: &RetailOptionsProfile,
         folder: Option<&str>,
     ) -> bool {
@@ -1475,6 +1515,7 @@ impl App {
             renderer,
             frontend,
             process_assets,
+            strings,
             options_profile,
             tr_fill("VERA:ModChoiceNotSaved", &[("file", &file)]),
         );
@@ -1491,6 +1532,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
         folder: Option<String>,
@@ -1504,6 +1546,7 @@ impl App {
             renderer,
             frontend,
             process_assets,
+            strings,
             &persistence.options_profile,
             folder.as_deref(),
         ) {
@@ -1518,6 +1561,7 @@ impl App {
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 audio,
                 persistence,
             );

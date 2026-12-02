@@ -17,6 +17,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::app::{App, PlatformState};
 use crate::ui::game_screen::GameScreen;
@@ -47,6 +48,7 @@ pub(crate) fn open(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
 ) {
@@ -58,6 +60,7 @@ pub(crate) fn open(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             ModalOutcome::LeaveMatch { destruct: false },
@@ -79,6 +82,7 @@ pub(crate) fn open(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
         if finished {
@@ -154,6 +158,7 @@ pub(super) fn pointer(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
     down: Option<bool>,
@@ -183,6 +188,7 @@ pub(super) fn pointer(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 audio,
                 persistence,
                 SurrenderButton::Ok,
@@ -194,6 +200,7 @@ pub(super) fn pointer(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 audio,
                 persistence,
                 SurrenderButton::Cancel,
@@ -217,6 +224,7 @@ pub(crate) fn key(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
 ) {
@@ -227,6 +235,7 @@ pub(crate) fn key(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
         SurrenderButton::Cancel,
@@ -242,6 +251,7 @@ fn activate(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
     button: SurrenderButton,
@@ -253,6 +263,7 @@ fn activate(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
         match button {

@@ -17,9 +17,9 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::presentation::super_timer_groups::{TeamKey, TeamSuperRow, grouped_super_rows};
 use crate::app::presentation::text_hud::{self, TextHud};
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::assets::csf_file::type_ui_name;
 use crate::map::houses::is_allied_with;
 use crate::render::batch::SpriteInstance;
@@ -446,7 +446,7 @@ pub(crate) fn update_super_timers(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
 ) {
     match_state
@@ -571,7 +571,7 @@ pub(crate) fn update_super_timers(
         return;
     }
 
-    let csf = process_assets.csf.as_ref();
+    let csf = strings.table();
     let schemes = rules.color_schemes.as_slice();
     let house_rgb = |house: Option<InternedId>| {
         let color = house

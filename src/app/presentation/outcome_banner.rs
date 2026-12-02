@@ -15,9 +15,9 @@ use crate::app::match_runtime::scenario_exit::ScenarioExitCascade;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::assets::{asset_manager::AssetManager, pal_file::Palette, shp_file::ShpFile};
 use crate::render::batch::{BatchRenderer, BatchTexture, SpriteInstance};
 use crate::render::gpu::GpuContext;
@@ -454,7 +454,7 @@ pub(crate) fn instances(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     outcome_kind: HouseOutcomeKind,
     huds: &mut BannerHuds,
@@ -464,7 +464,7 @@ pub(crate) fn instances(
         renderer,
         screen,
         match_state,
-        process_assets,
+        strings,
         persistence,
         outcome_kind,
     );
@@ -516,7 +516,7 @@ fn banner_quad(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     outcome_kind: HouseOutcomeKind,
 ) -> BannerQuad {
@@ -560,7 +560,7 @@ fn banner_quad(
     {
         return BannerQuad::Picture(quad, camera);
     }
-    let text = process_assets.csf_text(label);
+    let text = strings.text(label);
     let font = &renderer.bit_font;
     let origin = centered_origin(
         view,

@@ -15,6 +15,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::ui::main_menu_dialogs::options::{
     LauncherCheckboxId as C, LauncherOptionsEvent, LauncherOptionsLabels, LauncherOptionsPacked,
@@ -152,6 +153,7 @@ pub(crate) fn dispatch_launcher_preview_event(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &mut ProcessAssets,
+    strings: &mut Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
     event: LauncherOptionsEvent,
@@ -197,12 +199,7 @@ pub(crate) fn dispatch_launcher_preview_event(
         // The open Options page reads its captions again once the events
         // have run.
         E::LanguageSelected(tag) => {
-            if crate::app::shell_main_menu::use_language(
-                frontend,
-                match_state,
-                process_assets,
-                &tag,
-            ) {
+            if crate::app::shell_main_menu::use_language(frontend, match_state, strings, &tag) {
                 persistence.options_profile.language = Some(tag);
             }
         }
@@ -224,6 +221,7 @@ pub(crate) fn dispatch_launcher_preview_event(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 persistence,
                 id,
                 on,
@@ -270,6 +268,7 @@ fn apply_box(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &mut ProcessAssets,
+    strings: &mut Strings,
     persistence: &PersistenceState,
     id: C,
     on: bool,
@@ -309,11 +308,7 @@ fn apply_box(
         // titles follow, as on a language change.
         C::ShowStringKeys => {
             crate::i18n::set_show_string_keys(on);
-            crate::app::shell_main_menu::refresh_string_key_labels(
-                frontend,
-                match_state,
-                process_assets,
-            );
+            crate::app::shell_main_menu::refresh_string_key_labels(frontend, match_state, strings);
         }
         // A rule switch, as Terrain Deformation is: the next offline
         // scenario's rules read it, so a running match keeps what it started
@@ -450,6 +445,7 @@ pub(crate) fn dispatch_launcher_parent_result(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
     dialog: OptionsDialogState,
@@ -477,6 +473,7 @@ pub(crate) fn dispatch_launcher_parent_result(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 audio,
                 persistence,
                 KeyboardParent::Launcher,
@@ -489,6 +486,7 @@ pub(crate) fn dispatch_launcher_parent_result(
                     renderer,
                     frontend,
                     process_assets,
+                    strings,
                     audio,
                     &persistence.options_profile,
                 );

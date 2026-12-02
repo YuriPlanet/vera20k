@@ -11,8 +11,8 @@ use crate::app::match_audio::MatchAudioState;
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
 use crate::audio::events::{GameSoundEvent, SoundEventQueue};
 use crate::rules::ruleset::RuleSet;
@@ -263,7 +263,7 @@ pub(crate) fn key_edge(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     resolution: HotkeyResolution,
     key: KeyCode,
@@ -286,7 +286,7 @@ pub(crate) fn key_edge(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
         active,
         (!repeat).then_some(false),
@@ -302,7 +302,7 @@ pub(crate) fn toggle(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     button: bool,
 ) {
@@ -313,7 +313,7 @@ pub(crate) fn toggle(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
         active,
         Some(button),
@@ -370,7 +370,7 @@ pub(crate) fn refuse(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     action: PlanningRefusal,
 ) {
@@ -386,7 +386,7 @@ pub(crate) fn refuse(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
         csf_key,
     );
@@ -406,7 +406,7 @@ pub(crate) fn refuse_clicked_event(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     action: PlanningRefusal,
     calls: usize,
@@ -422,7 +422,7 @@ pub(crate) fn refuse_clicked_event(
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             persistence,
             csf_key,
         );
@@ -442,7 +442,7 @@ pub(crate) fn append_output(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     local: bool,
     message: PlanningAppendMessage,
@@ -460,7 +460,7 @@ pub(crate) fn append_output(
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             persistence,
             PlanningRefusal::Append(message),
         );
@@ -482,7 +482,7 @@ pub(crate) fn frame_pass(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
@@ -494,7 +494,7 @@ pub(crate) fn frame_pass(
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             sounds,
             persistence,
         );
@@ -504,7 +504,7 @@ pub(crate) fn frame_pass(
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             persistence,
             PlanningRefusal::Append(message),
         );
@@ -520,7 +520,7 @@ fn post_help(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     csf_key: Option<&str>,
 ) {
@@ -531,7 +531,7 @@ fn post_help(
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             persistence,
             csf_key,
         );
@@ -547,7 +547,7 @@ pub(crate) fn release_on_focus_change(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
 ) {
     match_state.input.planning.key = None;
@@ -557,7 +557,7 @@ pub(crate) fn release_on_focus_change(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
         false,
         None,
@@ -580,7 +580,7 @@ fn set_active(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     active: bool,
     intro_source: Option<bool>,
@@ -613,7 +613,7 @@ fn set_active(
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             persistence,
             message,
         );
@@ -629,7 +629,7 @@ pub(crate) fn queue_orders(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     selected: &[u64],
     orders: Vec<CommandEnvelope>,
@@ -650,7 +650,7 @@ pub(crate) fn queue_orders(
                 diag,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 persistence,
                 refusal,
             );
@@ -811,7 +811,7 @@ pub(crate) fn refuse_press_at_cursor(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
 ) -> bool {
     let Some(point) = hover_native_screen(
@@ -837,7 +837,7 @@ pub(crate) fn refuse_press_at_cursor(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
         PlanningRefusal::Press(refusal),
     );
@@ -902,7 +902,7 @@ pub(crate) fn connect_at_cursor(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
 ) -> bool {
     let selected = selected_planning_actors(frontend, match_state);
@@ -929,7 +929,7 @@ pub(crate) fn connect_at_cursor(
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             persistence,
             message,
         );
@@ -958,7 +958,7 @@ pub(crate) fn connect_at_cursor(
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             persistence,
             Some("MSG:PlanningModeLoopHelp"),
         );

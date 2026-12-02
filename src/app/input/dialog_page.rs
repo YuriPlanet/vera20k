@@ -16,6 +16,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::shell::controller::DialogController;
@@ -219,6 +220,7 @@ pub(crate) fn in_game_pointer(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &mut ProcessAssets,
+    strings: &mut Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
     menu: crate::ui::pause_menu::InGameMenuState,
@@ -233,6 +235,7 @@ pub(crate) fn in_game_pointer(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             down,
@@ -244,6 +247,7 @@ pub(crate) fn in_game_pointer(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             down,
@@ -255,6 +259,7 @@ pub(crate) fn in_game_pointer(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             down,
@@ -265,6 +270,7 @@ pub(crate) fn in_game_pointer(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             down,
@@ -275,6 +281,7 @@ pub(crate) fn in_game_pointer(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             down,
@@ -285,6 +292,7 @@ pub(crate) fn in_game_pointer(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             down,

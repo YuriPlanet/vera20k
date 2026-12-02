@@ -964,7 +964,7 @@ impl App {
             .with_ares_setting(ares_setting)
             .with_kratos_setting(kratos_setting)
             .with_npatch_setting(npatch_setting);
-            process_assets.csf = startup_csf;
+            let strings = crate::app::strings::Strings::new(startup_csf);
             let (startup_rules, startup_rules_projection) = startup_asset_manager
                 .as_ref()
                 .and_then(|assets| {
@@ -1008,7 +1008,7 @@ impl App {
                             scenario_sources::list_skirmish_scenario_records_with_assets(
                                 &config.paths.ra2_dir,
                                 assets,
-                                process_assets.csf.as_ref(),
+                                strings.table(),
                             )
                         }
                         _ => Ok(Vec::new()),
@@ -1449,7 +1449,6 @@ impl App {
                 map_library: Default::default(),
                 login_info: Default::default(),
                 map_pictures: Default::default(),
-                language_files: Default::default(),
                 mods,
                 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                 updater: Default::default(),
@@ -1540,6 +1539,7 @@ impl App {
                 outcome_banner_art,
             ),
             process_assets,
+            strings,
             audio: startup_audio_runtime,
             persistence: crate::app::persistence::PersistenceState::new(options_profile),
             diag: crate::app::diagnostics::state::DiagnosticsState::new(

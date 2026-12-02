@@ -17,6 +17,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::render::hud_paint::Material;
 use crate::render::movie_backdrop::WidePage;
 use crate::ui::campaign_score_shell::campaign_score_background_rect;
@@ -32,6 +33,7 @@ pub(crate) fn render_coop_score(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
@@ -46,11 +48,10 @@ pub(crate) fn render_coop_score(
     ) {
         return Ok(false);
     }
-    let Some(view) = crate::app::cooperative_round::view(frontend, match_state, process_assets)
-    else {
+    let Some(view) = crate::app::cooperative_round::view(frontend, match_state, strings) else {
         return Ok(false);
     };
-    crate::app::input::coop_score::update_geometry(renderer, frontend, match_state, process_assets);
+    crate::app::input::coop_score::update_geometry(renderer, frontend, match_state, strings);
     let layout = crate::app::input::coop_score::layout(&renderer.gpu, frontend.wide_menus);
     let scale = layout.page.scale;
     let (width, height) = (
@@ -82,7 +83,7 @@ pub(crate) fn render_coop_score(
     let hovered = crate::ui::shell::menu_page::hovered_id(controller, COOP_SCORE_PAGE.dialog);
     let status = hovered
         .and_then(help_key)
-        .map(|key| process_assets.csf_label(key, ""))
+        .map(|key| strings.label(key, ""))
         .unwrap_or_default();
     let page = frontend.coop_score_page.as_ref().expect("view");
     let model = &page.model;
@@ -159,9 +160,7 @@ pub(crate) fn render_coop_score(
             });
         }
         match id {
-            TITLE => {
-                Some(process_assets.csf_label(COOP_SCORE_PAGE.title_key, COOP_SCORE_PAGE.title_key))
-            }
+            TITLE => Some(strings.label(COOP_SCORE_PAGE.title_key, COOP_SCORE_PAGE.title_key)),
             STATUS => Some(status.clone()),
             TIME => Some(model.time.clone()),
             NEXT_MISSION => Some(model.next_mission.clone()),
@@ -174,8 +173,7 @@ pub(crate) fn render_coop_score(
             id if STARTS.contains(&id) => pick(&slot(STARTS)?.start),
             id => {
                 let spec = COOP_SCORE_CONTROLS.iter().find(|spec| spec.id == id)?;
-                spec.caption_key
-                    .map(|key| process_assets.csf_label(key, key))
+                spec.caption_key.map(|key| strings.label(key, key))
             }
         }
     };
@@ -250,7 +248,7 @@ pub(crate) fn render_coop_score(
             &renderer.bit_font,
             frontend,
             match_state,
-            process_assets,
+            strings,
             atlas,
             gui,
             root,
@@ -292,7 +290,7 @@ pub(crate) fn render_coop_score(
             &renderer.bit_font,
             frontend,
             match_state,
-            process_assets,
+            strings,
             controller.gui(),
             root,
             ids.filter(|id| shown(*id)),

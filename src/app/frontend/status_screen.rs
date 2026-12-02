@@ -25,6 +25,7 @@ use crate::app::input::precedence::{InputLayer, ModalPage, ScreenPage};
 use crate::app::input::state::MatchInputState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::app::{App, AppState, BUILD_STAMP};
 use crate::render::batch::{BatchRenderer, BatchTexture, SpriteInstance};
 use crate::render::bit_font::BitFont;
@@ -53,7 +54,7 @@ enum Action {
 }
 
 impl Action {
-    fn label(self, process_assets: &ProcessAssets) -> Cow<'_, str> {
+    fn label(self, strings: &Strings) -> Cow<'_, str> {
         let (key, fallback) = match self {
             // VERA's own words: these cards show before, or without, the
             // game's string table.
@@ -69,7 +70,7 @@ impl Action {
             Self::Abort => ("GUI:AbortMission", "Abort Mission"),
             Self::Leave => ("GUI:Leave", "Quit"),
         };
-        process_assets.csf_label(key, fallback).into()
+        strings.label(key, fallback).into()
     }
 
     /// Escape's button: the one that backs out of the card.
@@ -91,6 +92,7 @@ impl Action {
                 &mut state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &mut state.audio,
                 &mut state.persistence,
                 InGameMenuState::Closed,
@@ -101,6 +103,7 @@ impl Action {
                 &mut state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &mut state.audio,
                 &mut state.persistence,
                 InGameMenuState::AbortConfirm,
@@ -112,6 +115,7 @@ impl Action {
                 &mut state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &mut state.audio,
                 &mut state.persistence,
                 ModalOutcome::LeaveMatch { destruct: false },
@@ -660,7 +664,7 @@ pub(crate) fn render(
     renderer: &RendererState,
     frontend: &mut FrontendState,
     input: &MatchInputState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     encoder: &mut wgpu::CommandEncoder,
     view: &wgpu::TextureView,
     title: &str,
@@ -676,7 +680,7 @@ pub(crate) fn render(
     let actions = buttons.actions();
     let labels: Vec<String> = actions
         .iter()
-        .map(|action| action.label(process_assets).to_uppercase())
+        .map(|action| action.label(strings).to_uppercase())
         .collect();
     let (cursor_x, cursor_y) =
         input.window_cursor_position(renderer.tactical_zoom(&frontend.screen));

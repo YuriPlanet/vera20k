@@ -514,7 +514,7 @@ impl RestartCapture {
             "the 0xF2 tab did not open the restate briefing"
         );
         // ALL01UMD.MAP's MISSIONMD Briefing key.
-        let expected = state.process_assets.csf_text("Brief:ALL01md");
+        let expected = state.strings.text("Brief:ALL01md");
         ensure!(
             presentation.restate_text == expected,
             "the restate briefing did not resolve Brief:ALL01md"
@@ -652,9 +652,7 @@ impl RestartCapture {
             }
             Step::Settling(_) | Step::Done => {}
             Step::AwaitObjective => {
-                let expected = state
-                    .process_assets
-                    .csf_label("MISSION:Sov2Obj2", "MISSION:Sov2Obj2");
+                let expected = state.strings.label("MISSION:Sov2Obj2", "MISSION:Sov2Obj2");
                 let row = state
                     .match_state
                     .match_presentation
@@ -829,7 +827,7 @@ impl RestartCapture {
                         crate::app::frontend::state::ShellMessageBoxPurpose::CampaignVictory(_)
                     )
                 {
-                    let expected = state.process_assets.csf_text("MSG:UnableMapSelect");
+                    let expected = state.strings.text("MSG:UnableMapSelect");
                     ensure!(
                         message.shell_box.body == expected,
                         "MapSelect notice has wrong text"

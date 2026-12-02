@@ -7,9 +7,9 @@ use super::launcher_options;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::render::hud_paint::Material;
 use crate::ui::shell::pause_menu::{
     FOOTER, INTERNET_CAPTIONS, INTERNET_GROUP, INTERNET_GROUP_LABEL, INTERNET_VALUES,
@@ -30,7 +30,7 @@ pub(crate) fn render_pause_menu_shell(
     renderer: &mut RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
@@ -63,7 +63,7 @@ pub(crate) fn render_pause_menu_shell(
             let index = ids.iter().position(|of| *of == id)?;
             Some(InternetSlider::ALL[index])
         };
-        let caption = |(key, fallback): (&str, &str)| process_assets.csf_label(key, fallback);
+        let caption = |(key, fallback): (&str, &str)| strings.label(key, fallback);
         let text_of = |id: i32| -> Option<String> {
             let id = u16::try_from(id).ok()?;
             if let Some(button) = template.button(id) {
@@ -116,7 +116,7 @@ pub(crate) fn render_pause_menu_shell(
             bit_font,
             frontend,
             match_state,
-            process_assets,
+            strings,
             ui,
             &PauseMenuButton::ALL.map(|button| template.id(button)),
             style,
@@ -126,7 +126,7 @@ pub(crate) fn render_pause_menu_shell(
             bit_font,
             frontend,
             match_state,
-            process_assets,
+            strings,
             ui,
             &[TITLE, FOOTER],
             style,
@@ -145,7 +145,7 @@ pub(crate) fn render_pause_menu_shell(
                 bit_font,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 &page.dialog,
                 page_layout.scale,
                 column,
@@ -176,7 +176,7 @@ pub(crate) fn render_pause_menu_shell(
                 bit_font,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 ui,
                 &internet,
                 style,

@@ -16,8 +16,8 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::presentation::text_hud::{self, TextHud};
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::render::batch::SpriteInstance;
 use crate::ui::game_screen::GameScreen;
@@ -52,7 +52,7 @@ pub(crate) fn post_trigger_message(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     csf_key: &str,
@@ -66,7 +66,7 @@ pub(crate) fn post_trigger_message(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         &crate::ui::messages::MessagePost {
@@ -88,9 +88,8 @@ pub(crate) fn post_module_message(state: &mut crate::app::AppState, text: &str, 
         return;
     };
     let resolved = state
-        .process_assets
-        .csf
-        .as_ref()
+        .strings
+        .table()
         .and_then(|csf| csf.get(text))
         .unwrap_or(text)
         .to_owned();
@@ -101,7 +100,7 @@ pub(crate) fn post_module_message(state: &mut crate::app::AppState, text: &str, 
         &state.diag,
         &state.frontend,
         &mut state.match_state,
-        &state.process_assets,
+        &state.strings,
         &mut sounds,
         &state.persistence,
         &crate::ui::messages::MessagePost {
@@ -204,7 +203,7 @@ pub(crate) fn post_type_select_feedback(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     csf_key: &str,
 ) {
@@ -214,7 +213,7 @@ pub(crate) fn post_type_select_feedback(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
         csf_key,
         TYPE_SELECT_MESSAGE_TIMEOUT_MS,
@@ -230,7 +229,7 @@ pub(crate) fn post_planning_message(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     csf_key: &str,
 ) {
@@ -240,7 +239,7 @@ pub(crate) fn post_planning_message(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
         csf_key,
         0x1E0 * 16,
@@ -253,7 +252,7 @@ fn post_silent_house_feedback(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     csf_key: &str,
     timeout_ms: u64,
@@ -270,7 +269,7 @@ fn post_silent_house_feedback(
     let measure = |s: &str| font.text_width(s) as i32;
     let outcome = add_localized_message(
         &mut match_state.match_presentation.message_list,
-        process_assets.csf.as_ref(),
+        strings.table(),
         &crate::ui::messages::MessagePost {
             prefix: None,
             text: csf_key,
@@ -545,7 +544,7 @@ pub(crate) fn post_ares_superweapon_refusal(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     section: &str,
@@ -565,7 +564,7 @@ pub(crate) fn post_ares_superweapon_refusal(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         section,
@@ -582,7 +581,7 @@ pub(crate) fn post_ares_superweapon_message(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     section: &str,
@@ -616,7 +615,7 @@ pub(crate) fn post_ares_superweapon_message(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         &post,
@@ -634,7 +633,7 @@ pub(crate) fn post_hud_message(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     message: HudMessage,
@@ -654,7 +653,7 @@ pub(crate) fn post_hud_message(
                 diag,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 sounds,
                 persistence,
                 &section,
@@ -683,7 +682,7 @@ pub(crate) fn post_hud_message(
                 diag,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 sounds,
                 persistence,
                 &section,
@@ -723,7 +722,7 @@ pub(crate) fn post_hud_message(
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             sounds,
             persistence,
             &post,
@@ -731,14 +730,14 @@ pub(crate) fn post_hud_message(
         return;
     }
     if let HudMessage::EvaObjectLine { label, type_id } = message {
-        if let Some(name) = eva_text_product_name(frontend, match_state, process_assets, type_id) {
+        if let Some(name) = eva_text_product_name(frontend, match_state, strings, type_id) {
             post_eva_text(
                 platform,
                 renderer,
                 diag,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 sounds,
                 persistence,
                 label,
@@ -754,7 +753,7 @@ pub(crate) fn post_hud_message(
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             sounds,
             persistence,
             label,
@@ -771,7 +770,7 @@ pub(crate) fn post_hud_message(
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             sounds,
             persistence,
             key,
@@ -787,7 +786,7 @@ pub(crate) fn post_hud_message(
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             sounds,
             persistence,
             key,
@@ -811,7 +810,7 @@ pub(crate) fn post_hud_message(
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             sounds,
             persistence,
             &post,
@@ -825,7 +824,7 @@ pub(crate) fn post_hud_message(
 fn eva_text_product_name(
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     type_id: crate::sim::intern::InternedId,
 ) -> Option<String> {
     let section = match_state
@@ -837,7 +836,7 @@ fn eva_text_product_name(
     eva_text_name(
         section,
         crate::app::state::active_rules(frontend, match_state)?,
-        process_assets.csf.as_ref(),
+        strings.table(),
     )
 }
 
@@ -866,7 +865,7 @@ pub(crate) fn post_eva_production_start(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     eva_line: &str,
@@ -883,7 +882,7 @@ pub(crate) fn post_eva_production_start(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         label,
@@ -900,7 +899,7 @@ pub(crate) fn post_eva_cancel(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     type_key: &str,
@@ -917,7 +916,7 @@ pub(crate) fn post_eva_cancel(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         label,
@@ -931,7 +930,7 @@ fn post_eva_type_line(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     label: &str,
@@ -941,7 +940,7 @@ fn post_eva_type_line(
         return;
     }
     let Some(name) = crate::app::state::active_rules(frontend, match_state)
-        .and_then(|rules| eva_text_name(type_key, rules, process_assets.csf.as_ref()))
+        .and_then(|rules| eva_text_name(type_key, rules, strings.table()))
     else {
         return;
     };
@@ -951,7 +950,7 @@ fn post_eva_type_line(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         label,
@@ -972,7 +971,7 @@ pub(crate) fn post_eva_new_construction(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
@@ -982,7 +981,7 @@ pub(crate) fn post_eva_new_construction(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         "VERA:EvaNewConstruction",
@@ -999,7 +998,7 @@ fn post_eva_plain_text(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     label: &str,
@@ -1025,7 +1024,7 @@ fn post_eva_plain_text(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         &crate::ui::messages::MessagePost {
@@ -1044,7 +1043,7 @@ fn post_eva_text(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     label: &str,
@@ -1072,7 +1071,7 @@ fn post_eva_text(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         &crate::ui::messages::MessagePost {
@@ -1100,7 +1099,7 @@ pub(crate) fn post_eva_auto_loaded(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     count: usize,
@@ -1126,7 +1125,7 @@ pub(crate) fn post_eva_auto_loaded(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         &crate::ui::messages::MessagePost {
@@ -1160,7 +1159,7 @@ pub(crate) fn post_house_line(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     key: &str,
@@ -1173,7 +1172,7 @@ pub(crate) fn post_house_line(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         key,
@@ -1190,7 +1189,7 @@ pub(crate) fn post_player_house_line(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     key: &str,
@@ -1204,7 +1203,7 @@ pub(crate) fn post_player_house_line(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         key,
@@ -1221,7 +1220,7 @@ fn post_house_names_line(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     key: &str,
@@ -1231,12 +1230,7 @@ fn post_house_names_line(
     let Some(names) = houses
         .iter()
         .map(|&house| {
-            crate::app::presentation::house_ui::house_ui_name(
-                frontend,
-                match_state,
-                process_assets,
-                house,
-            )
+            crate::app::presentation::house_ui::house_ui_name(frontend, match_state, strings, house)
         })
         .collect::<Option<Vec<String>>>()
     else {
@@ -1251,7 +1245,7 @@ fn post_house_names_line(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         key,
@@ -1268,7 +1262,7 @@ fn post_named_house_line(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     key: &str,
@@ -1309,7 +1303,7 @@ fn post_named_house_line(
         }
     };
     let timeout_ms = message_delay_timeout_ms(rules.general.message_delay_minutes);
-    let template = process_assets.csf_text(key);
+    let template = strings.text(key);
     let args: Vec<crate::assets::csf_file::CsfArg<'_>> = names
         .iter()
         .map(|name| crate::assets::csf_file::CsfArg::Str(name))
@@ -1321,7 +1315,7 @@ fn post_named_house_line(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         &crate::ui::messages::MessagePost {
@@ -1378,7 +1372,7 @@ pub(crate) fn post_chat_line(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     name: &str,
@@ -1395,7 +1389,7 @@ pub(crate) fn post_chat_line(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         &crate::ui::messages::MessagePost {
@@ -1416,7 +1410,7 @@ pub(crate) fn post_movie_subtitle(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     text: &str,
@@ -1432,7 +1426,7 @@ pub(crate) fn post_movie_subtitle(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         &movie_subtitle_post(text, duration, rgb),
@@ -1463,7 +1457,7 @@ pub(crate) fn post_observer_refusal(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
@@ -1473,7 +1467,7 @@ pub(crate) fn post_observer_refusal(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         "TXT_OBSERVER_CANT_SEND",
@@ -1491,7 +1485,7 @@ pub(crate) fn post_wol_row(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     text: &str,
@@ -1502,7 +1496,7 @@ pub(crate) fn post_wol_row(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         text,
@@ -1520,7 +1514,7 @@ pub(crate) fn post_wol_connection_lost(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
@@ -1530,7 +1524,7 @@ pub(crate) fn post_wol_connection_lost(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         "TXT_WOL_CONNLOST",
@@ -1548,7 +1542,7 @@ pub(crate) fn post_cooperative_save_result(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     saved: bool,
@@ -1564,7 +1558,7 @@ pub(crate) fn post_cooperative_save_result(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         key,
@@ -1594,7 +1588,7 @@ fn post_grey_row(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     text: &str,
@@ -1612,7 +1606,7 @@ fn post_grey_row(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         &crate::ui::messages::MessagePost {
@@ -1635,7 +1629,7 @@ pub(crate) fn post_relay_notice(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     text: &str,
@@ -1646,7 +1640,7 @@ pub(crate) fn post_relay_notice(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         text,
@@ -1663,7 +1657,7 @@ pub(crate) fn post_chat_command_answer(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     text: &str,
@@ -1674,7 +1668,7 @@ pub(crate) fn post_chat_command_answer(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         text,
@@ -1748,7 +1742,7 @@ pub(crate) fn post_layout_problem(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
@@ -1768,7 +1762,7 @@ pub(crate) fn post_layout_problem(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         &text,
@@ -1792,7 +1786,7 @@ pub(crate) fn post_art_problems(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
@@ -1804,7 +1798,7 @@ pub(crate) fn post_art_problems(
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             sounds,
             persistence,
             text,
@@ -1841,7 +1835,7 @@ pub(crate) fn post_layout_edit(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     line: LayoutEditLine,
@@ -1857,7 +1851,7 @@ pub(crate) fn post_layout_edit(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         &crate::i18n::tr(key),
@@ -1875,7 +1869,7 @@ pub(crate) fn post_formation_lock(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     locked: bool,
@@ -1892,7 +1886,7 @@ pub(crate) fn post_formation_lock(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         &text,
@@ -1910,7 +1904,7 @@ pub(crate) fn post_primary_rotation(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     factories: usize,
@@ -1926,7 +1920,7 @@ pub(crate) fn post_primary_rotation(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         &text,
@@ -1943,7 +1937,7 @@ pub(crate) fn post_hd_art(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     on: Option<bool>,
@@ -1959,7 +1953,7 @@ pub(crate) fn post_hd_art(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         &text,
@@ -1974,7 +1968,7 @@ pub(super) fn post_command_backpressure(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
@@ -1984,7 +1978,7 @@ pub(super) fn post_command_backpressure(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         &crate::i18n::tr("VERA:CommandsStillSending"),
@@ -2000,7 +1994,7 @@ fn post_localized_message(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     post: &crate::ui::messages::MessagePost<'_>,
@@ -2011,7 +2005,7 @@ fn post_localized_message(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         post,
@@ -2026,7 +2020,7 @@ fn post_resolved_message(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     post: &crate::ui::messages::MessagePost<'_>,
@@ -2037,7 +2031,7 @@ fn post_resolved_message(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         post,
@@ -2051,7 +2045,7 @@ fn post_message(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     post: &crate::ui::messages::MessagePost<'_>,
@@ -2062,7 +2056,7 @@ fn post_message(
     let font = &renderer.bit_font;
     let outcome = add_localized_message(
         &mut match_state.match_presentation.message_list,
-        process_assets.csf.as_ref().filter(|_| localize),
+        strings.table().filter(|_| localize),
         post,
         now,
         &|s| font.text_width(s) as i32,

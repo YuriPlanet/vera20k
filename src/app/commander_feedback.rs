@@ -67,6 +67,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::map::entities::EntityCategory;
 use crate::rules::personality::{FeedbackAudience, FeedbackEntry, FeedbackEvent, PersonalityDef};
 use crate::sim::intern::InternedId;
@@ -349,6 +350,7 @@ pub(crate) fn skip_verdict_clip(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     wall_ms: u64,
@@ -364,6 +366,7 @@ pub(crate) fn skip_verdict_clip(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
         wall_ms,

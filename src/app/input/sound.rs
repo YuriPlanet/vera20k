@@ -12,6 +12,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::audio::theme::ThemeRuntime;
 use crate::ui::pause_menu::InGameMenuState;
@@ -53,6 +54,7 @@ pub(crate) fn open(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
 ) {
@@ -68,6 +70,7 @@ pub(crate) fn open(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
         InGameMenuState::Sound,
@@ -81,7 +84,7 @@ pub(crate) fn open(
         .filter(|(index, _)| audio.theme.is_allowed(*index as i32))
         .enumerate()
         .map(|(row, (index, entry))| {
-            let text = process_assets.csf_text(&entry.name_key);
+            let text = strings.text(&entry.name_key);
             // Native720480's localized Name buffer holds63 UTF16 units.
             let name = String::from_utf16_lossy(&text.encode_utf16().take(63).collect::<Vec<_>>());
             SoundTrackRow {
@@ -148,6 +151,7 @@ fn back(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
 ) {
@@ -164,6 +168,7 @@ fn back(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
         InGameMenuState::Menu,
@@ -175,6 +180,7 @@ fn activate(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
     id: SoundButton,
@@ -187,6 +193,7 @@ fn activate(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
         ),
@@ -304,6 +311,7 @@ pub(super) fn pointer(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
     down: Option<bool>,
@@ -370,6 +378,7 @@ pub(super) fn pointer(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 audio,
                 persistence,
                 button,

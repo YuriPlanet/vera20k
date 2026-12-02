@@ -9,6 +9,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 
 /// Native mirror A8ED9C is copied from Scenario+35A2. App consumers read the
 /// session owner directly, including before its presentation effect drains.
@@ -49,6 +50,7 @@ pub(crate) fn apply_lock_effect(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     locked: bool,
@@ -66,6 +68,7 @@ pub(crate) fn apply_lock_effect(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
     );

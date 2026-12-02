@@ -147,6 +147,7 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
                     &mut state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     true,
                 )?;
             }
@@ -424,6 +425,7 @@ fn apply_host_room(
                 &mut state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 verified.is_ok(),
             )?;
         }
@@ -525,6 +527,7 @@ pub(super) fn receive_extended(
                     &mut state.frontend,
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &crate::i18n::tr("VERA:LanOptionsInvalid"),
                 );
                 super::App::apply_step(state, step);

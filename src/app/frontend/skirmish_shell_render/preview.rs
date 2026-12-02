@@ -13,6 +13,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::assets::asset_manager::AssetManager;
 use crate::map::preview::{DecodedPreview, PreviewSourceBounds};
 use crate::render::batch::{BatchTexture, SpriteInstance};
@@ -718,6 +719,7 @@ pub(super) fn ensure_zoom_texture(
     frontend: &mut FrontendState,
     input: &MatchInputState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     scale: ShellScale,
     shown: bool,
 ) -> Option<ZoomLayout> {
@@ -745,6 +747,7 @@ pub(super) fn ensure_zoom_texture(
                     platform,
                     shared,
                     process_assets,
+                    strings,
                     preview.selected_map_idx,
                 )
             });

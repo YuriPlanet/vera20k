@@ -140,16 +140,16 @@ pub(crate) struct MapPresentationInputs {
 pub(crate) fn resolve_status_texts(
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
 ) {
     let ares_status_texts = crate::app::state::active_rules(frontend, match_state)
         .filter(|rules| rules.ares())
         .map(|rules| {
             crate::app::presentation::sidebar_build::ares_status_texts(rules, |label| {
-                process_assets.csf_text(label)
+                strings.text(label)
             })
         });
-    let status_texts = crate::app::presentation::state::StatusTexts::resolve(process_assets);
+    let status_texts = crate::app::presentation::state::StatusTexts::resolve(strings);
     let presentation = &mut match_state.match_presentation;
     presentation.ares_status_texts = ares_status_texts;
     presentation.status_texts = status_texts;
@@ -160,7 +160,8 @@ pub(crate) fn install_world_presentation(
     renderer: &mut crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    process_assets: &mut crate::app::process_assets::ProcessAssets,
+    process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &mut crate::app::strings::Strings,
     persistence: &crate::app::persistence::PersistenceState,
     map: MapPresentationInputs,
     assets: init::PresentationLoadAssets,
@@ -270,7 +271,7 @@ pub(crate) fn install_world_presentation(
             .reset_sw_sidebar();
     }
     match_state.match_presentation.outcome_banner_side_art = assets.outcome_banner_side_art;
-    resolve_status_texts(frontend, match_state, process_assets);
+    resolve_status_texts(frontend, match_state, strings);
     match_state.match_presentation.end_game_banner = assets.end_game_banner;
     // `Game_LoadUI_LoadSideData` resolves the dialog background pair once per
     // game load. The shell chrome atlas carries the three side slots, so a
@@ -331,7 +332,7 @@ pub(crate) fn install_world_presentation(
     match_state.match_presentation.convenience_help = help;
     match_state.sim_runtime.show_status_rows(help);
     match_state.match_presentation.house_roster = map.house_roster;
-    process_assets.csf = assets.csf;
+    strings.install_world(assets.csf);
     match_state.match_presentation.theater_name = map.theater_name;
     match_state.match_presentation.theater_ext = map.theater_ext;
 
@@ -632,6 +633,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         &state.frontend,
         &mut state.match_state,
         &state.process_assets,
+        &state.strings,
         &mut state.audio,
         &state.persistence,
         wall_ms,
@@ -752,7 +754,8 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         &mut state.renderer,
         &mut state.frontend,
         &mut state.match_state,
-        &mut state.process_assets,
+        &state.process_assets,
+        &mut state.strings,
         &state.persistence,
         MapPresentationInputs {
             campaign_names: result.scenario.campaign_names,
@@ -889,7 +892,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         &state.diag,
         &state.frontend,
         &mut state.match_state,
-        &state.process_assets,
+        &state.strings,
         &mut sounds,
         &state.persistence,
     );
@@ -899,7 +902,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         &state.diag,
         &state.frontend,
         &mut state.match_state,
-        &state.process_assets,
+        &state.strings,
         &mut sounds,
         &state.persistence,
     );
@@ -1121,6 +1124,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         &state.frontend,
         &mut state.match_state,
         &state.process_assets,
+        &state.strings,
         &mut state.audio,
         &state.persistence,
     );

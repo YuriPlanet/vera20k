@@ -14,9 +14,9 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::SaveRepository;
 use crate::app::presentation::state::MatchPresentationState;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_route::ShellRoute;
+use crate::app::strings::Strings;
 use crate::ui::shell::saved_file_input;
 use crate::ui::shell::saved_games::LOAD_SAVED_GAME_PAGE;
 use crate::ui::skirmish_shell::{SavedSeedBrowserState, SavedSeedMode};
@@ -38,7 +38,7 @@ impl App {
         );
         let browser = Self::open_saved_game_rows(
             &state.match_state,
-            &state.process_assets,
+            &state.strings,
             &state.persistence.repository,
             SavedSeedMode::Load,
             rows,
@@ -125,7 +125,7 @@ impl App {
     pub(crate) fn finish_load_saved_game_from_menu(
         frontend: &mut FrontendState,
         presentation: &mut MatchPresentationState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         path: &Path,
         result: Result<(), crate::app::persistence::PreparedLoadError>,
     ) {
@@ -133,7 +133,7 @@ impl App {
             frontend.load_saved_game = None;
             return;
         };
-        Self::report_saved_game_load_error(frontend, presentation, process_assets, path, &error);
+        Self::report_saved_game_load_error(frontend, presentation, strings, path, &error);
     }
 
     /// Status help of the control under the cursor (`0x006040B0`): the list,
@@ -146,14 +146,11 @@ impl App {
 
     /// The description a new save of the running match gets by default.
     /// Pause Save4F1416 selects retained Scenario+13DA in GameMode0.
-    pub(super) fn current_save_description(
-        match_state: &MatchState,
-        process_assets: &ProcessAssets,
-    ) -> String {
+    pub(super) fn current_save_description(match_state: &MatchState, strings: &Strings) -> String {
         if match_state.session_mode() == crate::app::match_runtime::session::SessionMode::Campaign {
             match_state.campaign_names.save_title()
         } else {
-            process_assets.csf_label("GUI:SkirmishGame", "Skirmish Game")
+            strings.label("GUI:SkirmishGame", "Skirmish Game")
         }
     }
 
@@ -161,7 +158,7 @@ impl App {
     /// description, newest first (`0x005596A0`).
     pub(super) fn open_saved_game_rows(
         match_state: &MatchState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         repository: &SaveRepository,
         mode: SavedSeedMode,
         visible_rows: usize,
@@ -171,7 +168,7 @@ impl App {
         let mut description = if conversion_source.is_some() {
             String::new()
         } else {
-            Self::current_save_description(match_state, process_assets)
+            Self::current_save_description(match_state, strings)
         };
         let entries = repository
             .browser_entries()
@@ -187,7 +184,7 @@ impl App {
             })
             .collect();
         // Existing rows still keep their own saved descriptions.
-        let empty = process_assets.csf_label("TXT_EMPTY_SLOT", "[EMPTY SLOT]");
+        let empty = strings.label("TXT_EMPTY_SLOT", "[EMPTY SLOT]");
         let mut browser = SavedSeedBrowserState::open_rows(
             mode,
             entries,

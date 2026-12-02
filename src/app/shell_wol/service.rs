@@ -14,7 +14,7 @@ use crate::util::time::{Duration, Instant};
 use super::{WolBoxThen, WolPage, WolVisit};
 use crate::app::frontend::state::FrontendState;
 use crate::app::persistence::wol_profile::{WolInfoFile, WolPersona};
-use crate::app::process_assets::ProcessAssets;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::app::{App, AppState};
 use crate::ui::shell::modal::ShellBox;
@@ -940,7 +940,7 @@ fn after_server_list(state: &mut AppState) {
                 let persona = super::persona::load(
                     state.frontend.wol.as_ref(),
                     state.platform.game_config(),
-                    &state.process_assets,
+                    &state.strings,
                     &auto_name,
                 );
                 let visit = state.frontend.wol.as_mut().expect("WOL visit");
@@ -1023,7 +1023,7 @@ pub(super) fn begin_connect(state: &mut AppState) {
         super::persona::load(
             state.frontend.wol.as_ref(),
             state.platform.game_config(),
-            &state.process_assets,
+            &state.strings,
             &nickname,
         )
     };
@@ -1066,6 +1066,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
                 &state.platform,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 &state.diag,
                 &mut sounds,
@@ -1090,6 +1091,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
                 &state.platform,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 &state.diag,
                 &mut sounds,
@@ -1121,6 +1123,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
                 state.platform.game_config(),
                 &state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 &state.persistence.options_profile,
                 super::lobby::ReceivedMessage {
@@ -1151,6 +1154,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
                 state.platform.game_config(),
                 &state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 &state.persistence.options_profile,
                 super::lobby::ReceivedMessage {
@@ -1175,6 +1179,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
                 &state.platform,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 &state.diag,
                 &mut sounds,
@@ -1208,6 +1213,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
                 &mut state.frontend,
                 &state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 &name,
                 banned,
@@ -1222,7 +1228,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
             super::buddies::ladder_received(
                 &mut state.frontend,
                 &state.platform.window,
-                &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 records,
             );
@@ -1236,7 +1242,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
             super::buddies::buddy_list_received(
                 &mut state.frontend,
                 &state.platform.window,
-                &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 result,
             );
@@ -1247,7 +1253,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
             if super::persona::user_locales(
                 &mut state.frontend,
                 state.platform.game_config(),
-                &state.process_assets,
+                &state.strings,
                 result,
             ) {
                 let visit = state.frontend.wol.as_mut().expect("checked");
@@ -1264,14 +1270,14 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
                 super::my_info::locale_count(
                     &mut state.frontend,
                     state.platform.game_config(),
-                    &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     count,
                 );
             } else {
                 super::persona::locale_count(
                     &mut state.frontend,
-                    &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     count,
                 );
@@ -1309,8 +1315,8 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
     state.platform.window.request_redraw();
 }
 
-pub(super) fn wait_box(process_assets: &ProcessAssets, key: &str) -> WolWaitBox {
-    let text = |key| process_assets.csf_text(key);
+pub(super) fn wait_box(strings: &Strings, key: &str) -> WolWaitBox {
+    let text = |key| strings.text(key);
     WolWaitBox::new(
         text(key),
         text("GUI:Disconnect"),
@@ -1319,8 +1325,8 @@ pub(super) fn wait_box(process_assets: &ProcessAssets, key: &str) -> WolWaitBox 
 }
 
 /// `0x005E2CD0`'s box over the shell: `0xD0` (OK) or `0x126` (Yes/No).
-pub(super) fn message_box(process_assets: &ProcessAssets, body: String, yes_no: bool) -> ShellBox {
-    let text = |key| process_assets.csf_text(key);
+pub(super) fn message_box(strings: &Strings, body: String, yes_no: bool) -> ShellBox {
+    let text = |key| strings.text(key);
     match yes_no {
         true => crate::ui::wol_shell::yes_no_box(body, text("GUI:Yes"), text("GUI:No")),
         false => crate::ui::wol_shell::message_box(body, text("GUI:OK")),
@@ -1332,13 +1338,13 @@ pub(super) fn message_box(process_assets: &ProcessAssets, body: String, yes_no: 
 pub(super) fn show_text_box(
     frontend: &mut FrontendState,
     window: &crate::app::state::PlatformWindow,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     body: &str,
 ) -> bool {
     if frontend.shell_route != crate::app::shell_route::ShellRoute::Wol {
         return false;
     }
-    let message = message_box(process_assets, body.to_owned(), false);
+    let message = message_box(strings, body.to_owned(), false);
     let dialog = message.dialog;
     let Some(visit) = frontend.wol.as_mut() else {
         return false;
@@ -1374,7 +1380,7 @@ fn apply(state: &mut AppState, step: WolStep) {
         WolStep::Stay => {}
         WolStep::Wait(key) => {
             // 0x00792BE0 with an open box only replaces its text.
-            let wait = wait_box(&state.process_assets, key);
+            let wait = wait_box(&state.strings, key);
             let visit = state.frontend.wol.as_mut().expect("WOL visit");
             match &mut visit.page {
                 WolPage::Backdrop { wait: Some(open) } => open.shell_box.body = wait.shell_box.body,
@@ -1386,11 +1392,7 @@ fn apply(state: &mut AppState, step: WolStep) {
                 .reset_to(crate::ui::wol_shell::WAIT_DIALOG);
         }
         WolStep::Message { key, yes_no, then } => {
-            let message = message_box(
-                &state.process_assets,
-                state.process_assets.csf_text(key),
-                yes_no,
-            );
+            let message = message_box(&state.strings, state.strings.text(key), yes_no);
             let dialog = message.dialog;
             let visit = state.frontend.wol.as_mut().expect("WOL visit");
             visit.page = WolPage::Message { message, then };
@@ -1415,6 +1417,7 @@ fn apply(state: &mut AppState, step: WolStep) {
                     state.platform.game_config(),
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     &state.persistence.options_profile,
                 );
@@ -1484,7 +1487,7 @@ fn connect_succeeded(state: &mut AppState) {
         file.as_ref(),
         &nickname,
         server.as_ref().map(WolServer::persona_server),
-        &|key| state.process_assets.csf_text(key),
+        &|key| state.strings.text(key),
     );
     // The nickname becomes the session handle [0xA8B380], the persona's
     // Country and Color the MultiPlayer picks, and WriteMultiPlayerSettings
@@ -1564,7 +1567,7 @@ fn locale_decided(state: &mut AppState) {
                 super::persona::save(
                     state.frontend.wol.as_ref(),
                     state.platform.game_config(),
-                    &state.process_assets,
+                    &state.strings,
                     &mut persona,
                     &nickname,
                 );
@@ -1597,7 +1600,7 @@ pub(super) fn locale_chosen(state: &mut AppState, locale: i32) {
     super::persona::save(
         state.frontend.wol.as_ref(),
         state.platform.game_config(),
-        &state.process_assets,
+        &state.strings,
         &mut persona,
         &nickname,
     );

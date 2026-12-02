@@ -8,6 +8,7 @@
 use super::*;
 use crate::app::shell_route::ShellRoute;
 use crate::app::shell_wol::quick_match::{self as qm, MatchTransport, stage};
+use crate::app::strings::Strings;
 use crate::assets::csf_file::{CsfArg, format_csf};
 use crate::ui::wol_lobby::EX_INFO_VERSION;
 
@@ -75,8 +76,7 @@ impl WolCapture {
                 Ok(())
             }
             QmPhase::Box(key) => {
-                if box_body(&state.frontend.wol)
-                    .is_some_and(|body| body == state.process_assets.csf_text(key))
+                if box_body(&state.frontend.wol).is_some_and(|body| body == state.strings.text(key))
                 {
                     self.qm_box_shown(state, frame, key)?;
                 }
@@ -203,7 +203,7 @@ impl WolCapture {
                 ],
             })),
         );
-        let requesting = state.process_assets.csf_text("WOL:RequestingMatch");
+        let requesting = state.strings.text("WOL:RequestingMatch");
         self.expect_rows(&state.frontend.wol, frame, from, &[requesting])?;
         let requests = self.requests(&mut state.frontend.wol, frame)?;
         // The user-list sink's ladder batch (0x007A77CB), then the request.
@@ -306,7 +306,7 @@ impl WolCapture {
             WolTarget::QmExit => {
                 let from = qm_rows(&state.frontend.wol)?.len();
                 matchbot_says(state, "Exit", false, None);
-                let exit = state.process_assets.csf_text("WOL:MatchFailExit");
+                let exit = state.strings.text("WOL:MatchFailExit");
                 self.expect_rows(&state.frontend.wol, frame, from, &[exit])?;
                 self.phase = WolPhase::Qm(QmPhase::Box("WOL:MatchFailExit"));
             }
@@ -319,29 +319,19 @@ impl WolCapture {
     /// The matchbot's progress, fail and unknown texts, one row each.
     fn qm_lines(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
         let says = [
-            (
-                "Working",
-                true,
-                state.process_assets.csf_text("GUI:MatchingProgress2"),
-            ),
+            ("Working", true, state.strings.text("GUI:MatchingProgress2")),
             ("Info hello", false, "hello".to_owned()),
             (
                 "Pool 12",
                 false,
-                csf_name(&state.process_assets, "WOL:MatchingPlayerPool", "12"),
+                csf_name(&state.strings, "WOL:MatchingPlayerPool", "12"),
             ),
-            ("Fail", true, state.process_assets.csf_text("WOL:MatchFail")),
-            (
-                "PingFail",
-                true,
-                state.process_assets.csf_text("WOL:MatchFailPing"),
-            ),
+            ("Fail", true, state.strings.text("WOL:MatchFail")),
+            ("PingFail", true, state.strings.text("WOL:MatchFailPing")),
             (
                 "Status 7",
                 true,
-                state
-                    .process_assets
-                    .csf_text("WOL:MatchUnknownServerCommand"),
+                state.strings.text("WOL:MatchUnknownServerCommand"),
             ),
         ];
         for (text, private, expected) in says {
@@ -425,11 +415,9 @@ impl WolCapture {
             Some(Box::new(options.clone())),
         );
         let found = [
-            csf_name(&state.process_assets, "WOL:MatchFoundWith", PEER),
-            state
-                .process_assets
-                .csf_text("WOL:MatchOpponentPingUnknown"),
-            state.process_assets.csf_text("WOL:MatchCreatingGame"),
+            csf_name(&state.strings, "WOL:MatchFoundWith", PEER),
+            state.strings.text("WOL:MatchOpponentPingUnknown"),
+            state.strings.text("WOL:MatchCreatingGame"),
         ];
         self.expect_rows(&state.frontend.wol, frame, from, &found)?;
         ensure!(
@@ -469,7 +457,7 @@ impl WolCapture {
             state,
             WolServiceEvent::Created(Ok(vec![member(NICKNAME, MEMBER_OPERATOR, "")])),
         );
-        let waiting = csf_name(&state.process_assets, "WOL:MatchWaitingForJoin", PEER);
+        let waiting = csf_name(&state.strings, "WOL:MatchWaitingForJoin", PEER);
         self.expect_rows(&state.frontend.wol, frame, from, &[waiting])?;
         ensure!(
             crate::app::shell_network_setup::quick_match(
@@ -674,11 +662,9 @@ impl WolCapture {
             Some(Box::new(options.clone())),
         );
         let found = [
-            csf_name(&state.process_assets, "WOL:MatchFoundWith", PEER),
-            state
-                .process_assets
-                .csf_text("WOL:MatchOpponentPingUnknown"),
-            csf_name(&state.process_assets, "WOL:MatchAttemptingToFindGame", PEER),
+            csf_name(&state.strings, "WOL:MatchFoundWith", PEER),
+            state.strings.text("WOL:MatchOpponentPingUnknown"),
+            csf_name(&state.strings, "WOL:MatchAttemptingToFindGame", PEER),
         ];
         self.expect_rows(&state.frontend.wol, frame, from, &found)?;
         ensure!(
@@ -738,7 +724,7 @@ impl WolCapture {
                 members: vec![member(PEER, MEMBER_OPERATOR, ""), member(NICKNAME, 0, "")],
             })),
         );
-        let joined = state.process_assets.csf_text("WOL:MatchJoinedGame");
+        let joined = state.strings.text("WOL:MatchJoinedGame");
         self.expect_rows(&state.frontend.wol, frame, from, &[joined])?;
         ensure!(
             qm::stage(state.frontend.wol.as_ref()) == stage::WAITING
@@ -793,9 +779,9 @@ impl WolCapture {
     fn qm_add_buddy(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
         let text = crate::app::shell_wol::persona::add_buddy_text(
             state.frontend.wol.as_ref(),
-            &state.process_assets,
+            &state.strings,
         );
-        let expected = csf_name(&state.process_assets, "WOL:AddBuddyQuery", PEER);
+        let expected = csf_name(&state.strings, "WOL:AddBuddyQuery", PEER);
         ensure!(
             text.as_deref() == Some(expected.as_str()),
             "0x122 did not ask about {PEER}: {text:?}"
@@ -938,8 +924,8 @@ fn box_body(wol: &Option<WolVisit>) -> Option<String> {
         .map(|message| message.body.clone())
 }
 
-fn csf_name(process_assets: &ProcessAssets, key: &str, name: &str) -> String {
-    format_csf(&process_assets.csf_text(key), &[CsfArg::Str(name)])
+fn csf_name(strings: &Strings, key: &str, name: &str) -> String {
+    format_csf(&strings.text(key), &[CsfArg::Str(name)])
 }
 
 fn squeeze(text: &str) -> String {

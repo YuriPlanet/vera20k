@@ -10,20 +10,16 @@ use winit::keyboard::KeyCode;
 
 use super::{WolLobby, dispatch, layout, lobby, lobby_mut, modern_lobby};
 use crate::app::frontend::state::FrontendState;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_wol::WolVisit;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, play_ui_sounds};
 use crate::render::gpu::GpuContext;
 
 /// Puts `0x113`'s children and the open popup's on their layouts, the
 /// lists in range and the edits' carets in view (text widths in the box's
 /// authored pixels).
-pub(crate) fn sync(
-    frontend: &mut FrontendState,
-    process_assets: &ProcessAssets,
-    renderer: &RendererState,
-) {
+pub(crate) fn sync(frontend: &mut FrontendState, strings: &Strings, renderer: &RendererState) {
     let layout = layout(frontend.wol.as_ref(), &renderer.gpu);
     let create = create_layout(frontend.wol.as_ref(), &renderer.gpu);
     let password = password_layout(frontend.wol.as_ref(), &renderer.gpu);
@@ -48,7 +44,7 @@ pub(crate) fn sync(
         false => password.rect_of(id),
     });
     ui.scroll_edits(&|text| font.text_width(text));
-    super::player_card::sync(frontend, process_assets, &renderer.gpu);
+    super::player_card::sync(frontend, strings, &renderer.gpu);
 }
 
 /// The lobby's own dialog tree (`0x113` and its popups), while the lobby page
@@ -118,7 +114,7 @@ fn apply(state: &mut AppState, effects: Vec<WolLobbyEffect>) {
                 &mut state.frontend,
                 &mut state.platform,
                 &mut state.match_state,
-                &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 id,
             ),
@@ -159,12 +155,12 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
         Some(InputEvent::Text(text)) => (None, Some(text)),
         Some(_) => (None, None),
     };
-    sync(&mut state.frontend, &state.process_assets, &state.renderer);
+    sync(&mut state.frontend, &state.strings, &state.renderer);
     let effects = lobby_mut(state.frontend.wol.as_mut())
         .expect("checked")
         .ui
         .key(key, text.as_deref());
-    sync(&mut state.frontend, &state.process_assets, &state.renderer);
+    sync(&mut state.frontend, &state.strings, &state.renderer);
     apply(state, effects);
 }
 
@@ -202,7 +198,7 @@ pub(crate) fn password_layout(
 /// The pointer moved, pressed or released over the popup, else the open
 /// player card, else `0x113`'s children.
 fn pointer(state: &mut AppState, press: Option<bool>) {
-    sync(&mut state.frontend, &state.process_assets, &state.renderer);
+    sync(&mut state.frontend, &state.strings, &state.renderer);
     let (x, y) = state.match_state.input.cursor_px();
     let Some(lobby) = lobby_mut(state.frontend.wol.as_mut()) else {
         return;

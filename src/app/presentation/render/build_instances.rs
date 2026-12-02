@@ -37,6 +37,7 @@ mod ferry_lines;
 mod guard_zone_lines;
 #[path = "planning_lines.rs"]
 mod planning_lines;
+use crate::app::strings::Strings;
 
 // ---------------------------------------------------------------------------
 // Phase structs — group related instance vectors for clean data flow
@@ -224,6 +225,7 @@ pub(super) fn build_world_instances(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     sw: f32,
     sh: f32,
@@ -843,7 +845,7 @@ pub(super) fn build_world_instances(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
         &building_body_opportunities,
     );
@@ -1703,7 +1705,7 @@ pub(super) fn build_sidebar_instances(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
 ) -> SidebarInstances {
     // Nothing below changes the retained view; the minimap build and the
@@ -1957,7 +1959,7 @@ pub(super) fn build_sidebar_instances(
                     )
                 })
                 .map_or(layout_spec.sidebar_width, |plate| plate.pixel_size[0]),
-            &process_assets.csf_text("TXT_TIME_FORMAT_HOURS"),
+            &strings.text("TXT_TIME_FORMAT_HOURS"),
             shown.as_deref(),
             money.align,
             // The layout's `[Money] Color=`.
@@ -1979,7 +1981,7 @@ pub(super) fn build_sidebar_instances(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
     );
     let layout_parts = &mut match_state.match_presentation.added_part_huds.side;

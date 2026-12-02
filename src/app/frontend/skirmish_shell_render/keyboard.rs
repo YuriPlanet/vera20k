@@ -18,9 +18,9 @@ use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::render::hud_paint::{HudPaint, Material};
 use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_text_reveal::PathAReveal;
@@ -37,7 +37,7 @@ pub(crate) fn render_keyboard_shell(
     renderer: &mut RendererState,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
@@ -104,7 +104,7 @@ pub(crate) fn render_keyboard_shell(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
     )
     .expect("active A3 geometry");
@@ -115,7 +115,7 @@ pub(crate) fn render_keyboard_shell(
             .keyboard_dialog
             .as_ref()
             .and_then(|dialog| crate::app::input::dialog_page::help(&dialog.ui, None))
-            .map(|key| process_assets.csf_label(key, ""))
+            .map(|key| strings.label(key, ""))
             .unwrap_or_default();
         crate::app::frontend::menu_page_render::paint_shell_status_line(
             &mut frontend.shell_status_line,
@@ -215,7 +215,7 @@ pub(crate) fn render_keyboard_shell(
             // front end's is the family static.
             FOOTER => {
                 let key = crate::app::input::dialog_page::help(&dialog.ui, None)?;
-                return active.then(|| process_assets.csf_label(key, ""));
+                return active.then(|| strings.label(key, ""));
             }
             _ => match KeyboardControl::from_id(id)? {
                 KeyboardControl::Button(KeyboardButton::Back) => ("GUI:Back", "Back"),
@@ -225,7 +225,7 @@ pub(crate) fn render_keyboard_shell(
                 _ => return None,
             },
         };
-        Some(process_assets.csf_label(key, fallback))
+        Some(strings.label(key, fallback))
     };
     let reveal_of = |id: i32| -> Option<PathAReveal> {
         let window = title.filter(|_| id == i32::from(TITLE))?;
@@ -284,7 +284,7 @@ pub(crate) fn render_keyboard_shell(
                 bit_font,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 Some(atlas),
                 gui,
                 node,
@@ -346,7 +346,7 @@ pub(crate) fn render_keyboard_shell(
         bit_font,
         frontend,
         match_state,
-        process_assets,
+        strings,
         [None, status],
         layout.scale,
     ));

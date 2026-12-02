@@ -18,8 +18,8 @@ use super::{
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, Material};
@@ -106,7 +106,7 @@ fn paint_box_into(
     bit_font: &BitFont,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
     tree: BoxTree<'_>,
     shell_box: &ShellBox,
@@ -149,7 +149,7 @@ fn paint_box_into(
             bit_font,
             frontend,
             match_state,
-            process_assets,
+            strings,
             atlas,
             gui,
             body,
@@ -175,7 +175,7 @@ fn paint_box_into(
                 bit_font,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 atlas,
                 gui,
                 node,
@@ -194,7 +194,7 @@ pub(crate) fn paint_shell_box(
     bit_font: &BitFont,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
     tree: BoxTree<'_>,
     shell_box: &ShellBox,
@@ -209,7 +209,7 @@ pub(crate) fn paint_shell_box(
         bit_font,
         frontend,
         match_state,
-        process_assets,
+        strings,
         atlas,
         tree,
         shell_box,
@@ -262,7 +262,7 @@ fn skirmish_box_into(
     bit_font: &BitFont,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
     tree: BoxTree<'_>,
     shell_box: &ShellBox,
@@ -289,7 +289,7 @@ fn skirmish_box_into(
         bit_font,
         frontend,
         match_state,
-        process_assets,
+        strings,
         atlas,
         tree,
         shell_box,
@@ -311,7 +311,7 @@ pub(crate) fn skirmish_box(
     bit_font: &BitFont,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
     tree: BoxTree<'_>,
     shell_box: &ShellBox,
@@ -326,7 +326,7 @@ pub(crate) fn skirmish_box(
         bit_font,
         frontend,
         match_state,
-        process_assets,
+        strings,
         atlas,
         tree,
         shell_box,
@@ -344,7 +344,7 @@ pub(crate) fn push_skirmish_box(
     bit_font: &BitFont,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
     tree: BoxTree<'_>,
     shell_box: &ShellBox,
@@ -359,7 +359,7 @@ pub(crate) fn push_skirmish_box(
         bit_font,
         frontend,
         match_state,
-        process_assets,
+        strings,
         atlas,
         tree,
         shell_box,
@@ -383,11 +383,11 @@ pub(crate) fn render_size(renderer: &RendererState, screen: &GameScreen) -> (i32
 /// captions in the current language.
 pub(crate) fn choose_map_prompt_shell_box(
     frontend: &FrontendState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     prompt: &crate::ui::skirmish_shell::ChooseMapPrompt,
 ) -> ShellBox {
-    let (body, ok) = super::text::choose_map_prompt_labels(frontend, process_assets, prompt);
-    let cancel = process_assets.csf_label("GUI:Cancel", "Cancel");
+    let (body, ok) = super::text::choose_map_prompt_labels(frontend, strings, prompt);
+    let cancel = strings.label("GUI:Cancel", "Cancel");
     prompt.shell_box(body, ok, cancel)
 }
 
@@ -401,7 +401,7 @@ pub(crate) fn choose_map_prompt_box(
     bit_font: &BitFont,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
     prompt: &crate::ui::skirmish_shell::ChooseMapPrompt,
     shell_box: &ShellBox,
@@ -438,7 +438,7 @@ pub(crate) fn choose_map_prompt_box(
         bit_font,
         frontend,
         match_state,
-        process_assets,
+        strings,
         atlas,
         tree,
         shell_box,

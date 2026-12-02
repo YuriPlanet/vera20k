@@ -5,6 +5,7 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::net::global::GlobalDestination;
 use crate::net::lan_messages::LanMessage;
 use crate::net::lan_messages::LanNamedMessage;
@@ -558,6 +559,7 @@ pub(super) fn observe_participant(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     endpoint: SocketAddrV4,
     message: LanMessage,
@@ -573,7 +575,14 @@ pub(super) fn observe_participant(
         return;
     };
     service.record_observed_participant(endpoint, message, now);
-    project_players(renderer, frontend, match_state, process_assets, sounds);
+    project_players(
+        renderer,
+        frontend,
+        match_state,
+        process_assets,
+        strings,
+        sounds,
+    );
 }
 
 pub(super) fn project_players(
@@ -581,6 +590,7 @@ pub(super) fn project_players(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
 ) {
     let Some(service) = match_state.lan_service.as_ref() else {
@@ -620,6 +630,7 @@ pub(super) fn project_players(
         frontend,
         match_state,
         process_assets,
+        strings,
         sounds,
         super::shell_lan::LanServiceEvent::Players {
             game_id: selected,

@@ -19,6 +19,7 @@ use crate::app::presentation::ui_overlays::software_cursor_texture;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::render::batch::{BatchRenderer, BatchTexture, InstanceBufferPool, SpriteInstance};
 use crate::render::bridge_atlas::BridgeAtlas;
 use crate::render::overlay_atlas::OverlayAtlas;
@@ -389,6 +390,7 @@ pub(super) fn dispatch_draw_passes(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     encoder: &mut wgpu::CommandEncoder,
     view: &wgpu::TextureView,
@@ -1319,7 +1321,7 @@ pub(super) fn dispatch_draw_passes(
             renderer,
             frontend,
             match_state,
-            process_assets,
+            strings,
         );
     renderer.window_ui.set_surrender_texts(surrender_texts);
     let mut pass = begin_main_load_pass(encoder, view, frame_depth);

@@ -535,6 +535,7 @@ impl Transfers {
             &mut state.frontend,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             source,
             key.effective.clone(),
         )?;

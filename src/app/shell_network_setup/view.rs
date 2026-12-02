@@ -11,6 +11,7 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_network_setup::NetworkSetupProtocol;
 use crate::app::shell_wol::lobby::{WolLobbyGlobals, player_badge};
+use crate::app::strings::Strings;
 use crate::render::gpu::GpuContext;
 use crate::skirmish_launch::{AiDifficulty, LaunchStartPosition, LaunchTeam};
 use crate::skirmish_modes::mode_by_id;
@@ -20,13 +21,13 @@ use crate::ui::skirmish_shell::{
 };
 use vera20k_gui::shell::trackbar::TrackbarRange;
 
-fn label(process_assets: &ProcessAssets, key: &str) -> String {
-    process_assets.csf_label(key, key)
+fn label(strings: &Strings, key: &str) -> String {
+    strings.label(key, key)
 }
 pub(crate) fn choice(
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     item: SkirmishComboItem,
 ) -> SetupChoice {
     let value = match item {
@@ -46,7 +47,7 @@ pub(crate) fn choice(
     };
     SetupChoice {
         value,
-        text: combo_item_label(frontend, match_state, process_assets, item),
+        text: combo_item_label(frontend, match_state, strings, item),
         swatch: if let SkirmishComboItem::Color(index) = item {
             Some(index)
         } else {
@@ -60,13 +61,13 @@ pub(crate) fn choice(
 pub(super) fn team_letter(
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     team: u8,
 ) -> String {
     combo_item_label(
         frontend,
         match_state,
-        process_assets,
+        strings,
         SkirmishComboItem::Team(i32::from(team)),
     )
 }
@@ -91,7 +92,7 @@ const TEAM_BOX_ROWS: usize = 5;
 pub(crate) fn player_help(
     lobby_globals: &WolLobbyGlobals,
     session: &MatchSession,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     view: &SetupView,
     control: u16,
 ) -> Option<String> {
@@ -105,7 +106,7 @@ pub(crate) fn player_help(
         .humans
         .iter()
         .find(|human| human.raw_slot_index == Some(row))?;
-    crate::app::shell_wol::lobby::badge_help(lobby_globals, process_assets, &human.name, badge)
+    crate::app::shell_wol::lobby::badge_help(lobby_globals, strings, &human.name, badge)
 }
 
 /// Whether the local player could press Accept (`SetupView::accept_enabled`).
@@ -306,6 +307,7 @@ pub(crate) fn view(
     frontend: &FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
 ) -> Option<SetupView> {
     let session = &match_state.session;
     let launch = session.network_setup()?;
@@ -369,7 +371,7 @@ pub(crate) fn view(
     } else {
         dialog.rows_per_page()
     };
-    let stock_mode_label = label(process_assets, &mode.ui_name_key);
+    let stock_mode_label = label(strings, &mode.ui_name_key);
     let mut combos = super::campaign_room::setup_selectors(
         &protocol.campaign_catalog,
         session.campaign_room(),
@@ -408,10 +410,7 @@ pub(crate) fn view(
                     SetupGroup::Team(team) => (
                         crate::i18n::tr_fill(
                             "VERA:TeamGroup",
-                            &[(
-                                "letter",
-                                &team_letter(frontend, match_state, process_assets, team),
-                            )],
+                            &[("letter", &team_letter(frontend, match_state, strings, team))],
                         ),
                         joins(LaunchTeam::Team(team)).then(join),
                     ),
@@ -473,9 +472,9 @@ pub(crate) fn view(
                         selected: Some(0),
                         choices: vec![
                             item(0, crate::i18n::tr("VERA:AddAi")),
-                            item(4, label(process_assets, "GUI:AIEasy")),
-                            item(5, label(process_assets, "GUI:AINormal")),
-                            item(6, label(process_assets, "GUI:AIHard")),
+                            item(4, label(strings, "GUI:AIEasy")),
+                            item(5, label(strings, "GUI:AINormal")),
+                            item(6, label(strings, "GUI:AIHard")),
                         ],
                         list_w: 0,
                     });
@@ -543,7 +542,7 @@ pub(crate) fn view(
             })
             .unwrap_or_else(|| {
                 label(
-                    process_assets,
+                    strings,
                     match slot_value {
                         2 => "GUI:Open",
                         3 => "GUI:Closed",
@@ -575,7 +574,7 @@ pub(crate) fn view(
                 players.push(item(
                     if adding { 2 } else { slot_value },
                     if adding {
-                        label(process_assets, "GUI:Open")
+                        label(strings, "GUI:Open")
                     } else {
                         slot_label.clone()
                     },
@@ -583,11 +582,11 @@ pub(crate) fn view(
             }
             if host && seat && (ai_allowed || ai.is_some()) {
                 for (value, key) in ai_choices {
-                    players.push(item(value, label(process_assets, key)));
+                    players.push(item(value, label(strings, key)));
                 }
             }
             if host && ai.is_some() {
-                players.push(item(2, label(process_assets, "GUI:Open")));
+                players.push(item(2, label(strings, "GUI:Open")));
             }
             if host && human.is_some() && !is_local {
                 // VERA's host seats a spectator, or moves a player to the
@@ -627,7 +626,7 @@ pub(crate) fn view(
                 if !observer_only {
                     players.push(SetupChoice {
                         value: 2,
-                        text: label(process_assets, "GUI:Open"),
+                        text: label(strings, "GUI:Open"),
                         swatch: None,
                         greyed: false,
                     });
@@ -635,14 +634,14 @@ pub(crate) fn view(
                 if observer_row == Some(usize::from(row)) {
                     players.push(SetupChoice {
                         value: 7,
-                        text: label(process_assets, "GUI:OpenObserver"),
+                        text: label(strings, "GUI:OpenObserver"),
                         swatch: None,
                         greyed: false,
                     });
                 }
                 players.push(SetupChoice {
                     value: 3,
-                    text: label(process_assets, "GUI:Closed"),
+                    text: label(strings, "GUI:Closed"),
                     swatch: None,
                     greyed: false,
                 });
@@ -651,7 +650,7 @@ pub(crate) fn view(
                     for (value, key) in ai_choices {
                         players.push(SetupChoice {
                             value,
-                            text: label(process_assets, key),
+                            text: label(strings, key),
                             swatch: None,
                             greyed: false,
                         });
@@ -698,7 +697,7 @@ pub(crate) fn view(
                 !matches!(item, SkirmishComboItem::Country(SkirmishCountryChoice::Country(country))
                     if banned.contains(country))
             })
-            .map(|item| choice(frontend, match_state, process_assets, item))
+            .map(|item| choice(frontend, match_state, strings, item))
             .collect();
         if let Some(player_countries) = coop.as_ref().and_then(|coop| coop.player_countries) {
             //5C23B0 rebuilds country entries in the campaign's authored order.
@@ -706,7 +705,7 @@ pub(crate) fn view(
             if player_countries.len() > 1 {
                 allowed.push(SetupChoice {
                     value: -2,
-                    text: label(process_assets, "GUI:Random"),
+                    text: label(strings, "GUI:Random"),
                     swatch: None,
                     greyed: false,
                 });
@@ -719,7 +718,7 @@ pub(crate) fn view(
                 allowed.push(choice(
                     frontend,
                     match_state,
-                    process_assets,
+                    strings,
                     SkirmishComboItem::Country(SkirmishCountryChoice::Country(country)),
                 ));
             }
@@ -737,7 +736,7 @@ pub(crate) fn view(
         if observer || switching && session.network_free_row(true).is_some() {
             countries.push(SetupChoice {
                 value: -3,
-                text: label(process_assets, "GUI:Observer"),
+                text: label(strings, "GUI:Observer"),
                 swatch: None,
                 greyed: false,
             });
@@ -771,7 +770,7 @@ pub(crate) fn view(
             color_claims,
         )
         .into_iter()
-        .map(|item| choice(frontend, match_state, process_assets, item))
+        .map(|item| choice(frontend, match_state, strings, item))
         .collect::<Vec<_>>();
         // VERA shared control: when the mode policy allows shared start
         // positions, a player may pick a start another player holds to join
@@ -797,7 +796,7 @@ pub(crate) fn view(
         let starts = skirmish_shell::available_start_choices(Some(start), start_claims, capacity)
             .into_iter()
             .map(|item| {
-                let mut choice = choice(frontend, match_state, process_assets, item);
+                let mut choice = choice(frontend, match_state, strings, item);
                 if shares
                     && let SkirmishComboItem::Start(held @ LaunchStartPosition::Position(_)) = item
                     && human_starts.contains(&held)
@@ -820,7 +819,7 @@ pub(crate) fn view(
         };
         let team_items = team_items
             .into_iter()
-            .map(|item| choice(frontend, match_state, process_assets, item))
+            .map(|item| choice(frontend, match_state, strings, item))
             .collect::<Vec<_>>();
         for (column, value, choices) in [
             (SetupColumn::Country, country, countries),
@@ -1047,7 +1046,7 @@ pub(crate) fn view(
         lobby_enabled: dialog.wol() && crate::app::shell_wol::lobby_visits(frontend.wol.as_ref()),
         drag_rows,
         mode_label: if launch.selected_map_file.is_none() {
-            label(process_assets, "GUI:None")
+            label(strings, "GUI:None")
         } else {
             stock_mode_label
         },
@@ -1057,14 +1056,14 @@ pub(crate) fn view(
         )
         .unwrap_or_else(|| {
             super::map_display_name(&frontend.scenario_catalog, &match_state.session)
-                .map_or_else(|| label(process_assets, "GUI:None"), str::to_owned)
+                .map_or_else(|| label(strings, "GUI:None"), str::to_owned)
         }),
         selected_map_index: map_index,
         cooperative,
         cooperative_description: coop.as_ref().and_then(|coop| coop.description).map(
             |(campaign, stage)| {
                 label(
-                    process_assets,
+                    strings,
                     &format!("NAME:COOPDESC{}{}", campaign + 1, stage + 1),
                 )
             },

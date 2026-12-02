@@ -1224,6 +1224,7 @@ fn reject_setup_compatibility(
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     message: &str,
 ) -> ClientStep {
     super::shell_lan::append_chat(
@@ -1231,6 +1232,7 @@ fn reject_setup_compatibility(
         frontend,
         match_state,
         process_assets,
+        strings,
         crate::ui::lan_shell::LanChatLine {
             text: message.encode_utf16().collect(),
             color: u32::MAX,
@@ -1260,6 +1262,7 @@ pub(super) fn verify_setup_agreement(state: &mut AppState) -> anyhow::Result<()>
                 &mut state.frontend,
                 &state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &crate::i18n::tr("VERA:LanRulesUnavailable"),
             );
             super::App::apply_step(state, step);
@@ -1278,6 +1281,7 @@ pub(super) fn verify_setup_agreement(state: &mut AppState) -> anyhow::Result<()>
             &mut state.frontend,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
             &message,
         );
         super::App::apply_step(state, step);
@@ -1364,6 +1368,7 @@ fn reopen_lobby_on_new_network(
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     sounds: &mut UiSounds,
 ) {
     close(frontend, match_state);
@@ -1373,11 +1378,26 @@ fn reopen_lobby_on_new_network(
         frontend,
         match_state,
         process_assets,
+        strings,
         sounds,
     );
     if match_state.lan_service.is_some() {
-        project_games(renderer, frontend, match_state, process_assets, sounds);
-        project_players(renderer, frontend, match_state, process_assets, sounds);
+        project_games(
+            renderer,
+            frontend,
+            match_state,
+            process_assets,
+            strings,
+            sounds,
+        );
+        project_players(
+            renderer,
+            frontend,
+            match_state,
+            process_assets,
+            strings,
+            sounds,
+        );
     }
     log::info!("LAN network changed; announcing on the new Wi-Fi network");
 }
@@ -1388,6 +1408,7 @@ pub(crate) fn open(
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     sounds: &mut UiSounds,
 ) {
     // Every capture owns its service: scripted ones run without sockets, and
@@ -1401,6 +1422,7 @@ pub(crate) fn open(
             frontend,
             match_state,
             process_assets,
+            strings,
             sounds,
             "VERA:WaitingForOnlineDeparture",
         );
@@ -1416,7 +1438,14 @@ pub(crate) fn open(
         Ok(service) => match_state.lan_service = Some(service),
         Err(error) => {
             log::error!("LAN socket initialization failed: {error}");
-            report_ports_unavailable(renderer, frontend, match_state, process_assets, sounds);
+            report_ports_unavailable(
+                renderer,
+                frontend,
+                match_state,
+                process_assets,
+                strings,
+                sounds,
+            );
         }
     }
 }
@@ -1436,6 +1465,7 @@ pub(crate) fn report_ports_unavailable(
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     sounds: &mut UiSounds,
 ) {
     let key = if frontend.native_shell_ui {
@@ -1443,7 +1473,15 @@ pub(crate) fn report_ports_unavailable(
     } else {
         "VERA:LanPortsUnavailable"
     };
-    super::shell_lan::report_error(renderer, frontend, match_state, process_assets, sounds, key);
+    super::shell_lan::report_error(
+        renderer,
+        frontend,
+        match_state,
+        process_assets,
+        strings,
+        sounds,
+        key,
+    );
 }
 
 /// Network_ServiceLoop48D080 runs across shell, loading, modal and gameplay
@@ -1474,6 +1512,7 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
             &mut state.frontend,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             &mut sounds,
         );
         play_ui_sounds(
@@ -1542,6 +1581,7 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
         &mut state.frontend,
         &mut state.match_state,
         &state.process_assets,
+        &state.strings,
         &mut sounds,
         now,
     );
@@ -1561,6 +1601,7 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
             &mut state.frontend,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             &mut sounds,
             now,
             service_ok,
@@ -1744,6 +1785,7 @@ fn advance_departure(
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     sounds: &mut UiSounds,
     now: u32,
     service_ok: bool,
@@ -1765,6 +1807,7 @@ fn advance_departure(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 sounds,
                 super::shell_lan::LanServiceEvent::JoinCanceled { game_id },
             );
@@ -1899,7 +1942,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
-                &state.process_assets,
+                &state.strings,
                 &mut sounds,
                 &state.persistence,
                 message.record(),
@@ -1972,7 +2015,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
-                    &state.process_assets,
+                    &state.strings,
                     &mut sounds,
                     &state.persistence,
                     destroyed,
@@ -2001,7 +2044,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
                 &state.diag,
                 &mut state.frontend,
                 &mut state.match_state,
-                &state.process_assets,
+                &state.strings,
                 &mut sounds,
                 &state.persistence,
                 &name,
@@ -2089,6 +2132,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
                 &mut state.frontend,
                 &state.match_state,
                 &state.process_assets,
+                &state.strings,
                 line,
             );
             play_ui_sounds(
@@ -2359,6 +2403,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
                 &mut state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &mut sounds,
             );
             play_ui_sounds(
@@ -2516,6 +2561,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
                     &mut state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &mut sounds,
                     incoming.source,
                     message,
@@ -2537,6 +2583,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
                 &mut state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &mut sounds,
                 incoming.source,
                 message,
@@ -2657,6 +2704,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
                     &mut state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &mut sounds,
                     super::shell_lan::LanServiceEvent::JoinDenied { game_id, reason },
                 );

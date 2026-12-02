@@ -149,13 +149,14 @@ fn hold_chat_line(
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
 ) {
     if !online(match_state) {
         return;
     }
     let line = reason(frontend, match_state, process_assets).or_else(|| {
         let ((key, _), _) = labels(&match_state.sim_runtime);
-        let csf = process_assets.csf.as_ref()?;
+        let csf = strings.table()?;
         Some(csf.get(key)?.to_string())
     });
     if let Some(line) = line {
@@ -282,6 +283,7 @@ pub(crate) fn take_acknowledged(
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
 ) -> bool {
     if !match_state
         .network_failure
@@ -290,7 +292,7 @@ pub(crate) fn take_acknowledged(
     {
         return false;
     }
-    hold_chat_line(frontend, match_state, process_assets);
+    hold_chat_line(frontend, match_state, process_assets, strings);
     match_state.network_failure = None;
     if frontend.shell_controller.top_id() == Some(DIALOG) {
         frontend.shell_controller.pop();

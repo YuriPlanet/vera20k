@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::app::match_runtime::session::MatchSession;
+use crate::app::strings::Strings;
 use crate::assets::csf_file::CsfArg;
 use crate::skirmish_modes::ModeStartEffect;
 
@@ -15,6 +16,7 @@ pub(super) fn request_start(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &mut ProcessAssets,
+    strings: &Strings,
 ) -> anyhow::Result<()> {
     let dialog = super::super::dialog(frontend, match_state);
     let wol = dialog.wol();
@@ -40,6 +42,7 @@ pub(super) fn request_start(
             frontend,
             match_state,
             process_assets,
+            strings,
         );
     }
     super::super::remember_setup(frontend, match_state);
@@ -60,6 +63,7 @@ pub(super) fn request_start(
             frontend,
             match_state,
             process_assets,
+            strings,
             "TXT_ONLY_ONE",
             &[],
         );
@@ -77,6 +81,7 @@ pub(super) fn request_start(
             frontend,
             match_state,
             process_assets,
+            strings,
             "TXT_NO_AI_OBSERVATION",
             &[],
         );
@@ -96,6 +101,7 @@ pub(super) fn request_start(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 "GUI:HostNoMap",
                 &[
                     CsfArg::Str(&launch.humans[index].name),
@@ -124,12 +130,13 @@ pub(super) fn request_start(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 "TXT_CANNOT_ALLY",
                 &[],
             );
             return Ok(());
         }
-        if !all_ready(renderer, frontend, match_state, process_assets) {
+        if !all_ready(renderer, frontend, match_state, process_assets, strings) {
             return Ok(());
         }
         if capacity < needed {
@@ -138,6 +145,7 @@ pub(super) fn request_start(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 "TXT_SCENARIO_TOO_SMALL",
                 &[CsfArg::Int(i64::from(capacity))],
             );
@@ -151,12 +159,20 @@ pub(super) fn request_start(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 "TXT_TOO_MANY_PLAYERS",
                 &[],
             );
             return Ok(());
         }
-        if !mode_start(renderer, frontend, match_state, process_assets, &mode)? {
+        if !mode_start(
+            renderer,
+            frontend,
+            match_state,
+            process_assets,
+            strings,
+            &mode,
+        )? {
             return Ok(());
         }
         // 0x79096A..0x790B18: a clan room starts only with two squads of
@@ -181,6 +197,7 @@ pub(super) fn request_start(
                     frontend,
                     match_state,
                     process_assets,
+                    strings,
                     "TXT_CLAN_NOSTART",
                     &[],
                 );
@@ -195,13 +212,21 @@ pub(super) fn request_start(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 "TXT_SCENARIO_TOO_SMALL",
                 &[CsfArg::Int(i64::from(capacity))],
             );
         }
         // The virtual14 callback still runs after a failed capacity check
         // and may mutate roles or the retained Cooperative partner record.
-        let mode_ok = mode_start(renderer, frontend, match_state, process_assets, &mode)?;
+        let mode_ok = mode_start(
+            renderer,
+            frontend,
+            match_state,
+            process_assets,
+            strings,
+            &mode,
+        )?;
         if !capacity_ok || !mode_ok {
             return Ok(());
         }
@@ -211,12 +236,13 @@ pub(super) fn request_start(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 "TXT_CANNOT_ALLY",
                 &[],
             );
             return Ok(());
         }
-        if !all_ready(renderer, frontend, match_state, process_assets) {
+        if !all_ready(renderer, frontend, match_state, process_assets, strings) {
             return Ok(());
         }
     }
@@ -345,6 +371,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
 ) -> anyhow::Result<()> {
     use super::super::campaign_room;
     let wol = super::super::dialog(frontend, match_state).wol();
@@ -354,6 +381,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
             frontend,
             match_state,
             process_assets,
+            strings,
             "VERA:CampaignRoomOnlineUnsupported",
             &[],
         );
@@ -369,6 +397,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 "VERA:CampaignRoomUnavailable",
                 &[],
             );
@@ -386,13 +415,21 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
             frontend,
             match_state,
             process_assets,
+            strings,
             "VERA:CampaignRoomObservers",
             &[],
         );
         return Ok(());
     }
     if !wol && let Some(notice) = campaign_file_notice(&match_state.session, &launch) {
-        super::super::room_notice(renderer, frontend, match_state, process_assets, &notice);
+        super::super::room_notice(
+            renderer,
+            frontend,
+            match_state,
+            process_assets,
+            strings,
+            &notice,
+        );
         return Ok(());
     }
     if let Err(error) =
@@ -404,6 +441,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
             frontend,
             match_state,
             process_assets,
+            strings,
             "VERA:CampaignRoomRoster",
             &[],
         );
@@ -422,7 +460,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
             protocol.submit_start(users);
         }
     } else {
-        if !all_ready(renderer, frontend, match_state, process_assets) {
+        if !all_ready(renderer, frontend, match_state, process_assets, strings) {
             return Ok(());
         }
         crate::app::lan_service::prepare_host_timing(match_state)?;
@@ -548,6 +586,7 @@ fn all_ready(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
 ) -> bool {
     let count = match_state
         .session
@@ -567,6 +606,7 @@ fn all_ready(
         frontend,
         match_state,
         process_assets,
+        strings,
         "GUI:HostGameStartHost",
         &[],
     );
@@ -579,6 +619,7 @@ fn mode_start(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     mode: &crate::skirmish_modes::SkirmishGameMode,
 ) -> anyhow::Result<bool> {
     let launch = match_state
@@ -608,7 +649,15 @@ fn mode_start(
         }
         Err(key) => {
             if let Some(key) = key {
-                message(renderer, frontend, match_state, process_assets, key, &[]);
+                message(
+                    renderer,
+                    frontend,
+                    match_state,
+                    process_assets,
+                    strings,
+                    key,
+                    &[],
+                );
             }
             return Ok(false);
         }

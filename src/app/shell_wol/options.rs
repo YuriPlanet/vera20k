@@ -16,6 +16,7 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_main_menu::ClientStep;
 use crate::app::shell_wol::WolVisit;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::app::{App, AppState};
 use crate::render::gpu::GpuContext;
@@ -86,6 +87,7 @@ fn page_mut(wol: Option<&mut WolVisit>) -> Option<&mut WolOptionsPage> {
 pub(crate) fn commit_open(
     frontend: &mut FrontendState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
     audio: &AppAudioRuntime,
@@ -106,13 +108,7 @@ pub(crate) fn commit_open(
         crate::ui::wol_options::DIALOG,
     );
     frontend.shell_controller.reset_to(DIALOG);
-    sync_gui(
-        frontend,
-        process_assets,
-        &renderer.gpu,
-        options_profile,
-        audio,
-    );
+    sync_gui(frontend, strings, &renderer.gpu, options_profile, audio);
 }
 
 /// `0x2BC`'s teardown has run (`CloseAndPop`). The caller re-shows the
@@ -164,6 +160,7 @@ pub(crate) fn commit_close(
 pub(crate) fn commit_open_sound(
     frontend: &mut FrontendState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
     audio: &AppAudioRuntime,
@@ -177,20 +174,14 @@ pub(crate) fn commit_open_sound(
     page.sound = Some((positions, sliders_enabled));
     super::leaf::open_art(frontend, process_assets, renderer, SHELL_SOUND_PAGE.dialog);
     frontend.shell_controller.reset_to(SHELL_SOUND_PAGE.dialog);
-    sync_gui(
-        frontend,
-        process_assets,
-        &renderer.gpu,
-        options_profile,
-        audio,
-    );
+    sync_gui(frontend, strings, &renderer.gpu, options_profile, audio);
 }
 
 /// `0xD6`'s teardown has run: `ShowWindow(0x2BC, 5)` (it slides in again)
 /// and `0x0072B930` frees the Sound Options art.
 pub(crate) fn commit_sound_back(
     frontend: &mut FrontendState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     gpu: &GpuContext,
     options_profile: &RetailOptionsProfile,
     audio: &AppAudioRuntime,
@@ -200,7 +191,7 @@ pub(crate) fn commit_sound_back(
         page.sound = None;
     }
     frontend.shell_controller.reset_to(DIALOG);
-    sync_gui(frontend, process_assets, gpu, options_profile, audio);
+    sync_gui(frontend, strings, gpu, options_profile, audio);
 }
 
 /// A control's action; a close or Sound Options' slide is the returned
@@ -255,6 +246,7 @@ fn dispatch(
                     crate::app::shell_wol::options::commit_open_sound(
                         &mut state.frontend,
                         &state.process_assets,
+                        &state.strings,
                         &state.renderer,
                         &state.persistence.options_profile,
                         &state.audio,
@@ -337,14 +329,14 @@ pub(crate) fn sound_positions(frontend: &FrontendState) -> Option<[u8; 3]> {
 /// once, and puts them on the current layout.
 pub(crate) fn sync_gui(
     frontend: &mut FrontendState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     gpu: &GpuContext,
     options_profile: &RetailOptionsProfile,
     audio: &AppAudioRuntime,
 ) {
     let options = layout(frontend.wol.as_ref(), gpu);
     let sound = sound_layout(gpu);
-    let off = process_assets.csf.as_ref().map_or_else(
+    let off = strings.table().map_or_else(
         || TRANSLATE_OFF_KEY.to_owned(),
         |csf| csf.text(TRANSLATE_OFF_KEY).into_owned(),
     );
@@ -427,7 +419,7 @@ fn handle_events(state: &mut AppState) {
                     |state| {
                         crate::app::shell_wol::options::commit_sound_back(
                             &mut state.frontend,
-                            &state.process_assets,
+                            &state.strings,
                             &state.renderer.gpu,
                             &state.persistence.options_profile,
                             &state.audio,
@@ -508,7 +500,7 @@ pub(super) fn cursor_moved(state: &mut AppState) {
     let (x, y) = state.match_state.input.cursor_px();
     sync_gui(
         &mut state.frontend,
-        &state.process_assets,
+        &state.strings,
         &state.renderer.gpu,
         &state.persistence.options_profile,
         &state.audio,
@@ -522,7 +514,7 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
     let (x, y) = state.match_state.input.cursor_px();
     sync_gui(
         &mut state.frontend,
-        &state.process_assets,
+        &state.strings,
         &state.renderer.gpu,
         &state.persistence.options_profile,
         &state.audio,

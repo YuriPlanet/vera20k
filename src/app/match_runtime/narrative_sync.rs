@@ -13,6 +13,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::app::{App, AppState, GameScreen, PlatformState};
 use crate::net::global::GlobalBatch;
 use crate::net::lan_messages::extended_setup::campaign::Signal;
@@ -254,6 +255,7 @@ pub(crate) fn service(state: &mut AppState, wall_ms: u64) {
                 &state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &mut state.audio,
                 &state.persistence,
                 ScenarioPauseInput::Pause,
@@ -286,6 +288,7 @@ pub(crate) fn service(state: &mut AppState, wall_ms: u64) {
                 &state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &mut state.audio,
                 &state.persistence,
                 wall_ms,
@@ -388,6 +391,7 @@ fn finish_or_wait(state: &mut AppState, chrono: bool, wall_ms: u64) {
             &state.renderer,
             &mut state.frontend,
             &state.process_assets,
+            &state.strings,
             &state.persistence.options_profile,
             crate::i18n::tr("VERA:CampaignNarrativeTimeout"),
         );
@@ -443,6 +447,7 @@ fn finish_or_wait(state: &mut AppState, chrono: bool, wall_ms: u64) {
                 &state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &mut state.audio,
                 &state.persistence,
                 wall_ms,
@@ -478,6 +483,7 @@ fn finish_or_wait(state: &mut AppState, chrono: bool, wall_ms: u64) {
                             &state.frontend,
                             &mut state.match_state,
                             &state.process_assets,
+                            &state.strings,
                             &mut state.audio,
                             &state.persistence,
                             wall_ms,
@@ -494,6 +500,7 @@ fn finish_or_wait(state: &mut AppState, chrono: bool, wall_ms: u64) {
             &state.frontend,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             &mut state.audio,
             &state.persistence,
             wall_ms,
@@ -508,6 +515,7 @@ fn release(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     wall_ms: u64,
@@ -530,6 +538,7 @@ fn release(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             ScenarioPauseInput::Resume,
@@ -543,6 +552,7 @@ fn release(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             ScenarioPauseInput::ExpireTimedPause,

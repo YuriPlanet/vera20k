@@ -546,7 +546,7 @@ impl WolCapture {
                 }
             }
             WolPhase::Rejected => {
-                let expected = state.process_assets.csf_label("TXT_BADPASS", "TXT_BADPASS");
+                let expected = state.strings.label("TXT_BADPASS", "TXT_BADPASS");
                 ensure!(
                     state
                         .frontend
@@ -614,7 +614,7 @@ impl WolCapture {
                 self.settle();
             }
             WolPhase::AutoLoginBox => {
-                let expected = state.process_assets.csf_label("TXT_BADPASS", "TXT_BADPASS");
+                let expected = state.strings.label("TXT_BADPASS", "TXT_BADPASS");
                 ensure!(
                     state
                         .frontend
@@ -645,8 +645,7 @@ impl WolCapture {
             WolPhase::PersonaClosing if state.frontend.shell_exit.is_none() => {
                 let file = info_file(state.platform.game_config())?;
                 if let Some(locale) = self.chosen_locale {
-                    let persona = file
-                        .load_persona(NICKNAME, &|key| state.process_assets.csf_label(key, key));
+                    let persona = file.load_persona(NICKNAME, &|key| state.strings.label(key, key));
                     ensure!(
                         (persona.locale, persona.locale_verified) == (locale, false),
                         "0xFE OK did not save the persona's locale: {persona:?}"
@@ -892,7 +891,7 @@ impl WolCapture {
                             .context("the game channel stays until its leave")?;
                     service_event(state, WolServiceEvent::ChannelLeft);
                     let left = crate::assets::csf_file::format_csf(
-                        &state.process_assets.csf_label("TXT_YOULEFT", "TXT_YOULEFT"),
+                        &state.strings.label("TXT_YOULEFT", "TXT_YOULEFT"),
                         &[crate::assets::csf_file::CsfArg::Str(&game.name)],
                     );
                     let shown = Self::lobby(&state.frontend.wol)?
@@ -995,9 +994,7 @@ impl WolCapture {
                             WolServiceEvent::NetStatus(crate::app::shell_wol::NET_STATUS_LOST),
                         );
                     }
-                    let lost = state
-                        .process_assets
-                        .csf_label("TXT_WOL_CONNLOST", "TXT_WOL_CONNLOST");
+                    let lost = state.strings.label("TXT_WOL_CONNLOST", "TXT_WOL_CONNLOST");
                     let messages = state.match_state.match_presentation.message_list.messages();
                     ensure!(
                         rows(state) == before + 1
@@ -1057,9 +1054,7 @@ impl WolCapture {
                 if !house.left_game() || (!house.is_defeated() && waited < 300) {
                     return Ok(());
                 }
-                let left = state
-                    .process_assets
-                    .csf_label("TXT_LEFT_GAME", "TXT_LEFT_GAME");
+                let left = state.strings.label("TXT_LEFT_GAME", "TXT_LEFT_GAME");
                 let posted = state
                     .match_state
                     .match_presentation
@@ -1243,9 +1238,7 @@ impl WolCapture {
                     // The one chat lobby is named nowhere: no list, no join line
                     // (rows start with their time).
                     let joined = crate::assets::csf_file::format_csf(
-                        &state
-                            .process_assets
-                            .csf_label("TXT_JOINED_S", "TXT_JOINED_S"),
+                        &state.strings.label("TXT_JOINED_S", "TXT_JOINED_S"),
                         &[crate::assets::csf_file::CsfArg::Str("")],
                     );
                     let layout = crate::app::shell_wol::lobby::layout(
@@ -1314,12 +1307,12 @@ impl WolCapture {
                     let help = crate::app::shell_wol::lobby::status_help(
                         &state.frontend,
                         &state.match_state.input,
-                        &state.process_assets,
+                        &state.strings,
                     );
                     ensure!(
                         help == state
-                            .process_assets
-                            .csf_label("VERA:RankedGameHelp", "VERA:RankedGameHelp"),
+                            .strings
+                            .label("VERA:RankedGameHelp", "VERA:RankedGameHelp"),
                         "Ranked game's help read {help:?}"
                     );
                     self.event(frame, json!({"Ranked game help": help}));
@@ -1346,9 +1339,9 @@ impl WolCapture {
                     let help = crate::app::shell_wol::lobby::status_help(
                         &state.frontend,
                         &state.match_state.input,
-                        &state.process_assets,
+                        &state.strings,
                     );
-                    let label = |key: &str| state.process_assets.csf_label(key, key);
+                    let label = |key: &str| state.strings.label(key, key);
                     let expected = crate::i18n::fill(
                         &label("VERA:PlayerHelp"),
                         &[
@@ -1391,21 +1384,19 @@ impl WolCapture {
                     let help = crate::app::shell_wol::lobby::status_help(
                         &state.frontend,
                         &state.match_state.input,
-                        &state.process_assets,
+                        &state.strings,
                     );
                     let expected = crate::i18n::fill(
-                        &state
-                            .process_assets
-                            .csf_label("VERA:MessageHelp", "VERA:MessageHelp"),
+                        &state.strings.label("VERA:MessageHelp", "VERA:MessageHelp"),
                         &[("name", &"Tanya")],
                     );
                     ensure!(help == expected, "Message's help read {help:?}");
                     // The season row: her OS to the hundredth, and what OS
                     // is under the pointer.
-                    let label = |key: &str| state.process_assets.csf_label(key, key);
+                    let label = |key: &str| state.strings.label(key, key);
                     let rows = crate::app::shell_wol::player_card::view(
                         &state.frontend,
-                        &state.process_assets,
+                        &state.strings,
                         &state.renderer.gpu,
                     )
                     .context("Tanya's card")?
@@ -1430,7 +1421,7 @@ impl WolCapture {
                     let help = crate::app::shell_wol::lobby::status_help(
                         &state.frontend,
                         &state.match_state.input,
-                        &state.process_assets,
+                        &state.strings,
                     );
                     ensure!(help == explained, "the season row's help read {help:?}");
                     self.event(frame, json!({"season row help": help}));
@@ -1554,9 +1545,8 @@ impl WolCapture {
                             .map(|line| String::from_utf16_lossy(&line.text))
                             .collect();
                         if self.target == WolTarget::GuestKicked {
-                            let kicked = state
-                                .process_assets
-                                .csf_label("TXT_YOURE_KICKED", "TXT_YOURE_KICKED");
+                            let kicked =
+                                state.strings.label("TXT_YOURE_KICKED", "TXT_YOURE_KICKED");
                             let expected = crate::assets::csf_file::format_csf(
                                 &kicked,
                                 &[
@@ -1642,6 +1632,7 @@ impl WolCapture {
                         &state.frontend,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                     )?
                     .checks[2];
                     ensure!(
@@ -1657,6 +1648,7 @@ impl WolCapture {
                         &state.frontend,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                     );
                     setup_click(
                         state,
@@ -1671,6 +1663,7 @@ impl WolCapture {
                             &state.frontend,
                             &state.match_state,
                             &state.process_assets,
+                            &state.strings,
                         )?
                         .checks[2]
                             != crates,
@@ -1709,6 +1702,7 @@ impl WolCapture {
                             &state.frontend,
                             &state.match_state,
                             &state.process_assets,
+                            &state.strings,
                         )?
                         .room_checks[no_france],
                         "No France did not toggle in Game Options"
@@ -1722,6 +1716,7 @@ impl WolCapture {
                         &state.frontend,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                     )?;
                     ensure!(
                         row_combo(&view, crate::ui::multiplayer_setup::SetupColumn::Country, 0)
@@ -1808,6 +1803,7 @@ impl WolCapture {
                         &state.frontend,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                     )?;
                     let team_list = row_combo(&view, SetupColumn::Team, 0)
                         .is_some_and(|(_, combo)| combo.enabled);
@@ -1878,6 +1874,7 @@ impl WolCapture {
                         &state.frontend,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                     )?;
                     let (_, side) = row_combo(
                         &view,
@@ -1917,12 +1914,14 @@ impl WolCapture {
                         &state.frontend,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                     )?;
                     let layout = crate::app::input::multiplayer_setup::layout(
                         &state.renderer,
                         &state.frontend,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                     );
                     let (_, name) = row_combo(
                         &view,
@@ -2013,6 +2012,7 @@ impl WolCapture {
                         &state.frontend,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                     )?;
                     let letters: Vec<&str> = row_combo(&wide, SetupColumn::Team, 0)
                         .map(|(_, combo)| {
@@ -2028,6 +2028,7 @@ impl WolCapture {
                         &state.frontend,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                     );
                     let roster = layout.roster_scroll(&wide).context("the roster's scroll")?;
                     // Release the roster thumb, then use the host's colour list.
@@ -2065,6 +2066,7 @@ impl WolCapture {
                                 &state.frontend,
                                 &state.match_state,
                                 &state.process_assets,
+                                &state.strings,
                             )?
                             .first_row
                                 == wide.first_row,
@@ -2086,6 +2088,7 @@ impl WolCapture {
                             &state.frontend,
                             &state.match_state,
                             &state.process_assets,
+                            &state.strings,
                         )?
                         .first_row
                             == wide.first_row,
@@ -2101,6 +2104,7 @@ impl WolCapture {
                         &state.frontend,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                     )?;
                     for _ in 0..4 {
                         room_input::wheel(state, 100.0);
@@ -2262,6 +2266,7 @@ impl WolCapture {
                         &state.frontend,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                     )?;
                     let team_b = view
                         .headers
@@ -2287,6 +2292,7 @@ impl WolCapture {
                         &state.frontend,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                     )?;
                     ensure!(
                         watched.headers.iter().flatten().any(|header| {
@@ -2359,6 +2365,7 @@ impl WolCapture {
                         &state.frontend,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                     )?;
                     for (team, color) in [(0, 2), (1, 1)] {
                         ensure!(
@@ -2455,8 +2462,8 @@ impl WolCapture {
                     return Ok(());
                 };
                 let expected = state
-                    .process_assets
-                    .csf_label("TXT_SCENARIOS_DO_NOT_MATCH", "TXT_SCENARIOS_DO_NOT_MATCH");
+                    .strings
+                    .label("TXT_SCENARIOS_DO_NOT_MATCH", "TXT_SCENARIOS_DO_NOT_MATCH");
                 ensure!(
                     message.body == expected
                         && verify.names == [NICKNAME.to_owned(), SERVICE_GUEST.to_owned()]
@@ -2539,9 +2546,7 @@ impl WolCapture {
                     crate::app::shell_wol::lobby::current_channel(state.frontend.wol.as_ref())
                         .context("C2's game channel")?;
                 let line = crate::assets::csf_file::format_csf(
-                    &state
-                        .process_assets
-                        .csf_label("TXT_USER_KICKED", "TXT_USER_KICKED"),
+                    &state.strings.label("TXT_USER_KICKED", "TXT_USER_KICKED"),
                     &[
                         crate::assets::csf_file::CsfArg::Str(SERVICE_GUEST),
                         crate::assets::csf_file::CsfArg::Str(&channel.name),

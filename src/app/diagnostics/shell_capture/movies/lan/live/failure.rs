@@ -5,6 +5,7 @@
 use super::*;
 use crate::app::match_runtime::network_match;
 use crate::app::match_runtime::sim_host::SimWrite;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::net::live_commands::{LiveWaitInfo, LiveWaitKind};
 use crate::sim::command::{Command, CommandRecord, EXIT_OPCODE, REMOVE_PLAYER_OPCODE};
@@ -103,7 +104,7 @@ impl FailureCapture {
         &mut self,
         frontend: &FrontendState,
         match_state: &MatchState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
     ) -> Result<()> {
         let live = match_state
             .live_network
@@ -122,7 +123,7 @@ impl FailureCapture {
         self.peer_name = crate::app::presentation::house_ui::house_ui_name(
             frontend,
             match_state,
-            process_assets,
+            strings,
             owner,
         )
         .context("failure peer UI name")?;
@@ -204,7 +205,7 @@ impl FailureCapture {
             return self.observe_recovery(
                 &state.frontend,
                 &state.match_state,
-                &state.process_assets,
+                &state.strings,
                 render,
                 now,
                 route,
@@ -402,7 +403,7 @@ impl FailureCapture {
         &mut self,
         frontend: &FrontendState,
         match_state: &MatchState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         render: u32,
         now: u32,
         route: &mut Vec<Value>,
@@ -438,7 +439,7 @@ impl FailureCapture {
             "removed peer retains private connection"
         );
         let lost_line = crate::assets::csf_file::format_csf(
-            &process_assets.csf_label("TXT_CONNECTION_LOST", "TXT_CONNECTION_LOST"),
+            &strings.label("TXT_CONNECTION_LOST", "TXT_CONNECTION_LOST"),
             &[crate::assets::csf_file::CsfArg::Str(&self.peer_name)],
         );
         let lost_count = match_state
