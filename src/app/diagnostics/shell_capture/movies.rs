@@ -504,7 +504,7 @@ impl MoviesCapture {
     }
 
     pub(super) fn restore_neutral_pointer(gpu: &GpuContext, input: &mut MatchInputState) {
-        let config = &gpu.config;
+        let config = gpu.config();
         // A scaled window (VERA's room's capture) rests it at its centre.
         let (x, y) = match (config.width, config.height) {
             (EXPECTED_WIDTH, EXPECTED_HEIGHT) | (640, 480) => {
@@ -2659,9 +2659,9 @@ fn set_window_pointer_to_rect_center(
 ) -> [i32; 2] {
     let point = [rect.x + rect.w / 2, rect.y + rect.h / 2];
     input.cursor_x =
-        point[0] as f32 * renderer.render_width(screen) as f32 / renderer.gpu.config.width as f32;
-    input.cursor_y =
-        point[1] as f32 * renderer.render_height(screen) as f32 / renderer.gpu.config.height as f32;
+        point[0] as f32 * renderer.render_width(screen) as f32 / renderer.gpu.config().width as f32;
+    input.cursor_y = point[1] as f32 * renderer.render_height(screen) as f32
+        / renderer.gpu.config().height as f32;
     point
 }
 

@@ -59,7 +59,7 @@ pub(crate) fn render_saved_game_loading(
         .shell_surface_presenter
         .restore_cursor_free_composition(
             &renderer.retail_screenshot_frame_cache,
-            &renderer.gpu.device,
+            renderer.gpu.device(),
             encoder,
             frame,
             renderer.upscale_pass.as_ref(),

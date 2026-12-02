@@ -178,7 +178,7 @@ pub(crate) fn projectile_visitor<'a>(
             |image, matrix| {
                 if let Some(model) = model {
                     return super::model_art::projectile_model_entry(
-                        &renderer.model_frame,
+                        renderer.unit_frame.models(),
                         rules,
                         model?,
                         matrix,
@@ -186,7 +186,7 @@ pub(crate) fn projectile_visitor<'a>(
                     );
                 }
                 let mut images = match_state.match_presentation.voxel_images.borrow_mut();
-                let mut cache = renderer.vxl_pose_frame_cache.borrow_mut();
+                let mut cache = renderer.unit_frame.poses().borrow_mut();
                 let mut render = |depth_tested, depth| {
                     cache.render_matrix(
                         assets?,

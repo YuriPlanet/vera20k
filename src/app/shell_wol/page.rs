@@ -36,12 +36,12 @@ use vera20k_gui::{NodeId, Prop, Value};
 const REPLY_COLOR: u32 = 0xF0F0;
 
 pub(crate) fn page_layout(renderer: &RendererState) -> WolPageLayout {
-    let config = &renderer.gpu.config;
+    let config = renderer.gpu.config();
     wol_page_layout(config.width as i32, config.height as i32)
 }
 
 pub(crate) fn received_layout(renderer: &RendererState) -> WolPageReceivedLayout {
-    let config = &renderer.gpu.config;
+    let config = renderer.gpu.config();
     wol_page_received_layout(config.width as i32, config.height as i32)
 }
 

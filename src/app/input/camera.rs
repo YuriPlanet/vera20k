@@ -146,7 +146,7 @@ pub(crate) fn restore_tactical_view(
         return;
     };
     // A loaded game keeps its saved zoom, HD art or not.
-    renderer.hd_art_zoom_pending = false;
+    renderer.hd_art_zoom.keep_match_zoom();
     let viewport = tactical_centring_size(
         platform,
         renderer,
@@ -2638,7 +2638,7 @@ fn constrain_zoom_to_texture(
     // Native1x is unaffected: the render target itself already fits this limit.
     let texture_floor = extent_zoom_floor(
         [sw, sh],
-        renderer.gpu.device.limits().max_texture_dimension_2d,
+        renderer.gpu.device().limits().max_texture_dimension_2d,
     );
     #[cfg(feature = "video")]
     let minimum_zoom = input

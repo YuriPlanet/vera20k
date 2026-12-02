@@ -600,7 +600,7 @@ pub(crate) fn ensure_movie_for_current_layout(
             wgpu::FilterMode::Nearest,
         )
     };
-    let max_dimension = renderer.gpu.device.limits().max_texture_dimension_2d;
+    let max_dimension = renderer.gpu.device().limits().max_texture_dimension_2d;
     let mod_movie = mod_menu_movie_candidates(assets, layout.movie_base, max_dimension).find_map(
         |(asset_name, bytes, source)| match load_movie(bytes, source) {
             Ok(movie) => Some((asset_name, movie)),

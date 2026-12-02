@@ -195,7 +195,7 @@ fn new_wave(
     // `right_panel_rects(window)` to reach the same count. Retail 640/800
     // keep the live window's own rows, but for Options where they are too
     // few for its column: that page is fitted there too.
-    let config = &gpu.config;
+    let config = gpu.config();
     let (width, height) = (config.width as i32, config.height as i32);
     let fitted = crate::app::frontend::shell_layout::fills_window(gpu)
         || (kind == ShellSlideKind::MainMenu

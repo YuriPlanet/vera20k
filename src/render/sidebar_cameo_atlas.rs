@@ -999,7 +999,7 @@ fn pack_cameos(
     batch: &BatchRenderer,
     cameos: &[RenderedCameo],
 ) -> Option<SidebarCameoAtlas> {
-    let max_texture_dim = gpu.device.limits().max_texture_dimension_2d;
+    let max_texture_dim = gpu.device().limits().max_texture_dimension_2d;
     let (pictures, picture_of) = distinct_pictures(cameos);
     let widest_cameo = pictures
         .iter()

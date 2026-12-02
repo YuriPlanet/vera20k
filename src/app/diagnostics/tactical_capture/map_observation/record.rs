@@ -726,7 +726,7 @@ impl TacticalCaptureSession {
         let mut render = json!({"ready": ready, "sidebar_view_present": sidebar_drawn,
             "instance_counts": super::super::super::evidence::RenderInstanceCountEvidence::from_counts(output.instance_counts)?,
             "internal_extent": [renderer.render_width(&frontend.screen), renderer.render_height(&frontend.screen)],
-            "surface_extent": [renderer.gpu.config.width, renderer.gpu.config.height],
+            "surface_extent": [renderer.gpu.config().width, renderer.gpu.config().height],
             "gpu": super::super::super::evidence::GpuAdapterEvidence::from_observation(renderer.gpu.capture_adapter_observation()),
             "unit_atlas": unit_atlas,
             "frame_wall_mean_ms": frame_wall_mean_ms,

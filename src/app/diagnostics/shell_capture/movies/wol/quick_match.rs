@@ -388,8 +388,8 @@ impl WolCapture {
         }
         let ok = crate::ui::shell::modal::menu_message_box(
             1,
-            state.renderer.gpu.config.width as i32,
-            state.renderer.gpu.config.height as i32,
+            state.renderer.gpu.config().width as i32,
+            state.renderer.gpu.config().height as i32,
         )
         .button(0);
         welcome_click(state, ok);

@@ -245,7 +245,7 @@ pub fn create_r8_texture_view(
     width: u32,
     height: u32,
 ) -> wgpu::TextureView {
-    create_r8_texture_view_on_device(&gpu.device, &gpu.queue, label, bytes, width, height)
+    create_r8_texture_view_on_device(gpu.device(), gpu.queue(), label, bytes, width, height)
 }
 
 fn create_r8_texture_view_on_device(
@@ -582,7 +582,7 @@ impl InstanceBufferPool {
     ///
     /// If `instances` is empty, the count is set to 0 and no GPU upload occurs.
     pub fn upload(&mut self, gpu: &GpuContext, key: &'static str, instances: &[SpriteInstance]) {
-        self.upload_on_device(&gpu.device, &gpu.queue, key, instances);
+        self.upload_on_device(gpu.device(), gpu.queue(), key, instances);
     }
 
     /// Upload one page of a stream split per atlas page. Atlases grow pages
@@ -595,8 +595,8 @@ impl InstanceBufferPool {
         instances: &[SpriteInstance],
     ) {
         self.upload_keyed(
-            &gpu.device,
-            UploadPath::Queue(&gpu.queue),
+            gpu.device(),
+            UploadPath::Queue(gpu.queue()),
             (key, page),
             instances,
             [0.0; 2],
@@ -845,16 +845,16 @@ pub struct BatchRenderer {
     zdepth_texture_bind_group_layout: wgpu::BindGroupLayout,
     /// Layout for the unit-atlas R8Uint texture (binding 0). Used by the voxel
     /// sprite pipeline; tiles store palette indices, not RGB.
-    pub unit_atlas_bind_group_layout: wgpu::BindGroupLayout,
+    unit_atlas_bind_group_layout: wgpu::BindGroupLayout,
     /// Layout for the PaletteSet bind group (palette + house_ramp + sampler).
     /// Stored here so the voxel sprite pipeline can be created at BatchRenderer
     /// init time, before the actual PaletteSet exists. PaletteSet creates a
     /// structurally-identical layout for its own bind group at theater load.
-    pub voxel_palette_bind_group_layout: wgpu::BindGroupLayout,
+    voxel_palette_bind_group_layout: wgpu::BindGroupLayout,
     /// Voxel sprite pipeline: byte → (palette | house_ramp) → FX. Reads from
     /// `unit_atlas_bind_group_layout` (group 1) + `voxel_palette_bind_group_layout`
     /// (group 2). Same vertex layout as the other batch pipelines.
-    pub voxel_sprite_pipeline: wgpu::RenderPipeline,
+    voxel_sprite_pipeline: wgpu::RenderPipeline,
     voxel_passthrough_pipeline: wgpu::RenderPipeline,
     /// Layout for camera uniform bind group (group 0).
     /// Stored so other pipelines (e.g., fog shader) can reuse the same layout.
@@ -865,7 +865,9 @@ pub struct BatchRenderer {
     // It is what the two buffers hold, from their creation on, so a write of
     // the same bytes is skipped. A `Cell`: every shell, loading and match
     // pass writes the camera through the `&BatchRenderer` it draws with,
-    // beside textures it borrows from the same state; one thread only.
+    // beside textures it borrows from the same state, and a map load's
+    // progress repaints write it while the load holds the same renderer for
+    // its uploads (`FreshMapLoadServices`); one thread only.
     uploaded_camera: std::cell::Cell<UploadedCameras>,
     camera_buffer: wgpu::Buffer,
     /// World blitters use the shared A texture for source palette selection.
@@ -888,7 +890,7 @@ pub struct BatchRenderer {
 impl BatchRenderer {
     /// Create a new BatchRenderer. Compiles shader, creates pipeline and camera uniform.
     pub fn new(gpu: &GpuContext) -> Self {
-        Self::new_with_device(&gpu.device, &gpu.queue, gpu.surface_format)
+        Self::new_with_device(gpu.device(), gpu.queue(), gpu.surface_format())
     }
 
     pub(crate) fn new_with_device(
@@ -1936,7 +1938,7 @@ impl BatchRenderer {
         height: u32,
         indices: Option<&[u8]>,
     ) -> BatchTexture {
-        self.create_texture_on_device(&gpu.device, &gpu.queue, rgba_data, width, height, indices)
+        self.create_texture_on_device(gpu.device(), gpu.queue(), rgba_data, width, height, indices)
     }
 
     pub(crate) fn create_texture_on_device(
@@ -2286,7 +2288,7 @@ impl BatchRenderer {
         depth_axis: DepthAxis,
     ) {
         self.update_camera_on_queue(
-            &gpu.queue,
+            gpu.queue(),
             screen_width,
             screen_height,
             camera_x,
@@ -2512,7 +2514,7 @@ impl BatchRenderer {
             return None;
         }
         let buffer: wgpu::Buffer =
-            gpu.device
+            gpu.device()
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("External Batch Instances"),
                     contents: bytemuck::cast_slice(instances),
@@ -2566,6 +2568,18 @@ impl BatchRenderer {
 
     pub(crate) fn zshape_bind_group_layout(&self) -> &wgpu::BindGroupLayout {
         &self.zshape_bind_group_layout
+    }
+
+    /// The unit atlas's R8Uint page layout, which the voxel sprite pipeline
+    /// reads at group 1.
+    pub(crate) fn unit_atlas_bind_group_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.unit_atlas_bind_group_layout
+    }
+
+    /// The palette set's layout (palette, house ramp, sampler), which the
+    /// voxel sprite pipeline reads at group 2.
+    pub(crate) fn voxel_palette_bind_group_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.voxel_palette_bind_group_layout
     }
 
     /// Access the camera bind group layout so external pipelines can share it.
@@ -2968,7 +2982,7 @@ impl BatchRenderer {
         gpu: &GpuContext,
         view: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
-        self.create_zshape_bind_group_on_device(&gpu.device, view)
+        self.create_zshape_bind_group_on_device(gpu.device(), view)
     }
 
     pub(crate) fn create_zshape_bind_group_on_device(

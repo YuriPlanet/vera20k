@@ -303,8 +303,8 @@ impl WolCapture {
                 }
                 let layout = crate::ui::shell::modal::template_on(
                     crate::ui::shell::modal::WAIT_TEMPLATE,
-                    state.renderer.gpu.config.width as i32,
-                    state.renderer.gpu.config.height as i32,
+                    state.renderer.gpu.config().width as i32,
+                    state.renderer.gpu.config().height as i32,
                     crate::ui::shell::geom::RETAIL_SCALE,
                 );
                 welcome_click(state, layout.button(0));
@@ -567,8 +567,8 @@ impl WolCapture {
                 }
                 let ok = crate::ui::shell::modal::menu_message_box(
                     1,
-                    state.renderer.gpu.config.width as i32,
-                    state.renderer.gpu.config.height as i32,
+                    state.renderer.gpu.config().width as i32,
+                    state.renderer.gpu.config().height as i32,
                 )
                 .button(0);
                 welcome_click(state, ok);
@@ -626,8 +626,8 @@ impl WolCapture {
                 );
                 let ok = crate::ui::shell::modal::menu_message_box(
                     1,
-                    state.renderer.gpu.config.width as i32,
-                    state.renderer.gpu.config.height as i32,
+                    state.renderer.gpu.config().width as i32,
+                    state.renderer.gpu.config().height as i32,
                 )
                 .button(0);
                 welcome_click(state, ok);
@@ -2482,8 +2482,8 @@ impl WolCapture {
                     WolTarget::MismatchOk | WolTarget::QmTestServiceOk
                 ) {
                     let (width, height) = (
-                        state.renderer.gpu.config.width as i32,
-                        state.renderer.gpu.config.height as i32,
+                        state.renderer.gpu.config().width as i32,
+                        state.renderer.gpu.config().height as i32,
                     );
                     let ok = crate::ui::shell::modal::menu_message_box(1, width, height).button(0);
                     if self.target.quick_match() {
@@ -2585,8 +2585,8 @@ impl WolCapture {
                         .is_ok_and(|lobby| lobby.ui.popup.is_some()) =>
             {
                 let (width, height) = (
-                    state.renderer.gpu.config.width as i32,
-                    state.renderer.gpu.config.height as i32,
+                    state.renderer.gpu.config().width as i32,
+                    state.renderer.gpu.config().height as i32,
                 );
                 let ok = crate::ui::shell::modal::wol_create_game_layout(width, height, false).ok;
                 welcome_click(state, ok);

@@ -678,7 +678,7 @@ against this list.
   its render targets; the unit draw (`instances::units`) hands a type with a
   declared model to `instances::model_units` in place of its VXL parts and
   shadows; `render_game` begins and `dispatch_draw_passes` encodes the
-  frame's models (`RendererState::model_frame`). `vxl_raster` exposes the body
+  frame's models (`UnitFrameCaches::models`). `vxl_raster` exposes the body
   draw matrix and `vxl_normals` the world light; the native model units per
   lepton moved to `map::voxel_pose`. For shadows, node animations and
   `NoSpawnAlt`: `instances::units` asks `model_units::declared_model_of` for

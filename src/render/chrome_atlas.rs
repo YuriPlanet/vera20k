@@ -435,12 +435,12 @@ pub(crate) fn pack_chrome_atlas(
     // fails validation instead of drawing, and the callers already turn a
     // missing atlas into the startup message naming the art.
     let layout = layout(&sizes);
-    if !crate::render::gpu::texture_fits(&gpu.device, [layout.width, layout.height]) {
+    if !crate::render::gpu::texture_fits(gpu.device(), [layout.width, layout.height]) {
         log::error!(
             "{atlas_name} atlas: {}x{} px does not fit this GPU's {} px textures",
             layout.width,
             layout.height,
-            gpu.device.limits().max_texture_dimension_2d
+            gpu.device().limits().max_texture_dimension_2d
         );
         return None;
     }

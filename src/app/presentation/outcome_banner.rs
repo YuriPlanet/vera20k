@@ -110,7 +110,7 @@ impl OutcomeBannerArt {
         image: &str,
         palette: Option<&str>,
     ) -> Option<Self> {
-        let texture_limit = gpu.device.limits().max_texture_dimension_2d;
+        let texture_limit = gpu.device().limits().max_texture_dimension_2d;
         let (shp, atlas_width, atlas_height) =
             ui_art_candidates(assets, image).find_map(|asset| {
                 let shp = if assets.mod_selected() {

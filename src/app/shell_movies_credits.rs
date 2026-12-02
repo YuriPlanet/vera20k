@@ -453,7 +453,7 @@ impl App {
                 .process_assets
                 .csf_label(key, &format!("MISSING:'{key}'"))
         };
-        let config = &state.renderer.gpu.config;
+        let config = state.renderer.gpu.config();
         let viewport = CreditsViewport::new(config.width, config.height);
         let lines = crate::ui::movies_credits_shell::parse_credits(
             &bytes,

@@ -2492,7 +2492,8 @@ impl App {
         gpu: &GpuContext,
         frontend: &mut FrontendState,
     ) {
-        let movie_base = crate::ui::main_menu_shell::movie_base_for_screen_width(gpu.config.width);
+        let movie_base =
+            crate::ui::main_menu_shell::movie_base_for_screen_width(gpu.config().width);
         if frontend
             .main_menu_movie_identity
             .is_some_and(|identity| identity.base() != movie_base)

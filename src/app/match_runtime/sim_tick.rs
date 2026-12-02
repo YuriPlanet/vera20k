@@ -2066,7 +2066,8 @@ fn after_simulation_pass(
     // belongs to the in-game frame.
     #[cfg(feature = "video")]
     let music_now_ms = renderer
-        .video_audio_clock_ms
+        .video
+        .audio_clock_ms()
         .unwrap_or_else(crate::app::match_runtime::frame_pacer::wall_clock_ms);
     #[cfg(not(feature = "video"))]
     let music_now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
@@ -4216,7 +4217,7 @@ pub(crate) fn refresh_entity_atlases(
         asset_manager,
         Some(&rt.resources.rules),
         Some(rt.simulation.interner()),
-        renderer.gpu.device.limits().max_texture_dimension_2d,
+        renderer.gpu.device().limits().max_texture_dimension_2d,
     );
     let house_colors = presentation
         .relation_color_map
@@ -4230,7 +4231,7 @@ pub(crate) fn refresh_entity_atlases(
             house_colors,
             theater_name: &presentation.theater_name,
             theater_ext: &presentation.theater_ext,
-            max_texture_dimension_2d: renderer.gpu.device.limits().max_texture_dimension_2d,
+            max_texture_dimension_2d: renderer.gpu.device().limits().max_texture_dimension_2d,
         },
         presentation.sprite_atlas.as_ref(),
     );
@@ -4254,8 +4255,8 @@ pub(crate) fn publish_entity_atlas_growth(
         let gpu = &renderer.gpu;
         let presentation = &mut match_state.match_presentation;
         if !presentation.atlas_growth.publish(
-            &gpu.device,
-            &gpu.queue,
+            gpu.device(),
+            gpu.queue(),
             &renderer.batch_renderer,
             &mut presentation.sprite_atlas,
             wait,

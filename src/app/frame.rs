@@ -164,7 +164,7 @@ fn apply_screen_shake(
         persistence,
         target,
     );
-    let device = &renderer.gpu.device;
+    let device = renderer.gpu.device();
     renderer
         .screen_presentation
         .apply_offset_px(device, encoder, target, central_rect, offset_px);
@@ -1194,7 +1194,7 @@ impl App {
         state
             .renderer
             .bit_font
-            .begin_frame(&state.renderer.gpu.device, &state.renderer.batch_renderer);
+            .begin_frame(state.renderer.gpu.device(), &state.renderer.batch_renderer);
         state.platform.hardware_cursor.set_frames_read_back(
             shell_capture.is_some()
                 || hidden_run.is_some()
@@ -1223,7 +1223,7 @@ impl App {
             // wgpu dispatches completed submission callbacks at poll/submit.
             // Observe already-finished work before this pass's CPU rendering;
             // Poll never waits for GPU completion and the callback keeps now.
-            let _ = state.renderer.gpu.device.poll(wgpu::PollType::Poll);
+            let _ = state.renderer.gpu.device().poll(wgpu::PollType::Poll);
         }
         state.platform.frame_pacer.clear_render_continuation();
         // A slow PC's planned picture cost is paid every pass, drawn or not: a
@@ -1283,7 +1283,7 @@ impl App {
                 &state.renderer.gpu,
                 &state.renderer.batch_renderer,
                 &state.renderer.shell_surface_presenter,
-                &state.renderer.depth_view,
+                state.renderer.depth_target.view(),
                 &state.renderer.performance_overlay,
                 &state.renderer.bit_font,
                 Some(splash),
@@ -1561,7 +1561,7 @@ impl App {
             state
                 .renderer
                 .gpu
-                .device
+                .device()
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("Frame"),
                 });
@@ -1570,14 +1570,14 @@ impl App {
         if state.renderer.gpu.device_lost().is_some() {
             return Ok(FrameRenderOutcome::Unavailable);
         }
-        state.renderer.gpu.timer.begin_frame(&mut encoder);
+        state.renderer.gpu.timer().begin_frame(&mut encoder);
         state.renderer.window_ui.begin_frame();
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         if state.match_state.input.retail_screenshot_requested {
             state
                 .renderer
                 .retail_screenshot_frame_cache
-                .retain_presented(&state.renderer.gpu.device, &mut encoder);
+                .retain_presented(state.renderer.gpu.device(), &mut encoder);
         }
         use crate::app::diagnostics::shell_capture::PresentedShell;
         let mut presented_shell = PresentedShell::Other;
@@ -2079,8 +2079,8 @@ impl App {
                 Self::drain_radar_terrain_marks(&mut state.match_state);
                 #[cfg(feature = "video")]
                 let (hide_ui, hide_cursor) = (
-                    state.renderer.video_hide_ui,
-                    state.renderer.video_hide_cursor,
+                    state.renderer.video.hides_ui(),
+                    state.renderer.video.hides_cursor(),
                 );
                 #[cfg(not(feature = "video"))]
                 let (hide_ui, hide_cursor) = (false, false);
@@ -2090,9 +2090,9 @@ impl App {
                     // depth (`docs/zoom-one-pass.md`), which the zoom pass
                     // then puts between the bars.
                     let game_depth = up.depth_view().clone();
-                    let saved_depth = std::mem::replace(&mut state.renderer.depth_view, game_depth);
+                    state.renderer.depth_target.begin_zoomed_frame(game_depth);
                     let result = render::render_game(state, &mut encoder, times, cadence);
-                    state.renderer.depth_view = saved_depth;
+                    state.renderer.depth_target.end_zoomed_frame();
                     let render_output = result?;
                     let renderer = &state.renderer;
                     renderer.upscale_pass.as_ref().unwrap().present(
@@ -2254,12 +2254,12 @@ impl App {
         let pending_entry_sequence = if entry_sequence_identity.is_some() {
             Some(
                 crate::render::frame_readback::PendingTextureReadback::encode(
-                    &state.renderer.gpu.device,
+                    state.renderer.gpu.device(),
                     &mut encoder,
                     &output.texture,
-                    state.renderer.gpu.config.format,
-                    state.renderer.gpu.config.width,
-                    state.renderer.gpu.config.height,
+                    state.renderer.gpu.config().format,
+                    state.renderer.gpu.config().width,
+                    state.renderer.gpu.config().height,
                 )?,
             )
         } else {
@@ -2293,12 +2293,12 @@ impl App {
         let pending_capture = if capture_current_frame {
             Some(
                 crate::render::frame_readback::PendingTextureReadback::encode(
-                    &state.renderer.gpu.device,
+                    state.renderer.gpu.device(),
                     &mut encoder,
                     &output.texture,
-                    state.renderer.gpu.config.format,
-                    state.renderer.gpu.config.width,
-                    state.renderer.gpu.config.height,
+                    state.renderer.gpu.config().format,
+                    state.renderer.gpu.config().width,
+                    state.renderer.gpu.config().height,
                 )?,
             )
         } else {
@@ -2307,12 +2307,12 @@ impl App {
         let pending_gate_audit = if state.platform.redraw_gate.auditing() {
             Some(
                 crate::render::frame_readback::PendingTextureReadback::encode(
-                    &state.renderer.gpu.device,
+                    state.renderer.gpu.device(),
                     &mut encoder,
                     &output.texture,
-                    state.renderer.gpu.config.format,
-                    state.renderer.gpu.config.width,
-                    state.renderer.gpu.config.height,
+                    state.renderer.gpu.config().format,
+                    state.renderer.gpu.config().width,
+                    state.renderer.gpu.config().height,
                 )?,
             )
         } else {
@@ -2346,11 +2346,11 @@ impl App {
             .previous_composition(
                 retail_screenshot_current_frame,
                 window_text,
-                &state.renderer.gpu.device,
+                state.renderer.gpu.device(),
                 &mut encoder,
-                state.renderer.gpu.config.format,
-                state.renderer.gpu.config.width,
-                state.renderer.gpu.config.height,
+                state.renderer.gpu.config().format,
+                state.renderer.gpu.config().width,
+                state.renderer.gpu.config().height,
                 state.renderer.upscale_pass.as_ref(),
             )?;
         if let Some(copy) = previous_composition
@@ -2367,9 +2367,9 @@ impl App {
         let pending_retail_screenshot = previous_composition
             .map(|previous| {
                 previous.read_back(
-                    &state.renderer.gpu.device,
+                    state.renderer.gpu.device(),
                     &mut encoder,
-                    state.renderer.gpu.config.format,
+                    state.renderer.gpu.config().format,
                     &mut state.renderer.screen_presentation,
                     screenshot_central_rect,
                 )
@@ -2396,7 +2396,7 @@ impl App {
             .as_ref()
             .and_then(|output| output.phases)
             .map(|phases| (phases, Instant::now()));
-        state.renderer.gpu.timer.end_frame(&mut encoder);
+        state.renderer.gpu.timer().end_frame(&mut encoder);
         // VERA's colour-vision filter is the last draw of every presented
         // frame, so the world, sidebar, menus, overlays and software cursor
         // are all covered. Every screenshot and capture readback above is
@@ -2430,7 +2430,7 @@ impl App {
                 cost.battlefield_presented(
                     presented_at,
                     &state.match_state.match_presentation.unit_motion,
-                    state.renderer.vxl_pose_frame_cache.borrow().buffered_draws,
+                    state.renderer.unit_frame.buffered_draws(),
                     || {
                         let frame = state.match_state.sim_runtime.frame()?;
                         Some(
@@ -2472,7 +2472,7 @@ impl App {
                 let wall_ms = presented_at.duration_since(draw_started).as_secs_f64() * 1000.0;
                 // The GPU read is destructive and windowed (lags a few frames);
                 // in a perf build it steals the panel's sample if both show.
-                let gpu_ms = state.renderer.gpu.timer.take_frame_ms();
+                let gpu_ms = state.renderer.gpu.timer().take_frame_ms();
                 state
                     .diag
                     .perf_recorder
@@ -2499,7 +2499,7 @@ impl App {
             // Diagnostic callback is an upper bound on this submitted frame's
             // GPU completion; reaching the queue waits for the frame's hand-off,
             // so it covers this frame. It never waits or enters simulation state.
-            state.renderer.gpu.queue.on_submitted_work_done(move || {
+            state.renderer.gpu.queue().on_submitted_work_done(move || {
                 *completed.lock().unwrap_or_else(|error| error.into_inner()) =
                     Some(crate::app::match_diagnostics::ObservationTime::now());
             });
@@ -2572,7 +2572,7 @@ impl App {
             .record_presented(still, draw_started, limits);
         if let Some(readback) = pending_gate_audit {
             let pixels = readback.finish(
-                &state.renderer.gpu.device,
+                state.renderer.gpu.device(),
                 submission.index(),
                 crate::render::screenshot::READBACK_TIMEOUT,
             )?;
@@ -2596,11 +2596,11 @@ impl App {
         }
         if let Some(pending_capture) = pending_capture {
             let pixels = pending_capture.finish(
-                &state.renderer.gpu.device,
+                state.renderer.gpu.device(),
                 submission.index(),
                 capture_timeout.expect("capture timeout exists with pending readback"),
             )?;
-            let surface_format = state.renderer.gpu.config.format;
+            let surface_format = state.renderer.gpu.config().format;
             let capture_terminal = if replay_capture_current_frame {
                 let runtime = state
                     .match_state
@@ -2612,8 +2612,8 @@ impl App {
                     .match_diagnostics
                     .complete_playback_capture(
                         runtime,
-                        state.renderer.gpu.config.width,
-                        state.renderer.gpu.config.height,
+                        state.renderer.gpu.config().width,
+                        state.renderer.gpu.config().height,
                         &pixels,
                     )?;
                 true
@@ -2653,14 +2653,14 @@ impl App {
         }
         if let Some(pending_screenshot) = pending_retail_screenshot {
             match pending_screenshot.finish(
-                &state.renderer.gpu.device,
+                state.renderer.gpu.device(),
                 submission.index(),
                 crate::render::screenshot::READBACK_TIMEOUT,
             ) {
                 Ok(pixels) => match crate::render::screenshot::write_retail_screenshot(
-                    state.renderer.gpu.config.width,
-                    state.renderer.gpu.config.height,
-                    state.renderer.gpu.config.format,
+                    state.renderer.gpu.config().width,
+                    state.renderer.gpu.config().height,
+                    state.renderer.gpu.config().format,
                     &pixels,
                 ) {
                     Ok(path) => log::info!("Saved screenshot {}", path.display()),

@@ -227,7 +227,7 @@ pub(crate) fn render_and_present(
         return Ok(false);
     };
     let mut encoder = gpu
-        .device
+        .device()
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("Retail Startup Splash"),
         });
@@ -267,8 +267,8 @@ pub(crate) fn render_and_present(
     // The splash presents outside the frame loop, so it uses the shared
     // frame-output filter too.
     gpu.encode_color_vision(&mut encoder, &output.texture);
-    gpu.queue.submit(std::iter::once(encoder.finish()));
-    output.present(&gpu.queue);
+    gpu.queue().submit(std::iter::once(encoder.finish()));
+    output.present(gpu.queue());
     Ok(true)
 }
 
@@ -494,7 +494,7 @@ fn splash_lines(
     let brand = csf_text(csf, BRAND_KEY, BRAND_FALLBACK);
     let loading = csf_text(csf, LOADING_KEY, LOADING_FALLBACK);
 
-    let row = 3 + font.cell_height as i32;
+    let row = 3 + font.cell_height() as i32;
     let first_bottom_y = client_height - 40;
     let second_bottom_y = first_bottom_y + row;
     let width = |text: &str| font.text_width(text) as i32;

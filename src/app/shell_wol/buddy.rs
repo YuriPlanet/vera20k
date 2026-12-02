@@ -613,8 +613,8 @@ fn close_add(frontend: &mut FrontendState) {
 /// NewEdit keeps its caret in view (`0x00623880`).
 fn sync_add(controller: &mut DialogController, renderer: &RendererState) -> Option<NodeId> {
     let (width, height) = (
-        renderer.gpu.config.width as i32,
-        renderer.gpu.config.height as i32,
+        renderer.gpu.config().width as i32,
+        renderer.gpu.config().height as i32,
     );
     let layout = crate::ui::shell::modal::wol_add_buddy_layout(width, height);
     leaf::sync(

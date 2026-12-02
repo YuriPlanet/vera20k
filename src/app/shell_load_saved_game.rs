@@ -65,8 +65,8 @@ impl App {
     fn load_saved_game_pointer(state: &mut AppState, down: Option<bool>) {
         let layout = load_saved_game_layout(&state.renderer.gpu, &state.frontend);
         let extent = (
-            state.renderer.gpu.config.width,
-            state.renderer.gpu.config.height,
+            state.renderer.gpu.config().width,
+            state.renderer.gpu.config().height,
         );
         let pointer = state.match_state.input.cursor_px();
         if let Some(browser) = state.frontend.load_saved_game.as_mut() {
@@ -111,7 +111,7 @@ impl App {
         frontend: &mut FrontendState,
     ) {
         let layout = load_saved_game_layout(&renderer.gpu, frontend);
-        let extent = (renderer.gpu.config.width, renderer.gpu.config.height);
+        let extent = (renderer.gpu.config().width, renderer.gpu.config().height);
         let font = &renderer.bit_font;
         if let Some(browser) = frontend.load_saved_game.as_mut() {
             saved_file_input::update(browser, &layout.browser, extent, |text| {

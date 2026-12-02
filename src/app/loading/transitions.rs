@@ -216,10 +216,9 @@ pub(crate) fn install_world_presentation(
     match_state.match_presentation.atlas_growth.cancel();
     match_state.match_presentation.atlas_check = Default::default();
     match_state.match_presentation.unit_atlas = assets.unit_atlas;
-    // Both voxel caches resolve model images through the replaced RuleSet.
-    *renderer.vxl_pose_frame_cache.borrow_mut() = Default::default();
-    // The declared models' GPU copies belong to the replaced RuleSet.
-    *renderer.model_frame.borrow_mut() = Default::default();
+    // Both voxel caches resolve model images through the replaced RuleSet,
+    // and the declared models' GPU copies belong to it.
+    renderer.unit_frame.reset();
     match_state.match_presentation.palette_set = assets.palette_set;
     match_state.match_presentation.surface_palette = Default::default();
     match_state.match_presentation.sprite_atlas = assets.sprite_atlas;
@@ -295,15 +294,8 @@ pub(crate) fn install_world_presentation(
     // scenario read the same bytes: a new font would build GAME.FNT's
     // outline faces again (`FntFont::build`) and draw every glyph into an
     // empty atlas.
-    if let Some(ref fnt) = assets.fnt_file
-        && !renderer.bit_font.is_built_from(fnt)
-    {
-        renderer.bit_font = crate::render::bit_font::BitFont::from_fnt(
-            &renderer.gpu.device,
-            &renderer.gpu.queue,
-            &renderer.batch_renderer,
-            fnt,
-        );
+    if let Some(ref fnt) = assets.fnt_file {
+        renderer.use_game_font(fnt);
     }
 
     // The final sidebar projection resolves incoming side/radar authority.
@@ -404,8 +396,8 @@ pub(crate) fn build_minimap(
                 rules,
             );
             MinimapRenderer::new(
-                &renderer.gpu.device,
-                &renderer.gpu.queue,
+                renderer.gpu.device(),
+                renderer.gpu.queue(),
                 &renderer.batch_renderer,
                 grid,
                 runtime,
@@ -447,8 +439,8 @@ pub(crate) fn build_selection_overlay(
             .map(|runtime| &runtime.resources.rules)
     {
         selection_overlay.load_digital_display_shapes(
-            &renderer.gpu.device,
-            &renderer.gpu.queue,
+            renderer.gpu.device(),
+            renderer.gpu.queue(),
             &renderer.batch_renderer,
             assets,
             rules.digital_display_types().types(),
@@ -464,8 +456,8 @@ pub(crate) fn build_selection_overlay(
             .map(|runtime| &runtime.resources.rules)
     {
         selection_overlay.load_insignia_shapes(
-            &renderer.gpu.device,
-            &renderer.gpu.queue,
+            renderer.gpu.device(),
+            renderer.gpu.queue(),
             &renderer.batch_renderer,
             assets,
             rules,
@@ -482,8 +474,8 @@ pub(crate) fn build_selection_overlay(
         && rules.ares_form()
     {
         selection_overlay.load_ares_bomb_images(
-            &renderer.gpu.device,
-            &renderer.gpu.queue,
+            renderer.gpu.device(),
+            renderer.gpu.queue(),
             &renderer.batch_renderer,
             assets,
             rules,
@@ -528,8 +520,8 @@ pub(crate) fn build_beacon_art(
         )
         .map(|(unit, _)| unit);
         Some(crate::render::beacon_art::BeaconArt::new(
-            &renderer.gpu.device,
-            &renderer.gpu.queue,
+            renderer.gpu.device(),
+            renderer.gpu.queue(),
             &renderer.batch_renderer,
             assets,
             beacon_side,
@@ -555,8 +547,8 @@ pub(crate) fn build_shroud_buffer(
             crate::assets::shp_file::ShpFile::from_bytes(assets.get_ref("shroud.shp")?).ok()?;
         let (frame_pixels, cw, ch) = crate::render::shroud_buffer::extract_shp_brightness(&shp);
         let mut buffer = crate::render::shroud_buffer::ShroudBuffer::new(
-            &renderer.gpu.device,
-            &renderer.gpu.queue,
+            renderer.gpu.device(),
+            renderer.gpu.queue(),
             [
                 renderer.render_width(&frontend.screen),
                 renderer.render_height(&frontend.screen),
@@ -566,14 +558,14 @@ pub(crate) fn build_shroud_buffer(
             [cw, ch],
             crate::render::shroud_buffer::SHROUD_EDGE_LUT,
         );
-        buffer.set_translucent_fog(&renderer.gpu.queue, platform.translucent_fog_enabled());
+        buffer.set_translucent_fog(renderer.gpu.queue(), platform.translucent_fog_enabled());
         // Cell47EFE0/47F250 use FOG.SHP's raw A bytes when Scenario0x1000
         // is set. It belongs to this same tactical source, not a sprite atlas.
         let fog = crate::assets::shp_file::ShpFile::from_bytes(assets.get_ref("fog.shp")?).ok()?;
         let (frames, width, height) = crate::render::shroud_buffer::extract_shp_brightness(&fog);
         buffer.install_fog_frames(
-            &renderer.gpu.device,
-            &renderer.gpu.queue,
+            renderer.gpu.device(),
+            renderer.gpu.queue(),
             frames,
             [width, height],
         );

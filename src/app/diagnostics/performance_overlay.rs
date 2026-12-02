@@ -240,7 +240,7 @@ pub(crate) fn match_panel<'a>(
 
 impl PerformanceOverlay {
     pub(crate) fn new(gpu: &GpuContext, batch: &BatchRenderer) -> Self {
-        let (camera_buffer, camera_group) = batch.create_ui_camera(&gpu.device);
+        let (camera_buffer, camera_group) = batch.create_ui_camera(gpu.device());
         Self {
             visible: false,
             startup_probe: false,
@@ -252,7 +252,7 @@ impl PerformanceOverlay {
                 timer: FrameTimer::new(),
                 pool: InstanceBufferPool::new(),
                 view: PanelView::new(),
-                size: [gpu.config.width, gpu.config.height],
+                size: [gpu.config().width, gpu.config().height],
                 depth: None,
                 logged_first_frame: false,
                 simulation_rate: SimulationRate::default(),
@@ -346,7 +346,7 @@ impl PerformanceOverlay {
         let now = Instant::now();
         // Keep measuring while hidden, so the first shown frame has a rate.
         frame.timer.sample(now);
-        gpu.timer
+        gpu.timer()
             .set_active(self.visible || self.startup_probe || cfg!(feature = "perf"));
         if !self.visible {
             frame.stats = PanelStats::default();
@@ -377,7 +377,7 @@ impl PerformanceOverlay {
         if frame.stats.due(now) {
             let frame_ms = frame.timer.frame_ms_mean();
             let tps = frame.simulation_rate.tps;
-            let gpu_ms = gpu.timer.take_frame_ms();
+            let gpu_ms = gpu.timer().take_frame_ms();
             frame
                 .stats
                 .close_window(now, frame_ms, tps, source.and_then(match_sample), gpu_ms);
@@ -434,7 +434,7 @@ impl PerformanceOverlay {
             native_z_origin_y: 0.0,
             native_z_pan: 0.0,
         };
-        gpu.queue
+        gpu.queue()
             .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&camera));
         frame.pool.upload(gpu, POOL_KEY, frame.view.painted().instances());
         let view = destination.create_view(&wgpu::TextureViewDescriptor::default());
