@@ -281,8 +281,14 @@ pub(super) fn effective_reach_against(
         && !obs.visible_enemy_building_operational(rules,attacker)
     { return 0; }
     let estimate=obs.fire_estimate(rules,attacker,victim);
-    if !estimate.uncertain {return estimate.direct_reach_cells;}
     let Some(target) = obs.entity_type(rules, victim) else { return 0; };
+    // The launcher is not an ordinary direct gun. Use the selected native
+    // maritime payload even when the generic fire estimate saw its dummy head.
+    if gun.naval&&!target.underwater&&!super::siege_counter::combat_air_actor(rules,obs,victim) {
+        let fire=super::naval::live_fire(rules,obs,attacker,target);
+        if fire.indirect&&fire.output90_milli>0{return fire.reach_cells;}
+    }
+    if !estimate.uncertain {return estimate.direct_reach_cells;}
     let air = target.category == ObjectCategory::Aircraft || target.balloon_hover
         || (target.jumpjet && !obs.is_deployed(victim));
     if gun.gunner {

@@ -313,7 +313,11 @@ pub(super) fn fill_lines(
             for category in [ProductionCategory::Vehicle, ProductionCategory::Infantry, ProductionCategory::Aircraft] {
                 if brain.census.line(category).busy()
                     || (category == ProductionCategory::Vehicle && vehicle_claimed) { continue; }
-                let wanted = counter_on_line(brain,rules,obs,category,budget.free,&airborne);
+                let wanted = if category==ProductionCategory::Vehicle
+                    &&!airborne.iter().any(|(_,_,kind)|*kind==ThreatClass::Airborne) {
+                    obstruction_siege(brain,rules,obs,budget.free)
+                        .or_else(||counter_on_line(brain,rules,obs,category,budget.free,&airborne))
+                }else{counter_on_line(brain,rules,obs,category,budget.free,&airborne)};
                 if queue_unit(rules,obs,&mut budget,out,wanted) {
                     air_claimed.push(category);
                     vehicle_claimed |= category == ProductionCategory::Vehicle;
@@ -343,6 +347,17 @@ pub(super) fn fill_lines(
         } else {
             // Preserve funds for this actual legal truck; no overdraw.
             budget=budget.reserving(price);
+        }
+    }
+    // First locally needed artillery precedes optional armour replenishment
+    // and AP008 matchup purchases. A genuine current raid has already had
+    // first refusal above; never steal the essential recovery wallet.
+    if !vehicle_claimed&&!hard_emergency&&!brain.census.line(ProductionCategory::Vehicle).busy() {
+        if let Some(wanted)=obstruction_siege(brain,rules,obs,budget.free) {
+            if queue_unit(rules,obs,&mut budget,out,Some(wanted)) {
+                vehicle_claimed=true;
+                log::info!("auto play: ap011_first_siege_proposal tick={} type={}",obs.tick(),wanted.0.id);
+            }
         }
     }
     // Core armour owns the next optional vehicle slot. A genuine local
@@ -1710,6 +1725,8 @@ fn asset_engineer_choice<'r>(
                 || !brain.asset_ops.purchase_ready(target)
                 || brain.tracked.tasks.pending_at(super::tasks::JobKind::Engineer,target)>0
                 || brain.tracked.pending_captures(now,target).next().is_some()
+                || super::orders::engineer_claimed(rules,obs,&brain.census,&brain.tracked,site)
+                || brain.specialist_shuttles.values().any(|trip|trip.capture_prize(obs)==Some(target))
                 || !super::asset_ops::capture_opportunity(brain,rules,obs,&site,&visible)
             {continue;}
             let producer=if regional{
@@ -1731,8 +1748,10 @@ fn asset_engineer_choice<'r>(
             {continue;}
             let risk=super::site_risk::engineer_route_risk(rules,obs,engineer,&visible,from,site.cell);
             let priority=super::asset_ops::capture_priority(rules,obs,&site,from,brain.census.refineries<2);
-            let score=(priority.saturating_sub(i32::from(risk)*300),
-                std::cmp::Reverse(risk),
+            let score=(brain.joint_ops.screened_prize()==Some(target),
+                obs.is_hostile(target)&&super::asset_ops::strategic_enemy_capital(rules,ty)
+                    &&brain.census.near_controllable_combat(site.cell,24),
+                priority.saturating_sub(i32::from(risk)*300),std::cmp::Reverse(risk),
                 std::cmp::Reverse(obs.cost_of(rules,engineer)),
                 std::cmp::Reverse(target),std::cmp::Reverse(id));
             if best.as_ref().is_none_or(|(old,_,_,_)|score>*old) {
@@ -1889,6 +1908,9 @@ fn maintenance_engineer<'r>(
 pub(super) fn naval_need(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>)->bool {
     if !brain.maritime.contacts.is_empty()||!brain.maritime.unexplained.is_empty()
         ||super::naval::has_landing_demand(brain,rules,obs){return true;}
+    // Existing shipyards can contribute to a land siege even where tanks
+    // have a connected route. No speculative new shipyard for this alone.
+    if has_naval_factory(rules,obs)&&!super::naval::shore_support(brain,rules,obs).is_empty(){return true;}
     let enemies:Vec<_>=obs.visible_enemy_entities().collect();
     // A remote visible prize with no walking approach is a possible ferry
     // need, not proof the shipyard will fit or the water route exists.
@@ -3241,6 +3263,42 @@ pub(super) fn siege_range(rules: &RuleSet, ty: &ObjectType) -> i32 {
     }).max().unwrap_or(0)
 }
 
+/// Ground artillery stock is not naval or airborne fire support.
+pub(super) fn ground_siege_type(rules:&RuleSet,ty:&ObjectType)->bool {
+    ty.category==ObjectCategory::Vehicle && !ty.naval && !ty.jumpjet
+        && !ty.balloon_hover && !ty.spawned && !ty.resource_gatherer
+        && ty.speed>0 && ty.movement_zone!=crate::rules::locomotor_type::MovementZone::Fly
+        && siege_range(rules,ty)>=8
+}
+
+pub(super) fn has_ground_siege(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>)->bool {
+    brain.census.units.iter().any(|u|brain.census.available(u)&&u.health_permille>=500
+        &&obs.object_type(rules,u.type_id).is_some_and(|ty|ground_siege_type(rules,ty)))
+}
+
+/// Buy the first useful standoff answer ahead of optional replenishment,
+/// only after essential recovery and with a real ground screen. This is
+/// a purchase from the existing free wallet, not a new savings promise.
+fn obstruction_siege<'r>(brain:&AssistBrain,rules:&'r RuleSet,obs:&Observation<'_>,free:i32)
+    ->Option<(&'r ObjectType,InternedId)> {
+    if brain.director.emergency_spending(obs)||brain.director.under_attack_now()
+        ||brain.director.recovering_income()||brain.director.recovering_under_fire()
+        ||obs.power_blackout_active()||brain.census.refineries==0||brain.census.harvesters==0
+        ||healthy_ground_hulls(brain,rules,obs)<2
+        ||brain.census.available_ground_fighters(rules,obs)<4
+        ||has_ground_siege(brain,rules,obs){return None;}
+    let (enemy,reach)=super::siege_counter::local_obstruction(brain,rules,obs)?;
+    let target=obs.object_type(rules,enemy.type_id)?;
+    build::all_class_types(rules,obs,ObjectCategory::Vehicle)
+        .filter(|(ty,id)|ground_siege_type(rules,ty)
+            &&super::siege_counter::valid_ground_reach(rules,ty,target)>reach.saturating_add(1)
+            &&obs.can_build(rules,ty,true)==CanBuild::Yes&&obs.has_producer(rules,ty)
+            &&!obs.in_production(rules,*id)&&super::doctrine::may_produce(brain,rules,obs,ty)
+            &&obs.cost_of(rules,ty)>0&&obs.cost_of(rules,ty)<=free)
+        .max_by_key(|(ty,id)|(super::siege_counter::valid_ground_reach(rules,ty,target),
+            std::cmp::Reverse(obs.cost_of(rules,ty)),std::cmp::Reverse(*id)))
+}
+
 fn fresh_ground(rules: &RuleSet, ty: &ObjectType) -> i32 {
     (0..if ty.gunner { 1 } else { ty.weapon_record_count() })
         .filter_map(|slot|rules.weapon(ty.weapon_at(slot)?))
@@ -3296,7 +3354,7 @@ fn siege_screen_stock(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>)->(
         let Some(ty)=obs.object_type(rules,u.type_id) else{continue;};
         if ty.category!=ObjectCategory::Vehicle || ty.naval || ty.jumpjet
             || ty.balloon_hover || ty.spawned || ty.resource_gatherer {continue;}
-        if siege_range(rules,ty)>=8 {guns+=1;}
+        if ground_siege_type(rules,ty) {guns+=1;}
         else if ground_hull(rules,ty) && fresh_ground(rules,ty)>0
             && brain.census.available(u) {screen+=1;}
     }
@@ -3324,12 +3382,10 @@ fn quality_vehicle<'r>(brain:&AssistBrain,rules:&'r RuleSet,obs:&Observation<'_>
                         ty.category==ObjectCategory::Building)
                     && brain.census.units.iter().any(|u|brain.census.available(u)
                         && super::advance::cell_distance(u.cell,e.cell)<=30)))
-            && !brain.census.units.iter().any(|u|!u.hand && u.health_permille>=500
-                && obs.object_type(rules,u.type_id).is_some_and(|ty|siege_range(rules,ty)>=8))
+            && !has_ground_siege(brain,rules,obs)
         {
             return build::all_class_types(rules,obs,ObjectCategory::Vehicle)
-                .filter(|(ty,id)|siege_range(rules,ty)>=8 && !ty.naval && !ty.jumpjet
-                    && !ty.balloon_hover && obs.can_build(rules,ty,true)==CanBuild::Yes
+                .filter(|(ty,id)|ground_siege_type(rules,ty) && obs.can_build(rules,ty,true)==CanBuild::Yes
                     && obs.has_producer(rules,ty) && !obs.in_production(rules,*id)
                     && obs.cost_of(rules,ty)>0 && obs.cost_of(rules,ty)<=budget.free)
                 .max_by_key(|(ty,id)|(siege_range(rules,ty),std::cmp::Reverse(obs.cost_of(rules,ty)),
@@ -3423,8 +3479,7 @@ fn reserve_vehicle<'r>(brain: &AssistBrain, rules: &'r RuleSet, obs: &Observatio
     }
     // Keep a real long-range gun in a developed ground army, if it is
     // already legal and affordable. Do not force a tech lab or a saving lock.
-    if pool >= 6 && !brain.census.units.iter().any(|u| !u.hand && u.health_permille >= 500
-        && obs.object_type(rules,u.type_id).is_some_and(|ty|siege_range(rules,ty)>=8))
+    if pool >= 6 && !has_ground_siege(brain,rules,obs)
     {
         if let Some((ty,id,_)) = options.iter().copied().filter(|(ty,_,_)|siege_range(rules,ty)>=8)
             .max_by_key(|(ty,id,cost)|(siege_range(rules,ty),std::cmp::Reverse(*cost),std::cmp::Reverse(*id))) {
@@ -4964,4 +5019,17 @@ fn u2_independent_engineering_does_not_wait_for_impossible_power_recovery() {
     assert!(!engineering_procurement_allowed(false,false,true,true));
     assert!(!engineering_procurement_allowed(true,false,true,false));
     assert!(!engineering_procurement_allowed(false,true,true,false));
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+#[test]
+fn ap011_naval_range_does_not_satisfy_ground_artillery_stock(){
+    let rules=RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[VehicleTypes]\n0=LANDGUN\n1=SEAGUN\n[LANDGUN]\nStrength=300\nSpeed=5\nPrimary=Long\n[SEAGUN]\nStrength=300\nSpeed=5\nNaval=yes\nPrimary=Long\n[Long]\nDamage=60\nROF=30\nRange=10\nWarhead=Hit\nProjectile=Ground\n[Ground]\nAG=yes\nAA=no\nInviso=yes\n[Hit]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+    )).expect("siege stock rules");
+    let land=rules.object("LANDGUN").unwrap();
+    let sea=rules.object("SEAGUN").unwrap();
+    assert_eq!(siege_range(&rules,land),siege_range(&rules,sea));
+    assert!(ground_siege_type(&rules,land));
+    assert!(!ground_siege_type(&rules,sea));
 }

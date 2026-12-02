@@ -73,6 +73,14 @@ fn value_of(rules: &RuleSet, ty: &ObjectType) -> Option<Value> {
     else{None}
 }
 
+pub(super) fn strategic_enemy_capital(rules:&RuleSet,ty:&ObjectType)->bool {
+    matches!(value_of(rules,ty),Some(Value::Yard|Value::Factory|Value::Barracks|Value::Technology))
+}
+
+fn coalition_candidate(phase:Phase,hostile:bool,capital:bool,local:usize)->bool {
+    phase==Phase::Secure||(phase==Phase::Ready&&hostile&&capital&&local>=3)
+}
+
 pub(super) fn strategic_capture_value(rules:&RuleSet,ty:&ObjectType)->bool{
     value_of(rules,ty).is_some()
 }
@@ -280,7 +288,7 @@ impl Director {
     )->Vec<(u64,(u16,u16))> {
         let now=obs.tick();
         let mut ranked:Vec<_>=self.sites.iter().filter(|(id,site)|
-            site.phase==Phase::Secure
+            matches!(site.phase,Phase::Secure|Phase::Ready)
                 && now>=site.retry_after
                 && now>=after.get(*id).copied().unwrap_or(0)
                 && obs.is_cell_visible(site.cell.0,site.cell.1)
@@ -288,6 +296,8 @@ impl Director {
             let ty=obs.object_type(rules,site.type_id)?;
             let local=front.iter().filter(|at|squared_distance(**at,site.cell)<=24*24)
                 .take(3).count();
+            if !coalition_candidate(site.phase,site.hostile&&obs.is_hostile(*id),
+                strategic_enemy_capital(rules,ty),local){return None;}
             // Clear for a real local asset or a high-value strategic seed,
             // regardless of its original faction. Low-value infrastructure
             // does not pull a distant force away merely for a speculative prize.
@@ -425,6 +435,9 @@ impl Director {
                     if let Some(ty)=obs.object_type(rules,site.type_id) {
                         log::info!("auto play: asset_control_confirmed tick={now} target={} type={} from_nonhostile={} income={}",
                             id,ty.id,!site.hostile,ty.produce_cash_amount>0 || ty.resource_destination);
+                        if site.hostile&&strategic_enemy_capital(rules,ty){
+                            log::info!("auto play: ap011_enemy_capital_owned tick={now} target={id} type={}",ty.id);
+                        }
                     }
                     if site.value == Value::Yard
                         && obs.object_type(rules, site.type_id)
@@ -863,4 +876,15 @@ fn u24_unsubmitted_capture_restores_claim_without_failure(){
     assert!(op.settle_proposal(21,9,id,true));
     assert!(!op.settle_proposal(21,9,id,false));
     assert!(op.permits_capture(9,id));
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+#[test]
+fn ap011_open_enemy_capital_can_receive_a_bounded_coalition(){
+    assert!(coalition_candidate(Phase::Ready,true,true,3));
+    assert!(!coalition_candidate(Phase::Ready,true,true,2));
+    assert!(!coalition_candidate(Phase::Ready,false,true,3));
+    assert!(!coalition_candidate(Phase::Ready,true,false,3));
+    assert!(!coalition_candidate(Phase::Cooldown,true,true,3));
+    assert!(coalition_candidate(Phase::Secure,false,false,0));
 }

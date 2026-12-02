@@ -385,10 +385,13 @@ impl Director {
                 &&obs.entity_type(rules,u.entity_id).is_some_and(|ty|
                     orders::building_perimeter_reachable(rules,obs,ty.movement_zone,u.cell,prize)));
         if !engineer_route {
+            let open=brain.asset_ops.coalition_status(obs,prize)==super::asset_ops::CoalitionStatus::Open;
             let visible:Vec<_>=obs.visible_enemy_entities().collect();
             let recruit=super::build::all_class_types(rules,obs,ObjectCategory::Infantry)
                 .any(|(ty,_)|ty.engineer
                     &&obs.can_build(rules,ty,false)!=crate::sim::production::CanBuild::No
+                    &&(!open||(obs.can_build(rules,ty,true)==crate::sim::production::CanBuild::Yes
+                        &&obs.cost_of(rules,ty)>0&&obs.credits()>=obs.cost_of(rules,ty)))
                     &&obs.has_producer(rules,ty)
                     &&super::regional_production::options(brain,rules,obs,ty).into_iter().any(|producer|
                         walled ||super::regional_production::ground_route(rules,obs,ty,producer,site.cell,

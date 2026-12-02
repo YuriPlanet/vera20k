@@ -2782,6 +2782,18 @@ impl<'a> Observation<'a> {
             f64::from_bits(warhead.interaction(armour).multiplier().bits()) != 0.0
         };
         if let Some(victim)=target_type {
+            if unit_type.naval&&!air&&!victim.underwater
+                &&(self.owns_object(target)||self.naval_contact_visible(target)) {
+                let slot=crate::rules::combat_capability::naval_targeting_slot(unit_type,victim,false);
+                if slot>=0 {
+                    if let Some(weapon)=self.observed_actor_weapon(rules,unit,if unit_type.gunner{0}else{slot as usize}) {
+                        if weapon.spawner {
+                            return crate::rules::combat_capability::maritime_weapon(
+                                rules,unit_type,weapon,victim,false).output90_milli>0;
+                        }
+                    }
+                }
+            }
             if !air && victim.underwater
                 && self.known_water_cell(target_entity.position.rx(),target_entity.position.ry())
                 && (self.owns_object(target)||self.naval_contact_visible(target))

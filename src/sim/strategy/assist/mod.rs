@@ -1679,7 +1679,7 @@ impl Brain for AssistBrain {
         // must not survive into a later replay: otherwise command hotspots
         // can be attributed to the wrong branch during acceptance.
         if obs.tick()%600==0 {
-            log::info!("auto play: ap010_revision tick={} revision=AP-010 parent=AP-009 baseline=7ba408948",obs.tick());
+            log::info!("auto play: ap011_revision tick={} revision=AP-011 parent=AP-010 baseline=7ba408948",obs.tick());
         }
         // L2 receipt accounting happens in orders_admitted, below.
         if let Some(nanos)=performance.finish(){

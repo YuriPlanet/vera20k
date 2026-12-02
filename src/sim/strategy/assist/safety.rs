@@ -1619,14 +1619,15 @@ fn review_control_exposure(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observatio
         let safe_motion=|p:Cell|safe_leg(&guns,at,p,true)
             ||(exposed&&escape_reduces(&guns,at,p));
         let leaving=|p:Cell|p!=at&&safe_motion(p)&&legal(p);
-        let approved_attack=|target:u64|ready_counters.get(&target)
-            .is_some_and(|ids|ids.contains(&id))
+        let approved_attack=|target:u64|{
+            if u.slot==Slot::Ship&&(exposed||obs.engage(rules,id,target)!=Engage::Ready){return false;}
+            ready_counters.get(&target).is_some_and(|ids|ids.contains(&id))
             || approved.as_ref().is_some_and(|(t,ids)|
                 *t==target&&ids.contains(&id)&&obs.observed_object_cell(target).is_some_and(|cell|{
                     let post=if obs.engage(rules,id,target)==Engage::Ready{at}
                         else{approach_post(at,cell,tactics::effective_reach_against(rules,obs,id,target))};
                     safe_leg(&other_guns,at,post,false)
-                }));
+                }))};
         if let Some((target,ids))=&approved{
             if ids.contains(&id)&&!approved_attack(*target){revoked.insert(id);}
         }

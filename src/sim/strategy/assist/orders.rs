@@ -618,6 +618,12 @@ pub(super) fn captures(
                     .max_by_key(|site|(super::asset_ops::capture_priority(rules,obs,site,
                         unit.cell,brain.census.refineries<2),std::cmp::Reverse(site.entity_id)))
                     .copied())
+                .or_else(||free.iter().filter(|site|obs.is_hostile(site.entity_id)
+                    &&cell_distance(unit.cell,site.cell)<=24
+                    &&obs.object_type(rules,site.type_id).is_some_and(|ty|
+                        super::asset_ops::strategic_enemy_capital(rules,ty)))
+                    .max_by_key(|site|(super::asset_ops::capture_priority(rules,obs,site,unit.cell,false),
+                        std::cmp::Reverse(site.entity_id))).copied())
                 .or_else(|| brain.asset_ops.preferred_target(
                     rules, obs, unit.entity_id, unit.cell, &free, &guards, &structures,
                     brain.joint_ops.prize(), &brain.tracked,
@@ -915,11 +921,10 @@ pub(super) fn resume_specialist_jobs(
             brain.safety.abandon(actor);
             continue;
         }
-        if (matches!(job.kind,JobKind::Engineer|JobKind::Bridge|JobKind::Garrison)
-                && job.target.is_some() && obs.own_destination_object(actor)==job.target)
-            || (job.kind==JobKind::Spy && job.target.is_some()
-                && super::safety::native_capture_target(obs,unit)==job.target)
-        {continue;}
+        // A stale object destination on an idle/Stop mission must not
+        // suppress a bounded retry. Actual native Capture was excluded by
+        // in_service above; the same safety, target and receipt gates below
+        // still decide whether this old task may resume.
         let (kind, target, goal) = match job.kind {
             JobKind::Crate => {
                 let Some(cell) = job.cell else { continue };
@@ -5571,8 +5576,6 @@ pub(super) fn naval_operations(brain:&mut AssistBrain,rules:&RuleSet,
     let visible:Vec<_>=obs.visible_enemy_entities().filter(|e|
         !obs.object_type(rules,e.type_id).is_some_and(|ty|ty.underwater)
             || obs.naval_contact_visible(e.entity_id)).collect();
-    let landing_targets:BTreeSet<_>=super::naval::landing_threats(brain,rules,obs)
-        .into_iter().map(|e|e.entity_id).collect();
     let mut ships:Vec<_>=brain.census.units.iter().filter(|u|
         super::naval::sea_unit(brain,rules,obs,u)
         && !brain.tracked.held(obs.tick(),u.entity_id)
@@ -5581,6 +5584,8 @@ pub(super) fn naval_operations(brain:&mut AssistBrain,rules:&RuleSet,
         && obs.passengers(u.entity_id)==0).copied().collect();
     ships.sort_unstable_by_key(|u|u.entity_id);
     if ships.is_empty(){return;}
+    let landing_targets:BTreeSet<_>=super::naval::landing_threats(brain,rules,obs)
+        .into_iter().chain(super::naval::shore_support(brain,rules,obs)).map(|e|e.entity_id).collect();
     let total=ships.len();
     if obs.tick()%60==0 || brain.maritime.tasks.is_empty() {
         super::naval::plan_contacts(brain,rules,obs,&ships,&visible);
@@ -5602,8 +5607,8 @@ pub(super) fn naval_operations(brain:&mut AssistBrain,rules:&RuleSet,
         let Some(ty)=obs.entity_type(rules,id) else{continue;};
         let guns=super::safety::envelopes(rules,obs,id,&visible,true);
         let native=obs.attack_target(id);
-        let safe_native=u.mission.known()==Some(MissionType::Attack)
-            &&super::safety::safe_leg(&guns,u.cell,u.cell,false);
+        let safe_here=super::safety::safe_leg(&guns,u.cell,u.cell,false);
+        let safe_native=u.mission.known()==Some(MissionType::Attack)&&safe_here;
         let mut targets:Vec<_>=visible.iter().filter_map(|e|{
             if !brain.maritime.attack_allowed(id,e.entity_id,obs.tick())
                 || super::advanced::protect_controlled_friend(brain,rules,obs,id,e.entity_id)
@@ -5614,14 +5619,12 @@ pub(super) fn naval_operations(brain:&mut AssistBrain,rules:&RuleSet,
             {return None;}
             let enemy=obs.object_type(rules,e.type_id)?;
             let sea=enemy.naval||enemy.underwater;
-            let fire=if sea {super::naval::live_fire(rules,obs,id,enemy)}
-                else{Default::default()};
+            let air=super::siege_counter::combat_air_actor(rules,obs,e.entity_id);
+            let fire=if !air {super::naval::live_fire(rules,obs,id,enemy)}else{Default::default()};
             let ready=obs.engage(rules,id,e.entity_id)==Engage::Ready;
-            let reach=super::tactics::actual_threat_reach(rules,obs,id,e.entity_id)
-                .max(fire.reach_cells)
-                .max(if enemy.category==ObjectCategory::Building {
-                    super::composition::siege_range(rules,ty)
-                }else{0});
+            if !sea&&!air&&fire.output90_milli==0{return None;}
+            let reach=if !sea&&!air {fire.reach_cells}else{
+                super::tactics::actual_threat_reach(rules,obs,id,e.entity_id).max(fire.reach_cells)};
             if reach<=0 && !ready{return None;}
             let priority=if super::tactics::actor_control_reach(rules,obs,e.entity_id).is_some(){0}
                 else if sea{1}else if landing_targets.contains(&e.entity_id){2}
@@ -5638,6 +5641,9 @@ pub(super) fn naval_operations(brain:&mut AssistBrain,rules:&RuleSet,
         let mut working=false;
         for (_,not_ready,_,_,_,target,e,reach,sea,output) in targets {
             if !not_ready {
+                // Do not create or renew a shore attack inside a threat box.
+                // The existing safety owner handles the actual retreat.
+                if !safe_here&&!sea{continue;}
                 if obs.attack_target(id)==Some(target) {
                     brain.maritime.tasks.insert(id,(target,e.cell));working=true;break;
                 }

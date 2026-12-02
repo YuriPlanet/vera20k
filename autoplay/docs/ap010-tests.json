@@ -1,5 +1,5 @@
 {
-  "candidate": "AP-010",
+  "candidate": "AP-011",
   "expected_test_names": [
     "ap003_only_screen_requests_the_engineer_handoff",
     "ap003_visible_garrison_without_authored_gun_blocks_capture",
@@ -33,6 +33,10 @@
     "ap009_quiet_billet_prefers_real_coverage_then_nearby",
     "ap009_spy_journal_matches_actor_target_and_tick",
     "ap010_mobile_air_cursor_visits_tail_when_order_budget_is_four",
-    "ap010_native_capture_is_a_live_infiltration_even_in_service"
+    "ap010_native_capture_is_a_live_infiltration_even_in_service",
+    "ap011_local_siege_keeps_a_real_economy_reserve",
+    "ap011_long_shore_support_preserves_urgent_sea_response",
+    "ap011_naval_range_does_not_satisfy_ground_artillery_stock",
+    "ap011_open_enemy_capital_can_receive_a_bounded_coalition"
   ]
 }

@@ -107,7 +107,7 @@ pub(super) fn effective_ground_warhead(
     normal_head().is_some_and(interaction)
 }
 
-fn valid_ground_reach(rules: &RuleSet, ty: &ObjectType, target: &ObjectType) -> i32 {
+pub(super) fn valid_ground_reach(rules: &RuleSet, ty: &ObjectType, target: &ObjectType) -> i32 {
     if ty.gunner { return 0; } // Gunner uses its *current* occupant's weapon, not every slot.
     (0..ty.weapon_record_count()).filter_map(|slot| {
         let gun = ty.weapon_at(slot).and_then(|name| rules.weapon(name))?;
@@ -180,6 +180,28 @@ fn batteries(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>)->Vec<Batter
         fronts.iter().map(|at|cell_distance(*cell,*at)).min().unwrap_or(0),
         std::cmp::Reverse(*reach), *id));
     guns.into_iter().map(|(id,cell,reach)|Battery{id,cell,reach,nearby_guns:0}).collect()
+}
+
+/// The same local theater, but include live mobile controllers as well as
+/// fixed defenses. A remote map sighting alone does not demand tech.
+pub(super) fn local_obstruction(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>)
+    ->Option<(crate::sim::control::observation::EnemyEntity,i32)> {
+    let fronts=super::advance::ordinary::front_targets(brain,obs);
+    obs.visible_enemy_entities().filter_map(|e|{
+        let ty=obs.object_type(rules,e.type_id)?;
+        if ty.naval||is_flying(ty)||obs.visible_enemy_invulnerable(e.entity_id){return None;}
+        let control=super::tactics::actor_control_reach(rules,obs,e.entity_id);
+        let fixed=dangerous_battery(rules,ty)&&obs.visible_enemy_building_operational(rules,e.entity_id);
+        let clearance=brain.asset_ops.clearance_gun(e.entity_id);
+        if control.is_none()&&!fixed&&!clearance{return None;}
+        let reach=control.unwrap_or(0).max(super::tactics::actor_reach(rules,obs,e.entity_id));
+        if reach<=0{return None;}
+        let local=clearance||fronts.iter().any(|(_,at)|cell_distance(*at,e.cell)<=22)
+            ||brain.push_target.is_some_and(|(_,_,at)|cell_distance(at,e.cell)<=22)
+            ||brain.census.near_controllable_combat(e.cell,reach.saturating_add(8).clamp(16,28) as u16);
+        local.then_some((control.is_some(),clearance,reach,e))
+    }).max_by_key(|(control,clearance,reach,e)|(*control,*clearance,*reach,std::cmp::Reverse(e.entity_id)))
+        .map(|(_,_,reach,e)|(e,reach))
 }
 
 pub(super) fn focus(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>)->Option<Battery>{

@@ -191,6 +191,49 @@ fn water_posts(obs:&Observation<'_>,at:Cell)->Vec<Cell>{
     result.sort_unstable();result.dedup();result
 }
 
+/// Shore support is tied to a visible local ground operation, not just
+/// an inaccessible island or a transport crossing. No hidden target lookup.
+pub(super) fn shore_support(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>)
+    ->Vec<crate::sim::control::observation::EnemyEntity> {
+    if !obs.has_zone_grid()||brain.census.available_ground_fighters(rules,obs)==0{return Vec::new();}
+    let fronts=super::advance::ordinary::front_targets(brain,obs);
+    let mut rows:Vec<_>=obs.visible_enemy_entities().filter_map(|e|{
+        let ty=obs.object_type(rules,e.type_id)?;
+        if ty.naval||ty.underwater||super::siege_counter::combat_air_actor(rules,obs,e.entity_id)
+            ||obs.visible_enemy_invulnerable(e.entity_id){return None;}
+        let control=super::tactics::actor_control_reach(rules,obs,e.entity_id).is_some();
+        let clear=brain.asset_ops.clearance_gun(e.entity_id);
+        let battery=super::siege_counter::dangerous_battery(rules,ty)
+            &&obs.visible_enemy_building_operational(rules,e.entity_id);
+        if !control&&!clear&&!battery{return None;}
+        let local=clear||fronts.iter().any(|(_,at)|cell_distance(*at,e.cell)<=24)
+            ||brain.push_target.is_some_and(|(_,_,at)|cell_distance(at,e.cell)<=24)
+            ||brain.census.near_controllable_combat(e.cell,20);
+        (local&&!orders::active_capture_prize(brain,rules,obs,e)).then_some((!control,!clear,e.entity_id,e))
+    }).collect();
+    rows.sort_unstable_by_key(|(control,clear,id,_)|(*control,*clear,*id));
+    rows.into_iter().take(24).filter_map(|(_,_,_,e)|
+        (!shore_posts(obs,e.cell).is_empty()).then_some(e)).take(8).collect()
+}
+
+/// Do not change the existing short escort/landing ring. Long-range shore
+/// launchers get an additional bounded set of known firing positions.
+fn shore_posts(obs:&Observation<'_>,at:Cell)->Vec<Cell>{
+    let mut posts=water_posts(obs,at);
+    for r in [16i32,20,24] {
+        for (dx,dy) in [(r,0),(-r,0),(0,r),(0,-r),(r*2/3,r*2/3),
+            (-r*2/3,r*2/3),(r*2/3,-r*2/3),(-r*2/3,-r*2/3)] {
+            let (Ok(x),Ok(y))=(u16::try_from(i32::from(at.0)+dx),u16::try_from(i32::from(at.1)+dy))else{continue;};
+            if obs.known_water_cell(x,y){posts.push((x,y));}
+        }
+    }
+    posts.sort_unstable();posts.dedup();posts
+}
+
+fn long_shore_priority(urgent_sea:bool,already_covered:bool,reach:i32,output:u64)->bool {
+    !urgent_sea&&!already_covered&&reach>=12&&output>0
+}
+
 fn landings(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>)->Vec<(u64,Cell)>{
     brain.specialist_shuttles.iter().filter_map(|(&carrier,trip)|{
         let ty=obs.entity_type(rules,carrier)?;
@@ -328,6 +371,8 @@ pub(super) fn purchase<'r>(brain:&mut AssistBrain,rules:&'r RuleSet,obs:&Observa
                     ||brain.maritime.tasks.get(&u.entity_id).is_some_and(|(_,at)|cell_distance(*at,*cell)<=4)))))
         .collect();
     let mut shore=landing_threats(brain,rules,obs);
+    shore.extend(shore_support(brain,rules,obs));
+    shore.sort_unstable_by_key(|e|e.entity_id);shore.dedup_by_key(|e|e.entity_id);
     if shore.is_empty()&&demands.is_empty()&&unknown.is_empty()&&brain.naval_demand
         &&obs.has_zone_grid(){
         let ground:Vec<_>=brain.census.units.iter().filter(|u|brain.census.main_available(u)
@@ -345,9 +390,12 @@ pub(super) fn purchase<'r>(brain:&mut AssistBrain,rules:&'r RuleSet,obs:&Observa
             &&ground.iter().all(|u|obs.object_type(rules,u.type_id).is_none_or(|ty|
                 !orders::building_approachable(obs,ty.movement_zone,u.cell,e.cell)))));
     }
+    let control_guns:Vec<_>=obs.visible_enemy_entities().filter_map(|e|
+        super::tactics::actor_control_reach(rules,obs,e.entity_id).map(|reach|
+            super::safety::Envelope{at:e.cell,reach:reach.saturating_add(1)})).collect();
     let shore_demands:Vec<_>=shore.iter().filter_map(|e|{
         let target=obs.object_type(rules,e.type_id)?;
-        let posts=water_posts(obs,e.cell);
+        let posts=shore_posts(obs,e.cell);
         if posts.is_empty(){return None;}
         let hp=obs.health(e.entity_id).unwrap_or(1).max(1) as u64;
         let required=hp.saturating_mul(1000).div_ceil(10);
@@ -358,13 +406,30 @@ pub(super) fn purchase<'r>(brain:&mut AssistBrain,rules:&'r RuleSet,obs:&Observa
             .map(|u|live_fire(rules,obs,u.entity_id,target).output90_milli
                 .saturating_mul(u64::from(u.health_permille))/1000)
             .fold(0u64,u64::saturating_add);
-        Some((target,e.cell,posts,required.saturating_sub(supplied)))
+        let long_covered=ships.iter().filter(|u|!allocated.contains(&u.entity_id)&&u.health_permille>=500)
+            .any(|u|{
+                let Some(ty)=obs.object_type(rules,u.type_id)else{return false;};
+                let fire=live_fire(rules,obs,u.entity_id,target);
+                fire.reach_cells>=12&&fire.output90_milli>0&&posts.iter().any(|p|
+                    cell_distance(*p,e.cell)<=fire.reach_cells.saturating_sub(1)
+                    &&connected(obs,ty,u.cell,*p)
+                    &&(ty.immune_to_psionics||super::safety::safe_leg(&control_guns,*p,*p,false)))
+            });
+        Some((target,e.cell,posts,required.saturating_sub(supplied),long_covered))
     }).collect();
     let candidates:Vec<_>=build::class_types(rules,obs,ObjectCategory::Vehicle).filter(|(ty,_)|ty.naval
         &&!ty.spawned&&!super::census::Traits::of(rules,ty).suicide&&!ty.harvester
         &&orders::ferry_mode(rules,ty).is_none()
         &&obs.can_build(rules,ty,true)==CanBuild::Yes&&obs.has_producer(rules,ty)
         &&obs.cost_of(rules,ty)>0&&obs.cost_of(rules,ty)<=free).collect();
+    // Old search evidence retains its normal procurement score, but must
+    // not indefinitely veto the first long-range shore answer.
+    let recent=|seen:u64|obs.tick().saturating_sub(seen)<=600;
+    let urgent_sea=demands.iter().any(|(_,at,gap,detector,_)|
+        (*gap>0||*detector)&&brain.maritime.contacts.values().any(|c|
+            recent(c.seen)&&(c.cell.0/24,c.cell.1/24)==(at.0/24,at.1/24)))
+        ||unknown.iter().any(|at|brain.maritime.unexplained.values().any(|(cell,seen)|
+            *cell==*at&&recent(*seen)));
     let mut best=None;
     let mut entries_by_producer=BTreeMap::<u64,Vec<Cell>>::new();
     for (ty,id) in candidates{
@@ -388,22 +453,28 @@ pub(super) fn purchase<'r>(brain:&mut AssistBrain,rules:&'r RuleSet,obs:&Observa
             if ty.sensors_sight>0&&unknown.iter().any(|at|producer_connected(obs,ty,entries,*at)){
                 gain=gain.max(25_000);
             }
-            for (target,at,posts,gap) in &shore_demands{
+            let sea_gain=gain;
+            let mut first_long=false;
+            for (target,at,posts,gap,long_covered) in &shore_demands{
                 let fire=maritime_fire(rules,ty,target,false);
                 if fire.output90_milli>0&&posts.iter().any(|post|
-                    cell_distance(*post,*at)<=fire.reach_cells
-                    &&producer_connected(obs,ty,entries,*post)){
-                    gain=gain.max(fire.output90_milli.min(*gap)/2);
+                    cell_distance(*post,*at)<=fire.reach_cells.saturating_sub(1)
+                    &&producer_connected(obs,ty,entries,*post)
+                    &&(ty.immune_to_psionics||super::safety::safe_leg(&control_guns,*post,*post,false))){
+                    let first=long_shore_priority(urgent_sea,*long_covered,fire.reach_cells,fire.output90_milli);
+                    first_long|=first;
+                    gain=gain.max(if first{fire.output90_milli/2}else{fire.output90_milli.min(*gap)/2});
                 }
             }
             if gain==0{continue;}
-            let score=(gain.saturating_mul(1000)/obs.cost_of(rules,ty) as u64,
+            let score=(urgent_sea&&sea_gain>0,first_long,gain.saturating_mul(1000)/obs.cost_of(rules,ty) as u64,
                 Some(producer)==current,std::cmp::Reverse(brain.census.type_count(id)),
                 std::cmp::Reverse(id),std::cmp::Reverse(producer));
             if best.is_none_or(|(old,_,_,_)|score>old){best=Some((score,ty,id,producer));}
         }
     }
-    if let Some((_,ty,id,producer))=best{
+    if let Some((score,ty,id,producer))=best{
+        if score.1{log::info!("auto play: ap011_shore_choice tick={} type={}",obs.tick(),ty.id);}
         super::regional_production::hint(brain,obs.tick(),id,producer);
         log::debug!("auto play: stable_u18_naval_choice tick={} type={} producer={producer}",obs.tick(),ty.id);
         return Some((ty,id));
@@ -591,4 +662,14 @@ mod rc12_tests {
         assert!(!same_target_lease(Some(&lease),42,115));
         assert!(!same_target_lease(None,41,115));
     }
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+#[test]
+fn ap011_long_shore_support_preserves_urgent_sea_response(){
+    assert!(long_shore_priority(false,false,25,1000));
+    assert!(!long_shore_priority(true,false,25,1000));
+    assert!(!long_shore_priority(false,true,25,1000));
+    assert!(!long_shore_priority(false,false,8,1000));
+    assert!(!long_shore_priority(false,false,25,0));
 }

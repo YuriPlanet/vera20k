@@ -360,6 +360,11 @@ pub(super) fn spend(
 
 /// Only the first legal tech stage, only paid from real uncommitted
 /// funds. No speculative income projection and no map/type-name whitelist.
+fn foundation_reserve(truck:i32,armour:i32,urgent:bool)->i32 {
+    if urgent {truck.saturating_add(armour)}
+    else {truck.saturating_mul(2).saturating_add(armour.saturating_mul(3))}
+}
+
 fn foundation_tech(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     budget:&Budget,out:&mut Outbox)->bool {
     if brain.census.yards==0 || brain.census.refineries==0
@@ -398,7 +403,12 @@ fn foundation_tech(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     let armour=super::economy::line_vehicle_floor(rules,obs).unwrap_or(0);
     // A finite starting wallet funds the actual tech price AND a modest
     // protected operating reserve. Not another permanent savings bank.
-    let reserve=truck.saturating_mul(2).saturating_add(armour.saturating_mul(3));
+    let urgent_siege=super::composition::healthy_ground_hulls(brain,rules,obs)>=2
+        &&!super::composition::has_ground_siege(brain,rules,obs)
+        &&super::siege_counter::local_obstruction(brain,rules,obs).is_some();
+    // The existing screen can support the first siege unit. Do not defer
+    // radar/lab indefinitely to fund more short-range hulls against control.
+    let reserve=foundation_reserve(truck,armour,urgent_siege);
     let funds=budget.reserving(reserve);
     let tech_price=obs.cost_of(rules,chosen.ty);
     if tech_price<=0 || funds.free<tech_price {return false;}
@@ -4019,4 +4029,11 @@ fn u12_portfolio_tracks_distinct_missing_powers() {
     let owned=BTreeSet::from([a,b]);
     assert_eq!(missing_powers(&owned,&BTreeSet::from([a,b])),0);
     assert_eq!(missing_powers(&owned,&BTreeSet::from([b,c])),1);
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+#[test]
+fn ap011_local_siege_keeps_a_real_economy_reserve(){
+    assert_eq!(foundation_reserve(1400,700,false),4900);
+    assert_eq!(foundation_reserve(1400,700,true),2100);
 }
