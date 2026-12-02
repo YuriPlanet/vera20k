@@ -30,7 +30,7 @@ Referenzanhang zu [RFC 0001](0001-wasm-extension-modules.md), Version 0.0.20, ü
 
 Ein `i64` unter 2^53. Null bedeutet „keine“. Die Bits 48 bis 52 kodieren die Art. Die niedrigen 48 Bit kodieren die Nutzlast. Das SDK packt und entpackt Referenzen.
 
-| Freundlich | Name | Nutzlast | Läuft ab |
+| Art | Name | Nutzlast | Läuft ab |
 | --- | --- | --- | --- |
 | 0 | Simulationsobjekt-Handle | Schöpfungsserie (1 bis 2^48 − 1). Einheiten, Gebäude, Projektile, Häuser, Teams, Auslöser, Tags, Modifikatoren und Superwaffen teilen sich einen Zähler. | Wenn das Objekt entfernt wird. Häuser verfallen nie. |
 | 1 | Typreferenz | `name kind << 32 \| ID` (8.1). ID `0xFFFFFFFF` ist der Platzhalter für diese Namensart, gültig nur im `Types`-Bereich von `find`. | Niemals |
@@ -59,7 +59,7 @@ Namen sind innerhalb der Ereignis-, Aktions-, Clientaktions- und Eigenschaftstab
 
 ### Werte <a id="values"></a>
 
-Eigenschaftswerte, Variablen und Ganzzahldatensatznutzlasten verwenden `i64`. Interpretieren Sie sie nach Werttyp.
+Eigenschaftswerte, Variablen und Ganzzahldatensatznutzlasten verwenden `i64`. Sie werden nach Werttyp interpretiert.
 
 | Werttyp | Bedeutung |
 | --- | --- |
@@ -69,19 +69,19 @@ Eigenschaftswerte, Variablen und Ganzzahldatensatznutzlasten verwenden `i64`. In
 | `lepton` | Koordinaten oder Entfernung. 1 Zelle = 256 Leptonen. |
 | `frames` | Logikrahmen, 15 pro Spielsekunde |
 | `enum` | Mitglied einer Enumeration in 8.3 |
-| `mask` | Bitmaske. Die einzelnen Bits finden Sie in der Eigenschaft. |
+| `mask` | Bitmaske. Die einzelnen Bits stehen in der Eigenschaft. |
 | `ref` | Referenz |
 | `id` | ID innerhalb einer Namensart |
-| `string` | String-ID. Lesen mit `name_of(String, id, ...)` (das SDK gibt direkt einen String zurück). Schreiben Sie mit `client_set_bytes`. |
-| `bytes` | Bytes im für die Eigenschaft angegebenen Layout. Schreiben Sie mit `client_set_bytes`. |
+| `string` | String-ID. Lesen mit `name_of(String, id, ...)` (das SDK gibt direkt einen String zurück). Schreibt mit `client_set_bytes`. |
+| `bytes` | Bytes im für die Eigenschaft angegebenen Layout. Schreibt mit `client_set_bytes`. |
 
 ### Strings und Puffer
 
-- Übergeben Sie Zeichenfolgen und Bytepuffer als Zeiger in den Modulspeicher und eine Länge. Zeichenfolgen verwenden UTF-8. Jede Schnittstelle gibt ihr Byte-Layout an. Namen verwenden einen ASCII-Vergleich ohne Berücksichtigung der Groß- und Kleinschreibung ([RFC 4](0001-wasm-extension-modules.md#4-determinism)).
+- Übergibt Zeichenfolgen und Bytepuffer als Zeiger in den Modulspeicher und eine Länge. Zeichenfolgen verwenden UTF-8. Jede Schnittstelle gibt ihr Byte-Layout an. Namen verwenden einen ASCII-Vergleich ohne Berücksichtigung der Groß- und Kleinschreibung ([RFC 4](0001-wasm-extension-modules.md#4-determinism)).
 - Zählrückgabefunktionen schreiben in einen Modulpuffer (`out`, `cap`) und schreiben die durch ihren nachgestellten Zeiger geschriebene Zahl.
 - `len` zählt immer Bytes. Bei Zeichenfolgen und Bytes zählt `cap` Bytes. Für Referenzpuffer (`out` in `find` und `client_find`) werden `i64` Einträge gezählt. Die geschriebene Zählung verwendet dieselbe Einheit. Die Ausgabe von `get_many` und `client_get_many` muss mindestens `n × m` Einträge vom Typ `i64` enthalten.
 - `name_of`, `rules_get` und `client_storage_read` schreiben die volle Länge an `len_out` und schreiben nichts an `out`, wenn sie `cap` überschreitet.
-- Ein ausgelagerter Anruf gibt seinen Status zurück und schreibt `count` und `next` in ein `FindResult` (feste Layouts). Beginnen Sie mit `after=0`. Verwenden Sie die Abfrage auf nachfolgenden Seiten erneut und berücksichtigen Sie dabei nur Einträge mit dem Sortierschlüssel ≥ `after`. [8.2](#82-search-scopes-find) gibt die Erstellungsserie, den Haus- oder Zellenindex, die Typ-ID oder die Einfügungsserie des stabilen Modifikators an. Wenn das Scan-Limit pro Aufruf (Haupttext 15.4) die Seite beendet, ist `next` der erste Schlüssel, der nicht untersucht wird, und `count` liegt möglicherweise unter der Kapazität oder bei 0. Auf einer vollständigen Seite können `next=last key+1` und die folgende Seite leer sein. Ansonsten `next=0`. Nur `next=0` markiert die letzte Seite. Eine gültige Abfrage ohne Kapazität schreibt `count=0`, `next=0` und gibt `Ok` zurück, ohne zu scannen.
+- Ein ausgelagerter Anruf gibt seinen Status zurück und schreibt `count` und `next` in ein `FindResult` (feste Layouts). Beginnt mit `after=0`. Verwendet die Abfrage auf nachfolgenden Seiten erneut und wobei nur Einträge mit dem Sortierschlüssel ≥ `after`. [8.2](#82-search-scopes-find) gibt die Erstellungsserie, den Haus- oder Zellenindex, die Typ-ID oder die Einfügungsserie des stabilen Modifikators an. Wenn das Scan-Limit pro Aufruf (Haupttext 15.4) die Seite beendet, ist `next` der erste Schlüssel, der nicht untersucht wird, und `count` liegt möglicherweise unter der Kapazität oder bei 0. Auf einer vollständigen Seite können `next=last key+1` und die folgende Seite leer sein. Ansonsten `next=0`. Nur `next=0` markiert die letzte Seite. Eine gültige Abfrage ohne Kapazität schreibt `count=0`, `next=0` und gibt `Ok` zurück, ohne zu scannen.
 
 ### Status
 
@@ -146,7 +146,7 @@ struct EventRecord {      // 112 bytes
 
 Jeder Datensatz setzt `key`, `kind`, `trigger`, `holder` und `frame`. In Abschnitt 4 weggelassene Referenzfelder sind 0 (außer `house`, wie oben). Nicht aufgeführte ganzzahlige Nutzlastfelder sind −1. `reserved` ist immer 0.
 
-**Entscheidungsdatensatz**. Lesen und schreiben Sie an Ort und Stelle in `on_decide` ([RFC 6f](0001-wasm-extension-modules.md#6f-decidable-events)).
+**Entscheidungsdatensatz**. Lesen und schreibt an Ort und Stelle in `on_decide` ([RFC 6f](0001-wasm-extension-modules.md#6f-decidable-events)).
 
 ```rust
 struct DecideRecord {     // 152 bytes
@@ -304,12 +304,12 @@ struct ProjectileStep {   // 56 bytes: ProjectileFrame result area
 }
 ```
 
-Der `out` Puffer in `get_many` und `client_get_many` enthält `n × m` zeilengroße `i64` Einträge. Die Eigenschaft `j` der Referenz `i` liegt bei `out[i * m + j]`. Eine Null- oder Weggang-Referenz schreibt 0 in die Zeile mit dem Status `Gone`. Jeder Eintrag verwendet den leeren Wert und Status des entsprechenden Skalar-Lesevorgangs. Schreiben Sie die Anzahl der geschriebenen Slots (einschließlich leerer Werte) in `count_out` und geben Sie den ersten Nicht-`Ok`-Status in Zeilenreihenfolge zurück, oder `Ok`, wenn alles erfolgreich war. Ein gültiger leerer Stapel gibt `(0, Ok)` zurück.
+Der `out` Puffer in `get_many` und `client_get_many` enthält `n × m` zeilengroße `i64` Einträge. Die Eigenschaft `j` der Referenz `i` liegt bei `out[i * m + j]`. Eine Null- oder Weggang-Referenz schreibt 0 in die Zeile mit dem Status `Gone`. Jeder Eintrag verwendet den leeren Wert und Status des entsprechenden Skalar-Lesevorgangs. Schreibt die Anzahl der geschriebenen Slots (einschließlich leerer Werte) in `count_out` und gibt den ersten Nicht-`Ok`-Status in Zeilenreihenfolge zurück, oder `Ok`, wenn alles erfolgreich war. Ein gültiger leerer Stapel gibt `(0, Ok)` zurück.
 
 <a id="custom-sections"></a>
 ### Benutzerdefinierte Abschnitte
 
-Das SDK gibt gepackte Little-Endian-Abschnitte ohne Ausrichtungsauffüllung aus. Jedes beginnt mit einem Formatversionsbyte. Jeder Name besteht aus einer Bytelänge von `u16`, gefolgt von ASCII-Bytes, wobei die ASCII-Groß-/Kleinschreibung ([RFC 12](0001-wasm-extension-modules.md#12-versions-and-abi)) ist. Lehnen Sie das Modul zum Zeitpunkt des Ladens wegen einer unbekannten Formatversion, abgeschnittenem Inhalt, nachgestellten Bytes, Nicht-ASCII-Namen oder doppeltem Namen innerhalb eines Abschnitts ab.
+Das SDK gibt gepackte Little-Endian-Abschnitte ohne Ausrichtungsauffüllung aus. Jedes beginnt mit einem Formatversionsbyte. Jeder Name besteht aus einer Bytelänge von `u16`, gefolgt von ASCII-Bytes, wobei die ASCII-Groß-/Kleinschreibung ([RFC 12](0001-wasm-extension-modules.md#12-versions-and-abi)) ist. Lehnt das Modul zum Zeitpunkt des Ladens wegen einer unbekannten Formatversion, abgeschnittenem Inhalt, nachgestellten Bytes, Nicht-ASCII-Namen oder doppeltem Namen innerhalb eines Abschnitts ab.
 
 ```rust
 // vera.actions
@@ -333,7 +333,7 @@ offset: u32,              // Delivery area offset in module memory
 bytes: u32,               // Size of delivery area in bytes
 ```
 
-INI-Aktionen und `lookup(ModuleAction, name)` Versand über `vera.actions`. Überprüfen Sie `vera.notify` beim Laden auf Namens-Hash-Kollisionen. Für `vera.vars.scope` bedeutet 0 global, 1 Haus und 2 Objekt. Zur Sichtbarkeit siehe 8.3. Ereignisse, Entscheidungen und deren Ergebnisbereiche, Nachrichten und Benachrichtigungen teilen `vera.delivery`. Eine einzelne Nachricht muss in den Zustellbereich passen.
+INI-Aktionen und `lookup(ModuleAction, name)` Versand über `vera.actions`. Überprüft `vera.notify` beim Laden auf Namens-Hash-Kollisionen. Für `vera.vars.scope` bedeutet 0 global, 1 Haus und 2 Objekt. Zur Sichtbarkeit siehe 8.3. Ereignisse, Entscheidungen und deren Ergebnisbereiche, Nachrichten und Benachrichtigungen teilen `vera.delivery`. Eine einzelne Nachricht muss in den Zustellbereich passen.
 
 <a id="ini-keys"></a>
 ### INI-Tasten
@@ -346,7 +346,7 @@ Siehe [RFC 6a](0001-wasm-extension-modules.md#6a-triggers-events-filter-clauses-
 | Karte `[VeraWasm]` | `Api` | `major.minor` for both `vera:sim` and `vera:client` | Erforderlich bei Modulen |
 | Karte `[VeraWasm]` | `RulesSize`, `UISize` | Unkomprimierte Bytelänge des jeweiligen Moduls | Weglassen, wenn Modul fehlt |
 | Karte `[VeraWasm]` | `StorageId` | ASCII-Name | Kartendateiname |
-| Karte `[VeraWasmRulesPack]`, `[VeraWasmUIPack]` | `1`, `2`, …  | Standard Base64, 70 Zeichen pro Wert (Leser akzeptieren bis zu 127 Byte). Schlüssel sind aufeinanderfolgende Dezimalzahlen ab 1 ohne führende Nullen. Beitreten nach Nummer, nicht nach Dateireihenfolge. Ein wiederholter, fehlender oder nicht numerischer Schlüssel oder ein überlanger Wert verweigert die Übereinstimmung. Dekomprimieren Sie als Chunked LZO im `IsoMapPack5`-Format. | — |
+| Karte `[VeraWasmRulesPack]`, `[VeraWasmUIPack]` | `1`, `2`, …  | Standard Base64, 70 Zeichen pro Wert (Leser akzeptieren bis zu 127 Byte). Schlüssel sind aufeinanderfolgende Dezimalzahlen ab 1 ohne führende Nullen. Beitreten nach Nummer, nicht nach Dateireihenfolge. Ein wiederholter, fehlender oder nicht numerischer Schlüssel oder ein überlanger Wert verweigert die Übereinstimmung. Dekomprimiert als Chunked LZO im `IsoMapPack5`-Format. | — |
 | Mod `rulesmd.ini` `[VeraWasm]` | `Api` | `major.minor`, passend zur Importversion des Mod-Moduls | Erforderlich bei Modulen |
 | Mod `rulesmd.ini` `[VeraWasm]` | `Budget`, `MapBudget` | Budgets pro Frame für Mod- bzw. Kartenmodule | Motorstandard und Obergrenze |
 | Mod `rulesmd.ini` `[VeraWasm]` | `MapWasm` | `yes`, `no` | `yes` |
@@ -377,28 +377,28 @@ In der Verfügbarkeitsspalte bedeutet `init` `vera_init`, `rules` bedeutet `on_r
 | # | Funktion | Signatur | Semantik | Erhältlich in |
 | --- | --- | --- | --- | --- |
 | 1 | `frame` | `() -> i32` | Aktuelle Bildnummer. Kann nicht fehlschlagen, daher wird der Wert ohne Status zurückgegeben. | alle, entscheiden |
-| 2 | `random` | `(lo: i32, hi: i32, out: ptr) -> i32` | Schreiben Sie eine `i32` Ganzzahl in `[lo, hi]`, die aus dem Modulstream stammt. Verwenden Sie in `on_decide` einen Substream, der vom Schlüssel der aktuellen Anfrage ([RFC 4](0001-wasm-extension-modules.md#4-determinism)) abgeleitet ist, ohne den Hauptstream voranzutreiben. `lo > hi` ist ungültig. | alle, entscheiden |
+| 2 | `random` | `(lo: i32, hi: i32, out: ptr) -> i32` | Schreibt eine `i32` Ganzzahl in `[lo, hi]`, die aus dem Modulstream stammt. Verwendet in `on_decide` einen Substream, der vom Schlüssel der aktuellen Anfrage ([RFC 4](0001-wasm-extension-modules.md#4-determinism)) abgeleitet ist, ohne den Hauptstream voranzutreiben. `lo > hi` ist ungültig. | alle, entscheiden |
 | 3 | `log` | `(ptr, len)` | Schreibe eine Zeile in das In-Game-Log | init, Regeln, alle, entscheiden |
 | 4 | `has_kind` | `(table: i32, id: i32) -> i32` | 1, wenn `id` in `table` (`Table`) verfügbar ist, 0, wenn unbekannt oder in diesem Spiel deaktiviert | init, Regeln, alle, entscheiden |
-| 5 | `lookup` | `(kind: i32, ptr, len, out: ptr) -> i32` | Lösen Sie einen Namen auf und schreiben Sie seine `i32` ID (8.1) in `out` oder −1 und `NotFound` | init, Regeln, alle, entscheiden |
-| 6 | `name_of` | `(kind: i32, id: i32, out: ptr, cap: i32, len_out: ptr) -> i32` | Schreiben Sie den Namen der ID in `out` und ihre Länge (`i32`) in `len_out` | init, Regeln, alle, entscheiden |
-| 7 | `get` | `(ref: i64, prop: i32, out: ptr) -> i32` | Schreiben Sie den effektiven Eigenschaftswert (`i64`), einschließlich Modifikatoren | alle, entscheiden, Regeln (nur Referenzen zu Typen und globalen Regeln) |
-| 8 | `get_many` | `(refs: ptr, n: i32, props: ptr, m: i32, out: ptr, count_out: ptr) -> i32` | Lesen Sie `m` Eigenschaften von `n` Referenzen und schreiben Sie die Anzahl der geschriebenen Werte (`i32`) in `count_out` | alle, entscheiden, Regeln (nur Referenzen zu Typen und globalen Regeln) |
-| 9 | `set` | `(ref: i64, prop: i32, value: i64) -> i32` | Schreiben Sie eine Eigenschaft über ihren Eigentümer und geben Sie den Status zurück | alle, Regeln (nur Referenzen auf Typ und globale Regeln) |
-| 10 | `modify` | `(ref: i64, prop: i32, op: i32, value: i64, frames: i32, source: i64, group: i32, out: ptr) -> i32` | Fügen Sie einen Modifikator (`ModifierOp`) hinzu und schreiben Sie sein Handle (`i64`). Negativ `frames` bedeutet unbegrenzte Dauer. Ein `group` von 0 bedeutet nicht gruppiert. | alle |
-| 11 | `unmodify` | `(modifier: i64) -> i32` | Entfernen Sie einen Modifikator. Gibt `Gone` zurück, wenn abgelaufen. | alle |
-| 12 | `rules_get` | `(sec: ptr, sec_len, key: ptr, key_len, out: ptr, cap: i32, len_out: ptr) -> i32` | Roher String für einen Schlüssel. Schreiben Sie seine Länge (`i32`) in `len_out` oder −1 und `NotFound` für einen fehlenden Schlüssel. | alles, entscheiden, Regeln |
-| 13 | `rules_set` | `(sec: ptr, sec_len, key: ptr, key_len, val: ptr, val_len) -> i32` | Schreiben Sie einen Schlüssel in `on_rules` (außer dem AI-Dokument, [RFC 6d](0001-wasm-extension-modules.md#6d-ai)). Während eines Spiels immer `Refused` in Version 1 ([RFC 8](0001-wasm-extension-modules.md#8-changing-rules)). | alle, Regeln |
-| 14 | `var_get` | `(scope: i64, var: i32, out: ptr) -> i32` | Lesen Sie eine Variable (`i64`). `scope` ist 0 für global oder eine Referenz auf ein Haus oder Objekt. | alle, entscheiden |
-| 15 | `var_set` | `(scope: i64, var: i32, value: i64) -> i32` | Schreiben Sie eine Variable und setzen Sie die Timer der darauf wartenden Trigger zurück | alle |
-| 16 | `find` | `(query: ptr, len, out: ptr, cap: i32, res: ptr) -> i32` | Führen Sie ein `Query` aus, schreiben Sie Verweise auf `out` und ein `FindResult` (Zählung, als nächstes) auf `res` und geben Sie den Status zurück. Siehe „Strings und Puffer“. | alle, entscheiden |
-| 17 | `trigger_create` | `(def: ptr, len, out: ptr) -> i32` | Erstellen Sie einen Trigger (`TriggerDef`) und schreiben Sie dessen Handle (`i64`). Ein fehlender Wegpunkt gibt 0 und `NotFound` zurück. Ein deaktiviertes Ares-Ereignis (4.2) gibt (0, nicht unterstützt) zurück. | alle |
-| 18 | `trigger_remove` | `(t: i64) -> i32` | Entfernen Sie den Trigger und alle seine Instanzen (verzögert) | alle |
+| 5 | `lookup` | `(kind: i32, ptr, len, out: ptr) -> i32` | Löst einen Namen auf und schreibt seine `i32` ID (8.1) in `out` oder −1 und `NotFound` | init, Regeln, alle, entscheiden |
+| 6 | `name_of` | `(kind: i32, id: i32, out: ptr, cap: i32, len_out: ptr) -> i32` | Schreibt den Namen der ID in `out` und ihre Länge (`i32`) in `len_out` | init, Regeln, alle, entscheiden |
+| 7 | `get` | `(ref: i64, prop: i32, out: ptr) -> i32` | Schreibt den effektiven Eigenschaftswert (`i64`), einschließlich Modifikatoren | alle, entscheiden, Regeln (nur Referenzen zu Typen und globalen Regeln) |
+| 8 | `get_many` | `(refs: ptr, n: i32, props: ptr, m: i32, out: ptr, count_out: ptr) -> i32` | Liest `m` Eigenschaften von `n` Referenzen und schreibt die Anzahl der geschriebenen Werte (`i32`) in `count_out` | alle, entscheiden, Regeln (nur Referenzen zu Typen und globalen Regeln) |
+| 9 | `set` | `(ref: i64, prop: i32, value: i64) -> i32` | Schreibt eine Eigenschaft über ihren Eigentümer und gibt den Status zurück | alle, Regeln (nur Referenzen auf Typ und globale Regeln) |
+| 10 | `modify` | `(ref: i64, prop: i32, op: i32, value: i64, frames: i32, source: i64, group: i32, out: ptr) -> i32` | Fügt einen Modifikator (`ModifierOp`) hinzu und schreibt sein Handle (`i64`). Negativ `frames` bedeutet unbegrenzte Dauer. Ein `group` von 0 bedeutet nicht gruppiert. | alle |
+| 11 | `unmodify` | `(modifier: i64) -> i32` | Entfernt einen Modifikator. Gibt `Gone` zurück, wenn abgelaufen. | alle |
+| 12 | `rules_get` | `(sec: ptr, sec_len, key: ptr, key_len, out: ptr, cap: i32, len_out: ptr) -> i32` | Roher String für einen Schlüssel. Schreibt seine Länge (`i32`) in `len_out` oder −1 und `NotFound` für einen fehlenden Schlüssel. | alles, entscheiden, Regeln |
+| 13 | `rules_set` | `(sec: ptr, sec_len, key: ptr, key_len, val: ptr, val_len) -> i32` | Schreibt einen Schlüssel in `on_rules` (außer dem AI-Dokument, [RFC 6d](0001-wasm-extension-modules.md#6d-ai)). Während eines Spiels immer `Refused` in Version 1 ([RFC 8](0001-wasm-extension-modules.md#8-changing-rules)). | alle, Regeln |
+| 14 | `var_get` | `(scope: i64, var: i32, out: ptr) -> i32` | Liest eine Variable (`i64`). `scope` ist 0 für global oder eine Referenz auf ein Haus oder Objekt. | alle, entscheiden |
+| 15 | `var_set` | `(scope: i64, var: i32, value: i64) -> i32` | Schreibt eine Variable und setzt die Timer der darauf wartenden Trigger zurück | alle |
+| 16 | `find` | `(query: ptr, len, out: ptr, cap: i32, res: ptr) -> i32` | Führt ein `Query` aus, schreibt Verweise auf `out` und ein `FindResult` (Zählung, als nächstes) auf `res` und gibt den Status zurück. Siehe „Strings und Puffer“. | alle, entscheiden |
+| 17 | `trigger_create` | `(def: ptr, len, out: ptr) -> i32` | Erstellt einen Trigger (`TriggerDef`) und schreibt dessen Handle (`i64`). Ein fehlender Wegpunkt gibt 0 und `NotFound` zurück. Ein deaktiviertes Ares-Ereignis (4.2) gibt (0, nicht unterstützt) zurück. | alle |
+| 18 | `trigger_remove` | `(t: i64) -> i32` | Entfernt den Trigger und alle seine Instanzen (verzögert) | alle |
 | 19 | `trigger_bind` | `(t: i64, ref: i64) -> i32` | An ein Objekt, einen Typ, eine Waffe, einen Sprengkopf- oder Projektiltyp oder an eine Zelle binden (nur Ereignisse, die in 4.1 mit „Zellbindung“ gekennzeichnet sind) | alle |
-| 20 | `trigger_unbind` | `(t: i64, ref: i64) -> i32` | Entfernen Sie eine Bindung | alle |
-| 21 | `action` | `(kind: i32, target: i64, params: ptr, len, out: ptr) -> i32` | Führen Sie eine Aktion aus (Abschnitt 5, `ActionParams`). Schreiben Sie das erstellte Objekt (`i64`), sonst 0. | alle |
-| 22 | `send_notify` | `(to: i64, id: i32, ptr, len) -> i32` | Benachrichtigen Sie die Spieler des Hauses `to` oder die Beobachter, wenn `to` 0 ist. Bei Überschreitung der Größen- oder Anzahlanzahl pro Frame wird `Refused` zurückgegeben. | alle |
-| 23 | `order` | `(house: i64, ptr, len) -> i32` | Stellen Sie einen Standard-Spielerbefehl (`Order`) für das Computerhaus `house` in die Warteschlange. Es führt den nächsten Frame aus, validiert wie die Spielereingabe dieses Hauses ([RFC 6g](0001-wasm-extension-modules.md#6g-house-orders)). | alle |
+| 20 | `trigger_unbind` | `(t: i64, ref: i64) -> i32` | Entfernt eine Bindung | alle |
+| 21 | `action` | `(kind: i32, target: i64, params: ptr, len, out: ptr) -> i32` | Führt eine Aktion aus (Abschnitt 5, `ActionParams`). Schreibt das erstellte Objekt (`i64`), sonst 0. | alle |
+| 22 | `send_notify` | `(to: i64, id: i32, ptr, len) -> i32` | Benachrichtigt die Spieler des Hauses `to` oder die Beobachter, wenn `to` 0 ist. Bei Überschreitung der Größen- oder Anzahlanzahl pro Frame wird `Refused` zurückgegeben. | alle |
+| 23 | `order` | `(house: i64, ptr, len) -> i32` | Stellt einen Standard-Spielerbefehl (`Order`) für das Computerhaus `house` in die Warteschlange. Es führt den nächsten Frame aus, validiert wie die Spielereingabe dieses Hauses ([RFC 6g](0001-wasm-extension-modules.md#6g-house-orders)). | alle |
 
 - In `on_rules` entspricht `set` bei Typ- und globalen Regelverweisen `rules_set` mit dem Wert in INI-Textform. `get` liest die bis zu diesem Punkt verarbeiteten Werte in der aktuellen Ebene. Trigger-, Aktions-, Variablen-, Modifikator- und `find`-Aufrufe sowie Lese- oder Schreibvorgänge für andere Referenzen geben `Unsupported` zurück.
 - Schreibfunktionen sind `set`, `modify`, `unmodify`, `rules_set`, `var_set`, `trigger_create`, `trigger_remove`, `trigger_bind`, `trigger_unbind`, `action`, `send_notify` und `order`.
@@ -406,9 +406,9 @@ In der Verfügbarkeitsspalte bedeutet `init` `vera_init`, `rules` bedeutet `on_r
 <a id="12-exports"></a>
 ### 1.2 Exporte
 
-Exportieren Sie Funktionen nach Bedarf. Informationen zum Timing finden Sie unter [RFC 5](0001-wasm-extension-modules.md#5-execution-model). Ein Modul, das Speicher definiert, muss ihn als `memory` ([RFC 3](0001-wasm-extension-modules.md#3-loading-and-validation)) exportieren.
+Exportiert Funktionen nach Bedarf. Informationen zum Timing stehen unter [RFC 5](0001-wasm-extension-modules.md#5-execution-model). Ein Modul, das Speicher definiert, muss ihn als `memory` ([RFC 3](0001-wasm-extension-modules.md#3-loading-and-validation)) exportieren.
 
-| Exportieren | Signatur | Wann | Stufe |
+| Export | Signatur | Wann | Stufe |
 | --- | --- | --- | --- |
 | `vera_init` | `()` | Wird vom SDK aus Code der obersten Ebene generiert (kein `start`-Abschnitt). Wird einmal vor dem ersten anderen Aufruf ausgeführt. | v1 |
 | `on_rules` | `()` | Einmal auf der Ebene des Moduls in der Regelverarbeitung | v1 |
@@ -422,7 +422,7 @@ Es gibt kein `on_load`. Projektilpfade nutzen die Entscheidungsereignisse `Launc
 
 ## 2. Clients-ABI <a id="2-client-abi"></a>
 
-Schnittstelle `vera:client@1`, Importmodulname `vera:client@<major>.<minor>`, mit den Versionsregeln aus Abschnitt 1. Alle Namen beginnen mit `client_`. Gleitkomma ist verfügbar. Informationen zu Importbeschränkungen und Budgets finden Sie unter [RFC 1](0001-wasm-extension-modules.md#1-two-worlds) und [RFC 3](0001-wasm-extension-modules.md#3-loading-and-validation).
+Schnittstelle `vera:client@1`, Importmodulname `vera:client@<major>.<minor>`, mit den Versionsregeln aus Abschnitt 1. Alle Namen beginnen mit `client_`. Gleitkomma ist verfügbar. Informationen zu Importbeschränkungen und Budgets stehen unter [RFC 1](0001-wasm-extension-modules.md#1-two-worlds) und [RFC 3](0001-wasm-extension-modules.md#3-loading-and-validation).
 
 ### 2.1 Importe
 
@@ -431,24 +431,24 @@ Lesevorgänge machen nur sichtbar, was die Benutzeroberfläche des aktuellen Pla
 | # | Funktion | Signatur | Semantik |
 | --- | --- | --- | --- |
 | 1 | `client_frame` | `() -> i32` | Zuletzt fertiggestellter Simulationsrahmen. Kann nicht fehlschlagen, daher wird der Wert ohne Status zurückgegeben. |
-| 2 | `client_random` | `(lo: i32, hi: i32, out: ptr) -> i32` | Schreiben Sie ein lokales zufälliges `i32` nur zur Präsentation |
-| 3 | `client_log` | `(ptr, len)` | Schreiben Sie an die In-Game-Konsole |
+| 2 | `client_random` | `(lo: i32, hi: i32, out: ptr) -> i32` | Schreibt ein lokales zufälliges `i32` nur zur Präsentation |
+| 3 | `client_log` | `(ptr, len)` | Schreibt an die In-Game-Konsole |
 | 4 | `client_has_kind` | `(table: i32, id: i32) -> i32` | Als `has_kind` |
 | 5 | `client_lookup` | `(kind: i32, ptr, len, out: ptr) -> i32` | Als `lookup`. Variablen- und Benachrichtigungsnamen stammen aus Simulationsmoduldeklarationen für diese Übereinstimmung. |
 | 6 | `client_name_of` | `(kind: i32, id: i32, out: ptr, cap: i32, len_out: ptr) -> i32` | Als `name_of` |
 | 7 | `client_get` | `(ref: i64, prop: i32, out: ptr) -> i32` | Eine Eigenschaft lesen (`i64`). Ein unsichtbares Objekt ergibt `Gone`. Eine unsichtbare Eigenschaft gibt ihren leeren Wert und `Refused` zurück. |
 | 8 | `client_get_many` | `(refs: ptr, n: i32, props: ptr, m: i32, out: ptr, count_out: ptr) -> i32` | Layout und Chargenstatus wie bei `get_many`, mit `client_get` Sichtbarkeitsprüfungen für jeden Eintrag |
 | 9 | `client_find` | `(query: ptr, len, out: ptr, cap: i32, res: ptr) -> i32` | Als `find`, beschränkt auf Einträge, die für den aktuellen Spieler sichtbar sind |
-| 10 | `client_var_get` | `(scope: i64, var: i32, out: ptr) -> i32` | Lesen Sie eine Variable (`i64`), vorbehaltlich der Sichtbarkeit ([RFC 6e](0001-wasm-extension-modules.md#6e-variables)) |
-| 11 | `client_set` | `(ref: i64, prop: i32, value: i64) -> i32` | Schreiben Sie eine Eigenschaft einer kundeneigenen Referenz (Knoten, Kamera, Cursor, lokale Einstellungen). Das Schreiben eines Knotens ohne Erlaubnis gibt `Refused` ([RFC 10](0001-wasm-extension-modules.md#10-client-modules)) zurück. |
-| 12 | `client_set_bytes` | `(ref: i64, prop: i32, ptr, len) -> i32` | Schreiben Sie eine Zeichenfolge oder Byte-Eigenschaft (`Label`, `Art`, `Items`, `ItemProgress` usw.). Das Schreiben eines Knotens ohne Erlaubnis gibt `Refused` zurück. |
-| 13 | `client_node_create` | `(kind: i32, parent: i64, props: ptr, len, out: ptr) -> i32` | Erstellen Sie einen Knoten (`NodeKind`) und schreiben Sie sein Handle (`i64`) mit anfänglichen Eigenschaften aus einem `PropValue`-Array. Ein `parent` von 0 bedeutet höchste Ebene. |
-| 14 | `client_node_remove` | `(node: i64) -> i32` | Entfernen Sie einen Knoten und seine Nachkommen. Das Entfernen eines Knotens ohne Erlaubnis gibt `Refused` zurück. |
-| 15 | `client_node_find` | `(ptr, len, out: ptr) -> i32` | Suchen Sie einen Knoten bei `Name` und schreiben Sie sein Handle (`i64`) (7.10, Teilname im aktiven Layout für INI-Knoten). Durchsuchen Sie zuerst die eigene Quelle des Moduls. Innerhalb einer Gruppe gleicher Namen wird der zuerst erstellte zurückgegeben. Keine Übereinstimmung gibt zurück (0, NotFound). |
+| 10 | `client_var_get` | `(scope: i64, var: i32, out: ptr) -> i32` | Liest eine Variable (`i64`), vorbehaltlich der Sichtbarkeit ([RFC 6e](0001-wasm-extension-modules.md#6e-variables)) |
+| 11 | `client_set` | `(ref: i64, prop: i32, value: i64) -> i32` | Schreibt eine Eigenschaft einer kundeneigenen Referenz (Knoten, Kamera, Cursor, lokale Einstellungen). Das Schreiben eines Knotens ohne Erlaubnis gibt `Refused` ([RFC 10](0001-wasm-extension-modules.md#10-client-modules)) zurück. |
+| 12 | `client_set_bytes` | `(ref: i64, prop: i32, ptr, len) -> i32` | Schreibt eine Zeichenfolge oder Byte-Eigenschaft (`Label`, `Art`, `Items`, `ItemProgress` usw.). Das Schreiben eines Knotens ohne Erlaubnis gibt `Refused` zurück. |
+| 13 | `client_node_create` | `(kind: i32, parent: i64, props: ptr, len, out: ptr) -> i32` | Erstellt einen Knoten (`NodeKind`) und schreibt sein Handle (`i64`) mit anfänglichen Eigenschaften aus einem `PropValue`-Array. Ein `parent` von 0 bedeutet höchste Ebene. |
+| 14 | `client_node_remove` | `(node: i64) -> i32` | Entfernt einen Knoten und seine Nachkommen. Das Entfernen eines Knotens ohne Erlaubnis gibt `Refused` zurück. |
+| 15 | `client_node_find` | `(ptr, len, out: ptr) -> i32` | Sucht einen Knoten bei `Name` und schreibt sein Handle (`i64`) (7.10, Teilname im aktiven Layout für INI-Knoten). Durchsucht zuerst die eigene Quelle des Moduls. Innerhalb einer Gruppe gleicher Namen wird der zuerst erstellte zurückgegeben. Keine Übereinstimmung gibt zurück (0, NotFound). |
 | 16 | `client_action` | `(kind: i32, target: i64, params: ptr, len) -> i32` | Eine lokale Aktion ausführen (5.4, `ActionParams`) |
-| 17 | `client_send_order` | `(ptr, len) -> i32` | Geben Sie einen Standard-Spielerbefehl (`Order`) aus, validiert wie die Spielereingabe |
-| 18 | `client_send_message` | `(ptr, len) -> i32` | Platzieren Sie eine Nachricht im Befehlsstream für `on_message` des Simulationsmoduls gleichen Ursprungs. Beobachter erhalten `Refused`. Es gelten Größen- und Ratenbeschränkungen ([RFC 11](0001-wasm-extension-modules.md#11-multiplayer)). |
-| 19 | `client_storage_read` | `(key: ptr, key_len, out: ptr, cap: i32, len_out: ptr) -> i32` | Lesespeicher für den Ursprung dieses Moduls. Schreiben Sie die Länge (`i32`) in `len_out` oder −1 und `NotFound` für keinen Eintrag ([RFC 10](0001-wasm-extension-modules.md#10-client-modules)). |
+| 17 | `client_send_order` | `(ptr, len) -> i32` | Gibt einen Standard-Spielerbefehl (`Order`) aus, validiert wie die Spielereingabe |
+| 18 | `client_send_message` | `(ptr, len) -> i32` | Platziert eine Nachricht im Befehlsstream für `on_message` des Simulationsmoduls gleichen Ursprungs. Beobachter erhalten `Refused`. Es gelten Größen- und Ratenbeschränkungen ([RFC 11](0001-wasm-extension-modules.md#11-multiplayer)). |
+| 19 | `client_storage_read` | `(key: ptr, key_len, out: ptr, cap: i32, len_out: ptr) -> i32` | Lesespeicher für den Ursprung dieses Moduls. Schreibt die Länge (`i32`) in `len_out` oder −1 und `NotFound` für keinen Eintrag ([RFC 10](0001-wasm-extension-modules.md#10-client-modules)). |
 | 20 | `client_storage_write` | `(key: ptr, key_len, data: ptr, data_len) -> i32` | Schreibspeicher. `data_len` von 0 löscht den Schlüssel. ASCII-Schlüssel von 1..64 Byte, Werte ≤ 16 KiB, ≤ 256 Schlüssel und ≤ 256 KiB Gesamtschlüssel plus Werte pro Ursprung. Das Überschreiten eines Grenzwerts gibt `Refused` zurück und spart Speicherplatz. |
 
 Nur `client_lookup`, `client_name_of`, `client_has_kind` und `client_log` sind in `client_init` verfügbar.
@@ -458,7 +458,7 @@ Nur `client_lookup`, `client_name_of`, `client_has_kind` und `client_log` sind i
 
 Alle sind v1 (Phase 2).
 
-| Exportieren | Signatur | Wann |
+| Export | Signatur | Wann |
 | --- | --- | --- |
 | `client_init` | `()` | SDK-generiert aus Top-Level-Code. Einmal vor dem ersten weiteren Anruf. |
 | `client_on_start` | `()` | Sobald die Match-Benutzeroberfläche erstellt und das INI-Layout geladen ist. Für einen wiedereintretenden Spieler einmal nach dem Aufholen. |
@@ -472,7 +472,7 @@ Die Tabelle verwendet TypeScript. Rust verwendet Newtypes und Snake Case (`where
 | Zweck | TypeScript | Host-Anruf |
 | --- | --- | --- |
 | Eine Eigenschaft lesen | `Techno.health(t)`, `House.money(h)`, `Cell.landType(c)` | `get` |
-| Schreiben Sie eine Eigenschaft | `Techno.setOwner(t, h)`, `Techno.setMission(t, Mission.Hunt)`, `Trigger.setEnabled(t, false)` | `set` |
+| Schreibt eine Eigenschaft | `Techno.setOwner(t, h)`, `Techno.setMission(t, Mission.Hunt)`, `Trigger.setEnabled(t, false)` | `set` |
 | Stapellesen | `Techno.read(list, [Prop.Health, Prop.Owner])` | `get_many` |
 | String-Eigenschaft | `House.name(h)` returns `string` | `get` plus `name_of` |
 | Modifikatoren | `Modifier.multiply(t, Prop.SpeedMultiplier, fixed(0.5), 150)`. Mit `Modifier.add` hinzufügen, mit `Modifier.override` überschreiben, mit `Modifier.remove(m)` vorzeitig entfernen. | `modify`, `unmodify` |
@@ -483,7 +483,7 @@ Die Tabelle verwendet TypeScript. Rust verwendet Newtypes und Snake Case (`where
 | Immobilienumfrage | `Trigger.onProperty(prop, op, value, interval)` | Konstruiert ein `EventDef` für `PropertyPoll` (4.4) |
 | Bindungen | `Trigger.bind(t, ref)`, `Trigger.unbind(t, ref)`, `Trigger.remove(t)`, `Trigger.bindAllTypes(t, NameKind.TechnoType)` | `trigger_bind`, `trigger_unbind`, `trigger_remove`. `bindAllTypes` ruft `find` mit dem Gültigkeitsbereich `Types` und einem Art Platzhalter auf, dann `trigger_bind` einmal pro Typ. |
 | Variablen | Deklarationen erzeugen `Wave.get()`, `Panicked.get(unit)`, `ReinforcementsBought.set(house, 1)`. Retail-variablen verwenden `Var.local(n).get()`, `Var.global(n).set(value)`. | Cache `lookup` bei der Initialisierung (Retail--IDs sind festgelegt). Ein `var_get` oder `var_set` pro Zugriff. Clients haben nur `client_var_get`. |
-| Namen | `Rules.technoType("E1")`, `Rules.weapon("RedEye2")`, `Rules.superWeaponType("NukeSpecial")` geben Referenzen zurück, ebenso wie `Rules.country(name)` für einen Ländernamen | Codieren Sie die Typreferenz bei erfolgreichem `lookup`. Bei einem Fehler gibt das SDK `NO_HANDLE` zurück und behält `NotFound` bei. |
+| Namen | `Rules.technoType("E1")`, `Rules.weapon("RedEye2")`, `Rules.superWeaponType("NukeSpecial")` geben Referenzen zurück, ebenso wie `Rules.country(name)` für einen Ländernamen | Codiert die Typreferenz bei erfolgreichem `lookup`. Bei einem Fehler gibt das SDK `NO_HANDLE` zurück und behält `NotFound` bei. |
 | Regeln | `Rules.get(section, key)`, `Rules.set(section, key, value)` | `rules_get`, `rules_set` |
 | Suchen | `.first()` oder `.page(buffer, after)`. `.country(americans)` filtert nach Land. | Ein `find` pro `.page` Anruf. Verwendet zuerst Kapazität 1, ruft erneut von `next` auf, bis eine Übereinstimmung oder `next=0` vorliegt, und gibt dann 0 für keine Übereinstimmung zurück. „country“ nimmt einen aufgelösten Ländertypverweis und generiert eine Ländergleichheitsklausel. |
 | Andere | `Cell.at(x, y)`, `Waypoint.cell(n)` only encode references. `Notify.id(name)`, `Notify.send(to, id, data)` | Kein Aufruf zur Einreichung von Referenzen. Benachrichtigungen verwenden `lookup`, `send_notify`. |
@@ -615,7 +615,7 @@ Nur mit `rules.ares_form()` verfügbar. Andernfalls gibt `trigger_create` 0 zur�
 <a id="43-new-delivered-events"></a>
 ### 4.3 Neu ausgelieferte Ereignisse
 
-Modifikatorereignisse werden nach Ziel gebunden. Binden Sie für ein Objekt dieses Objekt. Für ein Haus ist das Ereignis global und setzt `house`.
+Modifikatorereignisse werden nach Ziel gebunden. Bindet für ein Objekt dieses Objekt. Für ein Haus ist das Ereignis global und setzt `house`.
 
 Diese Ereignisse werden an sicheren Punkten ausgelöst. **Objekt + Waffe** ermöglicht auch die Bindung an Waffen-, Sprengkopf- oder Projektiltypen ([RFC 6a](0001-wasm-extension-modules.md#6a-triggers-events-filter-clauses-and-actions)). Die Stufe gilt für das gelieferte Formular. Von den Entscheidungsformularen ist nur `TakeDamage` `v1`. Die von `Fire`, `FatalDamage` und `TargetChanged` sind `later`. 100037 und 100038 sind reserviert (`OnBehavior`, `OnBehaviorExpire`).
 
@@ -629,7 +629,7 @@ Diese Ereignisse werden an sicheren Punkten ausgelöst. **Objekt + Waffe** ermö
 | 100005 | `Fire` | `other` Ziel (kann 0 sein), `cell` Zielzelle (immer gesetzt), `value` Waffenslot, `id` Waffe, `projectile` (kann 0 sein) | Nach Abschluss des Schusses | Objekt + Waffe | Vor dem Schuss → Anzahl der Einträge im Schussplan. Der Ergebnisbereich enthält ein `ProjectileSpec`-Array ([RFC 9](0001-wasm-extension-modules.md#9-example-projectile-trajectories)). | v1 |
 | 100006 | `SpawnFire` | `other` erzeugte Flugzeuge, `value` Waffenplatz, `projectile`. Ziel in `cell` oder der `Target`-Eigenschaft des erzeugten Flugzeugs | Nach ausgelösten Flugzeugbränden | Objekt | — | später |
 | 100007 | `HitTarget` | `other` target, `value` damage, `id` weapon, `projectile` | Auf Schütze nach Schadensersatz | Objekt + Waffe | — | später |
-| 100008 | `TargetChanged` | `other` neues Ziel (0, wenn gelöscht) | Nach dem Festlegen oder Löschen des Ziels | Objekt | Bevor das Ziel während der Drehung des Objekts festgelegt wird. Paralleles spekulatives Targeting löst kein Ereignis aus → ausgewählte Zielreferenz (0 für keine). Ein nicht angreifbares Ziel greift auf das native Ergebnis zurück. Verwenden Sie `find` für Kandidaten. | später |
+| 100008 | `TargetChanged` | `other` neues Ziel (0, wenn gelöscht) | Nach dem Festlegen oder Löschen des Ziels | Objekt | Bevor das Ziel während der Drehung des Objekts festgelegt wird. Paralleles spekulatives Targeting löst kein Ereignis aus → ausgewählte Zielreferenz (0 für keine). Ein nicht angreifbares Ziel greift auf das native Ergebnis zurück. Verwendet `find` für Kandidaten. | später |
 | 100009 | `ProjectileIncoming` | `projectile`, `other` Feuerer (kann 0 sein) | Nach Projektilaufnahme | Objekt | — | später |
 | 100010 | `Detonated` | `projectile` (bei Lieferung bereits verschwunden), `cell`, `other` Quelle (kann 0 sein), `id` Gefechtskopf, `x`, `y`, `z` Detonationsposition in Leptonen | Nach der Detonation | Objekt + Waffe | — | später |
 | 100011 | `Birth` | `other` Produzent (kann 0 sein), `value` Produktionszeit (−1 für keine) | Nach der Objektplatzierung (Produktion, Verstärkung, Spawnen) | Objekt | — | v1 |
@@ -646,7 +646,7 @@ Diese Ereignisse werden an sicheren Punkten ausgelöst. **Objekt + Waffe** ermö
 | 100022 | `ModifierStacks` | `modifier`, `value` Anzahl der Modifikatoren der Gruppe 0 des Subjekts mit demselben Ursprung und derselben Eigenschaft | Nach dem Hinzufügen eines Modifikators der Gruppe 0, wenn diese Zahl 1 | überschreitet Modifikatorziel | — | v1 |
 | 100023 | `Timer` | `value` Bild des letzten Schusses | Alle `interval` Frames | Global | — | v1 |
 | 100024 | `SuperWeaponLaunched` | `id` Superwaffentyp, `house`, `cell` Ziel | Nach dem Start der Superwaffe | Global | — | v1 |
-| 100025 | `ProductionCancelled` | `house`, `id` Typ, `value` Credits zurückerstattet | Nachdem der Spieler oder die KI den Eintrag in die Produktionswarteschlange abgebrochen hat | Geben Sie | ein — | später |
+| 100025 | `ProductionCancelled` | `house`, `id` Typ, `value` Credits zurückerstattet | Nachdem der Spieler oder die KI den Eintrag in die Produktionswarteschlange abgebrochen hat | Typ | — | später |
 
 ### 4.4 Neue Wahlereignisse
 
@@ -666,26 +666,26 @@ Erfordern einen Trigger mit einem Entscheidungshandler. Diese Ereignisse haben k
 
 | # | Ereignis | Felder | Entscheidungspunkt | Bindung | Ergebnisslot | Stufe |
 | --- | --- | --- | --- | --- | --- | --- |
-| 100031 | `ProductionAllowed` | `house`, `id` Typ | Einmal pro Frame für jedes Haus und jeden gebundenen Typ in einem festen Schritt. Seitenleiste und KI lesen das zwischengespeicherte Ergebnis. | Geben Sie | ein 1 erlauben, 0 nicht zulassen | Vorschau |
-| 100032 | `ProductionQueued` | `house`, `id` Typ, `subject` 0 | Wenn der Spieler oder die KI den Typ zur Produktionswarteschlange hinzufügt, ausgenommen fortgesetzte oder erzwungene erneute Warteschlangen. Bei der Ablehnung eines Computerhauses lässt die Engine es erneut wählen | Geben Sie | ein 1 erlauben, 0 ablehnen. Bei einer Ablehnung bleibt der Gegenstand aus der Warteschlange und es werden keine Credits ausgegeben. | v1 |
+| 100031 | `ProductionAllowed` | `house`, `id` Typ | Einmal pro Frame für jedes Haus und jeden gebundenen Typ in einem festen Schritt. Seitenleiste und KI lesen das zwischengespeicherte Ergebnis. | Typ | 1 erlauben, 0 nicht zulassen | Vorschau |
+| 100032 | `ProductionQueued` | `house`, `id` Typ, `subject` 0 | Wenn der Spieler oder die KI den Typ zur Produktionswarteschlange hinzufügt, ausgenommen fortgesetzte oder erzwungene erneute Warteschlangen. Bei der Ablehnung eines Computerhauses lässt die Engine es erneut wählen | Gibt | ein 1 erlauben, 0 ablehnen. Bei einer Ablehnung bleibt der Gegenstand aus der Warteschlange und es werden keine Credits ausgegeben. | v1 |
 | 100033 | `Defeat` | `house` | Wenn der Defeat-Check des Motors dabei ist, dieses Haus zu besiegen. `EndFor` und Originalgewinn-/-verlustaktionen umgehen die Prüfung. | Global | 1 Niederlage, 0 Veto gegen diese Prüfung und erneute Frage bei der nächsten Prüfung | v1 |
 | 100034 | `CommandAllowed` | `subject`, `value` Befehl (`Command`), `other` Zielobjekt, `cell` Zielzelle | Bei der Simulation führt jeder Spieler- oder KI-Befehl einen gebundenen Gegenstand aus. Cursorvorschauen erhöhen es nicht. | Objekt | 1 erlauben, 0 ablehnen | Vorschau |
 | 100035 | `Launch` | `projectile`, `subject` Schütze, `other` Ziel, `cell` Zielzelle | Einmal, wenn jedes Projektil eines gebundenen Typs abgefeuert wird | Objekt + Waffe | Größe von `PathSpec` in Bytes (32 + 24 × Punktanzahl). Der Ergebnisbereich enthält ein `PathSpec`. | später |
 | 100036 | `ProjectileFrame` | `projectile`, `value` verstrichene Flugframes | Jedes Bild, während das Triebwerk die Projektile in der Befehl des Triebwerks vorantreibt, nach der Zielauflösung und der Bildverschmelzung, bevor die Kandidatenposition berechnet wird, einmal pro gebundenem Projektil, das dieses Bild bewegt | Projektiltyp | Unbenutzt. Der Ergebnisbereich enthält ein `ProjectileStep`. `handled` von 0 nutzt native Weiterentwicklung. | später |
-| 100039 | `DamageIncoming` | `subject`, `other` Quelle (kann 0 sein), `id` Gefechtskopf, `value` signierter eingehender Schaden, `value2` `previous` durch Falloff geführt, die Verse der Panzerung im `EventDef.id` des Abzugs (−1 für das Subjekt) und die Kappe mit dem Zeichen von `previous`. Wenn Bit 0 von `EventDef.value` gesetzt ist, wird ein positiver Wert zunächst durch das Produkt der Rüstungsmultiplikatoren des Subjekts geteilt und in Richtung Null gekürzt. `x`, `y`, `z` Subjektposition in Leptonen | Eintrag für Techno-Schadensempfang, nach Infanterieanfällig, dem Parasitenpräfix und dem eigenen Schild des Motors, vor Todesverhütung, Subjektpanzerung und dem Minimum von 1. Es wird nicht nach null eingehendem Schaden, Ignorier-Verteidigungstreffern, psychedelischen oder temporalen Sprengköpfen oder Treffern gefragt, die Immunität, Eiserner Vorhang oder Loyalität ablehnen würden. Null Verse gegen die Rüstung des Subjekts verhindern die Anfrage nicht. | Objekt | Eingehender Schaden setzt sich im natürlichen Fluss fort. Es muss 0 sein oder das Vorzeichen `previous` haben, sonst bleibt das vorherige Ergebnis bestehen. Berechnen Sie `value2` aus dem `previous` jedes Links neu. Ein Ergebnis von 0 unterdrückt das Minimum von 1. | Vorschau |
+| 100039 | `DamageIncoming` | `subject`, `other` Quelle (kann 0 sein), `id` Gefechtskopf, `value` signierter eingehender Schaden, `value2` `previous` durch Falloff geführt, die Verse der Panzerung im `EventDef.id` des Abzugs (−1 für das Subjekt) und die Kappe mit dem Zeichen von `previous`. Wenn Bit 0 von `EventDef.value` gesetzt ist, wird ein positiver Wert zunächst durch das Produkt der Rüstungsmultiplikatoren des Subjekts geteilt und in Richtung Null gekürzt. `x`, `y`, `z` Subjektposition in Leptonen | Eintrag für Techno-Schadensempfang, nach Infanterieanfällig, dem Parasitenpräfix und dem eigenen Schild des Motors, vor Todesverhütung, Subjektpanzerung und dem Minimum von 1. Es wird nicht nach null eingehendem Schaden, Ignorier-Verteidigungstreffern, psychedelischen oder temporalen Sprengköpfen oder Treffern gefragt, die Immunität, Eiserner Vorhang oder Loyalität ablehnen würden. Null Verse gegen die Rüstung des Subjekts verhindern die Anfrage nicht. | Objekt | Eingehender Schaden setzt sich im natürlichen Fluss fort. Es muss 0 sein oder das Vorzeichen `previous` haben, sonst bleibt das vorherige Ergebnis bestehen. Berechnet `value2` aus dem `previous` jedes Links neu. Ein Ergebnis von 0 unterdrückt das Minimum von 1. | Vorschau |
 
 ### 4.6 Arten von Clientsereignissen
 
 Lieferung in Render-Frame-Batches an `client_on_events` (`ClientEventRecord`). Alle sind `v1` (Phase 2).
 
-| Freundlich | Felder | Wann | Zustand |
+| Art | Felder | Wann | Zustand |
 | --- | --- | --- | --- |
-| `Click` | `ref` Knoten, `value` nullbasierte `List` Zeile oder `CameoGrid` Elementindex, −1 für andere Knoten | Klicken Sie auf Knoten. Der Klick erreicht die Karte nicht. | Knoten `Clickable` ist 1 |
+| `Click` | `ref` Knoten, `value` nullbasierte `List` Zeile oder `CameoGrid` Elementindex, −1 für andere Knoten | Klickt auf Knoten. Der Klick erreicht die Karte nicht. | Knoten `Clickable` ist 1 |
 | `Hover` | `ref` Knoten, `value` 1 Eintreten / 0 Verlassen | Der Cursor betritt oder verlässt den Knoten | Knoten `Hoverable` ist 1 |
 | `Hotkey` | `id` Hotkey-ID | Registrierter Hotkey gedrückt | Registriert bei lokaler Aktion `RegisterHotkey` (5.4). Ein an dieselbe Taste gebundener Spiel-Hotkey hat Vorrang und wird alleine ausgeführt. |
 | `Dismiss` | `ref` Knoten | Maus außerhalb des Knotens gedrückt oder Esc gedrückt | Knoten sichtbar und `Dismissable` ist 1 |
 | `MapClick` | `ref` Zelle, `value` 0 links / 1 rechts | Kartenklick, ausgenommen Klicks, die `Click` oder `Dismiss` | generiert haben Stets. Wenn der Cursor `CaptureMapClick` 1 ist, erreicht der Klick das Spiel nicht. |
-| `SelectionChanged` | — | Lokale Auswahländerungen. Lesen Sie mit `client_find` und einer `Selected=1`-Klausel. | Immer |
+| `SelectionChanged` | — | Lokale Auswahländerungen. Liest mit `client_find` und einer `Selected=1`-Klausel. | Immer |
 | `Notify` | `source`, `id` notification ID, `data`, `data_len` | An dieses Gerät gerichtete Benachrichtigung kommt an ([RFC 10](0001-wasm-extension-modules.md#10-client-modules)) | Immer |
 
 ## 5. Aktionsarten <a id="5-action-kinds"></a>
@@ -882,7 +882,7 @@ Nummern dienen der Identität und werden nur angehängt. 100041 ist reserviert (
 | 100005 | `Kill` | Objekt | `other` optionale Quelle | Tötet über den Schadenspfad mit Schaden in Höhe der aktuellen Gesundheit und ignoriert die Verteidigung. Führt Todesanimationen und Überlebenslogik aus und nennt dabei die Quelle | nativ | v1 |
 | 100006 | `Damage` | Objekt | `id` Sprengkopf, `value` Schaden, `other` optionale Quelle | Wendet Sprengkopf- und Panzerungsregeln mit Tötungs- und Erfahrungspunkte an | nativ | v1 |
 | 100007 | `Heal` | Objekt | `value` Gesundheitspunkte | Stellt Gesundheit wieder her, ohne Tötungsguthaben | keine | v1 |
-| 100008 | `CreateObject` | Zellen- oder Fabrikgebäude | `id` Typ, `house` Besitzer, `arg` erste Mission (`Mission`, 255 für Standard). Kopieren Sie das Tag von `other`, wenn es ungleich Null ist | Gibt bei Erfolg das neue Objekt zurück. In einer Fabrik öffnet sich die Tür und die Einheit geht zum Sammelpunkt hinaus und wartet, falls sie blockiert wird. Eine inkompatible Fabrik oder eine besetzte Zielzelle ergibt (0, abgelehnt) | nativ | v1 |
+| 100008 | `CreateObject` | Zellen- oder Fabrikgebäude | `id` Typ, `house` Besitzer, `arg` erste Mission (`Mission`, 255 für Standard). Kopiert das Tag von `other`, wenn es ungleich Null ist | Gibt bei Erfolg das neue Objekt zurück. In einer Fabrik öffnet sich die Tür und die Einheit geht zum Sammelpunkt hinaus und wartet, falls sie blockiert wird. Eine inkompatible Fabrik oder eine besetzte Zielzelle ergibt (0, abgelehnt) | nativ | v1 |
 | 100009 | `SetMission` | Objekt | `arg` Mission, `cell` oder `other` Missionsziel | Stellt eine Mission wie einen Spielerbefehl in die Warteschlange. `Move` mit einer Zelle bewegt sich dorthin | keine | v1 |
 | 100010 | `Teleport` | Objekt | `cell` Ziel, `arg` Richtlinie für besetzte Zellen (`Blocked`) | Chronoshift-Uhrwerk. `Nearby` wählt eine nahe gelegene Zelle, `Fail` lehnt ab | nativ | v1 |
 | 100011 | `ClearTarget` | Objekt | — | Löscht das aktuelle Ziel | keine | v1 |
@@ -930,7 +930,7 @@ Mit `client_action(kind, target, params, len)` ausführen. Betrifft nur den loka
 | `Select` | — | `extra` Array von Objekthandles, `value` 1 zum Anhängen | Wählt lokal aus und akzeptiert nur Objekte, die dieser Spieler auswählen kann |
 | `FlashObject` | Objekt | `value` Frame | Flasht das Objekt lokal |
 | `ShowMessage` | — | `text` Name oder Literal des CSF-Eintrags, `value` Farbe | an |
-| `RegisterHotkey` | — | `text` hotkey name, `extra` default key chord as text, e.g. `Ctrl+Alt+K`, with modifiers and key name separated by `+` | Registriert den Hotkey. Holen Sie sich seine ID mit `client_lookup(Hotkey, name)`. Wenn ein Spiel-Hotkey bereits den Standardakkord verwendet, ist die Registrierung ohne Bindung des Akkords erfolgreich und gibt `Refused` zurück. Spiel-Hotkeys haben Priorität |
+| `RegisterHotkey` | — | `text` hotkey name, `extra` default key chord as text, e.g. `Ctrl+Alt+K`, with modifiers and key name separated by `+` | Registriert den Hotkey. Holt sich seine ID mit `client_lookup(Hotkey, name)`. Wenn ein Spiel-Hotkey bereits den Standardakkord verwendet, ist die Registrierung ohne Bindung des Akkords erfolgreich und gibt `Refused` zurück. Spiel-Hotkeys haben Priorität |
 
 ## 6. KI-Teams <a id="6-ai-teams"></a>
 
@@ -938,12 +938,12 @@ Siehe [RFC 6d](0001-wasm-extension-modules.md#6d-ai). Zu den Teamaktionen gehör
 
 ### 6.1 Definitionen
 
-Siehe [RFC 6d](0001-wasm-extension-modules.md#6d-ai) für die Lese- und Schreibebenen des AI-Dokuments. Verwenden Sie zur Laufzeit die von `lookup(TeamType, name)`, `lookup(ScriptType, name)` und `lookup(AiTrigger, name)` zurückgegebenen IDs und die entsprechenden Typreferenzen.
+Siehe [RFC 6d](0001-wasm-extension-modules.md#6d-ai) für die Lese- und Schreibebenen des AI-Dokuments. Verwendet zur Laufzeit die von `lookup(TeamType, name)`, `lookup(ScriptType, name)` und `lookup(AiTrigger, name)` zurückgegebenen IDs und die entsprechenden Typreferenzen.
 
 | Abschnitt | Inhalt | Notizen |
 | --- | --- | --- |
 | `[TaskForces]` und jede Task Force-Sektion | `Name`, `Group` and entries such as `0=count,type` | Bis zu 6 Einträge |
-| `[ScriptTypes]` und jeder Skriptabschnitt | `Name` and entries such as `0=action,argument` | Bis zu 50 Einträge. Aktionsnummern finden Sie in 6.2 |
+| `[ScriptTypes]` und jeder Skriptabschnitt | `Name` and entries such as `0=action,argument` | Bis zu 50 Einträge. Aktionsnummern stehen in 6.2 |
 | `[TeamTypes]` und jeder Teamtyp-Abschnitt | `Name`, `Script`, `TaskForce`, `Priority`, `Max`, `Group`, `House`, `VeteranLevel`, `Waypoint`, `TransportWaypoint`, `IsBaseDefense`, `Suicide`, `Aggressive`, `UseTransportOrigin`, `Full`, `Whiner`, `Autocreate`, `AreTeamMembersRecruitable`, `Reinforce`, `AvoidThreats`, `OnTransOnly`, `Recruiter`, `Annoyance`, `GuardSlower`, `TransportsReturnOnUnload`, `MindControlDecision`, `Droppod`, `OnlyTargetHouseEnemy`, `Loadable`, `Tag` | Die Vorgaben stammen vom Reader |
 | `[AITriggerTypes]` | 18 Felder pro Zeile, einschließlich Name, Hauptmannschaft, Haus, Zustand, Objekttyp, Anzahl, Vergleich, Start-/Mindest-/Höchstgewicht, Mehrspieler, Seite, Nebenmannschaft und einfache/normale/schwere Flaggen | Schreiben setzt das aktuelle Gewicht auf das Anfangsgewicht zurück |
 
@@ -1004,7 +1004,7 @@ Aktionsnummern für Zeilen in `[ScriptTypes]`. Alle sind `v1` als Daten. Die ent
 | 43 | `WaitUntilFullyLoaded` | — | — |
 | 44 | `TruckUnload` | — | `Convert` |
 | 45 | `TruckLoad` | — | `Convert` |
-| 46 | `AttackEnemyBuilding` | Geben Sie `arg&0xFFFF` ein, Modus `arg>>16` | — |
+| 46 | `AttackEnemyBuilding` | Typ `arg&0xFFFF`, Modus `arg>>16` | — |
 | 47 | `MoveToEnemyBuilding` | Wie oben | — |
 | 48 | `ScoutHouses` | — | — |
 | 49 | `RegisterSuccess` | Fördert und kennzeichnet das Team als erfolgreich | Team-Eigenschaft `Succeeded` (schreibgeschützt) |
@@ -1040,9 +1040,9 @@ Eigenschaften werden nach Referenztyp gruppiert. Für die Spalten gelten die fol
 
 Eigenschaften eines `Techno`. Nur die letzte Zeile unterstützt Modifikatoren.
 
-| Eigentum | Wert | Zugriff | Client | Stufe | Notizen |
+| Eigenschaft | Wert | Zugriff | Client | Stufe | Notizen |
 | --- | --- | --- | --- | --- | --- |
-| `Type` | ref (Typ) | R | gesehen (verkleidete Feinde enthüllen den Verkleidungstyp) | v1 | Ändern Sie den Typ mit `Convert` |
+| `Type` | ref (Typ) | R | gesehen (verkleidete Feinde enthüllen den Verkleidungstyp) | v1 | Ändert den Typ mit `Convert` |
 | `Owner` | ref (Haus) | W | gesehen (verkleidete Feinde enthüllen das Verkleidungshaus) | v1 | Das Schreiben entspricht `SetOwner` |
 | `Category` | enum `Category` | R | seen | v1 |  |
 | `Health` | int | W | gesehen | v1 | Schreiben setzt Gesundheit ohne Tötungskredit |
@@ -1055,10 +1055,10 @@ Eigenschaften eines `Techno`. Nur die letzte Zeile unterstützt Modifikatoren.
 | `Mission` | Aufzählung `Mission` | W | besitzen | v1 | Das Schreiben stellt eine ungezielte Mission wie einen Spielerbefehl dar |
 | `Target` | ref | R | besitzen | v1 | Objekt oder Zelle. Löschen mit `ClearTarget` |
 | `Rank` | Aufzählung `Rank` | W | besitzen | v1 | Schreiben bestimmt den Rang |
-| `Experience` | int | R | besitzen | v1 | Erhöhen Sie mit `AddExperience` |
+| `Experience` | int | R | besitzen | v1 | Erhöht mit `AddExperience` |
 | `Ammo` | int | W | own | v1 |  |
 | `Storage` | int | R | besitzen | v1 | Erz getragen |
-| `Transport` | ref | R | besitzen | v1 | Enthält Transport oder Gebäude oder 0. Finden Sie Passagiere mit einer `Transport = t`-Klausel |
+| `Transport` | ref | R | besitzen | v1 | Enthält Transport oder Gebäude oder 0. Passagiere findet man mit einer `Transport = t`-Klausel |
 | `PassengerCount` | int | R | own | v1 |  |
 | `TransportSpaceLeft` | int | R (derived) | own | v1 |  |
 | `Team` | ref (Team) | R | sim | später | Mit Teamaktionen beitreten und gehen |
@@ -1082,9 +1082,9 @@ Eigenschaften eines `Techno`. Nur die letzte Zeile unterstützt Modifikatoren.
 <a id="72-modifiable-properties"></a>
 ### 7.2 Veränderbare Eigenschaften
 
-Basiswerte stammen vom Typ oder einem Standardwert. Modifikatoren bestimmen den Effektivwert ([RFC 6c](0001-wasm-extension-modules.md#6c-objects-properties-and-modifiers)). Eigenschaften mit einem Phobos-Schlüssel verwenden die Phobos-Kompositionsregeln. Schreiben Sie nur mit `modify` (`set` gibt `Refused` zurück). Sofern nicht anders angegeben, lautet der Clientzugriff `own`.
+Basiswerte stammen vom Typ oder einem Standardwert. Modifikatoren bestimmen den Effektivwert ([RFC 6c](0001-wasm-extension-modules.md#6c-objects-properties-and-modifiers)). Eigenschaften mit einem Phobos-Schlüssel verwenden die Phobos-Kompositionsregeln. Schreibt nur mit `modify` (`set` gibt `Refused` zurück). Sofern nicht anders angegeben, lautet der Clientzugriff `own`.
 
-| Eigentum | Wert | Basiswert | Zulässige Vorgänge | Bedeutung | Phobos-Schlüssel | Stufe |
+| Eigenschaft | Wert | Basiswert | Zulässige Vorgänge | Bedeutung | Phobos-Schlüssel | Stufe |
 | --- | --- | --- | --- | --- | --- | --- |
 | `ArmorMultiplier` | behoben | 1,0 | Addieren, multiplizieren, überschreiben | Eingehender Schadensmultiplikator | `ArmorMultiplier` (Sprengkopffilter wie `.AllowWarheads` und `.DisallowWarheads` gelten nur für Phobos-Effekttypen) | v1 |
 | `TargetArmor` | ID (`Armor`) | Rüstung des Typs | Überschreiben | Rüstung, die zur Zielauswahl, Bedrohungsbewertung, Waffenauswahl und Feuererlaubnis verwendet wird. Hat keinen Einfluss auf die Schadensregulierung. | — | Vorschau |
@@ -1115,17 +1115,17 @@ Basiswerte stammen vom Typ oder einem Standardwert. Modifikatoren bestimmen den 
 | `LaserTrailType` | id | −1 | Überschreiben | Laserspur, Clientszugang `seen` | `LaserTrail.Type` | später |
 | `PowerOutage` | bool | 0 | Überschreiben | Stromausfall im Haus (Hauseigentum, 7,5) | — | später |
 
-Angehängte Animationen, zeitgesteuerte Konvertierungen, Stöße und Teleportation finden Sie unter `AttachAnim`, `Convert`, `Push` und `Teleport` in [5.3](#53-atomic-actions).
+Angehängte Animationen, zeitgesteuerte Konvertierungen, Stöße und Teleportation stehen unter `AttachAnim`, `Convert`, `Push` und `Teleport` in [5.3](#53-atomic-actions).
 
 **Phobos AttachEffect-Schlüssel** sind schreibgeschützt, wenn Phobos aktiviert ist, folgen der Implementierung beim Phobos-Commit `31ae9f85` und werden pro Instanz vom AttachEffect-Eigentümer behandelt. Sie sind keinen Modifikatoren zugeordnet.
 
 | Phobos-Schlüssel | Bedeutung |
 | --- | --- |
 | `Duration`, `AttachEffect.DurationOverrides` | Instanzdauer, negativ für unbegrenzt. Bei einer Aktualisierung ohne Überschreibung bleibt die Instanz erhalten. Zählt herunter, wenn das Objekt an der Reihe ist, und pausiert außerhalb der Karte, eingefroren oder in einem Transportmittel. |
-| `Cumulative=no`, `AttachEffect.ReplaceLongerDuration` | Eine Instanz pro Typ. Aktualisieren Sie, wenn die neue Dauer nicht kürzer ist oder ein Ersatz zulässig ist. |
-| `Cumulative`, `Cumulative.MaxCount` | Stapel pro Typ, standardmäßig unbegrenzt. Wenn die Instanz voll ist, aktualisieren Sie die berechtigte Instanz mit der kürzesten verbleibenden Zeit. |
+| `Cumulative=no`, `AttachEffect.ReplaceLongerDuration` | Eine Instanz pro Typ. Aktualisiert, wenn die neue Dauer nicht kürzer ist oder ein Ersatz zulässig ist. |
+| `Cumulative`, `Cumulative.MaxCount` | Stapel pro Typ, standardmäßig unbegrenzt. Wenn die Instanz voll ist, aktualisiert die berechtigte Instanz mit der kürzesten verbleibenden Zeit. |
 | `AttachEffect.CumulativeSourceMaxCount` | Stapel pro (Aufrufer, Quellsprengkopf oder Objekt) |
-| `AttachEffect.CumulativeRefreshAll`, `.OnAttach`, `AttachEffect.CumulativeRefreshSameSourceOnly` | Aktualisieren Sie alle berechtigten Instanzen. Mit `.OnAttach` aktualisieren und sogar unterhalb der Obergrenze hinzufügen. Standardmäßig wird nur die gleiche Quelle aktualisiert. |
+| `AttachEffect.CumulativeRefreshAll`, `.OnAttach`, `AttachEffect.CumulativeRefreshSameSourceOnly` | Aktualisiert alle berechtigten Instanzen. Mit `.OnAttach` aktualisieren und sogar unterhalb der Obergrenze hinzufügen. Standardmäßig wird nur die gleiche Quelle aktualisiert. |
 | `AttachEffect.Delays`, `AttachEffect.InitialDelays`, `AttachEffect.RecreationDelays` | Erholungsverzögerung nach Ablauf, anfängliche Verzögerung und Erholungsverzögerung nach Entfernung. Keine ist eine Abklingzeit. |
 | `Groups`, `RemoveTypes`, `RemoveGroups` | Beschriftungen und Entfernung, keine Modifikator-Ausschlussgruppen. Sprengköpfe werden vor dem Entfernen befestigt. |
 | `RequiredGroups`, `DisallowedGroups`, `IgnoreFromSameSource`, `SameSourceOnly` | Waffenzielfilter, die sich nicht auf die Anwendung auswirken |
@@ -1137,9 +1137,9 @@ Eigenschaften mit einem Bindestrich in der Phobos-Spalte werden verfügbar, wenn
 
 ### 7.3 Modifikatoren
 
-Das von `modify` zurückgegebene Handle läuft bei Entfernung oder Ablauf ab. Alle Eigenschaften sind `R`, Client `sim`, Ebene `v1`. Listen Sie Modifikatoren in der Einfügereihenfolge mit `find` auf (Geltungsbereich `Modifiers`, Klausel `Target = ref`).
+Das von `modify` zurückgegebene Handle läuft bei Entfernung oder Ablauf ab. Alle Eigenschaften sind `R`, Client `sim`, Ebene `v1`. Listet Modifikatoren in der Einfügereihenfolge mit `find` auf (Geltungsbereich `Modifiers`, Klausel `Target = ref`).
 
-| Eigentum | Wert | Notizen |
+| Eigenschaft | Wert | Notizen |
 | --- | --- | --- |
 | `Target` | ref | Geändertes Objekt oder Haus |
 | `Property` | int | Eigenschafts-ID |
@@ -1154,7 +1154,7 @@ Das von `modify` zurückgegebene Handle läuft bei Entfernung oder Ablauf ab. Al
 
 Alle sind `later`.
 
-| Eigentum | Wert | Zugriff | Client |
+| Eigenschaft | Wert | Zugriff | Client |
 | --- | --- | --- | --- |
 | `Type` | ref (Projektiltyp) | R | gesehen |
 | `Category` | Aufzählung `Category`, immer `Projectile` | R | gesehen |
@@ -1166,13 +1166,13 @@ Alle sind `later`.
 
 ### 7,5 Häuser
 
-| Eigentum | Wert | Zugriff | Client | Stufe | Notizen |
+| Eigenschaft | Wert | Zugriff | Client | Stufe | Notizen |
 | --- | --- | --- | --- | --- | --- |
 | `Name` | string | R | all | later |  |
 | `Country` | ref (Ländertyp) | R | alle | v1 | Mehrere Häuser können sich ein Land teilen. Seitenverzeichnis nach Haus |
 | `Side` | int | R | all | later |  |
 | `Index` | int | R | alle | v1 | Haus-Array-Index |
-| `Money` | int | R | besitzen | v1 | Ändern Sie mit `AddMoney` |
+| `Money` | int | R | besitzen | v1 | Ändert mit `AddMoney` |
 | `PowerOutput`, `PowerDrain` | int | R | own | v1 |  |
 | `LowPower` | bool | R | own | v1 |  |
 | `TechLevel` | int | R | own | v1 |  |
@@ -1184,7 +1184,7 @@ Alle sind `later`.
 
 ### 7,6 Zellen
 
-| Eigentum | Wert | Zugriff | Client | Stufe | Notizen |
+| Eigenschaft | Wert | Zugriff | Client | Stufe | Notizen |
 | --- | --- | --- | --- | --- | --- |
 | `LandType` | enum `LandType` | R | all | v1 |  |
 | `Height` | int | R | all | v1 |  |
@@ -1199,9 +1199,9 @@ Alle sind `later`.
 <a id="77-types-and-rules"></a>
 ### 7.7 Typen und Regeln
 
-Typisierte Formen allgemeiner INI-Schlüssel (geparste Werte). Verwenden Sie `rules_get` für andere ([RFC 8](0001-wasm-extension-modules.md#8-changing-rules)). Der Client-Zugriff ist `all`. Alle sind während eines Spiels in Version 1 schreibgeschützt. Siehe [section 9](#9-version-1-inventory) für Stufen.
+Typisierte Formen allgemeiner INI-Schlüssel (geparste Werte). Verwendet `rules_get` für andere ([RFC 8](0001-wasm-extension-modules.md#8-changing-rules)). Der Client-Zugriff ist `all`. Alle sind während eines Spiels in Version 1 schreibgeschützt. Siehe [section 9](#9-version-1-inventory) für Stufen.
 
-| Eigentum | Wert | Geben Sie | ein Zugriff |
+| Eigenschaft | Wert | Typ | Zugriff |
 | --- | --- | --- | --- |
 | `Name` | Zeichenfolge | Jeder Typ | R |
 | `Category` | Aufzählung `Category` | TechnoType | R |
@@ -1212,28 +1212,28 @@ In den nächsten beiden Tabellen haben Schlüssel mit einem Werttyp während ein
 
 **Spätere Zulassungslistenkandidaten** (schreibgeschützt in Version 1, jeder Schlüssel muss zuerst die Bedingungen in [RFC 8](0001-wasm-extension-modules.md#8-changing-rules) erfüllen):
 
-| Geben Sie | ein Eigenschaft (Schlüssel) | Vorhandene Objekte | Notizen |
+| Typ | Eigenschaft (Schlüssel) | Vorhandene Objekte | Notizen |
 | --- | --- | --- | --- |
 | Weapon | `Damage` int, `ROF` frames, `Burst` int, `MinimumRange` lepton | Use the new value on next use |  |
 | Waffe | `Range` Lepton | Wie oben | Nur für Projektile mit `ROT>0`. Bei `ROT=0` sind Schreibvorgänge auf `on_rules` beschränkt |
-| Sprengkopf | `Verses` | Wie oben | Liste, schreiben Sie nur über `rules_set` |
+| Sprengkopf | `Verses` | Wie oben | Liste, schreibt nur über `rules_set` |
 | Sprengkopf | `CellSpread` Lepton, `PercentAtMax` fest, `Wall`, `Wood`, `Sparky`, `Fire`, `Conventional`, `Rocker` bool, `InfDeath` int | Wie oben | `AnimList` uses only `rules_set` |
 | TechnoType | `BuildTime`-class multipliers fixed | Computed on demand |  |
-| TechnoType | `Speed` int (INI-Wert) | Konvertieren bei Bedarf | Überprüfen Sie den Zustand jeder Fortbewegungsart |
+| TechnoType | `Speed` int (INI-Wert) | Konvertieren bei Bedarf | Überprüft den Zustand jeder Fortbewegungsart |
 | TechnoType | `Soylent` int, `Selfhealing`, `Explodes` bool, `VeteranAbilities`, `EliteAbilities` | Gleich | Fähigkeitslisten verwenden nur `rules_set` |
-| TechnoType | `Power` int | Berechnen Sie die Leistung für jedes Haus neu, das den Typ | besitzt |
-| Global | Numerische Felder in `[General]`, `[CombatDamage]` und `[AudioVisual]` | Wie oben | Globale Regeln verweisen auf Eigenschaften oder `rules_set`. Ganzzahlen verwenden int, feste Dezimalzahlen, Zellabstände Lepton und Zeitrahmen. Wiederholen Sie jede Frame-Konvertierung |
+| TechnoType | `Power` int | Berechnet die Leistung für jedes Haus neu, das den Typ | besitzt |
+| Global | Numerische Felder in `[General]`, `[CombatDamage]` und `[AudioVisual]` | Wie oben | Globale Regeln verweisen auf Eigenschaften oder `rules_set`. Ganzzahlen verwenden int, feste Dezimalzahlen, Zellabstände Lepton und Zeitrahmen. Wiederholt jede Frame-Konvertierung |
 
 **Bei der Erstellung auf jedes Objekt kopiert** (schreibgeschützt, bis eine Richtlinie für vorhandene Objekte für die Zulassungsliste angegeben wird)
 
 | Schlüssel | Erforderliche Richtlinie |
 | --- | --- |
 | `Cost` int | Bezahlte Produktion läuft und Rückerstattungen: Andernfalls wird durch eine Stornierung nach einer Preisänderung Geld generiert |
-| `ROT` int | Aktualisieren Sie den gegenüberliegenden Controller jedes Objekts |
-| `Crushable` bool | Aktualisieren Sie die Kopie jedes Objekts |
+| `ROT` int | Aktualisiert den gegenüberliegenden Controller jedes Objekts |
+| `Crushable` bool | Aktualisiert die Kopie jedes Objekts |
 | `Strength` int | Gesundheitspunkte oder Gesundheitsanteil erhalten |
-| `Sight` int (Zellen) | Aktualisieren Sie jedes Objekt und seinen angezeigten Bereich |
-| `Ammo`, `InitialAmmo` int | Ändern Sie die Kapazität jedes Objekts |
+| `Sight` int (Zellen) | Aktualisiert jedes Objekt und seinen angezeigten Bereich |
+| `Ammo`, `InitialAmmo` int | Ändert die Kapazität jedes Objekts |
 | `Storage` int | Kapazität aktualisieren |
 | `Passengers`, `SizeLimit` int | Kapazität aktualisieren und Überlaufbehandlung definieren |
 | Phobos `AttachEffect.*` auf einem Typ | Betrifft nur neue Objekte |
@@ -1243,7 +1243,7 @@ In den nächsten beiden Tabellen haben Schlüssel mit einem Werttyp während ein
 | Schlüssel | Alternative im Spiel |
 | --- | --- |
 | Weapon `Range`, `[General] Gravity`, projectile `ROT`, `Floater`, Phobos projectile `Gravity` |  |
-| `Primary`, `Secondary`, `Weapon{n}`, `EliteWeapon{n}`, `OccupyWeapon`, weapon `Warhead`/`Projectile` | Verwenden Sie die Modifikatoren `PrimaryWeapon` und `SecondaryWeapon` für einzelne Objekte |
+| `Primary`, `Secondary`, `Weapon{n}`, `EliteWeapon{n}`, `OccupyWeapon`, weapon `Warhead`/`Projectile` | Verwendet die Modifikatoren `PrimaryWeapon` und `SecondaryWeapon` für einzelne Objekte |
 | `Prerequisite`, `PrerequisiteOverride`, `[General] Prerequisite*`, Ares `Prerequisite.List{n}` |  |
 | `Owner`, `RequiredHouses`, `ForbiddenHouses` |  |
 | Weapon `Report`, `Anim`, warhead `AnimList`, projectile `Inaccurate`, `Arcing`, `Shadow` |  |
@@ -1265,7 +1265,7 @@ Ares- und Phobos-Schlüssel müssen noch klassifiziert werden.
 
 Globale Regelreferenz (Art 4) für Szenario und globalen Status.
 
-| Eigentum | Wert | Zugriff | Client | Stufe |
+| Eigenschaft | Wert | Zugriff | Client | Stufe |
 | --- | --- | --- | --- | --- |
 | `Frame` | int | R | alle | v1 |
 | `Difficulty` | Aufzählung `Difficulty` | R | alle | v1 |
@@ -1284,12 +1284,12 @@ Globale Regelreferenz (Art 4) für Szenario und globalen Status.
 
 Der Clientzugriff ist `sim` für Trigger, Tags und Teams und `own` für Superwaffen.
 
-| Referenz | Eigentum | Wert | Zugriff | Stufe | Notizen |
+| Referenz | Eigenschaft | Wert | Zugriff | Stufe | Notizen |
 | --- | --- | --- | --- | --- | --- |
 | Auslöser | `Enabled` | bool | W | v1 | Das Schreiben von 1 entspricht der Standardaktion 53, das Schreiben von 0 für Aktion 54. Betrifft jede Instanz |
 | Auslöser | `House` | ref | R | v1 | 0 wählt das Haus des Subjekts zum Schusszeitpunkt aus oder das neutrale Haus, wenn kein Subjekt vorhanden ist |
 | Trigger | `Repeat` | enum `TagRepeat` | R | v1 |  |
-| Auslöser | `MapId` | Zeichenfolge | R | später | Kartentrigger-ID. Suchen Sie nach einer `MapId`-Klausel in `find` |
+| Auslöser | `MapId` | Zeichenfolge | R | später | Kartentrigger-ID. Sucht nach einer `MapId`-Klausel in `find` |
 | Tag | `MapId` | string | R | later |  |
 | Tag | `Repeat` | enum `TagRepeat` | R | later |  |
 | Team | `Type` | ref (TeamType) | R | later |  |
@@ -1297,7 +1297,7 @@ Der Clientzugriff ist `sim` für Trigger, Tags und Teams und `own` für Superwaf
 | Team | `Script` | ref (ScriptType) | W | später | Ändert das Skript des laufenden Teams |
 | Team | `Cursor` | int | W | später | Skriptcursor. Das Schreiben springt zu dieser Zeile |
 | Team | `Succeeded` | bool | R | later |  |
-| Team | `MemberCount` | int | R | später | Listen Sie Mitglieder auf, die `find` mit einer `Team = t`-Klausel verwenden |
+| Team | `MemberCount` | int | R | später | Listet Mitglieder auf, die `find` mit einer `Team = t`-Klausel verwenden |
 | Superweapon | `Type` | ref | R | later |  |
 | Superweapon | `Owner` | ref | R | later |  |
 | Superweapon | `Ready` | bool | R | later |  |
@@ -1311,7 +1311,7 @@ Referenzen nur für Clients, beschreibbar mit `client_set` und `client_set_bytes
 
 **Knotenarten** (`NodeKind`). Version 1 kann `Text`, `Button`, `Row`, `Column`, `Image`, `Bar` und `List` erstellen. Nur INI erstellt ein `CameoGrid`: Module können es finden und lesen und seine gemeinsamen Eigenschaften und `ItemTooltips` schreiben, und `client_node_create(CameoGrid)` gibt `Unsupported` zurück. Koordinaten sind Seitenleistenpixel in der Seitenleiste und Bildschirmpixel im Schlachtfeld und Overlay.
 
-| Freundlich | `Type` in `veraui.ini` | Stufe |
+| Art | `Type` in `veraui.ini` | Stufe |
 | --- | --- | --- |
 | `Text` | `Text` | v1 |
 | `Button` | `Button` | v1 |
@@ -1323,9 +1323,9 @@ Referenzen nur für Clients, beschreibbar mit `client_set` und `client_set_bytes
 | `Decoration` | – Eigenschaften anzeigen, die einem Objekt zugeordnet sind | später |
 | `MapMarker` | — Punkte, Linien oder Text auf der Minikarte oder Karte | später |
 
-**Knoteneigenschaften** sind beschreibbar, sofern nicht anders angegeben. Verwenden Sie `client_set_bytes` für `string` und `bytes`.
+**Knoteneigenschaften** sind beschreibbar, sofern nicht anders angegeben. Verwendet `client_set_bytes` für `string` und `bytes`.
 
-| Eigentum | Wert | Gilt für | Notizen |
+| Eigenschaft | Wert | Gilt für | Notizen |
 | --- | --- | --- | --- |
 | `Name` | Zeichenfolge | Alle | Schreibgeschützter Name für `client_node_find`. Für einen `veraui.ini`-Knoten der Teilname nach dem Layout-Präfix im Abschnittsnamen |
 | `Label` | Zeichenfolge | `Text`, `Button`, `Decoration` | Name oder Literal des CSF-Eintrags. Zeigt den CSF-Eintrag an, falls vorhanden, andernfalls den Literaltext |
@@ -1342,7 +1342,7 @@ Referenzen nur für Clients, beschreibbar mit `client_set` und `client_set_bytes
 | `ItemProgress` | Bytes | `CameoGrid` | `later`. Ein `i32` pro Eintrag in der Befehl `Items`: 0..100, −1 für keine |
 | `ItemTooltips` | Zeichenfolge | `CameoGrid` | Ein `typeName=extra text` pro Zeile, angehängt an den Tooltip des Typs. Auch auf nativen Grids beschreibbar |
 | `Fill` | int | `Bar` | 0..100 |
-| `Anchor` | ref (Objekt) | `Decoration` | Angehängtes Objekt. Verstecken Sie die Dekoration, wenn das Objekt unsichtbar ist |
+| `Anchor` | ref (Objekt) | `Decoration` | Angehängtes Objekt. Versteckt die Dekoration, wenn das Objekt unsichtbar ist |
 | `Palette` | string | `Decoration` |  |
 | `Tint`, `TintIntensity` | int | `Decoration` | Lokale Tönung (siehe 7.2 für Simulationstönung) |
 | `Anim` | Zeichenfolge | `Decoration` | Angehängte Animation |
@@ -1360,7 +1360,7 @@ Referenzen nur für Clients, beschreibbar mit `client_set` und `client_set_bytes
 
 **Globale Clientsreferenzen** (Art 6)
 
-| Referenz | Eigentum | Wert | Zugriff | Stufe |
+| Referenz | Eigenschaft | Wert | Zugriff | Stufe |
 | --- | --- | --- | --- | --- |
 | Kamera | `Cell` | ref (Zelle) | R. `Camera.cell()` liest die aktuelle Zelle | v1 |
 | Kamera | `X`, `Y` | Lepton | W: Kameramitte, springt beim Schreiben, an der Karte festgeklemmt | später |
@@ -1376,7 +1376,7 @@ Referenzen nur für Clients, beschreibbar mit `client_set` und `client_set_bytes
 <a id="81-name-kinds-lookup"></a>
 ### 8.1 Namensarten (`lookup`)
 
-| # | Freundlich | Suchziel oder spezieller Rückgabewert |
+| # | Art | Suchziel oder spezieller Rückgabewert |
 | --- | --- | --- |
 | 0 | `TechnoType` | Infanterie-, Fahrzeug-, Flugzeug- und Gebäudetypen |
 | 1 | `Weapon` | Waffe |
@@ -1411,7 +1411,7 @@ Referenzen nur für Clients, beschreibbar mit `client_set` und `client_set_bytes
 | 0 | `Objects` | Einheiten-, Gebäude- und Projektilgriffe | Erstellungssequenz | gesehen |
 | 1 | `Houses` | Hausgriffe | Befehl der Hausanordnung | alle |
 | 2 | `Cells` | Zellverweise | Zellindex (zuerst y, dann x) | Für den lokalen Player sichtbare Zellen |
-| 3 | `Types` | Ein Platzhalter `type` gibt jede Typreferenz dieser Namensart zurück. Ein bestimmter Typ gibt nur diesen Typ zurück. Null ist ein ungültiges Argument. Verwenden Sie eine `Buildable=1`-Klausel, um baubare Typen aufzulisten, oder eine `Category`-Klausel, um Infanterie, Fahrzeuge, Flugzeuge oder Gebäude auszuwählen | Typ-ID | alle |
+| 3 | `Types` | Ein Platzhalter `type` gibt jede Typreferenz dieser Namensart zurück. Ein bestimmter Typ gibt nur diesen Typ zurück. Null ist ein ungültiges Argument. Verwendet eine `Buildable=1`-Klausel, um baubare Typen aufzulisten, oder eine `Category`-Klausel, um Infanterie, Fahrzeuge, Flugzeuge oder Gebäude auszuwählen | Typ-ID | alle |
 | 4 | `Teams` | Teamgriffe | Erstellungssequenz | sim |
 | 5 | `Triggers` | Abzugsgriffe | Erstellungssequenz | sim |
 | 6 | `Tags` | Tag-Griffe | Erstellungssequenz | sim |
@@ -1448,7 +1448,7 @@ Wenn Zahlen weggelassen werden, weist die Schnittstellendefinition Werte in der 
 | 21 | `Hold` | `TopLeft`, `Top`, `TopRight`, `Left`, `Middle`, `Right`, `BottomLeft`, `Bottom`, `BottomRight` (`Hold` Werte in `veraui.ini`) |
 | 22 | `PathKind` | 0 `Bezier`, 1 `Parabola`, 2 `Spiral`, 3 `Waypoints` |
 
-**Befehle** (`Command` und die Felder von `Order`, für `order` und `client_send_order`). Mit „-“ gekennzeichnete Felder sind Null. Eine Befehl, die gegen diese Tabelle verstößt, gibt `Refused` zurück. Informationen zu den Stufen finden Sie in Abschnitt 9.
+**Befehle** (`Command` und die Felder von `Order`, für `order` und `client_send_order`). Mit „-“ gekennzeichnete Felder sind Null. Eine Befehl, die gegen diese Tabelle verstößt, gibt `Refused` zurück. Informationen zu den Stufen stehen in Abschnitt 9.
 
 | # | Befehl | `target` | `value` | Einheitenliste |
 | --- | --- | --- | --- | --- |
