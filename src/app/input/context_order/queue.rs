@@ -371,6 +371,7 @@ fn queue_context_order(
                         rules: Some(&resources.rules),
                         unit_motion: Some(&match_state.match_presentation.unit_motion),
                         translucent_viewer,
+                        high_terrain: config.high_terrain_building_lift(),
                     },
                     world_x,
                     world_y,

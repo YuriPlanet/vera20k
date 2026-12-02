@@ -192,6 +192,7 @@ impl ShpPlacement {
         motion: &crate::app::presentation::unit_motion::UnitMotion,
         layer: crate::render::tactical_draw_plan::TacticalLayer,
         cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
+        high_terrain: crate::render::locomotor_visual::HighTerrainLift,
     ) -> Option<Self> {
         let band = super::helpers::layer_draw_band(
             crate::sim::world::display_layers::DisplayLayer::from_index(layer.0)?,
@@ -243,7 +244,7 @@ impl ShpPlacement {
         let lift_px = if entity.position.exact_z_leptons().is_some() {
             crate::util::native_x87::adjust_for_z_standard(coord[2])
         } else {
-            crate::render::locomotor_visual::screen_lift_px(entity)
+            crate::render::locomotor_visual::screen_lift_px(entity, high_terrain)
         };
         Some(Self {
             sample,
@@ -367,6 +368,9 @@ pub(crate) fn shp_visitor<'a>(
     let sim = &runtime.simulation;
     let rules = Some(&runtime.resources.rules);
     let atlas = input.atlas;
+    // Where the frame placed its buildings on high terrain: every lift and
+    // sort row below places them the same way.
+    let high_terrain = input.frame.high_terrain_lift();
     let z = input.zoom;
     let (cam_x, cam_y, sw, sh) = (
         input.camera[0],
@@ -610,7 +614,7 @@ pub(crate) fn shp_visitor<'a>(
                 if hidden {
                     return None;
                 }
-                ShpPlacement::read(entity, motion, parent?.layer, cells.as_ref())
+                ShpPlacement::read(entity, motion, parent?.layer, cells.as_ref(), high_terrain)
             })
             .flatten();
         let [sx, sy] = placement.as_ref().map_or(committed_screen, |p| p.screen);
@@ -619,7 +623,7 @@ pub(crate) fn shp_visitor<'a>(
         // cancels exactly that for its sort row and per-pixel Z seed
         // (`NormalZAdjust - AdjustForZ(Z)`), so its body, bib, anims and
         // turret sort and clip against the height they are drawn at.
-        let lift_px = crate::render::locomotor_visual::screen_lift_px(entity);
+        let lift_px = crate::render::locomotor_visual::screen_lift_px(entity, high_terrain);
         let draw_state = draw_decision.state;
         if entity.category() == EntityCategory::Unit
             && rules.is_some_and(|rules| {
@@ -897,7 +901,7 @@ pub(crate) fn shp_visitor<'a>(
                 compute_sprite_depth_params(
                     input.axis.origin_y,
                     input.axis.world_height,
-                    ground_sort_row(entity, depth_y)
+                    ground_sort_row(entity, depth_y, high_terrain)
                         + placement.as_ref().map_or(0.0, |p| p.sort_lift_offset),
                     interp_z,
                 )
@@ -1115,6 +1119,7 @@ pub(crate) fn shp_visitor<'a>(
                         instance,
                         draw_decision,
                         body_policy,
+                        high_terrain,
                     )
                 {
                     building_pieces.push(PlannedBuildingPieceInstance {
@@ -1298,6 +1303,7 @@ pub(crate) fn shp_visitor<'a>(
                     instance,
                     draw_decision,
                     parent_policy,
+                    high_terrain,
                 )
             {
                 pieces.push(shadow);
@@ -1356,6 +1362,7 @@ pub(crate) fn shp_visitor<'a>(
                     palette_light,
                     colour_word,
                     draw_state,
+                    high_terrain,
                 );
             }
             if let Some(name) = unload_art.as_ref().and_then(|art| art.under_door)
@@ -1385,6 +1392,7 @@ pub(crate) fn shp_visitor<'a>(
                     colour_word,
                     draw_state,
                     draw_decision,
+                    high_terrain,
                 );
             }
         }
@@ -1533,6 +1541,7 @@ pub(crate) fn embedded_shp_shadow_piece(
     body_instance: SpriteInstance,
     decision: crate::render::draw_state::DrawDecision,
     policy: BlitPolicy,
+    high_terrain: crate::render::locomotor_visual::HighTerrainLift,
 ) -> Option<ObjectPieceInstance> {
     if !embedded_shp_shadow_admitted(
         object,
@@ -1555,7 +1564,7 @@ pub(crate) fn embedded_shp_shadow_piece(
         body_instance.position[1] - body_entry.offset_y - carried_shadow_raise(entity),
     ];
     let lift_px = placement.map_or_else(
-        || crate::render::locomotor_visual::screen_lift_px(entity),
+        || crate::render::locomotor_visual::screen_lift_px(entity, high_terrain),
         |(_, lift)| lift,
     );
     shp_shadow_half(
@@ -2158,6 +2167,7 @@ fn emit_factory_under_door(
     colour_word: u16,
     draw_state: DrawState,
     decision: crate::render::draw_state::DrawDecision,
+    high_terrain: crate::render::locomotor_visual::HighTerrainLift,
 ) {
     key.frame = u16::from(object.is_some_and(|object| {
         crate::sim::building_art::requested_damage_state(
@@ -2197,7 +2207,16 @@ fn emit_factory_under_door(
         instance,
     });
     if let Some(shadow) = embedded_shp_shadow_piece(
-        atlas, object, entity, None, &key, entry, instance, decision, policy,
+        atlas,
+        object,
+        entity,
+        None,
+        &key,
+        entry,
+        instance,
+        decision,
+        policy,
+        high_terrain,
     ) {
         pieces.push(PlannedBuildingPieceInstance {
             kind: BuildingPieceKind::UnderDoor,
@@ -2239,6 +2258,7 @@ fn emit_building_bib(
     palette_light: crate::render::palette_light::PaletteLight,
     colour_word: u16,
     draw_state: DrawState,
+    high_terrain: crate::render::locomotor_visual::HighTerrainLift,
 ) {
     let Some(art_entry) = art_entry else {
         return;
@@ -2308,6 +2328,7 @@ fn emit_building_bib(
         instance,
         draw.decision,
         policy,
+        high_terrain,
     ) {
         pieces.push(PlannedBuildingPieceInstance {
             kind: BuildingPieceKind::BibShadow,
@@ -2662,9 +2683,10 @@ fn emit_building_anims(
         };
         let (screen_x, mut screen_y, _, _, _, mut lift_px) =
             super::overlays::anim_world_render_coords(coord);
-        let correction = crate::render::locomotor_visual::building_terrain_correction(i32::from(
-            building.position.z() as i8,
-        ));
+        let correction = crate::render::locomotor_visual::building_terrain_correction(
+            i32::from(building.position.z() as i8),
+            presented.high_terrain_lift(),
+        );
         screen_y -= correction as f32;
         lift_px += correction;
         // Original451988 copies the slot's ZAdjust even when it is zero;
@@ -2887,8 +2909,11 @@ fn emit_unit_terrain_body(
     let depth = compute_sprite_depth_params(
         input.axis.origin_y,
         input.axis.world_height,
-        ground_sort_row(entity, point[1] + anchor.offset_y + anchor.pixel_size[1])
-            + placement.map_or(0.0, |p| p.sort_lift_offset),
+        ground_sort_row(
+            entity,
+            point[1] + anchor.offset_y + anchor.pixel_size[1],
+            input.frame.high_terrain_lift(),
+        ) + placement.map_or(0.0, |p| p.sort_lift_offset),
         entity.position.z(),
     );
     let world = super::foot_depth::DepthWorld {
@@ -2900,7 +2925,12 @@ fn emit_unit_terrain_body(
         - if bridge_fudge { 16.0 } else { 0.0 };
     let shadow_z = lifted_z_adjust(
         placement.map_or_else(
-            || crate::render::locomotor_visual::screen_lift_px(entity),
+            || {
+                crate::render::locomotor_visual::screen_lift_px(
+                    entity,
+                    input.frame.high_terrain_lift(),
+                )
+            },
             |p| p.lift_px,
         ),
         -4,

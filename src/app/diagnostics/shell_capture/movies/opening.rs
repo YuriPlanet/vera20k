@@ -326,6 +326,7 @@ impl OpeningCapture {
             &state.match_state,
             &state.audio.sfx_player,
             &state.settings,
+            state.config.high_terrain_building_lift(),
         )?;
         if matches!(
             self.target,
@@ -402,6 +403,7 @@ impl OpeningCapture {
                 &state.match_state,
                 &state.audio.sfx_player,
                 &state.settings,
+                state.config.high_terrain_building_lift(),
             )?;
         }
         if self.target == OpeningTarget::RestoreUnlocked
@@ -494,6 +496,7 @@ impl OpeningCapture {
                 &state.match_state,
                 &state.audio.sfx_player,
                 &state.settings,
+                state.config.high_terrain_building_lift(),
             )?;
         }
         if self.target == OpeningTarget::LoadUnlockedWhileLocked {
@@ -542,6 +545,7 @@ impl OpeningCapture {
             &state.match_state,
             &state.audio.sfx_player,
             &state.settings,
+            state.config.high_terrain_building_lift(),
         )?;
         Ok(())
     }
@@ -725,6 +729,7 @@ impl OpeningCapture {
                     &state.match_state,
                     &state.audio.sfx_player,
                     &state.settings,
+                    state.config.high_terrain_building_lift(),
                 )?;
             }
             return Ok(());
@@ -799,6 +804,7 @@ impl OpeningCapture {
             &state.match_state,
             &state.audio.sfx_player,
             &state.settings,
+            state.config.high_terrain_building_lift(),
         )?;
         Ok(())
     }
@@ -811,6 +817,7 @@ impl OpeningCapture {
         match_state: &MatchState,
         sfx_player: &Option<SfxPlayer>,
         settings: &RetailOptionsProfile,
+        high_terrain: crate::render::locomotor_visual::HighTerrainLift,
     ) -> Result<()> {
         let facts = opening_observation(
             platform,
@@ -819,6 +826,7 @@ impl OpeningCapture {
             match_state,
             sfx_player,
             settings,
+            high_terrain,
         )?;
         if self.target == OpeningTarget::RealtimeUnlocked {
             ensure!(
@@ -1108,6 +1116,7 @@ impl OpeningCapture {
         process_assets: &ProcessAssets,
         sfx_player: &Option<SfxPlayer>,
         settings: &RetailOptionsProfile,
+        high_terrain: crate::render::locomotor_visual::HighTerrainLift,
     ) -> Result<Value> {
         ensure!(
             self.ready(platform, renderer, &frontend.screen, match_state, settings)?,
@@ -1123,7 +1132,7 @@ impl OpeningCapture {
             "locked_arrow_probe": self.lock_probe, "unlocked_arrow_probe": self.unlock_probe,
             "locked_mouse_probe": self.locked_mouse_probe,
             "unlocked_mouse_probe": self.unlocked_mouse_probe,
-            "save_restore": self.restored, "current": opening_observation(platform, renderer, frontend, match_state, sfx_player, settings)?,
+            "save_restore": self.restored, "current": opening_observation(platform, renderer, frontend, match_state, sfx_player, settings, high_terrain)?,
             "retained_radar": self.saved_radar,
             "radar_display": match_state.match_presentation.radar_anim.as_ref()
                 .map(|radar| json!({"phase": format!("{:?}", radar.phase()),
@@ -1185,6 +1194,7 @@ fn opening_observation(
     match_state: &MatchState,
     sfx_player: &Option<SfxPlayer>,
     settings: &RetailOptionsProfile,
+    high_terrain: crate::render::locomotor_visual::HighTerrainLift,
 ) -> Result<Value> {
     let sim = &match_state
         .sim_runtime
@@ -1219,7 +1229,7 @@ fn opening_observation(
                 "id": entity.stable_id(), "type": name,
                 "cell": [entity.position.rx(), entity.position.ry()],
                 "world_z": entity.position.exact_z_leptons(),
-                "anchor": crate::render::locomotor_visual::screen_position(entity),
+                "anchor": crate::render::locomotor_visual::screen_position(entity, high_terrain),
                 "voxel": entity.is_voxel(),
                 "display_layer": sim.display_layers().layer_of(entity.stable_id()).map(|layer| layer.index()),
                 "crashing": entity.crash.is_crashing(),

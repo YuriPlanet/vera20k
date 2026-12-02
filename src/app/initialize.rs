@@ -426,9 +426,6 @@ impl App {
                 log::warn!("Could not copy the installed terrain files for the map editor: {error}");
             }
             crate::map::source::set_downloaded_maps_dir(maps_dir);
-            crate::render::locomotor_visual::set_high_terrain_building_lift(
-                config.graphics.high_terrain_building_lift,
-            );
         }
         let startup_files = StartupFiles {
             config_file: GameConfig::path(),
@@ -1225,6 +1222,7 @@ impl App {
                         crate::app::persistence::intro_play::consume(config.paths.settings_dir())
                     });
                 let config = crate::app::config::Config::new(game_config);
+                let high_terrain_lift = config.high_terrain_building_lift();
                 let mut state = AppState {
                     platform: PlatformState::new(
                         window,
@@ -1242,7 +1240,9 @@ impl App {
                         live_network: None,
                         lan_service: None,
                         startup: Default::default(),
-                        sim_runtime: Default::default(),
+                        sim_runtime: crate::app::match_runtime::sim_host::SimHost::new(
+                            high_terrain_lift,
+                        ),
                         input: crate::app::input::state::MatchInputState::new(hotkey_bindings),
                         match_presentation:
                             crate::app::presentation::state::MatchPresentationState {

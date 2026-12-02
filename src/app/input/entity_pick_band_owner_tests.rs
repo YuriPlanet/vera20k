@@ -88,7 +88,11 @@ fn encounter_order(sim: &Simulation) -> Vec<u64> {
         .collect()
 }
 
-fn band(source: impl PickSource, sim: &Simulation, local_owner: Option<&str>) -> SelectionMutation {
+fn band(
+    source: impl ScreenPickSource,
+    sim: &Simulation,
+    local_owner: Option<&str>,
+) -> SelectionMutation {
     let order = encounter_order(sim);
     compute_box_selection_snapshot_with_playfield(
         source,
@@ -153,6 +157,12 @@ fn band_box_projects_its_source_once_for_all_granted_houses() {
         fn selection_control(&self) -> Option<ControlProjection<'_>> {
             self.1.set(self.1.get() + 1);
             Some(self.0.control_projection())
+        }
+    }
+
+    impl ScreenPickSource for CountedSource<'_> {
+        fn screen_position(&self, entity: &GameEntity) -> (f32, f32) {
+            crate::render::locomotor_visual::screen_position(entity, HighTerrainLift::Native)
         }
     }
 

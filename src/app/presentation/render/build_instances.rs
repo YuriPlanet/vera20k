@@ -866,6 +866,7 @@ pub(super) fn build_world_instances(
         &frontend.screen,
         match_state,
         settings,
+        config.high_terrain_building_lift(),
     );
     // Bit_Blit seeds a raw frame, and a Unit composite, from its rect clipped
     // to the view (`native_z::Z_GRADIENT_RAW_FRAME_FLAG`,
@@ -1355,6 +1356,7 @@ pub(super) fn build_ui_instances(
         match_state,
         process_assets,
         settings,
+        config.high_terrain_building_lift(),
     );
 
     let input = &match_state.input;
@@ -1561,7 +1563,7 @@ struct PlacementPreviewInstances {
 /// building ghost outside the map editor; Cell47EC90 supplies frame0, slope+2
 /// or the pending frame1. Keep one ordered stream rather than regrouping
 /// overlapping cells by admitted color. `process_assets` serves the Phobos
-/// ghost only.
+/// ghost only, and `high_terrain` places it.
 #[cfg_attr(not(feature = "phobos"), allow(unused_variables))]
 fn build_placement_preview(
     platform: &PlatformState,
@@ -1570,6 +1572,7 @@ fn build_placement_preview(
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     settings: &RetailOptionsProfile,
+    high_terrain: crate::render::locomotor_visual::HighTerrainLift,
 ) -> PlacementPreviewInstances {
     let mut out = PlacementPreviewInstances {
         cells: Vec::new(),
@@ -1615,7 +1618,14 @@ fn build_placement_preview(
     // tactical-rect gate.
     #[cfg(feature = "phobos")]
     if let Some(preview) = current.filter(|_| cursor_in) {
-        out.ghost = build_placement_ghost(renderer, frontend, match_state, process_assets, preview);
+        out.ghost = build_placement_ghost(
+            renderer,
+            frontend,
+            match_state,
+            process_assets,
+            preview,
+            high_terrain,
+        );
     }
     out
 }
@@ -1630,6 +1640,7 @@ fn build_placement_ghost(
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     preview: &crate::sim::production::BuildingPlacementPreview,
+    high_terrain: crate::render::locomotor_visual::HighTerrainLift,
 ) -> Vec<SpriteInstance> {
     let Some(rules) = crate::app::state::active_rules(frontend, match_state) else {
         return Vec::new();
@@ -1650,6 +1661,7 @@ fn build_placement_ghost(
     let Some(point) = crate::app::presentation::placement_preview::preview_screen_point(
         preview,
         object.placement_preview_offset(),
+        high_terrain,
     ) else {
         return Vec::new();
     };

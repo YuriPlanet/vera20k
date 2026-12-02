@@ -162,6 +162,7 @@ pub(crate) fn build_selection_bracket_lines(
             let color = palette[usize::from(e.place.flight_height < -4)];
             let correction = crate::render::locomotor_visual::building_terrain_correction(
                 i32::from(e.position.z() as i8),
+                frame.high_terrain_lift(),
             );
             let mut lines = building_bracket_lines(
                 [center.x, center.y, center.z],

@@ -13,6 +13,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::presentation::unit_motion::UnitMotion;
 use crate::app::types::HoverTargetKind;
 use crate::map::entities::EntityCategory;
+use crate::render::locomotor_visual::HighTerrainLift;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::InternedId;
@@ -22,6 +23,8 @@ use crate::sim::world::ControlProjection;
 
 /// Selection uses the last prepared presentation sample, not a temporary
 /// mutation of authoritative entities. Native callers/tests retain raw geometry.
+/// Where an object is drawn is [`ScreenPickSource`]'s: the type selections
+/// that read no position take any source.
 pub(crate) trait PickSource: Copy {
     fn entities(&self) -> &EntityStore;
     fn terrain(&self) -> Option<&crate::map::resolved_terrain::ResolvedTerrainGrid> {
@@ -42,9 +45,6 @@ pub(crate) trait PickSource: Copy {
     /// the band scan meets it.
     fn invisible_in_game_building(&self, _entity: &crate::sim::game_entity::GameEntity) -> bool {
         false
-    }
-    fn screen_position(&self, entity: &crate::sim::game_entity::GameEntity) -> (f32, f32) {
-        crate::render::locomotor_visual::screen_position(entity)
     }
     /// The cell's ground-list head the point picker falls back to. A bare
     /// EntityStore has no cell lists.
@@ -93,7 +93,23 @@ impl PickSource for &EntityStore {
     }
 }
 
-pub(crate) trait PickWorld: PickSource {
+/// A [`PickSource`] that knows where its objects are drawn, as the point
+/// pick, the band and the double-click read it. In play that is the
+/// presented world ([`presented`]), which places buildings on high terrain
+/// as the player's `[graphics] high_terrain_building_lift` draws them; the
+/// bare stores of the tests place them as gamemd does.
+pub(crate) trait ScreenPickSource: PickSource {
+    /// Where `entity` is drawn, in projected world pixels.
+    fn screen_position(&self, entity: &crate::sim::game_entity::GameEntity) -> (f32, f32);
+}
+#[cfg(test)]
+impl ScreenPickSource for &EntityStore {
+    fn screen_position(&self, entity: &crate::sim::game_entity::GameEntity) -> (f32, f32) {
+        crate::render::locomotor_visual::screen_position(entity, HighTerrainLift::Native)
+    }
+}
+
+pub(crate) trait PickWorld: ScreenPickSource {
     fn simulation(&self) -> &crate::sim::world::Simulation;
     /// The rules the Ground draw order reads (`Simulation::ground_draw_order`).
     fn rules(&self) -> Option<&RuleSet> {
@@ -124,6 +140,13 @@ impl PickSource for &crate::sim::world::Simulation {
         Some(self.control_projection())
     }
 }
+#[cfg(test)]
+impl ScreenPickSource for &crate::sim::world::Simulation {
+    fn screen_position(&self, entity: &crate::sim::game_entity::GameEntity) -> (f32, f32) {
+        crate::render::locomotor_visual::screen_position(entity, HighTerrainLift::Native)
+    }
+}
+#[cfg(test)]
 impl PickWorld for &crate::sim::world::Simulation {
     fn simulation(&self) -> &crate::sim::world::Simulation {
         self
@@ -137,6 +160,9 @@ pub(crate) struct PresentedWorld<'a> {
     pub unit_motion: Option<&'a UnitMotion>,
     /// [`crate::app::presentation::instances::translucent_fog_viewer`].
     pub translucent_viewer: Option<InternedId>,
+    /// Where buildings on high terrain are drawn, and so picked
+    /// ([`crate::app::config::Config::high_terrain_building_lift`]).
+    pub high_terrain: HighTerrainLift,
 }
 impl PickSource for PresentedWorld<'_> {
     fn terrain(&self) -> Option<&crate::map::resolved_terrain::ResolvedTerrainGrid> {
@@ -160,13 +186,6 @@ impl PickSource for PresentedWorld<'_> {
     fn entities(&self) -> &EntityStore {
         self.sim.entities()
     }
-    fn screen_position(&self, entity: &crate::sim::game_entity::GameEntity) -> (f32, f32) {
-        if let Some([x, y]) = self.painted_anchor(entity.stable_id()) {
-            return (x, y);
-        }
-        let (x, y) = crate::render::locomotor_visual::screen_position(entity);
-        (x, y - f32::from(entity.ion_blast_lift_pixels()))
-    }
     fn first_ground_cell_object(&self, cell: (u16, u16)) -> Option<CellObjectMember> {
         self.sim.first_ground_cell_object(cell)
     }
@@ -185,6 +204,15 @@ impl PickSource for PresentedWorld<'_> {
     }
     fn selection_control(&self) -> Option<ControlProjection<'_>> {
         Some(self.sim.control_projection())
+    }
+}
+impl ScreenPickSource for PresentedWorld<'_> {
+    fn screen_position(&self, entity: &crate::sim::game_entity::GameEntity) -> (f32, f32) {
+        if let Some([x, y]) = self.painted_anchor(entity.stable_id()) {
+            return (x, y);
+        }
+        let (x, y) = crate::render::locomotor_visual::screen_position(entity, self.high_terrain);
+        (x, y - f32::from(entity.ion_blast_lift_pixels()))
     }
 }
 impl PickWorld for PresentedWorld<'_> {
@@ -210,6 +238,7 @@ pub(crate) fn presented<'a>(
             match_state,
             sim,
         ),
+        high_terrain: config.high_terrain_building_lift(),
     }
 }
 
@@ -512,7 +541,7 @@ pub(crate) fn compute_click_selection_snapshot(
 }
 
 pub(crate) fn compute_click_selection_snapshot_with_playfield(
-    source: impl PickSource,
+    source: impl ScreenPickSource,
     encounter_order: &[u64],
     current_selection: &[u64],
     fog: Option<&FogState>,
@@ -665,7 +694,7 @@ fn first_selected_is_players(
 /// `AircraftClass::Draw_It` and the VeinholeMonster's draw (`0x0074D558`,
 /// Tiberian Sun content). Nothing outside a draw routine registers an object.
 pub(crate) fn band_rect_contains_drawn_object(
-    source: impl PickSource,
+    source: impl ScreenPickSource,
     encounter_order: &[u64],
     min_x: f32,
     min_y: f32,
@@ -808,7 +837,7 @@ pub(crate) fn compute_box_selection_snapshot(
 }
 
 pub(crate) fn compute_box_selection_snapshot_with_playfield(
-    source: impl PickSource,
+    source: impl ScreenPickSource,
     preflight_order: &[u64],
     encounter_order: &[u64],
     current_selection: &[u64],
@@ -1203,7 +1232,7 @@ pub(crate) fn compute_type_select_click_mutation_with_playfield(
 /// widen the scope to the whole map. VERA-only, reached only under the
 /// `RightClickOrders` option.
 pub(crate) fn compute_double_click_type_select_with_playfield(
-    source: impl PickSource,
+    source: impl ScreenPickSource,
     click_order: &[u64],
     screen_order: &[u64],
     fog: Option<(&FogState, &crate::map::houses::HouseAllianceMap)>,
@@ -1268,7 +1297,7 @@ pub(crate) fn compute_double_click_type_select_with_playfield(
 }
 
 pub(crate) fn compute_type_select_box_mutation_with_playfield(
-    source: impl PickSource,
+    source: impl ScreenPickSource,
     screen_order: &[u64],
     scope_order: &[u64],
     current_selection: &[u64],
@@ -1366,7 +1395,7 @@ fn matching_type_group(
 }
 
 fn entities_in_rect(
-    source: impl PickSource,
+    source: impl ScreenPickSource,
     encounter_order: &[u64],
     _fog: Option<&FogState>,
     local_owner: Option<&str>,
@@ -1534,7 +1563,7 @@ fn building_covers_cell(entities: &EntityStore, rx: u16, ry: u16) -> bool {
 /// The entity [`pick_object_at_point`] finds; a Terrain object counts as no
 /// entity.
 pub(crate) fn pick_entity_at_point<'a>(
-    source: impl PickSource,
+    source: impl ScreenPickSource,
     encounter_order: impl IntoIterator<Item = &'a u64>,
     fog: Option<&FogState>,
     local_owner: Option<&str>,
@@ -1582,7 +1611,7 @@ pub(crate) fn pick_entity_at_point<'a>(
 /// registered Terrain object whose type has `IsVeinhole=` (`+0x2B4`);
 /// VERA reaches one only through its cell.
 pub(crate) fn pick_object_at_point<'a>(
-    source: impl PickSource,
+    source: impl ScreenPickSource,
     encounter_order: impl IntoIterator<Item = &'a u64>,
     fog: Option<&FogState>,
     player: Option<InternedId>,
@@ -1807,7 +1836,10 @@ mod tests {
             crate::app::presentation::frame::PresentationFrame::of_test(sim, &rules)
         };
         let point = |sim: &Simulation, id| {
-            crate::render::locomotor_visual::screen_position(sim.entities().get(id).unwrap())
+            crate::render::locomotor_visual::screen_position(
+                sim.entities().get(id).unwrap(),
+                HighTerrainLift::Native,
+            )
         };
         let pick = |sim: &Simulation, id| {
             let (x, y) = point(sim, id);
@@ -1914,6 +1946,11 @@ mod tests {
                 false
             }
         }
+        impl ScreenPickSource for Counting<'_> {
+            fn screen_position(&self, entity: &GameEntity) -> (f32, f32) {
+                crate::render::locomotor_visual::screen_position(entity, HighTerrainLift::Native)
+            }
+        }
 
         let mut sim = Simulation::new();
         let viewer = sim.intern("viewer");
@@ -1934,8 +1971,10 @@ mod tests {
             sim: &sim,
             asked: &asked,
         };
-        let (x, y) =
-            crate::render::locomotor_visual::screen_position(sim.entities().get(1).unwrap());
+        let (x, y) = crate::render::locomotor_visual::screen_position(
+            sim.entities().get(1).unwrap(),
+            HighTerrainLift::Native,
+        );
         assert_eq!(
             pick_object_at_point(source, &[1, 2, 3], None, None, x, y, None),
             Some(CellObjectMember::Entity(1))
@@ -1959,6 +1998,8 @@ mod tests {
             fn entities(&self) -> &EntityStore {
                 self.sim.entities()
             }
+        }
+        impl ScreenPickSource for Registrations<'_> {
             fn screen_position(&self, entity: &GameEntity) -> (f32, f32) {
                 self.points[entity.stable_id() as usize - 1]
             }
@@ -2086,7 +2127,8 @@ mod tests {
         let typ = sim.intern("HTNK");
         let building_type = sim.intern("GAPOWR");
         let unit = item83_entity(1, 10, 10, viewer, typ, EntityCategory::Unit, false);
-        let (x, y) = crate::render::locomotor_visual::screen_position(&unit);
+        let (x, y) =
+            crate::render::locomotor_visual::screen_position(&unit, HighTerrainLift::Native);
         sim.entities_mut_for_test().insert(unit);
         sim.entities_mut_for_test().insert(item83_entity(
             2,
@@ -2161,7 +2203,8 @@ mod tests {
             if row["mission_only"].as_bool().unwrap() {
                 plane.seldom.mission_only.mark();
             }
-            let (x, y) = crate::render::locomotor_visual::screen_position(&plane);
+            let (x, y) =
+                crate::render::locomotor_visual::screen_position(&plane, HighTerrainLift::Native);
             entities.insert(plane);
             let result = compute_click_selection_snapshot(
                 &entities,
@@ -2269,12 +2312,16 @@ mod tests {
         // The native ForceTrack head is supplied as a parked pose here; this
         // checks its input consumers, not Drive Process completion/rendering.
         let native_position = sim.entities().get(1).unwrap().position;
-        let point =
-            crate::render::locomotor_visual::screen_position(sim.entities().get(1).unwrap());
+        let point = crate::render::locomotor_visual::screen_position(
+            sim.entities().get(1).unwrap(),
+            HighTerrainLift::Native,
+        );
         assert_eq!(pick(&sim, point), Some(1));
         sim.entity_mut_for_test(1).unwrap().position = sim.entities().get(2).unwrap().position;
-        let old_point =
-            crate::render::locomotor_visual::screen_position(sim.entities().get(1).unwrap());
+        let old_point = crate::render::locomotor_visual::screen_position(
+            sim.entities().get(1).unwrap(),
+            HighTerrainLift::Native,
+        );
         assert_eq!(
             pick(&sim, old_point),
             Some(2),

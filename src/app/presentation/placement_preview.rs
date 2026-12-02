@@ -253,6 +253,7 @@ impl PlacementPreviewArt {
 pub(crate) fn preview_screen_point(
     preview: &BuildingPlacementPreview,
     offset: [i32; 3],
+    high_terrain: crate::render::locomotor_visual::HighTerrainLift,
 ) -> Option<(f32, f32)> {
     let anchor = (preview.rx, preview.ry);
     let level = preview
@@ -272,8 +273,10 @@ pub(crate) fn preview_screen_point(
         z,
     );
     let (sx, sy) = crate::util::lepton::absolute_leptons_to_screen(center.x, center.y, center.z);
-    let correction =
-        crate::render::locomotor_visual::building_terrain_correction(i32::from(level as i8));
+    let correction = crate::render::locomotor_visual::building_terrain_correction(
+        i32::from(level as i8),
+        high_terrain,
+    );
     Some((
         sx + offset[0] as f32,
         sy + offset[1] as f32 - correction as f32,

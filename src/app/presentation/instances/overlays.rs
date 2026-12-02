@@ -304,9 +304,10 @@ pub(crate) fn anim_screen_point(
     let anim_coord = frame.anim_coord(id)?;
     let (center_x, mut center_y, rx, ry, _, mut lift_px) = anim_world_render_coords(anim_coord);
     if let Some(building) = anim.building_slot().and_then(|(id, _)| frame.object(id)) {
-        let correction = crate::render::locomotor_visual::building_terrain_correction(i32::from(
-            building.position.z() as i8,
-        ));
+        let correction = crate::render::locomotor_visual::building_terrain_correction(
+            i32::from(building.position.z() as i8),
+            frame.high_terrain_lift(),
+        );
         center_y -= correction as f32;
         lift_px += correction;
     }

@@ -252,6 +252,7 @@ pub(super) fn emit_model_unit(
     draw: ModelUnitDraw<'_>,
     shadow: Option<ModelShadowDraw>,
     pieces: &mut Vec<ObjectPieceInstance>,
+    high_terrain: crate::render::locomotor_visual::HighTerrainLift,
 ) {
     let ramp = crate::app::state::active_rules(state.frontend, state.match_state)
         .and_then(|rules| super::model_art::model_ramp(rules, draw.house));
@@ -282,9 +283,18 @@ pub(super) fn emit_model_unit(
         bottom + draw.dock_depth_y_offset,
         draw.z,
         draw.lift_correction,
+        high_terrain,
     );
     if let Some(shadow) = shadow {
-        emit_model_shadow(state, declared, draw.entity, shadow, depth, pieces);
+        emit_model_shadow(
+            state,
+            declared,
+            draw.entity,
+            shadow,
+            depth,
+            pieces,
+            high_terrain,
+        );
     }
     // The drawn rectangle is the composite's, so the sinking waterline is
     // captured from it as from the voxel composite's (`0x0073BEA4`).
@@ -365,6 +375,7 @@ fn emit_model_shadow(
     shadow: ModelShadowDraw,
     body_depth: f32,
     pieces: &mut Vec<ObjectPieceInstance>,
+    high_terrain: crate::render::locomotor_visual::HighTerrainLift,
 ) {
     let request = ModelShadow {
         model: Arc::clone(declared),
@@ -396,6 +407,7 @@ fn emit_model_shadow(
             bottom,
             entity.position.z(),
             lift_correction,
+            high_terrain,
         ),
         ShadowDepth::Ground => {
             compute_sprite_depth(&state.match_state.match_presentation, bottom, 0)
