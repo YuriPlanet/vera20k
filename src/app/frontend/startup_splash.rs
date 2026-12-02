@@ -134,11 +134,8 @@ impl VisibleHold {
 
 pub(crate) struct StartupSplashPresentation {
     texture: BatchTexture,
-    /// The text, drawn over the art at the window's resolution.
+    /// The text in composition pixels, drawn over the art at the current surface size.
     lines: Vec<SplashLine>,
-    /// Where the composition sits in the window, and its width there.
-    placement: RectPx,
-    composition_width: u32,
     hold: VisibleHold,
 }
 
@@ -166,7 +163,7 @@ impl StartupSplashPresentation {
             "startup splash requires a non-zero client size"
         );
 
-        let ([width, height], placement) = splash_placement(client_width, client_height);
+        let ([width, height], _) = splash_placement(client_width, client_height);
         let rgba =
             compose_startup_splash(assets, width as usize, height as usize, yr_original_style)?;
         let lines = splash_lines(csf, font, width as i32, height as i32);
@@ -174,22 +171,20 @@ impl StartupSplashPresentation {
         Ok(Self {
             texture,
             lines,
-            placement,
-            composition_width: width,
             hold: VisibleHold::default(),
         })
     }
 
     /// The text's glyphs at the window's resolution: each line keeps its
     /// composition position, scaled with the art onto the window.
-    fn text_instances(&self, font: &BitFont) -> Vec<SpriteInstance> {
-        let scale = self.placement.w as f32 / self.composition_width as f32;
+    fn text_instances(&self, font: &BitFont, placement: RectPx) -> Vec<SpriteInstance> {
+        let scale = placement.w as f32 / self.texture.width as f32;
         let mut instances = Vec::new();
         for line in &self.lines {
             instances.extend(font.build_text(
                 &line.text,
-                self.placement.x as f32 + line.x as f32 * scale,
-                self.placement.y as f32 + line.y as f32 * scale,
+                placement.x as f32 + line.x as f32 * scale,
+                placement.y as f32 + line.y as f32 * scale,
                 scale,
                 0.0,
                 TEXT_TINT,
@@ -232,7 +227,9 @@ pub(crate) fn render_and_present(
             label: Some("Retail Startup Splash"),
         });
     let draws = splash.map(|splash| {
-        let placement = splash.placement;
+        // The window can enter fullscreen while the startup logo is playing.
+        // Fit both art and text to the surface this pass actually presents.
+        let (_, placement) = splash_placement(gpu.config().width, gpu.config().height);
         let art = SpriteInstance {
             position: [placement.x as f32, placement.y as f32],
             size: [placement.w as f32, placement.h as f32],
@@ -248,7 +245,7 @@ pub(crate) fn render_and_present(
             },
             TexturedDraw {
                 texture: font.atlas(),
-                instances: splash.text_instances(font),
+                instances: splash.text_instances(font, placement),
             },
         ]
     });
