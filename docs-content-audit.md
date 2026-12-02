@@ -35,6 +35,7 @@
 - 术语表统一：德语 399 处（`Staffel`→`Relay-Server`、`Bewegungsapparat`→`Locomotor`、`Häkchen`→`Tick`、`Veranstaltung`→`Ereignis`、`Unterschrift`→`Signatur`、`Repräsentantenhaus`→`Haus` 等），中文 742 处（零售／库存／股票→原版、客串／浮雕→图标、接力→中继、刻度→tick、播放器／球员→玩家、计算机房→电脑阵营 等）；代码跨度内不动。
 - 德文分号大小写：119 篇 652 处句中小写。
 - 第三轮术语与分号：德语 9 篇（`Staaten`→`Zustände`、`pro Rahmen`→`pro Frame`、5 处分号后非名词小写），中文 9 篇（`技术类型`→`TechnoType`）。
+- 第九十二轮：同时处理 `ares-building-house-hooks.md` 与 `ares-bugfixes.md`——前者重写全部正文（`基本计划`→基地计划、`定制基础`→自定义地基、`频段`→框选、`观战者脱衣舞`→观战者条带、`空实习警卫`→空受训者守卫、`未设计`→未配工程师），并把 240 行表格的处置列统一为“已移植/先前已移植/等价/不适用/残留”；后者 109 行表格逐行重译（原先 4 列中 3 列仍是英文或半英文），表头改为中文，状态词统一。两页钩子与地址列已逐行核对与英文一致。指标：建筑/阵营钩子页 12→6（地址 473 个全对齐），缺陷修复页 11→4。
 - 第九十一轮：同时整页重写 `npatch.md` 与 `ares-side-defaults.md`——前者修正“座舱盖/读数器/门/积极的限制/移动设备/本地班级入学”等误译，“构建功能”统一为“构建特性”；后者把全页 `side` 的错误译法（“面/侧面/一方/边”）统一为**阵营**，`chrome` 从“镀铬”改“边框”、`score` 从“乐谱/得分”改“结算”、`band` 从“乐队”改“条带”，并补全表格中截断成“后面”的一行（通用空投，位于国家层之后）。指标：NPatch 页 11→4，第四阵营页 11→4。
 - 第九十轮：同时整页重写 `phobos-building-type-selectable.md` 与 `ra2-mode.md`——前者标题“为建筑物选择可选的 Phobos 类型”改为“可选的 Phobos 建筑类型选择”，纠正“本机站点/种子/两只分支/水龙头（tap）”等误译，保留 `0x00465D40` 与 `Is1x1AndUndeployable` 的因果；后者把“播放红警 2”“在线的”“研磨机”“弹药点”“已知的差距”等改顺，补回漏译的“全部开启该模式的玩家可一起对战”。指标：建筑类型选择页 12→3，RA2 模式页 11→4。
 - 第八十九轮：同时整页重写 `ares-country-paradrop.md` 与 `ares-reverse-engineering.md`——前者修正“天篷/座舱盖/吸气剂/推迟”等误译，表头“分辨率”改为“解析”，理清 Valueable 与 `<default>` 的语义、载机与伞盖的三层回退；后者把“产生现金”改为“产出资金”、`grinder` 统一为“粉碎机”、“普特拒绝”还原为 `Put` 拒绝、“标签”改为触发器标签，钩子表“标准答案”改“原版答案”。指标：空投页 12→5，逆向工程页 12→2。
@@ -342,10 +343,10 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 ### 015 · `docs/zh-CN/ares-bugfixes.md`
 **⚠ 需复核** · 中文 · translation
 
-- 标题：可选的Ares游戏错误修复
+- 标题：可选的 Ares 玩法缺陷修复
 - 源文：`docs/ares-bugfixes.md`
 - 需复核：
-  - 16 段疑似残留英文正文：| gamemd hook | Ares.dll | What Ares changes | Status |
+  - 6 段疑似残留英文正文：| `0x534F89`, `0x5C9A6E`, `0x5FDDA4`, `0x615BD3`, `0x6BB9DD`, `0x720A61`, `0x720C42`, `0x720DE8`, `0
 - 说明：
   - 机器译；语义未逐句人工确认
 - 人工阅读发现：
@@ -426,13 +427,13 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 ### 021 · `docs/zh-CN/ares-building-house-hooks.md`
 **⚠ 需复核** · 中文 · translation
 
-- 标题：可选的Ares建筑、阵营、步兵和 SWType 钩子
+- 标题：可选的 Ares 建筑、阵营、步兵与 SWType 钩子
 - 源文：`docs/ares-building-house-hooks.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
   - 第 1 个代码块内容与源文不同
   - 译文缺少行内代码：`ai_team_creation`
-  - 106 段疑似残留英文正文：| `43CA80` | BuildingClass_ReceivedRadioCommand_DockUnloadCell | `10014540` | 早已移植 |
+  - 66 段疑似残留英文正文：| `43CA80` | BuildingClass_ReceivedRadioCommand_DockUnloadCell | `10014540` | 先前已移植 |
 - 说明：
   - 机器译；语义未逐句人工确认
   - 标题与源文相同（可能是术语/专名）：building/hooks.cpp、building/hooks.foundation.cpp、house/hooks.baseplan.cpp、house/hooks.cpp
@@ -4546,7 +4547,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/Networking.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`, so each player reaches the other only `、`. Run the guest with`、`, then the host with`、`and the guest with`
+  - 译文缺少行内代码：`, so each player reaches the other only `、`, then the host with`、`. Run the guest with`、`and the guest with`
   - 译文缺少源文链接目标：../services/relay/README.md、../tools/spawn/README.md、wasm-net.en.md#lan-wasm-lan
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -4592,7 +4593,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/Networking.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`, so each player reaches the other only `、`. Run the guest with`、`, then the host with`、`and the guest with`
+  - 译文缺少行内代码：`, so each player reaches the other only `、`, then the host with`、`. Run the guest with`、`and the guest with`
   - 译文缺少源文链接目标：../services/relay/README.md、../tools/spawn/README.md、wasm-net.en.md#lan-wasm-lan
   - 1 段疑似残留英文正文：| Shared reliable send queue, retransmission and response-time history | `net::reliable` |
 - 说明：
