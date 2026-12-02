@@ -611,7 +611,7 @@ pub(crate) fn finish_fresh_scenario_read(state: &mut AppState, mut result: init:
         crate::app::App::start_fullscreen_movie(
             state,
             &movie,
-            crate::app::frontend::fullscreen_movie::MovieReturn::CampaignLoaded(Box::new(result)),
+            crate::app::shell_movies_credits::MovieReturn::CampaignLoaded(Box::new(result)),
         );
     } else {
         apply_map_load_result(state, result);

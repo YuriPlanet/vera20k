@@ -13,8 +13,10 @@ use anyhow::Result;
 
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::shell_capture::PresentedShell;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::main_menu_shell_render as main_menu;
 use crate::app::frontend::menu_page_render::{PanelStatic, paint_panel_statics};
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_pass::{
     ShellComposition, TexturedDraw, encode_shell_pass, software_cursor,
 };
@@ -32,6 +34,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
+use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::shell_wol::WolPage;
 use crate::app::shell_wol::WolVisit;
 use crate::app::state::PlatformState;
@@ -351,6 +354,8 @@ pub(crate) fn render_wol_page(
     renderer: &RendererState,
     frontend: &mut FrontendState,
     maps: &Maps,
+    movie_player: &MoviePlayer<MovieReturn>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -1047,6 +1052,8 @@ pub(crate) fn render_wol_page(
                 platform,
                 renderer,
                 frontend,
+                movie_player,
+                movies,
                 match_state,
                 settings,
                 saved_games,

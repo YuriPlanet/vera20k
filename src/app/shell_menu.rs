@@ -16,6 +16,8 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use super::{App, AppState};
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_layout;
 use crate::app::frontend::shell_transition;
 use crate::app::frontend::state::FrontendState;
@@ -27,6 +29,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
+use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::strings::Strings;
 use crate::ui::main_menu_dialogs::{OptionsDialogState, shell_menu};
 use crate::ui::shell::controller::gui_input;
@@ -41,6 +44,8 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         maps: &Maps,
+        movie_player: &MoviePlayer<MovieReturn>,
+        movies: &MoviesPage,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -54,7 +59,13 @@ impl App {
             || !event.state.is_pressed()
             || event.repeat
             || frontend.shell_message_box.is_some()
-            || shell_transition::current_shell_slide_target(frontend, match_state).is_none()
+            || shell_transition::current_shell_slide_target(
+                frontend,
+                movie_player,
+                movies,
+                match_state,
+            )
+            .is_none()
             || !Self::page_leaves_escape(
                 renderer,
                 frontend,
@@ -333,6 +344,8 @@ impl App {
         match answer {
             0 => match shell_transition::current_shell_slide_target(
                 &state.frontend,
+                &state.movie_player,
+                &state.movies,
                 &state.match_state,
             ) {
                 Some(kind) => {

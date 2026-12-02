@@ -6,10 +6,12 @@
 
 use anyhow::Result;
 
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::main_menu_shell_render::{self as main_menu, push_list_backing};
 use crate::app::frontend::menu_page_render::{
     FamilyFrame, FamilyPage, encode_family_page, family_art_ready, page_panel_state,
 };
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_layout;
 use crate::app::frontend::shell_pass::TexturedDraw;
 use crate::app::frontend::shell_transition::ShellSlideKind;
@@ -19,6 +21,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
+use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
@@ -286,6 +289,8 @@ pub(crate) fn render_campaign_page(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<MovieReturn>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -302,6 +307,8 @@ pub(crate) fn render_campaign_page(
             platform,
             renderer,
             frontend,
+            movie_player,
+            movies,
             match_state,
             strings,
             settings,
@@ -440,6 +447,8 @@ pub(crate) fn render_campaign_page(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         strings,
         settings,
@@ -457,6 +466,8 @@ fn render_catalog(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<MovieReturn>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -601,6 +612,8 @@ fn render_catalog(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         strings,
         settings,

@@ -32,6 +32,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 
 use crate::app::PlatformState;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -830,10 +832,12 @@ pub(crate) fn start_failed_text(title: &str) -> String {
 /// mod has passed, and a mod that is not in use, or a VERARULES.INI that is
 /// no longer read, is explained. Returns when to
 /// look again while that is still to come.
-pub(crate) fn poll(
+pub(crate) fn poll<R>(
     platform: &PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -850,6 +854,8 @@ pub(crate) fn poll(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         settings,
         saved_games,

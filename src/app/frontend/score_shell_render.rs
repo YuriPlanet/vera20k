@@ -17,10 +17,12 @@
 use anyhow::Result;
 use vera20k_gui::Prop;
 
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::main_menu_shell_render::{self as main_menu, shell_reveal_path_a};
 use crate::app::frontend::menu_page_render::{
     FamilyFrame, encode_family_page, family_art_ready, page_panel_state, page_tree,
 };
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_pass::TexturedDraw;
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::skirmish_shell_render::gui_paint::{GuiStyle, PageArt, paint_gui_into};
@@ -30,6 +32,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
+use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::render::hud_paint::{HudPaint, Material};
@@ -77,6 +80,8 @@ pub(crate) fn render_score_page(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<MovieReturn>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -299,6 +304,8 @@ pub(crate) fn render_score_page(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         strings,
         settings,

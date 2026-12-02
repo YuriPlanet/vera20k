@@ -5,6 +5,8 @@
 //! so at a larger Sidebar size (Options) the shell grows with the sidebar and
 //! its column covers the battle's.
 
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::dialog_page::InGameDialog;
 use crate::app::input::ime::ImeState;
@@ -13,6 +15,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
+use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
@@ -583,6 +586,8 @@ pub(super) fn render_in_game_shell_frame(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<MovieReturn>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
@@ -594,6 +599,8 @@ pub(super) fn render_in_game_shell_frame(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         settings,
         saved_games,
@@ -661,6 +668,8 @@ pub(super) fn render_shell_frame(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<MovieReturn>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
@@ -722,6 +731,8 @@ pub(super) fn render_shell_frame(
             platform,
             renderer,
             frontend,
+            movie_player,
+            movies,
             match_state,
             settings,
             saved_games,

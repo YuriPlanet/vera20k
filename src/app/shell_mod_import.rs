@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::state::ShellMessageBoxPurpose;
 use crate::app::mod_import_picker;
 use crate::i18n::{tr, tr_fill};
@@ -1039,6 +1040,7 @@ impl App {
         renderer: &RendererState,
         diag: &DiagnosticsState,
         frontend: &mut FrontendState,
+        movies: &MoviesPage,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -1084,7 +1086,13 @@ impl App {
             Prepared::Append { folder, files } => Ok((folder, Some(files.publish()?))),
         }) {
             Ok((folder, Some(count))) => {
-                Self::select_installed_mod(platform.game_config(), saved_games, frontend, &folder);
+                Self::select_installed_mod(
+                    platform.game_config(),
+                    saved_games,
+                    frontend,
+                    movies,
+                    &folder,
+                );
                 Self::mod_import_notice(
                     &platform.window,
                     renderer,
@@ -1103,6 +1111,7 @@ impl App {
                 renderer,
                 diag,
                 frontend,
+                movies,
                 match_state,
                 process_assets,
                 strings,
@@ -1131,6 +1140,7 @@ impl App {
         renderer: &RendererState,
         diag: &DiagnosticsState,
         frontend: &mut FrontendState,
+        movies: &MoviesPage,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -1146,7 +1156,13 @@ impl App {
         if let Some(config) = platform.game_config() {
             let _ = crate::app::mods::ensure_mod_id(&config.paths.mods_dir().join(&folder));
         }
-        Self::select_installed_mod(platform.game_config(), saved_games, frontend, &folder);
+        Self::select_installed_mod(
+            platform.game_config(),
+            saved_games,
+            frontend,
+            movies,
+            &folder,
+        );
         let selected = Self::mods_selected(&frontend.shell_controller);
         if play && frontend.mods.switch_to(selected).is_some() {
             Self::answer_mod_restart(

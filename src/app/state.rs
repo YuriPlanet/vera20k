@@ -7,6 +7,8 @@
 //! architecture guards keep unrelated flat fields from returning.
 
 use super::OverlayTypeRegistry;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::shell_route::ShellRoute;
 
 mod platform;
@@ -56,6 +58,13 @@ pub(crate) struct AppState {
     /// The maps the menus offer: the scenario catalog, the game types, the
     /// online map library and the map pictures.
     pub(crate) maps: crate::app::maps::Maps,
+    /// The full-screen movie that plays, and its caller's return.
+    pub(crate) movie_player: crate::app::frontend::fullscreen_movie::MoviePlayer<
+        crate::app::shell_movies_credits::MovieReturn,
+    >,
+    /// Movies & Credits' movie list and its retained row, and the credits
+    /// roll.
+    pub(crate) movies: crate::app::frontend::movies_page::MoviesPage,
 }
 
 /// Drop app-owned scenario-exit runtime and failure modal after a successful world replacement.
@@ -151,10 +160,12 @@ pub(crate) fn sync_cursor_space(
 /// The main menu at rest, where a box may ask or tell the player
 /// something: its page takes input (not sliding, no movie, page or error
 /// over it), past the splash, with no dialog.
-pub(crate) fn main_menu_at_rest(
+pub(crate) fn main_menu_at_rest<R>(
     platform: &PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &crate::app::frontend::state::FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &crate::app::match_runtime::state::MatchState,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     saved_games: &crate::app::saved_games_page::SavedGamesPage,
@@ -166,6 +177,8 @@ pub(crate) fn main_menu_at_rest(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         settings,
         saved_games,

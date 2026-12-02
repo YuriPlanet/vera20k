@@ -4,6 +4,7 @@ use super::{App, AppState, GameScreen, Instant, ModifiersState};
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::session::SessionMode;
@@ -14,6 +15,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 
@@ -313,6 +315,7 @@ impl App {
         renderer: &RendererState,
         diag: &DiagnosticsState,
         frontend: &mut FrontendState,
+        movie_player: &mut MoviePlayer<MovieReturn>,
         match_state: &mut MatchState,
         strings: &Strings,
         settings: &RetailOptionsProfile,
@@ -325,6 +328,7 @@ impl App {
         Self::sync_window_movies(
             platform,
             frontend,
+            movie_player,
             match_state.session_mode(),
             &mut match_state.match_presentation,
         );
@@ -383,14 +387,16 @@ impl App {
     fn sync_window_movies(
         platform: &PlatformState,
         frontend: &mut FrontendState,
+        movie_player: &mut MoviePlayer<MovieReturn>,
         session: SessionMode,
         presentation: &mut MatchPresentationState,
     ) {
         if !platform.focus.movie_activity(None).runs() {
             frontend.main_menu_movie_clock.pause();
         }
-        if let Some(movie) = frontend.fullscreen_movie.as_mut() {
-            movie.sync_window(platform, session);
+        if let Some(return_to) = movie_player.return_to() {
+            let activity = return_to.activity(platform, session);
+            movie_player.follow_window(activity);
         }
         crate::app::radar_movie::sync_activity(platform, session, presentation);
     }
@@ -400,6 +406,7 @@ impl App {
     pub(super) fn set_window_hidden(
         platform: &mut PlatformState,
         frontend: &mut FrontendState,
+        movie_player: &mut MoviePlayer<MovieReturn>,
         session: SessionMode,
         presentation: &mut MatchPresentationState,
         hidden: bool,
@@ -407,7 +414,7 @@ impl App {
         if !platform.focus.visibility_edge(hidden) {
             return;
         }
-        Self::sync_window_movies(platform, frontend, session, presentation);
+        Self::sync_window_movies(platform, frontend, movie_player, session, presentation);
         if !hidden {
             platform.window.request_redraw();
         }
@@ -1242,7 +1249,7 @@ impl App {
             Self::start_fullscreen_movie(
                 state,
                 &movie,
-                crate::app::frontend::fullscreen_movie::MovieReturn::CampaignResult(Box::new(
+                crate::app::shell_movies_credits::MovieReturn::CampaignResult(Box::new(
                     destination,
                 )),
             );

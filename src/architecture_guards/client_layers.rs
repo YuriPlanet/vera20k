@@ -98,8 +98,9 @@ enum Layer {
     /// One-job owners and shared vocabulary: settings, diagnostics, the
     /// platform and the OS glue it holds or calls (the quit guard, the macOS
     /// pointer), renderer, audio runtime, strings, process assets, rules
-    /// parts, the process leaves, mods, maps, the movie player, shell layout,
-    /// multiplayer, `types.rs` and the browser glue.
+    /// parts, the process leaves, mods, maps, the movie player, the credits
+    /// roll and the Movies & Credits page's state, shell layout, multiplayer,
+    /// `types.rs` and the browser glue.
     Leaf,
     /// `render/` and the browser GPU files it calls.
     Render,
@@ -138,8 +139,10 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/frame.rs", Layer::Entry),
     ("app/frontend/", Layer::Pages),
     ("app/frontend/cncnet_spawn.rs", Layer::Services),
+    ("app/frontend/credits_roll.rs", Layer::Leaf),
     ("app/frontend/fullscreen_movie.rs", Layer::Leaf),
     ("app/frontend/launch.rs", Layer::Entry),
+    ("app/frontend/movies_page.rs", Layer::Leaf),
     ("app/frontend/quit_cascade.rs", Layer::Navigation),
     ("app/frontend/shell_layout.rs", Layer::Leaf),
     ("app/frontend/shell_pass.rs", Layer::Leaf),
@@ -519,8 +522,6 @@ const LAYER_PINS: &[(&str, Layer, usize)] = &[
     ("app/frontend/campaign_score_shell_render.rs", Layer::Entry, 2),
     ("app/frontend/campaign_score_shell_render.rs", Layer::Navigation, 1),
     ("app/frontend/campaign_shell_render.rs", Layer::Entry, 2),
-    ("app/frontend/fullscreen_movie.rs", Layer::Entry, 4),
-    ("app/frontend/fullscreen_movie.rs", Layer::Match, 1),
     ("app/frontend/load_saved_game_render.rs", Layer::Entry, 2),
     ("app/frontend/main_menu_shell_render.rs", Layer::Entry, 5),
     ("app/frontend/main_menu_shell_render.rs", Layer::Navigation, 4),
@@ -690,7 +691,7 @@ const LAYER_PINS: &[(&str, Layer, usize)] = &[
     ("app/match_runtime/deferred_effects.rs", Layer::Entry, 1),
     ("app/match_runtime/deferred_effects.rs", Layer::Input, 1),
     ("app/match_runtime/narrative_sync.rs", Layer::Entry, 7),
-    ("app/match_runtime/narrative_sync.rs", Layer::Pages, 2),
+    ("app/match_runtime/narrative_sync.rs", Layer::Pages, 3),
     ("app/match_runtime/narrative_sync.rs", Layer::Presentation, 3),
     ("app/match_runtime/narrative_sync.rs", Layer::Services, 3),
     ("app/match_runtime/network_failure.rs", Layer::Entry, 2),
@@ -787,7 +788,7 @@ const LAYER_PINS: &[(&str, Layer, usize)] = &[
     ("app/shell_menu.rs", Layer::Navigation, 2),
     ("app/shell_mod_import.rs", Layer::Entry, 3),
     ("app/shell_mods.rs", Layer::Entry, 7),
-    ("app/shell_movies_credits.rs", Layer::Entry, 5),
+    ("app/shell_movies_credits.rs", Layer::Entry, 9),
     ("app/shell_movies_credits.rs", Layer::Navigation, 1),
     ("app/shell_network_setup.rs", Layer::Entry, 7),
     ("app/shell_network_setup.rs", Layer::Navigation, 2),

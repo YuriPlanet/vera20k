@@ -10,19 +10,23 @@ use std::sync::Arc;
 use super::{App, AppState};
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::frontend::credits_roll::{
-    CreditsInput, CreditsReturn, CreditsRoll, CreditsRollSession, CreditsViewport,
+    CreditsReturn, CreditsRoll, CreditsRollSession, CreditsViewport,
 };
-use crate::app::frontend::fullscreen_movie::{FullscreenMovie, MovieReturn, movie_stem};
+use crate::app::frontend::fullscreen_movie::{FullscreenMovie, MoviePlayer, movie_stem};
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::state::FrontendState;
+use crate::app::match_runtime::session::SessionMode;
 use crate::app::match_runtime::state::MatchState;
+use crate::app::movie_playback::MovieActivity;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::shell_main_menu::ClientStep;
 use crate::app::shell_route::ShellRoute;
+use crate::app::state::PlatformState;
 use crate::app::ui_sound::UiSounds;
 use crate::render::gpu::GpuContext;
 use crate::ui::movies_credits_shell::{
     MOVIE_LIST_DIALOG, MOVIES_CREDITS_PAGE, MovieCatalog, MoviesCreditsAction, family_list_node,
-    family_list_selected, retained_movie_row,
+    family_list_selected,
 };
 use crate::ui::shell::controller::DialogController;
 use winit::keyboard::ModifiersState;
@@ -33,6 +37,52 @@ const CREDITS_FILE: &str = "CREDITSMD.TXT";
 const CREDITS_THEME: &str = "CREDITS";
 /// Set_Score_Volume(0.4f) at `0x004C42C3` when ScoreVolume is exactly 0.
 const CREDITS_SILENT_SCORE_VOLUME: f32 = 0.4;
+
+/// The continuation owned by Play_Movie's caller: what the
+/// [`MoviePlayer`] hands back when the clip ends.
+pub(crate) enum MovieReturn {
+    /// `Init_Game` presents the startup splash next (`0x0052C5F3`).
+    StartupLogo,
+    /// `0x0052CB50` draws the empty shell backdrop next; the main menu's
+    /// first paint follows.
+    StartupIntro,
+    /// State `0xD` (Sneak Peeks) sets state 4: Movies & Credits `0x101`.
+    MoviesAndCredits,
+    /// State `0xE` stays in place: the movie list `0x129` reopens.
+    MovieList,
+    /// Start_Scenario683AB0 continues into ReadScenario after the selected
+    /// Intro/Brief finishes, is skipped, is unavailable, or fails to decode.
+    CampaignStart(Box<crate::app::loading::pump::LoadingRequest>),
+    /// Basic.Action plays after ReadScenario, before tactical video mode and
+    /// scenario timing begin (StartScenario683D9C..683DB6).
+    CampaignLoaded(Box<crate::app::loading::init::MapLoadResult>),
+    /// TAction10's5BF260 call returns to the same tactical world. The shared
+    /// fullscreen owner holds media/audio; the screen gate stops new frames.
+    RunningScenario,
+    /// Victory685928 plays Basic.Win before its score/SkipScore destination.
+    /// EOF, Escape, missing media and decode failure all resume that outcome.
+    CampaignResult(Box<crate::app::match_runtime::scenario_exit::ScenarioExitDestination>),
+    /// A won campaign mission's PostScore/PreMapSelect/FinalMovie
+    /// (`0x00685928..0x006859E9`) continues its victory tail.
+    CampaignVictory(Box<crate::app::campaign_victory::CampaignVictory>),
+    /// A lost campaign mission's Lose movie (`0x00686073`) returns to the
+    /// empty backdrop and the `TXT_TO_REPLAY` prompt.
+    CampaignDefeat(Box<crate::app::campaign_defeat::CampaignDefeat>),
+}
+
+impl MovieReturn {
+    /// How the clip follows the window: the shell's own clips as outside a
+    /// match, a campaign or trigger clip as the match `session` does on
+    /// focus loss.
+    pub(crate) fn activity(&self, platform: &PlatformState, session: SessionMode) -> MovieActivity {
+        match self {
+            Self::StartupLogo | Self::StartupIntro | Self::MoviesAndCredits | Self::MovieList => {
+                platform.focus.movie_activity(None)
+            }
+            _ => platform.focus.movie_activity(Some(session)),
+        }
+    }
+}
 
 impl App {
     /// The shell dialog being left is destroyed (child `0x71A` with it)
@@ -53,9 +103,9 @@ impl App {
     }
 
     /// State 4: create Movies & Credits `0x101`.
-    pub(super) fn open_movies_credits_page(frontend: &mut FrontendState) {
+    pub(super) fn open_movies_credits_page(frontend: &mut FrontendState, movies: &mut MoviesPage) {
         Self::destroy_current_shell_dialog(frontend);
-        frontend.movie_list = None;
+        movies.close_list();
         let dialog = MOVIES_CREDITS_PAGE.dialog;
         Self::show_shell_page(frontend, ShellRoute::MoviesAndCredits, dialog);
     }
@@ -66,6 +116,7 @@ impl App {
     pub(super) fn handle_movies_credits_action(
         gpu: &GpuContext,
         frontend: &mut FrontendState,
+        movies: &mut MoviesPage,
         options_profile: &RetailOptionsProfile,
         action: MoviesCreditsAction,
     ) -> Option<ClientStep> {
@@ -80,7 +131,7 @@ impl App {
                 })))
             }
             MoviesCreditsAction::PlayMovies => {
-                Self::open_movie_list(gpu, frontend, options_profile);
+                Self::open_movie_list(gpu, frontend, movies, options_profile);
                 None
             }
             MoviesCreditsAction::ViewCredits => {
@@ -101,13 +152,13 @@ impl App {
     pub(super) fn open_movie_list(
         gpu: &GpuContext,
         frontend: &mut FrontendState,
+        movies: &mut MoviesPage,
         options_profile: &RetailOptionsProfile,
     ) {
         Self::destroy_current_shell_dialog(frontend);
-        let rows = options_profile.unlocked_movies(MovieCatalog::for_launch());
-        frontend.movie_list = Some(rows);
+        movies.open_list(options_profile.unlocked_movies(MovieCatalog::for_launch()));
         Self::show_shell_page(frontend, ShellRoute::MovieList, MOVIE_LIST_DIALOG);
-        Self::movie_list_sync(gpu, frontend, options_profile.wide_main_menu());
+        Self::movie_list_sync(gpu, frontend, movies, options_profile.wide_main_menu());
     }
 
     /// Binds the controller to the page and keeps its list `0x744`, the
@@ -116,20 +167,20 @@ impl App {
     fn movie_list_sync(
         gpu: &GpuContext,
         frontend: &mut FrontendState,
+        movies: &MoviesPage,
         wide_main_menu: bool,
     ) -> crate::ui::movies_credits_shell::MovieListLayout {
         let layout = crate::app::frontend::shell_layout::movie_list_layout(gpu, wide_main_menu);
-        let retained = frontend.movie_list_selection;
         let controller = &mut frontend.shell_controller;
         controller.ensure_active(MOVIE_LIST_DIALOG);
         controller.set_scale(layout.page.scale);
-        if let Some(rows) = frontend.movie_list.as_ref() {
+        if let Some((rows, retained)) = movies.list_rows() {
             // The buttons and the prompt first: the list's id counts as built.
             if let Some(root) = controller.root_in(MOVIE_LIST_DIALOG) {
                 let nodes = crate::ui::movies_credits_shell::movie_list_nodes;
                 crate::ui::shell::page::ensure_built(controller.gui_mut(), root, nodes);
             }
-            let list = (rows.len(), retained_movie_row(rows, retained), 0);
+            let list = (rows, retained, 0);
             if let Some(node) = family_list_node(controller, MOVIE_LIST_DIALOG, layout.list, list) {
                 // Its rows draw top-left (`Shell__DrawTextAligned`, flags 0).
                 let gui = controller.gui_mut();
@@ -162,13 +213,14 @@ impl App {
     pub(super) fn handle_movie_list_mouse(
         gpu: &GpuContext,
         frontend: &mut FrontendState,
+        movies: &mut MoviesPage,
         match_state: &MatchState,
         sounds: &mut UiSounds,
         wide_main_menu: bool,
         down: Option<bool>,
     ) -> Option<ClientStep> {
         use crate::app::frontend::shell_transition::ShellSlideKind::MovieList;
-        let layout = Self::movie_list_sync(gpu, frontend, wide_main_menu);
+        let layout = Self::movie_list_sync(gpu, frontend, movies, wide_main_menu);
         let rect_of = |id| layout.rect_of(id);
         let nodes = crate::ui::movies_credits_shell::movie_list_nodes;
         match Self::screen_page_pointer(
@@ -186,20 +238,25 @@ impl App {
                     Some(ClientStep::Leave(
                         MovieList,
                         Box::new(|state: &mut AppState| {
-                            if let Some(step) = App::play_selected_movie(&mut state.frontend) {
+                            let controller = &state.frontend.shell_controller;
+                            if let Some(step) =
+                                App::play_selected_movie(controller, &mut state.movies)
+                            {
                                 App::apply_step(state, step);
                             }
                         }),
                     ))
                 } else {
                     // No selection: the proc stores it and keeps the dialog.
-                    Self::play_selected_movie(frontend)
+                    Self::play_selected_movie(&frontend.shell_controller, movies)
                 }
             }
             // Back writes -1: state 4 recreates Movies & Credits.
             Some(0x0686) => Some(ClientStep::Leave(
                 MovieList,
-                Box::new(|state: &mut AppState| App::open_movies_credits_page(&mut state.frontend)),
+                Box::new(|state: &mut AppState| {
+                    App::open_movies_credits_page(&mut state.frontend, &mut state.movies)
+                }),
             )),
             _ => None,
         }
@@ -209,11 +266,12 @@ impl App {
     /// to `DAT_00825C80`; no selection plays nothing and keeps the dialog.
     /// The movie's start is the returned step.
     #[must_use]
-    pub(super) fn play_selected_movie(frontend: &mut FrontendState) -> Option<ClientStep> {
-        let rows = frontend.movie_list.as_ref()?;
-        let selected = family_list_selected(&frontend.shell_controller, MOVIE_LIST_DIALOG);
-        frontend.movie_list_selection = selected.map_or(-1, |row| row as i32);
-        let entry = selected.and_then(|row| rows.get(row).copied())?;
+    pub(super) fn play_selected_movie(
+        controller: &DialogController,
+        movies: &mut MoviesPage,
+    ) -> Option<ClientStep> {
+        let selected = family_list_selected(controller, MOVIE_LIST_DIALOG);
+        let entry = movies.play_selected(selected)?;
         // State 0xE's CD check (0x004790E0 with entry.cd) passes for a
         // complete install: every movie is read from the installed MIX set.
         Some(ClientStep::Now(Box::new(move |state: &mut AppState| {
@@ -226,7 +284,7 @@ impl App {
         let running_scenario = matches!(&return_to, MovieReturn::RunningScenario);
         // The calling dialog is destroyed before the movie state runs.
         Self::destroy_current_shell_dialog(&mut state.frontend);
-        state.frontend.movie_list = None;
+        state.movies.close_list();
         let stem = movie_stem(name);
         // MovieFile__ResolveExtension (gamemd 0x005C0640, RA2 0x005A1BB0)
         // raises campaign movie progress before the existence check.
@@ -307,7 +365,7 @@ impl App {
             activity,
             state.settings.movie_subtitle_outline(),
         );
-        state.frontend.fullscreen_movie = Some(movie);
+        state.movie_player.play(movie);
         if running_scenario {
             state.frontend.screen = crate::ui::game_screen::GameScreen::MainMenu;
         }
@@ -319,11 +377,10 @@ impl App {
     /// The return to the caller is the returned step.
     #[must_use]
     pub(super) fn finish_fullscreen_movie(
-        fullscreen_movie: &mut Option<FullscreenMovie>,
+        movie_player: &mut MoviePlayer<MovieReturn>,
         audio: &mut AppAudioRuntime,
     ) -> Option<ClientStep> {
-        let movie = fullscreen_movie.take()?;
-        let return_to = movie.into_return();
+        let return_to = movie_player.finish()?;
         let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
         audio.retire_movie_audio(wall_ms);
         Some(ClientStep::Now(Box::new(move |state: &mut AppState| {
@@ -337,13 +394,15 @@ impl App {
     #[must_use]
     pub(super) fn advance_fullscreen_movie(
         gpu: &GpuContext,
-        fullscreen_movie: &mut Option<FullscreenMovie>,
+        movie_player: &mut MoviePlayer<MovieReturn>,
         audio: &mut AppAudioRuntime,
         options_profile: &RetailOptionsProfile,
     ) -> Option<ClientStep> {
-        let movie = fullscreen_movie.as_mut()?;
+        if !movie_player.is_playing() {
+            return None;
+        }
         let voice_volume = (options_profile.voice_volume()).clamp(0.0, 1.0);
-        let ended = match movie.step(gpu, voice_volume) {
+        let ended = match movie_player.advance(gpu, voice_volume) {
             Ok(ended) => ended,
             Err(err) => {
                 log::warn!("Bink Error during playback: {err:#}");
@@ -351,7 +410,7 @@ impl App {
             }
         };
         if ended {
-            return Self::finish_fullscreen_movie(fullscreen_movie, audio);
+            return Self::finish_fullscreen_movie(movie_player, audio);
         }
         None
     }
@@ -361,16 +420,14 @@ impl App {
     #[must_use]
     pub(super) fn advance_credits_roll(
         frontend: &mut FrontendState,
+        movies: &mut MoviesPage,
         audio: &mut AppAudioRuntime,
         settings: &mut RetailOptionsProfile,
     ) -> Option<ClientStep> {
         let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-        let session = frontend.credits_roll.as_mut()?;
-        session
-            .roll
-            .advance(crate::app::frontend::credits_roll::wall_bucket(now_ms));
-        if session.roll.finished() {
-            return Self::finish_credits_roll(frontend, audio, settings);
+        let bucket = crate::app::frontend::credits_roll::wall_bucket(now_ms);
+        if movies.advance_credits(bucket) {
+            return Self::finish_credits_roll(frontend, movies, audio, settings);
         }
         None
     }
@@ -382,10 +439,15 @@ impl App {
             MovieReturn::StartupLogo | MovieReturn::StartupIntro => {
                 state.platform.window.request_redraw();
             }
-            MovieReturn::MoviesAndCredits => Self::open_movies_credits_page(&mut state.frontend),
-            MovieReturn::MovieList => {
-                Self::open_movie_list(&state.renderer.gpu, &mut state.frontend, &state.settings)
+            MovieReturn::MoviesAndCredits => {
+                Self::open_movies_credits_page(&mut state.frontend, &mut state.movies)
             }
+            MovieReturn::MovieList => Self::open_movie_list(
+                &state.renderer.gpu,
+                &mut state.frontend,
+                &mut state.movies,
+                &state.settings,
+            ),
             MovieReturn::CampaignStart(request) => {
                 crate::app::loading::pump::begin_loading(state, *request)
             }
@@ -418,18 +480,14 @@ impl App {
     /// movie; every other key and mouse event is consumed and ignored.
     pub(super) fn fullscreen_movie_key(
         live_modifiers: ModifiersState,
-        fullscreen_movie: &mut Option<FullscreenMovie>,
+        movie_player: &mut MoviePlayer<MovieReturn>,
         code: winit::keyboard::KeyCode,
         pressed: bool,
     ) {
         let modifiers = live_modifiers;
         let bare = !(modifiers.shift_key() || modifiers.control_key() || modifiers.alt_key());
-        if code == winit::keyboard::KeyCode::Escape
-            && !pressed
-            && bare
-            && let Some(movie) = fullscreen_movie.as_mut()
-        {
-            movie.abort();
+        if code == winit::keyboard::KeyCode::Escape && !pressed && bare {
+            movie_player.skip();
         }
     }
 
@@ -443,7 +501,15 @@ impl App {
             .and_then(|assets| assets.get_ref(CREDITS_FILE).map(<[u8]>::to_vec));
         let Some(bytes) = bytes else {
             log::info!("Show_Credits: {CREDITS_FILE} is not installed");
-            Self::finish_credits_roll_return(state, return_to);
+            let step = Self::finish_credits_roll_return(
+                &mut state.frontend,
+                &mut state.movies,
+                &mut state.audio,
+                return_to,
+            );
+            if let Some(step) = step {
+                Self::apply_step(state, step);
+            }
             return;
         };
         let lookup = |key: &str| state.strings.label(key, &format!("MISSING:'{key}'"));
@@ -473,7 +539,7 @@ impl App {
             &state.renderer.bit_font,
             crate::app::frontend::credits_roll::wall_bucket(now_ms),
         );
-        state.frontend.credits_roll = Some(CreditsRollSession {
+        state.movies.start_credits(CreditsRollSession {
             roll,
             saved_score_volume,
             last_drawn: Vec::new(),
@@ -481,26 +547,18 @@ impl App {
         });
     }
 
-    /// Queue one keyboard/mouse event for the credits loop.
-    pub(super) fn credits_roll_input(
-        credits_roll: &mut Option<CreditsRollSession>,
-        input: CreditsInput,
-    ) {
-        if let Some(session) = credits_roll.as_mut() {
-            session.roll.push_input(input);
-        }
-    }
-
     /// Show_Credits tail: Stop(0), restore ScoreVolume, then
     /// `Main__PrepareSession` queues INTRO and recreates `0x101`, or the main
-    /// menu after a campaign's end. That return is the returned step.
+    /// menu after a campaign's end. The main menu's shell resume is the
+    /// returned step.
     #[must_use]
     pub(super) fn finish_credits_roll(
         frontend: &mut FrontendState,
+        movies: &mut MoviesPage,
         audio: &mut AppAudioRuntime,
         settings: &mut RetailOptionsProfile,
     ) -> Option<ClientStep> {
-        let session = frontend.credits_roll.take()?;
+        let session = movies.finish_credits()?;
         audio.stop_theme();
         crate::app::persistence::options::audio::set_volume(
             audio,
@@ -508,21 +566,29 @@ impl App {
             crate::app::persistence::options::audio::AudioVolume::Score,
             session.saved_score_volume,
         );
-        let return_to = session.return_to;
-        Some(ClientStep::Now(Box::new(move |state: &mut AppState| {
-            Self::finish_credits_roll_return(state, return_to)
-        })))
+        Self::finish_credits_roll_return(frontend, movies, audio, session.return_to)
     }
 
-    fn finish_credits_roll_return(state: &mut AppState, return_to: CreditsReturn) {
+    /// Queue INTRO, then recreate `0x101`, or leave for the main menu after a
+    /// campaign's end: that shell resume is the returned step.
+    #[must_use]
+    fn finish_credits_roll_return(
+        frontend: &mut FrontendState,
+        movies: &mut MoviesPage,
+        audio: &mut AppAudioRuntime,
+        return_to: CreditsReturn,
+    ) -> Option<ClientStep> {
         let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-        (state.audio).queue_theme(&ThemeRequest::Name("INTRO".into()), now_ms);
+        audio.queue_theme(&ThemeRequest::Name("INTRO".into()), now_ms);
         match return_to {
-            CreditsReturn::MoviesAndCredits => Self::open_movies_credits_page(&mut state.frontend),
+            CreditsReturn::MoviesAndCredits => {
+                Self::open_movies_credits_page(frontend, movies);
+                None
+            }
             CreditsReturn::MainMenu => {
-                Self::destroy_current_shell_dialog(&mut state.frontend);
-                state.frontend.shell_route = ShellRoute::MainMenu;
-                Self::resume_shell_after_match(state);
+                Self::destroy_current_shell_dialog(frontend);
+                frontend.shell_route = ShellRoute::MainMenu;
+                Some(ClientStep::Now(Box::new(Self::resume_shell_after_match)))
             }
         }
     }

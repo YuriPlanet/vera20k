@@ -14,6 +14,7 @@ use crate::app::AppState;
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::commands::{preferred_local_owner, preferred_local_owner_name};
 use crate::app::match_runtime::session::SessionMode;
@@ -1004,10 +1005,11 @@ pub(crate) enum ExactStepError {
 /// `Play_Movie @ 0x005BED40` also suspends the sound events (`0x00406EA0`,
 /// resumed by `0x00406EC0`). The movie routes apply both through
 /// `AppAudioRuntime`; the SFX player combines their reasons with this pause.
-pub(crate) fn pump_audio_service(
+pub(crate) fn pump_audio_service<R>(
     platform: &crate::app::PlatformState,
     renderer: &RendererState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     audio: &mut AppAudioRuntime,
@@ -1018,7 +1020,7 @@ pub(crate) fn pump_audio_service(
     // `Play_Movie @ 0x005BED40`'s Bink loop (`0x00432C70`) never reaches
     // `Network_ServiceLoop`, so a full-screen movie runs no pump: Theme AI
     // does not move on past the held song, and only the outputs run.
-    if frontend.fullscreen_movie.is_some() {
+    if movie_player.is_playing() {
         service_audio_outputs(&frontend.screen, match_state, audio, now_ms);
         return;
     }
@@ -1509,6 +1511,7 @@ fn advance_in_game_runtime_mode(
                 &state.platform,
                 &state.renderer,
                 &state.frontend,
+                &state.movie_player,
                 &state.match_state,
                 &state.process_assets,
                 &mut state.audio,
@@ -1755,6 +1758,7 @@ fn advance_in_game_runtime_mode(
         &state.renderer,
         &state.diag,
         &state.frontend,
+        &state.movie_player,
         &mut state.match_state,
         &state.process_assets,
         &state.strings,
@@ -1882,6 +1886,7 @@ pub(crate) fn finish_threaded_frame(state: &mut AppState) {
             &state.platform,
             &state.renderer,
             &state.frontend,
+            &state.movie_player,
             &state.match_state,
             &state.process_assets,
             &mut state.audio,
@@ -1898,11 +1903,12 @@ pub(crate) fn finish_threaded_frame(state: &mut AppState) {
 /// the tick. The camera takes the steps its own clock owes, so scrolling
 /// keeps the picture rate however long the tick takes, and the per-pass
 /// presentation services run.
-pub(crate) fn service_beside_tick(
+pub(crate) fn service_beside_tick<R>(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -1968,6 +1974,7 @@ pub(crate) fn service_beside_tick(
         renderer,
         diag,
         frontend,
+        movie_player,
         match_state,
         process_assets,
         strings,
@@ -1994,11 +2001,12 @@ pub(crate) fn drain_radar_terrain_marks(match_state: &mut super::state::MatchSta
 
 /// What every pass does after its simulation step, whether or not a frame
 /// ran.
-fn after_simulation_pass(
+fn after_simulation_pass<R>(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -2117,6 +2125,7 @@ fn after_simulation_pass(
             platform,
             renderer,
             frontend,
+            movie_player,
             match_state,
             process_assets,
             audio,
@@ -3870,7 +3879,7 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                     crate::app::App::start_fullscreen_movie(
                         state,
                         &name,
-                        crate::app::frontend::fullscreen_movie::MovieReturn::RunningScenario,
+                        crate::app::shell_movies_credits::MovieReturn::RunningScenario,
                     );
                 }
             }

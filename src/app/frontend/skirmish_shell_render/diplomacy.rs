@@ -9,6 +9,8 @@
 //! ([`super::gui_paint`]), made current first every frame.
 
 use super::gui_paint::{ButtonArt, GuiStyle};
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::diplomacy::DIALOG;
 use crate::app::maps::Maps;
@@ -16,6 +18,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
+use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::ui::shell::diplomacy::{
@@ -28,6 +31,8 @@ pub(crate) fn render_diplomacy_shell(
     renderer: &mut RendererState,
     frontend: &FrontendState,
     maps: &Maps,
+    movie_player: &MoviePlayer<MovieReturn>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -145,6 +150,8 @@ pub(crate) fn render_diplomacy_shell(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         settings,
         saved_games,

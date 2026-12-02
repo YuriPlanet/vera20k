@@ -43,6 +43,8 @@
 //! - Part of the app layer — may depend on everything.
 
 use crate::app::AppState;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::maps::Maps;
 use crate::ui::shell::geom::RectPx;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
@@ -151,6 +153,8 @@ fn target(state: &AppState) -> Option<(ImeTarget, RectPx)> {
             &state.renderer,
             &state.frontend,
             &state.maps,
+            &state.movie_player,
+            &state.movies,
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -167,11 +171,13 @@ fn target(state: &AppState) -> Option<(ImeTarget, RectPx)> {
 
 /// The desktop's and the browser's edits that take an input method.
 #[cfg(not(target_os = "android"))]
-fn edit_target(
+fn edit_target<R>(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &crate::app::frontend::state::FrontendState,
     maps: &Maps,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
@@ -198,6 +204,8 @@ fn edit_target(
             platform,
             renderer,
             frontend,
+            movie_player,
+            movies,
             match_state,
             settings,
             saved_games,
@@ -271,7 +279,13 @@ fn edit_target(
         ),
         (
             ImeTarget::WolLobbyEdit,
-            crate::app::shell_wol::lobby::ime_edit_rect(frontend, exit, saved_games, &renderer.gpu),
+            crate::app::shell_wol::lobby::ime_edit_rect(
+                frontend,
+                movies,
+                exit,
+                saved_games,
+                &renderer.gpu,
+            ),
         ),
         (
             ImeTarget::ChooseMapSearch,
@@ -279,6 +293,8 @@ fn edit_target(
                 platform,
                 renderer,
                 frontend,
+                movie_player,
+                movies,
                 match_state,
                 settings,
                 saved_games,
@@ -439,6 +455,8 @@ fn gui_screen(state: &AppState) -> Option<(GuiScreen, &vera20k_gui::Gui)> {
         &state.platform,
         &state.renderer,
         &state.frontend,
+        &state.movie_player,
+        &state.movies,
         &state.match_state,
         &state.settings,
         &state.saved_games,
@@ -671,6 +689,8 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
                         &state.renderer,
                         &mut state.frontend,
                         &state.maps,
+                        &state.movie_player,
+                        &state.movies,
                         &state.match_state,
                         &state.settings,
                         &state.saved_games,
@@ -888,6 +908,8 @@ fn commit(state: &mut AppState, text: &str) {
                 &state.renderer,
                 &mut state.frontend,
                 &state.maps,
+                &state.movie_player,
+                &state.movies,
                 &state.match_state,
                 &state.settings,
                 &state.saved_games,

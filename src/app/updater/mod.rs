@@ -312,6 +312,8 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                 &state.platform,
                 &state.renderer,
                 &state.frontend,
+                &state.movie_player,
+                &state.movies,
                 &state.match_state,
                 &state.settings,
                 &state.saved_games,

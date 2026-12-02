@@ -41,6 +41,8 @@
 
 use super::frame_pacer::{FRAME_BUCKET, SERVICE_WAKE};
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::precedence::ScreenPage;
 use crate::app::match_runtime::state::MatchState;
@@ -129,11 +131,13 @@ impl PictureClock {
 /// a replay's terminal picture, a network match's moving composite, recovery line or
 /// in-game menu, exits and loads, a held mouse button (gadgets repeat on it)
 /// and a shake still decaying.
-pub(crate) fn still_frame(
+pub(crate) fn still_frame<R>(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &MatchState,
     persistence: &PersistenceState,
     settings: &RetailOptionsProfile,
@@ -146,6 +150,8 @@ pub(crate) fn still_frame(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         settings,
         saved_games,
@@ -257,10 +263,12 @@ pub(crate) struct DrawLimits {
 
 /// The limits the picture just presented sets. `status_step` says it showed a
 /// new step of a status-line reveal.
-pub(crate) fn draw_limits(
+pub(crate) fn draw_limits<R>(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &crate::app::frontend::state::FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &crate::app::match_runtime::state::MatchState,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     saved_games: &SavedGamesPage,
@@ -270,6 +278,8 @@ pub(crate) fn draw_limits(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         settings,
         saved_games,

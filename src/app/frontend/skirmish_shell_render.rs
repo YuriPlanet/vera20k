@@ -1096,6 +1096,8 @@ fn render_skirmish_shell_with_atlas(
         &mut state.platform,
         &state.renderer,
         &state.frontend,
+        &state.movie_player,
+        &state.movies,
         &mut state.match_state,
         &state.settings,
         &state.saved_games,

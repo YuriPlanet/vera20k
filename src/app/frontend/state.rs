@@ -116,15 +116,6 @@ pub(crate) struct FrontendState {
     pub(crate) options_reopen_at: Option<crate::ui::main_menu_dialogs::options::Category>,
     /// Shared A3 child, reached from launcher Options or paused Game Controls.
     pub(crate) keyboard_dialog: Option<crate::ui::shell::keyboard::KeyboardState>,
-    /// Movie list `0x129` instance while `ShellRoute::MovieList` is shown.
-    pub(crate) movie_list: Option<crate::ui::movies_credits_shell::MovieListState>,
-    /// `DAT_00825C80`: the list row last played, retained for the process
-    /// (initially -1) and reapplied when `0x129` is recreated.
-    pub(crate) movie_list_selection: i32,
-    /// Full-screen Play_Movie session (Sneak Peeks or a movie-list entry).
-    pub(crate) fullscreen_movie: Option<crate::app::frontend::fullscreen_movie::FullscreenMovie>,
-    /// Show_Credits session.
-    pub(crate) credits_roll: Option<crate::app::frontend::credits_roll::CreditsRollSession>,
     /// Campaign selection `0x94` instance while its route shows.
     pub(crate) campaign: Option<crate::ui::campaign_shell::CampaignShellState>,
     /// Its emblem and background art (`0x0072D9A0`), loaded with the dialog

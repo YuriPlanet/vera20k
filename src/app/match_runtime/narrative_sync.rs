@@ -6,13 +6,14 @@ use std::collections::{BTreeMap, VecDeque};
 
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::fullscreen_movie::{FullscreenMovie, MovieReturn};
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::state::FrontendState;
 use crate::app::lan_service::CampaignControlSend;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::strings::Strings;
 use crate::app::{App, AppState, GameScreen, PlatformState};
 use crate::net::global::GlobalBatch;
@@ -108,15 +109,12 @@ impl NarrativeSync {
 }
 
 pub(crate) fn owns_fullscreen(
-    frontend: &crate::app::frontend::state::FrontendState,
+    movie_player: &MoviePlayer<MovieReturn>,
     presentation: &crate::app::presentation::state::MatchPresentationState,
 ) -> bool {
-    presentation.narrative_sync.owns_fullscreen(
-        frontend
-            .fullscreen_movie
-            .as_ref()
-            .map(FullscreenMovie::return_to),
-    )
+    presentation
+        .narrative_sync
+        .owns_fullscreen(movie_player.return_to())
 }
 
 fn enabled(match_state: &crate::app::match_runtime::state::MatchState) -> bool {
@@ -203,7 +201,7 @@ pub(crate) fn service(state: &mut AppState, wall_ms: u64) {
     if !enabled(&state.match_state)
         || state.match_state.scenario_exit.is_some()
         || (state.frontend.screen != GameScreen::InGame
-            && !owns_fullscreen(&state.frontend, &state.match_state.match_presentation))
+            && !owns_fullscreen(&state.movie_player, &state.match_state.match_presentation))
     {
         return;
     }
@@ -301,7 +299,7 @@ pub(crate) fn service(state: &mut AppState, wall_ms: u64) {
 }
 
 fn play_next_clip(state: &mut AppState) {
-    if state.frontend.fullscreen_movie.is_some() {
+    if state.movie_player.is_playing() {
         return;
     }
     let radar_pending = crate::app::radar_movie::has_pending(&state.match_state.match_presentation);
@@ -318,11 +316,7 @@ fn play_next_clip(state: &mut AppState) {
                 .and_then(|rules| rules.movies().name(index))
                 .map(str::to_owned);
             if let Some(name) = name {
-                App::start_fullscreen_movie(
-                    state,
-                    &name,
-                    crate::app::frontend::fullscreen_movie::MovieReturn::RunningScenario,
-                );
+                App::start_fullscreen_movie(state, &name, MovieReturn::RunningScenario);
             }
         }
         Some(Clip::Radar(index)) => {
@@ -380,8 +374,7 @@ fn finish_or_wait(state: &mut AppState, chrono: bool, wall_ms: u64) {
                 },
             );
         }
-        let step =
-            App::finish_fullscreen_movie(&mut state.frontend.fullscreen_movie, &mut state.audio);
+        let step = App::finish_fullscreen_movie(&mut state.movie_player, &mut state.audio);
         if let Some(step) = step {
             App::apply_step(state, step);
         }
@@ -397,7 +390,7 @@ fn finish_or_wait(state: &mut AppState, chrono: bool, wall_ms: u64) {
         );
         return;
     }
-    let ready = state.frontend.fullscreen_movie.is_none()
+    let ready = !state.movie_player.is_playing()
         && sync.clips.is_empty()
         && !sync.radar_playing
         && !chrono

@@ -6,10 +6,12 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use crate::app::BUILD_STAMP;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::menu_page_render::{
     FamilyFrame, FamilyPage, PanelState, encode_family_page, help_text, paint_shell_monitor,
     paint_shell_status_line,
 };
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_layout;
 use crate::app::frontend::shell_pass::TexturedDraw;
 use crate::app::frontend::shell_transition::{
@@ -24,6 +26,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
+use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::assets::asset_manager::AssetManager;
@@ -736,6 +739,8 @@ pub(crate) fn render_main_menu_shell(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<MovieReturn>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -765,6 +770,8 @@ pub(crate) fn render_main_menu_shell(
             platform,
             renderer,
             frontend,
+            movie_player,
+            movies,
             match_state,
             process_assets,
             strings,
@@ -788,6 +795,8 @@ fn render_main_menu(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<MovieReturn>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -892,6 +901,8 @@ fn render_main_menu(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         strings,
         settings,
@@ -905,6 +916,8 @@ fn render_main_menu(
             platform,
             renderer,
             frontend,
+            movie_player,
+            movies,
             match_state,
             strings,
             settings,
@@ -932,6 +945,8 @@ pub(crate) fn render_shell_message_box_over_page(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<MovieReturn>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -978,6 +993,8 @@ pub(crate) fn render_shell_message_box_over_page(
                 platform,
                 renderer,
                 frontend,
+                movie_player,
+                movies,
                 match_state,
                 settings,
                 saved_games
@@ -998,6 +1015,8 @@ pub(crate) fn render_shell_message_box_over_page(
                 platform,
                 renderer,
                 frontend,
+                movie_player,
+                movies,
                 match_state,
                 settings,
                 saved_games,

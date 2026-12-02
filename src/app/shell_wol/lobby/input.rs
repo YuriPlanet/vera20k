@@ -2,6 +2,7 @@
 //! their layouts, key presses and the pointer, all through the lobby's
 //! widget tree, with the effects they ask of the app.
 
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_transition;
 use crate::app::{App, AppState};
 use crate::ui::shell::geom::ShellScale;
@@ -66,12 +67,13 @@ pub(crate) fn ime_gui(state: &AppState) -> Option<&vera20k_gui::Gui> {
 #[cfg(not(target_os = "android"))]
 pub(crate) fn ime_edit_rect(
     frontend: &FrontendState,
+    movies: &MoviesPage,
     exit: &crate::app::process_exit::ProcessExit,
     saved_games: &SavedGamesPage,
     gpu: &GpuContext,
 ) -> Option<crate::ui::shell::geom::RectPx> {
     lobby(frontend.wol.as_ref())
-        .filter(|_| takes_input(frontend, exit, saved_games))
+        .filter(|_| takes_input(frontend, movies, exit, saved_games))
         .map(|lobby| {
             let edit = if lobby.ui.shows_chat() { CHAT } else { SEARCH };
             layout(frontend.wol.as_ref(), gpu)
@@ -86,10 +88,11 @@ pub(crate) fn ime_edit_rect(
 /// then, as Join would.
 pub(super) fn takes_input(
     frontend: &FrontendState,
+    movies: &MoviesPage,
     exit: &crate::app::process_exit::ProcessExit,
     saved_games: &SavedGamesPage,
 ) -> bool {
-    crate::app::input::precedence::route_page(frontend, saved_games)
+    crate::app::input::precedence::route_page(frontend, saved_games, movies)
         == crate::app::input::precedence::ScreenPage::Wol
         && !shell_transition::blocks_shell_input(frontend, exit)
         && !App::wol_quick_match_verify(frontend.network_setup_protocol.as_ref())

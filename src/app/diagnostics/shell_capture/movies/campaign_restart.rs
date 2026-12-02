@@ -579,9 +579,8 @@ impl RestartCapture {
             // Lose and the restarted Intro/Brief: Play_Movie accepts only the
             // ordinary bare Escape release.
             let displayed_frame = state
-                .frontend
-                .fullscreen_movie
-                .as_ref()
+                .movie_player
+                .movie()
                 .context("movie ended before its presented frame")?
                 .displayed_frame();
             if self.step == Step::AwaitVictoryScore
@@ -608,13 +607,13 @@ impl RestartCapture {
             }
             App::fullscreen_movie_key(
                 state.platform.modifiers.live(),
-                &mut state.frontend.fullscreen_movie,
+                &mut state.movie_player,
                 winit::keyboard::KeyCode::Escape,
                 true,
             );
             App::fullscreen_movie_key(
                 state.platform.modifiers.live(),
-                &mut state.frontend.fullscreen_movie,
+                &mut state.movie_player,
                 winit::keyboard::KeyCode::Escape,
                 false,
             );
@@ -952,8 +951,8 @@ impl RestartCapture {
                                 &state.frontend,
                                 &state.exit,
                             ) && state.frontend.keyboard_dialog.is_none()
-                                && state.frontend.fullscreen_movie.is_none()
-                                && state.frontend.credits_roll.is_none(),
+                                && !state.movie_player.is_playing()
+                                && !state.movies.credits_rolling(),
                             "an earlier WindowEvent owner would block the replay key"
                         );
                         for (ignored, pressed, repeated) in [

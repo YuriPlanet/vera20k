@@ -6,6 +6,8 @@
 //! here; a render path computing one layout and an input handler the other
 //! misaligns clicks by the scale factor.
 
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
@@ -49,10 +51,12 @@ pub(crate) fn window_takes_fitted_shell(size: (u32, u32)) -> bool {
 
 /// The fitted shell sets the cursor scale. VERA's visible online lobby and
 /// rooms use a compact cursor. In-game shell cursors follow the match zoom.
-pub(crate) fn menu_cursor_scale(
+pub(crate) fn menu_cursor_scale<R>(
     platform: &PlatformState,
     renderer: &RendererState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &MatchState,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
@@ -65,6 +69,8 @@ pub(crate) fn menu_cursor_scale(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         settings,
         saved_games,

@@ -584,9 +584,7 @@ impl App {
             Self::start_fullscreen_movie(
                 state,
                 &movie,
-                crate::app::frontend::fullscreen_movie::MovieReturn::CampaignStart(Box::new(
-                    request,
-                )),
+                crate::app::shell_movies_credits::MovieReturn::CampaignStart(Box::new(request)),
             );
         } else {
             crate::app::loading::pump::begin_loading(state, request);

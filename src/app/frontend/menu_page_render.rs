@@ -6,8 +6,11 @@
 //! with what it draws under and over them. [`FamilyPage`] names the pages
 //! whose buttons are `ui::shell::menu_page` specs.
 
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
+use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::shell_route::ShellRoute;
 use crate::app::state::PlatformState;
 use crate::util::time::Instant;
@@ -64,12 +67,16 @@ pub(crate) enum FamilyPage {
 
 impl FamilyPage {
     /// Which RA2TS menu page owns the `MainMenu` screen, if any.
-    pub(crate) fn menu_page(frontend: &FrontendState) -> Option<Self> {
+    pub(crate) fn menu_page(
+        frontend: &FrontendState,
+        movie_player: &MoviePlayer<MovieReturn>,
+        movies: &MoviesPage,
+    ) -> Option<Self> {
         if frontend.screen != crate::ui::game_screen::GameScreen::MainMenu {
             return None;
         }
         // Play_Movie and Show_Credits run after the page is destroyed.
-        if frontend.fullscreen_movie.is_some() || frontend.credits_roll.is_some() {
+        if movie_player.is_playing() || movies.credits_rolling() {
             return None;
         }
         match frontend.shell_route {
@@ -535,6 +542,8 @@ pub(crate) fn render_active_menu_page(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<MovieReturn>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -543,11 +552,13 @@ pub(crate) fn render_active_menu_page(
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<MenuPageRenderResult> {
-    match FamilyPage::menu_page(frontend) {
+    match FamilyPage::menu_page(frontend, movie_player, movies) {
         Some(page) => render_menu_page(
             platform,
             renderer,
             frontend,
+            movie_player,
+            movies,
             match_state,
             process_assets,
             strings,
@@ -567,6 +578,8 @@ pub(crate) fn render_menu_page(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<MovieReturn>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -630,6 +643,8 @@ pub(crate) fn render_menu_page(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         strings,
         settings,
@@ -747,6 +762,8 @@ pub(crate) fn encode_family_page(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<MovieReturn>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -897,6 +914,8 @@ pub(crate) fn encode_family_page(
                     platform,
                     renderer,
                     frontend,
+                    movie_player,
+                    movies,
                     match_state,
                     settings,
                     saved_games,

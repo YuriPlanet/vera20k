@@ -1,5 +1,7 @@
 use super::*;
 use crate::app::PlatformState;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_layout::{choose_map_layout, skirmish_layout};
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::state::FrontendState;
@@ -15,6 +17,7 @@ use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::scenario_catalog::ScenarioCatalog;
 use crate::app::shell_main_menu::ClientStep;
+use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::shell_route::ShellRoute;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
@@ -131,10 +134,12 @@ impl App {
 
     /// The Choose Map search line takes keys only while its page is active.
     /// Its visible rectangle also anchors the platform's IME candidate UI.
-    pub(super) fn choose_map_search_ime_rect(
+    pub(super) fn choose_map_search_ime_rect<R>(
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &FrontendState,
+        movie_player: &MoviePlayer<R>,
+        movies: &MoviesPage,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,
         saved_games: &SavedGamesPage,
@@ -146,6 +151,8 @@ impl App {
                 platform,
                 renderer,
                 frontend,
+                movie_player,
+                movies,
                 match_state,
                 settings,
                 saved_games,
@@ -177,6 +184,8 @@ impl App {
             &state.renderer,
             &mut state.frontend,
             &state.maps,
+            &state.movie_player,
+            &state.movies,
             &state.match_state,
             &state.settings,
             &state.saved_games,
@@ -192,6 +201,8 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         maps: &Maps,
+        movie_player: &MoviePlayer<MovieReturn>,
+        movies: &MoviesPage,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,
         saved_games: &SavedGamesPage,
@@ -204,6 +215,8 @@ impl App {
             renderer,
             frontend,
             maps,
+            movie_player,
+            movies,
             match_state,
             settings,
             saved_games,
@@ -220,6 +233,8 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         maps: &Maps,
+        movie_player: &MoviePlayer<MovieReturn>,
+        movies: &MoviesPage,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,
         saved_games: &SavedGamesPage,
@@ -230,6 +245,8 @@ impl App {
             platform,
             renderer,
             frontend,
+            movie_player,
+            movies,
             match_state,
             settings,
             saved_games,
@@ -1180,6 +1197,8 @@ impl App {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        movie_player: &MoviePlayer<MovieReturn>,
+        movies: &MoviesPage,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,
         saved_games: &SavedGamesPage,
@@ -1190,6 +1209,8 @@ impl App {
             platform,
             renderer,
             frontend,
+            movie_player,
+            movies,
             match_state,
             settings,
             saved_games,
@@ -1556,6 +1577,8 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         maps: &Maps,
+        movie_player: &MoviePlayer<MovieReturn>,
+        movies: &MoviesPage,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,
         saved_games: &SavedGamesPage,
@@ -1572,6 +1595,8 @@ impl App {
                 renderer,
                 frontend,
                 maps,
+                movie_player,
+                movies,
                 match_state,
                 settings,
                 saved_games,
@@ -1586,6 +1611,8 @@ impl App {
                 renderer,
                 frontend,
                 maps,
+                movie_player,
+                movies,
                 match_state,
                 settings,
                 saved_games,
