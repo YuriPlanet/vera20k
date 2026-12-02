@@ -60,6 +60,7 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::WorldMap;
 use crate::sim::world::alpha_shape::delete_alpha_shape;
 use crate::sim::world::alpha_shape::delete_anim_alpha_shape;
+use crate::sim::world::crash::kill_passengers;
 use crate::sim::world::disk_laser::destroy_disk_laser;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::gated::PhobosLimboControl;
@@ -262,7 +263,12 @@ impl Simulation {
         );
         // `ObjectClass::UnInit` kills a Techno's passengers with no attacker
         // (`0x005F660D`).
-        self.kill_passengers(stable_id, None, context.reborrow());
+        kill_passengers(
+            &mut self.substrate.call_follow_ups,
+            stable_id,
+            None,
+            context.reborrow(),
+        );
         self.apply_call_follow_ups(context.rules(), context.effects());
 
         #[cfg(any(test, feature = "test-support"))]
@@ -688,7 +694,12 @@ impl Simulation {
                 .get(stable_id)
                 .is_some_and(|entity| entity.category() == EntityCategory::Aircraft)
         {
-            self.kill_passengers(stable_id, None, context.reborrow());
+            kill_passengers(
+                &mut self.substrate.call_follow_ups,
+                stable_id,
+                None,
+                context.reborrow(),
+            );
             self.apply_call_follow_ups(context.rules(), context.effects());
         }
         if foot && (game_state as u8) != 0 {

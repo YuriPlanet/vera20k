@@ -158,6 +158,28 @@ pub(super) fn install_campaign_edge(sim: &mut Simulation, owner: InternedId, edg
     assert_eq!(house.authored_edge(), edge);
 }
 
+/// Launch case 8 ([`super::spy_plane::launch`]) for `owner`'s Super
+/// `sw_type` at `cell`, as the Super's launch makes it: the planes it leaves
+/// fly right after.
+fn launch_spy_planes(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    sw_type: InternedId,
+    cell: (u16, u16),
+) {
+    super::spy_plane::launch(
+        &mut sim.substrate.call_follow_ups,
+        &mut sim.sound_events,
+        &sim.map,
+        rules,
+        owner,
+        sw_type,
+        cell,
+    );
+    sim.apply_call_follow_ups_for_test(rules);
+}
+
 fn spy_planes(sim: &Simulation) -> Vec<u64> {
     sim.substrate
         .entities
@@ -256,8 +278,7 @@ fn launch_case_eight_matches_native() {
             (200, 200)
         };
         let sw_type = sim.interner.intern(SPY_PLANE);
-        super::spy_plane::launch(&mut sim, &rules, americans, sw_type, cell);
-        sim.apply_call_follow_ups_for_test(&rules);
+        launch_spy_planes(&mut sim, &rules, americans, sw_type, cell);
         assert_eq!(spy_planes(&sim).len(), sent, "{row}");
         let reports = sim
             .sound_events
@@ -352,8 +373,7 @@ fn send_spy_planes_matches_native() {
         // The plane's constructor draws one word before the pick.
         let expected = expected_pick(&sim, own, 1);
         let sw_type = sim.interner.intern(SPY_PLANE);
-        super::spy_plane::launch(&mut sim, &rules, americans, sw_type, TARGET);
-        sim.apply_call_follow_ups_for_test(&rules);
+        launch_spy_planes(&mut sim, &rules, americans, sw_type, TARGET);
         let [id] = spy_planes(&sim)[..] else {
             panic!("one plane");
         };

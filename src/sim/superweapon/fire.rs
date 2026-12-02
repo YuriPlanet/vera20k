@@ -936,7 +936,15 @@ fn launch(
                 true
             }
             SuperWeaponKind::SpyPlane => {
-                super::spy_plane::ares_launch(sim, rules, owner, sw_type_id, sw, (rx, ry));
+                super::spy_plane::ares_launch(
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.super_weapons,
+                    rules,
+                    owner,
+                    sw_type_id,
+                    sw,
+                    (rx, ry),
+                );
                 sim.apply_call_follow_ups(rules, frame_effects);
                 true
             }
@@ -962,8 +970,25 @@ fn launch(
                 (rx, ry),
             ),
             SuperWeaponKind::ParaDrop | SuperWeaponKind::AmerParaDrop => {
-                let activated =
-                    super::paradrop::ares_launch(sim, rules, owner, sw_type_id, sw, (rx, ry));
+                let activated = super::paradrop::ares_launch(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.houses,
+                    &sim.map,
+                    &sim.super_weapons,
+                    sim.session.binary_frame(),
+                    rules,
+                    owner,
+                    sw_type_id,
+                    sw,
+                    (rx, ry),
+                );
                 sim.apply_call_follow_ups(rules, frame_effects);
                 activated
             }
@@ -1238,12 +1263,42 @@ fn launch(
             );
         }
         SuperWeaponKind::ParaDrop => {
-            super::paradrop::launch(sim, rules, owner, rx, ry, ParaDropKind::Generic, sw_type_id);
+            super::paradrop::launch(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.terrain_objects,
+                &mut sim.sound_events,
+                &sim.houses,
+                &sim.map,
+                &sim.super_weapons,
+                sim.session.binary_frame(),
+                rules,
+                owner,
+                rx,
+                ry,
+                ParaDropKind::Generic,
+                sw_type_id,
+            );
             sim.apply_call_follow_ups(rules, frame_effects);
         }
         SuperWeaponKind::AmerParaDrop => {
             super::paradrop::launch(
-                sim,
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.terrain_objects,
+                &mut sim.sound_events,
+                &sim.houses,
+                &sim.map,
+                &sim.super_weapons,
+                sim.session.binary_frame(),
                 rules,
                 owner,
                 rx,
@@ -1324,7 +1379,15 @@ fn launch(
             );
         }
         SuperWeaponKind::SpyPlane => {
-            super::spy_plane::launch(sim, rules, owner, sw_type_id, (rx, ry));
+            super::spy_plane::launch(
+                &mut sim.substrate.call_follow_ups,
+                &mut sim.sound_events,
+                &sim.map,
+                rules,
+                owner,
+                sw_type_id,
+                (rx, ry),
+            );
             sim.apply_call_follow_ups(rules, frame_effects);
         }
         // VERA's Tiberian Sun type: Firestorm 2.0 SuperClass::Place case 3

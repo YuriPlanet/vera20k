@@ -13,6 +13,7 @@ use crate::rules::art_data::AnimTypeRuntimeConfig;
 use crate::rules::overlay_types::TiberiumImageError;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimFollowUp;
+use crate::sim::anim_class::AnimStore;
 use crate::sim::anim_class::flaming_guy::anim_flaming_guy_ai;
 use crate::sim::anim_class::lifecycle::anim_absolute_coord;
 use crate::sim::anim_class::lifecycle::destroy_anim;
@@ -23,6 +24,7 @@ use crate::sim::anim_class::spawn::spawn_anim_at_world_with_constructor;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::components::AnimClassSpawnDescriptor;
 use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::light_sources::retain_anim_cell_light;
@@ -44,11 +46,13 @@ use crate::sim::timer::CdTimer;
 use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectKind;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
 use crate::sim::world::civilian_side_house;
 use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::gated::LifecycleTestEvents;
@@ -797,7 +801,17 @@ impl Simulation {
                 .as_deref()
                 .and_then(|name| rules.weapon(name))
             {
-                self.ares_anim_weapon_detonation(id, weapon, whole, overlay_registry.is_some());
+                ares_anim_weapon_detonation(
+                    &self.substrate.entities,
+                    &self.substrate.anims,
+                    &mut self.substrate.call_follow_ups,
+                    &mut self.interner,
+                    &self.map,
+                    id,
+                    weapon,
+                    whole,
+                    overlay_registry.is_some(),
+                );
                 self.apply_call_follow_ups(rules, effects);
                 return false;
             }
@@ -860,70 +874,66 @@ impl Simulation {
         )
         .bridge_state_changed
     }
+}
 
-    /// Ares AnimClass_Update_DamageDelay's `Weapon=` arm (1000B116..
-    /// 1000B169): BulletTypeExt::CreateBullet of the weapon's Projectile at
-    /// the anim's cell, no owner, the computed damage, the weapon's Warhead
-    /// and Bright, given the weapon, Removed, detonated at the anim's
-    /// GetCoords and Released. That is the bare `DetonateAtCoord`
-    /// Fire_Death_Weapon makes (`ProjectileDetonationReason::DeathWeapon`),
-    /// as its last act ([`crate::sim::world::CallFollowUp::LogicDetonation`]),
-    /// which the caller applies right after the call. `registry`: whether the
-    /// caller passed the overlay types.
-    fn ares_anim_weapon_detonation(
-        &mut self,
-        id: AnimId,
-        weapon: &crate::rules::weapon_type::WeaponType,
-        damage: i32,
-        registry: bool,
-    ) {
-        let (Some(warhead), Some(coord)) = (
-            weapon.warhead.as_deref(),
-            anim_absolute_coord(
-                &self.substrate.entities,
-                &self.substrate.anims,
-                self.map.resolved_terrain.as_ref(),
-                id,
-            ),
-        ) else {
-            return;
-        };
-        let impact = crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z);
-        let (rx, ry) = (coord.x.div_euclid(256), coord.y.div_euclid(256));
-        let target = match (u16::try_from(rx), u16::try_from(ry)) {
-            (Ok(rx), Ok(ry)) => crate::sim::projectile::ProjectileTarget::looked_up_cell(
-                self.map.resolved_terrain.as_ref(),
-                rx,
-                ry,
-            ),
-            _ => crate::sim::projectile::ProjectileTarget::DummyCell,
-        };
-        let payload = crate::sim::projectile::ProjectilePayload::new(
-            damage,
-            self.interner.intern(warhead),
-            weapon
-                .projectile
-                .as_deref()
-                .map(|id| self.interner.intern(id)),
-            weapon.bright,
-        )
-        .with_installed_weapon(Some(self.interner.intern(&weapon.id)));
-        let detonation = crate::sim::projectile::ProjectileDetonation {
-            projectile_id: id,
-            source_id: crate::sim::combat::RAD_NO_ATTACKER,
-            target,
-            impact,
-            payload,
-            reason: crate::sim::projectile::ProjectileDetonationReason::DeathWeapon,
-        };
-        self.substrate
-            .call_follow_ups
-            .push(crate::sim::world::CallFollowUp::LogicDetonation {
-                detonation,
-                registry,
-            });
-    }
+/// Ares AnimClass_Update_DamageDelay's `Weapon=` arm (1000B116..
+/// 1000B169): BulletTypeExt::CreateBullet of the weapon's Projectile at
+/// the anim's cell, no owner, the computed damage, the weapon's Warhead
+/// and Bright, given the weapon, Removed, detonated at the anim's
+/// GetCoords and Released. That is the bare `DetonateAtCoord`
+/// Fire_Death_Weapon makes (`ProjectileDetonationReason::DeathWeapon`),
+/// as its last act ([`crate::sim::world::CallFollowUp::LogicDetonation`]),
+/// which the caller applies right after the call. `registry`: whether the
+/// caller passed the overlay types.
+fn ares_anim_weapon_detonation(
+    entities: &EntityStore,
+    anims: &AnimStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &mut StringInterner,
+    map: &WorldMap,
+    id: AnimId,
+    weapon: &crate::rules::weapon_type::WeaponType,
+    damage: i32,
+    registry: bool,
+) {
+    let (Some(warhead), Some(coord)) = (
+        weapon.warhead.as_deref(),
+        anim_absolute_coord(entities, anims, map.resolved_terrain.as_ref(), id),
+    ) else {
+        return;
+    };
+    let impact = crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z);
+    let (rx, ry) = (coord.x.div_euclid(256), coord.y.div_euclid(256));
+    let target = match (u16::try_from(rx), u16::try_from(ry)) {
+        (Ok(rx), Ok(ry)) => crate::sim::projectile::ProjectileTarget::looked_up_cell(
+            map.resolved_terrain.as_ref(),
+            rx,
+            ry,
+        ),
+        _ => crate::sim::projectile::ProjectileTarget::DummyCell,
+    };
+    let payload = crate::sim::projectile::ProjectilePayload::new(
+        damage,
+        interner.intern(warhead),
+        weapon.projectile.as_deref().map(|id| interner.intern(id)),
+        weapon.bright,
+    )
+    .with_installed_weapon(Some(interner.intern(&weapon.id)));
+    let detonation = crate::sim::projectile::ProjectileDetonation {
+        projectile_id: id,
+        source_id: crate::sim::combat::RAD_NO_ATTACKER,
+        target,
+        impact,
+        payload,
+        reason: crate::sim::projectile::ProjectileDetonationReason::DeathWeapon,
+    };
+    call_follow_ups.push(crate::sim::world::CallFollowUp::LogicDetonation {
+        detonation,
+        registry,
+    });
+}
 
+impl Simulation {
     /// The end of a `MakeInfantry=` anim's last loop with no `Next=`
     /// (`AnimClass::AI @ 0x00423AC0`, `0x00424932..0x00424B30`), in order:
     /// 1. ClearCellOccupancy (vt+0xF4 = `0x00426300`) at the stored Location

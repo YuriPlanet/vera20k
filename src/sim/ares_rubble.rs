@@ -27,6 +27,7 @@ use crate::sim::combat::destruction_effects::admit_death_anim;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
 use crate::sim::occupancy::CellObjectMember;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::house_kind;
 use crate::sim::world::native_cell_content;
 use crate::sim::world::techno_select;
@@ -179,31 +180,31 @@ impl Simulation {
         }
         new
     }
+}
 
-    /// `BuildingClass_Destroy_RubbleYell @ 10017160` (hook `0x00441F12`): a
-    /// dying building whose type has `Rubble.Destroyed` or
-    /// `Rubble.Destroyed.Remove` switches with the `Rubble.Destroyed*` keys,
-    /// as its last act ([`CallFollowUp::RubbleSwitch`]), which the caller
-    /// applies right after the call. `registry`: whether the caller passed
-    /// the overlay types.
-    pub(crate) fn ares_destroy_into_rubble(
-        &mut self,
-        building_id: u64,
-        rules: &RuleSet,
-        registry: bool,
-    ) {
-        if rubble_destroyed_switch(&self.substrate.entities, &self.interner, building_id, rules)
-            .is_some()
-        {
-            self.substrate
-                .call_follow_ups
-                .push(CallFollowUp::RubbleSwitch {
-                    building: building_id,
-                    registry,
-                });
-        }
+/// `BuildingClass_Destroy_RubbleYell @ 10017160` (hook `0x00441F12`): a
+/// dying building whose type has `Rubble.Destroyed` or
+/// `Rubble.Destroyed.Remove` switches with the `Rubble.Destroyed*` keys,
+/// as its last act ([`CallFollowUp::RubbleSwitch`]), which the caller
+/// applies right after the call. `registry`: whether the caller passed
+/// the overlay types.
+pub(crate) fn ares_destroy_into_rubble(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    building_id: u64,
+    rules: &RuleSet,
+    registry: bool,
+) {
+    if rubble_destroyed_switch(entities, interner, building_id, rules).is_some() {
+        call_follow_ups.push(CallFollowUp::RubbleSwitch {
+            building: building_id,
+            registry,
+        });
     }
+}
 
+impl Simulation {
     /// `BuildingClass_Destroy_KickOutOfRubble @ 10017130` (hook `0x00441F2C`)
     /// for the same types, then `BuildingExt::KickOutOfRubble @ 10012970`:
     /// every Foot in each foundation cell's content (the deck list over a

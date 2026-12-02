@@ -14,8 +14,12 @@ use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;
+use crate::sim::superweapon::SuperWeapons;
 use crate::sim::world::CallFollowUp;
-use crate::sim::world::{SimSoundEvent, Simulation};
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::SimSoundEvent;
+use crate::sim::world::WorldMap;
 
 /// The plane. gamemd holds the literal (`0x00842560`, looked up at
 /// `0x006CD67F` through `AircraftTypeClass::FindIndex @ 0x0041CAA0`); no INI
@@ -42,7 +46,9 @@ pub(super) const SPY_PLANE: &str = "SPYP";
 /// The plane runs no VERA-only aircraft mission: its native mission
 /// (`aircraft::spyplane_mission`) is the whole of its behavior.
 pub(super) fn launch(
-    sim: &mut Simulation,
+    call_follow_ups: &mut CallFollowUps,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    map: &WorldMap,
     rules: &RuleSet,
     owner: InternedId,
     sw_type: InternedId,
@@ -51,7 +57,7 @@ pub(super) fn launch(
     // This case plays no positional cue: the target cell's centre, with no
     // Map lookup (a lookup off the map would stamp the shared Dummy).
     let world = crate::sim::components::DriveCoord::cell(rx, ry, 0).into();
-    sim.sound_events.emit(SimSoundEvent::SuperWeaponLaunched {
+    sounds.emit(SimSoundEvent::SuperWeaponLaunched {
         owner,
         sw_type,
         world,
@@ -60,7 +66,7 @@ pub(super) fn launch(
         .aircraft_ids
         .iter()
         .any(|id| id.eq_ignore_ascii_case(SPY_PLANE));
-    let real_cell = sim.map.resolved_terrain.as_ref().is_some_and(|terrain| {
+    let real_cell = map.resolved_terrain.as_ref().is_some_and(|terrain| {
         matches!(
             NativeCellQuery::canonical(terrain).lookup((rx as i16, ry as i16)),
             NativeCellIdentity::Real(_)
@@ -71,16 +77,14 @@ pub(super) fn launch(
         return;
     }
     if known_type && !lists.infantry.is_empty() {
-        sim.substrate
-            .call_follow_ups
-            .push(CallFollowUp::SendPlanes {
-                owner,
-                sw_type,
-                target: (rx, ry),
-                flight: Flight::Spy {
-                    planes: lists.infantry.len(),
-                },
-            });
+        call_follow_ups.push(CallFollowUp::SendPlanes {
+            owner,
+            sw_type,
+            target: (rx, ry),
+            flight: Flight::Spy {
+                planes: lists.infantry.len(),
+            },
+        });
     }
 }
 
@@ -98,14 +102,15 @@ pub(super) fn launch(
 /// out of range natively; VERA sends nothing. An off-map cell targets the
 /// shared dummy cell natively; VERA targets the requested cell.
 pub(super) fn ares_launch(
-    sim: &mut Simulation,
+    call_follow_ups: &mut CallFollowUps,
+    super_weapons: &SuperWeapons,
     rules: &RuleSet,
     owner: InternedId,
     sw_type: InternedId,
     sw: &crate::rules::superweapon_type::SuperWeaponType,
     cell: (u16, u16),
 ) {
-    if !super::is_charged(&sim.super_weapons, owner, sw_type) {
+    if !super::is_charged(super_weapons, owner, sw_type) {
         return;
     }
     let Some(spy_plane) = rules
@@ -117,14 +122,12 @@ pub(super) fn ares_launch(
     if spy_plane.plane.is_none() {
         return;
     }
-    sim.substrate
-        .call_follow_ups
-        .push(CallFollowUp::SendPlanes {
-            owner,
-            sw_type,
-            target: cell,
-            flight: Flight::AresSpy {
-                planes: spy_plane.count,
-            },
-        });
+    call_follow_ups.push(CallFollowUp::SendPlanes {
+        owner,
+        sw_type,
+        target: cell,
+        flight: Flight::AresSpy {
+            planes: spy_plane.count,
+        },
+    });
 }

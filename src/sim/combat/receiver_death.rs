@@ -4,6 +4,7 @@
 //! `0x00737C90` and `0x00442230`).
 
 use super::*;
+use crate::sim::ares_rubble::ares_destroy_into_rubble;
 use crate::sim::ares_tiberium::ares_spill_tiberium;
 use crate::sim::ares_tiberium::ares_tiberium_remains;
 use crate::sim::combat::unit_damage_response::drop_unit_cargo_crate;
@@ -308,7 +309,8 @@ pub(crate) fn handle_death(
                 if explodes && callbacks_enabled(&world.receiver_fixture) {
                     let attacker =
                         killing_attacker(&world.substrate.entities, damage_events, dead_id);
-                    world.kill_passengers(
+                    crate::sim::world::kill_passengers(
+                        &mut world.substrate.call_follow_ups,
                         dead_id,
                         attacker,
                         crate::sim::world::UninitContext::new(rules).with_effects(run.effects()),
@@ -974,7 +976,14 @@ fn finish_concrete_death(
                     // before SpawnSurvivors, the building turns into its
                     // Rubble.Destroyed.
                     if rules.ares() {
-                        world.ares_destroy_into_rubble(dead_id, rules, overlay_registry.is_some());
+                        ares_destroy_into_rubble(
+                            &world.substrate.entities,
+                            &mut world.substrate.call_follow_ups,
+                            &world.interner,
+                            dead_id,
+                            rules,
+                            overlay_registry.is_some(),
+                        );
                         world.apply_call_follow_ups(rules, frame_effects);
                     }
                     let deferred = &mut effects.smudge_spawn_requests;
@@ -1016,7 +1025,8 @@ fn finish_concrete_death(
                     // occupants use their independent vector at44263B above.
                     let attacker =
                         killing_attacker(&world.substrate.entities, damage_events, dead_id);
-                    world.kill_passengers(
+                    crate::sim::world::kill_passengers(
+                        &mut world.substrate.call_follow_ups,
                         dead_id,
                         attacker,
                         crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),

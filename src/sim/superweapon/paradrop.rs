@@ -97,9 +97,13 @@ use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::superweapon::SuperWeapons;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::CallFollowUp;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::WorldMap;
 use crate::sim::world::edge_cell::{Edge, find_paradrop_edge_cell};
 use crate::sim::world::{PlacementEvidence, SimSoundEvent, Simulation};
 
@@ -143,7 +147,18 @@ pub(crate) fn house_paradrop_plane<'r>(
 /// Launch case 5 or 6 for `owner`'s Super of type `sw_type` at (target_rx,
 /// target_ry): see the module doc. Returns whether the Super was charged.
 pub(crate) fn launch(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    terrain_objects: &TerrainObjectStore,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    map: &WorldMap,
+    super_weapons: &SuperWeapons,
+    binary_frame: u32,
     rules: &RuleSet,
     owner: InternedId,
     target_rx: u16,
@@ -151,36 +166,36 @@ pub(crate) fn launch(
     kind: ParaDropKind,
     sw_type: InternedId,
 ) -> bool {
-    if !super::is_charged(&sim.super_weapons, owner, sw_type) {
+    if !super::is_charged(super_weapons, owner, sw_type) {
         return false;
     }
     // This case plays no positional cue: the target cell's centre, with no
     // Map lookup (a lookup off the map would stamp the shared Dummy).
     let world = crate::sim::components::DriveCoord::cell(target_rx, target_ry, 0).into();
-    sim.sound_events.emit(SimSoundEvent::SuperWeaponLaunched {
+    sounds.emit(SimSoundEvent::SuperWeaponLaunched {
         owner,
         sw_type,
         world,
     });
     let Some(cell) = drop_cell(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.terrain_objects,
-        sim.map.zone_grid.as_ref(),
-        sim.map.path_grid.as_deref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        sim.session.binary_frame(),
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        entities,
+        terrain_objects,
+        map.zone_grid.as_ref(),
+        map.path_grid.as_deref(),
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        binary_frame,
         (target_rx, target_ry),
     ) else {
         return true;
     };
     let (list, pairs_checked) = match kind {
         ParaDropKind::American => (GeneralParadrop::American, true),
-        ParaDropKind::Generic => match sim.houses.get(&owner).map(|house| house.side_index()) {
+        ParaDropKind::Generic => match houses.get(&owner).map(|house| house.side_index()) {
             Some(0) => (GeneralParadrop::Allied, true),
             Some(2) => (GeneralParadrop::Yuri, true),
             _ => (GeneralParadrop::Soviet, false),
@@ -199,14 +214,12 @@ pub(crate) fn launch(
     }
     // Each plane is the launch's last act: the loop reads only the list.
     for index in 0..lists.infantry.len() {
-        sim.substrate
-            .call_follow_ups
-            .push(CallFollowUp::SendPlanes {
-                owner,
-                sw_type,
-                target: cell,
-                flight: Flight::Paradrop { list, index },
-            });
+        call_follow_ups.push(CallFollowUp::SendPlanes {
+            owner,
+            sw_type,
+            target: cell,
+            flight: Flight::Paradrop { list, index },
+        });
     }
     true
 }
@@ -219,33 +232,53 @@ pub(crate) fn launch(
 /// cell (SendParadrop's null cell), is refused, and the stock case that then
 /// runs sends nothing either.
 pub(super) fn ares_launch(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    houses: &Houses,
+    map: &WorldMap,
+    super_weapons: &SuperWeapons,
+    binary_frame: u32,
     rules: &RuleSet,
     owner: InternedId,
     sw_type: InternedId,
     sw: &SuperWeaponType,
     target: (u16, u16),
 ) -> bool {
-    if !super::is_charged(&sim.super_weapons, owner, sw_type) {
+    if !super::is_charged(super_weapons, owner, sw_type) {
         return false;
     }
     let Some(cell) = drop_cell(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.terrain_objects,
-        sim.map.zone_grid.as_ref(),
-        sim.map.path_grid.as_deref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        sim.session.binary_frame(),
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        entities,
+        terrain_objects,
+        map.zone_grid.as_ref(),
+        map.path_grid.as_deref(),
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        binary_frame,
         target,
     ) else {
         return false;
     };
-    send_paradrop(sim, rules, owner, sw_type, sw, cell);
+    send_paradrop(
+        call_follow_ups,
+        interner,
+        houses,
+        rules,
+        owner,
+        sw_type,
+        sw,
+        cell,
+    );
     true
 }
 
@@ -254,27 +287,27 @@ pub(super) fn ares_launch(
 /// ([`send_planes`]) that is the launch's last act
 /// ([`CallFollowUp::SendPlanes`]). The loop reads only the lists.
 fn send_paradrop(
-    sim: &mut Simulation,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    houses: &Houses,
     rules: &RuleSet,
     owner: InternedId,
     sw_type: InternedId,
     sw: &SuperWeaponType,
     cell: (u16, u16),
 ) {
-    let drop = AresParadrop::new(&sim.interner, &sim.houses, rules, owner, sw);
+    let drop = AresParadrop::new(interner, houses, rules, owner, sw);
     for index in 0..drop.planes() {
         // SendPDPlane's null plane type sends nothing.
         if drop.plane(index).2.is_none() {
             continue;
         }
-        sim.substrate
-            .call_follow_ups
-            .push(CallFollowUp::SendPlanes {
-                owner,
-                sw_type,
-                target: cell,
-                flight: Flight::AresParadrop { index },
-            });
+        call_follow_ups.push(CallFollowUp::SendPlanes {
+            owner,
+            sw_type,
+            target: cell,
+            flight: Flight::AresParadrop { index },
+        });
     }
 }
 

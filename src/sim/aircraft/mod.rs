@@ -290,7 +290,15 @@ pub(crate) fn dispatch_mission(
         Some(MissionType::Hunt) => sim.aircraft_mission_hunt(id, rules, ctx),
         Some(MissionType::Patrol) => sim.aircraft_mission_patrol(id, rules, ctx),
         Some(MissionType::Retreat) => {
-            let delay = retreat_mission::retreat(sim, id);
+            let delay = retreat_mission::retreat(
+                sim.playfield_bounds(),
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &mut sim.scenario_rng,
+                &sim.houses,
+                &sim.map,
+                id,
+            );
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
             delay
         }
