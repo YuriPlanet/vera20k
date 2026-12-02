@@ -1908,12 +1908,7 @@ fn techno_ai_shell(
             // BuildingClass::Update consumes the shared C4/PostMortem latch at
             // its late tail. Keep the forced receiver inline in this object's
             // LogicVector visit so nested death effects precede the next slot.
-            outcome.bridge_state_changed |= sim.tick_pending_building_detonation(
-                id,
-                rules,
-                ctx.overlay_registry,
-                &mut ctx.effects,
-            );
+            sim.tick_pending_building_detonation(id, rules, ctx.overlay_registry, &mut ctx.effects);
             // Ares BuildingClass_Update_FirestormWall (10014B40, hook
             // 0x440378) ahead of the range drop: a `Firestorm.Wall` section's
             // flicker and victims (`UpdateFirewall(false)`).
