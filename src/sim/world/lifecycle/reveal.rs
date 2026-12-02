@@ -25,12 +25,22 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::house_threat::spatial_threat_after_unlimbo;
 #[cfg(feature = "phobos")]
 use crate::sim::house_tracking::phobos_tracking_before_unlimbo;
+use crate::sim::light_sources::LightingSources;
 use crate::sim::light_sources::light_building;
 use crate::sim::particles::spawn::construct_natural_particle_system;
+use crate::sim::power_system::PowerStates;
 use crate::sim::sensor_lifecycle::add_unit_sensors_at_current;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::WorldMap;
 use crate::sim::world::alpha_shape::unlimbo_alpha_shape;
 use crate::sim::world::fog_objects::freeze_building_in_fog;
 use crate::sim::world::house_base::recalculate_house_base_geometry;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
+use crate::sim::world::lifecycle::discovery::discover_building_owner_after_unlimbo;
+use crate::sim::world::lifecycle::discovery::discover_by_player;
+use crate::sim::world::lifecycle::discovery::discover_techno;
 use crate::sim::world::lifecycle::logic_objects::register_logic_object;
 use crate::sim::world::lifecycle::placement::fill_base_plan_from_successful_building_unlimbo;
 use crate::sim::world::lifecycle::placement::mark_building_base_reservation_with_arg;
@@ -651,10 +661,26 @@ impl Simulation {
         // ObjectUnlimbo5F4FB4 Mark/CellPUT has already run. Foot4D722F calls
         // +198(owner) next; only afterward Infantry51E0EF clears +41B for
         // exactly Sight=0. Never move these producers before the Mark call.
-        if let Some(entity) = self.substrate.entities.get(stable_id)
-            && entity.category() != EntityCategory::Structure
+        if let Some(owner) = self
+            .substrate
+            .entities
+            .get(stable_id)
+            .filter(|entity| entity.category() != EntityCategory::Structure)
+            .map(|entity| entity.owner())
         {
-            self.discover_techno(stable_id, entity.owner(), context.reborrow());
+            discover_techno(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &self.object_placement_scope,
+                &mut self.houses,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                stable_id,
+                owner,
+                context.reborrow(),
+            );
             self.apply_call_follow_ups(context.rules(), context.effects());
         }
         let high_flight = foot_neighbors_after_unlimbo(
@@ -975,7 +1001,21 @@ impl Simulation {
             false,
             context.reborrow(),
         );
-        self.light_building_at_unlimbo(stable_id, context.reborrow());
+        light_building_at_unlimbo(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &self.session,
+            &self.object_placement_scope,
+            &self.fog,
+            &mut self.lighting_sources,
+            &mut self.houses,
+            &self.map,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            stable_id,
+            context.reborrow(),
+        );
         self.apply_call_follow_ups(context.rules(), context.effects());
         // Residual: 0x00440E02..0x00440E57. A LaserFencePost= building, in
         // the world and not in limbo outside the placement scope
@@ -983,7 +1023,18 @@ impl Simulation {
         // directions (0x00452DC0 with 0, 2, 4, 6) and reconnects
         // (0x004533A0(1)). VERA has no fence sections: a mod's posts stand
         // without a fence between them. No retail type is LaserFencePost=.
-        self.discover_building_owner_after_unlimbo(stable_id, context.reborrow());
+        discover_building_owner_after_unlimbo(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &self.session,
+            &self.object_placement_scope,
+            &mut self.houses,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            stable_id,
+            context.reborrow(),
+        );
         self.apply_call_follow_ups(context.rules(), context.effects());
         // 0x00440E99..0x00440EB5: a type with NaturalParticleSystem=
         // (Type+0x764) and no system yet (+0x30C) builds one. No retail
@@ -1164,41 +1215,66 @@ impl Simulation {
             entity.seldom.ai_sell_repair.make_repairable();
         }
     }
+}
 
-    /// `BuildingClass::Unlimbo 0x00440D25..0x00440D6C`: only a campaign
-    /// building the player has discovered (`+0x41B`), or whose Unlimbo cell's
-    /// ground is not open to the player (`Cell+0x12C & 0x10`), is lit here
-    /// ([`Self::light_building`]). Any other takes DiscoveredBy(PlayerPtr)
-    /// (`0x00440D61`, [`Self::discover_by_player`]) and is lit when it
-    /// opens. That call mostly repeats CellPUT's, which tests the
-    /// height-projected cell's mapped bit instead; where CellPUT missed the
-    /// building, a human-owned one opens and lights here.
-    fn light_building_at_unlimbo(&mut self, id: u64, context: UninitContext<'_>) {
-        let Some(entity) = self
-            .substrate
-            .entities
-            .get(id)
-            .filter(|entity| entity.category() == EntityCategory::Structure)
-        else {
-            return;
-        };
-        let (rx, ry) = (entity.position.rx(), entity.position.ry());
-        let lit = self.session.uses_local_player_shroud()
-            && (entity.seldom.discovery.discovered_by_current_house()
-                || !self
-                    .session
-                    .current_house()
-                    .is_some_and(|player| self.fog.is_ground_open(player, rx, ry)));
-        if lit {
-            light_building(
-                &self.substrate.entities,
-                &self.interner,
-                &mut self.lighting_sources,
-                id,
-                context.rules(),
-            );
-        } else {
-            self.discover_by_player(id, None, context);
-        }
+/// `BuildingClass::Unlimbo 0x00440D25..0x00440D6C`: only a campaign
+/// building the player has discovered (`+0x41B`), or whose Unlimbo cell's
+/// ground is not open to the player (`Cell+0x12C & 0x10`), is lit here
+/// ([`Self::light_building`]). Any other takes DiscoveredBy(PlayerPtr)
+/// (`0x00440D61`, [`Self::discover_by_player`]) and is lit when it
+/// opens. That call mostly repeats CellPUT's, which tests the
+/// height-projected cell's mapped bit instead; where CellPUT missed the
+/// building, a human-owned one opens and lights here.
+fn light_building_at_unlimbo(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    fog: &FogState,
+    lighting_sources: &mut LightingSources,
+    houses: &mut Houses,
+    map: &WorldMap,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    id: u64,
+    context: UninitContext<'_>,
+) {
+    let Some(entity) = entities
+        .get(id)
+        .filter(|entity| entity.category() == EntityCategory::Structure)
+    else {
+        return;
+    };
+    let (rx, ry) = (entity.position.rx(), entity.position.ry());
+    let lit = session.uses_local_player_shroud()
+        && (entity.seldom.discovery.discovered_by_current_house()
+            || !session
+                .current_house()
+                .is_some_and(|player| fog.is_ground_open(player, rx, ry)));
+    if lit {
+        light_building(
+            &*entities,
+            interner,
+            &mut *lighting_sources,
+            id,
+            context.rules(),
+        );
+    } else {
+        discover_by_player(
+            entities,
+            call_follow_ups,
+            interner,
+            session,
+            object_placement_scope,
+            fog,
+            houses,
+            map,
+            power_states,
+            triggers,
+            id,
+            None,
+            context,
+        );
     }
 }

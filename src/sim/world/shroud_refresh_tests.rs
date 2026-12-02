@@ -12,6 +12,9 @@ use crate::sim::vision::discovery_corpus;
 use crate::sim::vision::{assert_native_cell_history, native_map_cell_fixture};
 use crate::sim::world::FrameEffects;
 use crate::sim::world::TechnoDiscoveryHistory;
+use crate::sim::world::lifecycle::discover_building_owner_after_unlimbo;
+use crate::sim::world::lifecycle::discover_by_player;
+use crate::sim::world::lifecycle::discover_techno;
 use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;
 use crate::sim::world::sim_map_services::install_playfield_from_map_header;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
@@ -114,7 +117,21 @@ fn put(sim: &mut Simulation, id: u64, cell: (u16, u16), upper: bool) {
         None,
         CellListInsertion::from_category(sim.substrate.entities.get(id).unwrap().category()),
     );
-    sim.discover_by_player(id, Some(cell), UninitContext::default());
+    discover_by_player(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &sim.object_placement_scope,
+        &sim.fog,
+        &mut sim.houses,
+        &sim.map,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        id,
+        Some(cell),
+        UninitContext::default(),
+    );
 }
 
 fn discovery(sim: &Simulation, id: u64) -> Value {
@@ -426,7 +443,19 @@ fn native_trigger_reveal_cell_put_then_discovery_matches_original_owner_historie
             (192, 64),
             EntityCategory::Infantry,
         );
-        sim.discover_techno(id, owner, UninitContext::default());
+        discover_techno(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &sim.object_placement_scope,
+            &mut sim.houses,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            id,
+            owner,
+            UninitContext::default(),
+        );
         let compare = |sim: &Simulation, expected: &Value| {
             assert_eq!(discovery(sim, id), expected["object"], "{}", input["name"]);
             for (index, owner) in [player, other].into_iter().enumerate() {
@@ -804,7 +833,18 @@ fn native_trigger_reveal_building_owner_entry_and_virtual_override_match_origina
             crate::sim::building_art::trace_grand_opening_calls(|| {
                 sim.with_object_placement_scope(|sim| {
                     sim.with_object_placement_scope(|sim| {
-                        sim.discover_building_owner_after_unlimbo(id, context.reborrow());
+                        discover_building_owner_after_unlimbo(
+                            &mut sim.substrate.entities,
+                            &mut sim.substrate.call_follow_ups,
+                            &sim.interner,
+                            &sim.session,
+                            &sim.object_placement_scope,
+                            &mut sim.houses,
+                            &mut sim.power_states,
+                            &sim.trigger_runtime,
+                            id,
+                            context.reborrow(),
+                        );
                     })
                 });
             })
@@ -824,12 +864,35 @@ fn native_trigger_reveal_building_owner_entry_and_virtual_override_match_origina
                 if history["stage"] == "ai_unlimbo_owner" {
                     sim.with_object_placement_scope(|sim| {
                         sim.with_object_placement_scope(|sim| {
-                            sim.discover_building_owner_after_unlimbo(id, context.reborrow());
+                            discover_building_owner_after_unlimbo(
+                                &mut sim.substrate.entities,
+                                &mut sim.substrate.call_follow_ups,
+                                &sim.interner,
+                                &sim.session,
+                                &sim.object_placement_scope,
+                                &mut sim.houses,
+                                &mut sim.power_states,
+                                &sim.trigger_runtime,
+                                id,
+                                context.reborrow(),
+                            );
                         })
                     });
                     None
                 } else {
-                    Some(sim.discover_techno(id, player, context.reborrow()))
+                    Some(discover_techno(
+                        &mut sim.substrate.entities,
+                        &mut sim.substrate.call_follow_ups,
+                        &sim.interner,
+                        &sim.session,
+                        &sim.object_placement_scope,
+                        &mut sim.houses,
+                        &mut sim.power_states,
+                        &sim.trigger_runtime,
+                        id,
+                        player,
+                        context.reborrow(),
+                    ))
                 }
             })
         });

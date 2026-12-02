@@ -35,6 +35,7 @@ use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::EffectAnims;
 use crate::sim::ares_firestorm::ares_firestorm_absorbs_damage;
 use crate::sim::ares_garrison::ares_eval_raid_status;
+use crate::sim::ares_tiberium::ares_area_damage_chain_reaction;
 #[cfg(feature = "phobos")]
 use crate::sim::attach_effect::apply_unkillable_clamp;
 #[cfg(feature = "phobos")]
@@ -102,6 +103,7 @@ use crate::sim::world::defer_unit_death;
 use crate::sim::world::dispatch_unit_lost_events;
 use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::emit_debris_voxel;
+use crate::sim::world::explosion_ice;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::gated::ReceiverFixture;
 use crate::sim::world::gated::WarheadAnimRuntime;
@@ -335,7 +337,9 @@ pub(crate) fn collect_area(
         // Ares 3.0 DamageArea_ChainReaction (10051000, hook 0x48964F): the
         // cell's CellChainReact precedes its Reduce_Tiberium (the prelude).
         if rules.ares() {
-            world.ares_area_damage_chain_reaction(
+            ares_area_damage_chain_reaction(
+                &mut world.substrate.call_follow_ups,
+                &world.map,
                 cell,
                 (dx, dy),
                 warhead,
@@ -3185,7 +3189,8 @@ fn continue_area_damage(
             impact_z_leptons: context.impact.z,
         };
         crate::sim::world::bridge_orchestrator::apply_bridge_damage_events_with_overlay_registry(
-            world,
+            &mut world.substrate.call_follow_ups,
+            &world.map,
             std::slice::from_ref(&event),
         );
         // The bridge callbacks run before the Explodes overlay is read.
@@ -3402,7 +3407,18 @@ fn continue_area_damage(
     // Firestorm ice: TS Explosion_Damage cracked ice after its particle
     // system (Firestorm 2.0 0x4601b4..0x46024f, docs/ts-ice.md). Break_Ice's
     // occupant passes go before Recalc_Ice.
-    let ice = world.explosion_ice(rules, context.warhead, context.impact, context.cell);
+    let ice = explosion_ice(
+        &world.substrate.entities,
+        &mut world.substrate.call_follow_ups,
+        &mut world.scenario_rng,
+        &mut world.sound_events,
+        &mut world.map,
+        world.session.binary_frame(),
+        rules,
+        context.warhead,
+        context.impact,
+        context.cell,
+    );
     world.apply_call_follow_ups(rules, run.effects());
     if let Some(ice) = ice {
         world.finish_explosion_ice(ice, rules, overlay_registry);

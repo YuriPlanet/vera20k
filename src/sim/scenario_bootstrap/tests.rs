@@ -634,12 +634,32 @@ fn network_zero_sight_discovery_uses_each_human_admission_and_retains_shared_has
     for viewer in [host, guest] {
         for runtime in [&mut left, &mut right] {
             let mut context = UninitContext::new(&runtime.resources.rules);
-            assert!(
-                runtime
-                    .simulation
-                    .discover_techno(ids[0], viewer, context.reborrow())
-            );
-            assert!(!runtime.simulation.discover_techno(ids[0], viewer, context));
+            assert!(discover_techno(
+                &mut runtime.simulation.substrate.entities,
+                &mut runtime.simulation.substrate.call_follow_ups,
+                &runtime.simulation.interner,
+                &runtime.simulation.session,
+                &runtime.simulation.object_placement_scope,
+                &mut runtime.simulation.houses,
+                &mut runtime.simulation.power_states,
+                &runtime.simulation.trigger_runtime,
+                ids[0],
+                viewer,
+                context.reborrow()
+            ));
+            assert!(!discover_techno(
+                &mut runtime.simulation.substrate.entities,
+                &mut runtime.simulation.substrate.call_follow_ups,
+                &runtime.simulation.interner,
+                &runtime.simulation.session,
+                &runtime.simulation.object_placement_scope,
+                &mut runtime.simulation.houses,
+                &mut runtime.simulation.power_states,
+                &runtime.simulation.trigger_runtime,
+                ids[0],
+                viewer,
+                context
+            ));
             assert!(techno_discovered_by_viewer(
                 &runtime.simulation.substrate.entities,
                 &runtime.simulation.session,
@@ -877,6 +897,7 @@ use crate::map::resolved_terrain::ResolvedTerrainCell;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::world::encode_destruct_record;
 use crate::sim::world::encode_megamission_record;
+use crate::sim::world::lifecycle::discover_techno;
 use crate::sim::world::prepare_fog_view_for;
 use crate::sim::world::rng_state;
 use crate::sim::world::techno_discovered_by_viewer;

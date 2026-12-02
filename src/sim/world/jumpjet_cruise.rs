@@ -52,6 +52,7 @@ use crate::sim::occupancy::RawCellKey;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::lifecycle::discover_techno;
 use crate::sim::world::lifecycle::techno_discovered_by_viewer;
 use crate::sim::world::object_entry::mover_can_enter;
 use crate::sim::world::planning::planning_start_actor;
@@ -201,7 +202,19 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             let context =
                 super::UninitContext::new(self.rules).with_effects(&mut self.frame_effects);
             publish_owner_runtime(&mut self.sim.substrate.entities, id, runtime);
-            self.sim.discover_techno(id, player, context);
+            discover_techno(
+                &mut self.sim.substrate.entities,
+                &mut self.sim.substrate.call_follow_ups,
+                &self.sim.interner,
+                &self.sim.session,
+                &self.sim.object_placement_scope,
+                &mut self.sim.houses,
+                &mut self.sim.power_states,
+                &self.sim.trigger_runtime,
+                id,
+                player,
+                context,
+            );
             // What the discovery left reads the published runtime.
             self.sim
                 .apply_call_follow_ups(self.rules, &mut self.frame_effects);

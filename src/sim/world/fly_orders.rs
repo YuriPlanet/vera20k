@@ -42,11 +42,13 @@ use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::WorldMap;
 use crate::sim::world::aircraft_move::aircraft_find_attack_cell;
 use crate::sim::world::fly_landing::fly_building_at;
 use crate::sim::world::gated::LifecycleTestEvents;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::lifecycle::trace_lifecycle_for_test;
+use crate::sim::world::planning::PlanningState;
 use crate::sim::world::planning::planning_start_actor;
 
 impl Simulation {
@@ -823,78 +825,83 @@ impl Simulation {
         );
         true
     }
+}
 
-    /// `FlyLocomotionClass::Begin_Landing @ 0x004CFA70`. Its first gate
-    /// (Mission != Enter and705D60 ->6385C0) consumes the next committed
-    /// planning order and skips landing when an event was generated.
-    /// A live-type AirportBound Aircraft must be in radio contact with the
-    /// building in its current cell (`+0x1BC`); otherwise native calls
-    /// Enter_Idle_Mode(0, 1) (vt+0x484, `0x004176F0`) and does not land:
-    /// its last act, which waits for the caller ([`CallFollowUp::Idle`]).
-    /// Answers whether it left that idle entry.
-    /// Callers: Horizontal_Step's arrival (`0x004CF520`), Process's landing
-    /// trigger (`0x004CE43C`), null MoveTo (`0x004CCDDB`).
-    ///
-    /// [`CallFollowUp::Idle`]: super::CallFollowUp::Idle
-    pub(crate) fn begin_fly_landing(&mut self, id: u64, rules: &RuleSet) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        if entity
-            .locomotor
-            .as_ref()
-            .and_then(|l| l.fly_runtime())
-            .is_none()
-        {
-            return false;
-        }
-        //4CFA79..4CFA8E: Get_Mission excludes Enter(7), then a successful
-        //planning dispatch returns before any Fly landing flags are changed.
-        let entering = entity.mission.effective().known() == Some(MissionType::Enter);
-        if !entering
-            && planning_start_actor(
-                &self.substrate.occupancy,
-                &mut self.substrate.entities,
-                &self.interner,
-                &self.session,
-                &self.houses,
-                self.map.resolved_terrain.as_ref(),
-                &mut self.planning,
-                id,
-                rules,
-            )
-        {
-            return false;
-        }
-        let entity = self.substrate.entities.get(id).unwrap();
-        let airport_bound = entity.category() == crate::map::entities::EntityCategory::Aircraft
-            && self
-                .interner
-                .object_type(entity.type_ref(), rules)
-                .is_some_and(|o| o.airport_bound);
-        if airport_bound {
-            let cell = ground_pose::position_world_coord(&entity.position);
-            let contact = fly_building_at(
-                &self.substrate.occupancy,
-                self.map.resolved_terrain.as_ref(),
-                cell,
-            )
-            .is_some_and(|building| entity.seldom.radio_contacts.contains(building));
-            if !contact {
-                self.substrate.call_follow_ups.idle(id);
-                return true;
-            }
-        }
-        self.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .locomotor
-            .as_mut()
-            .unwrap()
-            .begin_fly_landing();
-        false
+/// `FlyLocomotionClass::Begin_Landing @ 0x004CFA70`. Its first gate
+/// (Mission != Enter and705D60 ->6385C0) consumes the next committed
+/// planning order and skips landing when an event was generated.
+/// A live-type AirportBound Aircraft must be in radio contact with the
+/// building in its current cell (`+0x1BC`); otherwise native calls
+/// Enter_Idle_Mode(0, 1) (vt+0x484, `0x004176F0`) and does not land:
+/// its last act, which waits for the caller ([`CallFollowUp::Idle`]).
+/// Answers whether it left that idle entry.
+/// Callers: Horizontal_Step's arrival (`0x004CF520`), Process's landing
+/// trigger (`0x004CE43C`), null MoveTo (`0x004CCDDB`).
+///
+/// [`CallFollowUp::Idle`]: super::CallFollowUp::Idle
+pub(crate) fn begin_fly_landing(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    map: &WorldMap,
+    planning: &mut PlanningState,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(entity) = entities.get(id) else {
+        return false;
+    };
+    if entity
+        .locomotor
+        .as_ref()
+        .and_then(|l| l.fly_runtime())
+        .is_none()
+    {
+        return false;
     }
+    //4CFA79..4CFA8E: Get_Mission excludes Enter(7), then a successful
+    //planning dispatch returns before any Fly landing flags are changed.
+    let entering = entity.mission.effective().known() == Some(MissionType::Enter);
+    if !entering
+        && planning_start_actor(
+            occupancy,
+            &mut *entities,
+            interner,
+            session,
+            houses,
+            map.resolved_terrain.as_ref(),
+            &mut *planning,
+            id,
+            rules,
+        )
+    {
+        return false;
+    }
+    let entity = entities.get(id).unwrap();
+    let airport_bound = entity.category() == crate::map::entities::EntityCategory::Aircraft
+        && interner
+            .object_type(entity.type_ref(), rules)
+            .is_some_and(|o| o.airport_bound);
+    if airport_bound {
+        let cell = ground_pose::position_world_coord(&entity.position);
+        let contact = fly_building_at(occupancy, map.resolved_terrain.as_ref(), cell)
+            .is_some_and(|building| entity.seldom.radio_contacts.contains(building));
+        if !contact {
+            call_follow_ups.idle(id);
+            return true;
+        }
+    }
+    entities
+        .get_mut(id)
+        .unwrap()
+        .locomotor
+        .as_mut()
+        .unwrap()
+        .begin_fly_landing();
+    false
 }
 
 /// `FlyLocomotionClass::Power_Off @ 0x004CFD20` (ILocomotion `+0x5C`)

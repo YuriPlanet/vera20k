@@ -68,10 +68,12 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
+use crate::sim::world::WorldMap;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::drop_as_bomb;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
@@ -132,11 +134,12 @@ pub fn apply_bridge_damage_events(
 ///
 /// [`CallFollowUp::BridgeDamage`]: crate::sim::world::CallFollowUp::BridgeDamage
 pub(crate) fn apply_bridge_damage_events_with_overlay_registry(
-    sim: &mut Simulation,
+    call_follow_ups: &mut CallFollowUps,
+    map: &WorldMap,
     events: &[BridgeDamageEvent],
 ) {
     for event in events {
-        apply_one_bridge_damage_event(sim, event);
+        apply_one_bridge_damage_event(call_follow_ups, map, event);
     }
 }
 
@@ -218,18 +221,20 @@ pub(crate) fn damage_at_waypoint(
     Some(changed)
 }
 
-fn apply_one_bridge_damage_event(sim: &mut Simulation, event: &BridgeDamageEvent) {
+fn apply_one_bridge_damage_event(
+    call_follow_ups: &mut CallFollowUps,
+    map: &WorldMap,
+    event: &BridgeDamageEvent,
+) {
     // Outer gate + read bridge_strength up front.
-    let Some(strength) = destroyable_bridge_strength(sim.map.bridge_state.as_ref()) else {
+    let Some(strength) = destroyable_bridge_strength(map.bridge_state.as_ref()) else {
         return;
     };
     // Every driver publishes its cascade synchronously when the note applies.
-    sim.substrate
-        .call_follow_ups
-        .push(crate::sim::world::CallFollowUp::BridgeDamage {
-            event: *event,
-            strength,
-        });
+    call_follow_ups.push(crate::sim::world::CallFollowUp::BridgeDamage {
+        event: *event,
+        strength,
+    });
 }
 
 /// Bridge-collapse dispatch from a `BridgeRepairHut` death event (C4 timer

@@ -23,6 +23,7 @@ use crate::sim::movement::DestinationTiming;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::slave_manager::reset_live_slaves;
 use crate::sim::team_script_vm::team_remove_member;
+use crate::sim::world::fly_process::fly_flight_step_tail;
 use crate::sim::world::lifecycle::logic_objects::register_open_topped_passenger;
 use crate::sim::world::sim_combat_commit::receive_own_health_c4;
 use crate::sim::world::techno_ai::building_hit_retaliation;
@@ -1631,7 +1632,22 @@ impl Simulation {
                 } => self.apply_module_offer(rules, frame_effects, handle, holder, offer),
                 CallFollowUp::FlyStepTail { id, registry } => {
                     let registry = registry.then(|| rules.overlay_registry());
-                    self.fly_flight_step_tail(id, rules, registry);
+                    fly_flight_step_tail(
+                        self.playfield_bounds(),
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.session,
+                        &self.object_placement_scope,
+                        &self.fog,
+                        &mut self.lifecycle_test_events,
+                        &mut self.houses,
+                        &mut self.map,
+                        &mut self.power_states,
+                        &self.trigger_runtime,
+                        id,
+                        rules,
+                        registry,
+                    );
                 }
                 CallFollowUp::HouseEva { owner, event } => {
                     self.sound_events

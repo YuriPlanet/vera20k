@@ -36,6 +36,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::{SuperWeaponKind, SuperWeaponType};
+use crate::sim::ext_modules::raise_module_super_weapon_launched;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::rng::SimRng;
@@ -548,7 +549,16 @@ fn click_fire(
             );
             // Wasm module `SuperWeaponLaunched` (RFC 0001 appendix 4.3).
             if launched_by.is_some() {
-                sim.raise_module_super_weapon_launched(rules, owner, sw_type_id, cell);
+                raise_module_super_weapon_launched(
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.interner,
+                    &sim.houses,
+                    &sim.trigger_runtime,
+                    rules,
+                    owner,
+                    sw_type_id,
+                    cell,
+                );
                 sim.apply_call_follow_ups(rules, frame_effects);
             }
             // Launch reaches the common SWTypeExt::Launch10032ED0 for a new
@@ -645,7 +655,16 @@ fn click_fire(
     // Wasm module `SuperWeaponLaunched` (RFC 0001 appendix 4.3), after
     // SuperClass::Launch (`0x006CC390`).
     if launched_by.is_some() {
-        sim.raise_module_super_weapon_launched(rules, owner, sw_type_id, cell);
+        raise_module_super_weapon_launched(
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            &sim.houses,
+            &sim.trigger_runtime,
+            rules,
+            owner,
+            sw_type_id,
+            cell,
+        );
         sim.apply_call_follow_ups(rules, frame_effects);
     }
     // Installed Ares SWTypeExt::Launch10032ED0 calls Activate first and only

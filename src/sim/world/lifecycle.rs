@@ -30,6 +30,11 @@ use super::{
     FrameAdvanceError, SimSoundEvent, display_layers, techno_ai_cloak, techno_unlimbo_idle_mode,
 };
 use super::{FrameEffects, Simulation};
+#[cfg(test)]
+pub(crate) use discovery::discover_building_owner_after_unlimbo;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use discovery::discover_by_player;
+pub(crate) use discovery::discover_techno;
 pub(crate) use discovery::install_watcher;
 pub(crate) use discovery::leave_player_discovery;
 pub(crate) use discovery::leave_techno_discovery;

@@ -42,7 +42,17 @@ pub(super) fn emit(world: &mut Simulation, rules: &RuleSet, detonation: &Project
             detonation,
         );
     } else {
-        stock_emit(world, rules, detonation);
+        stock_emit(
+            &mut world.substrate,
+            &mut world.interner,
+            &world.terrain_objects,
+            &mut world.scenario_rng,
+            &mut world.native_unique_ids,
+            &world.projectiles,
+            &world.map,
+            rules,
+            detonation,
+        );
     }
     // The children's Fires, which both emitters leave.
     world.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::empty());
@@ -54,20 +64,30 @@ pub(super) fn emit(world: &mut Simulation, rules: &RuleSet, detonation: &Project
     feature = "phobos",
     expect(dead_code, reason = "Phobos owns Airburst=")
 )]
-fn stock_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDetonation) {
+fn stock_emit(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    projectiles: &ProjectileStore,
+    map: &WorldMap,
+    rules: &RuleSet,
+    detonation: &ProjectileDetonation,
+) {
     if crate::rules::PHOBOS_ENABLED {
         return;
     }
     // Native always has an actual `this` Bullet. Receiver-only packets (for
     // example a bare death weapon) do not invent a fan from an impact point.
-    let Some(parent) = world.projectiles.get(detonation.projectile_id) else {
+    let Some(parent) = projectiles.get(detonation.projectile_id) else {
         return;
     };
     let location = parent.position();
     let Some(kind) = parent
         .payload()
         .projectile_type()
-        .and_then(|id| world.interner.projectile_type(id, rules))
+        .and_then(|id| interner.projectile_type(id, rules))
         .filter(|kind| kind.airburst)
     else {
         return;
@@ -85,13 +105,13 @@ fn stock_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDe
     let Some(warhead) = rules.weapon_warhead(weapon) else {
         return;
     };
-    let Some(terrain) = world.map.resolved_terrain.as_ref() else {
+    let Some(terrain) = map.resolved_terrain.as_ref() else {
         return;
     };
     let center = NativeCellQuery::canonical(terrain).lookup_world(location.x, location.y);
     for direction in 0..9 {
         let target = {
-            let cells = NativeCellQuery::canonical(world.map.resolved_terrain.as_ref().unwrap());
+            let cells = NativeCellQuery::canonical(map.resolved_terrain.as_ref().unwrap());
             let cell = cells.neighbor(center, direction);
             match cell {
                 NativeCellIdentity::Real(_) => {
@@ -107,29 +127,27 @@ fn stock_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDe
         // Source can have expired in the parent's synchronous AreaDamage.
         // current_detonation follows the existing pointer-expiry authority;
         // do not retain a firing-side house or attacker snapshot here.
-        let live = world.projectiles.current_detonation(*detonation);
-        let native_unique_id = next_native_runtime_id(&mut world.native_unique_ids);
-        let bullet_id = world.substrate.allocate_stable_id();
+        let live = projectiles.current_detonation(*detonation);
+        let native_unique_id = next_native_runtime_id(&mut *native_unique_ids_slot);
+        let bullet_id = substrate.allocate_stable_id();
         let payload = ProjectilePayload::new(
             weapon.damage,
-            world.interner.intern(&warhead.id),
-            Some(world.interner.intern(&child.id)),
+            interner.intern(&warhead.id),
+            Some(interner.intern(&child.id)),
             false,
         );
         // Native constructs before drawing. Reserve its ID in that order,
         // then let the existing admission construct/publish after the draw.
         // No world callback occurs between these points: RNG reads no object
         // state, and publication completes before the next Logic visit.
-        let velocity = crate::sim::projectile::launch::airburst_launch_velocity(
-            weapon.speed,
-            &mut world.scenario_rng,
-        );
+        let velocity =
+            crate::sim::projectile::launch::airburst_launch_velocity(weapon.speed, &mut *rng);
         if let Some(bullet) = super::FiredBullet::launched(
-            &world.substrate.entities,
-            &world.interner,
-            &world.terrain_objects,
-            world.map.resolved_terrain.as_ref(),
-            &world.map.shared_cell_dummy,
+            &substrate.entities,
+            &*interner,
+            terrain_objects,
+            map.resolved_terrain.as_ref(),
+            &map.shared_cell_dummy,
             rules,
             native_unique_id,
             live.source_id,
@@ -139,12 +157,9 @@ fn stock_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDe
             location,
             velocity,
         ) {
-            world.substrate.call_follow_ups.admit_bullet(
-                &mut world.interner,
-                weapon,
-                bullet_id,
-                bullet,
-            );
+            substrate
+                .call_follow_ups
+                .admit_bullet(&mut *interner, weapon, bullet_id, bullet);
         }
         // Sim-scale deviation (notes wait for the world caller): the child's
         // Fire applies when `emit`'s call returns, after every child's

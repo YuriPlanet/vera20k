@@ -42,6 +42,7 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::world::StructureNavigationCells;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::discovery::discover_by_player;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::lifecycle::reveal::trace_lifecycle_for_test;
 use crate::sim::world::sim_navigation_rebuild::publish_recalculated_cells;
@@ -183,7 +184,21 @@ impl Simulation {
                 self.substrate
                     .occupancy
                     .add(rx, ry, stable_id, layer, None, put.insertion);
-                self.discover_by_player(stable_id, Some((rx, ry)), context.reborrow());
+                discover_by_player(
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.interner,
+                    &self.session,
+                    &self.object_placement_scope,
+                    &self.fog,
+                    &mut self.houses,
+                    &self.map,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
+                    stable_id,
+                    Some((rx, ry)),
+                    context.reborrow(),
+                );
                 // CellPUT's discovery, before the next cell's link.
                 self.apply_call_follow_ups(context.rules(), context.effects());
             }

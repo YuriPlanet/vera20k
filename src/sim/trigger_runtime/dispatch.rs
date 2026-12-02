@@ -12,6 +12,8 @@ use super::{
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::raise_module_global_stock_event;
+use crate::sim::ext_modules::raise_module_line_events;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::foot_navigation_coordinate;
@@ -258,7 +260,14 @@ impl Simulation {
         self.publish_trigger_effects(effects);
         // Wasm module triggers on event 23 (RFC 0001 appendix 4.1), after
         // the map's Tags and while the leaving Team still exists.
-        self.raise_module_global_stock_event(23, None, super::StockInput::NONE);
+        raise_module_global_stock_event(
+            &mut self.substrate.call_follow_ups,
+            &self.houses,
+            &self.trigger_runtime,
+            23,
+            None,
+            super::StockInput::NONE,
+        );
         self.apply_call_follow_ups(rules, frame_effects);
     }
 
@@ -752,7 +761,12 @@ impl Simulation {
         // Wasm module triggers bound to a cell on the arrival cell's row or
         // column (events 25 and 26, RFC 0001 appendix 4.1), after the map's.
         if self.trigger_runtime.module_listens(25) || self.trigger_runtime.module_listens(26) {
-            self.raise_module_line_events(actor, cell);
+            raise_module_line_events(
+                &mut self.substrate.call_follow_ups,
+                &self.trigger_runtime,
+                actor,
+                cell,
+            );
             self.apply_call_follow_ups(context.rules(), context.effects());
         }
         // Ordinary Fly ingress remains unproven.
