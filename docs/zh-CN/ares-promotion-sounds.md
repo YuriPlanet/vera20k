@@ -1,24 +1,24 @@
 ---
 layout: default
-title: "可选的Ares每种类型的晋升声音"
+title: "可选的 Ares 按类型晋升音效"
 lang: zh-CN
 ---
 
-# 可选的Ares每种类型的晋升声音
+# 可选的 Ares 按类型晋升音效
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-当游戏玩 Ares ([Ares](ares.md)) 时，每个版本都会让 TechnoType 选择将其升级为老手或精英游戏的声音。
+游戏启用 Ares（[Ares](ares.md)）时，每个构建都允许 TechnoType 自行选择它晋升为老手或精英时播放的音效。
 
 ```ini
-[HERO]                         ; rulesmd.ini 的 TechnoType 节
+[HERO]                         ; rulesmd.ini 的 TechnoType 段
 Promote.VeteranSound=HeroVet   ; SoundDialogList 名称，或 `none` 静默
 Promote.EliteSound=HeroElite
 ```
 
-未设置的覆盖会保留全局晋升提示；明确的 `none` 会静音该类型的提示，同时保留晋升/EVA 调度的其余部分。其他游戏会忽略这两个标签并始终播放全局提示。
+未设置覆盖时沿用全局晋升提示音；显式写 `none` 会让该类型静默，但晋升与 EVA 派发的其余部分照旧。其他游戏忽略这两个标签，始终播放全局提示音。
 
-## VERA20K 拥有它的地方
+## VERA20K 的归属
 
-- `rules/object_type.rs`：两个键都通过每个规则层的共享可空固定目录读取器进行读取，因此有效绑定保留层历史记录并加入规则集的配置标识。本机：TypeExt `LoadFromINI 1003F0C5/1003F0DB` 重用 `NullableIdx<Voc> 1000E9D0`（2048 字节读取，固定目录查找，未知保留）。
-- `sim/world/techno_ai.rs`：晋升活动通过现有晋升所有者解决出队时的有效声音。
+- `rules/object_type.rs`：两个键都经共用的可空固定目录读取器、按规则层分别读取，因此生效的绑定保留了层的历史，并计入规则集的配置标识。原生：TypeExt `LoadFromINI 1003F0C5/1003F0DB`，复用 `NullableIdx<Voc> 1000E9D0`（2048 字节读取、固定目录查找、未知名称保留）。
+- `sim/world/techno_ai.rs`：晋升事件在出队时经既有的晋升所有者解析出生效音效。

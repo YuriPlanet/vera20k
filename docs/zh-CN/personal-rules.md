@@ -1,15 +1,15 @@
 ---
 layout: default
-title: "个人游戏规则（已退役）"
+title: "个人游戏规则（已停用）"
 lang: zh-CN
 ---
 
-# 个人游戏规则（已退役）
+# 个人游戏规则（已停用）
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-VERA20k过去常常从`VERA.INI`旁边的`VERARULES.INI`读取您自己的规则更改。它不再这样做：而是制作一个模组。在游戏中，打开**选项**，按**模组**，然后按**新模组**，并更改新模组的`rulesmd.ini`（[Start a new mod](modding.md#start-a-new-mod)）。
+VERA20k 以前会从 `VERA.INI` 旁边的 `VERARULES.INI` 里读取你自己的规则改动。现在不再这样做：请改为制作一个 mod。进入游戏打开**选项**，点**Mod**，再点**新建 Mod**，然后修改这个新 mod 的 `rulesmd.ini`（[新建一个 mod](modding.md#start-a-new-mod)）。
 
-如果您的 `VERARULES.INI` 仍然保留更改，游戏启动时会如此说明。将您更改的部分复制到mod的`rulesmd.ini`中，然后删除`VERARULES.INI`。当文件仍然是其制作的未更改文件时，游戏会自行删除该文件。
+如果你的 `VERARULES.INI` 里还留着改动，游戏启动时会给出提示。把改过的段复制进该 mod 的 `rulesmd.ini`，然后删掉 `VERARULES.INI`。若该文件仍是游戏自己生成、从未改动过的那份，游戏会自行删除它。
 
-地形变形和超级武器限制位于遭遇战屏幕的游戏选项中。
+地形变形与超级武器上限位于遭遇战界面的游戏选项里。
