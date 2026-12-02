@@ -110,7 +110,7 @@ Bei einem kaputten Schild zählt der Respawn-Timer herunter und stellt `Respawn`
 - `sim/combat/world_receiver.rs` / `receiver_call.rs` – die Empfängervorstufe.
 - `sim/world/world_spawn/construction.rs` – Kreation beim Techno-Konstrukteur.
 - `app/presentation/ui_overlays.rs` – der Befehle der Schildleiste; `render/selection_overlay.rs` liefert die PIPS/PIPBRD-Frames.
-- `app/presentation/lighting.rs` – das Schild `Tint.Color`/`Tint.Intensity` Wort und Intensität auf SHP-Körpern, Gebäudezeichnungen/Animationen und Voxelkörpern, für den Betrachter gegliedert wie `ApplyCustomTintValues` und durch `Tint.VisibleToHouses` begrenzt.
+- `app/presentation/lighting.rs` – das Schild `Tint.Color`/`Tint.Intensity` Wort und Intensität auf SHP-Grafiken, Gebäudezeichnungen/Animationen und Voxelmodellen, für den Betrachter gegliedert wie `ApplyCustomTintValues` und durch `Tint.VisibleToHouses` begrenzt.
 
 Der Schildstatus wird gespeichert, unter `phobos-shield-v1` gehasht und bei einer Speicherung wird die Build-Fähigkeit aufgezeichnet. Ein Katalog ohne gebundenen Eintrag lässt das Objekt schutzlos zurück.
 

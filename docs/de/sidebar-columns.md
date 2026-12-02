@@ -29,7 +29,7 @@ Bei einer Höhe von 1080 Pixeln enthält der Streifen dann etwa 25, 35 und 45 Ze
 
 ## Die Schaltflächenrahmen der Zeile
 
-SIDE2, der Zeilenhintergrund, ist eine 168x50-Bitmap, die die beiden Schaltflächenrahmen des Originals darstellt: einen 22-Pixel-Feldrand, zwei 63-Pixel-Zellen und einen 20-Pixel-Rand. Wenn Sie dieses Paar auf eine größere Zahl ausdehnen, werden die Frames gestaucht und es bleiben immer noch zwei davon übrig, sodass VERA oberhalb von zwei Spalten aufhört, die ganze Zeile zu zeichnen. Es schneidet eine Zelle aus der Grafik aus und zeichnet sie einmal pro Spalte, skaliert mit dem Cameo, das sie enthält, und malt dann die beiden Kanten des Panels wieder in ihrer eigenen Breite. Die Umrandung verläuft durchgehend und jedes leere Feld erhält einen eigenen Rahmen; beim zweispaltigen Layout wird weiterhin die unberührte Zeilenbitmap gezeichnet.
+SIDE2, der Zeilenhintergrund, ist eine 168x50-Bitmap, die die beiden Schaltflächenrahmen des Originals darstellt: einen 22-Pixel-Feldrand, zwei 63-Pixel-Zellen und einen 20-Pixel-Rand. Wenn Sie dieses Paar auf eine größere Zahl ausdehnen, werden die Rahmen gestaucht und es bleiben immer noch zwei davon übrig, sodass VERA oberhalb von zwei Spalten aufhört, die ganze Zeile zu zeichnen. Es schneidet eine Zelle aus der Grafik aus und zeichnet sie einmal pro Spalte, skaliert mit dem Cameo, das sie enthält, und malt dann die beiden Kanten des Panels wieder in ihrer eigenen Breite. Die Umrandung verläuft durchgehend und jedes leere Feld erhält einen eigenen Rahmen; beim zweispaltigen Layout wird weiterhin die unberührte Zeilenbitmap gezeichnet.
 
 ## Was es kostet
 

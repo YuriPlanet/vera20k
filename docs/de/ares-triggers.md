@@ -19,7 +19,7 @@ FEW=1,82,2,2,HTNK            ; the Trigger's House owns at most 2 HTNK
 POWER=1,146,11,0,0,0,0,0,200 ; House 0 (Value) gains 200 power (token 8)
 ```
 
-Die Ports folgen den neben dem Rust genannten installierten Ares 3.0-Körpern: TEventExt HasOccured `0x1004F7A0` (Hook `0x71E949`), GetFlags `0x1004F6A0` (Hook `0x71F683`), TActionExt Execute `0x100396C0` (Hook `0x6DD8D7`) und GetFlags `0x10039930` (Hook `0x6E3EE0`). Es ist keine Ares-DLL geladen.
+Die Ports folgen den neben dem Rust genannten installierten Ares-3.0-Implementierungen: TEventExt HasOccured `0x1004F7A0` (Hook `0x71E949`), GetFlags `0x1004F6A0` (Hook `0x71F683`), TActionExt Execute `0x100396C0` (Hook `0x6DD8D7`) und GetFlags `0x10039930` (Hook `0x6E3EE0`). Es ist keine Ares-DLL geladen.
 
 ## Ereignisse
 

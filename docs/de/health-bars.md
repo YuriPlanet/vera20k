@@ -22,7 +22,7 @@ Ein Wert, den dieser Build nicht kennt, lautet `0`, sodass eine handbearbeitete 
 
 ## Welche Objekte gelten als gesehen?
 
-Der Streifen folgt der Hüllenebene, die die Körper verwenden: Die Zelle des Objekts muss erkundet werden und darf nicht von einer feindlichen Lücke bedeckt werden, und zwar für jedes Haus gleichermaßen, sodass ein Objekt, das zuvor auf nicht offenbartem Boden platziert wurde, ebenfalls keinen Streifen erhält. Unter der Spieloption `FogOfWar` muss sich die Zelle auch in aktueller Sichtweite befinden. `MultiplayPassive` Häuser (serienmäßig neutral und speziell) erhalten in den Modi 1 und 2 kein automatisches Strippen; wenn Sie einen auswählen oder mit der Maus darüber fahren, wird immer noch GameMDs eigener Streifen gezeichnet. Die Verkleidungsregel von gamemd gilt weiterhin: Eine gegnerische Mirage, die als Baum getragen wird, zieht in jedem Modus keinen Streifen, bis sie ausgewählt wird.
+Der Streifen folgt der Hüllenebene, die die Rümpfe verwenden: Die Zelle des Objekts muss erkundet werden und darf nicht von einer feindlichen Lücke bedeckt werden, und zwar für jedes Haus gleichermaßen, sodass ein Objekt, das zuvor auf nicht offenbartem Boden platziert wurde, ebenfalls keinen Streifen erhält. Unter der Spieloption `FogOfWar` muss sich die Zelle auch in aktueller Sichtweite befinden. `MultiplayPassive` Häuser (serienmäßig neutral und speziell) erhalten in den Modi 1 und 2 kein automatisches Strippen; wenn Sie einen auswählen oder mit der Maus darüber fahren, wird immer noch GameMDs eigener Streifen gezeichnet. Die Verkleidungsregel von gamemd gilt weiterhin: Eine gegnerische Mirage, die als Baum getragen wird, zieht in jedem Modus keinen Streifen, bis sie ausgewählt wird.
 
 ## Volle Gesundheit
 

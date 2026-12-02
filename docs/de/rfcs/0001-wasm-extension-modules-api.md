@@ -1066,7 +1066,7 @@ Eigenschaften eines `Techno`. Nur die letzte Zeile unterstützt Modifikatoren.
 | `DisguiseType`, `DisguiseOwner` | ref | R | besitzen | v1 | Die Simulation liest den Ist-Zustand. 0 wenn unverkleidet |
 | `Cloaked` | bool | R | own | later |  |
 | `Moving` | bool | R | own | v1 |  |
-| `Facing` | int 0..255 | R | besitzen | v1 | Körperausrichtung, in den gleichen Einheiten wie Karteneinheitenausrichtung und die `ForceFacing` Skriptaktion |
+| `Facing` | int 0..255 | R | besitzen | v1 | Rumpfausrichtung, in den gleichen Einheiten wie Karteneinheitenausrichtung und die `ForceFacing` Skriptaktion |
 | `TurretFacing` | int 0..255 | R | besitzen | v1 | Turmausrichtung in `Facing` Einheiten. `Unsupported` ohne Turm |
 | `Armor` | id (`Armor`) | R | own | later |  |
 | `Online` | bool | W | besitzen | v1 | Gebäude, äquivalent zu den Originalaktionen 61 und 62 |

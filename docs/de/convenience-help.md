@@ -23,4 +23,4 @@ Die beiden Countdown-Zeilen sind auf eigene und verbündete Objekte des Spielers
 
 ## Zukünftiger Geltungsbereich
 
-Dieser Schalter ist der Rahmen für schnelle Statuszeilen. Mit der Zeit kommen weitere Informationszeilen hinzu; jede neue Zeile bleibt reine Darstellung und behält die Filterregel für eigene und verbündete Objekte bei. Es ist eine wachsende Oberfläche, kein fester Satz.
+Dieser Schalter ist das Dach für schnelle Statuszeilen. Mit der Zeit kommen weitere Informationszeilen hinzu; jede neue Zeile bleibt reine Darstellung und behält die Filterregel für eigene und verbündete Objekte bei. Es ist eine wachsende Oberfläche, kein fester Satz.

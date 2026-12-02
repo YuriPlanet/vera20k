@@ -112,7 +112,7 @@ GetSelfHealAmount (10044E80) ersetzt die virtuelle Berechtigung (Hook 0x70BE80) 
 
 ## Stürze und Transporte
 
-ObjectClass_Update_MaxFallRate (10049BA0, Hook 0x5F3FB2) schrittweiset jeden fallenden Techno mit seinem `FallRate.*` (Standard 1, auch freier Fall) und wählt den Zweig mit dem Parachute-Zeiger (+0x88) statt +84 aus; ein Objekt ohne TechnoType (ein flammender Typ) Schritte 1 in beide Richtungen; die Original-Freifall-Wiedergabe (`drop_as_bomb_oracle_tests`) läuft nur ohne Ares. `AirRate` entscheidet allein über den Körperzähler eines fliegenden Fußes (100493D0, Haken 0x4DA8B2). `NoManualUnload` lässt den Selbstklick eines Einheitentransports und eines Flugzeugs ohne Aktion (1004BEF0, 0x740031; 10048A90, 0x417DD2) und lehnt einen ungebunkerten Transport in CanDeploySlashUnload ab (10049E70, 0x700EEC); `NoManualEnter` lehnt die Passagierreihen ab (1004BEA0, 0x74031A; 100176E0, 0x51ED8E).
+ObjectClass_Update_MaxFallRate (10049BA0, Hook 0x5F3FB2) schrittweiset jeden fallenden Techno mit seinem `FallRate.*` (Standard 1, auch freier Fall) und wählt den Zweig mit dem Parachute-Zeiger (+0x88) statt +84 aus; ein Objekt ohne TechnoType (ein flammender Typ) Schritte 1 in beide Richtungen; die Original-Freifall-Wiedergabe (`drop_as_bomb_oracle_tests`) läuft nur ohne Ares. `AirRate` entscheidet allein über den Body-Zähler eines fliegenden Fußes (100493D0, Haken 0x4DA8B2). `NoManualUnload` lässt den Selbstklick eines Einheitentransports und eines Flugzeugs ohne Aktion (1004BEF0, 0x740031; 10048A90, 0x417DD2) und lehnt einen ungebunkerten Transport in CanDeploySlashUnload ab (10049E70, 0x700EEC); `NoManualEnter` lehnt die Passagierreihen ab (1004BEA0, 0x74031A; 100176E0, 0x51ED8E).
 
 ## Typrollen
 

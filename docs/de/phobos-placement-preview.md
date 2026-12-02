@@ -62,7 +62,7 @@ Der Geist wird nach den PLACE-Zellen im Platzierungsdurchgang durch das vorhande
 - Die Vorschau verwendet die Theatereinheitenpalette für `Remap=yes`; ein Gebäude, dessen native Schublade eine separate zusätzliche Gebäudepalette auswählt, wird nicht reproduziert.
 - Die Bodenhöhe ergibt sich aus der vorzeichenbehafteten Ebene der Platzierungszelle. Brückendecks und ungewöhnliche höhenkorrigierte Zellen werden nicht separat abgefragt.
 - `ShapeFrame` wird an den letzten Frame des geladenen SHP geklemmt; die native Klemme ermöglicht ein Überschreiten des letzten Frames.
-- Der Geist zeichnet nur das Körper-/Aufbaubild; Startnummern, Aufbauanimationen, Schatten und eingebettete Schatten sind nicht Teil der Platzierungsvorschau.
+- Der Geist zeichnet nur das Rumpf-/Aufbaubild; Startnummern, Aufbauanimationen, Schatten und eingebettete Schatten sind nicht Teil der Platzierungsvorschau.
 - Der Client-Switch folgt standardmäßig der Quelle (`yes`); im UI-Dokument steht `no`. Die globalen Regeln sind weiterhin standardmäßig auf `no` eingestellt, daher müssen beide aktiviert sein.
 - gamemd zeichnet die automatischen Wandfüllmarkierungen (`0x6D5730`/`0x6D59D0`/`0x6D5C50`) nach dem `0x6D528A`-Hook; VERA zeichnet die Vorschau nach jeder PLACE-Zelle, die sich nur beim Platzieren von Wänden unterscheidet.
 - Noch gibt es keinen Test, der die Vorschaubild-, Frame- oder Palettenauswahl mit Retail-Ressourcen oder nativer Ausgabe vergleicht.
