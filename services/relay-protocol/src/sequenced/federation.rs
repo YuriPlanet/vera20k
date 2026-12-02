@@ -872,7 +872,7 @@ impl Federation {
     /// Another relay's players it names as unable to keep up, of those it
     /// homes.
     fn receive_behind(&mut self, position: usize, payload: &[u8]) -> Result<(), RelayError> {
-        let link = &mut self.links[position];
+        let link = self.links.get_mut(position).ok_or(RelayError::Malformed)?;
         let behind = read_u32(payload, 0)?;
         if payload.len() != std::mem::size_of::<u32>() || behind & !link.sources != 0 {
             return Err(RelayError::Malformed);

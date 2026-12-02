@@ -2658,9 +2658,10 @@ impl OrderingRoom {
         (0..MAX_PEERS)
             .filter(|&source| {
                 self.active & self.local & (1 << source) != 0
-                    && self.sources[usize::from(source)]
-                        .pace
-                        .is_some_and(|report| report.named_behind)
+                    && self
+                        .sources
+                        .get(usize::from(source))
+                        .is_some_and(|state| state.pace.is_some_and(|report| report.named_behind))
             })
             .fold(0, |mask, source| mask | 1 << source)
     }
