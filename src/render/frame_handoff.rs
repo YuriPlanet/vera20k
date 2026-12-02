@@ -129,7 +129,8 @@ struct Worker {
 /// Owns the hand-off thread, which runs one job at a time.
 pub(crate) struct FrameHandoff {
     shared: Arc<Shared>,
-    /// `None` runs each job inline, including on the Horizon window thread.
+    /// `None` runs each job inline: on the browser, or when the thread could
+    /// not be started.
     worker: Option<Worker>,
 }
 
@@ -145,18 +146,16 @@ impl FrameHandoff {
         Self { shared, worker }
     }
 
-    #[cfg(any(
-        target_os = "horizon",
-        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-    ))]
+    /// Horizon keeps the thread: `vkQueuePresentKHR` there waits on the
+    /// compositor and the driver's own fence, so handing the frame over off
+    /// the window thread is what lets the next tick run beside that wait. Its
+    /// wait for the screen stays in `acquire_frame`, on the window thread.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     fn start(_shared: &Arc<Shared>) -> Option<Worker> {
         None
     }
 
-    #[cfg(not(any(
-        target_os = "horizon",
-        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-    )))]
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     fn start(shared: &Arc<Shared>) -> Option<Worker> {
         let (jobs, inbox) = std::sync::mpsc::channel::<Job>();
         let finished = Arc::clone(shared);
@@ -209,10 +208,7 @@ impl Drop for FrameHandoff {
 
 /// Objective-C objects a job autoreleases outside wgpu's own pools would
 /// otherwise wait for this thread to end.
-#[cfg(not(any(
-    target_os = "horizon",
-    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-)))]
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 fn run_job(job: Job) {
     #[cfg(target_os = "macos")]
     objc2::rc::autoreleasepool(|_| job());

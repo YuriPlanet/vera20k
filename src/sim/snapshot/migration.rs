@@ -90,6 +90,11 @@ const HELD_IMAGES: u32 = 0xAA20_1352;
 const DRIVER_POLICY: u32 = 0xD5A9_6CCA;
 // This writer saves Techno+270 independently of its erase head and locomotor.
 const SHARED_WARP_OUT: u32 = 0xC0BB_86C8;
+// The sparse-state writer nests the six structure-only TypeFacts fields in
+// `TypeFacts::building`. The nested struct writes no delimiter and keeps the
+// inline writer's field order, so an older save decodes in place: this source
+// converts with no absent fields, only the header's layout id changes.
+const SPARSE_BUILDING_FACTS: u32 = 0xF172_9CC0;
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
@@ -123,7 +128,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == SHARED_WARP_OUT
+        && snapshot_layout() == SPARSE_BUILDING_FACTS
 }
 
 fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -435,6 +440,9 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
         HELD_DOORS => &[WARP_OUT, POLICY, IMAGES],
         HELD_IMAGES => &[WARP_OUT, POLICY],
         DRIVER_POLICY => &[WARP_OUT],
+        // The nested `TypeFacts::building` writes the inline fields' bytes in
+        // order, so this source lacks nothing: only the layout id moves.
+        SHARED_WARP_OUT => &[],
         _ => return None,
     };
     Some(save_codec::PreviousLayout {
@@ -450,7 +458,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
 /// only its stock Arctic setting and latch. Keep both exactly as saved.
 pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != SHARED_WARP_OUT {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != SPARSE_BUILDING_FACTS {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -583,7 +591,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != SHARED_WARP_OUT
+            || snapshot_layout() != SPARSE_BUILDING_FACTS
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
@@ -775,5 +783,51 @@ mod tests {
         };
         assert!(decode(V0_3_8_AND_0_3_9).is_err());
         assert_eq!(decode(V0_4_0).unwrap(), (LocomotorKind::Mech, &[][..]));
+    }
+
+    /// The sparse writer nests `TypeFacts`' six structure-only fields in
+    /// `TypeFacts::building`. The nested struct writes no delimiter, so the
+    /// inline-facts save the previous release left behind must decode in
+    /// place, and the conversion must move nothing but the header's layout id.
+    #[test]
+    fn sparse_building_facts_source_converts_without_moving_a_byte() {
+        let inline = previous_layout(SHARED_WARP_OUT).expect("the inline writer is a source");
+        assert!(inline.absent_fields.is_empty(), "no field is missing");
+        assert!(inline.absent_variant.is_none());
+
+        // The frozen v0.4.3 save, written with the inline TypeFacts fields.
+        let frozen = crate::test_fixture::checkout_root()
+            .join("tools/save_compatibility/fixtures/main-a17a144ca.sav");
+        let mut world = std::fs::read(&frozen).expect("the frozen player save");
+        let header = GameSnapshot::read_metadata(&world).unwrap();
+        assert_eq!(header.layout, SHARED_WARP_OUT);
+        assert!(!header.is_compatible(), "the previous release's save");
+
+        // The decoder reads the whole world with no field skipped.
+        let mut missing = Vec::new();
+        let (decoded, rest): (GameSnapshot, _) =
+            save_codec::deserialize_previous(&world, inline, &mut missing).unwrap();
+        assert!(rest.is_empty(), "the inline world decodes to its last byte");
+        assert!(missing.is_empty(), "no field is filled in");
+        assert_eq!(decoded.description, header.description);
+
+        if snapshot_layout() != SPARSE_BUILDING_FACTS {
+            return;
+        }
+        let before = world.clone();
+        migrate(&mut world).unwrap();
+        // Only the 4-byte layout id in the preamble may differ.
+        let preamble = save_codec::serialize(&GameSnapshotPreamble {
+            product_magic: SNAPSHOT_PRODUCT_MAGIC,
+            envelope_version: SNAPSHOT_ENVELOPE_VERSION,
+            layout: SPARSE_BUILDING_FACTS,
+        })
+        .unwrap();
+        assert_eq!(&world[..preamble.len()], preamble.as_slice());
+        assert_eq!(&world[preamble.len()..], &before[preamble.len()..]);
+        // The converted save now loads as this build's own.
+        let converted = GameSnapshot::read_header(&world).unwrap();
+        assert!(converted.is_compatible());
+        assert_eq!(converted.description, header.description);
     }
 }
