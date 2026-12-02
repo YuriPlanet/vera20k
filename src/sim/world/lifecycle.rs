@@ -70,6 +70,7 @@ pub(crate) use placement::unmark_entity_remove;
 pub(in crate::sim::world) use pointer_expiry::announce_detach_all;
 pub(crate) use pointer_expiry::lose_projectile_targets;
 pub(crate) use pointer_expiry::notify_anim_pointer_expired;
+pub(crate) use pointer_expiry::shorten_passive_scan_timer;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use reveal::clear_lifecycle_test_events_for_test;
 #[cfg(any(test, feature = "test-support"))]

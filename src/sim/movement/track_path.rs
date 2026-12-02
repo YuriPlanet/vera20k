@@ -71,6 +71,7 @@ use crate::sim::movement::locomotor_owner::try_end_piggyback;
 use crate::sim::movement::nav_list::queue_navigation_list;
 use crate::sim::movement::navcom::begin_foot_destination;
 use crate::sim::movement::navcom::foot_null_destination;
+use crate::sim::movement::navcom::ground_foot_move_to;
 use crate::sim::movement::navcom::locomotor_stop_moving;
 use crate::sim::movement::teleport_movement::teleport_move_to;
 use crate::sim::movement::track_fresh::scatter_blocked_track_cell;
@@ -2147,8 +2148,14 @@ impl Simulation {
                     | LocomotorKind::Mech,
                 ) => {
                     let coord = coord.expect("accepted Move_To captures target +4C");
-                    if self.ground_foot_move_to(id, requested, coord)
-                        && let Err(error) = self.hover_move_to_path_step(id, rules, frame_effects)
+                    if ground_foot_move_to(
+                        &mut self.substrate.entities,
+                        &self.map,
+                        self.session.binary_frame(),
+                        id,
+                        requested,
+                        coord,
+                    ) && let Err(error) = self.hover_move_to_path_step(id, rules, frame_effects)
                     {
                         log::warn!("Unit Hover MoveTo {id}: {}", error.cause);
                     }

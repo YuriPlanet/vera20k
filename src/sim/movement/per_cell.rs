@@ -567,7 +567,13 @@ impl Simulation {
             // Unit73A5EA..73A7CF attaches at PerCell2, before clearance,
             // sight, Ready and Foot's tail. Drive4B20CD..4B2115 retires its
             // track before this callback.
-            if let Some(transport) = self.unit_per_cell_transport(id, rules) {
+            if let Some(transport) = unit_per_cell_transport(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.interner,
+                id,
+                rules,
+            ) {
                 self.unit_per_cell_board(
                     id,
                     transport,
@@ -2047,56 +2053,56 @@ impl Simulation {
         );
         true
     }
+}
 
-    /// `UnitClass::Per_Cell_Process`'s transport arm
-    /// (`0x0073A5EA..0x0073A7CF`): what the unit finds in its cell
-    /// ([`Self::enter_candidate`]; the object after itself in its cell list
-    /// when that is itself), on Enter, sharing its GetMapCoords, in radio
-    /// contact with it (`0x0065AD50`) and of a type with `Passengers=` above
-    /// 0, is asked CAN_LOAD. ROGER takes it aboard; any other answer runs
-    /// [`Self::unit_per_cell_enter_refused`]. Either returns before the rest
-    /// of the visit. Answers that transport, which the caller asks
-    /// ([`Self::unit_per_cell_board`]).
-    fn unit_per_cell_transport(&mut self, id: u64, rules: &RuleSet) -> Option<u64> {
-        let unit = self.substrate.entities.get(id)?;
-        let cell = (unit.position.rx(), unit.position.ry());
-        let layer = if unit.on_bridge() {
-            MovementLayer::Bridge
-        } else {
-            MovementLayer::Ground
-        };
-        let mut candidate = enter_candidate(
-            &self.substrate.occupancy,
-            &self.substrate.entities,
-            cell,
-            layer,
-            false,
-        );
-        if candidate == Some(id) {
-            // `0x0073A640`: As_Techno of its own next object (`+0x30`).
-            candidate = self
-                .substrate
-                .occupancy
-                .get(cell.0, cell.1)
-                .and_then(|list| list.next_on_layer(layer, id));
-        }
-        if unit.mission.effective() != MissionId::from_known(MissionType::Enter) {
-            return None;
-        }
-        let transport = candidate
-            .filter(|&candidate| candidate != id)
-            .and_then(|candidate| self.substrate.entities.get(candidate))?;
-        if (transport.position.rx(), transport.position.ry()) != cell
-            || !unit.seldom.radio_contacts.contains(transport.stable_id())
-            || self
-                .object_type(transport.type_ref(), rules)
-                .is_none_or(|object| object.passengers <= 0)
-        {
-            return None;
-        }
-        Some(transport.stable_id())
+/// `UnitClass::Per_Cell_Process`'s transport arm
+/// (`0x0073A5EA..0x0073A7CF`): what the unit finds in its cell
+/// ([`enter_candidate`]; the object after itself in its cell list
+/// when that is itself), on Enter, sharing its GetMapCoords, in radio
+/// contact with it (`0x0065AD50`) and of a type with `Passengers=` above
+/// 0, is asked CAN_LOAD. ROGER takes it aboard; any other answer runs
+/// [`Simulation::unit_per_cell_enter_refused`]. Either returns before the rest
+/// of the visit. Answers that transport, which the caller asks
+/// ([`Simulation::unit_per_cell_board`]).
+fn unit_per_cell_transport(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<u64> {
+    let unit = entities.get(id)?;
+    let cell = (unit.position.rx(), unit.position.ry());
+    let layer = if unit.on_bridge() {
+        MovementLayer::Bridge
+    } else {
+        MovementLayer::Ground
+    };
+    let mut candidate = enter_candidate(occupancy, entities, cell, layer, false);
+    if candidate == Some(id) {
+        // `0x0073A640`: As_Techno of its own next object (`+0x30`).
+        candidate = occupancy
+            .get(cell.0, cell.1)
+            .and_then(|list| list.next_on_layer(layer, id));
     }
+    if unit.mission.effective() != MissionId::from_known(MissionType::Enter) {
+        return None;
+    }
+    let transport = candidate
+        .filter(|&candidate| candidate != id)
+        .and_then(|candidate| entities.get(candidate))?;
+    if (transport.position.rx(), transport.position.ry()) != cell
+        || !unit.seldom.radio_contacts.contains(transport.stable_id())
+        || interner
+            .object_type(transport.type_ref(), rules)
+            .is_none_or(|object| object.passengers <= 0)
+    {
+        return None;
+    }
+    Some(transport.stable_id())
+}
 
+impl Simulation {
     /// The Unit arms' CAN_LOAD (`0x0073A273`, `0x0073A6D1`): ROGER boards
     /// through [`crate::sim::passenger::board_passenger`], anything else runs
     /// [`Self::unit_per_cell_enter_refused`].

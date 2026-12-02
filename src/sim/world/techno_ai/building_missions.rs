@@ -652,7 +652,13 @@ fn mission_unload(
     // one member of its owner's network (`sim::ares_tunnel`).
     if rules.ares()
         && let Some((owner, tunnel, member)) =
-            crate::sim::transport_unload::ares_tunnel_unload_member(sim, rules, id)
+            crate::sim::transport_unload::ares_tunnel_unload_member(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.ares_tunnels,
+                rules,
+                id,
+            )
     {
         crate::sim::transport_unload::ares_tunnel_unload_one(
             sim,

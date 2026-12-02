@@ -96,6 +96,7 @@ use crate::sim::vision::FogState;
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
+use crate::sim::world::WorldMap;
 use crate::sim::world::house_is_human_player;
 use crate::sim::world::lifecycle::LifecycleOutput;
 use crate::sim::world::release_object_sight_with_context;
@@ -1031,25 +1032,33 @@ impl Simulation {
         }
         self.substrate.detach_parasite_victim(owner, victim, frame);
     }
+}
 
-    /// ParasiteClass::PointerExpired `0x0062A260`, forwarded by the victim's
-    /// `FootClass::PointerExpired @ 0x004D99AA..0x004D99C6` while the owner
-    /// is alive. Returns without effect unless `expired` is the victim.
-    /// NPatch NPExt item 26 (#2957): whether the victim died high enough in
-    /// flight that the eject keeps its air coordinate and crashes. Native's
-    /// `CanPlaceAtVictim 0x0062AB52` refuses such a victim and
-    /// `GetReleaseCoords 0x0062AC30` then snaps to the ground cell under it.
-    fn npatch_air_eject(&self, victim: u64, rules: &RuleSet) -> bool {
-        rules.npatch_fixes()
-            && self.substrate.entities.get(victim).is_some_and(|victim| {
-                crate::sim::movement::air_movement::is_high_flying(
-                    victim,
-                    self.map.resolved_terrain.as_ref(),
-                    Some((rules, &self.interner)),
-                )
-            })
-    }
+/// ParasiteClass::PointerExpired `0x0062A260`, forwarded by the victim's
+/// `FootClass::PointerExpired @ 0x004D99AA..0x004D99C6` while the owner
+/// is alive. Returns without effect unless `expired` is the victim.
+/// NPatch NPExt item 26 (#2957): whether the victim died high enough in
+/// flight that the eject keeps its air coordinate and crashes. Native's
+/// `CanPlaceAtVictim 0x0062AB52` refuses such a victim and
+/// `GetReleaseCoords 0x0062AC30` then snaps to the ground cell under it.
+fn npatch_air_eject(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    map: &WorldMap,
+    victim: u64,
+    rules: &RuleSet,
+) -> bool {
+    rules.npatch_fixes()
+        && entities.get(victim).is_some_and(|victim| {
+            crate::sim::movement::air_movement::is_high_flying(
+                victim,
+                map.resolved_terrain.as_ref(),
+                Some((rules, interner)),
+            )
+        })
+}
 
+impl Simulation {
     pub(crate) fn parasite_pointer_expired(
         &mut self,
         owner: u64,
@@ -1072,7 +1081,13 @@ impl Simulation {
         let victim = expired;
         // NPatch NPExt item 26 (#2957): a parasite whose victim dies in
         // flight releases at the victim's air coordinate and crashes.
-        let air_eject = self.npatch_air_eject(victim, rules);
+        let air_eject = npatch_air_eject(
+            &self.substrate.entities,
+            &self.interner,
+            &self.map,
+            victim,
+            rules,
+        );
         let suppressed = state.suppression.remaining(frame as i32) != 0;
         // Owner vtable +0x160 (0x0041BF40): Iron Curtain protects it here.
         let owner_protected = self.substrate.entities.get(owner).is_some_and(|o| {

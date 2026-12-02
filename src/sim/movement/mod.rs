@@ -67,6 +67,7 @@ pub(crate) mod approach_oracle_seam;
 pub(crate) use foot_path::Code2Chain;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use foot_path::FindPathResult;
+#[cfg(test)]
 pub(crate) use foot_path::FootPathOutcome;
 pub(crate) use foot_path::coord_cell;
 pub(crate) use track_fresh::{BlockingObject, ProcessMovementArgs};
@@ -185,6 +186,7 @@ pub(crate) use foot_path::estimate_zone_cost_in_query;
 pub(crate) use foot_path::find_path_goal_for_answer;
 pub(crate) use foot_path::foot_allows_outside_playfield;
 pub(crate) use foot_path::foot_is_in_same_zone_as;
+pub(crate) use foot_path::foot_path_request_runs;
 #[cfg(test)]
 pub(crate) use foot_path::foot_path_zone_precheck;
 pub(crate) use foot_path::foot_stop_driver;
@@ -193,6 +195,7 @@ pub(crate) use foot_speed::current_speed_for_test;
 pub(crate) use infantry_scatter::infantry_destination_inputs_available;
 pub(crate) use infantry_scatter::infantry_setter_receiver;
 pub(crate) use infantry_scatter::set_infantry_null_destination;
+pub(crate) use mech::process_mech_head;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use movement_tick::tick_movement_with_grids;
 pub(crate) use nav_list::area_guard_navigation_head;
@@ -210,6 +213,7 @@ pub(crate) use track_continuation::begin_track_end_continuation;
 pub(crate) use track_fresh::find_blocking_object;
 pub(crate) use track_fresh::scatter_cell_contacts;
 pub(crate) use track_host::force_track;
+pub(crate) use track_host::track_process_prefix;
 pub(crate) use track_path::assign_null_destination;
 pub(crate) use track_path::complete_pending_order;
 pub(crate) use track_path::set_unit_null_destination;

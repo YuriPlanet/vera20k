@@ -73,10 +73,13 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::projectile::ProjectileCoord;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::WorldMap;
 use crate::sim::world::cell_grid;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::mover_can_enter;
@@ -626,7 +629,7 @@ impl Simulation {
     /// every third frame, unless the nearest object of the destination's
     /// cell (`0x0047C3D0`) is an ally's (`0x004F9A90`, none is not), it
     /// strafes a random point 0x55 leptons from the destination
-    /// ([`Self::drop_pod_strafe`]).
+    /// ([`drop_pod_strafe`]).
     ///
     /// On the ground it lands (`0x004B5C8D..0x004B5E92`): SetHeight(0),
     /// Limbo, End_Piggyback, Unlimbo at the Location facing 0. A refused
@@ -733,100 +736,122 @@ impl Simulation {
             return;
         };
         if frame % 3 == 0
-            && let Some((hit, damage, warhead)) =
-                self.drop_pod_strafe(id, weapon, destination, moved, rules)
+            && let Some((hit, damage, warhead)) = drop_pod_strafe(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.interner,
+                &mut self.scenario_rng,
+                &mut self.main_rng,
+                &self.house_alliances,
+                &mut self.sound_events,
+                &self.map,
+                id,
+                weapon,
+                destination,
+                moved,
+                rules,
+            )
         {
             self.drop_pod_blast(id, hit, damage, warhead, rules, registry, effects);
         }
     }
+}
 
-    /// `0x004B5F29..0x004B602D`: the pod's `DropPodWeapon=` strafe. A
-    /// nearest object of the destination's ground list that is an ally's
-    /// spares the frame. Otherwise the hit is `0x0049F420(destination, 0x55,
-    /// 0)`; a Main `Next` picks `Report=` (Ares 1005C890, hook 0x4B5F9E:
-    /// none without sounds) played at the pod's new Location;
-    /// `Apply_area_damage @ 0x00489280` deals twice the weapon's Damage with
-    /// its Warhead from the Foot, and the Warhead's explosion for that damage
-    /// on Clear plays there (`0x0048A4F0`, `0x2600`). Answers the hit, the
-    /// damage and the Warhead, which the caller blasts
-    /// ([`Self::drop_pod_blast`]).
-    fn drop_pod_strafe<'r>(
-        &mut self,
-        id: u64,
-        weapon_name: &str,
-        destination: DriveCoord,
-        location: DriveCoord,
-        rules: &'r RuleSet,
-    ) -> Option<(
-        ProjectileCoord,
-        i32,
-        &'r crate::rules::warhead_type::WarheadType,
-    )> {
-        let owner = self
-            .substrate
-            .entities
-            .get(id)
-            .map(|entity| entity.owner())?;
-        let nearest_owner =
-            Self::map_coord_cell(&self.map.resolved_terrain, destination.x, destination.y)
-                .and_then(|cell| {
-                    nearest_cell_object(
-                        &self.substrate.occupancy,
-                        &self.substrate.entities,
-                        cell,
-                        crate::sim::movement::locomotor::MovementLayer::Ground,
-                        None,
-                    )
-                })
-                .and_then(|object| self.substrate.entities.get(object))
-                .map(|object| object.owner());
-        if nearest_owner.is_some_and(|other| {
-            crate::sim::combat::combat_weapon::is_ally_by_object(
-                Some(&self.house_alliances),
-                &self.interner,
-                owner,
-                other,
-            )
-        }) {
-            return None;
-        }
-        let (x, y) = crate::sim::combat::inviso_scatter::random_direction_coord(
-            cell_grid(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.map.resolved_terrain.as_ref(),
-            ),
-            &mut self.scenario_rng,
-            destination.x,
-            destination.y,
-            0x55,
-            crate::sim::combat::inviso_scatter::RandomDirectionSnap::Preserve,
-        );
-        let hit = ProjectileCoord::new(x, y, destination.z);
-        let weapon = rules.weapon(weapon_name);
-        let draw = self.main_rng.next_u32();
-        if let Some(sound) = weapon.and_then(|weapon| {
-            let count = weapon.report.len();
-            (count != 0).then(|| weapon.report[draw as usize % count].as_str())
-        }) {
-            self.sound_events.emit(SimSoundEvent::voc_at_world_coord(
-                rules.sound_name(sound),
-                crate::sim::anim_class::AnimWorldCoord {
-                    x: location.x,
-                    y: location.y,
-                    z: location.z,
-                },
-            ));
-        }
-        let damage = weapon.map_or(0, |weapon| weapon.damage) << 1;
-        // A weapon without a Warhead leaves Apply_area_damage (`0x004892D7`)
-        // and the selection (`0x0048A4FF`) inert.
-        let warhead = weapon
-            .and_then(|weapon| weapon.warhead.as_deref())
-            .and_then(|name| rules.warhead(name))?;
-        Some((hit, damage, warhead))
+/// `0x004B5F29..0x004B602D`: the pod's `DropPodWeapon=` strafe. A
+/// nearest object of the destination's ground list that is an ally's
+/// spares the frame. Otherwise the hit is `0x0049F420(destination, 0x55,
+/// 0)`; a Main `Next` picks `Report=` (Ares 1005C890, hook 0x4B5F9E:
+/// none without sounds) played at the pod's new Location;
+/// `Apply_area_damage @ 0x00489280` deals twice the weapon's Damage with
+/// its Warhead from the Foot, and the Warhead's explosion for that damage
+/// on Clear plays there (`0x0048A4F0`, `0x2600`). Answers the hit, the
+/// damage and the Warhead, which the caller blasts
+/// ([`Simulation::drop_pod_blast`]).
+fn drop_pod_strafe<'r>(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rng: &mut SimRng,
+    main_rng: &mut SimRng,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    map: &WorldMap,
+    id: u64,
+    weapon_name: &str,
+    destination: DriveCoord,
+    location: DriveCoord,
+    rules: &'r RuleSet,
+) -> Option<(
+    ProjectileCoord,
+    i32,
+    &'r crate::rules::warhead_type::WarheadType,
+)> {
+    let owner = entities.get(id).map(|entity| entity.owner())?;
+    let nearest_owner =
+        Simulation::map_coord_cell(&map.resolved_terrain, destination.x, destination.y)
+            .and_then(|cell| {
+                nearest_cell_object(
+                    occupancy,
+                    entities,
+                    cell,
+                    crate::sim::movement::locomotor::MovementLayer::Ground,
+                    None,
+                )
+            })
+            .and_then(|object| entities.get(object))
+            .map(|object| object.owner());
+    if nearest_owner.is_some_and(|other| {
+        crate::sim::combat::combat_weapon::is_ally_by_object(
+            Some(alliances),
+            interner,
+            owner,
+            other,
+        )
+    }) {
+        return None;
     }
+    let (x, y) = crate::sim::combat::inviso_scatter::random_direction_coord(
+        cell_grid(
+            playfield_bounds,
+            playfield_size_height,
+            map.resolved_terrain.as_ref(),
+        ),
+        rng,
+        destination.x,
+        destination.y,
+        0x55,
+        crate::sim::combat::inviso_scatter::RandomDirectionSnap::Preserve,
+    );
+    let hit = ProjectileCoord::new(x, y, destination.z);
+    let weapon = rules.weapon(weapon_name);
+    let draw = main_rng.next_u32();
+    if let Some(sound) = weapon.and_then(|weapon| {
+        let count = weapon.report.len();
+        (count != 0).then(|| weapon.report[draw as usize % count].as_str())
+    }) {
+        sounds.emit(SimSoundEvent::voc_at_world_coord(
+            rules.sound_name(sound),
+            crate::sim::anim_class::AnimWorldCoord {
+                x: location.x,
+                y: location.y,
+                z: location.z,
+            },
+        ));
+    }
+    let damage = weapon.map_or(0, |weapon| weapon.damage) << 1;
+    // A weapon without a Warhead leaves Apply_area_damage (`0x004892D7`)
+    // and the selection (`0x0048A4FF`) inert.
+    let warhead = weapon
+        .and_then(|weapon| weapon.warhead.as_deref())
+        .and_then(|name| rules.warhead(name))?;
+    Some((hit, damage, warhead))
+}
 
+impl Simulation {
     /// `Apply_area_damage(coord, damage, Foot, warhead, 1, NULL)` and the
     /// warhead's explosion for that damage on Clear at the coordinate
     /// (`0x0048A4F0`, flags `0x2600`, the `0x0048ACE0` Z adjust): the strafe

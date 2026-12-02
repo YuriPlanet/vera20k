@@ -19,6 +19,7 @@ use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::carryall::is_carryall;
 use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::ares_tunnel::ares_tunnel_type;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -1121,13 +1122,15 @@ pub(crate) fn building_mission_unload_absorber(
 /// (`0x0044DC84`, [`unload_epilogue`]), whatever the unload did. Answers the
 /// owner, the network and its last member; `None` takes the stock arms.
 pub(crate) fn ares_tunnel_unload_member(
-    sim: &mut Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    ares_tunnels: &AresTunnels,
     rules: &RuleSet,
     id: u64,
 ) -> Option<(crate::sim::intern::InternedId, usize, u64)> {
-    let tunnel = ares_tunnel_type(&sim.substrate.entities, &sim.interner, id, rules)?;
-    let owner = sim.substrate.entities.get(id)?.owner();
-    let member = *sim.ares_tunnels.members(owner, tunnel).last()?;
+    let tunnel = ares_tunnel_type(entities, interner, id, rules)?;
+    let owner = entities.get(id)?.owner();
+    let member = *ares_tunnels.members(owner, tunnel).last()?;
     Some((owner, tunnel, member))
 }
 

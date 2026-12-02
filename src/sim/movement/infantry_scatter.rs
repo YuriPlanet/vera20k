@@ -24,6 +24,7 @@ use crate::sim::movement::infantry_jumpjet_destination::prepare_jumpjet_infantry
 use crate::sim::movement::jumpjet_movement::jumpjet_foot_destination;
 use crate::sim::movement::navcom::begin_foot_destination;
 use crate::sim::movement::navcom::foot_null_destination;
+use crate::sim::movement::navcom::ground_foot_move_to;
 use crate::sim::movement::scatter::scatter_nearby_cell;
 use crate::sim::movement::scatter_cell::foot_scatter_neighbor;
 use crate::sim::movement::teleport_movement::teleport_move_to;
@@ -1193,7 +1194,14 @@ impl Simulation {
                     self.map.resolved_terrain.as_ref(),
                     Some((rules, &self.interner)),
                 )?;
-                if self.ground_foot_move_to(id, requested, coord) {
+                if ground_foot_move_to(
+                    &mut self.substrate.entities,
+                    &self.map,
+                    self.session.binary_frame(),
+                    id,
+                    requested,
+                    coord,
+                ) {
                     self.hover_move_to_path_step(id, rules, frame_effects)
                         .map_err(|error| error.cause)?;
                 }

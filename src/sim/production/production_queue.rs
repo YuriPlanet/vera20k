@@ -260,15 +260,15 @@ pub fn dispatch_production_changes_for_tests(sim: &mut Simulation, rules: &RuleS
 /// Only a war factory is held; cloning vats, hospitals, armories, transports
 /// and reinforcement exits keep every native admission.
 pub(in crate::sim) fn npatch_holds_unfinished_factory(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
     rules: &RuleSet,
     producer: u64,
 ) -> bool {
     rules.npatch_fixes()
-        && sim.substrate.entities.get(producer).is_some_and(|entity| {
+        && entities.get(producer).is_some_and(|entity| {
             entity.in_construction_bstate()
-                && sim
-                    .interner
+                && interner
                     .object_type(entity.type_ref(), rules)
                     .is_some_and(|object| object.weapons_factory)
         })
@@ -292,7 +292,7 @@ pub(in crate::sim) fn exit_produced_object(
     use crate::sim::ai_unit_choice::UnitChoiceKind;
     // NPatch item 49 (#2954): an unfinished war factory holds its finished
     // vehicle instead of emitting it. The caller's retry policy keeps it.
-    if npatch_holds_unfinished_factory(sim, rules, producer_id) {
+    if npatch_holds_unfinished_factory(&sim.substrate.entities, &sim.interner, rules, producer_id) {
         return BuildingExit::TryLater;
     }
     let Some(entity) = sim.substrate.entities.get_mut(stable_id) else {
@@ -517,7 +517,7 @@ fn exit_naval(
     ) else {
         return BuildingExit::Failed;
     };
-    let coord = held_naval_unit_coord(sim, cell);
+    let coord = held_naval_unit_coord(&sim.map, cell);
     let Some(spawned) = sim.reveal_constructed_object_at_coord_with_overlay_context(
         stable_id,
         coord,

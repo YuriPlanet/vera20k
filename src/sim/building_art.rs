@@ -846,7 +846,14 @@ impl Simulation {
         if free_units
             && !captured
             && !scenario_initialization
-            && let Some(site) = crate::sim::production::building_free_unit_site(self, id, rules)
+            && let Some(site) = crate::sim::production::building_free_unit_site(
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.houses,
+                id,
+                rules,
+            )
             && crate::sim::production::try_spawn_building_free_unit(
                 self, rules, site, registry, effects,
             )

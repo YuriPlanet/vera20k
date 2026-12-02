@@ -209,7 +209,13 @@ pub(crate) fn dispatch_foot_mission(
     // deploy-fire and transport arms (`0x0073D672`).
     let bunker = (input.category == EntityCategory::Unit
         && input.mission == Some(MissionType::Unload))
-    .then(|| crate::sim::docking::bunker_link::unit_unload_bunker(sim, id))
+    .then(|| {
+        crate::sim::docking::bunker_link::unit_unload_bunker(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            id,
+        )
+    })
     .flatten();
     if let Some(Some(building)) = bunker {
         crate::sim::docking::bunker_link::release_normal(sim, building, rules, &mut ctx.effects);

@@ -198,20 +198,22 @@ pub fn techno_refund(
 /// human-player lines cannot speak here: in mode 0 `IsHumanPlayer` is this
 /// same predicate, and otherwise only the player's own house, which is
 /// controlled by a human.
-pub(crate) fn sells_useless_repair_contact(sim: &mut Simulation, id: u64) -> bool {
-    let Some((owner, useless)) = sim
-        .substrate
-        .entities
+pub(crate) fn sells_useless_repair_contact(
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    houses: &Houses,
+    id: u64,
+) -> bool {
+    let Some((owner, useless)) = entities
         .get(id)
         .map(|entity| (entity.owner(), entity.is_useless()))
     else {
         return false;
     };
     useless
-        && sim
-            .houses
+        && houses
             .get(&owner)
-            .is_some_and(|house| !house.is_controlled_by_human(sim.session.rule_policy()))
+            .is_some_and(|house| !house.is_controlled_by_human(session.rule_policy()))
 }
 
 /// `FootClass::On_Sold @ 0x004D9F70` (vt+0x1A0) with a nonzero control, as

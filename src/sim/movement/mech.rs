@@ -10,14 +10,22 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::track_host::leave_crate_pickup;
 use crate::sim::movement::walk_host::run_walk_boundary;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::WorldMap;
 use crate::sim::world::cell_overlay;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::util::fixed_math::SIM_ONE;
 
 /// Mech 0x005B17B0 (fresh step and arrival).
@@ -164,7 +172,7 @@ pub(super) fn mech_crush_ahead(
     }
 }
 
-/// What Mech ProcessMovement's head did ([`Simulation::process_mech_head`]);
+/// What Mech ProcessMovement's head did ([`process_mech_head`]);
 /// either way Process returns.
 pub(crate) enum MechHead {
     /// It waited for a turning hull or paid one step.
@@ -174,115 +182,117 @@ pub(crate) enum MechHead {
     Completed(DriveCoord),
 }
 
-impl Simulation {
-    /// Mech ProcessMovement 0x005B01C0 waits for a turning hull before even
-    /// requesting a path. With a head, 0x005B118B..0x005B178E pays one step.
-    /// With no head it falls through to the shared fresh/retry path (`None`).
-    pub(crate) fn process_mech_head(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-    ) -> Option<MechHead> {
-        let actor = self.substrate.entities.get(id)?;
-        let loco = actor
-            .locomotor
-            .as_ref()
-            .filter(|l| l.active_kind() == LocomotorKind::Mech)?;
-        let frame = self.session.binary_frame();
-        if actor.body_facing.is_rotating(frame) {
-            return Some(MechHead::Paid);
-        }
-        let head = loco.step_head()?;
-        if super::movement_step::completed_walk_head(&actor.position, &actor.locomotor).is_some() {
-            return Some(MechHead::Completed(head));
-        }
-        let adjusted = super::foot_speed::adjusted_speed(
-            actor,
-            self.interner.object_type(actor.type_ref(), rules),
-            rules.general.veteran_speed,
-            &self.houses,
-        );
-        let current = ground_pose::position_world_coord(&actor.position);
-        let Some(actor) = self.substrate.entities.get_mut(id) else {
-            return Some(MechHead::Paid);
-        };
-        actor.foot_speed.set_speed_fraction(SIM_ONE);
-        let speed = super::foot_speed::owner_current_speed_from_native_fraction(
-            adjusted,
-            actor.foot_speed.native_applied_fraction(),
-            actor.effect_speed_multiplier(),
-        );
-        let facing = crate::util::direction_tables::facing16_from_delta(
-            head.x.wrapping_sub(current.x),
-            head.y.wrapping_sub(current.y),
-        );
-        super::drive_do_turn(actor, facing, frame);
-        if actor.body_facing.is_rotating(frame) {
-            return Some(MechHead::Paid);
-        }
-        if actor.foot_occupation_enabled() {
-            Self::object_raw_receiver_at(
-                &mut self.substrate,
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                id,
-                current,
-                false,
-                rules.ares_form(),
-            );
-            if let Some(actor) = self.substrate.entities.get_mut(id) {
-                actor.foot_occupation_enabled.suspend();
-                actor.navigation.path_runtime_mut().clear_blockage();
-            }
-        }
-        let [x, y] =
-            crate::util::native_trig::facing_step_world_xy([current.x, current.y], facing, speed);
-        let step = DriveCoord { x, y, z: current.z };
-        if super::foot_path::coord_cell(current) != super::foot_path::coord_cell(step) {
-            run_walk_boundary(
-                self.playfield_bounds(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &self.interner,
-                &self.session,
-                &self.fog,
-                &mut self.lifecycle_test_events,
-                &mut self.houses,
-                &mut self.map.zone_grid,
-                &mut self.map.path_grid,
-                &self.map.structure_navigation_cells,
-                &mut self.map.resolved_terrain,
-                &mut self.map.overlay_grid,
-                &mut self.power_states,
-                &self.trigger_runtime,
-                id,
-                step,
-                rules,
-                registry,
-            );
-        } else {
-            let marked = self.substrate.replace_foot_marked_byte(id, false);
-            ground_pose::foot_set_location(
-                &mut self.substrate.entities,
-                id,
-                step,
-                rules,
-                &self.interner,
-            );
-            if let Some(actor) = self.substrate.entities.get_mut(id) {
-                actor.position.set_height(
-                    actor.on_bridge(),
-                    0,
-                    self.map.resolved_terrain.as_ref(),
-                    self.map.path_grid.as_deref(),
-                );
-                actor.navigation.path_runtime_mut().clear_scold_latch();
-            }
-            self.substrate.replace_foot_marked_byte(id, marked);
-        }
-        Some(MechHead::Paid)
+/// Mech ProcessMovement 0x005B01C0 waits for a turning hull before even
+/// requesting a path. With a head, 0x005B118B..0x005B178E pays one step.
+/// With no head it falls through to the shared fresh/retry path (`None`).
+pub(crate) fn process_mech_head(
+    playfield_bounds: Option<PlayfieldBounds>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    fog: &FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &mut Houses,
+    map: &mut WorldMap,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> Option<MechHead> {
+    let actor = substrate.entities.get(id)?;
+    let loco = actor
+        .locomotor
+        .as_ref()
+        .filter(|l| l.active_kind() == LocomotorKind::Mech)?;
+    let frame = session.binary_frame();
+    if actor.body_facing.is_rotating(frame) {
+        return Some(MechHead::Paid);
     }
+    let head = loco.step_head()?;
+    if super::movement_step::completed_walk_head(&actor.position, &actor.locomotor).is_some() {
+        return Some(MechHead::Completed(head));
+    }
+    let adjusted = super::foot_speed::adjusted_speed(
+        actor,
+        interner.object_type(actor.type_ref(), rules),
+        rules.general.veteran_speed,
+        houses,
+    );
+    let current = ground_pose::position_world_coord(&actor.position);
+    let Some(actor) = substrate.entities.get_mut(id) else {
+        return Some(MechHead::Paid);
+    };
+    actor.foot_speed.set_speed_fraction(SIM_ONE);
+    let speed = super::foot_speed::owner_current_speed_from_native_fraction(
+        adjusted,
+        actor.foot_speed.native_applied_fraction(),
+        actor.effect_speed_multiplier(),
+    );
+    let facing = crate::util::direction_tables::facing16_from_delta(
+        head.x.wrapping_sub(current.x),
+        head.y.wrapping_sub(current.y),
+    );
+    super::drive_do_turn(actor, facing, frame);
+    if actor.body_facing.is_rotating(frame) {
+        return Some(MechHead::Paid);
+    }
+    if actor.foot_occupation_enabled() {
+        Simulation::object_raw_receiver_at(
+            substrate,
+            &map.path_grid,
+            &map.resolved_terrain,
+            id,
+            current,
+            false,
+            rules.ares_form(),
+        );
+        if let Some(actor) = substrate.entities.get_mut(id) {
+            actor.foot_occupation_enabled.suspend();
+            actor.navigation.path_runtime_mut().clear_blockage();
+        }
+    }
+    let [x, y] =
+        crate::util::native_trig::facing_step_world_xy([current.x, current.y], facing, speed);
+    let step = DriveCoord { x, y, z: current.z };
+    if super::foot_path::coord_cell(current) != super::foot_path::coord_cell(step) {
+        run_walk_boundary(
+            playfield_bounds,
+            object_placement_scope.depth(),
+            substrate,
+            interner,
+            session,
+            fog,
+            lifecycle_test_events,
+            houses,
+            &mut map.zone_grid,
+            &mut map.path_grid,
+            &map.structure_navigation_cells,
+            &mut map.resolved_terrain,
+            &mut map.overlay_grid,
+            power_states,
+            triggers,
+            id,
+            step,
+            rules,
+            registry,
+        );
+    } else {
+        let marked = substrate.replace_foot_marked_byte(id, false);
+        ground_pose::foot_set_location(&mut substrate.entities, id, step, rules, interner);
+        if let Some(actor) = substrate.entities.get_mut(id) {
+            actor.position.set_height(
+                actor.on_bridge(),
+                0,
+                map.resolved_terrain.as_ref(),
+                map.path_grid.as_deref(),
+            );
+            actor.navigation.path_runtime_mut().clear_scold_latch();
+        }
+        substrate.replace_foot_marked_byte(id, marked);
+    }
+    Some(MechHead::Paid)
 }
 
 #[cfg(all(test, tests_sim_movement))]

@@ -328,13 +328,15 @@ pub(crate) fn emit_bunker_wall_sound(
 /// caller runs). Answers `None` for an unlinked unit, else the building on
 /// its cell, if any: a linked unit's Unload then resumes at `0x0073D672`,
 /// past the deploy-fire and transport arms.
-pub(crate) fn unit_unload_bunker(sim: &mut Simulation, unit_id: u64) -> Option<Option<u64>> {
-    let unit = sim
-        .substrate
-        .entities
+pub(crate) fn unit_unload_bunker(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    unit_id: u64,
+) -> Option<Option<u64>> {
+    let unit = entities
         .get(unit_id)
         .filter(|unit| unit.bunker.link().installed_in().is_some())?;
-    Some(sim.substrate.occupancy.first_building_on_layer(
+    Some(occupancy.first_building_on_layer(
         unit.position.rx(),
         unit.position.ry(),
         crate::sim::movement::locomotor::MovementLayer::Ground,

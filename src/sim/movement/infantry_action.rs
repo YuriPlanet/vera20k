@@ -37,6 +37,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::deploy::infantry_deploy_completion;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
@@ -1175,7 +1176,29 @@ impl Simulation {
                     false
                 }
                 DO_DEPLOY | 31 => {
-                    let completion = self.infantry_deploy_completion(id, doing, rules);
+                    let completion = infantry_deploy_completion(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &self.terrain_objects,
+                        &self.session,
+                        &self.debug_tools,
+                        &self.object_placement_scope,
+                        &mut self.scenario_rng,
+                        &self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &self.team_script_vm,
+                        &self.houses,
+                        &self.map,
+                        &self.ares_firestorm,
+                        &self.trigger_runtime,
+                        id,
+                        doing,
+                        rules,
+                    );
                     // Wasm module `Deployed` (1 deployed, 0 undeployed).
                     if let Ok(deployed) = completion {
                         self.raise_module_deployed(rules, effects, id, None, deployed);

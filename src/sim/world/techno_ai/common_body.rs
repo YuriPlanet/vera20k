@@ -25,6 +25,7 @@ use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity::ares_surface_conversion;
 use crate::sim::game_entity::update_ares_attach_effects;
 use crate::sim::game_entity::update_ares_emp_operability;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -638,7 +639,9 @@ pub(super) fn techno_common_steps(
             .entities
             .get(id)
             .map(|entity| entity.type_ref());
-        if let Some(target) = sim.ares_surface_conversion(id, rules) {
+        if let Some(target) =
+            ares_surface_conversion(&sim.substrate.entities, &sim.interner, &sim.map, id, rules)
+        {
             sim.convert_techno_type(id, &target, rules, effects);
         }
         if let Some(object) =

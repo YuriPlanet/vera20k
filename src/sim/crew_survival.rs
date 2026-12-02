@@ -131,6 +131,7 @@ use crate::sim::world::{
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_random::unit_draw_threshold;
 use crate::util::native_x87::NativeF64Bits;
+pub(crate) use ares_survivors::ares_survivor_spot;
 
 /// Phase B's in-cell request `(cell.x*256+0x80, cell.y*256+0xA4)`: 36 leptons
 /// south of the centre, inside the 60-lepton centre radius, so

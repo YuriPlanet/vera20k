@@ -8,6 +8,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::sim::capture_manager::clear_permanent_control_and_ring;
 use crate::sim::combat::damage::DamageState;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER};
+use crate::sim::crew_survival::ares_survivor_spot;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
@@ -592,7 +593,15 @@ impl Simulation {
                         .get(target)
                         .map(|actor| ground_pose::position_world_coord(&actor.position));
                     if point.is_none_or(|point| {
-                        let (point, spot) = sim.ares_survivor_spot(rules, point, 128);
+                        let (point, spot) = ares_survivor_spot(
+                            &sim.substrate,
+                            &sim.interner,
+                            &mut sim.scenario_rng,
+                            &sim.map,
+                            rules,
+                            point,
+                            128,
+                        );
                         !sim.ares_survivor_unlimbo(rules, registry, id, point, spot, false, effects)
                     }) {
                         sim.record_kill_and_uninit(

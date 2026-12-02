@@ -24,6 +24,7 @@ use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::superweapon::SuperWeapons;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
@@ -36,6 +37,8 @@ use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
 use crate::sim::world::WorldMap;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
+use crate::sim::world::set_building_upgrade_art_name;
 use std::collections::BTreeMap;
 
 /// Mutable BuildingType normal animation names changed by Unlimbo44099B.
@@ -84,7 +87,33 @@ mod tests {
 
     /// Installs as the world callers do, UnInit-ing the consumed upgrade.
     fn install(sim: &mut Simulation, upgrade: u64, host: u64, rules: &RuleSet) -> bool {
-        let installed = sim.try_install_building_upgrade(upgrade, host, rules);
+        let installed = try_install_building_upgrade(
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &sim.object_placement_scope,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.houses,
+            &mut sim.expiry_listeners,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &mut sim.super_weapons,
+            &mut sim.alpha_shapes,
+            upgrade,
+            host,
+            rules,
+        );
         if installed {
             sim.uninit_with_context(upgrade, UninitContext::new(rules));
         }
@@ -573,114 +602,134 @@ pub(crate) fn can_install_building_upgrade(
     }
 }
 
-impl Simulation {
-    /// Original4408DF..440A26: consume a freshly constructed upgrade Building
-    /// and retain its type on the host. The caller owns candidate-world lookup
-    /// and, when this answers true, the consumed upgrade's UnInit: the
-    /// ordinary power-up path has no satellite flag (the satellite-upgrade
-    /// mechanism remains separate), so generic pointer disposal always runs.
-    pub(crate) fn try_install_building_upgrade(
-        &mut self,
-        temporary_id: u64,
-        host_id: u64,
-        rules: &RuleSet,
-    ) -> bool {
-        if temporary_id == host_id {
-            return false;
-        }
-        let Some(temporary) = self.substrate.entities.get(temporary_id) else {
-            return false;
-        };
-        if temporary.category() != EntityCategory::Structure {
-            return false;
-        }
-        let (type_id, owner) = (temporary.type_ref(), temporary.owner());
-        let Some(upgrade) = self.object_type(type_id, rules) else {
-            return false;
-        };
-        if !can_install_building_upgrade(
-            &self.substrate.entities,
-            &self.interner,
-            host_id,
-            upgrade,
-            owner,
-            rules,
-        ) {
-            return false;
-        }
-        let level = upgrade.building_upgrade().level();
-        let image = upgrade.image.clone();
-        let host = self.substrate.entities.get(host_id).unwrap();
-        let (host_type, old_count) = (host.type_ref(), host.building_upgrades().count());
-        Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, true);
-        self.set_building_upgrade_art_name(host_type, old_count as u8, &image, rules);
-        for _ in 0..if level == -1 { 1 } else { level } {
-            power_up_building_upgrade(
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.building_upgrade_art_names,
-                &mut self.terrain_objects,
-                &self.ore_growth_config,
-                &mut self.ore_growth_state,
-                &self.session,
-                &mut self.scenario_rng,
-                &mut self.native_unique_ids,
-                &mut self.fog,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &mut self.projectiles,
-                &mut self.waves,
-                &mut self.expiry_listeners,
-                &mut self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                &mut self.map.overlay_grid,
-                &mut self.map.smudge_grid,
-                &mut self.dirty_cells,
-                &self.power_states,
-                &mut self.alpha_shapes,
-                host_id,
-                rules,
-            );
-        }
-        // Zero capacity is natively admitted and consumed but stores at+5E8,
-        // before the real array. Preserve its visible HP/count/power outcome;
-        // deliberately omit that unsafe unrelated memory-field corruption.
-        if let Some(host) = self.substrate.entities.get_mut(host_id) {
-            host.commit_building_upgrade_type(type_id);
-        }
-        // Ares 0x004409F4 -> 10014490, after the new upgrade pointer is
-        // committed: the upgrade's own cash timer, then
-        // UpdateFactoryOwnersPlans (100449D0) of the upgrade being put (ESI),
-        // with its own type and retained Country, not the host's.
-        if rules.ares_form() {
-            crate::sim::credit_income::ares_produce_cash_on_put(
-                &self.session,
-                &mut self.substrate,
-                host_id,
-                upgrade.produce_cash_delay,
-            );
-            grant_factory_plans(
-                &self.substrate.entities,
-                &self.interner,
-                &mut self.houses,
-                temporary_id,
-                rules,
-            );
-        }
-        crate::sim::superweapon::grant_provided_supers(
-            &mut self.substrate,
-            &self.interner,
-            &self.session,
-            &self.houses,
-            &self.power_states,
-            &mut self.super_weapons,
-            rules,
-            owner,
-        );
-        self.houses.request_house_tech_tree_recheck(owner);
-        true
+/// Original4408DF..440A26: consume a freshly constructed upgrade Building
+/// and retain its type on the host. The caller owns candidate-world lookup
+/// and, when this answers true, the consumed upgrade's UnInit: the
+/// ordinary power-up path has no satellite flag (the satellite-upgrade
+/// mechanism remains separate), so generic pointer disposal always runs.
+pub(crate) fn try_install_building_upgrade(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &mut crate::sim::building_upgrades::BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &mut crate::sim::houses::Houses,
+    expiry_listeners: &mut ExpiryListeners,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    super_weapons: &mut SuperWeapons,
+    alpha_shapes: &mut AlphaShapes,
+    temporary_id: u64,
+    host_id: u64,
+    rules: &RuleSet,
+) -> bool {
+    if temporary_id == host_id {
+        return false;
     }
+    let Some(temporary) = substrate.entities.get(temporary_id) else {
+        return false;
+    };
+    if temporary.category() != EntityCategory::Structure {
+        return false;
+    }
+    let (type_id, owner) = (temporary.type_ref(), temporary.owner());
+    let Some(upgrade) = interner.object_type(type_id, rules) else {
+        return false;
+    };
+    if !can_install_building_upgrade(
+        &substrate.entities,
+        interner,
+        host_id,
+        upgrade,
+        owner,
+        rules,
+    ) {
+        return false;
+    }
+    let level = upgrade.building_upgrade().level();
+    let image = upgrade.image.clone();
+    let host = substrate.entities.get(host_id).unwrap();
+    let (host_type, old_count) = (host.type_ref(), host.building_upgrades().count());
+    Simulation::invalidate_house_power(houses, power_states, owner, true);
+    set_building_upgrade_art_name(
+        interner,
+        building_upgrade_art_names,
+        host_type,
+        old_count as u8,
+        &image,
+        rules,
+    );
+    for _ in 0..if level == -1 { 1 } else { level } {
+        power_up_building_upgrade(
+            object_placement_scope.depth(),
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            &mut map.resolved_terrain,
+            &map.shared_cell_dummy,
+            &mut map.overlay_grid,
+            &mut map.smudge_grid,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
+            host_id,
+            rules,
+        );
+    }
+    // Zero capacity is natively admitted and consumed but stores at+5E8,
+    // before the real array. Preserve its visible HP/count/power outcome;
+    // deliberately omit that unsafe unrelated memory-field corruption.
+    if let Some(host) = substrate.entities.get_mut(host_id) {
+        host.commit_building_upgrade_type(type_id);
+    }
+    // Ares 0x004409F4 -> 10014490, after the new upgrade pointer is
+    // committed: the upgrade's own cash timer, then
+    // UpdateFactoryOwnersPlans (100449D0) of the upgrade being put (ESI),
+    // with its own type and retained Country, not the host's.
+    if rules.ares_form() {
+        crate::sim::credit_income::ares_produce_cash_on_put(
+            session,
+            substrate,
+            host_id,
+            upgrade.produce_cash_delay,
+        );
+        grant_factory_plans(&substrate.entities, interner, houses, temporary_id, rules);
+    }
+    crate::sim::superweapon::grant_provided_supers(
+        substrate,
+        interner,
+        session,
+        houses,
+        power_states,
+        super_weapons,
+        rules,
+        owner,
+    );
+    houses.request_house_tech_tree_recheck(owner);
+    true
 }
 
 /// Original451400 PowerUp. HP and occupied art recovery precede both

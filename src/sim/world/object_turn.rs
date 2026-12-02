@@ -27,11 +27,14 @@ use crate::sim::movement::complete_pending_order;
 use crate::sim::movement::foot_idle_scatter;
 use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
+use crate::sim::movement::foot_path_request_runs;
 use crate::sim::movement::infantry_action::infantry_crash_impact;
 use crate::sim::movement::locomotor_owner::try_end_piggyback;
 use crate::sim::movement::path_batch::finish_batched_path_searches;
+use crate::sim::movement::process_mech_head;
 use crate::sim::movement::run_walk_boundary;
 use crate::sim::movement::teleport_movement::teleport_warp_out;
+use crate::sim::movement::track_process_prefix;
 use crate::sim::movement::track_turn::track_process_rest_tail;
 use crate::sim::movement::{self, teleport_movement};
 use crate::sim::occupancy::OccupancyGrid;
@@ -420,7 +423,11 @@ impl Simulation {
             LocomotorKind::Teleport => self.process_teleport_locomotor(stable_id, rules, ctx),
             LocomotorKind::Rocket => {
                 let outcome = self.process_rocket(stable_id, rules, &mut ctx.effects);
-                Ok(self.process_rocket_locomotor(stable_id, outcome.bridge_state_changed))
+                Ok(process_rocket_locomotor(
+                    &self.substrate.entities,
+                    stable_id,
+                    outcome.bridge_state_changed,
+                ))
             }
             LocomotorKind::Tunnel => {
                 complete_pending_order(
@@ -862,25 +869,23 @@ impl Simulation {
         }
         Ok(process)
     }
+}
 
-    /// What Rocket Process (`0x006622C0`, [`Simulation::process_rocket`],
-    /// which the caller runs) did to the Foot's AI. A detonation UnInits its
-    /// owner, which ends `FootClass::AI` and `AircraftClass::AI`
-    /// (`0x004DA87A`).
-    fn process_rocket_locomotor(
-        &mut self,
-        stable_id: u64,
-        bridge_state_changed: bool,
-    ) -> LocomotorProcess {
-        let mut process = LocomotorProcess::admitted();
-        process.bridge_state_changed = bridge_state_changed;
-        process.ended = !self
-            .substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|entity| entity.is_object_alive());
-        process
-    }
+/// What Rocket Process (`0x006622C0`, [`Simulation::process_rocket`],
+/// which the caller runs) did to the Foot's AI. A detonation UnInits its
+/// owner, which ends `FootClass::AI` and `AircraftClass::AI`
+/// (`0x004DA87A`).
+fn process_rocket_locomotor(
+    entities: &EntityStore,
+    stable_id: u64,
+    bridge_state_changed: bool,
+) -> LocomotorProcess {
+    let mut process = LocomotorProcess::admitted();
+    process.bridge_state_changed = bridge_state_changed;
+    process.ended = !entities
+        .get(stable_id)
+        .is_some_and(|entity| entity.is_object_alive());
+    process
 }
 
 /// One post-order read of the ground mover: the active kind and whether it
@@ -1071,8 +1076,22 @@ impl Simulation {
         let mut outcome = GroundLocomotorOutcome::default();
         if facts.is_some_and(|facts| {
             facts.kind == Some(crate::rules::locomotor_type::LocomotorKind::Mech)
-        }) && let Some(head) = sim.process_mech_head(stable_id, rules, overlay_registry)
-        {
+        }) && let Some(head) = process_mech_head(
+            sim.playfield_bounds(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &sim.object_placement_scope,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.houses,
+            &mut sim.map,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            stable_id,
+            rules,
+            overlay_registry,
+        ) {
             if let movement::MechHead::Completed(head) = head {
                 outcome.bridge_state_changed |=
                     sim.run_completed_walk_step(stable_id, head, rules, overlay_registry, effects)?;
@@ -1142,9 +1161,13 @@ impl Simulation {
         let mut process_tail = true;
         loop {
             if let Some(mut request) = pending_movement.take_foot_path_request() {
-                let resumed = sim
-                    .foot_path_request_runs(&mut request)
-                    .map_err(|cause| frame_error(sim, cause))?
+                let resumed = foot_path_request_runs(
+                    &mut sim.substrate,
+                    &mut sim.path_batch,
+                    &sim.map,
+                    &mut request,
+                )
+                .map_err(|cause| frame_error(sim, cause))?
                     && sim
                         .run_walk_path_request(&request, rules, overlay_registry, effects)
                         .map_err(|cause| frame_error(sim, cause))?;
@@ -1222,9 +1245,18 @@ impl Simulation {
                 retry,
                 ..invocation
             };
-            let pass = match sim
-                .track_process_prefix(invocation, rules, overlay_registry)
-                .map_err(|cause| frame_error(sim, cause))?
+            let pass = match track_process_prefix(
+                sim.playfield_bounds(),
+                &mut sim.substrate,
+                &sim.interner,
+                &mut sim.lifecycle_test_events,
+                &sim.houses,
+                &mut sim.map,
+                invocation,
+                rules,
+                overlay_registry,
+            )
+            .map_err(|cause| frame_error(sim, cause))?
             {
                 Some(fresh_budget) => sim
                     .try_run_track_points_observed(

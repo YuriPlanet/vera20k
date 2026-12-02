@@ -28,6 +28,7 @@ use crate::sim::base_plan::pack_base_plan_cell;
 use crate::sim::base_plan_generation::{preflight_recalc, recalc_base_plan};
 use crate::sim::bomb::transfer_ivan_bomb;
 use crate::sim::building_art::finish_authored_building_enable;
+use crate::sim::building_upgrades::try_install_building_upgrade;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::Health;
@@ -1040,7 +1041,7 @@ pub(crate) fn building_upgrade_host_at(
 /// Building440871..4408DF, Unlimbo's upgrade arm up to its install:
 /// `None` when `temporary` is no upgrade Building, otherwise the host
 /// Building at its cell, if any. The caller installs it there
-/// ([`Simulation::try_install_building_upgrade`]) and returns before
+/// ([`try_install_building_upgrade`]) and returns before
 /// Techno/Object Unlimbo either way (440A2F): neither normal Cell
 /// clear-to-build nor Mark may run for an admitted upgrade. Production and
 /// authored constructors share the same installation owner.
@@ -1917,8 +1918,35 @@ impl Simulation {
             rules,
             true,
         ) {
-            let installed =
-                host.is_some_and(|host| self.try_install_building_upgrade(stable_id, host, rules));
+            let installed = host.is_some_and(|host| {
+                try_install_building_upgrade(
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.building_upgrade_art_names,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &self.object_placement_scope,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.fog,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.houses,
+                    &mut self.expiry_listeners,
+                    &mut self.map,
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &mut self.super_weapons,
+                    &mut self.alpha_shapes,
+                    stable_id,
+                    host,
+                    rules,
+                )
+            });
             if installed {
                 self.uninit_with_context(
                     stable_id,
@@ -2630,8 +2658,35 @@ impl Simulation {
             rules,
             !scenario_initialization,
         ) {
-            let installed =
-                host.is_some_and(|host| self.try_install_building_upgrade(stable_id, host, rules));
+            let installed = host.is_some_and(|host| {
+                try_install_building_upgrade(
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.building_upgrade_art_names,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &self.object_placement_scope,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.fog,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.houses,
+                    &mut self.expiry_listeners,
+                    &mut self.map,
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &mut self.super_weapons,
+                    &mut self.alpha_shapes,
+                    stable_id,
+                    host,
+                    rules,
+                )
+            });
             if installed {
                 self.uninit_with_context(
                     stable_id,

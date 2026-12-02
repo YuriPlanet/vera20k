@@ -32,6 +32,7 @@ use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::WorldMap;
 use crate::sim::world::fly_stop_moving;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
@@ -1048,29 +1049,29 @@ fn ship_stop_moving(entity: &mut GameEntity) {
     // eventual zero, after the destination/head/path gates (track_turn).
 }
 
-impl crate::sim::world::Simulation {
-    /// FootClass::Set_Destination_Internal calls the installed ground
-    /// locomotor's Move_To (0x004D965D). Hover's immediate path step belongs
-    /// to that call, for both Infantry and Unit receivers: this answers
-    /// whether it follows, and the caller runs it
-    /// ([`Self::hover_move_to_path_step`]).
-    pub(super) fn ground_foot_move_to(
-        &mut self,
-        id: u64,
-        requested: NavTargetRef,
-        coord: DriveCoord,
-    ) -> bool {
-        let Some(actor) = self.substrate.entities.get_mut(id) else {
-            return false;
-        };
-        set_destination_internal_coord(
-            actor,
-            requested,
-            coord,
-            self.map.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
-        )
-    }
+/// FootClass::Set_Destination_Internal calls the installed ground
+/// locomotor's Move_To (0x004D965D). Hover's immediate path step belongs
+/// to that call, for both Infantry and Unit receivers: this answers
+/// whether it follows, and the caller runs it
+/// ([`Simulation::hover_move_to_path_step`]).
+pub(super) fn ground_foot_move_to(
+    entities: &mut EntityStore,
+    map: &WorldMap,
+    binary_frame: u32,
+    id: u64,
+    requested: NavTargetRef,
+    coord: DriveCoord,
+) -> bool {
+    let Some(actor) = entities.get_mut(id) else {
+        return false;
+    };
+    set_destination_internal_coord(
+        actor,
+        requested,
+        coord,
+        map.resolved_terrain.as_ref(),
+        binary_frame,
+    )
 }
 
 /// Foot4D94B0 clears NavComAux before its three nonnull admission gates:

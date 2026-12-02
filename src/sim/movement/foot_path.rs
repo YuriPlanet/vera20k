@@ -41,6 +41,7 @@ use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::navcom::locomotor_stop_moving;
+use crate::sim::movement::path_batch::PathBatch;
 use crate::sim::movement::path_batch::answered_recursion;
 use crate::sim::movement::path_batch::empty_entry_facts;
 use crate::sim::movement::path_batch::entry_facts;
@@ -549,47 +550,51 @@ impl Simulation {
             });
         }
     }
+}
 
-    /// Admit a suspended Walk no-queue request (Walk75AFC5, continuation
-    /// 0x75AFD3): true when it runs now, which the caller does
-    /// ([`Self::run_walk_path_request`]); false when it waits, returning.
-    /// Drive/Ship requests are made inside their Process_Movement
-    /// (`track_fresh`).
-    pub(crate) fn foot_path_request_runs(
-        &mut self,
-        request: &mut FootPathRequest,
-    ) -> Result<bool, String> {
-        // A batched request waits for the next frame's batch as if the +640
-        // timer still ran (`path_batch`, a sim-scale deviation): 75AF4B..75AF66
-        // calls the owner's vt+0x548 and returns. So does the admission
-        // retry's recursion, whose +640 the retry just expired, unless it is
-        // the Foot's first request in a frame the batch answered; the request
-        // that takes its answer resumes with the retry spent, as the
-        // recursion runs. A request for the Foot's own cell never waits.
-        let resumes_recursion = answered_recursion(self.path_batch.as_ref(), request.entity_id)
-            == Some(super::path_batch::WaitingRequest::RetryRecursion);
-        let waiting = if request.walk_retry_spent() {
-            super::path_batch::WaitingRequest::RetryRecursion
-        } else {
-            super::path_batch::WaitingRequest::NoQueue
-        };
-        if Self::defer_path_search(
-            &mut self.path_batch,
-            &self.map.resolved_terrain,
-            &self.map.overlay_grid,
-            &self.substrate.entities,
-            request.entity_id,
-            waiting,
-        ) {
-            self.substrate.walk_owner_clear_doing(request.entity_id)?;
-            return Ok(false);
-        }
-        if resumes_recursion {
-            request.spend_walk_retry();
-        }
-        Ok(true)
+/// Admit a suspended Walk no-queue request (Walk75AFC5, continuation
+/// 0x75AFD3): true when it runs now, which the caller does
+/// ([`Simulation::run_walk_path_request`]); false when it waits, returning.
+/// Drive/Ship requests are made inside their Process_Movement
+/// (`track_fresh`).
+pub(crate) fn foot_path_request_runs(
+    substrate: &mut ObjectSubstrate,
+    path_batch_slot: &mut Option<PathBatch>,
+    map: &WorldMap,
+    request: &mut FootPathRequest,
+) -> Result<bool, String> {
+    // A batched request waits for the next frame's batch as if the +640
+    // timer still ran (`path_batch`, a sim-scale deviation): 75AF4B..75AF66
+    // calls the owner's vt+0x548 and returns. So does the admission
+    // retry's recursion, whose +640 the retry just expired, unless it is
+    // the Foot's first request in a frame the batch answered; the request
+    // that takes its answer resumes with the retry spent, as the
+    // recursion runs. A request for the Foot's own cell never waits.
+    let resumes_recursion = answered_recursion(path_batch_slot.as_ref(), request.entity_id)
+        == Some(super::path_batch::WaitingRequest::RetryRecursion);
+    let waiting = if request.walk_retry_spent() {
+        super::path_batch::WaitingRequest::RetryRecursion
+    } else {
+        super::path_batch::WaitingRequest::NoQueue
+    };
+    if Simulation::defer_path_search(
+        path_batch_slot,
+        &map.resolved_terrain,
+        &map.overlay_grid,
+        &substrate.entities,
+        request.entity_id,
+        waiting,
+    ) {
+        substrate.walk_owner_clear_doing(request.entity_id)?;
+        return Ok(false);
     }
+    if resumes_recursion {
+        request.spend_walk_retry();
+    }
+    Ok(true)
+}
 
+impl Simulation {
     /// FootClass::Find_Path @ 0x004D3920 for a locomotor request or a
     /// linked car's destination, including Drive/Ship's one-word extension.
     pub(crate) fn foot_find_path(

@@ -2229,14 +2229,17 @@ pub(crate) fn mission_repair(
             // gate; the shared sale owner checks the Techno latch and current
             // AI owner. On_Sold runs Stun, Limbo and UnInit, so return before
             // reading this contact again in the current mission visit.
-            if crate::sim::production::sells_useless_repair_contact(sim, unit)
-                && crate::sim::production::foot_on_sold(
-                    sim,
-                    rules,
-                    unit,
-                    crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
-                )
-            {
+            if crate::sim::production::sells_useless_repair_contact(
+                &sim.substrate.entities,
+                &sim.session,
+                &sim.houses,
+                unit,
+            ) && crate::sim::production::foot_on_sold(
+                sim,
+                rules,
+                unit,
+                crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
+            ) {
                 // `0x0044C4E1..C4EE`: reset the depot's handler cursor and
                 // mark its BuildingReady latch after On_Sold has removed the
                 // admitted contact, before returning through the common tail.

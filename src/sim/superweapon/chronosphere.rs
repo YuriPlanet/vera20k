@@ -61,6 +61,7 @@ use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::production::unit_in_contact_war_factory;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::radar::{RadarEventRequest, RadarEventType};
@@ -77,8 +78,11 @@ use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
 use crate::sim::world::ares_kill_cargo;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
+use crate::sim::world::lifecycle::lose_projectile_targets;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// Leptons case 3, CreateChronoAnim and case 4 each raise their anims
@@ -1247,7 +1251,20 @@ fn ares_chronoport(
     }
     if category == EntityCategory::Structure {
         sim.stop_all_targeting_on_detach(id, rules, frame_effects);
-        if let Some(building) = ares_begin_building_chronoshift(sim, rules, warp, id, is_vehicle) {
+        if let Some(building) = ares_begin_building_chronoshift(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.object_placement_scope,
+            &mut sim.projectiles,
+            &mut sim.houses,
+            &sim.map,
+            &mut sim.power_states,
+            rules,
+            warp,
+            id,
+            is_vehicle,
+        ) {
             buildings.push(building);
         }
         return;
@@ -1317,26 +1334,42 @@ impl AresChronoWarps {
 /// and slot anims). The redraw (`UpdatePlacement(Redraw)`) is presentation.
 /// Its target is its cell moved by the target's offset from the source.
 fn ares_begin_building_chronoshift(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    object_placement_scope: &ObjectPlacementScope,
+    projectiles: &mut ProjectileStore,
+    houses: &mut Houses,
+    map: &WorldMap,
+    power_states: &mut PowerStates,
     rules: &RuleSet,
     warp: &AresChronoWarp,
     id: u64,
     is_vehicle: bool,
 ) -> Option<AresChronoWarpBuilding> {
-    sim.lose_projectile_targets(id, rules);
-    let entity = sim.substrate.entities.get_mut(id)?;
+    lose_projectile_targets(
+        &substrate.entities,
+        &substrate.spotlights,
+        &substrate.particle_systems,
+        interner,
+        terrain_objects,
+        object_placement_scope.depth(),
+        projectiles,
+        map.resolved_terrain.as_ref(),
+        map.smudge_grid.as_ref(),
+        id,
+        rules,
+    );
+    let entity = substrate.entities.get_mut(id)?;
     entity.begin_ares_chronoshift();
     let owner = entity.owner();
     let (rx, ry) = (entity.position.rx() as i16, entity.position.ry() as i16);
-    sim.houses.request_house_tech_tree_recheck(owner);
-    Simulation::invalidate_house_power(&sim.houses, &mut sim.power_states, owner, false);
-    sim.substrate
-        .set_building_online_for_temporal(id, false, rules.ares_form());
-    let entity = sim.substrate.entities.get(id)?;
-    let origin = crate::sim::movement::ground_pose::object_location(
-        entity,
-        sim.map.resolved_terrain.as_ref(),
-    );
+    houses.request_house_tech_tree_recheck(owner);
+    Simulation::invalidate_house_power(houses, power_states, owner, false);
+    substrate.set_building_online_for_temporal(id, false, rules.ares_form());
+    let entity = substrate.entities.get(id)?;
+    let origin =
+        crate::sim::movement::ground_pose::object_location(entity, map.resolved_terrain.as_ref());
     let target = (
         rx.wrapping_sub(warp.source.0 as i16)
             .wrapping_add(warp.target.0 as i16),

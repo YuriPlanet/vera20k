@@ -25,6 +25,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
+use crate::sim::world::WorldMap;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::gated::DebugTools;
 
@@ -499,14 +500,13 @@ fn naval_rally_walk_candidate(
 /// Answers the Cell's GetCoords (`0x00486840`), where the caller unlimbos the
 /// unit ([`Simulation::reveal_constructed_object_at_coord_with_overlay_context`]).
 pub(super) fn held_naval_unit_coord(
-    sim: &mut Simulation,
+    map: &WorldMap,
     cell: (u16, u16),
 ) -> crate::sim::components::DriveCoord {
     crate::sim::movement::target_cell_coord(
         cell.0,
         cell.1,
-        sim.map
-            .resolved_terrain
+        map.resolved_terrain
             .as_ref()
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
             .as_ref(),
@@ -744,7 +744,7 @@ mod tests {
         let stable_id = sim
             .create_production_object_limbo_at_height("DEST", "Americans", 8, 8, 0x40, 3, &rules)
             .unwrap();
-        let coord = held_naval_unit_coord(&mut sim, (8, 8));
+        let coord = held_naval_unit_coord(&sim.map, (8, 8));
         assert_eq!(
             sim.reveal_constructed_object_at_coord_with_overlay_context(
                 stable_id,

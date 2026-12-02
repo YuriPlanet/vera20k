@@ -11,6 +11,7 @@ use crate::sim::find_nearby_cell::NearbySearchOptions;
 use crate::sim::find_nearby_cell::nearby_wheel_cell;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
@@ -57,19 +58,21 @@ const FREE_UNIT_FALLBACK_ATTEMPTS: [NearbySearchOptions; 2] = [
 /// building's site for the free unit, which the caller spawns
 /// ([`try_spawn_building_free_unit`]).
 pub(crate) fn building_free_unit_site(
-    sim: &mut Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
     stable_id: u64,
     rules: &RuleSet,
 ) -> Option<FreeUnitSite> {
-    sim.substrate.entities.get(stable_id).and_then(|entity| {
+    entities.get(stable_id).and_then(|entity| {
         if entity.category() != EntityCategory::Structure || entity.death.is_dying() {
             return None;
         }
-        let object = sim.object_type(entity.type_ref(), rules)?;
-        let human = sim
-            .houses
+        let object = interner.object_type(entity.type_ref(), rules)?;
+        let human = houses
             .get(&entity.owner())
-            .is_some_and(|house| house.is_controlled_by_human(sim.session.rule_policy()));
+            .is_some_and(|house| house.is_controlled_by_human(session.rule_policy()));
         if human
             && entity.production_start_price() != 0
             && entity.production_start_price() <= rules.type_cost(object)

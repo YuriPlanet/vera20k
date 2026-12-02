@@ -1059,27 +1059,6 @@ pub(in crate::sim::world) fn announce_detach_all(
     }
 }
 
-impl Simulation {
-    /// Teleport Process7193CC..7193F4 calls Bullet::LoseTarget468430 on every
-    /// matching Bullet in reverse construction order, including non-Logic
-    /// bullets. Stable IDs retain that construction order in the store.
-    pub(crate) fn lose_projectile_targets(&mut self, target_id: u64, rules: &RuleSet) {
-        lose_projectile_targets(
-            &self.substrate.entities,
-            &self.substrate.spotlights,
-            &self.substrate.particle_systems,
-            &self.interner,
-            &self.terrain_objects,
-            self.object_placement_scope.depth(),
-            &mut self.projectiles,
-            self.map.resolved_terrain.as_ref(),
-            self.map.smudge_grid.as_ref(),
-            target_id,
-            rules,
-        )
-    }
-}
-
 /// Teleport Process7193CC..7193F4 calls Bullet::LoseTarget468430 on every
 /// matching Bullet in reverse construction order, including non-Logic
 /// bullets. Stable IDs retain that construction order in the store.

@@ -19,6 +19,7 @@ use crate::sim::movement::jumpjet_movement::jumpjet_move_to;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::{FacingClass, ground_pose};
 use crate::sim::temporal::temporal_clear_linked_list;
+use crate::sim::world::WorldMap;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::house_added_to_game;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
@@ -26,36 +27,36 @@ use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 /// Only the live type store can request a fresh projection for a registered actor.
 pub(in crate::sim) struct LiveTypeStore(());
 
-impl Simulation {
-    /// Installed Ares TechnoClass_Update1004B320..1004B39C, hooked at6F9E50:
-    /// sample Object+8C before GetCell5F6960 and Cell+EC, then reuse the one
-    /// in-place conversion owner. A self pointer must not reset health,
-    /// attachments, spotlight or tracking on every AI visit. Answers the Type
-    /// to convert into; the caller converts ([`Self::convert_techno_type`]).
-    pub(crate) fn ares_surface_conversion(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-    ) -> Option<DeliveryType> {
-        let actor = self.substrate.entities.get(id)?;
-        let source = entity_object_type(&self.interner, actor, rules)?;
-        if source.surface_conversion(true).is_none() && source.surface_conversion(false).is_none() {
-            return None;
-        }
-        let water = if actor.on_bridge() {
-            false
-        } else {
-            // Map-less component scenes have no CellClass to sample.
-            let terrain = self.map.resolved_terrain.as_ref()?;
-            let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-            let location = ground_pose::object_location(actor, Some(terrain));
-            let cell = ground_pose::query_object_cell(&cells, location);
-            matches!(cells.land_type(cell), 2 | 6)
-        };
-        let target = source.surface_conversion(water)?;
-        let destination = rules.object_in_category(target.category, &target.id)?;
-        (!std::ptr::eq(source, destination)).then(|| target.clone())
+/// Installed Ares TechnoClass_Update1004B320..1004B39C, hooked at6F9E50:
+/// sample Object+8C before GetCell5F6960 and Cell+EC, then reuse the one
+/// in-place conversion owner. A self pointer must not reset health,
+/// attachments, spotlight or tracking on every AI visit. Answers the Type
+/// to convert into; the caller converts ([`Simulation::convert_techno_type`]).
+pub(crate) fn ares_surface_conversion(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    map: &WorldMap,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<DeliveryType> {
+    let actor = entities.get(id)?;
+    let source = entity_object_type(interner, actor, rules)?;
+    if source.surface_conversion(true).is_none() && source.surface_conversion(false).is_none() {
+        return None;
     }
+    let water = if actor.on_bridge() {
+        false
+    } else {
+        // Map-less component scenes have no CellClass to sample.
+        let terrain = map.resolved_terrain.as_ref()?;
+        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+        let location = ground_pose::object_location(actor, Some(terrain));
+        let cell = ground_pose::query_object_cell(&cells, location);
+        matches!(cells.land_type(cell), 2 | 6)
+    };
+    let target = source.surface_conversion(water)?;
+    let destination = rules.object_in_category(target.category, &target.id)?;
+    (!std::ptr::eq(source, destination)).then(|| target.clone())
 }
 
 /// A bare Type store (Unit `+0x6C4`), unlike [`Self::convert_techno_type`]:
