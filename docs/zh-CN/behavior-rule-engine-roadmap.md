@@ -37,22 +37,22 @@ lang: zh-CN
 
 ```mermaid
 flowchart LR
-    subgraph INI["配置加载层 (rules/ + map/)"]
-        VeraINI["VERA 扩展 INI ([VeraBehaviors] / [VeraRules] / ...)"]
+    ; 配置加载层 (rules/ + map/)"]
+        ; 扩展 INI ([VeraBehaviors] / [VeraRules] / ...)"]
         PhobosINI["Phobos INI ([AttachEffectTypes] / AttachEffect.*)"]
         Compiler["phobos_ae_compiler + behavior_catalog"]
-        MapBind["map::rule_bindings (地图规则与区域绑定)"]
+        ; 地图规则与区域绑定)"]
         VeraINI --> Compiler
         PhobosINI --> Compiler
         VeraINI --> MapBind
     end
 
-    subgraph Sim["模拟内核 (vera20k-core::sim)"]
-        Bus["事件分发 + TimingWheel + OccupancyGrid"]
-        Store["BehaviorWorld (行为实例 / 规则 / VarStore / Recorder)"]
-        Pipeline["Operator 算子求值 + ExclusiveSlot + ExternalImpulseTrack"]
-        Cache["ComputedStatBlock 缓存 (不进存档)"]
-        Bridge["TriggerRuntime 互通接口 + ScenarioDirector"]
+    ; 模拟内核 (vera20k-core::sim)"]
+        ; 事件分发 + TimingWheel + OccupancyGrid"]
+        ; 行为实例 / 规则 / VarStore / Recorder)"]
+        ; 算子求值 + ExclusiveSlot + ExternalImpulseTrack"]
+        ; 缓存 (不进存档)"]
+        ; 互通接口 + ScenarioDirector"]
         Compiler --> Store
         MapBind --> Store
         Bus --> Store --> Pipeline --> Cache
@@ -60,7 +60,7 @@ flowchart LR
         Store --> Bridge
     end
 
-    subgraph IO["输入与表现 (sim::command + app/ui)"]
+    ; 输入与表现 (sim::command + app/ui)"]
         Lockstep["VERA_BEHAVIOR_BUTTON_OPCODE (>= 0x34) + ControlAuthority"]
         Pres["PresentationEffect (Info / ShowCSF / ShowButton / Paintball / Anim / Audio)"]
         Lockstep --> Bus
@@ -114,15 +114,15 @@ flowchart LR
 
 ```text
 EventContext
- ├── event_kind: EventKind                        (事件编号)
- ├── host: HostScope                              (当前规则宿主)
- ├── actor: Option<EntityId>                      (事件主体：如受击者、开火者、进格单位)
- ├── target_or_other: Option<TargetRef>           (互动对象：Entity / Cell / Coord)
- ├── source: Option<EntityId>                     (攻击者 / 生产者 / 效果来源)
- ├── source_house: Option<HouseId>                (来源所属阵营或触发锁存阵营)
- ├── projectile: Option<EntityId>                 (关联抛射体)
- ├── location: Option<(i16, i16, MovementLayer)>  (发生格坐标与高度层：地面/桥面/空中)
- └── payload: EventPayload                        (各事件专用参数)
+ ├── event_kind: EventKind                        ; 事件编号)
+ ├── host: HostScope                              ; 当前规则宿主)
+ ├── actor: Option<EntityId>                      ; 事件主体：如受击者、开火者、进格单位)
+ ├── target_or_other: Option<TargetRef>           ; 互动对象：Entity / Cell / Coord)
+ ├── source: Option<EntityId>                     ; 攻击者 / 生产者 / 效果来源)
+ ├── source_house: Option<HouseId>                ; 来源所属阵营或触发锁存阵营)
+ ├── projectile: Option<EntityId>                 ; 关联抛射体)
+ ├── location: Option<(i16, i16, MovementLayer)>  ; 发生格坐标与高度层：地面/桥面/空中)
+ └── payload: EventPayload                        ; 各事件专用参数)
 ```
 
 为了保证跨平台联机结果一致并且不拖慢热循环，模拟内所有数值全部采用 **`SimFixed`（`I16F16`，见 [fixed_math.rs](../../src/util/fixed_math.rs)）或整数**，可为空的数字用 `Option<u16>` / `Option<i32>`，不确定的目标用 `TargetRef::Entity | Cell | Coord`，名字一律转成 `InternedId`（[intern.rs](../../src/sim/intern.rs)）。
@@ -262,12 +262,12 @@ EventContext
 
 ```mermaid
 flowchart TD
-    S0["1. 命令解码与权限检查 (解码 VERA_BEHAVIOR_BUTTON_OPCODE -> ControlAuthority 校验 -> 派发 OnButtonClick)"]
-    S1["2. Triggers (执行原版 TriggerRuntime -> 通过互通接口同步读取或写回 Global/Local 变量)"]
-    S2["3. BehaviorRulesTick (开关开启时执行: 步进 TimingWheel 触发 OnTimer/OnBehavior -> 到期清理并触发 OnBehaviorExpire -> 处理非单位规则 -> 重算标脏的 ComputedStatBlock)"]
-    S3["4. LogicVector 与战斗 (各系统在伤害/开火/入格/乘降/死亡点推事件; 移动前在 ExternalImpulseTrack 积分 Force 受力)"]
-    S4["5. Factories 与 Houses (生产交付触发 OnBirth -> 经济与电力变动触发 OnPlayerMoney/OnPlayerPower)"]
-    S5["6. 帧末提交与清理 (在 PendingDelete 统一清除 Dying 宿主残留的行为与 Recorder -> 导出只读 PresentationEffect -> 计算 state_hash)"]
+    ; 命令解码与权限检查 (解码 VERA_BEHAVIOR_BUTTON_OPCODE -> ControlAuthority 校验 -> 派发 OnButtonClick)"]
+    ; 执行原版 TriggerRuntime -> 通过互通接口同步读取或写回 Global/Local 变量)"]
+    ; 开关开启时执行: 步进 TimingWheel 触发 OnTimer/OnBehavior -> 到期清理并触发 OnBehaviorExpire -> 处理非单位规则 -> 重算标脏的 ComputedStatBlock)"]
+    ; 与战斗 (各系统在伤害/开火/入格/乘降/死亡点推事件; 移动前在 ExternalImpulseTrack 积分 Force 受力)"]
+    ; 与 Houses (生产交付触发 OnBirth -> 经济与电力变动触发 OnPlayerMoney/OnPlayerPower)"]
+    ; 帧末提交与清理 (在 PendingDelete 统一清除 Dying 宿主残留的行为与 Recorder -> 导出只读 PresentationEffect -> 计算 state_hash)"]
 
     S0 --> S1 --> S2 --> S3 --> S4 --> S5
 ```
@@ -554,13 +554,13 @@ Paintball.Intensity=0.4
 
 ```mermaid
 flowchart LR
-    P0["Phase 0: 目录、数据开关与快照骨架 (B01-B03)"]
-    P1["Phase 1: 单单位 Behavior 生命周期与基础状态 (B04-B06)"]
-    P2["Phase 2: 事件分发、24 项动作、Force 与 SearchArea (B07-B09)"]
-    P3["Phase 3: 五域宿主、AllOf 锁存、Recorder 与算子 (B10-B12)"]
-    P4["Phase 4: UI 表现投影与按钮锁步协议 (B13-B15)"]
-    P5["Phase 5: 编译 Phobos AE 并删除旧运行时 (B16-B18)"]
-    P6["Phase 6: 桥接原版触发器与 20k 性能压测 (B19-B20)"]
+    ; 目录、数据开关与快照骨架 (B01-B03)"]
+    ; 单单位 Behavior 生命周期与基础状态 (B04-B06)"]
+    ; 事件分发、24 项动作、Force 与 SearchArea (B07-B09)"]
+    ; 五域宿主、AllOf 锁存、Recorder 与算子 (B10-B12)"]
+    ; 表现投影与按钮锁步协议 (B13-B15)"]
+    ; 编译 Phobos AE 并删除旧运行时 (B16-B18)"]
+    ; 桥接原版触发器与 20k 性能压测 (B19-B20)"]
 
     P0 --> P1 --> P2 --> P3 --> P4 --> P5 --> P6
 ```

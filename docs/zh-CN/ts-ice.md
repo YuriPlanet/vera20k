@@ -60,26 +60,26 @@ IceBreakingWeight=4.0
 ```ini
 ; SNOWMD.INI（场景），编号同 Tiberian Sun 的 SNOW.INI
 [General]
-Ice1Set=31        三套各 64 块冰瓦（Ice01、Ice02、Ice03）：
-Ice2Set=32        0 实心冰，1-15 平滑边缘，16 裂开，
-Ice3Set=33        17-62 冰/水边缘，63 开阔水面
-IceShoreSet=34    必须容纳瓦片（Ishore，48），否则冰不启用
-ShorePieces=12    这些瓦片旁的冰会取边缘块
-WaterSet=21       开阔水面，裂口可能并入
+Ice1Set=31        ; 三套各 64 块冰瓦（Ice01、Ice02、Ice03）：
+Ice2Set=32        ; 0 实心冰，1-15 平滑边缘，16 裂开，
+Ice3Set=33        ; 17-62 冰/水边缘，63 开阔水面
+IceShoreSet=34    ; 必须容纳瓦片（Ishore，48），否则冰不启用
+ShorePieces=12    ; 这些瓦片旁的冰会取边缘块
+WaterSet=21       ; 开阔水面，裂口可能并入
 
 ; RULESMD.INI（或地图），采用 Tiberian Sun 的值
 [General]
-IceCrackingWeight=2.0   Weight= 至少这么重的单位会压裂它驶上的冰
-IceBreakingWeight=4.0   至少这么重就会压破（原版 YR：两者均为 50.0）
+IceCrackingWeight=2.0   ; Weight= 至少这么重的单位会压裂它驶上的冰
+IceBreakingWeight=4.0   ; 至少这么重就会压破（原版 YR：两者均为 50.0）
 
 [AudioVisual]
-IceGrowthRate=1.5           两次生长之间的分钟；0 关闭生长
-IceSolidifyFrameTime=1000   裂缝冻结前的帧数
-IceCrackSounds=ICECRAK1,ICECRAK2,ICECRAK3   每次开裂随机播放一个（YR 中没有）
+IceGrowthRate=1.5           ; 两次生长之间的分钟；0 关闭生长
+IceSolidifyFrameTime=1000   ; 裂缝冻结前的帧数
+IceCrackSounds=ICECRAK1,ICECRAK2,ICECRAK3   ; 每次开裂随机播放一个（YR 中没有）
 
 ; the map
 [Basic]
-IceGrowthEnabled=yes    生长与冻结（默认 yes）
+IceGrowthEnabled=yes    ; 生长与冻结（默认 yes）
 ```
 
 - 一辆载着`Weight=`到达冰上的车辆至少`IceBreakingWeight=`打破了那里的冰；至少有一个`IceCrackingWeight=`能够破解它，如果它已经破解了，就可以破解它。步兵和飞机永远不会裂冰。泰伯利亚之日的冰系 TMP 都将其陆地标记为冰系；地形在装载时会将每个家庭的 17 至 63 块图块变成水，因此只有坚固、光滑和破裂的冰才能承载地面单位。

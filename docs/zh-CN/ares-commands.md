@@ -25,7 +25,7 @@ TacticalClass_Draw_TheDarkSideOfTheMoon (Ares.dll `1006BE80`, hook `0x006D4B25`,
 
 ```ini
 [General]
-TogglePowerAllowed=yes   ; rulesmd.ini: lets the command arm power mode
+TogglePowerAllowed=yes   ; rulesmd.ini：让命令进入电力模式
 ```
 
 当设置`TogglePowerAllowed=`时，命令(`src/Commands/TogglePower.h`)调用gamemd的`SetTogglePowerMode(-1)` (`0x004AC820`)。打开电源模式，显示字节 YR 永远不会装备（`app::input::power_mode`，`ui::sidebar::gadget_flash` 中的字节）：

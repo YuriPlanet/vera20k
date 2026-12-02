@@ -12,14 +12,14 @@ lang: zh-CN
 
 ```ini
 [MyYard]                     ; BuildingType
-MassSelectable=no            ; band boxes skip it (unset: the stock 1x1 UndeploysInto test)
+MassSelectable=no            ; 框选跳过它（未设置：原版 1x1 UndeploysInto 测试）
 
-[MyAnim]                     ; artmd.ini, an anim with MakeInfantry=
-MakeInfantryOwner=victim     ; now also for the InfDeath table, virus, mutate and PlayAnimAt anims
+[MyAnim]                     ; artmd.ini，带 MakeInfantry= 的动画
+MakeInfantryOwner=victim     ; 现在也用于 InfDeath 表、病毒、变异和 PlayAnimAt 动画
 
 [GlobalControls]
-AllowBypassBuildLimit=no,no,yes  ; also lets a hard AI team ignore BuildLimit
-AllowParallelAIQueues=no         ; a computer house builds in one factory per category at a time
+AllowBypassBuildLimit=no,no,yes  ; 也让困难 AI 队伍忽略 BuildLimit
+AllowParallelAIQueues=no         ; 电脑阵营每类工厂一次只造一个
 ```
 
 ## AI基地计划、团队和制作

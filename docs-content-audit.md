@@ -35,6 +35,7 @@
 - 术语表统一：德语 399 处（`Staffel`→`Relay-Server`、`Bewegungsapparat`→`Locomotor`、`Häkchen`→`Tick`、`Veranstaltung`→`Ereignis`、`Unterschrift`→`Signatur`、`Repräsentantenhaus`→`Haus` 等），中文 742 处（零售／库存／股票→原版、客串／浮雕→图标、接力→中继、刻度→tick、播放器／球员→玩家、计算机房→电脑阵营 等）；代码跨度内不动。
 - 德文分号大小写：119 篇 652 处句中小写。
 - 第三轮术语与分号：德语 9 篇（`Staaten`→`Zustände`、`pro Rahmen`→`pro Frame`、5 处分号后非名词小写），中文 9 篇（`技术类型`→`TechnoType`）。
+- 第三十七轮：修正示例配置注释的 `;` 分隔符（此前 25 页注释译文缺少分号，会破坏 INI 示例的可复制性），并在这 25 页上重做注释中文化：`ares-techno-types` 40、`phobos-attach-effect` 37、`ares-tiberium` 27、`ares-building-types` 26、`ares-ivan-bomb-abductor` 20、`ares-cursors` 7、`ares-building-hooks` 7 等。
 - 第三十六轮：注释中文化续：`ares-prism-forwarding`、`ares-weapon-visuals`、`phobos-critical-hit`、`ares-cloak-power`、`ares-line-of-fire`、`ares-techno-hooks`、`ares-firestorm`、`ares-subterranean`、`ares-veterancy`、`ts-webs` 共 104 条。
 - 第三十五轮：示例配置里的英文注释开始中文化：`ares-techno-types` 40 条、`phobos-attach-effect` 39 条、`ares-tiberium` 27 条、`ares-building-types` 26 条、`ares-ivan-bomb-abductor` 20 条，以及 `phobos-superweapon-sidebar`、`phobos-shields`、`ts-ice`、`phobos-digital-display` 的散文式注释。
 - 第三十四轮：清尾：`ares-bugfixes` 5 行、`ares-remaining` 2 行、`ares-anim-particles` 2 行、`ares-transports` 1 行、`interface-layout` 4 行、`android` 1 行、`ares-country-powerplants`/`ares-country-presentation`/`ares-radiation`/`ares-side-defaults`/`ares-triggers` 各 1 行英文表行译出；`ares.md`/`credits`/`kratos`/`phobos` 链接文字与授权声明中文化。
@@ -329,6 +330,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：可选的Ares门、墙壁、沟渠、隧道和基础钩子
 - 源文：`docs/ares-building-hooks.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 11，译文 1
   - 22 段疑似残留英文正文：| `0x47C8AB` | `10015780` | CellClass_CanThisExistHere_GateOnWall | ported: `sim::build_site::overla
 - 说明：
@@ -372,6 +374,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/ares-building-house-hooks.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
+  - 第 1 个代码块内容与源文不同
   - 译文缺少行内代码：`ai_team_creation`
   - 106 段疑似残留英文正文：| `43CA80` | BuildingClass_ReceivedRadioCommand_DockUnloadCell | `10014540` | 早已移植 |
 - 说明：
@@ -572,6 +575,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：Ares键盘命令
 - 源文：`docs/ares-commands.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 14，译文 7
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -731,6 +735,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/ares-cursors.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 13，译文 3
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -934,6 +939,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：Ares通用弹头
 - 源文：`docs/ares-generic-warhead.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 25，译文 9
   - 1 段疑似残留英文正文：| `TryParseTargetMask`, `TryParseHouseMask` | Replaced by Ares's own readers (`0x10034430`, `0x10034
 - 说明：
@@ -1054,6 +1060,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：可选的Ares建筑渗透和破坏
 - 源文：`docs/ares-infiltration.md`
 - 需复核：
+  - 第 1 个代码块内容与源文不同
   - 正文段落数量差异：源文 7，译文 2
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -2599,7 +2606,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 第 6 个代码块内容与源文不同
   - 第 7 个代码块内容与源文不同
   - 第 8 个代码块内容与源文不同
-  - 译文缺少行内代码：`MyTakenDamageAmount + 114`、`vera_behaviors() == false`、`AttachEffectClass::AI()`、`EntityRecorderSlot`、`AllOf(latch_mask)`
+  - 译文缺少行内代码：`vera_behaviors() == false`、`MyTakenDamageAmount + 114`、`AttachEffectClass::AI()`、`EntityRecorderSlot`、`AllOf(latch_mask)`
   - 译文缺少源文链接目标：../.github/workflows/wasm.yml、../AGENTS.md、../src/Cargo.toml、../src/architecture_guards.rs、../src/bin/sim-bench.rs
   - 1 段疑似残留英文正文：| `AffectTypes`、`IgnoreTypes`、`AffectsTarget`、`Groups`、`AllowTransfer*` | `attach_condition` + `grou
 - 人工阅读发现：
@@ -2615,7 +2622,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`MaxPlayers=2`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2635,7 +2642,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`MaxPlayers=2`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2661,7 +2668,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`MaxPlayers=2`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2678,7 +2685,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`MaxPlayers=2`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2695,7 +2702,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`MaxPlayers=2`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2711,7 +2718,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`MaxPlayers=2`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：

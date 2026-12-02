@@ -12,52 +12,52 @@ lang: zh-CN
 
 ```ini
 [MyRocket]                       ; rulesmd.ini AircraftType
-Missile.Custom=yes               按下面的 Missile.* 块飞行
-Missile.PauseFrames=0            RocketStruct 的键，默认全为 0
+Missile.Custom=yes               ; 按下面的 Missile.* 块飞行
+Missile.PauseFrames=0            ; RocketStruct 的键，默认全为 0
 Missile.TiltFrames=60
 Missile.PitchInitial=0.21        ; quarter turns
 Missile.PitchFinal=0.5
 Missile.TurnRate=0.05
-Missile.RaiseRate=1              按浮点读取，截断
+Missile.RaiseRate=1              ; 按浮点读取，截断
 Missile.Acceleration=0.4
 Missile.Altitude=768
 Missile.Damage=300
 Missile.EliteDamage=400
 Missile.BodyLength=256
 Missile.LazyCurve=yes
-Missile.Warhead=MyWH             否则为 null：不爆炸
+Missile.Warhead=MyWH             ; 否则为 null：不爆炸
 Missile.EliteWarhead=MyEliteWH
-Missile.Weapon=MyBlast           引爆此武器而不是弹头
+Missile.Weapon=MyBlast           ; 引爆此武器而不是弹头
 Missile.EliteWeapon=MyEliteBlast
-Missile.TakeOffAnim=V3TAKOFF     任意 AircraftType；none 不产生烟团
+Missile.TakeOffAnim=V3TAKOFF     ; 任意 AircraftType；none 不产生烟团
 Missile.TrailerAnim=V3TRAIL
-Missile.TrailerSeparation=3      尾迹烟团之间的帧数
+Missile.TrailerSeparation=3      ; 尾迹烟团之间的帧数
 
 [MyTank]                         ; TechnoType
 ReloadAmount=1                   ; rounds per Reload
-EmptyReloadAmount=               空弹时的发数，否则用 ReloadAmount
-NoAmmoAmount=0                   等于或低于此 Ammo 时……
-NoAmmoWeapon=-1                  ……发射此武器索引
-Gattling.Cycle=no                到达上限后从第 0 档重新开始
-CrushDamage=0                    碾压此类型让碾压者付出多少
-CrushDamage.Rookie=              按受害者的等级取 .Veteran、.Elite
+EmptyReloadAmount=               ; 空弹时的发数，否则用 ReloadAmount
+NoAmmoAmount=0                   ; 等于或低于此 Ammo 时……
+NoAmmoWeapon=-1                  ; ……发射此武器索引
+Gattling.Cycle=no                ; 到达上限后从第 0 档重新开始
+CrushDamage=0                    ; 碾压此类型让碾压者付出多少
+CrushDamage.Rookie=              ; 按受害者的等级取 .Veteran、.Elite
 CrushDamage.Warhead=             ; else [CombatDamage] C4Warhead
-OmniCrusher.Aggressive=yes       no：不发起 OmniCrusher 冲锋
+OmniCrusher.Aggressive=yes       ; no：不发起 OmniCrusher 冲锋
 Berserk.ROFMultiplier=           ; else [CombatDamage] BerserkROFMultiplier
-CanPassiveAquire.Guard=yes       no：玩家处于警戒的单位永不扫描
-CanPassiveAquire.Cloak=yes       no：可隐形时不扫描
-CivilianEnemy=no                 yes：即使 Insignificant 也总是目标
-Smoke.Anim=SGRYSMK1              受损飞机的烟雾（飞机默认）
-Smoke.ChanceRed=10               红血时每帧存活的百分比
-Smoke.ChanceDead=80              生命为零时每帧的百分比
-DamageSparks=                    yes/no 覆盖类型自身的（Cyborg）标志
-CrashSpin=yes                    no：坠毁时不旋转
-PassengerTurret=no               yes：炮塔索引 = 乘客数
+CanPassiveAquire.Guard=yes       ; no：玩家处于警戒的单位永不扫描
+CanPassiveAquire.Cloak=yes       ; no：可隐形时不扫描
+CivilianEnemy=no                 ; yes：即使 Insignificant 也总是目标
+Smoke.Anim=SGRYSMK1              ; 受损飞机的烟雾（飞机默认）
+Smoke.ChanceRed=10               ; 红血时每帧存活的百分比
+Smoke.ChanceDead=80              ; 生命为零时每帧的百分比
+DamageSparks=                    ; yes/no 覆盖类型自身的（Cyborg）标志
+CrashSpin=yes                    ; no：坠毁时不旋转
+PassengerTurret=no               ; yes：炮塔索引 = 乘客数
 
 [CombatDamage]
 BerserkROFMultiplier=0.5
-AutoRepel=no                     电脑：攻击任何攻击盟友者
-PlayerAutoRepel=no               人类玩家同上
+AutoRepel=no                     ; 电脑：攻击任何攻击盟友者
+PlayerAutoRepel=no               ; 人类玩家同上
 ```
 
 ## 火箭队
@@ -86,24 +86,24 @@ PlayerAutoRepel=no               人类玩家同上
 
 ```ini
 [MyTank]                         ; TechnoType
-SelfHealing.Rate=                分钟，否则用 [General] RepairRate
+SelfHealing.Rate=                ; 分钟，否则用 [General] RepairRate
 SelfHealing.Amount=1             ; .RookieAmount, .VeteranAmount, .EliteAmount
-SelfHealing.Max=100%             .RookieMax ……；最多治疗到 Strength * Max + 1
-SelfHealing.CombatDelay=0        一次伤害命中后暂停脉冲的帧数
-FallRate.Parachute=1             降落伞下的 FallRate 步长
-FallRate.NoParachute=1           自由落体步长（原版重力为 1.4）
+SelfHealing.Max=100%             ; .RookieMax ……；最多治疗到 Strength * Max + 1
+SelfHealing.CombatDelay=0        ; 一次伤害命中后暂停脉冲的帧数
+FallRate.Parachute=1             ; 降落伞下的 FallRate 步长
+FallRate.NoParachute=1           ; 自由落体步长（原版重力为 1.4）
 FallRate.ParachuteMax=           ; else [General] ParachuteMaxFallRate
 FallRate.NoParachuteMax=         ; else [General] NoParachuteMaxFallRate
-AirRate=0                        每 AirRate 帧换一次空中体帧
-NoManualUnload=no                玩家不能卸载它
-NoManualEnter=no                 玩家不能命令乘客进入
-IsDesolator=                     DESO：yes；部署后的辐射垫片
-IsDesolator.RadDependant=        DESO：yes；已读取，3.0 无消费者
-IsCow=                           COW：yes；带偏置的待机抽签
-IsBomb=no                        伞降的 Foot 落地时视为炸弹
-Drain.Local=no                   被抽干的电厂只损失 Drain.Amount
-Drain.Amount=0                   > 0 时给抽干封顶，<= 0 时以 -n 为下限
-ReloadAmount=1                   现在也是建筑的，按其重装时钟
+AirRate=0                        ; 每 AirRate 帧换一次空中体帧
+NoManualUnload=no                ; 玩家不能卸载它
+NoManualEnter=no                 ; 玩家不能命令乘客进入
+IsDesolator=                     ; DESO：yes；部署后的辐射垫片
+IsDesolator.RadDependant=        ; DESO：yes；已读取，3.0 无消费者
+IsCow=                           ; COW：yes；带偏置的待机抽签
+IsBomb=no                        ; 伞降的 Foot 落地时视为炸弹
+Drain.Local=no                   ; 被抽干的电厂只损失 Drain.Amount
+Drain.Amount=0                   ; > 0 时给抽干封顶，<= 0 时以 -n 为下限
+ReloadAmount=1                   ; 现在也是建筑的，按其重装时钟
 ```
 
 ## 自愈

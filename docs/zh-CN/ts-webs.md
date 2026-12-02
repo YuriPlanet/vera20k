@@ -13,17 +13,17 @@ lang: zh-CN
 ```ini
 ; RULESMD.INI（或地图）
 [WebMass]
-Webby=yes                命中会网住步兵，而不是造成伤害
-WebDuration=600          网住一人的帧数（默认 300）
-WebDurationVariation=25  每人在此范围内上下浮动（默认 25）
-WebRadius=2              命中点周围被网住的格数（默认 2）
-Particle=WebSys          每个格子里绘制的网
+Webby=yes                ; 命中会网住步兵，而不是造成伤害
+WebDuration=600          ; 网住一人的帧数（默认 300）
+WebDurationVariation=25  ; 每人在此范围内上下浮动（默认 25）
+WebRadius=2              ; 命中点周围被网住的格数（默认 2）
+Particle=WebSys          ; 每个格子里绘制的网
 
 [CYBORG]
-IsWebImmune=yes          网不碰这种步兵
+IsWebImmune=yes          ; 网不碰这种步兵
 
 [AudioVisual]
-WebbedInfantry=WEBGUY    被网步兵按其形状绘制的动画
+WebbedInfantry=WEBGUY    ; 被网步兵按其形状绘制的动画
 
 [WebSys]
 HoldsWhat=Web
@@ -41,7 +41,7 @@ DeleteOnStateLimit=yes
 ```ini
 ; ARTMD.INI
 [E1Sequence]
-Struggle=0,6,0           被网者播放的帧，来自 WebbedInfantry 的图像
+Struggle=0,6,0           ; 被网者播放的帧，来自 WebbedInfantry 的图像
 ```
 
 - 威比弹头不会造成区域伤害。撞击的`WebRadius`内的每个单位（一个圆圈，`dx*dx + dy*dy <= WebRadius*WebRadius`）都会获得弹头的`Particle=`系统。然后，在访问下一个单元格之前，站在那里的每个物体都会受到零伤害的打击。距离撞击高度超过三层的格子使用其桥面而不是地面。

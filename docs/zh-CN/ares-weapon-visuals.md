@@ -11,38 +11,38 @@ lang: zh-CN
 当游戏玩Ares ([Ares](ares.md)) 时，每个版本都会让武器为其辐射束、电动螺栓和声波/磁控管/激光波着色，针对选定的目标类别反转波，发射泰伯利亚之日激光波并发射分离式轨道炮。
 
 ```ini
-[MyRadBeam]                      rulesmd.ini 的 WeaponType 节
+[MyRadBeam]                      ; rulesmd.ini 的 WeaponType 节
 IsRadBeam=yes
-Beam.Color=255,0,128             否则 ChronoBeamColor（时间）或 RadColor
+Beam.Color=255,0,128             ; 否则 ChronoBeamColor（时间）或 RadColor
 Beam.Duration=15                 ; frames
 Beam.Amplitude=40.0
-Beam.IsHouseColor=no             yes 保持开火阵营的颜色
+Beam.IsHouseColor=no             ; yes 保持开火阵营的颜色
 
 [MyBolt]
 IsElectricBolt=yes
-Bolt.Color1=255,255,255          第一外、第二外、中心股
+Bolt.Color1=255,255,255          ; 第一外、第二外、中心股
 Bolt.Color2=0,0,255
 Bolt.Color3=128,128,255
-Bolt.ParticleSystem=SparkSys     `none` 不生成；未设置：DefaultSparkSystem
+Bolt.ParticleSystem=SparkSys     ; `none` 不生成；未设置：DefaultSparkSystem
 
 [MySonic]
 IsSonic=yes
-Wave.Color=0,0,64                三个整数，逐通道相加
-Wave.Intensity=0,256,256         三个整数，逐通道提亮
-Wave.IsHouseColor=no             yes：用所有者的阵营颜色作 Wave.Color
+Wave.Color=0,0,64                ; 三个整数，逐通道相加
+Wave.Intensity=0,256,256         ; 三个整数，逐通道提亮
+Wave.IsHouseColor=no             ; yes：用所有者的阵营颜色作 Wave.Color
 Wave.ReverseAgainstVehicles=no   ; default IsMagBeam
 Wave.ReverseAgainstAircraft=no
 Wave.ReverseAgainstBuildings=no
 Wave.ReverseAgainstInfantry=no
 Wave.ReverseAgainstOthers=no
 
-[MyLaserWave]                    在 IsLaser/IsElectricBolt/IsRadBeam/IsRadEruption 之后
-Wave.IsLaser=yes                 WaveClass 类型 1；与 IsMagBeam 一起时忽略
-Wave.IsBigLaser=no               yes：类型 2，更窄的 BigLaser 拐角
-AmbientDamage=10                 光束 22 帧中每帧对其格子造成伤害
+[MyLaserWave]                    ; 在 IsLaser/IsElectricBolt/IsRadBeam/IsRadEruption 之后
+Wave.IsLaser=yes                 ; WaveClass 类型 1；与 IsMagBeam 一起时忽略
+Wave.IsBigLaser=no               ; yes：类型 2，更窄的 BigLaser 拐角
+AmbientDamage=10                 ; 光束 22 帧中每帧对其格子造成伤害
 
 [MyRail]
-IsDetachedRailgun=yes            每次射击都启用轨道炮直线与系统
+IsDetachedRailgun=yes            ; 每次射击都启用轨道炮直线与系统
 ```
 
 其他游戏会忽略上面的每个键并保留原版绘制和波动规则。

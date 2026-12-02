@@ -12,31 +12,31 @@ lang: zh-CN
 
 ```ini
 [GAPOWR]                                ; rulesmd.ini BuildingType
-Rubble.Destroyed=GAPOWR_R               它变成的废墟（同一地基）
-Rubble.Destroyed.Anim=FIRE3             在其中心播放
-Rubble.Destroyed.Owner=Default          Default、Invoker、Killer、Victim、Civilian、
-                                          Special、Neutral 或 Random
+Rubble.Destroyed=GAPOWR_R               ; 它变成的废墟（同一地基）
+Rubble.Destroyed.Anim=FIRE3             ; 在其中心播放
+Rubble.Destroyed.Owner=Default          ; Default、Invoker、Killer、Victim、Civilian、
+                                        ;   Special、Neutral 或 Random
 Rubble.Destroyed.Strength=0             ; 0: full; >0: capped; -100..-1: percent
 Rubble.Destroyed.Remove=no              ; yes: leave nothing
 EngineerRepairable=yes                  ; unset: Repairable=
-IsPassable=no                           yes：Foot 可以穿过其格子
+IsPassable=no                           ; yes：Foot 可以穿过其格子
 
 [GAPOWR_R]
-Rubble.Intact=GAPOWR                    友方工程师重建出的建筑
-Rubble.Intact.Strength=-1               默认：Strength 的 1%
+Rubble.Intact=GAPOWR                    ; 友方工程师重建出的建筑
+Rubble.Intact.Strength=-1               ; 默认：Strength 的 1%
 
 [CABHUT01]                              ; a garrisonable building
-UC.PassThrough=50%                      被弹开的射击改为命中驻军
+UC.PassThrough=50%                      ; 被弹开的射击改为命中驻军
 UC.FatalRate=10%                        ; ... who dies outright
-UC.DamageMultiplier=100%                ……或承受这份伤害
-Bunker.Raidable=yes                     空置时另一阵营可以驻守
+UC.DamageMultiplier=100%                ; ……或承受这份伤害
+Bunker.Raidable=yes                     ; 空置时另一阵营可以驻守
 CanBeOccupiedBy=E1,GGI                  ; empty: any Occupier=
 
 [InvisibleLow]                          ; a projectile
-SubjectToTrenches=no                    总是穿透到驻军
+SubjectToTrenches=no                    ; 总是穿透到驻军
 
 [General]
-EngineerDamage=0.25                     0（默认）禁止超过占领等级进入
+EngineerDamage=0.25                     ; 0（默认）禁止超过占领等级进入
 EngineerAlwaysCaptureTech=yes
 ```
 
@@ -61,27 +61,27 @@ EngineerAlwaysCaptureTech=yes
 
 ```ini
 [GAPOWR]                                ; rulesmd.ini BuildingType
-BuildupTime=0.1                         分钟；未设置：`[General] BuildupTime=`
-SellTime=0.05                           分钟；未设置：建造时间的
+BuildupTime=0.1                         ; 分钟；未设置：`[General] BuildupTime=`
+SellTime=0.05                           ; 分钟；未设置：建造时间的
 Returnable=yes                          ; unset: [General] ReturnStructures=
-LostEvaEvent=EVA_TechBuildingLost       默认；none：静默
-Message.Capture=MSG:OilCaptured         CSF 标签，向玩家打印
+LostEvaEvent=EVA_TechBuildingLost       ; 默认；none：静默
+Message.Capture=MSG:OilCaptured         ; CSF 标签，向玩家打印
 Message.Lost=MSG:OilLost
-Degrade.Amount=5                        未设置：Degrade.AmountConsumer/Normal
-Degrade.Percentage=50%                  未设置：`[General] Degrade.Percentage`
-AIBuildCounts=3,2,1                     按 AI 难度，最难在前
-AIExtraCounts=1,1,0                     最多再随机加这么多
-AIBaseNormal=yes                        未设置：原版 BaseNormal 测试
+Degrade.Amount=5                        ; 未设置：Degrade.AmountConsumer/Normal
+Degrade.Percentage=50%                  ; 未设置：`[General] Degrade.Percentage`
+AIBuildCounts=3,2,1                     ; 按 AI 难度，最难在前
+AIExtraCounts=1,1,0                     ; 最多再随机加这么多
+AIBaseNormal=yes                        ; 未设置：原版 BaseNormal 测试
 
-[GAREFN]                                artmd.ini，该类型的 `Image=`
-DockUnloadCell=3,1                      停机坪偏移（默认 3,1）
+[GAREFN]                                ; artmd.ini，该类型的 `Image=`
+DockUnloadCell=3,1                      ; 停机坪偏移（默认 3,1）
 DockUnloadFacing=8                      ; 0..31 (default 8, east)
 
 [Americans]                             ; a country
 Degrades=no                             ; unset: not MultiplayPassive=
 
-[Americans]                             地图阵营，如 `[Houses]` 所列
-Degrades=yes                            未设置：国家的答案
+[Americans]                             ; 地图阵营，如 `[Houses]` 所列
+Degrades=yes                            ; 未设置：国家的答案
 
 [General]
 ReturnStructures=no
@@ -93,7 +93,7 @@ TogglePowerAllowed=no
 TogglePowerDelay=45
 
 [IQ]
-TogglePower=-1                          电脑平衡电力所需的 IQ
+TogglePower=-1                          ; 电脑平衡电力所需的 IQ
 ```
 
 - `rules/ares_building_type.rs` 读取 BuildingTypeExt 键（`1000DD40`、艺术键通过 `1000FAE0` 和 `1000FBF0`）和 RulesExt 键（`LoadBeforeTypeData 1002AB60`、`LoadAfterTypeData 1002A800`）； `LostEvaEvent` 与`RuleSet::bind_type_eva_references` 中的EVAMD 绑定，并且国家/地区`Degrades` 与`native_processing.rs` 中的其他CountryExt 键（`1001C5D0`，由`1001BDC0` 继承）一起读取。地图阵营部分的 `Degrades=`（HouseExt `10021A70`，`HouseClass::Read_Scenario_INI` 末尾的钩子 `0x50114D`）由场景阵营引导程序读取并覆盖国家/地区的 (`HouseState::ares_degrades`)。

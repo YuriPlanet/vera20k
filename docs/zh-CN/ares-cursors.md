@@ -11,12 +11,12 @@ lang: zh-CN
 当 Ares 玩游戏 (`RuleSet::ares`) 时，每个版本都会通过 Ares `[MouseCursors]` 列表绘制软件光标，并让类型命名其操作的光标。超级武器光标是超级武器代码，遵循Ares超级武器（`RuleSet::ares_form`，规则的解读方式）。只有以 Ares 方式读取的规则才能保存列表的行和 `Cursor.*` 键，因此以常规方式读取规则的游戏会绘制列表的默认值。没有开关的游戏保留编译的光标表 (`0x0082D028`) 及其动作开关 (`DisplayClass::SetCursorFromAction @ 0x004AAE90`)。
 
 ```ini
-[MouseCursors]                          ; rulesmd.ini, every Rules pass
-Spin=100,8,2,-1,-1,center,middle        ; Frame,Count,Interval,MiniFrame,MiniCount,HotX,HotY
-Move=Spin                               ; a name copies that entry's cursor
+[MouseCursors]                          ; rulesmd.ini，每轮 Rules
+Spin=100,8,2,-1,-1,center,middle        ; 帧、数量、间隔、迷你帧、迷你数量、热区X、热区Y
+Move=Spin                               ; 名字会复制该条目的光标
 
 [MTNK]                                  ; TechnoType
-Cursor.Move=Spin                        ; also NoMove, Enter, NoEnter, Deploy, NoDeploy
+Cursor.Move=Spin                        ; 还有 NoMove、Enter、NoEnter、Deploy、NoDeploy
 Cursor.NoMove=none                      ; none stores -1
 
 [GAPILE]                                ; BuildingType
@@ -26,9 +26,9 @@ Cursor.Spy=Enter                        ; a spy's infiltration cursor
 Cursor.Attack=Attack
 Cursor.AttackOutOfRange=AttackOutOfRange
 
-[SpyPlaneSpecial]                       ; SuperWeaponType with an Ares handler
-Cursor=SpyPlane                         ; handler default; constructor Attack
-NoCursor=Disallowed                     ; over a cell it may not fire at
+[SpyPlaneSpecial]                       ; 带 Ares 处理程序的 SuperWeaponType
+Cursor=SpyPlane                         ; 处理程序默认；构造函数为 Attack
+NoCursor=Disallowed                     ; 在它不能开火的格子上
 ```
 
 ## VERA20K 拥有它的地方

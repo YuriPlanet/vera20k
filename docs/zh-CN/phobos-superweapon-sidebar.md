@@ -14,11 +14,11 @@ lang: zh-CN
 [Sidebar]
 SuperWeaponSidebar=false            ; boolean, default no
 SuperWeaponSidebar.Pyramid=true     ; boolean, default yes
-SuperWeaponSidebar.Interval=0       列之间的像素，默认 0
-SuperWeaponSidebar.LeftOffset=0     图标相对列左缘的偏移
-SuperWeaponSidebar.CameoHeight=48   图标间距，至少钳制为 48
-SuperWeaponSidebar.Max=0            首列上限，0 表示由分辨率推导
-SuperWeaponSidebar.MaxColumns=      列上限，默认不限
+SuperWeaponSidebar.Interval=0       ; 列之间的像素，默认 0
+SuperWeaponSidebar.LeftOffset=0     ; 图标相对列左缘的偏移
+SuperWeaponSidebar.CameoHeight=48   ; 图标间距，至少钳制为 48
+SuperWeaponSidebar.Max=0            ; 首列上限，0 表示由分辨率推导
+SuperWeaponSidebar.MaxColumns=      ; 列上限，默认不限
 ```
 
 `Interval` 添加到固定的 60 像素图标宽度以形成列背景宽度。 `CameoHeight - 48`是图标之间的差距。 `Max` 被固定到 `(screen height - 96) / CameoHeight`，源的 96 像素垂直保留。
@@ -34,22 +34,22 @@ SuperWeaponSidebarKeysEnabled=false     ; boolean, default no
 SuperWeaponSidebar.AllowByDefault=false ; boolean, default no
 
 [SOMESIDE]                              ; Side
-SuperWeaponSidebar.OnPCX=               展开状态的折叠按钮
-SuperWeaponSidebar.OffPCX=              折叠状态的展开按钮
+SuperWeaponSidebar.OnPCX=               ; 展开状态的折叠按钮
+SuperWeaponSidebar.OffPCX=              ; 折叠状态的展开按钮
 SuperWeaponSidebar.TopPCX=              ; column top frame
-SuperWeaponSidebar.CenterPCX=           每个图标的背景与侧框
+SuperWeaponSidebar.CenterPCX=           ; 每个图标的背景与侧框
 SuperWeaponSidebar.BottomPCX=           ; column bottom frame
 
 [SOMESW]                                ; SuperWeaponType
-SuperWeaponSidebar.Allow=               未设置时回退到 AllowByDefault
-SuperWeaponSidebar.PriorityHouses=      列表中的所有者优先排序
-SuperWeaponSidebar.RequiredHouses=      空表示每个所有者
+SuperWeaponSidebar.Allow=               ; 未设置时回退到 AllowByDefault
+SuperWeaponSidebar.PriorityHouses=      ; 列表中的所有者优先排序
+SuperWeaponSidebar.RequiredHouses=      ; 空表示每个所有者
 SuperWeaponSidebar.Significance=0       ; integer, default 0
-SW.ShowCameo=true                       布尔，左侧边栏成员资格门
-SW.UseAITargeting=false                 布尔，Ares 约束门
-SidebarPCX=                             Ares PCX 图标，优先于 SHP
-SW.AITargeting=                         Ares 模式，默认取自 Type 的处理程序
-SW.AITargeting.Constraints=             覆盖该模式的默认门
+SW.ShowCameo=true                       ; 布尔，左侧边栏成员资格门
+SW.UseAITargeting=false                 ; 布尔，Ares 约束门
+SidebarPCX=                             ; Ares PCX 图标，优先于 SHP
+SW.AITargeting=                         ; Ares 模式，默认取自 Type 的处理程序
+SW.AITargeting.Constraints=             ; 覆盖该模式的默认门
 ```
 
 在`RA2MD.INI`（VERA通过其导入的客户端设置读取它）：

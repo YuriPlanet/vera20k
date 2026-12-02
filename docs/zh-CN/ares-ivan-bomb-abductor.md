@@ -11,38 +11,38 @@ lang: zh-CN
 当游戏玩 Ares ([Ares](ares.md)) 时，每个版本都会按下下面的键。其他游戏会忽略它们并保留常规的 Crazy Ivan 炸弹、捕获和 FireAt 行为。
 
 ```ini
-[MyBomber]                       rulesmd.ini 的 WeaponType、带 `IvanBomb=yes` 的 Warhead
-IvanBomb.Delay=200               引信帧，否则 `[CombatDamage]IvanTimedDelay`
+[MyBomber]                       ; rulesmd.ini 的 WeaponType、带 `IvanBomb=yes` 的 Warhead
+IvanBomb.Delay=200               ; 引信帧，否则 `[CombatDamage]IvanTimedDelay`
 IvanBomb.Damage=300              ; else IvanDamage
-IvanBomb.Warhead=SuperWH         否则 IvanWarhead；none 不爆炸
-IvanBomb.DeathBomb=yes           对敌人：无引信，随载体一起爆炸
-IvanBomb.DeathBombOnAllies=no    对安放者的盟友同样
-IvanBomb.DestroysBridges=yes     被炸的修桥小屋会放下其桥
-IvanBomb.Detachable=yes          no：工程师无法拆除
-IvanBomb.DetonateOnSell=yes      被卖掉的载体炸弹会爆炸
-IvanBomb.TickingSound=MyTick     否则 `[AudioVisual]BombTickingSound`；none 静默
+IvanBomb.Warhead=SuperWH         ; 否则 IvanWarhead；none 不爆炸
+IvanBomb.DeathBomb=yes           ; 对敌人：无引信，随载体一起爆炸
+IvanBomb.DeathBombOnAllies=no    ; 对安放者的盟友同样
+IvanBomb.DestroysBridges=yes     ; 被炸的修桥小屋会放下其桥
+IvanBomb.Detachable=yes          ; no：工程师无法拆除
+IvanBomb.DetonateOnSell=yes      ; 被卖掉的载体炸弹会爆炸
+IvanBomb.TickingSound=MyTick     ; 否则 `[AudioVisual]BombTickingSound`；none 静默
 IvanBomb.AttachSound=MyAttach    ; else BombAttachSound
-IvanBomb.Image=MYCLOCK           用 MYCLOCK.shp 代替 BOMBCURS.SHP
+IvanBomb.Image=MYCLOCK           ; 用 MYCLOCK.shp 代替 BOMBCURS.SHP
 IvanBomb.FlickerRate=8           ; else IvanIconFlickerRate
 IvanBomb.CanDetonateTimeBomb=yes ; else [CombatDamage]CanDetonateTimeBomb
 IvanBomb.CanDetonateDeathBomb=no ; else [CombatDamage]CanDetonateDeathBomb
 
 [MyGrabber]                      ; WeaponType
-Abductor=yes                     目标进入开火者的货舱
-Abductor.ChangeOwner=no          yes：加入开火者的阵营
-Abductor.Temporal=no             yes：被传送抹除时改为绑架
-Abductor.AbductBelowPercent=1.0  生命比例等于或低于此值时被带走
-Abductor.MaxHealth=0             正数：至多这么多生命
-Abductor.Anim=WARPOUT            在被绑架者处播放的 AnimType
+Abductor=yes                     ; 目标进入开火者的货舱
+Abductor.ChangeOwner=no          ; yes：加入开火者的阵营
+Abductor.Temporal=no             ; yes：被传送抹除时改为绑架
+Abductor.AbductBelowPercent=1.0  ; 生命比例等于或低于此值时被带走
+Abductor.MaxHealth=0             ; 正数：至多这么多生命
+Abductor.Anim=WARPOUT            ; 在被绑架者处播放的 AnimType
 
 [MyGun]                          ; WeaponType
-ProjectileRange=10               Ranged= 子弹可飞行的格数
-ApplyDamage=                     yes/no：射击携带 Damage=；默认
-                                 除非 IsSonic= 或 UseFireParticles=
+ProjectileRange=10               ; Ranged= 子弹可飞行的格数
+ApplyDamage=                     ; yes/no：射击携带 Damage=；默认
+                                 ; 除非 IsSonic= 或 UseFireParticles=
 
 [MyTank]                         ; TechnoType
 ImmuneToAbduction=no
-Passengers.BySize=yes            货舱计入 Size=（仅此处绑架）
+Passengers.BySize=yes            ; 货舱计入 Size=（仅此处绑架）
 ```
 
 ## Ares游戏中的伊万炸弹

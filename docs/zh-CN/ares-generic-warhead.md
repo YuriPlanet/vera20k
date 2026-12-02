@@ -14,7 +14,7 @@ VERA 支持初始的、INI 选择的 `Type=GenericWarhead` 实现。它会在选
 
 ```ini
 [SuperWeaponTypes]
-; Use the next available list entry in your mod.
+; 在你的 mod 中使用下一个可用的列表条目。
 12=ExampleStrike
 
 [ExampleStrike]

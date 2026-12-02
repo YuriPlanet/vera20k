@@ -12,19 +12,19 @@ lang: zh-CN
 
 ```ini
 [SANDTRCH]                ; BuildingType
-IsTrench=Sand             ; a trench kind (case-sensitive name); placement
-GuardRange=4              ;   links it to a trench of the same kind
+IsTrench=Sand             ; 一种战壕（区分大小写的名称）；放置
+GuardRange=4              ;   把它链接到同种类的战壕
 
 [TunnelTypes]
-0=Subway                  ; each value names a tunnel type (any case)
+0=Subway                  ; 每个值命名一种隧道类型（任意大小写）
 
 [Subway]
-Passengers=8              ; each House's network holds this many (-1: any)
-MaxSize=0                 ; read, used by nothing in 3.0
+Passengers=8              ; 每个阵营的网络容纳这么多（-1：任意）
+MaxSize=0                 ; 已读取，3.0 中无人使用
 
 [GATUNNEL]                ; BuildingType
-Tunnel=Subway             ; an entrance of the Subway network
-SizeLimit=15              ; the largest Size= that may enter
+Tunnel=Subway             ; Subway 网络的一个入口
+SizeLimit=15              ; 可进入的最大 Size=
 ```
 
 ## 它的作用

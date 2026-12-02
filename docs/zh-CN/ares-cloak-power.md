@@ -12,21 +12,21 @@ lang: zh-CN
 
 ```ini
 [SUBX]                     ; TechnoType
-Cloakable.Stages=3         进度阶段，否则 [General]CloakingStages
-Cloakable.Powered=yes      建筑：仅在线时自我隐形
-Cloakable.Deployed=yes     步兵：仅部署时自我隐形
-CloakSound=SubDive         否则 [AudioVisual]CloakSound；none 静默
-DecloakSound=SubSurface    否则 [AudioVisual]DecloakSound，再否则 CloakSound
-PoweredBy=GAPOWR,NAPOWR    仅当其中之一在线时工作
-RadarJamRadius=8           格；干扰敌方雷达/间谍卫星建筑
-SensorArray.Warn=no        此类型被感知时不发雷达事件
+Cloakable.Stages=3         ; 进度阶段，否则 [General]CloakingStages
+Cloakable.Powered=yes      ; 建筑：仅在线时自我隐形
+Cloakable.Deployed=yes     ; 步兵：仅部署时自我隐形
+CloakSound=SubDive         ; 否则 [AudioVisual]CloakSound；none 静默
+DecloakSound=SubSurface    ; 否则 [AudioVisual]DecloakSound，再否则 CloakSound
+PoweredBy=GAPOWR,NAPOWR    ; 仅当其中之一在线时工作
+RadarJamRadius=8           ; 格；干扰敌方雷达/间谍卫星建筑
+SensorArray.Warn=no        ; 此类型被感知时不发雷达事件
 
 [General]
-CloakHeight=120            发生器隐形上限，否则 HoverHeight
+CloakHeight=120            ; 发生器隐形上限，否则 HoverHeight
 [AudioVisual]
-DeactivateDimPowered=0.5   停用时单位的体素变暗
+DeactivateDimPowered=0.5   ; 停用时单位的体素变暗
 DeactivateDimEMP=0.8       ; ... while under EMP
-DeactivateDimOperator=0.65 ……缺少 Operator 时
+DeactivateDimOperator=0.65 ; ……缺少 Operator 时
 ```
 
 ## VERA20K 拥有它的地方

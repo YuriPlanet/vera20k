@@ -12,19 +12,19 @@ lang: zh-CN
 
 ```ini
 [ATESLA]                                ; BuildingType
-PrismForwarding=yes                     yes、no、forward（仅支援）、attack（仅开火）；
-; [General]PrismType 起始为 yes
-PrismForwarding.Targets=ATESLA          可支援的类型；默认自身类型
-PrismForwarding.MaxFeeds=8              可喂给它的塔；否则 PrismSupportMax；<0 无
-PrismForwarding.MaxChainLength=1        此类型开火塔身后的链接；<0 无
-PrismForwarding.MaxNetworkSize=8        一发招募的塔；否则 PrismSupportMax；<0 无
-PrismForwarding.SupportModifier=150     其支援增加的百分比；否则 PrismSupportModifier
-PrismForwarding.DamageAdd=0             其支援（或射击）增加的固定伤害
-PrismForwarding.Intensity=-2            被支援光束的粗细：<0 绝对值，>0 每条链接
-PrismForwarding.ChargeDelay=1           身后每条链接充能前的帧数（至少 1）
-PrismForwarding.ToAllies=no             可以支援盟友的塔
-PrismForwarding.BreakSupport=no         充能中的支援者仍可自己开火
-PrismForwarding.SupportWeapon=SupBeam   写入 2..17 的第一个空槽
+PrismForwarding=yes                     ; yes、no、forward（仅支援）、attack（仅开火）；
+                                        ; [General]PrismType 起始为 yes
+PrismForwarding.Targets=ATESLA          ; 可支援的类型；默认自身类型
+PrismForwarding.MaxFeeds=8              ; 可喂给它的塔；否则 PrismSupportMax；<0 无
+PrismForwarding.MaxChainLength=1        ; 此类型开火塔身后的链接；<0 无
+PrismForwarding.MaxNetworkSize=8        ; 一发招募的塔；否则 PrismSupportMax；<0 无
+PrismForwarding.SupportModifier=150     ; 其支援增加的百分比；否则 PrismSupportModifier
+PrismForwarding.DamageAdd=0             ; 其支援（或射击）增加的固定伤害
+PrismForwarding.Intensity=-2            ; 被支援光束的粗细：<0 绝对值，>0 每条链接
+PrismForwarding.ChargeDelay=1           ; 身后每条链接充能前的帧数（至少 1）
+PrismForwarding.ToAllies=no             ; 可以支援盟友的塔
+PrismForwarding.BreakSupport=no         ; 充能中的支援者仍可自己开火
+PrismForwarding.SupportWeapon=SupBeam   ; 写入 2..17 的第一个空槽
 PrismForwarding.EliteSupportWeapon=     ; same, elite array
 ```
 

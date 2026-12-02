@@ -45,27 +45,27 @@ Anchor.Horizontal=right         ; left|center/centre|right
 Anchor.Vertical=top             ; top|center/centre|bottom
 Anchor.Building=top             ; top|lefttop|leftbottom|bottom|rightbottom|righttop
 Percentage=false                ; boolean
-HideMaxValue=                   布尔；未设置时步兵为 yes
+HideMaxValue=                   ; 布尔；未设置时步兵为 yes
 VisibleToHouses=all             ; none|owner/self|allies/ally|team|enemies/enemy|
                                 ; neutral|all
 VisibleToHouses.Observer=true   ; boolean
 VisibleInSpecialState=true      ; boolean
-ValueScaleDivisor=              整数；未设置时为 1，ValueAsTimer 时为 15
+ValueScaleDivisor=              ; 整数；未设置时为 1，ValueAsTimer 时为 15
 ValueAsTimer=false              ; boolean
 ShowType=cursorhover,selected   ; cursorhover|selected|idle|all
 Text.Color=0,255,0              ; r,g,b
 Text.Color.ConditionYellow=255,255,0
 Text.Color.ConditionRed=255,0,0
 Text.Background=false           ; boolean
-Shape=                          .shp 文件名；未设置则绘制游戏字体文本
-Palette=palette.pal             Shape 的 .pal 文件名
-Shape.Spacing=                  x,y；未设置时建筑为 4,-2，其他为 4,0
+Shape=                          ; .shp 文件名；未设置则绘制游戏字体文本
+Palette=palette.pal             ; Shape 的 .pal 文件名
+Shape.Spacing=                  ; x,y；未设置时建筑为 4,-2，其他为 4,0
 Shape.PercentageFrame=false     ; boolean
 
 [SOMETECHNO]
 DigitalDisplay.Disable=false    ; boolean
 DigitalDisplayTypes=            ; List of DigitalDisplayTypes
-DigitalDisplay.Health.FakeAtDisguise= 布尔；未设置继承 [AudioVisual]（true）
+DigitalDisplay.Health.FakeAtDisguise= ; 布尔；未设置继承 [AudioVisual]（true）
 ```
 
 ## 价值来源

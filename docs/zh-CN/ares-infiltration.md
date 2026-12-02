@@ -12,20 +12,20 @@ lang: zh-CN
 
 ```ini
 [BANK]                                  ; rulesmd.ini BuildingType
-SpyEffect.Custom=yes                    ; the Ares arms replace the original one
-SpyEffect.StolenMoneyPercentage=25%     ; a float; StolenMoneyAmount caps it
+SpyEffect.Custom=yes                    ; Ares 分支替换原版分支
+SpyEffect.StolenMoneyPercentage=25%     ; 浮点；StolenMoneyAmount 给它封顶
 SpyEffect.StolenMoneyAmount=2000
 SpyEffect.PowerOutageDuration=900       ; frames
 SpyEffect.SabotageDelay=-1              ; negative: [General] C4Delay
-SpyEffect.SuperWeapon=NukeSpecial       ; granted to the spy, one time unless
-SpyEffect.SuperWeaponPermanent=no       ;   permanent
-SpyEffect.NavalVeterancy=yes            ; also Unit/Infantry/Vehicle/Aircraft/Building
+SpyEffect.SuperWeapon=NukeSpecial       ; 授予间谍；除非 permanent，否则只一次
+SpyEffect.SuperWeaponPermanent=no       ;   永久
+SpyEffect.NavalVeterancy=yes            ; 还有 Unit/Infantry/Vehicle/Aircraft/Building
 SpyEffect.RevealProduction=yes
-ImmuneToSaboteurs=no                    ; unset: immune unless CanC4 and not civilian
+ImmuneToSaboteurs=no                    ; 未设置：除非 CanC4 且非平民，否则免疫
 
 [DEMO]                                  ; InfantryType
 Infiltrate=yes
-Saboteur=yes                            ; plants a C4Delay charge and is spent
+Saboteur=yes                            ; 放置 C4Delay 炸弹并消耗自身
 ```
 
 ## VERA20K 拥有它的地方

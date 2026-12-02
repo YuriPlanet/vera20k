@@ -15,18 +15,18 @@ Ares 3.0 恢复了泰伯利亚之阳的风暴墙作为超级武器（`Type=Fires
 0=FirestormSpecial
 
 [FirestormSpecial]
-Type=Firestorm                  强制 Action=None、UseChargeDrain=yes 和
-RechargeTime=2                    SW.CreateRadarEvent=no
-SW.ChargeToDrainRatio=1.0       通用充能-抽干键生效
+Type=Firestorm                  ; 强制 Action=None、UseChargeDrain=yes 和
+RechargeTime=2                  ;   SW.CreateRadarEvent=no
+SW.ChargeToDrainRatio=1.0       ; 通用充能-抽干键生效
 
 [GAFWLL]                        ; BuildingType
-Firestorm.Wall=yes              风暴墙的一段
-GuardRange=8                    已放置段可链接多远（格）
-IgnoresFirestorm=no             任意 ObjectType：风暴会放过它
+Firestorm.Wall=yes              ; 风暴墙的一段
+GuardRange=8                    ; 已放置段可链接多远（格）
+IgnoresFirestorm=no             ; 任意 ObjectType：风暴会放过它
 
 [AudioVisual]
-FirestormActiveAnim=GAFSDF_A    默认：这四名在 rulesmd.ini 轮次中
-FirestormIdleAnim=FSIDLE          Find 到的
+FirestormActiveAnim=GAFSDF_A    ; 默认：这四名在 rulesmd.ini 轮次中
+FirestormIdleAnim=FSIDLE        ;   Find 到的
 FirestormGroundAnim=FSGRND      ; a victim below 100 leptons
 FirestormAirAnim=FSAIR          ; a higher one
 
@@ -34,7 +34,7 @@ FirestormAirAnim=FSAIR          ; a higher one
 FirestormWarhead=               ; unset: C4Warhead=
 
 [General]
-DamageToFirestormDamageCoefficient=0.0 每点伤害损失的抽干帧数
+DamageToFirestormDamageCoefficient=0.0 ; 每点伤害损失的抽干帧数
 ```
 
 ## 它的作用
