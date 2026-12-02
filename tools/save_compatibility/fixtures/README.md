@@ -42,6 +42,7 @@ and executes the saved command before it accepts the fixture.
 | `main-3d1927ff9.sav` | `3d1927ff9` (No Harvester Auto-Attack) | `skirmish` |
 | `sparse-349f00aba.sav` | `349f00aba` (sparse building facts) | `skirmish` |
 | `main-384dc4046.sav` | `384dc4046` (one map owner) | `skirmish` |
+| `storms-272bc4f52.sav` | `272bc4f52` (concurrent Lightning Storms, PR #5388) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -89,7 +90,9 @@ positional bytes under layout `0xE0334F41`, and the map owner's writer under
 `0x990DEC1E`. The `3d1927ff9` writer adds VERA's No Harvester Auto-Attack
 match option, layout `0xD9EF86C1`. The `384dc4046` writer nests the world's
 MapClass fields in one `WorldMap` at the same positional bytes, layout
-`0xB3B99F82`.
+`0xB3B99F82`. The concurrent Lightning Storms writer `272bc4f52` is in PR #5388:
+fetch `pull/5388/head` before checking it out. It adds the extra storms,
+layout `0xD7451610`.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.
