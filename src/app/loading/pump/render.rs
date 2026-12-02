@@ -23,6 +23,7 @@ use crate::render::loading_screen_chrome::{LoadingScreenAtlas, LoadingScreenEntr
 use crate::render::shell_surface_present::ShellSurfacePresenter;
 use crate::render::shell_text::{ScissorRect, ShellTextDraw, TextRect, draw_in_rect_scaled};
 use crate::ui::shell::geom::{ShellAlign, ShellScale};
+use crate::util::time::Duration;
 
 const BACKGROUND_DEPTH: f32 = 0.90;
 const PREVIEW_DEPTH: f32 = 0.80;
@@ -80,13 +81,15 @@ pub(super) fn encode_blank_loading_frame(
     encode_blank(&renderer.shell_surface_presenter, encoder, destination);
 }
 
-/// Present the blank at once, outside the frame loop.
+/// Present the blank at once, outside the frame loop. `simulation_cpu` is
+/// for the performance panel (`PerformanceOverlay::encode`).
 pub(super) fn present_blank(
     gpu: &GpuContext,
     presenter: &ShellSurfacePresenter,
     batch: &BatchRenderer,
     performance_overlay: &crate::app::diagnostics::performance_overlay::PerformanceOverlay,
     font: &BitFont,
+    simulation_cpu: Duration,
 ) -> anyhow::Result<()> {
     let Some(output) = gpu
         .acquire_frame()
@@ -100,7 +103,15 @@ pub(super) fn present_blank(
             label: Some("Game Mode Blank"),
         });
     encode_blank(presenter, &mut encoder, &output.texture);
-    performance_overlay.encode(gpu, batch, &mut encoder, &output.texture, font, None);
+    performance_overlay.encode(
+        gpu,
+        batch,
+        &mut encoder,
+        &output.texture,
+        font,
+        None,
+        simulation_cpu,
+    );
     // Synchronous repaints present outside the frame loop: the shared filter
     // keeps the loading screen corrected like every other presented frame.
     gpu.encode_color_vision(&mut encoder, &output.texture);
@@ -769,6 +780,8 @@ fn build_native_loading_frame_plan(
 /// `WM_PAINT`. All wgpu ops take `&self`, so only shared references are needed.
 /// A surface with no frame to give skips the repaint. Returns an error on
 /// acquire/upload failure; the caller treats it as non-fatal.
+/// `simulation_cpu` is for the performance panel
+/// (`PerformanceOverlay::encode`).
 pub(super) fn present_native_loading(
     gpu: &GpuContext,
     presenter: &ShellSurfacePresenter,
@@ -776,6 +789,7 @@ pub(super) fn present_native_loading(
     batch: &BatchRenderer,
     font: &BitFont,
     performance_overlay: &crate::app::diagnostics::performance_overlay::PerformanceOverlay,
+    simulation_cpu: Duration,
     atlas: &LoadingScreenAtlas,
     composition: Option<&LoadingCompositionSnapshot>,
     campaign: Option<&CampaignLoadingPresentation>,
@@ -821,7 +835,15 @@ pub(super) fn present_native_loading(
         &mut encoder,
         &output.texture,
     )?;
-    performance_overlay.encode(gpu, batch, &mut encoder, &output.texture, font, None);
+    performance_overlay.encode(
+        gpu,
+        batch,
+        &mut encoder,
+        &output.texture,
+        font,
+        None,
+        simulation_cpu,
+    );
     // Synchronous repaints present outside the frame loop: the shared filter
     // keeps the loading screen corrected like every other presented frame.
     gpu.encode_color_vision(&mut encoder, &output.texture);

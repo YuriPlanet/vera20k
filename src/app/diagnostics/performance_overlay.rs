@@ -17,7 +17,7 @@
 mod panel;
 mod view;
 
-use crate::util::time::Instant;
+use crate::util::time::{Duration, Instant};
 use std::cell::RefCell;
 
 use crate::render::batch::{BatchRenderer, BatchTexture, CameraUniform, InstanceBufferPool};
@@ -331,8 +331,10 @@ impl PerformanceOverlay {
     /// Call exactly once after all content has reached the acquired window
     /// surface, including synchronous loading repaints, before submission.
     /// `font` is the process font; `in_match` places the panel over a
-    /// match's battlefield. The dedicated camera avoids rewriting uniforms
-    /// used by earlier passes.
+    /// match's battlefield; `simulation_cpu` is the simulation thread's CPU
+    /// time as its host last heard it (`SimHost::simulation_thread_cpu`),
+    /// zero before the host exists. The dedicated camera avoids rewriting
+    /// uniforms used by earlier passes.
     pub(crate) fn encode(
         &self,
         gpu: &GpuContext,
@@ -341,6 +343,7 @@ impl PerformanceOverlay {
         destination: &wgpu::Texture,
         font: &BitFont,
         in_match: Option<MatchPanel<'_>>,
+        simulation_cpu: Duration,
     ) {
         let mut frame = self.frame.borrow_mut();
         let now = Instant::now();
@@ -378,9 +381,14 @@ impl PerformanceOverlay {
             let frame_ms = frame.timer.frame_ms_mean();
             let tps = frame.simulation_rate.tps;
             let gpu_ms = gpu.timer().take_frame_ms();
-            frame
-                .stats
-                .close_window(now, frame_ms, tps, source.and_then(match_sample), gpu_ms);
+            frame.stats.close_window(
+                now,
+                frame_ms,
+                tps,
+                source.and_then(match_sample),
+                simulation_cpu,
+                gpu_ms,
+            );
         }
         let frame = &mut *frame;
         let mut rows = panel::rows(&frame.stats.shown, self.thread_rows);

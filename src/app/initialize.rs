@@ -933,6 +933,8 @@ impl App {
                 &performance_overlay,
                 &bit_font,
                 splash.as_deref(),
+                // No simulation host, and so no simulation thread, yet.
+                crate::util::time::Duration::ZERO,
             ) {
                 Ok(true) => {
                     if let Some(splash) = splash {
