@@ -338,6 +338,7 @@ pub(super) fn literal_modifier_edges(
             &mut platform.live_modifiers,
             &mut input.hotkey_modifiers,
             code,
+            None,
             pressed,
             false,
         );

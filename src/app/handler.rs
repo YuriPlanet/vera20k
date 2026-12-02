@@ -2477,6 +2477,7 @@ impl ApplicationHandler for App {
                             &mut state.platform.live_modifiers,
                             &mut state.match_state.input.hotkey_modifiers,
                             code,
+                            Some(&event.logical_key),
                             pressed,
                             false,
                         );
@@ -2809,6 +2810,7 @@ impl ApplicationHandler for App {
                 &mut state.platform.live_modifiers,
                 &mut state.match_state.input.hotkey_modifiers,
                 code,
+                Some(&event.logical_key),
                 event.state.is_pressed(),
                 paused,
             );
