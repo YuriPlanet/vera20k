@@ -1,29 +1,29 @@
 ---
 layout: default
-title: "泰伯利亚之日网"
+title: "泰伯利亚之日的网"
 lang: zh-CN
 ---
 
-# 泰伯利亚之日网
+# 泰伯利亚之日的网
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-火风暴的机械人收割者发射网状胶囊，将步兵固定在原地。尤里的复仇掉落了网络键。 VERA 像 Firestorm 2.0 一样读取它们。它们会一直保持关闭状态，直到规则文件或地图在弹头上设置`Webby=yes`。原版版《尤里的复仇》INI 没有，所以原版游戏的玩法和以前一样。
+Firestorm 的半机械收割者（Cyborg Reaper）发射网状胶囊，把步兵钉在原地。尤里的复仇删掉了这些网相关的键，VERA 按 Firestorm 2.0 的做法读取它们。除非规则文件或地图在弹头上设置 `Webby=yes`，否则它们始终关闭。原版尤里的复仇没有任何 INI 会这样设置，所以原版玩法与从前一致。
 
 ```ini
 ; RULESMD.INI（或地图）
 [WebMass]
-Webby=yes                ; 命中会网住步兵，而不是造成伤害
+Webby=yes                ; 命中时网住步兵，而不造成伤害
 WebDuration=600          ; 网住一人的帧数（默认 300）
-WebDurationVariation=25  ; 每人在此范围内上下浮动（默认 25）
+WebDurationVariation=25  ; 每人再随机上下浮动这么多帧（默认 25）
 WebRadius=2              ; 命中点周围被网住的格数（默认 2）
-Particle=WebSys          ; 每个格子里绘制的网
+Particle=WebSys          ; 在这些格子里绘制的网
 
 [CYBORG]
-IsWebImmune=yes          ; 网不碰这种步兵
+IsWebImmune=yes          ; 网不作用于这种步兵
 
 [AudioVisual]
-WebbedInfantry=WEBGUY    ; 被网步兵按其形状绘制的动画
+WebbedInfantry=WEBGUY    ; 被网者按哪个动画的图像来绘制
 
 [WebSys]
 HoldsWhat=Web
@@ -41,26 +41,27 @@ DeleteOnStateLimit=yes
 ```ini
 ; ARTMD.INI
 [E1Sequence]
-Struggle=0,6,0           ; 被网者播放的帧，来自 WebbedInfantry 的图像
+Struggle=0,6,0           ; 被网者播放的帧，取自 WebbedInfantry 的图像
 ```
 
-- 威比弹头不会造成区域伤害。撞击的`WebRadius`内的每个单位（一个圆圈，`dx*dx + dy*dy <= WebRadius*WebRadius`）都会获得弹头的`Particle=`系统。然后，在访问下一个单元格之前，站在那里的每个物体都会受到零伤害的打击。距离撞击高度超过三层的格子使用其桥面而不是地面。
-- 不是 `IsWebImmune` 的步兵被蹼为 `WebDuration` 加上随机的 `-WebDurationVariation..WebDurationVariation`。只有当不短于剩余时间时，新的网才会取代他当前的网。他没有受到任何伤害。车辆、建筑物和免疫网络的步兵都被留在一边。
-- 一个有蹼的人从随机帧中播放`Struggle`。他不能移动、开火、部署或重新隐形，玩家也不能命令他。如果他正在走路，他就会停在原地。当网络耗尽时，他躺在`Prone` 中并继续。
-- 当设定该键时，从`WebbedInfantry`的图像中汲取了`Struggle`。没有它，就会使用该人自己的形象。没有`Struggle=`的类型无法挣扎：无论他在做什么，他仍然被束缚。
-- 拥有Webby武器和另一种武器的单位只能向它可以织网的步兵发射织网枪，而它的其他武器则向其他一切物体发射：有蹼的或免疫织网的人、车辆、建筑物、桥梁单位。一个单位，其唯一的武器网可以向一切物体发射（参见残留）。电脑的目标扫描不会选择一个已经被蹼超过其网枪持续时间四分之一的人。
-- 一辆选择武器为其网枪的车辆，瞄准了一名在该枪持续时间超过四分之一的时间里仍然被网缠住的人，将他扔下并返回警卫队而不是开火。唯一武器是网枪的车辆可以做到这一点。拥有两种武器的人不会选择网枪来对抗蹼人，因此它会不断向他发射另一种武器（参见残留）。
-- `BehavesLike=Web` 粒子停留在原处并活动直到`EndStateAI`。带有威比 `Warhead=` 的网粒子每帧都会再次将格子中的人网住。任何其他弹头在那里都不起任何作用：它的命中造成零伤害，而火风暴会忽略这一点。 Retail Firestorm 的`[Web]` 有`Warhead=none`。
+- Webby 弹头不造成范围伤害。命中点 `WebRadius` 以内的每一格（一个圆，`dx*dx + dy*dy <= WebRadius*WebRadius`）都会放上该弹头的 `Particle=` 系统；随后，在访问下一格之前，站在那里的每个对象各挨一次零伤害命中。与命中点高度相差超过三层的格子，用它的桥面高度而不是地面高度。
+- 不是 `IsWebImmune` 的步兵会被网住 `WebDuration`，再随机加上 `-WebDurationVariation..WebDurationVariation`。新网只有在不短于剩余时间时才会替换现有的网。他不受任何伤害。车辆、建筑以及免疫网的步兵不受影响。
+- 被网者从随机帧开始播放 `Struggle`。他不能移动、开火、部署或重新隐形，玩家也无法给他下命令。若他当时在走，就停在原地。网的时间耗尽后，他趴下进入 `Prone`，然后继续。
+- 设置了 `WebbedInfantry` 时，`Struggle` 用该动画的图像绘制；没设置则用他自己的图像。类型没有 `Struggle=` 就无法挣扎：他仍被网住，保持当时的动作。
+- 同时拥有 Webby 武器和另一件武器的单位，只对能被网住的步兵使用网枪，其他目标一律用另一件武器：已被网住或免疫网的步兵、车辆、建筑、桥格。只有一件网枪的单位对什么都用网枪（见残留）。电脑的索敌扫描不会选中一个已被网住、且剩余网时长超过其网枪持续时间四分之一的步兵。
+- 若车辆选中的是网枪，而目标步兵剩余网时长超过该枪持续时间的四分之一，它会放弃该目标并回到 Guard，而不是开火。只有一件网枪的车辆会这样处理。有两件武器的车辆不会对已被网住的步兵选网枪，于是继续用另一件武器打他（见残留）。
+- `BehavesLike=Web` 的粒子停在原地播放动画，直到 `EndStateAI`。带 Webby `Warhead=` 的网粒子每帧都会把所在格的步兵重新网住。其他弹头在那里不起作用：它造成的命中是零伤害，而 Firestorm 会忽略零伤害。原版 Firestorm 的 `[Web]` 中 `Warhead=none`。
 
-Firestorm 2.0证据：弹头键在`WarheadTypeClass::Read_INI``0x0066EE30`（默认来自构造函数`0x0066EB10`），`IsWebImmune`在`InfantryTypeClass::Read_INI` `0x004DA8E0`，规则视听阅读器中的`WebbedInfantry`（`0x005C8498`）； `BulletClass::Detonate` `0x004465B0` 的威比分支； `InfantryClass::Take_Damage` `0x004D2380` 的网络分支； `InfantryClass::Doing_AI` `0x004D8A20` 和 `Get_Image_Data` `0x004D9030`； `Is_Immobilized` (`0x004D5B10`) 及其读者； `TechnoClass::What_Weapon_Should_I_Use` `0x00629F20`、`Evaluate_Object` `0x0062D516` 和 `UnitClass::Firing_AI` `0x0064E7A3`；粒子AI `0x005A7170`（系统）和`0x005A4310`（粒子）以及BehavesLike名称表`0x00707B20`和`0x00707D0C`。代码：`sim::combat::world_receiver::web_burst`、`Simulation::infantry_take_web`、`sim::particles::web` 和 `rules::warhead_type::WarheadWeb`。
+Firestorm 2.0 的证据：弹头键在 `WarheadTypeClass::Read_INI` `0x0066EE30`（默认值来自构造函数 `0x0066EB10`），`IsWebImmune` 在 `InfantryTypeClass::Read_INI` `0x004DA8E0`，`WebbedInfantry` 在规则 AudioVisual 读取器（`0x005C8498`）；`BulletClass::Detonate` `0x004465B0` 的 Webby 分支；`InfantryClass::Take_Damage` `0x004D2380` 的网分支；`InfantryClass::Doing_AI` `0x004D8A20` 与 `Get_Image_Data` `0x004D9030`；`Is_Immobilized`（`0x004D5B10`）及其各调用点；`TechnoClass::What_Weapon_Should_I_Use` `0x00629F20`、`Evaluate_Object` `0x0062D516` 与 `UnitClass::Firing_AI` `0x0064E7A3`；粒子 AI `0x005A7170`（系统）与 `0x005A4310`（粒子），以及 BehavesLike 名称表 `0x00707B20` 与 `0x00707D0C`。代码：`sim::combat::world_receiver::web_burst`、`Simulation::infantry_take_web`、`sim::particles::web` 与 `rules::warhead_type::WarheadWeb`。
 
 残留：
-- 在地图之外，Firestorm 仍然会访问大型 `WebRadius` 到达的单元格，并在其虚拟单元格上放置一个网络系统。 VERA 跳过这些单元格。
-- 蹼人的`Struggle`从随机的帧开始。 Firestorm 从场景之外的生成器中提取它（`0x0074BE20`，`0x004D6643`）。 VERA 的动作调用的单一端口使用场景，就像尤里的复仇那样。只有带有网的游戏才会绘制它。
-- 网络系统不属于任何家庭，就像《Firestorm》一样。空的 `Particle=` 不会产生任何东西。树木不会被击中，因为零损坏对它们没有任何作用。
-- 当游戏加载时，Firestorm 会重置男人的网。VERA保留了它。
-- Firestorm 在蹼人身上引发触发事件 53（瘫痪）。 《尤里的复仇》将该数字用于另一场比赛，因此 VERA 不会提高该数字。
-- Firestorm的武器选择首先会掉落当时根本无法开火的武器，例如正在装弹的武器。VERA保留了《尤里的复仇》的校验，并在他们之后制定了网络规则。 Firestorm 两种武器都有一个装弹计时器（`+0x128`，读入 `Can_Fire` `0x0062FA12`），因此每次射击后，两种武器都会读取为装弹，并且选择会回到主武器。因此，一个主要是网枪的单位会在重新装弹时将其瞄准一个网人，将其扔下并返回守卫。在 VERA 中，它用另一种武器向他开火。由于网络枪是次要的，所以两款游戏都不会放弃他。
-- 电脑的网络过滤器在《尤里的复仇》自己的目标检查之后运行，就在得分之前，而不是在《Firestorm》的`Evaluate_Object` 中运行。他们每个人只会降低一个目标，因此顺序不会改变。
-- 火风暴的武器选择并不询问这两种武器是否存在。一个单位，其唯一的武器网会选择其空插槽来放置任何它无法连接的东西，并保持火力（`UnitClass::Firing_AI` `0x0064E7CD`）。尤里的复仇的选择首先在插槽空时回答了第一个问题（`0x006F3391`），而VERA保留了这一点，所以这样的单位会向所有东西发射网枪：向车辆发射，并在一个有蹼的人身上留下四分之一的网后，在他躺下之前再次将他网住。原版火风暴的死神有两种武器。
-- 一名部署的步兵，例如沙袋后面的大兵，会像其他人一样挣扎，然后躺在`Prone`中，不再部署。Firestorm没有部署步兵，尤里的复仇没有网，所以这是VERA的选择。
+
+- 地图之外，Firestorm 仍会访问大 `WebRadius` 能触到的格子，并在其虚拟格上放一个网系统。VERA 跳过这些格子。
+- 被网者的 `Struggle` 从随机帧开始。Firestorm 用的是场景之外的另一个生成器（`0x0074BE20`，在 `0x004D6643`）。VERA 对这次动作调用只有一处移植，用的是场景的生成器，与尤里的复仇一致。只有带网的玩法才会绘制它。
+- 网系统不属于任何阵营，与 Firestorm 相同。`Particle=` 为空则不生成任何东西。树木不会被命中，因为零伤害对它们不起作用。
+- Firestorm 在载入游戏时会重置步兵的网。VERA 保留它。
+- Firestorm 会对被网者触发 53 号事件（Paralyzed）。尤里的复仇把这个编号用于别的事件，所以 VERA 不触发。
+- Firestorm 的选武器流程会先丢弃当时完全不能开火的武器，例如正在装弹的那件。VERA 保留尤里的复仇的检查，并把网规则排在其后。Firestorm 两件武器共用一个装弹计时器（`+0x128`，在 `Can_Fire` 中读取，`0x0062FA12`），所以每次射击后两件都算在装弹，选择便回落到主武器。于是主武器为网枪的单位会对着被网者举起网枪，放下他并回到 Guard。在 VERA 里，它会改用另一件武器打他。网枪在副武器位时，两款游戏都不会放下他。
+- 电脑的网过滤排在尤里的复仇自己的目标检查之后、计分之前，而不是 Firestorm `Evaluate_Object` 里的位置。两者都只是否掉一个目标，所以顺序不影响结果。
+- Firestorm 的选武器不检查两件武器是否都存在。只有一件网枪的单位，对无法网住的目标会选中那个空槽位并压住火力（`UnitClass::Firing_AI` `0x0064E7CD`）。尤里的复仇在槽位为空时优先返回主武器（`0x006F3391`），VERA 保留了这一点，于是这种单位对什么都开网枪：对车辆开，对只剩四分之一网时长的被网者也开，在对方趴下之前又把他网住。原版 Firestorm 的收割者有两件武器。
+- 已部署的步兵（例如沙袋后的 GI）会像其他人一样挣扎，之后趴下进入 `Prone`，且不再是部署状态。Firestorm 没有部署步兵，尤里的复仇没有网，所以这是 VERA 的选择。

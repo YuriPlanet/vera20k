@@ -8,28 +8,28 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-搭载 `ares.mix` 的游戏可识别 `Type=HunterSeeker` 并在每个版本中读取其扩展键 ([Ares](ares.md))；其他游戏没有。
+随游戏提供 `ares.mix` 时，`Type=HunterSeeker` 就能被识别，其扩展键在每个构建里都会读取（[Ares](ares.md)）；其他游戏则不会。
 
-启动处理程序遵循已安装的 Ares `SW_HunterSeeker::Activate` (`0x10072850`) 及其构建回调 (`0x10072190`)。配置保留在排序的规则处理器中；生成的单位使用现有的建造、放置、任务、目标和清理所有者。
+发射流程依照已安装 Ares 的 `SW_HunterSeeker::Activate`（`0x10072850`）及其建筑回调（`0x10072190`）。配置留在有序规则处理器里；生成的单位沿用既有的建造、放置、任务、目标与清理所有者。
 
-- `HunterSeeker.Type` 命名现有的 VehicleType。未设置/空值使用触发端的 `HunterSeeker` 指针。未知的标量名称保留较早的值；读者不会分配缺失的类型。
-- `HunterSeeker.Buildings` 命名现有的 BuildingType。空列表使用`[SpecialWeapons] HSBuilding`。建筑物按照阵营保留的建筑顺序进行参观。 `SW.MaxCount` 默认为 1，并计算成功的展示位置；负值会消除该计数限制。失败的构造函数将被丢弃。
-- `Action` 被强制设置为“无”。直接点击立即启动，无需目标光标。常见的自动瞄准模式是HunterSeeker；手动/自动策略、充电和演示使用共享的超级武器所有者。
-- 每个生成的单位都保留其发射室和超级武器身份，以用于目标捕获和保存。飞行机使用共享目标设置器和场景 RNG 获取初始合格目标；其他Locomotor的获取方法仍然是空操作。收割机接收区域警卫，其他人接收攻击。
-- `HunterSeeker.RandomOnly`，公共效果蒙版和`HunterSeeker.Ignore`控制初始目标池。忽略在有序读取中保留并参与模拟配置哈希。
-- 成功激活先于延期费用结算，遵循常见的 `SWTypeExt::Launch` (`0x10032ED0`)。没有可用建筑物的启动仍会消耗准备度，但不支付费用。 GenericWarhead 和 UnitDelivery 使用相同的激活/结算边界。
-- `EVA.Ready`、`EVA.Activated` 和`EVA.Detected` 按读取顺序解析固定的 EVAMD 目录。未知的后来名称保留了先前的绑定；除非该名称本身已注册，否则明确无清除。 HunterSeeker默认为`EVA_HunterSeekerReady`、`EVA_HunterSeekerLaunched`和`EVA_HunterSeekerDetected`；未注册的默认值是静默的。就绪是本地的，检测使用现有的敌对建筑大门，发射使用监听者的 EVA 声音。在发出普通声音后，其排队的“就绪”条目将被删除。 GenericWarhead 和 UnitDelivery 共享这些读取器和播放消费者；原版重定向的超级武器保留其现有的公告路径。
+- `HunterSeeker.Type` 指向一个已存在的 VehicleType。未设置或为空时，使用发射方阵营的 `HunterSeeker` 指针。未知的标量名称保留先前的值；读取器不会为缺失的类型新建对象。
+- `HunterSeeker.Buildings` 指向已存在的 BuildingType。列表为空时使用 `[SpecialWeapons] HSBuilding`。建筑按阵营保留的建筑顺序依次访问。`SW.MaxCount` 默认为 1，统计的是成功放置的次数；负值会取消该计数上限。构造失败的直接丢弃。
+- `Action` 被强制为 None。直接点击即发射，不需要目标光标。通用的自动瞄准模式为 HunterSeeker；手动/自动策略、充能与表现层都使用共享的超级武器所有者。
+- 每个生成的单位都会保留自己的发射阵营与超级武器身份，供索敌与存档使用。飞行移动器用共享的目标设置函数和 Scenario 随机数取得初始合格目标；其他移动器的获取方法仍是空操作。收割机收到区域警戒，其余收到攻击。
+- `HunterSeeker.RandomOnly`、通用效果掩码与 `HunterSeeker.Ignore` 控制初始目标池。Ignore 在有序读取之间保留，并参与模拟配置哈希。
+- 成功激活先于扩展费用结算，与通用的 `SWTypeExt::Launch`（`0x10032ED0`）一致。没有可用建筑的发射仍会消耗就绪度，但不支付费用。GenericWarhead 与 UnitDelivery 使用同一处激活/结算边界。
+- `EVA.Ready`、`EVA.Activated` 与 `EVA.Detected` 按读取顺序在固定的 EVAMD 目录里解析。后出现但未知的名称保留先前的绑定；显式 `none` 会清除绑定，除非该名称本身已注册。HunterSeeker 默认取 `EVA_HunterSeekerReady`、`EVA_HunterSeekerLaunched` 与 `EVA_HunterSeekerDetected`；未注册的默认值则静默。就绪提示是本地的，侦测使用既有的敌对建筑门控，发射使用监听者自己的 EVA 语音。排队中的就绪条目会在通用音效之后移除。GenericWarhead 与 UnitDelivery 共用这些读取器与播放端；原版重定向的超级武器保留各自的播报路径。
 
-这是一个有界的发射和初始捕获端口，加上飞行的三个钩子（`Ext/Techno/Hooks.HunterSeeker.cpp`）：
+这是有范围的发射与初始索敌移植，另加飞行的三个钩子（`Ext/Techno/Hooks.HunterSeeker.cpp`）：
 
-- 高度步长（`FlyRuntime::step_height`）：不是运输船的`HunterSeeker=` Fly在起飞时在`HunterSeeker.EmergeSpeed`爬升，否则在`.AscentSpeed`爬升（1004D930，钩子0x4CDE64），并在`.DescentSpeed`（1004DA20，钩子0x4CDF54）下降，每个都由剩余距离限制。 TechnoType 键（Nullable<int>、`rules::ares_techno_type`）回退到`[General] HunterSeekerAscentSpeed`、`DescentSpeed` 和`EmergeSpeed`（Valueable<int>、0、LoadAfterTypeData 1002A800）。
-- 着陆（1004D8A0，钩子 0x4CE85A，`sim::world::fly_landing`）：HunterSeeker 永远不会着陆。如果没有目标，其着陆回调将运行上面的获取；成功后，飞行停止着陆并恢复该类型的飞行高度，猎人断开其第一个无线电联系，排队攻击并开始攻击。
+- 高度步进（`FlyRuntime::step_height`）：`HunterSeeker=` 的 Fly 若不是 Dropship，起飞时按 `HunterSeeker.EmergeSpeed` 爬升，其余时候按 `.AscentSpeed`（1004D930，钩子 0x4CDE64），下降时按 `.DescentSpeed`（1004DA20，钩子 0x4CDF54），各自受剩余距离限制。TechnoType 键（Nullable<int>，`rules::ares_techno_type`）回退到 `[General] HunterSeekerAscentSpeed`、`DescentSpeed` 与 `EmergeSpeed`（Valueable<int>，0，LoadAfterTypeData 1002A800）。
+- 着陆（1004D8A0，钩子 0x4CE85A，`sim::world::fly_landing`）：HunterSeeker 永不降落。没有目标时，它的着陆回调执行上面的索敌；成功后飞行停止降落并取该类型的飞行高度，猎人断开第一个无线电联络，排入攻击并立即开始。
 
-其余航班（`Ext/Techno/Hooks.HunterSeeker.cpp`、`sim::hunter_seeker`）：
+飞行的其余部分（`Ext/Techno/Hooks.HunterSeeker.cpp`、`sim::hunter_seeker`）：
 
-- 进程（1004D7A0，钩子0x4CCB84，在排队任务检查之前）：猎人放下一个离开游戏场、被铁幕或正在扭曲的技术目标（Assign_Target（NULL）），并且在没有目标的情况下运行着陆回调的重新获取块。
-- 目标更新（1004DA90，钩子 0x4CD9C8，在 UpdateFlightMotion 中）：飞行的目的地跟随目标的 GetCoords 上升到格子地面，并且机身和炮塔面向它。未表示隧道中目标的管坐标。
-- 水平步骤（1004DC30，钩子0x4CF3D0）：在其目的地的`HunterSeeker.DetonateProximity`（否则`[General]`）内，带有技术目标的猎人引爆：目标，然后是猎人，获得武器0的伤害和弹头（ReceiveDamage，IgnoreDefenses），然后C4闪光并在猎人处Apply_area_damage，步骤返回0。 `.DescendProximity` FlightLevel 从类型的飞行高度混合到目标的 Z（至少 10）；再往远处看，它会沿着它的正面向前看 10 个格，然后爬回到更高地面上的飞行高度。面向角度使用引擎的面向坐标内核（`facing16_between`），它可能与 YRpp 的 DirStruct 转换存在一个二进制角度单位的差异。
-- 离开地图（1004E050，钩子 0x4D8D95，PerCellProcess 的退出）：猎人在 UnInit 之前用武器 0 击中其技术目标。
+- 处理（1004D7A0，钩子 0x4CCB84，在排队任务检查之前）：猎人会放弃已离开战场、被铁幕保护或正被传送走的技术目标（Assign_Target(NULL)）；没有 Target 时，执行着陆回调里的重新索敌段。
+- 目标更新（1004DA90，钩子 0x4CD9C8，位于 UpdateFlightMotion）：Fly 的目的地跟随目标 `GetCoords` 抬高到格子地面高度，机身与炮塔朝向也随之对齐。隧道内目标的发射管坐标未实现。
+- 水平步进（1004DC30，钩子 0x4CF3D0）：距目的地进入 `HunterSeeker.DetonateProximity`（未设则取 `[General]`）以内时，带着技术目标的猎人自爆：目标与猎人依次承受武器 0 的 Damage 与 Warhead（ReceiveDamage，IgnoreDefenses），接着在猎人处播放 C4 闪光并调用 Apply_area_damage，该步返回 0。距离在 `.DescendProximity` 以内时，FlightLevel 从该类型的飞行高度混合到目标的 Z（至少 10）；更远时，它沿朝向往前看 10 格，遇到高地再爬回自己的 FlightLevel。朝向角使用引擎的坐标朝向内核（`facing16_between`），与 YRpp 的 DirStruct 换算可能相差一个二进制角度单位。
+- 离开地图（1004E050，钩子 0x4D8D95，PerCellProcess 的退出）：猎人在 UnInit 之前用武器 0 命中其技术目标。
 
-原版重定向的超级武器保留其现有的结算路径。不包含特定于模组的单位名称、资源读取器或资产。
+原版重定向的超级武器保留既有的结算路径。本页不涉及 mod 专有的单位名称、资源读取器或资源文件。
