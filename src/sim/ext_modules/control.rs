@@ -35,8 +35,8 @@
 //!   crush codes 4 and 5 (`0x0073F0A0`, a path query the RFC keeps free of
 //!   module calls) are not asked, so the crusher still drives in.
 //! - `HarvestCell`: `Scan_For_Tiberium` (vt+0x338, `miner::ore_scan`) for a
-//!   miner or slave manager, asked by the scan's caller holding the world
-//!   right after the scan: the result is the cell to harvest, a cell
+//!   miner or slave manager, asked right after the scan by the first caller
+//!   holding the world (Mission_Harvest's step driver for a miner): the result is the cell to harvest, a cell
 //!   reference (`native` the scanned cell's, 0 for none) or 0 for none; an
 //!   off-map cell keeps the native answer.
 //! - `DeployAllowed` (veto): before UnitClass::Deploy's transaction

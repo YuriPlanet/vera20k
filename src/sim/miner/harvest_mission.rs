@@ -8,6 +8,13 @@
 //! exits use the existing Rate + Scenario RandomRanged(0,2) owner. A scan miss
 //! returns 105 without drawing. The slave-master prologue73E5E9 runs returned
 //! slaves before its Rate tail; a non-harvester returns450 at73E62F.
+//!
+//! The state step ([`process_miner`]) takes the owners it uses. What it
+//! cannot do itself it asks of [`harvest_mission_step`], the first caller
+//! holding the world ([`MinerAsk`]): applying the notes its last call left,
+//! such as a class setter's, or a Wasm module's word on a Scan_For_Tiberium
+//! answer. The step then goes on where it asked, with the same snapshot, so
+//! the order is gamemd's.
 
 use crate::rules::overlay_types::{OverlayTypeRegistry, TiberiumImageError};
 use crate::rules::ruleset::RuleSet;
@@ -18,7 +25,7 @@ use crate::sim::world::Simulation;
 #[cfg(debug_assertions)]
 use super::MinerState;
 use super::miner_system::{
-    MinerSnapshot, build_miner_snapshot, commit_miner_snapshot, process_miner,
+    MinerAsk, MinerAt, MinerSnapshot, build_miner_snapshot, commit_miner_snapshot, process_miner,
 };
 
 /// One Unit Mission_Harvest73E5E0 call. Timer admission and its epilogue
@@ -67,6 +74,8 @@ pub(crate) fn mission_harvest(
     Ok(Some(delay))
 }
 
+/// The state step from dispatch entry to its end, answering what it asks of
+/// the world on the way ([`MinerAsk`]) and stepping again where it asked.
 fn harvest_mission_step(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -89,5 +98,65 @@ fn harvest_mission_step(
         );
     }
 
-    process_miner(sim, rules, overlay_registry, snap, frame_effects)
+    let state_before = snap.state;
+    let mut at = MinerAt::Enter;
+    loop {
+        at = match process_miner(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.production,
+            &sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.object_placement_scope,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &sim.team_script_vm,
+            &mut sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &sim.ares_firestorm,
+            &sim.ares_tunnels,
+            &sim.trigger_runtime,
+            rules,
+            overlay_registry,
+            snap,
+            at,
+        )? {
+            MinerAsk::Done => break,
+            // What the step's last call left, applied right after it.
+            MinerAsk::Drain(next) => {
+                sim.apply_call_follow_ups(rules, frame_effects);
+                next
+            }
+            // Wasm module `HarvestCell` on the scan's answer
+            // (`ext_modules::control`), asked right after the scan.
+            MinerAsk::HarvestCell { native, then } => {
+                then.resume(sim.module_harvest_cell(rules, snap.entity_id, native))
+            }
+        };
+    }
+    if state_before != snap.state {
+        log::debug!(
+            "MINER {} state: {:?} → {:?} pos=({},{}) cargo={} stage={}",
+            snap.entity_id,
+            state_before,
+            snap.state,
+            snap.rx,
+            snap.ry,
+            snap.miner.cargo.len(),
+            sim.substrate
+                .entities
+                .get(snap.entity_id)
+                .map_or(0, |entity| entity.native_stage().value()),
+        );
+    }
+    Ok(())
 }
