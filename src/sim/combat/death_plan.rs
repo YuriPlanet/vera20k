@@ -150,6 +150,9 @@ pub(super) fn death_plan<'r>(
     dead_id: u64,
     damage_events: &[EntityDamageEvent],
 ) -> Option<(DeathPlan, Option<DecideAsk<'r>>)> {
+    let killing = damage_events
+        .iter()
+        .rfind(|event| event.target_id == dead_id);
     let native = native_death_plan(
         entities,
         interner,
@@ -157,14 +160,11 @@ pub(super) fn death_plan<'r>(
         shared_cell_dummy,
         rules,
         dead_id,
-        damage_events,
+        killing,
     )?;
     if !trigger_runtime.module_decides(EVENT_FATAL_DAMAGE) {
         return Some((native, None));
     }
-    let killing = damage_events
-        .iter()
-        .rfind(|event| event.target_id == dead_id);
     let event = ModuleEvent {
         other: super::world_receiver::killing_attacker(entities, damage_events, dead_id)
             .unwrap_or(0),
@@ -202,7 +202,7 @@ fn native_death_plan(
     shared_cell_dummy: &SharedCellDummy,
     rules: &RuleSet,
     dead_id: u64,
-    damage_events: &[EntityDamageEvent],
+    killing: Option<&EntityDamageEvent>,
 ) -> Option<DeathPlan> {
     let entity = entities.get(dead_id)?;
     let object = interner.object_type(entity.type_ref(), rules);
@@ -210,6 +210,11 @@ fn native_death_plan(
     // KillPassengers and the death weapon.
     let low_water_bomb =
         dropped_bomb_water_death_location(entities, terrain, shared_cell_dummy, dead_id).is_some();
+    // NPATCH (#2947): a suicide weapon firing is a numbered weapon for the
+    // death arm even from a non-primary slot. Native reads +0x138 (the
+    // gunner's IFVMode or 0), so a modded secondary `Suicide=` weapon only
+    // self-destructed while `Explodes=no` suppressed its death weapon.
+    let fired_suicide = rules.npatch_fixes() && killing.is_some_and(|event| event.suicide_self);
     let explode = !low_water_bomb
         && object.is_some_and(|object| {
             let numbered_weapon = super::combat_weapon::get_weapon(
@@ -221,10 +226,8 @@ fn native_death_plan(
                 interner,
             );
             super::death_arm_explodes(object, entity.veterancy.rank(), numbered_weapon)
+                || fired_suicide
         });
-    let killing = damage_events
-        .iter()
-        .rfind(|event| event.target_id == dead_id);
     let warhead = killing.and_then(|event| interner.warhead_type(event.warhead_ref, rules));
     // Ares TechnoClass_ReceiveDamage_SuppressDeathWeapon (hook 0x702669).
     let suppressed = rules.ares()

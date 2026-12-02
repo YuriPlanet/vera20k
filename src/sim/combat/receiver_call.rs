@@ -183,12 +183,22 @@ pub(crate) struct EntityDamageEvent {
     /// Such records are filtered by an armed transaction but cannot arm it.
     /// Airborne and primary-cell records leave this false.
     pub(crate) adjacent_ground_cell_record: bool,
+    /// NPATCH (#2947): this packet is a `Suicide=` weapon firing's self
+    /// destruct. The death arm treats the fired slot as the current numbered
+    /// weapon, so a non-primary suicide weapon still runs the type's
+    /// `DeathWeapon`. False keeps native `CurrentWeaponNumber`.
+    pub(crate) suicide_self: bool,
     pub(crate) damage_writeback: Option<DamageWriteback>,
 }
 
 impl EntityDamageEvent {
     pub(crate) fn with_damage_writeback(mut self, writeback: Option<DamageWriteback>) -> Self {
         self.damage_writeback = writeback;
+        self
+    }
+
+    pub(crate) fn with_suicide_self(mut self, suicide_self: bool) -> Self {
+        self.suicide_self = suicide_self;
         self
     }
 
@@ -213,6 +223,7 @@ impl EntityDamageEvent {
             },
             near_center_ic_isolation_eligible: false,
             adjacent_ground_cell_record: false,
+            suicide_self: false,
             damage_writeback: None,
         }
     }
@@ -236,6 +247,7 @@ impl EntityDamageEvent {
             receiver_flags,
             near_center_ic_isolation_eligible: false,
             adjacent_ground_cell_record: false,
+            suicide_self: false,
             damage_writeback: None,
         }
     }

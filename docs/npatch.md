@@ -221,6 +221,14 @@ The sections follow the behavior chains of #3024.
   ImmuneToPsionics pair stays out (the T26 check already refuses it), a
   forced order stays the override, and the Infiltrate/C4 arm keeps its
   building order. Stock is unchanged.
+- #2947 (NPExt changelog item 44): a `Suicide=` weapon in a non-primary
+  slot still runs the type's `DeathWeapon`. Native's death arm reads
+  `CurrentWeaponNumber` (`+0x138`, the gunner's IFVMode or 0), so a modded
+  `Explodes=no` type firing a secondary suicide weapon only self-destructed
+  and left the target untouched. The self packet marks the firing as a
+  suicide, and the arm treats the fired slot as numbered under the switch;
+  the shot is not launched, so the Terrorist and the IFV passenger keep
+  their native single blast. Stock is unchanged.
 
 ### Weapon, wave and projectile source, path and range
 
