@@ -35,6 +35,7 @@
 - 术语表统一：德语 399 处（`Staffel`→`Relay-Server`、`Bewegungsapparat`→`Locomotor`、`Häkchen`→`Tick`、`Veranstaltung`→`Ereignis`、`Unterschrift`→`Signatur`、`Repräsentantenhaus`→`Haus` 等），中文 742 处（零售／库存／股票→原版、客串／浮雕→图标、接力→中继、刻度→tick、播放器／球员→玩家、计算机房→电脑阵营 等）；代码跨度内不动。
 - 德文分号大小写：119 篇 652 处句中小写。
 - 第三轮术语与分号：德语 9 篇（`Staaten`→`Zustände`、`pro Rahmen`→`pro Frame`、5 处分号后非名词小写），中文 9 篇（`技术类型`→`TechnoType`）。
+- 第八十轮：同时整页重写 `formation-line.md` 与 `ares-triggers.md`——前者覆盖阵型线、Shift 方阵的八向取整与砖块错位、锁定阵型的形状保持与队伍绑定、按键冲突（F 与跟随）；后者覆盖事件 60–88 的满足条件与抬起者、阵营参数与 `Player@X`、动作 146–149/92–93/98、归属模块与两条未包含项。修正“亲切→类型”“民意调查→轮询”“业主→所有者”“研磨机→粉碎机”“记录杀戮→RecordKill”“驱逐舰→摧毁者”“发球手→驾驶员”“积分相匹配→点位配对”“形成块→方阵”“传播它们→散开”“注释→记录”。
 - 第七十九轮：同时整页重写 `ares-tiberium.md` 与 `ini-end-game-screens.md`——前者覆盖泰矿伤害/治疗/致死变异体、连锁反应、收割机扫描、精炼厂筒仓、`FillSilos`、摧毁溢出与筒仓提示，含 10 行钩子处置表和 6 条未涵盖项；后者覆盖 `[EndGameScreens]` 注册表、条目键、图片槽位与尺寸、四步时序、提前离开/放弃比赛、三个开关与各模式对照表。修正“乐谱页面→结算画面”“判决→结局判定”“国家/地区→国家”“本机→原生”“登记处→注册表”“一半→两半”“主题文字→主题字面量”“底片→负项”“内脏→变异体”“从属矿工→奴隶矿工”“点图→格绘制”“货物包→货包”。
 - 第七十八轮：同时整页重写 `ares-prerequisites.md` 与 `ares-combat-sim-hooks.md`——前者覆盖通用组、成员注册、三遍读取、2048 字节读取器、升级宿主后备、列表/负项/地形/被盗科技、`RequirementsMet` 顺序与证据边界；后者覆盖 40 个已移植钩子、9 个等效、6 个不适用、2 个残留，以及区域伤害环序、激光波、空爆/分裂、起始单位、机库与 HunterSeeker 的正文。修正“底片→负项”“两院→双方阵营”“恩惠→奖励”“计划者→计划器”“奇偶校验→对等”“本机→原生”“移动设备→机动单位”“建筑物→建筑”“撞击这些单元格→打击”“波离开 32 以下→低于 32 时消失”，并修正 3 处 `../tools` 相对路径为 `../../tools`。
 - 第七十七轮：同时整页重写 `ares-unit-delivery.md` 与 `skirmish-colors.md`——前者覆盖 `Deliver.Types`/`SW.Deferment`/`Deliver.Owner`/`BaseNormal`/`ActivationSound`、构造函数与放置查询、PlaceUnits 的选点无 RNG、3.0 的 Buildups 行为与持久性限制；后者覆盖三十色列表、`[SkirmishColors]` 规则、22 个自带色与 H,S,V 表、色号 9–30、团队颜色分段、旧版本回退与九条残留。修正“移动设备→机动单位”“手机→电脑玩家”“航班所有者→飞行所有者”“围兜→裙边”“轨道/正常→Track/Normal”“样本→色块”“免费→空闲”“图标入场→图标准入”“状态→处置”“本机→原生”，并去掉标题里的 Optional。
@@ -2281,7 +2282,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 ### 144 · `docs/zh-CN/ares-triggers.md`
 **⚠ 需复核** · 中文 · translation
 
-- 标题：可选的Ares触发事件和动作
+- 标题：Ares 触发事件与动作
 - 源文：`docs/ares-triggers.md`
 - 需复核：
   - 第 1 个代码块内容与源文不同
@@ -2672,7 +2673,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2692,7 +2693,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2718,7 +2719,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2735,7 +2736,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2752,7 +2753,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2768,7 +2769,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -3243,7 +3244,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 ### 200 · `docs/zh-CN/formation-line.md`
 **⚠ 需复核** · 中文 · translation
 
-- 标题：编队线
+- 标题：阵型线
 - 源文：`docs/formation-line.md`
 - 需复核：
   - 正文段落数量差异：源文 22，译文 7
@@ -4533,7 +4534,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/Networking.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`, so each player reaches the other only `、`, then the host with`、`. Run the guest with`、`and the guest with`
+  - 译文缺少行内代码：`, so each player reaches the other only `、`. Run the guest with`、`, then the host with`、`and the guest with`
   - 译文缺少源文链接目标：../services/relay/README.md、../tools/spawn/README.md、wasm-net.en.md#lan-wasm-lan
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -4579,7 +4580,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/Networking.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`, so each player reaches the other only `、`, then the host with`、`. Run the guest with`、`and the guest with`
+  - 译文缺少行内代码：`, so each player reaches the other only `、`. Run the guest with`、`, then the host with`、`and the guest with`
   - 译文缺少源文链接目标：../services/relay/README.md、../tools/spawn/README.md、wasm-net.en.md#lan-wasm-lan
   - 1 段疑似残留英文正文：| Shared reliable send queue, retransmission and response-time history | `net::reliable` |
 - 说明：
