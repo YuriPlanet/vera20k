@@ -2340,8 +2340,8 @@ impl MainMenuCaptureSnapshot {
     ) -> Self {
         let movie_identity = frontend.main_menu_movie_identity;
         Self {
-            width: renderer.gpu.config.width,
-            height: renderer.gpu.config.height,
+            width: renderer.gpu.config().width,
+            height: renderer.gpu.config().height,
             main_menu_screen: frontend.screen == GameScreen::MainMenu,
             shell_failed: frontend.main_menu_shell_error.is_some(),
             single_player_active: frontend.shell_route == ShellRoute::SinglePlayer,
@@ -2872,8 +2872,8 @@ impl ShellCaptureSession {
         if self.is_online_latency() {
             ensure!(
                 (
-                    state.renderer.gpu.config.width,
-                    state.renderer.gpu.config.height
+                    state.renderer.gpu.config().width,
+                    state.renderer.gpu.config().height
                 ) == (self.request.width, self.request.height),
                 "latency capture surface changed from the requested dimensions"
             );
@@ -3334,7 +3334,7 @@ impl ShellCaptureSession {
             );
             let pixels = item
                 .readback
-                .finish(&gpu.device, item.submission, remaining)?;
+                .finish(gpu.device(), item.submission, remaining)?;
             ensure!(
                 pixels.len() as u64 == FRAME_BYTE_LENGTH,
                 "entry-sequence tick {expected_tick} length mismatch: expected \
@@ -3362,7 +3362,7 @@ impl ShellCaptureSession {
                 .join(ENTRY_SEQUENCE_FRAMES_FILE_NAME),
             &payload,
         )?;
-        let manifest = entry_sequence_manifest(&self.request, gpu.config.format);
+        let manifest = entry_sequence_manifest(&self.request, gpu.config().format);
         let mut manifest_bytes =
             serde_json::to_vec_pretty(&manifest).context("serialize entry-sequence manifest")?;
         manifest_bytes.push(b'\n');

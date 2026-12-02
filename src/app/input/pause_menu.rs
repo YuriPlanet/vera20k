@@ -226,7 +226,7 @@ pub(crate) fn options_page_layout(
             menu.internet.is_some(),
             page.game_speed_shown,
             menu.button(PauseMenuButton::Keyboard).is_none(),
-            (renderer.gpu.config.width, renderer.gpu.config.height),
+            (renderer.gpu.config().width, renderer.gpu.config().height),
         )
         .with_battle_frame((battle.src_width, battle.src_height)),
     )

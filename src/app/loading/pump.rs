@@ -1937,8 +1937,8 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
         // native.progress &mut, native.atlas shared, request shared) all
         // hold simultaneously.
         let render_size = [
-            state.renderer.gpu.config.width,
-            state.renderer.gpu.config.height,
+            state.renderer.gpu.config().width,
+            state.renderer.gpu.config().height,
         ];
         let scale = loading_scale(&state.renderer.gpu);
         // The pre-parse swallowed the loader's raw 8 so it could not present
@@ -1952,7 +1952,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
                 show_progress,
                 &state.renderer.gpu,
                 &state.renderer.shell_surface_presenter,
-                &state.renderer.depth_view,
+                state.renderer.depth_target.view(),
                 &state.renderer.batch_renderer,
                 &state.renderer.bit_font,
                 &state.renderer.performance_overlay,
@@ -2018,7 +2018,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
                         network,
                         &state.renderer.gpu,
                         &state.renderer.shell_surface_presenter,
-                        &state.renderer.depth_view,
+                        state.renderer.depth_target.view(),
                         &state.renderer.batch_renderer,
                         &state.renderer.bit_font,
                         &state.renderer.performance_overlay,
@@ -2184,7 +2184,7 @@ fn pump_map_construction(
     mut session: LoadingSession,
     show_progress: bool,
 ) -> anyhow::Result<LoadingPump> {
-    let render_size = [renderer.gpu.config.width, renderer.gpu.config.height];
+    let render_size = [renderer.gpu.config().width, renderer.gpu.config().height];
     let scale = loading_scale(&renderer.gpu);
     let step = (|| {
         let LoadingStage::ConstructingScenario(constructing) = &mut session.stage else {
@@ -2223,7 +2223,7 @@ fn pump_map_construction(
                     network,
                     &renderer.gpu,
                     &renderer.shell_surface_presenter,
-                    &renderer.depth_view,
+                    renderer.depth_target.view(),
                     &renderer.batch_renderer,
                     &renderer.bit_font,
                     &renderer.performance_overlay,
@@ -2307,7 +2307,7 @@ fn publish_load_complete(
     native: &mut Option<NativeLoadingScreenState>,
     result: &mut MapLoadResult,
 ) -> anyhow::Result<()> {
-    let render_size = [renderer.gpu.config.width, renderer.gpu.config.height];
+    let render_size = [renderer.gpu.config().width, renderer.gpu.config().height];
     let scale = loading_scale(&renderer.gpu);
     if let Some(native) = native.as_mut() {
         result.scenario.campaign_names = native.campaign_names.take();
@@ -2316,7 +2316,7 @@ fn publish_load_complete(
             show_progress,
             &renderer.gpu,
             &renderer.shell_surface_presenter,
-            &renderer.depth_view,
+            renderer.depth_target.view(),
             &renderer.batch_renderer,
             &renderer.bit_font,
             &renderer.performance_overlay,
@@ -2890,7 +2890,7 @@ fn ensure_loading_composition_snapshot(
         let initial = &prepared.initial;
         let launch_session = context.stock_offline_launch().session();
         let projection = context.stock_offline_projection();
-        let render_size = [gpu.config.width, gpu.config.height];
+        let render_size = [gpu.config().width, gpu.config().height];
         let scale = loading_scale(gpu);
         match native.progress_cadence {
             NativeLoadingProgressCadence::SelectedMap => {
@@ -3073,7 +3073,7 @@ pub(crate) fn ensure_native_loading_atlas(
         let presentation = super::campaign_presentation::CampaignLoadingPresentation::new(
             &metadata,
             csf,
-            [renderer.gpu.config.width, renderer.gpu.config.height],
+            [renderer.gpu.config().width, renderer.gpu.config().height],
             loading_scale(&renderer.gpu),
         );
         let atlas = crate::render::loading_screen_chrome::build_campaign_loading_screen_atlas(
@@ -3136,7 +3136,7 @@ pub(crate) fn ensure_native_loading_atlas(
     // loads the 800px set and grows it, exactly as the shell family's pages do.
     let width = LoadingScreenWidth::for_render_width(
         loading_authored_size(
-            [renderer.gpu.config.width, renderer.gpu.config.height],
+            [renderer.gpu.config().width, renderer.gpu.config().height],
             loading_scale(&renderer.gpu),
         )[0],
     );
@@ -3644,12 +3644,13 @@ pub(crate) fn present_saved_game_loading(
     else {
         return Ok(false);
     };
-    let mut encoder = renderer
-        .gpu
-        .device
-        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("Saved Game Loading"),
-        });
+    let mut encoder =
+        renderer
+            .gpu
+            .device()
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Saved Game Loading"),
+            });
     renderer.window_ui.begin_frame();
     crate::app::frontend::skirmish_shell_render::render_saved_game_loading(
         platform,
@@ -3672,8 +3673,11 @@ pub(crate) fn present_saved_game_loading(
     renderer
         .gpu
         .encode_color_vision(&mut encoder, &output.texture);
-    renderer.gpu.queue.submit(std::iter::once(encoder.finish()));
-    output.present(&renderer.gpu.queue);
+    renderer
+        .gpu
+        .queue()
+        .submit(std::iter::once(encoder.finish()));
+    output.present(renderer.gpu.queue());
     Ok(true)
 }
 
@@ -3803,7 +3807,7 @@ fn wide_loading_picture(
 fn loading_scale(gpu: &GpuContext) -> ShellScale {
     loading_screen_scale(
         crate::app::frontend::shell_layout::fills_window(gpu),
-        [gpu.config.width, gpu.config.height],
+        [gpu.config().width, gpu.config().height],
     )
 }
 

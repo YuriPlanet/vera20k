@@ -274,7 +274,7 @@ pub fn draw_in_rect_path_a_scaled(
 #[cfg(all(test, tests_render_s_z))]
 mod tests {
     use super::*;
-    use crate::render::bit_font::tests::make_test_font;
+    use crate::render::bit_font::tests::{make_test_font, make_test_font_with_cells};
 
     fn draw_in_rect(
         font: &BitFont,
@@ -374,10 +374,7 @@ mod tests {
             "tools/storage_oracle/shell_text_lines.json",
         ))
         .unwrap();
-        let mut font = make_test_font(&[(b'A' as u16, 6)], 3);
-        font.cell_height = 17;
-        font.bitmap_rows = 16;
-        font.char_spacing = 0;
+        let font = make_test_font_with_cells(&[(b'A' as u16, 6)], 3, [17, 16, 0]);
         let cases = golden["cases"].as_array().unwrap();
         assert_eq!(cases.len(), 66);
         for case in cases {

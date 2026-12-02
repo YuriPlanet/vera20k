@@ -789,7 +789,7 @@ pub(crate) fn mismatch_ok(state: &mut AppState) {
 }
 
 fn screen(gpu: &GpuContext) -> (i32, i32) {
-    (gpu.config.width as i32, gpu.config.height as i32)
+    (gpu.config().width as i32, gpu.config().height as i32)
 }
 
 /// `0x130`'s layout on the live screen.

@@ -345,7 +345,7 @@ pub(super) fn build_world_instances(
     let smudge = smudges.instances;
 
     let objects_started = Instant::now();
-    renderer.vxl_pose_frame_cache.borrow_mut().begin_frame();
+    renderer.unit_frame.poses().borrow_mut().begin_frame();
     // Every voxel render shares the renderer's buffers and the UseBuffer
     // latch (`crate::render::voxel_image_cache`), so the objects draw in
     // the order Tactical draws them: the Display members, layer by layer
@@ -1233,8 +1233,8 @@ pub(super) fn update_minimap(
         .map(|scale| scale as u32);
     if let Some(minimap) = match_state.match_presentation.minimap.as_mut() {
         minimap.set_hd_scale(
-            &renderer.gpu.device,
-            &renderer.gpu.queue,
+            renderer.gpu.device(),
+            renderer.gpu.queue(),
             &renderer.batch_renderer,
             hd_scale,
         );
@@ -1255,8 +1255,8 @@ pub(super) fn update_minimap(
             let view = runtime.view();
             Ok::<_, std::convert::Infallible>(
                 minimap.update_unit_dots(
-                    &renderer.gpu.device,
-                    &renderer.gpu.queue,
+                    renderer.gpu.device(),
+                    renderer.gpu.queue(),
                     frame,
                     view.logic_order(),
                     view.houses(),
@@ -1673,8 +1673,8 @@ fn build_placement_ghost(
     let presentation = &match_state.match_presentation;
     let mut art = presentation.placement_preview_art.borrow_mut();
     art.build_instance(
-        &renderer.gpu.device,
-        &renderer.gpu.queue,
+        renderer.gpu.device(),
+        renderer.gpu.queue(),
         &renderer.batch_renderer,
         assets,
         rules,

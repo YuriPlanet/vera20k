@@ -705,7 +705,7 @@ impl LiveRoundFlow {
                     .and_then(|visit| visit.lobby())
                     .is_some_and(|lobby| lobby.ui.popup.is_some());
                 if open {
-                    let size = &state.renderer.gpu.config;
+                    let size = state.renderer.gpu.config();
                     let layout = crate::ui::shell::modal::wol_create_game_layout(
                         size.width as i32,
                         size.height as i32,

@@ -437,13 +437,12 @@ const CELLS_TO_REMOVE: &[(&str, usize, Why)] = &[
     ("app/presentation/instances/units.rs", 5, LENT_CELL),
     ("app/presentation/state.rs", 7, SHARED_DRAW),
     ("app/presentation/unit_motion.rs", 2, SHARED_DRAW),
-    ("app/renderer_state.rs", 3, SHARED_DRAW),
+    ("app/renderer_state.rs", 4, VISITOR_FRAME),
     ("app/ui_modules/tree.rs", 3, PAINT_STATE),
-    ("render/batch.rs", 2, SHARED_DRAW),
-    ("render/bit_font.rs", 11, SHARED_DRAW),
-    ("render/screenshot.rs", 2, SHARED_DRAW),
-    ("render/uniform_windows.rs", 3, SHARED_DRAW),
-    ("render/unit_atlas.rs", 5, SHARED_DRAW),
+    ("render/batch.rs", 2, SHARED_CAMERA),
+    ("render/bit_font.rs", 11, SHARED_FONT),
+    ("render/screenshot.rs", 2, SHELL_COMPOSITION),
+    ("render/unit_atlas.rs", 5, FIRST_USE_PICTURES),
     ("ui/multiplayer_setup.rs", 2, PAINT_STATE),
     ("ui/wol_buddy.rs", 2, PAINT_STATE),
 ];
@@ -487,6 +486,33 @@ const SHARED_DRAW: Why = Why(
     "written by draws, visitors or the tick's callbacks that share its owner (the match, the \
      renderer, the platform or the app state) through `&`",
 );
+const VISITOR_FRAME: Why = Why(
+    "VISITOR_FRAME",
+    "this frame's posed bodies and declared models (`UnitFrameCaches`), which the unit and \
+     building visitors, alive at once over the shared renderer, write; they go with the \
+     `LENT_CELL` visitors",
+);
+const SHARED_CAMERA: Why = Why(
+    "SHARED_CAMERA",
+    "the batch camera's last upload, which every shell, loading and match pass writes through \
+     the `&BatchRenderer` it draws with; a map load's progress repaints write it while the \
+     load holds the same renderer for its uploads (`FreshMapLoadServices`)",
+);
+const SHARED_FONT: Why = Why(
+    "SHARED_FONT",
+    "the text engine, squeeze and raster of the one `&BitFont` that every layout measures with \
+     and every text pass draws with, over a hundred functions in about fifty files",
+);
+const SHELL_COMPOSITION: Why = Why(
+    "SHELL_COMPOSITION",
+    "the presented-frame cache, which the shell composition stages through the \
+     `&RendererState` that every shell page's paint holds",
+);
+const FIRST_USE_PICTURES: Why = Why(
+    "FIRST_USE_PICTURES",
+    "the unit atlas's pictures, drawn on first use by the Display-order visitors that share \
+     the match presentation through `&`; they go with the `LENT_CELL` visitors",
+);
 const LENT_CELL: Why = Why(
     "LENT_CELL",
     "takes a `SHARED_DRAW` file's cell from its caller, so the visitors can share it through `&`",
@@ -517,8 +543,8 @@ const GPU_RECOVERY: Why = Why(
 /// the owners that most code takes in their owner's place: the match's
 /// per-match parts (input, presentation, sound and diagnostics), the
 /// skirmish and multiplayer pages' shared state, and the saved Options
-/// profile. Render resources such as `GpuContext` are leaves, pinned as
-/// open slots of `RendererState`.
+/// profile. Render resources such as `GpuContext` are leaves: owner types
+/// that `RendererState` holds.
 #[rustfmt::skip]
 const CLIENT_OWNERS: &[(&str, &str)] = &[
     ("app/audio_runtime.rs", "AppAudioRuntime"),
@@ -812,19 +838,6 @@ const OPEN_SLOTS: &[(&str, &str)] = &[
     ("MatchState", "ui_modules"),
     ("PersistenceState", "options_profile"),
     ("ProcessAssets", "csf"),
-    ("RendererState", "batch_renderer"),
-    ("RendererState", "bit_font"),
-    ("RendererState", "depth_view"),
-    ("RendererState", "gpu"),
-    ("RendererState", "hd_art_zoom_pending"),
-    ("RendererState", "hd_voxels_seen"),
-    ("RendererState", "model_frame"),
-    ("RendererState", "status_card_glow"),
-    ("RendererState", "status_screen_fill"),
-    ("RendererState", "video_audio_clock_ms"),
-    ("RendererState", "video_hide_cursor"),
-    ("RendererState", "video_hide_ui"),
-    ("RendererState", "vxl_pose_frame_cache"),
     ("RetailOptionsProfile", "allow_hi_res_modes"),
     ("RetailOptionsProfile", "allow_mode_toggle"),
     ("RetailOptionsProfile", "allow_vram_sidebar"),

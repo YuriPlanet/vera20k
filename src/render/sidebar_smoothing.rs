@@ -297,7 +297,7 @@ pub fn follow_scale(
         return;
     }
     let [width, height] = source.size.map(|value| value.saturating_mul(scale));
-    let limit = gpu.device.limits().max_texture_dimension_2d;
+    let limit = gpu.device().limits().max_texture_dimension_2d;
     let texture = if width > limit || height > limit {
         log::warn!("Smooth sidebar: a {width}x{height} copy exceeds the {limit} px texture limit");
         None

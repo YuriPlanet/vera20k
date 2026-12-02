@@ -60,8 +60,8 @@ pub(super) fn observe(
         let mut pool = InstanceBufferPool::new();
         let instances: Vec<SpriteInstance> = pieces.iter().map(|piece| piece.instance).collect();
         pool.upload_on_device(
-            &renderer.gpu.device,
-            &renderer.gpu.queue,
+            renderer.gpu.device(),
+            renderer.gpu.queue(),
             "aircraft_probe",
             &instances,
         );
@@ -123,7 +123,7 @@ pub(super) fn observe(
                 json!({"texture": format!("{:?}",piece.target), "position": sprite.position,
                     "size": sprite.size, "z_adjust": sprite.z_adjust, "z_gradient": sprite.z_gradient,
                     "z_rect": sprite.zshape_origin, "a_at_rect_center": shroud.and_then(|a|
-                        a.read_world(&gpu.device, &gpu.queue, x, y, input.camera_x, input.camera_y))})
+                        a.read_world(gpu.device(), gpu.queue(), x, y, input.camera_x, input.camera_y))})
             }).collect::<Vec<_>>(),
             "outputs": outputs,
         }));
@@ -149,7 +149,7 @@ fn raster(
         renderer.render_width(screen),
         renderer.render_height(screen),
     ];
-    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+    let texture = gpu.device().create_texture(&wgpu::TextureDescriptor {
         label: Some("Aircraft production-depth diagnostic"),
         size: wgpu::Extent3d {
             width,
@@ -159,13 +159,13 @@ fn raster(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: gpu.config.format,
+        format: gpu.config().format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
     let view = texture.create_view(&Default::default());
-    let mut encoder = gpu.device.create_command_encoder(&Default::default());
-    let pose = renderer.vxl_pose_frame_cache.borrow();
+    let mut encoder = gpu.device().create_command_encoder(&Default::default());
+    let pose = renderer.unit_frame.poses().borrow();
     let palette = match_presentation
         .palette_set
         .as_ref()
@@ -188,7 +188,7 @@ fn raster(
                 },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &renderer.depth_view,
+                view: renderer.depth_target.view(),
                 stencil_ops: None,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Load,
@@ -231,13 +231,13 @@ fn raster(
         }
     }
     let read = crate::render::frame_readback::PendingTextureReadback::encode(
-        &gpu.device,
+        gpu.device(),
         &mut encoder,
         &texture,
-        gpu.config.format,
+        gpu.config().format,
         width,
         height,
     )?;
-    let submission = gpu.queue.submit([encoder.finish()]);
-    Ok(read.finish(&gpu.device, submission, Duration::from_secs(20))?)
+    let submission = gpu.queue().submit([encoder.finish()]);
+    Ok(read.finish(gpu.device(), submission, Duration::from_secs(20))?)
 }

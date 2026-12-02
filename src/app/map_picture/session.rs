@@ -345,7 +345,7 @@ impl MapPictureSession {
             plan.tiles[self.next_tile].fills,
             camera,
             pixels,
-            renderer.gpu.config.width,
+            renderer.gpu.config().width,
             plan.battlefield,
         );
         self.next_tile += 1;

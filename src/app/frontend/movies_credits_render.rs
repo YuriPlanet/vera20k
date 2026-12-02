@@ -233,8 +233,8 @@ pub(crate) fn render_fullscreen_movie(
         return Ok(());
     };
     let instance = movie.instance(
-        renderer.gpu.config.width as i32,
-        renderer.gpu.config.height as i32,
+        renderer.gpu.config().width as i32,
+        renderer.gpu.config().height as i32,
     );
     let draws = [TexturedDraw {
         texture: movie.surface().batch_texture(),
@@ -242,8 +242,8 @@ pub(crate) fn render_fullscreen_movie(
     }];
     let subtitle: Vec<_> = movie.subtitle_text(
         &renderer.bit_font,
-        renderer.gpu.config.width as i32,
-        renderer.gpu.config.height as i32,
+        renderer.gpu.config().width as i32,
+        renderer.gpu.config().height as i32,
     );
     encode_shell_pass(
         renderer,
@@ -267,8 +267,8 @@ pub(crate) fn render_credits_roll(
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<()> {
-    let screen_w = renderer.gpu.config.width;
-    let screen_h = renderer.gpu.config.height;
+    let screen_w = renderer.gpu.config().width;
+    let screen_h = renderer.gpu.config().height;
     let viewport = super::credits_roll::CreditsViewport::new(screen_w, screen_h);
     let active = window_active;
     let Some(session) = credits_roll.as_mut() else {

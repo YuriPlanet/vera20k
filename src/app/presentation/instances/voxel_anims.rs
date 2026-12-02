@@ -215,7 +215,7 @@ pub(crate) fn voxel_anim_visitor<'a>(
                 objects,
                 |section, matrix| {
                     super::model_art::voxel_anim_model_entry(
-                        &renderer.model_frame,
+                        renderer.unit_frame.models(),
                         rules,
                         declared,
                         debris.shared,
@@ -249,7 +249,7 @@ pub(crate) fn voxel_anim_visitor<'a>(
             // shadow renders, then its body (`0x00749CBE`, `0x00749DA8`).
             |section, matrix| {
                 let mut images = presentation.voxel_images.borrow_mut();
-                let mut cache = renderer.vxl_pose_frame_cache.borrow_mut();
+                let mut cache = renderer.unit_frame.poses().borrow_mut();
                 let depth_tested = images.part_style(false);
                 let (body, shadow) =
                     cache.render_tumble(assets, model, section, matrix, depth_tested, None)?;

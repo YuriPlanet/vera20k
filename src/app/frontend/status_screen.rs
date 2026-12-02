@@ -536,8 +536,8 @@ pub(crate) fn handle_event(
         _ => return false,
     };
     let layout = CardLayout::new(
-        state.renderer.gpu.config.width,
-        state.renderer.gpu.config.height,
+        state.renderer.gpu.config().width,
+        state.renderer.gpu.config().height,
     );
     let (x, y) = state
         .match_state
@@ -672,7 +672,7 @@ pub(crate) fn render(
     // The heading and the buttons are set in capitals, as the Red Alert 2
     // front end sets its own; the message keeps its case to stay readable.
     let title = title.to_uppercase();
-    let layout = CardLayout::new(renderer.gpu.config.width, renderer.gpu.config.height);
+    let layout = CardLayout::new(renderer.gpu.config().width, renderer.gpu.config().height);
     let actions = buttons.actions();
     let labels: Vec<String> = actions
         .iter()
@@ -882,11 +882,11 @@ pub(crate) fn render(
 
     let draws = [
         TexturedDraw {
-            texture: &renderer.status_card_glow,
+            texture: renderer.status_card_glow(),
             instances: glows,
         },
         TexturedDraw {
-            texture: &renderer.status_screen_fill,
+            texture: renderer.status_screen_fill(),
             instances: shapes,
         },
         TexturedDraw {
@@ -894,7 +894,7 @@ pub(crate) fn render(
             instances: text,
         },
     ];
-    let targets = (view, &renderer.depth_view);
+    let targets = (view, renderer.depth_target.view());
     encode_sprite_pass(gpu, batch, encoder, targets, "Utility status card", &draws);
 }
 

@@ -29,7 +29,7 @@ use crate::ui::skirmish_shell::{
 /// The window pixel space the shell paints and hit-tests in. The GPU surface
 /// size, not the monitor's: a resized window repaints at the new size.
 pub(crate) fn shell_screen_size(gpu: &GpuContext) -> (u32, u32) {
-    let config = &gpu.config;
+    let config = gpu.config();
     (config.width, config.height)
 }
 
@@ -488,7 +488,7 @@ pub(crate) fn art_key_screen_width(gpu: &GpuContext) -> u32 {
     if fills_window(gpu) {
         crate::ui::shell::geom::SHELL_BASE_W as u32
     } else {
-        gpu.config.width
+        gpu.config().width
     }
 }
 

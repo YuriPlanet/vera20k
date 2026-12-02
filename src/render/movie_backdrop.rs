@@ -291,14 +291,14 @@ impl MovieBackdrop {
         let started = crate::util::time::Instant::now();
         let image = player_picture(folder, name)?;
         let (width, height) = image.dimensions();
-        let limit = gpu.device.limits().max_texture_dimension_2d;
+        let limit = gpu.device().limits().max_texture_dimension_2d;
         if width.max(height) > limit {
             log::warn!("{name} is {width}x{height}; this GPU takes up to {limit}");
             return None;
         }
         let (texture, batch_texture) = batch.create_updatable_texture(
-            &gpu.device,
-            &gpu.queue,
+            gpu.device(),
+            gpu.queue(),
             image.as_raw(),
             width,
             height,
@@ -329,8 +329,8 @@ impl MovieBackdrop {
         let source = (width as usize, height as usize);
         let pixels = blurred(rgba, source, size, brightness);
         let (texture, batch_texture) = batch.create_updatable_texture(
-            &gpu.device,
-            &gpu.queue,
+            gpu.device(),
+            gpu.queue(),
             &pixels,
             size.0 as u32,
             size.1 as u32,
@@ -350,7 +350,7 @@ impl MovieBackdrop {
         let source = (self.source.0 as usize, self.source.1 as usize);
         let pixels = blurred(rgba, source, self.size, self.brightness);
         let (width, height) = (self.size.0 as u32, self.size.1 as u32);
-        gpu.queue.write_texture(
+        gpu.queue().write_texture(
             self.texture.as_image_copy(),
             &pixels,
             wgpu::TexelCopyBufferLayout {

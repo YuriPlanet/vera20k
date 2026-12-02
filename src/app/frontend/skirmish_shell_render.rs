@@ -391,7 +391,7 @@ pub(crate) fn render_skirmish_shell(
     destination: &wgpu::Texture,
 ) -> anyhow::Result<SkirmishShellAction> {
     let color = state.renderer.shell_surface_presenter.source_render_view();
-    let depth = state.renderer.depth_view.clone();
+    let depth = state.renderer.depth_target.view().clone();
     let action = render_skirmish_shell_to_target(
         state,
         encoder,

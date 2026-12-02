@@ -330,7 +330,7 @@ fn guard(
         // A larger window's own size stands for the reference surface.
         // A zoomed match's frame is smaller than its window.
         surface: Some(match window {
-            Some(_) => (renderer.gpu.config.width, renderer.gpu.config.height),
+            Some(_) => (renderer.gpu.config().width, renderer.gpu.config().height),
             None => (
                 renderer.render_width(&frontend.screen),
                 renderer.render_height(&frontend.screen),

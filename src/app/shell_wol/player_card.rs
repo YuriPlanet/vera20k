@@ -72,8 +72,8 @@ fn close(frontend: &mut FrontendState, window: &crate::app::state::PlatformWindo
 
 pub(crate) fn layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolPlayerCardLayout {
     wol_player_card_layout_on(
-        gpu.config.width as i32,
-        gpu.config.height as i32,
+        gpu.config().width as i32,
+        gpu.config().height as i32,
         super::lobby::popup_scale(wol, gpu),
     )
 }

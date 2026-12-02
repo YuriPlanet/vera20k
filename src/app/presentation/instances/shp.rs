@@ -149,7 +149,7 @@ pub(crate) fn shp_inputs<'a>(
         voxel_images: &presentation.voxel_images,
         zshape_skips: &presentation.zshape_skips,
         depth_tested_images: super::units::DepthTestedImages::of(
-            &renderer.vxl_pose_frame_cache,
+            renderer.unit_frame.poses(),
             frontend,
             match_state,
             process_assets,
@@ -170,7 +170,7 @@ pub(crate) fn shp_inputs<'a>(
             .building_zshape
             .as_ref()
             .map(|zshape| zshape.frame_offset),
-        model_frame: Some(&renderer.model_frame),
+        model_frame: Some(renderer.unit_frame.models()),
     })
 }
 

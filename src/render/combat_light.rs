@@ -79,7 +79,7 @@ pub(crate) struct CombatLightRenderer {
 
 impl CombatLightRenderer {
     pub(crate) fn new(gpu: &GpuContext) -> Self {
-        Self::new_with_device(&gpu.device, &gpu.queue, gpu.surface_format)
+        Self::new_with_device(gpu.device(), gpu.queue(), gpu.surface_format())
     }
 
     pub(crate) fn new_with_device(
@@ -297,8 +297,8 @@ impl CombatLightRenderer {
         zoom: f32,
     ) {
         self.prepare_with_device(
-            &gpu.device,
-            &gpu.queue,
+            gpu.device(),
+            gpu.queue(),
             records,
             screen_size,
             camera_pos,
@@ -404,7 +404,7 @@ impl CombatLightRenderer {
     /// retains Display slot or persistent-vector order and accounts the
     /// returned passes through the shared submission owner.
     pub(crate) fn draw_records(
-        &self,
+        &mut self,
         encoder: &mut wgpu::CommandEncoder,
         tactical: [u32; 4],
         records: &[usize],

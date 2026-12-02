@@ -1011,8 +1011,8 @@ impl RestartCapture {
                         let answer_no = self.target == RestartTarget::DefeatReturned;
                         let layout = crate::ui::shell::modal::menu_message_box(
                             2,
-                            state.renderer.gpu.config.width as i32,
-                            state.renderer.gpu.config.height as i32,
+                            state.renderer.gpu.config().width as i32,
+                            state.renderer.gpu.config().height as i32,
                         );
                         let point = set_window_pointer_to_rect_center(
                             &state.renderer,

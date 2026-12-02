@@ -235,14 +235,14 @@ impl App {
             .and_then(crate::render::shell_ui_style_assets::load_game_font);
         let bit_font = match fnt.as_ref() {
             Some(fnt) => crate::render::bit_font::BitFont::from_fnt(
-                &gpu.device,
-                &gpu.queue,
+                gpu.device(),
+                gpu.queue(),
                 &parts.batch_renderer,
                 fnt,
             ),
             None => crate::render::bit_font::BitFont::without_fnt(
-                &gpu.device,
-                &gpu.queue,
+                gpu.device(),
+                gpu.queue(),
                 &parts.batch_renderer,
             ),
         };
@@ -377,15 +377,8 @@ impl App {
             presentation.sw_sidebar_art = built.sw_sidebar_art;
         }
         // The scenario's own GAME.FNT, as the world's install chose it.
-        if let Some(fnt) = &built.fnt_file
-            && !state.renderer.bit_font.is_built_from(fnt)
-        {
-            state.renderer.bit_font = crate::render::bit_font::BitFont::from_fnt(
-                &state.renderer.gpu.device,
-                &state.renderer.gpu.queue,
-                &state.renderer.batch_renderer,
-                fnt,
-            );
+        if let Some(fnt) = &built.fnt_file {
+            state.renderer.use_game_font(fnt);
         }
         // The radar housing comes back as a load restores it, silent.
         presentation.loaded_radar_housing = radar_housing;

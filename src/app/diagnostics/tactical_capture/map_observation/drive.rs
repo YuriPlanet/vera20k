@@ -54,17 +54,17 @@ impl TacticalCaptureSession {
             .context("map profile missing")?
             .value;
         ensure!(
-            renderer.gpu.config.width == profile.width
-                && renderer.gpu.config.height == profile.height,
+            renderer.gpu.config().width == profile.width
+                && renderer.gpu.config().height == profile.height,
             "map observation surface extent differs from request"
         );
         ensure!(
             matches!(
-                renderer.gpu.config.format,
+                renderer.gpu.config().format,
                 wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
             ) && renderer
                 .gpu
-                .config
+                .config()
                 .usage
                 .contains(wgpu::TextureUsages::COPY_SRC),
             "map observation requires BGRA8 COPY_SRC surface"

@@ -140,7 +140,7 @@ impl WolCapture {
             Self::lobby(&state.frontend.wol)?.message().is_some(),
             "no room-full message"
         );
-        let screen = &state.renderer.gpu.config;
+        let screen = state.renderer.gpu.config();
         let ok =
             crate::ui::shell::modal::menu_message_box(1, screen.width as i32, screen.height as i32)
                 .button(0);
@@ -992,8 +992,8 @@ impl WolCapture {
         let layout =
             crate::app::shell_wol::lobby::layout(state.frontend.wol.as_ref(), &state.renderer.gpu);
         let (width, height) = (
-            state.renderer.gpu.config.width as i32,
-            state.renderer.gpu.config.height as i32,
+            state.renderer.gpu.config().width as i32,
+            state.renderer.gpu.config().height as i32,
         );
         let joined = state
             .process_assets

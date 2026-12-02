@@ -313,7 +313,7 @@ impl SidebarDarkenMask {
         let name = built_in_name(SidebarPart::Cameos.name(), "Darken", theme)?;
         let source = assets.load_file_from_mix(name)?;
         log::info!("Sidebar {name} resolved from {}", source.source_archive);
-        Self::from_bytes(&gpu.device, &gpu.queue, batch, &source.bytes, palette)
+        Self::from_bytes(gpu.device(), gpu.queue(), batch, &source.bytes, palette)
     }
 }
 
@@ -1284,7 +1284,7 @@ fn build_theme_atlas(
         [atlas_width, atlas_height],
         &sidebar_pieces,
         CHROME_PADDING,
-        gpu.device.limits().max_texture_dimension_2d,
+        gpu.device().limits().max_texture_dimension_2d,
     );
     Some(SidebarChromeAtlas {
         source_identity,

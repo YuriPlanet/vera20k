@@ -180,9 +180,7 @@ impl App {
         persistence: &PersistenceState,
         size: PhysicalSize<u32>,
     ) {
-        renderer.gpu.resize(size.width, size.height);
-        renderer.depth_view = renderer.gpu.create_depth_texture();
-        renderer.shell_surface_presenter.resize(&renderer.gpu);
+        renderer.resize_surface(size.width, size.height);
         // The frame-index wave is driven by wall-clock ticks and repaints every
         // frame, so a mid-flight resize simply lets it finish; no snap/cancel.
         Self::invalidate_main_menu_movie_if_base_changed(&renderer.gpu, frontend);
@@ -210,7 +208,7 @@ impl App {
         renderer: &mut RendererState,
         profile: &RetailOptionsProfile,
     ) {
-        let (width, height) = (renderer.gpu.config.width, renderer.gpu.config.height);
+        let (width, height) = (renderer.gpu.config().width, renderer.gpu.config().height);
         let geometry = Self::match_zoom_geometry(platform, &renderer.gpu, profile);
         if geometry.is_whole_window(width, height) {
             renderer.upscale_pass = None;
@@ -245,7 +243,7 @@ impl App {
         profile: &RetailOptionsProfile,
     ) -> crate::ui::main_menu_dialogs::options::ZoomGeometry {
         use crate::ui::main_menu_dialogs::options::{FrameShape, ZoomGeometry};
-        let (width, height) = (gpu.config.width, gpu.config.height);
+        let (width, height) = (gpu.config().width, gpu.config().height);
         // The touch HUD lays its overlay over the whole window, so
         // its battlefield fills the window too: never the 4:3 frame's bars.
         #[cfg(any(
@@ -366,7 +364,7 @@ impl App {
             return;
         }
         let size = platform.window.inner_size();
-        let config = &renderer.gpu.config;
+        let config = renderer.gpu.config();
         if size.width == 0
             || size.height == 0
             || (size.width, size.height) == (config.width, config.height)

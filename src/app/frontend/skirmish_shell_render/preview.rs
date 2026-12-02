@@ -74,7 +74,7 @@ impl SkirmishPreviewTexture {
     /// `source` as a texture of its own size, a chooser map's thumbnail by
     /// default; none when the device cannot hold it.
     fn upload(renderer: &RendererState, source: DecodedPreview) -> Option<Self> {
-        let limit = renderer.gpu.device.limits().max_texture_dimension_2d;
+        let limit = renderer.gpu.device().limits().max_texture_dimension_2d;
         if !preview_fits_texture(source.width, source.height, source.rgba.len(), limit) {
             return None;
         }
@@ -560,7 +560,7 @@ pub(super) fn ensure_map_preview_texture(
             picture.width,
             picture.height,
             picture.rgba.len(),
-            renderer.gpu.device.limits().max_texture_dimension_2d,
+            renderer.gpu.device().limits().max_texture_dimension_2d,
         )
     {
         // The picture shows the place of the map's own preview in that
@@ -624,8 +624,8 @@ fn picture_texture(
         None => (picture.width, picture.height, picture.rgba.as_slice()),
     };
     let (_, texture) = renderer.batch_renderer.create_updatable_texture(
-        &renderer.gpu.device,
-        &renderer.gpu.queue,
+        renderer.gpu.device(),
+        renderer.gpu.queue(),
         rgba,
         width,
         height,

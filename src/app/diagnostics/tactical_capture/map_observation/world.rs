@@ -688,8 +688,8 @@ pub(super) fn terrain_render_observation(
         .flatten();
     let a_center = center.and_then(|point| {
         a_source?.read_world(
-            &gpu.device,
-            &gpu.queue,
+            gpu.device(),
+            gpu.queue(),
             point[0],
             point[1],
             camera[0],

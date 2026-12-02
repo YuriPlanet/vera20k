@@ -872,8 +872,8 @@ impl App {
             .as_ref()
             .and_then(crate::render::shell_ui_style_assets::load_game_font);
         let bit_font = match startup_fnt.as_ref() {
-            Some(fnt) => BitFont::from_fnt(&gpu.device, &gpu.queue, &batch_renderer, fnt),
-            None => BitFont::without_fnt(&gpu.device, &gpu.queue, &batch_renderer),
+            Some(fnt) => BitFont::from_fnt(gpu.device(), gpu.queue(), &batch_renderer, fnt),
+            None => BitFont::without_fnt(gpu.device(), gpu.queue(), &batch_renderer),
         };
         let outcome_banner_art = startup_asset_manager.as_ref().and_then(|assets| {
             crate::app::presentation::outcome_banner::OutcomeBannerArt::build(
@@ -900,8 +900,8 @@ impl App {
                     assets,
                     startup_csf.as_ref(),
                     &bit_font,
-                    gpu.config.width,
-                    gpu.config.height,
+                    gpu.config().width,
+                    gpu.config().height,
                     options_profile.plays_yr_original_style(),
                 )
                 .map_err(|err| log::warn!("Could not build retail startup splash: {err:#}"))
