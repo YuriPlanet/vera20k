@@ -771,8 +771,10 @@ impl Simulation {
     /// that plane as well, once, in REMOVE's Cell. PUT needs the structural
     /// bridge bit and REMOVE only the height, so without it a deck-high Unit
     /// over a Cell without that bit marks the ground and clears the deck.
-    /// `ares` is the game's `RuleSet::ares_form`; without it the Unit's Ares
-    /// part is not touched.
+    /// `ares` is kept for call-site compatibility; the plane bookkeeping below
+    /// now runs for every PUT, Ares or not. It is engine-internal state: it only
+    /// decides which plane a REMOVE clears, so gating it behind a rules switch
+    /// meant "no air wall only when Ares is on".
     pub(super) fn track_raw_mark_at(
         substrate: &mut ObjectSubstrate,
         path_grid: &Option<Arc<PathGrid>>,
@@ -780,7 +782,7 @@ impl Simulation {
         id: u64,
         coord: DriveCoord,
         put: bool,
-        ares: bool,
+        _ares: bool,
     ) {
         use crate::sim::occupancy::VEHICLE_OCCUPATION_BIT;
         let (at, layer) = super::foot_mark::raw_occupation_plane(
@@ -791,7 +793,7 @@ impl Simulation {
         );
         let on_deck = layer == MovementLayer::Bridge;
         if put {
-            if ares && let Some(entity) = substrate.entities.get_mut(id) {
+            if let Some(entity) = substrate.entities.get_mut(id) {
                 entity.mark_ares_alt_occupation(on_deck);
             }
             let raw = &mut substrate.raw_cell_occupation;
@@ -803,11 +805,10 @@ impl Simulation {
             return;
         }
         let (mut deck, mut ground) = (on_deck, !on_deck);
-        if ares
-            && let Some(last) = substrate
-                .entities
-                .get_mut(id)
-                .and_then(|entity| entity.take_ares_alt_occupation())
+        if let Some(last) = substrate
+            .entities
+            .get_mut(id)
+            .and_then(|entity| entity.take_ares_alt_occupation())
         {
             deck |= last;
             ground |= !last;
