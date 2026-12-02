@@ -401,7 +401,7 @@ Left:
   `picture_hd_pages`, so `bind_one_pass_hd` leaves its binding alone.
   `PictureHdPage::from_views` and `SpriteAtlas::set_picture_hd_page` have no
   caller left (owned by the picture pages' change).
-- **Posed voxels** (`unit_pose_cache`, `vxl_raster::set_hd_poses`) keep their
+- **Posed voxels** (`unit_pose_cache`, its `HdSwitches::poses`) keep their
   2x CPU raster. The same approach would fit them: the GPU voxel raster
   (`voxel_gpu`) already draws posed images every frame onto frame pages;
   drawing them at `ceil(zoom)` into an index page bound at group 1

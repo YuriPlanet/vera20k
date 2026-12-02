@@ -243,6 +243,10 @@ pub struct UnitAtlas {
     /// the first HD picture placed on it and bound beside the page, which
     /// the voxel blitters read while the camera zooms in.
     hd_pages: Vec<Option<wgpu::TextureView>>,
+    /// VERA's HD voxels this frame ([`Self::set_hd_voxels`]): whether the
+    /// pictures drawn from now on also make their [`vxl_raster::VxlHd`]
+    /// picture.
+    hd_voxels: bool,
 }
 
 /// [`UnitAtlas::resident`]: the CPU side of every picture.
@@ -511,7 +515,7 @@ impl UnitAtlas {
         let Some(RenderedKey {
             sprite,
             legacy_shadow,
-        }) = render_unit_key(model, &drawn, self.vpl.as_ref(), pose)
+        }) = render_unit_key(model, &drawn, self.vpl.as_ref(), pose, self.hd_voxels)
         else {
             log::debug!("VXL {} produced no sprite for {drawn:?}", drawn.type_id);
             return None;
@@ -520,6 +524,16 @@ impl UnitAtlas {
             resident.place(sprite, self.max_texture_dim);
         }
         resident.entries.get(key).copied()
+    }
+
+    /// VERA's HD voxels, VERA-only, experimental: whether the pictures drawn
+    /// from now on (this frame's first draws included) also make their
+    /// [`vxl_raster::VxlHd`] picture. `render_game` sets it before each
+    /// frame's first draws, on once the camera has zoomed in during this run
+    /// (it is not part of the HD art switch), so they show at once when it
+    /// zooms in again; pictures drawn before it was on stay native.
+    pub(crate) fn set_hd_voxels(&mut self, on: bool) {
+        self.hd_voxels = on;
     }
 
     /// Create the pages first-use draws opened and write the pictures drawn
@@ -690,6 +704,7 @@ impl UnitAtlas {
             vpl: None,
             max_texture_dim,
             hd_pages: Vec::new(),
+            hd_voxels: false,
         }
     }
 }
@@ -871,13 +886,15 @@ struct RenderedKey {
     legacy_shadow: Option<CachedUnitSprite>,
 }
 
+/// `key`'s picture, `hd` as [`UnitModel::render`]'s.
 fn render_unit_key(
     model: &UnitModel,
     key: &UnitSpriteKey,
     vpl: Option<&VplFile>,
     pose: &mut Option<PoseParts>,
+    hd: bool,
 ) -> Option<RenderedKey> {
-    let (sprite, native_draw_bounds) = model.render(key, vpl, None, pose)?;
+    let (sprite, native_draw_bounds) = model.render(key, vpl, None, pose, hd)?;
     // One companion per facing and slope, beside the flight template that
     // the ground draw's key falls back to.
     let legacy_shadow = (key.layer == VxlLayer::Shadow
@@ -887,7 +904,7 @@ fn render_unit_key(
     .then(|| {
         let mut fallback_key = key.clone();
         fallback_key.frame = LEGACY_SHADOW_FRAME;
-        let (fallback, _) = model.render(&fallback_key, vpl, None, pose)?;
+        let (fallback, _) = model.render(&fallback_key, vpl, None, pose, hd)?;
         Some(CachedUnitSprite::from_rendered(RenderedSprite {
             key: fallback_key,
             sprite: fallback,
@@ -1296,8 +1313,13 @@ fn load_vpl(asset_manager: &AssetManager) -> Option<VplFile> {
 // parsed parts; it never infers loading from ART or maintains a second parser.
 use crate::rules::voxel_asset_catalog::VoxelPart;
 
-fn render_part(part: &VoxelPart, params: &VxlRenderParams, vpl: Option<&VplFile>) -> VxlSprite {
-    vxl_raster::render_vxl(part.vxl(), part.hva(), params, vpl)
+fn render_part(
+    part: &VoxelPart,
+    params: &VxlRenderParams,
+    vpl: Option<&VplFile>,
+    hd: bool,
+) -> VxlSprite {
+    vxl_raster::render_vxl(part.vxl(), part.hva(), params, vpl, hd)
 }
 
 /// [`render_part`] on the shared `depth` map when depth-tested.
@@ -1306,8 +1328,9 @@ fn render_part_on(
     params: &VxlRenderParams,
     vpl: Option<&VplFile>,
     depth: Option<&mut vxl_raster::DepthMap>,
+    hd: bool,
 ) -> VxlSprite {
-    vxl_raster::render_vxl_on(part.vxl(), part.hva(), params, vpl, depth)
+    vxl_raster::render_vxl_on(part.vxl(), part.hva(), params, vpl, depth, hd)
 }
 
 /// A part's files, as a composite layer.
@@ -1496,15 +1519,19 @@ impl UnitModel {
 
     /// Render one key's sprite with its native draw bounds. `pose` keeps the
     /// last body/turret/barrel render, so a model's Body, Turret and Barrel
-    /// keys of one pose, rendered in a row, rasterize it once.
+    /// keys of one pose, rendered in a row, rasterize it once. `hd` also
+    /// makes the parts' [`vxl_raster::VxlHd`] pictures
+    /// ([`vxl_raster::render_vxl`]): the switch its unit atlas or pose cache
+    /// keeps for the frame.
     pub(crate) fn render(
         &self,
         key: &UnitSpriteKey,
         vpl: Option<&VplFile>,
         slope_blend: Option<VxlSlopeBlend>,
         pose: &mut Option<PoseParts>,
+        hd: bool,
     ) -> Option<(VxlSprite, Option<[i32; 4]>)> {
-        self.render_styled(key, vpl, slope_blend, pose, self.use_buffer, None)
+        self.render_styled(key, vpl, slope_blend, pose, self.use_buffer, None, hd)
     }
 
     /// A stable key's sprite as a draw renders it while 0xB43180 is set
@@ -1517,8 +1544,9 @@ impl UnitModel {
         key: &UnitSpriteKey,
         vpl: Option<&VplFile>,
         depth: Option<&mut vxl_raster::DepthMap>,
+        hd: bool,
     ) -> Option<(VxlSprite, Option<[i32; 4]>)> {
-        self.render_styled(key, vpl, None, &mut None, true, depth)
+        self.render_styled(key, vpl, None, &mut None, true, depth, hd)
     }
 
     /// A stable composite of one physical body has the native raster's exact
@@ -1553,6 +1581,7 @@ impl UnitModel {
         pose: &mut Option<PoseParts>,
         use_buffer: bool,
         depth: Option<&mut vxl_raster::DepthMap>,
+        hd: bool,
     ) -> Option<(VxlSprite, Option<[i32; 4]>)> {
         let (turret, barrel) = self.gun_parts(key.turret_index);
         if (key.layer == VxlLayer::Turret && turret.is_none())
@@ -1617,6 +1646,7 @@ impl UnitModel {
                 &params,
                 vpl,
                 depth,
+                hd,
             ),
             VxlLayer::Shadow => {
                 let body = self.body.as_ref()?;
@@ -1630,7 +1660,7 @@ impl UnitModel {
                         body: self
                             .body
                             .as_ref()
-                            .map(|body| render_part(body, &params, vpl)),
+                            .map(|body| render_part(body, &params, vpl, hd)),
                         guns: BTreeMap::new(),
                     });
                 }
@@ -1639,13 +1669,13 @@ impl UnitModel {
                     .guns
                     .entry(key.turret_index)
                     .or_insert_with(|| RenderedGunParts {
-                        turret: turret.map(|part| render_part(part, &params, vpl)),
-                        barrel: barrel.map(|part| render_part(part, &params, vpl)),
+                        turret: turret.map(|part| render_part(part, &params, vpl, hd)),
+                        barrel: barrel.map(|part| render_part(part, &params, vpl, hd)),
                     });
                 let barrel_part = barrel;
                 let pitched_barrel = barrel
                     .filter(|_| key.barrel_pitch != 0)
-                    .map(|part| render_part(part, &part_params, vpl));
+                    .map(|part| render_part(part, &part_params, vpl, hd));
                 let barrel = pitched_barrel.as_ref().or(guns.barrel.as_ref());
                 let all_layers: Vec<&VxlSprite> = [parts.body.as_ref()]
                     .into_iter()
@@ -1662,10 +1692,10 @@ impl UnitModel {
                 let live = match depth {
                     Some(depth) => Some(match key.layer {
                         VxlLayer::Body => {
-                            render_part_on(self.body.as_ref()?, &params, vpl, Some(depth))
+                            render_part_on(self.body.as_ref()?, &params, vpl, Some(depth), hd)
                         }
-                        VxlLayer::Turret => render_part_on(turret?, &params, vpl, Some(depth)),
-                        _ => render_part_on(barrel_part?, &part_params, vpl, Some(depth)),
+                        VxlLayer::Turret => render_part_on(turret?, &params, vpl, Some(depth), hd),
+                        _ => render_part_on(barrel_part?, &part_params, vpl, Some(depth), hd),
                     }),
                     None => None,
                 };
@@ -1711,9 +1741,10 @@ impl UnitModel {
         tilt: PoseTilt,
         depth_tested: bool,
         depth: Option<&mut vxl_raster::DepthMap>,
+        hd: bool,
     ) -> Option<(VxlSprite, Option<[i32; 4]>)> {
         let (layers, params, bounds) = self.pose_draw(key, tilt, depth_tested)?;
-        Some((composite_parts(&layers, &params, vpl, depth), bounds))
+        Some((composite_parts(&layers, &params, vpl, depth, hd), bounds))
     }
 
     /// [`Self::render_pose`] on a clear depth map, as an image for the GPU
@@ -1725,11 +1756,12 @@ impl UnitModel {
         vpl: Option<&VplFile>,
         tilt: PoseTilt,
         depth_tested: bool,
+        hd: bool,
     ) -> Option<(vxl_raster::VoxelImage<'_>, Option<[i32; 4]>)> {
         let (layers, params, bounds) = self.pose_draw(key, tilt, depth_tested)?;
         let image = match layers[..] {
-            [(vxl, hva)] => vxl_raster::voxel_image(vxl, hva, &params, vpl),
-            _ => vxl_raster::VoxelImage::Cpu(composite_parts(&layers, &params, vpl, None)),
+            [(vxl, hva)] => vxl_raster::voxel_image(vxl, hva, &params, vpl, hd),
+            _ => vxl_raster::VoxelImage::Cpu(composite_parts(&layers, &params, vpl, None, hd)),
         };
         Some((image, bounds))
     }
@@ -1826,6 +1858,7 @@ impl UnitModel {
         vpl: Option<&VplFile>,
         use_buffer: bool,
         depth: Option<&mut vxl_raster::DepthMap>,
+        hd: bool,
     ) -> Option<(VxlSprite, Option<VxlSprite>)> {
         let index = usize::try_from(section).ok()?;
         let (vxl, hva, params, _) = Self::matrix_draw(
@@ -1838,7 +1871,7 @@ impl UnitModel {
             Some(index),
         )?;
         Some((
-            vxl_raster::render_vxl_on(vxl, hva, &params, vpl, depth),
+            vxl_raster::render_vxl_on(vxl, hva, &params, vpl, depth, hd),
             vxl_raster::shadow::render_matrix(vxl, matrix, section, false),
         ))
     }
@@ -1851,6 +1884,7 @@ impl UnitModel {
         matrix: glam::Mat4,
         vpl: Option<&VplFile>,
         use_buffer: bool,
+        hd: bool,
     ) -> Option<(
         vxl_raster::VoxelImage<'a>,
         Option<vxl_raster::VoxelImage<'a>>,
@@ -1866,7 +1900,7 @@ impl UnitModel {
             Some(index),
         )?;
         Some((
-            vxl_raster::voxel_image(vxl, hva, &params, vpl),
+            vxl_raster::voxel_image(vxl, hva, &params, vpl, hd),
             vxl_raster::shadow::matrix_image(vxl, matrix, section, false),
         ))
     }
@@ -1885,6 +1919,7 @@ impl UnitModel {
         vpl: Option<&VplFile>,
         use_buffer: bool,
         depth: Option<&mut vxl_raster::DepthMap>,
+        hd: bool,
     ) -> Option<(VxlSprite, Option<[i32; 4]>)> {
         let (vxl, hva, params, bounds) = Self::matrix_draw(
             self.body.as_ref()?,
@@ -1896,7 +1931,7 @@ impl UnitModel {
             None,
         )?;
         Some((
-            vxl_raster::render_vxl_on(vxl, hva, &params, vpl, depth),
+            vxl_raster::render_vxl_on(vxl, hva, &params, vpl, depth, hd),
             Some(bounds),
         ))
     }
@@ -1911,6 +1946,7 @@ impl UnitModel {
         lighting: vxl_raster::VxlLighting,
         vpl: Option<&VplFile>,
         use_buffer: bool,
+        hd: bool,
     ) -> Option<(vxl_raster::VoxelImage<'_>, Option<[i32; 4]>)> {
         let (vxl, hva, params, bounds) = Self::matrix_draw(
             self.body.as_ref()?,
@@ -1922,7 +1958,7 @@ impl UnitModel {
             None,
         )?;
         Some((
-            vxl_raster::voxel_image(vxl, hva, &params, vpl),
+            vxl_raster::voxel_image(vxl, hva, &params, vpl, hd),
             Some(bounds),
         ))
     }
@@ -1995,6 +2031,8 @@ impl UnitModel {
 /// not a type: it previews the base `{image}TUR` and `{image}BARL` files
 /// when present. Runtime type/index admission belongs to UnitModel and the
 /// shared voxel catalog; this image-only preview has no simulation state.
+/// `hd` also makes the [`vxl_raster::VxlHd`] picture
+/// ([`vxl_raster::render_vxl`]).
 pub fn composite_unit_vxl_cpu(
     asset_manager: &AssetManager,
     body: &VxlFile,
@@ -2002,6 +2040,7 @@ pub fn composite_unit_vxl_cpu(
     image: &str,
     params: &VxlRenderParams,
     vpl: Option<&VplFile>,
+    hd: bool,
 ) -> VxlSprite {
     let part = |layer| VoxelPart::load(asset_manager, &voxel_gun_basename(image, layer, 0), false);
     let turret = part(VxlLayer::Turret);
@@ -2011,7 +2050,7 @@ pub fn composite_unit_vxl_cpu(
         .chain([turret.as_ref(), barrel.as_ref()].map(|part| part.map(part_layer)))
         .flatten()
         .collect();
-    composite_parts(&layers, params, vpl, None)
+    composite_parts(&layers, params, vpl, None, hd)
 }
 
 /// The parts, body first, rasterized and depth-composited; one part is its
@@ -2021,10 +2060,13 @@ fn composite_parts(
     params: &VxlRenderParams,
     vpl: Option<&VplFile>,
     mut depth: Option<&mut vxl_raster::DepthMap>,
+    hd: bool,
 ) -> VxlSprite {
     let mut layers: Vec<VxlSprite> = parts
         .iter()
-        .map(|&(vxl, hva)| vxl_raster::render_vxl_on(vxl, hva, params, vpl, depth.as_deref_mut()))
+        .map(|&(vxl, hva)| {
+            vxl_raster::render_vxl_on(vxl, hva, params, vpl, depth.as_deref_mut(), hd)
+        })
         .collect();
     if layers.len() == 1 {
         return layers.pop().expect("one layer");

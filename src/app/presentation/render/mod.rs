@@ -365,17 +365,19 @@ pub(crate) fn render_game(
     // around the view (ALL06, SOV03) or jump the camera in the same trigger
     // (SOV01 SP3.6, action 112); only SOV01's SP4.5b and base-gained shrinks
     // can leave the view outside, until the player scrolls. VERA moves it at once.
-    // HD voxels (`render::vxl_raster`): pictures the unit atlas rasterizes
-    // from here on (this frame's first draws included) also make their 2x
-    // picture once the camera has zoomed in during this run, so they show at
-    // once when it zooms in again.
+    // HD voxels (`render::vxl_raster::VxlHd`): pictures the unit atlas
+    // rasterizes from here on (this frame's first draws included) also make
+    // their 2x picture once the camera has zoomed in during this run, so they
+    // show at once when it zooms in again (`UnitAtlas::set_hd_voxels`).
     let hd_art_on = crate::app::state::hd_art_on(&state.settings).0;
     // The camera's zoom: the wheel's times the Options zoom's.
     let zooms_in = state.match_state.input.zoom_level
         * state.renderer.frame_scale(&state.frontend.screen)
         > 1.0;
     let hd_voxels = state.renderer.hd_art_zoom.note_camera_zoom(zooms_in);
-    crate::render::vxl_raster::set_hd_voxels(hd_voxels);
+    if let Some(atlas) = state.match_state.match_presentation.unit_atlas.as_mut() {
+        atlas.set_hd_voxels(hd_voxels);
+    }
     if let Some(zoom) = crate::render::hd_switch::capture_zoom() {
         state.match_state.input.zoom_level = zoom;
         state.match_state.input.zoom_target = zoom;
@@ -396,12 +398,16 @@ pub(crate) fn render_game(
         );
     }
     // Posed voxels are drawn afresh each frame: make their HD picture only
-    // while the camera zooms in.
+    // while the camera zooms in (`VxlPoseFrameCache::set_hd_switches`).
     // The capture zoom above may have changed the wheel's zoom.
     let zooms_in = state.match_state.input.zoom_level
         * state.renderer.frame_scale(&state.frontend.screen)
         > 1.0;
-    crate::render::vxl_raster::set_hd_poses(zooms_in);
+    let hd = crate::render::unit_pose_cache::HdSwitches {
+        voxels: hd_voxels,
+        poses: zooms_in,
+    };
+    state.renderer.unit_frame.set_hd_switches(hd);
     crate::app::input::camera::clamp_camera_to_playable_area(
         &state.platform,
         &state.renderer,

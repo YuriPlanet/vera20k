@@ -123,6 +123,12 @@ impl UnitFrameCaches {
         &self.models
     }
 
+    /// This frame's HD voxel switches for its posed bodies:
+    /// [`VxlPoseFrameCache::set_hd_switches`].
+    pub(crate) fn set_hd_switches(&mut self, hd: crate::render::unit_pose_cache::HdSwitches) {
+        self.poses.get_mut().set_hd_switches(hd);
+    }
+
     /// Start the frame's models: [`ModelFrame::begin_frame`].
     pub(crate) fn begin_models(
         &mut self,
@@ -170,8 +176,9 @@ impl UnitFrameCaches {
 /// What the camera's zoom has done for HD art (`render::hd_switch`) this run.
 pub(crate) struct HdArtZoom {
     /// Whether the camera has zoomed in during this run: voxels then keep
-    /// making their 2x pictures (`vxl_raster::set_hd_voxels`), so zooming in
-    /// again shows them at once.
+    /// making their 2x pictures (`UnitAtlas::set_hd_voxels`,
+    /// `VxlPoseFrameCache::set_hd_switches`), so zooming in again shows them
+    /// at once.
     voxels_seen: bool,
     /// Set when a match is still to show its first frame: with HD art on, that
     /// frame eases the wheel zoom to `render::hd_switch::DEFAULT_ZOOM`. A loaded
