@@ -257,7 +257,7 @@ UnitTypeClass 过程还纠正了两个错误的名称：LandType 名称转换器
 - PRE 注释仅在反编译中显示其指令保留其 P-Code 的语句上方。反编译器折叠起来的寄存器副本上的一个不会出现；将其放在语句的调用、存储或转换中。
 - 仅返回类型的写入可以传递元数据读回，同时使反编译无法使用。在 2026 年 10 月 3 日的 INI 排练中，`undefined1` 留下 8 个推断的完整 EAX 返回不变；具体的 `byte` 然后锁定了它们仍然未知的签名并删除了推断的 ECX/堆栈输入。在锁定签名之前建立完整的原生输入和返回存储，然后检查新的 C 和高层 P-Code 以及存储的参数并清除。
 - 中性`undefined`可以使用Ghidra的`DefaultDataType`；它的长度为 1 不会建立一字节原生结果或 `AL:1` 存储。在 Ghidra 12.1.2 上，`0x5687F0` 保留了 `<UNASSIGNED>`，在检查的 `__thiscall` 接收器写入之前和之后没有返回变量节点。检查保存的返回数据类型和存储，并建立来自其生产者和消费者的任何原生结果。
-- 中立的`undefined4`返回仍然可以强制`EAX:4`。当原生出口仅定义 `AL` 时，工厂 AI `0x004C9B20` 使用 `in_EAX` 获得了 `CONCAT31` 表达式，而高 EAX 位保持不变。在分配宽度之前检查每个出口和使用结果的调用者；当没有建立公共退货合同时，保留未分配的元数据。调用者丢弃结果并不能证明 `void` 声明。
+- 中立的`undefined4`返回仍然可以强制`EAX:4`。当原生出口仅定义 `AL` 时，工厂 AI `0x004C9B20` 使用 `in_EAX` 获得了 `CONCAT31` 表达式，而高 EAX 位保持不变。在分配宽度之前检查每个出口和使用结果的调用者；当尚未建立共同返回约定时，保留未分配的元数据。调用者丢弃结果并不能证明 `void` 声明。
 - 通过 Ghidra 的 Java API 检查保存的存储时，`VariableStorage.toString()` 包含 ` (auto)` 作为自动参数，例如 `ECX:4 (auto)`。将文字存储和 `isAutoParameter()` 放在一起比较。仅从预期字符串中删除标记会拒绝正确存储的自动`this`。
 - 堆栈清理总数不会建立每个参数的物理存储。研究助手`protos.slot` 将宽度舍入为四字节起始位，因此`Stack[0x4]:1` 和`Stack[0x4]:4` 具有相同的`stack_end`；重复的阵营也使该上限保持不变。根据原生合约检查每个保存的数据类型、存储变量节点宽度、序数、自动参数标志和不同的主目录。四字节数据类型显示和匹配的 `RET` 清理不能接受缩小的原生四字节参数。
 - 结构体、数据和变量端点（`create_struct`、`add_struct_field`、`modify_struct_field`、`apply_data_type`、`set_global`、`create_function_signature` 和变量类型设置器）按此顺序解析类型名称（`ServiceUtils.resolveDataType`、GhidraMCP 5.14.2）：

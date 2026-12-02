@@ -29,7 +29,7 @@ Money.Amount=-500
 
 原始贡献者为 **baixiong443**，根据 VERA 的 GPLv3 提交。贡献者将早期的 ra2-mono `TryDeductSuperweaponCost`、命令预检、加载程序和测试代码确定为其来源。该捐助者存储库/修订版无法进行独立比较，因此这些出处和行为声明仍未得到验证。这不是导入的 Ares C++ 代码。
 
-独立检查的[Ares cost contract](https://ares-developers.github.io/Ares-docs/new/superweapons/cost.html)将零定义为免费，负数定义为费用，正数定义为奖励。 VERA 实施单级动力合同，包括 GenericWarhead、UnitDelivery 和 HunterSeeker，以及下文所述的两级动力。它保留了现有的 House 钱包作为余额、支出和分数的唯一所有者：
+独立检查的[Ares cost contract](https://ares-developers.github.io/Ares-docs/new/superweapons/cost.html)将零定义为免费，负数定义为费用，正数定义为奖励。 VERA 为单级超级武器实现了该约定，包括 GenericWarhead、UnitDelivery 和 HunterSeeker，以及下文所述的两级动力。它保留了现有的 House 钱包作为余额、支出和分数的唯一所有者：
 
 - 零费用仍然需要非负可用余额用于本机 Ares 侧边栏和自动启动入场（`0x10034E2F`、`0x100382F2`）。当余额为负时，可以选择正奖励。排队的普通零成本启动保留其本机事件处理。
 - 负金额使用现有的 Spend_Money 所有者。必须提供全额费用；不接受部分付款。签名钱包安全地无法承担最低签名 i32 金额，并且永远不会导致溢出。

@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-当游戏玩 Ares ([Ares](ares.md)) 时，每个构建都会运行此链。其他游戏不使用它的任何键，并保持原版研磨，仅建筑销售活动，原版 ProduceCash 和原版秘密实验室抽奖。
+当游戏玩 Ares ([Ares](ares.md)) 时，每个构建都会运行此链。其他游戏不使用它的任何键，并保持原版研磨，仅建筑销售活动，原版 ProduceCash 和原版秘密实验室抽签。
 
 ## 逆向工程
 
@@ -40,7 +40,7 @@ Place 钩子（`0x445F80` / `100100B0`，在 `Simulation::grand_opening` 的入�
 - 设置时，选项为 `SecretLab.PossibleBoons`（NullableVector、`1000EA30`、`<default>` 重置它），否则按顺序为 `[General]` SecretInfantry、SecretUnits 和 SecretBuildings； AddToOptions (`10011340`) 保留一个类型，其`SecretLab.RequiredHouses`（默认全部）具有且`SecretLab.ForbiddenHouses`（默认无）缺少所有者的国家/地区位 (ReadHouseTypesList `0x4750D0`)，并且其RequirementsMet（`10021FF0`、`production::requirements_met`，`can_build` 要求的资格）为禁止或不完整：所有者满足其要求的类型（完成；不询问先决条件），或者一项逆向工程、被实验室覆盖或授予（这也是），就会退出。
 - 一种场景 `RandomRanged(0, n - 1)` 选择 Building+6F4 并设置 `+0x50`（一个选项没有抽签；没有选项，实验室保持展开状态）。
 
-原版启动抽奖（`68C050`，Post_Map_Init）没有被吸引，并且仍然覆盖每个实验室的福利； Ares 的 Buf_General 设置它需要的计数。因此，在原版地图上，中立（被动）实验室在首次捕获时会从捕获者尚无法构建的类型中滚动。
+原版启动抽签（`68C050`，Post_Map_Init）没有被吸引，并且仍然覆盖每个实验室的福利； Ares 的 Buf_General 设置它需要的计数。因此，在原版地图上，中立（被动）实验室在首次捕获时会从捕获者尚无法构建的类型中滚动。
 
 ## 钩子和残差
 

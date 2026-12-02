@@ -43,7 +43,7 @@ lang: zh-CN
 更新（全部在场景流中，`RandomRanged(1, 0x7FFFFFFF)` 按 2^-31 缩放）：
 - `UpdateSpark` `10028370`：当`SparkSpawnFrames`持续时，一抽在17..41内将光半径（`+0xF4`）走3；在其最后一帧上，或在`SpawnSparkPercentage`（再一次绘制）下，`RandomRanged(0, cap/2) + cap/2` 火花在系统中以`X/YVelocity`、`MinZVelocity + 0..ZVelocityRange`（三次绘制）、`MaxEC + 0..MaxEC` 生命周期（一次绘制）和起始颜色（仅在设置了两个 StartColors 时才绘制）开始。 `UpdateSparkMovement` `10028900` 从 Z 步中减去 `Gravity` 两次，并消除其新单位地板下方、桥面上方或建筑物（不是 IsStrange）或 `Wall=` 覆盖层上 150 个轻子内的火花。接下来为每条记录绘制一种颜色 (`10026D30`)。
 - `UpdateRailgun` `10026E70`：在第一帧上，`(int)(ParticlesPerCoord * distance)` 记录从目标到系统的螺旋，每个都有七次绘制和 `MaxEC + 0..9` 寿命（以及彩色绘制），加上原版激光器；每条记录每帧一次速度绘制和一次颜色绘制。
-- `UpdateSmoke` `10027950`：位于构造函数偏移处的任何所有者对象之后；在奇数帧上，每条记录都需要四分之一的漂移抽签（命中时还会有两次抽签）；带有 `NextParticle` 的死亡记录变为两条（终身、淡出和两次分散抽奖）；每个 `(int)SpawnFrames` 帧都会生成一条记录（两次偏移绘制和一次生命周期绘制）； `SpawnFrames` 增长`Slowdown` 直至`SpawnCutoff`。
+- `UpdateSmoke` `10027950`：位于构造函数偏移处的任何所有者对象之后；在奇数帧上，每条记录都需要四分之一的漂移抽签（命中时还会有两次抽签）；带有 `NextParticle` 的死亡记录变为两条（终身、淡出和两次分散抽签）；每个 `(int)SpawnFrames` 帧都会生成一条记录（两次偏移绘制和一次生命周期绘制）； `SpawnFrames` 增长`Slowdown` 直至`SpawnCutoff`。
 
 残差：
 - `UseLineTrail=`（ARTMD.INI，粒子图像的部分）不会读取粒子类型并计为 false。触发器：将其设置在粒子图像上的mod；效果：该系统运行 Ares 的模拟而不是 ParticleClass；没有任何原版形象可以做到这一点。

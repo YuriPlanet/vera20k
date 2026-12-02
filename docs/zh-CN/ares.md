@@ -41,7 +41,7 @@ Ares 与 `phobos` 和 `npatch` 构建功能相结合，每个实现的功能在�
 
 对于普通的选定地图离线加载，Ares Country 加载字段是从保留的 Country 标识中读取的。 `File.LoadScreenPAL`和加载文本颜色在Full_Init之前绑定；后台文件名和 `LoadScreenText` 标签在读取第二个主要国家/地区之后和类型重置之前绑定。加载尝试会保留已解析的调色板直至其退出，而不是重新打开稍后的国家/地区调色板。 CnCNet 的离线路线允许通过同一读取器接收国家/地区，而无需回放缓存的 shell 设置或消耗 PortPool RNG 抽签。活动、观战者和生成地图呈现保留其现有路径；国家/地区行标志和状态使用国家/地区表示链，并且此支持不保证整个框架奇偶性。
 
-对于离线 CnCNet 活动启动，每个游戏都会独立于活动记录 0 传递客户端的显式 `Scenario`，就像上游生成器的 `StartScenario(ScenarioName, 1, 0)` 调用所做的那样。即使其创作的场景不同，保留的第一张唱片也提供了其真实的 CD、最终电影和续集身份。 `CampaignID` 和 `Side` 不选择原版数组条目；空目录在读取种子之前失败。以 Ares 方式读取的游戏也接受字节范围的活动 `Side` 元数据，而任何其他游戏则保留 Side 0/1 准入。这不会更改 VERA 菜单中的指定营销活动。 [native prefix controls](../../tools/input_oracle/campaign_start_prefix.md) 演示文件名/索引/CD 独立性；他们不验证已安装的旧版模组生成器、完整的任务加载或所有下游战役扩展。
+对于离线 CnCNet 活动启动，每个游戏都会独立于活动记录 0 传递客户端的显式 `Scenario`，就像上游生成器的 `StartScenario(ScenarioName, 1, 0)` 调用所做的那样。即使其创作的场景不同，保留的第一张唱片也提供了其真实的 CD、最终电影和续集身份。 `CampaignID` 和 `Side` 不选择原版数组条目；空目录在读取种子之前失败。以 Ares 方式读取的游戏也接受字节范围的活动 `Side` 元数据，而任何其他游戏则保留 Side 0/1 准入。这不会更改 VERA 菜单中的指定战役。 [native prefix controls](../../tools/input_oracle/campaign_start_prefix.md) 演示文件名/索引/CD 独立性；他们不验证已安装的旧版模组生成器、完整的任务加载或所有下游战役扩展。
 
 支持的扩展：
 
@@ -101,7 +101,7 @@ Ares 与 `phobos` 和 `npatch` 构建功能相结合，每个实现的功能在�
 - [Building hooks](ares-building-hooks.md)：`Wall=`任意墙查询、墙上的门、沟渠线和沟渠穿越（事件0x60）、自定义基础管、Ares隧道（`[TunnelTypes]`、`Tunnel=`）、`Passengers.Allowed`和`Passengers.Disallowed`以及风暴区重建。
 - [Reverse engineering, unit selling and the Secret Lab](ares-reverse-engineering.md)：研磨机逆向工程及其触发事件和`SpyEffect.UndoReverseEngineer`、`UnitSell`/`Unsellable` 在仓库的销售、ProduceCash 返工`ProduceCashDisplay` 和`SecretLab.*`。
 - [Transports and payloads](ares-transports.md)：`InitialPayload.*`、`Convert.Deploy`、医院/军械库出售和捕获驱逐、Carryall 手提包（`Carryall.Allowed`、`Carryall.SizeLimit` 和 3.0 吊钩）、飞机运输上的 `Passengers.Allowed`/`.Disallowed` 以及原版攻击上的 `Assaulter.Level` ([dormant-stock-rules.md](dormant-stock-rules.md#assaulters))。
-- [Warhead, AI and techno residuals](ares-warhead-residuals.md)：幕布的空中受害者、EMP 和 AttachEffect、PoweredBy 团队、产卵和奴隶更新、`TeamRetaliate`、`AIInnerBase`、`EVA.Lost`、EMP on Fly 和 Jumpjet 受害者以及 `CanMakeStuffUp` 抽奖。
+- [Warhead, AI and techno residuals](ares-warhead-residuals.md)：幕布的空中受害者、EMP 和 AttachEffect、PoweredBy 团队、产卵和奴隶更新、`TeamRetaliate`、`AIInnerBase`、`EVA.Lost`、EMP on Fly 和 Jumpjet 受害者以及 `CanMakeStuffUp` 抽签。
 - [Sidebar and interface hooks](ares-sidebar-ui-hooks.md)：无图标限制，Ares图标插入和顶行，Shift单击批量生产，额外的字符串表和`NOSTR:`标签。
 - [Radiation types](ares-radiation.md)：Ares 3.0从不加载`[RadiationTypes]`；它的雪地形钩子是唯一的现场辐射钩子。
 - [Random-map generator](ares-rmg.md)：对话框中的群岛和沙漠，城市区域框和让我惊讶，`GenerateUrbanAreas`和`[Urban]`列表，城市区域的道路，建筑物，Foot 和广场，以及桥梁，路端和`Medians`修复。

@@ -44,7 +44,7 @@ DamageToFirestormDamageCoefficient=0.0 ; drain frames lost per point of damage
 - 剖面图展示了其车身框架中的 4 个同屋邻居（北、东、南、西），以及 32 个通电状态的邻居。非直线部分的动力部分显示`FirestormActiveAnim`，并闪烁`FirestormIdleAnim`（在不能被8整除的帧上每次更新绘制一个场景，16中的1个开始它）。
 - 动力部分会燃烧其单位中的每个 Foot（其生命值为`FirestormWarhead`，没有攻击者，忽略防御），并且站立在其中的一个 Foot 会在下次更新时燃烧；敞篷运输工具和 `IgnoresFirestorm=yes` 类型的 Foot 可以幸免。烧伤显示地面或空中的动物。
 - 如果子弹的路径穿过另一座阵营的动力部分，则会重新瞄准该阵营，并且其发射器可能会在下一次扫描时掉落目标。进入这样的格子的子弹会在那里燃烧而不会爆炸； `Inviso=` 子弹在放置之前就会燃烧（无论它是 `IgnoresFirestorm=`），并且其发射算作失败。
-- 供电部分不会受到损坏：`F2I(damage * DamageToFirestormDamageCoefficient)` 帧会从该品牌第一款 Firestorm Super 的充电计时器中脱落。
+- 供电部分不会受到损坏：`F2I(damage * DamageToFirestormDamageCoefficient)` 帧会从该阵营第一款 Firestorm Super 的充电计时器中脱落。
 - 步兵和车辆不能进入动力部分并穿过非动力部分；动力部分无法出售且不显示生命值。
 - 每个更改以 `Update_Pathfinding_1`（RebuildZoneConnectivity `0x0056C510`，来自保留类）和 `Update_Pathfinding_2` (`0x00586990`) 结束于各个部分的单元格，其 Recalc 到达 RecalcZoneType 的建筑分支：火风暴爆发的阵营的一部分使其单元格无法通过（`0x00483D9E`、Ares `10014B70`、钩 `0x483D94`），因此区域层次结构不再通过供电墙连接；放下它可以使单位恢复其地形类别。恢复后的游戏在导航重建之前再次为供电部分的单位提供了类。
 - 放置一个区域（由玩家或电脑）可以填补与同一阵营或联盟区域之间的空白，在每个直线方向上最多`GuardRange`单元格，并建立新的区域；放置光标标记了人类阵营的一部分的这些单元格。

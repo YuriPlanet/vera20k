@@ -63,7 +63,7 @@ ChronoWarp 来自 House 的最后一个 Super，它必须是 ChronoSphere，具�
 
 ## 核弹
 
-一枚带电的核弹从`SW.RangeMinimum`/`.RangeMaximum`（除非一次性授权或`Nuke.SiloLaunch=no`）内拥有者的第一个动力`NukeSilo=`发射场发射：发射井的导弹显示`Nuke.PsiWarning`（无：无警告）和`Nuke.TakeOff`（否则`NukeTakeOff=`）。否则`Nuke.Payload`会立即掉落在电池上。联盟客户看到雷达事件； `SW.ActivationSound`（否则`DigSound=`）播放。落下的核武器在设置时使用`SW.Damage` 和`SW.Warhead` 类型的有效负载。
+一枚带电的核弹从`SW.RangeMinimum`/`.RangeMaximum`（除非一次性授权或`Nuke.SiloLaunch=no`）内拥有者的第一个动力`NukeSilo=`发射场发射：发射井的导弹显示`Nuke.PsiWarning`（无：无警告）和`Nuke.TakeOff`（否则`NukeTakeOff=`）。否则`Nuke.Payload`会立即掉落在电池上。联盟客户端看到雷达事件； `SW.ActivationSound`（否则`DigSound=`）播放。落下的核武器在设置时使用`SW.Damage` 和`SW.Warhead` 类型的有效负载。
 
 任何子弹的影响都遵循其弹头的`NukeFlash.Duration`和`PreImpactAnim`（`NUKE`弹头默认为30和NUKEBALL）；超级武器的核武器也会升到地面，引发雷达事件并默认闪烁 30 帧，除非`Light.Enabled=no`。 `PreImpactAnim.Moves` 将等待的子弹保持在其动画上。
 
@@ -141,7 +141,7 @@ LightningRod.Modifier=0.5
 
 `Type=LightningStorm` 转到 Ares 处理程序：其初始化设置 `Lightning.ScatterCount` 1、`.DebrisMin`/`.DebrisMax` 2/4、`.RadarOutageAffects` 敌人、EVA 线（`EVA_LightningStormReady`、`EVA_LightningStormCreated`、`EVA_WeatherDeviceReady`）和消息（`TXT_LIGHTNING_STORM_APPROACHING` 用于启动，`TXT_LIGHTNING_STORM`对于激活，`Msg:LightningStormActive` 对于中止）。肆虐或倒计时的风暴拒绝发射，为其所有者打印`Message.Abort`。发射使超级风暴成为当前风暴，并在`SW.Deferment`（否则`LightningDeferment=`）之后以`Lightning.Duration`（否则`LightningStormDuration=`）开始；普通发射会说`EVA.Activated`，但不会打印任何消息，也不会引发雷达事件。
 
-当该风暴当前时，原版风暴的 Start、Process、CreateCloudBolt 和 GroundStrike 遵循类型的键，并且每次抽奖都是 `RandomRanged`：
+当该风暴当前时，原版风暴的 Start、Process、CreateCloudBolt 和 GroundStrike 遵循类型的键，并且每次抽签都是 `RandomRanged`：
 
 - 倒计时在`Lightning.PrintText`（否则`LightningPrintText=`）下每225帧打印`Message.Launch`，没有EVA线。
 - 启动时会屏蔽每个 House `Lightning.RadarOutageAffects` 名称的雷达，对于 `Lightning.RadarOutage` (else `LightningStormDuration=`) 帧，打印 `Message.Activate`，播放 `SW.ActivationSound` (else `StormSound=`)，并在 `SW.CreateRadarEvent` 下引发雷达事件。它的`Light.*` 使暴风雨的光芒着色。

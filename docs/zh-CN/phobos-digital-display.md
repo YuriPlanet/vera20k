@@ -81,7 +81,7 @@ DigitalDisplay.Health.FakeAtDisguise= ; boolean; unset inherits [AudioVisual] (t
 - ROF 和 Reload 读取重装和弹药重装计时器。当计时器没有持续时间时，重新加载会回退到 `Reload=`/`EmptyReload=`。
 - ProduceCash、SuperWeapon、IronCurtain 和 FactoryProcess 仅限构建。 SuperWeapon 通过`InfoIndex` 选择`SuperWeapon`、`SuperWeapon2` 或Ares `SuperWeapons=` 列表，然后读取所有者的充电计时器。
 - TemporalLife 从链头的时间链接读取 `WarpRemaining` 并使用 `Strength * 10` 作为最大值。
-- `PassengerKill` 和 `AutoDeath` 在 VERA 中没有Phobos所有者，也从不抽奖。
+- `PassengerKill` 和 `AutoDeath` 在 VERA 中没有Phobos所有者，也从不抽签。
 
 ## 位置和绘图
 
