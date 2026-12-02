@@ -12,6 +12,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
@@ -584,6 +585,7 @@ pub(super) fn render_in_game_shell_frame(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
     frame: InGameShellFrame,
@@ -594,6 +596,7 @@ pub(super) fn render_in_game_shell_frame(
         frontend,
         match_state,
         settings,
+        saved_games,
         encoder,
         destination,
         frame,
@@ -660,6 +663,7 @@ pub(super) fn render_shell_frame(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
     frame: InGameShellFrame,
@@ -720,6 +724,7 @@ pub(super) fn render_shell_frame(
             frontend,
             match_state,
             settings,
+            saved_games,
             super::SHELL_CURSOR_DEPTH,
         )
         .map(|(_, instance)| cursor_raster.map_or(instance, |raster| raster.quad(instance)))

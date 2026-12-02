@@ -23,6 +23,7 @@ use crate::app::mods::Mods;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::assets::asset_manager::AssetManager;
@@ -739,6 +740,7 @@ pub(crate) fn render_main_menu_shell(
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<MainMenuShellRenderResult> {
@@ -767,6 +769,7 @@ pub(crate) fn render_main_menu_shell(
             process_assets,
             strings,
             settings,
+            saved_games,
             encoder,
             destination,
             title_window,
@@ -789,6 +792,7 @@ fn render_main_menu(
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
     title_window: Option<Kind1RevealWindow>,
@@ -891,6 +895,7 @@ fn render_main_menu(
         match_state,
         strings,
         settings,
+        saved_games,
         encoder,
         destination,
         frame,
@@ -903,6 +908,7 @@ fn render_main_menu(
             match_state,
             strings,
             settings,
+            saved_games,
             encoder,
             destination,
         );
@@ -929,6 +935,7 @@ pub(crate) fn render_shell_message_box_over_page(
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) {
@@ -972,7 +979,8 @@ pub(crate) fn render_shell_message_box_over_page(
                 renderer,
                 frontend,
                 match_state,
-                settings
+                settings,
+                saved_games
             )
             .1,
             crate::app::input::precedence::ScreenPage::Wol
@@ -992,6 +1000,7 @@ pub(crate) fn render_shell_message_box_over_page(
                 frontend,
                 match_state,
                 settings,
+                saved_games,
                 CURSOR_DEPTH,
             ),
             effects: None,

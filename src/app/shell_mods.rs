@@ -21,6 +21,7 @@ use crate::app::mod_files::{Against, Checked, PageCheck, Step};
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::shell_route::ShellRoute;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
@@ -65,9 +66,10 @@ impl App {
     /// picked while its folder is there.
     pub(super) fn refresh_mods_page(
         game_config: Option<&GameConfig>,
+        saved_games: &SavedGamesPage,
         frontend: &mut FrontendState,
     ) {
-        if crate::app::input::precedence::route_page(frontend)
+        if crate::app::input::precedence::route_page(frontend, saved_games)
             != crate::app::input::precedence::ScreenPage::Mods
         {
             return;
@@ -351,6 +353,7 @@ impl App {
                 &state.process_assets,
                 &state.strings,
                 &state.settings,
+                &state.saved_games,
                 &tr("VERA:ModNewFolder"),
             ),
             Some(mods_shell::BACK) => {
@@ -440,6 +443,7 @@ impl App {
         process_assets: &ProcessAssets,
         strings: &Strings,
         options_profile: &RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
         folder: &str,
         delete: bool,
     ) {
@@ -477,7 +481,7 @@ impl App {
                 tr("VERA:ModActionFailed")
             }
         };
-        Self::refresh_mods_page(platform.game_config(), frontend);
+        Self::refresh_mods_page(platform.game_config(), saved_games, frontend);
         Self::mods_notice(
             &platform.window,
             renderer,
@@ -908,6 +912,7 @@ impl App {
         process_assets: &ProcessAssets,
         strings: &Strings,
         options_profile: &RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
         name: &str,
     ) {
         let Some(config) = platform.game_config() else {
@@ -950,7 +955,7 @@ impl App {
         // Android: the folder gets the id a pinned shortcut finds it by.
         #[cfg(target_os = "android")]
         let _ = crate::app::mods::ensure_mod_id(&made.dir);
-        Self::select_installed_mod(platform.game_config(), frontend, &made.folder);
+        Self::select_installed_mod(platform.game_config(), saved_games, frontend, &made.folder);
         let files = made.copied.join(", ");
         let text = tr_fill("VERA:ModMade", &[("mod", &made.folder), ("files", &files)]);
         // Android: no file manager opens the app's folders.
@@ -1161,6 +1166,7 @@ impl App {
                     &state.process_assets,
                     &state.strings,
                     &state.settings,
+                    &state.saved_games,
                     &name,
                 );
             }
@@ -1171,6 +1177,7 @@ impl App {
                 &state.process_assets,
                 &state.strings,
                 &state.settings,
+                &state.saved_games,
                 &from,
                 &text,
             ),
@@ -1190,6 +1197,7 @@ impl App {
         process_assets: &ProcessAssets,
         strings: &Strings,
         options_profile: &RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
         from: &str,
         typed: &str,
     ) {
@@ -1236,7 +1244,7 @@ impl App {
                 Some(name),
             );
         }
-        Self::select_installed_mod(platform.game_config(), frontend, name);
+        Self::select_installed_mod(platform.game_config(), saved_games, frontend, name);
     }
 
     /// Android: paints the name dialog over the finished page, in the same
@@ -1249,6 +1257,7 @@ impl App {
         frontend: &FrontendState,
         match_state: &mut MatchState,
         settings: &RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
         encoder: &mut wgpu::CommandEncoder,
         destination: &wgpu::Texture,
     ) {
@@ -1373,6 +1382,7 @@ impl App {
             frontend,
             match_state,
             settings,
+            saved_games,
             shell_paint::CURSOR_DEPTH,
         );
         crate::app::frontend::shell_pass::encode_shell_pass_over_page(
@@ -1393,10 +1403,11 @@ impl App {
     /// Refresh the list and bring a mod we just added into view.
     pub(super) fn select_installed_mod(
         game_config: Option<&GameConfig>,
+        saved_games: &SavedGamesPage,
         frontend: &mut FrontendState,
         folder: &str,
     ) {
-        Self::refresh_mods_page(game_config, frontend);
+        Self::refresh_mods_page(game_config, saved_games, frontend);
         let selected = frontend.mods.page.as_ref().and_then(|rows| {
             rows.iter()
                 .position(|row| row.folder.as_deref() == Some(folder))

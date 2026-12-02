@@ -140,6 +140,7 @@ pub(crate) fn handle_mouse_input(
         &state.frontend,
         &state.match_state,
         &state.settings,
+        &state.saved_games,
     ) == Some(ModalPage::NetworkFailure)
     {
         let mut sounds = UiSounds::default();
@@ -179,6 +180,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         &state.frontend,
         &state.match_state,
         &state.settings,
+        &state.saved_games,
     ) {
         // 0xEA is pushed over the game and any open page.
         Some(ModalPage::NetworkWait) => {
@@ -1684,6 +1686,7 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
         &state.frontend,
         &state.match_state,
         &state.settings,
+        &state.saved_games,
     ) {
         Some(ModalPage::NetworkFailure) => {
             let mut sounds = UiSounds::default();

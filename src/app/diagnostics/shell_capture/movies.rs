@@ -1081,6 +1081,7 @@ impl MoviesCapture {
                         let layout = crate::app::frontend::shell_layout::load_saved_game_layout(
                             &state.renderer.gpu,
                             &state.frontend,
+                            &state.saved_games,
                         );
                         set_window_pointer_to_rect_center(
                             &state.renderer,
@@ -1088,8 +1089,16 @@ impl MoviesCapture {
                             &mut state.match_state.input,
                             layout.browser.action,
                         );
-                        App::handle_load_saved_game_mouse(state, true);
-                        App::handle_load_saved_game_mouse(state, false);
+                        for pressed in [true, false] {
+                            let results = App::handle_load_saved_game_mouse(
+                                &state.renderer.gpu,
+                                &state.frontend,
+                                &state.match_state.input,
+                                &mut state.saved_games,
+                                pressed,
+                            );
+                            App::apply_saved_game_input(state, results);
+                        }
                         ensure!(
                             state.persistence.pending_load.is_some(),
                             "Load did not queue the selected save"
@@ -1101,18 +1110,22 @@ impl MoviesCapture {
                         &state.renderer.gpu,
                         &mut state.match_state.input,
                     );
-                    if browser_box
-                        && let Some(browser) = state.frontend.load_saved_game.as_mut()
-                    {
+                    if browser_box {
                         use crate::ui::skirmish_shell as skirmish;
-                        browser.show_prompt(skirmish::SavedSeedPrompt {
+                        state.saved_games.show_prompt(skirmish::SavedSeedPrompt {
                             purpose: skirmish::SavedSeedPromptPurpose::Error,
                             body: "This box loads nothing.".into(),
                             affirmative: "Yes".into(),
                             negative: Some("No".into()),
                         });
                     }
-                    App::handle_load_saved_game_mouse_move(state);
+                    let results = App::handle_load_saved_game_mouse_move(
+                        &state.renderer.gpu,
+                        &mut state.frontend,
+                        &state.match_state.input,
+                        &mut state.saved_games,
+                    );
+                    App::apply_saved_game_input(state, results);
                     self.route.push(
                         json!({"dialog": 0xb7, "frame": frame, "action": "pointer at neutral"}),
                     );
@@ -1947,6 +1960,7 @@ impl MoviesCapture {
         strings: &Strings,
         persistence: &PersistenceState,
         settings: &RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
     ) -> Result<bool> {
         if matches!(
             self.target,
@@ -2221,7 +2235,7 @@ impl MoviesCapture {
             }
             MoviesTarget::LoadSavedGame0xB7 { entry_tick, .. } => {
                 frontend.shell_route == ShellRoute::LoadSavedGame
-                    && frontend.load_saved_game.is_some()
+                    && saved_games.browser().is_some()
                     && entry_tick.is_none_or(|target| {
                         frontend
                             .shell_first_paint_slide

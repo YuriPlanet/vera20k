@@ -11,6 +11,7 @@ use winit::keyboard::KeyCode;
 use super::{WolLobby, dispatch, layout, lobby, lobby_mut, modern_lobby};
 use crate::app::frontend::state::FrontendState;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::shell_wol::WolVisit;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, play_ui_sounds};
@@ -66,10 +67,11 @@ pub(crate) fn ime_gui(state: &AppState) -> Option<&vera20k_gui::Gui> {
 pub(crate) fn ime_edit_rect(
     frontend: &FrontendState,
     exit: &crate::app::process_exit::ProcessExit,
+    saved_games: &SavedGamesPage,
     gpu: &GpuContext,
 ) -> Option<crate::ui::shell::geom::RectPx> {
     lobby(frontend.wol.as_ref())
-        .filter(|_| takes_input(frontend, exit))
+        .filter(|_| takes_input(frontend, exit, saved_games))
         .map(|lobby| {
             let edit = if lobby.ui.shows_chat() { CHAT } else { SEARCH };
             layout(frontend.wol.as_ref(), gpu)
@@ -85,8 +87,9 @@ pub(crate) fn ime_edit_rect(
 pub(super) fn takes_input(
     frontend: &FrontendState,
     exit: &crate::app::process_exit::ProcessExit,
+    saved_games: &SavedGamesPage,
 ) -> bool {
-    crate::app::input::precedence::route_page(frontend)
+    crate::app::input::precedence::route_page(frontend, saved_games)
         == crate::app::input::precedence::ScreenPage::Wol
         && !shell_transition::blocks_shell_input(frontend, exit)
         && !App::wol_quick_match_verify(frontend.network_setup_protocol.as_ref())

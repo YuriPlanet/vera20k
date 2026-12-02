@@ -132,6 +132,7 @@ mod random_map_lifecycle_tests;
 pub(crate) mod renderer_state;
 pub(crate) mod restart;
 pub(crate) mod rules_parts;
+mod saved_games_page;
 pub(crate) mod scenario_catalog;
 mod shell_campaign;
 pub(crate) mod shell_lan;

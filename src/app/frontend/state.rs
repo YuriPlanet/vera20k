@@ -98,10 +98,6 @@ pub(crate) struct FrontendState {
     /// ([`crate::app::frontend::menu_page_render::paint_panel_statics`]).
     pub(crate) panel_statics:
         std::cell::RefCell<crate::app::frontend::menu_page_render::PanelStatics>,
-    /// The saved-game loading box `0xF0`'s widgets: it takes no input, so
-    /// no other controller holds it
-    /// ([`crate::app::frontend::skirmish_shell_render::render_saved_game_loading`]).
-    pub(crate) loading_box: crate::ui::shell::controller::DialogController,
     /// The showing family dialog's teardown slide-out while it runs; its
     /// continuation commits the route change when the slide ends.
     pub(crate) shell_exit: Option<crate::app::frontend::shell_transition::ShellExit>,
@@ -188,9 +184,6 @@ pub(crate) struct FrontendState {
     /// entry copies the profile's (`0x0077DED0`); the chat filter words and
     /// WOL Options' OK change them.
     pub(crate) wol_preferences: crate::ui::wol_options::WolPreferences,
-    /// Single Player's Load Saved Game `0xB7` while its route shows.
-    pub(crate) load_saved_game:
-        Option<crate::ui::skirmish_shell::SavedSeedBrowserState<std::path::PathBuf>>,
     /// The score dialog `0x108` after a finished match, decorated from the
     /// sim-owned terminal snapshot and held until Continue's teardown. `None`
     /// for result screens with no native score analogue (a load failure, a

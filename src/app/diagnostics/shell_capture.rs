@@ -36,6 +36,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::scenario_catalog::ScenarioCatalog;
 use crate::app::shell_network_setup::NetworkSetupProtocol;
 use crate::app::shell_wol::WolVisit;
@@ -2835,6 +2836,7 @@ impl ShellCaptureSession {
         strings: &Strings,
         persistence: &PersistenceState,
         settings: &RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
     ) -> Result<bool> {
         if let Some(capture) = &self.movies {
             return capture.ready(
@@ -2846,6 +2848,7 @@ impl ShellCaptureSession {
                 strings,
                 persistence,
                 settings,
+                saved_games,
             );
         }
         if let Some(capture) = &self.score {
@@ -2915,6 +2918,7 @@ impl ShellCaptureSession {
         strings: &Strings,
         persistence: &PersistenceState,
         settings: &RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
     ) -> Result<bool> {
         ensure!(
             self.outcome.is_none(),
@@ -2949,6 +2953,7 @@ impl ShellCaptureSession {
             strings,
             persistence,
             settings,
+            saved_games,
         )?;
         if ready {
             self.readback_started = true;
@@ -3121,6 +3126,7 @@ impl ShellCaptureSession {
         sfx_player: &Option<SfxPlayer>,
         persistence: &PersistenceState,
         settings: &RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
         surface_format: wgpu::TextureFormat,
         pixels: &[u8],
     ) -> Result<()> {
@@ -3223,6 +3229,7 @@ impl ShellCaptureSession {
                 strings,
                 persistence,
                 settings,
+                saved_games,
             )?,
             "capture state changed before bundle write"
         );

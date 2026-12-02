@@ -1470,6 +1470,7 @@ fn app_state_contains_only_named_owners() {
         "audio",
         "persistence",
         "settings",
+        "saved_games",
         "random",
         "startup",
         "exit",

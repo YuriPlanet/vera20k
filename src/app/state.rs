@@ -43,6 +43,8 @@ pub(crate) struct AppState {
     /// profile). UI, window, render and audio state are projections of this
     /// one retained value; it changes only through its own operations.
     pub(crate) settings: crate::app::persistence::options_profile::RetailOptionsProfile,
+    /// Single Player's Load Saved Game page and the saved-game loading box.
+    pub(crate) saved_games: crate::app::saved_games_page::SavedGamesPage,
     /// The process's random sources outside the simulation.
     pub(crate) random: crate::app::process_random::ProcessRandom,
     /// The start-up splash and intro, and the status card.
@@ -155,12 +157,20 @@ pub(crate) fn main_menu_at_rest(
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    saved_games: &crate::app::saved_games_page::SavedGamesPage,
     startup: &crate::app::startup::Startup,
     exit: &crate::app::process_exit::ProcessExit,
 ) -> bool {
     use crate::app::input::precedence::{InputLayer, ScreenPage, input_layer};
-    input_layer(platform, renderer, frontend, match_state, settings, exit)
-        == InputLayer::Screen(ScreenPage::MainMenu)
+    input_layer(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        settings,
+        saved_games,
+        exit,
+    ) == InputLayer::Screen(ScreenPage::MainMenu)
         && frontend.shell_route == ShellRoute::MainMenu
         && !startup.shows_splash()
         && !frontend.main_menu_dialog_open()

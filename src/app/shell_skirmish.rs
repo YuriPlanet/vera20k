@@ -12,6 +12,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::process_exit::ProcessExit;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::scenario_catalog::ScenarioCatalog;
 use crate::app::shell_main_menu::ClientStep;
 use crate::app::shell_route::ShellRoute;
@@ -136,6 +137,7 @@ impl App {
         frontend: &FrontendState,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
         exit: &ProcessExit,
     ) -> Option<crate::ui::shell::geom::RectPx> {
         use crate::app::input::precedence::{InputLayer, ScreenPage};
@@ -146,6 +148,7 @@ impl App {
                 frontend,
                 match_state,
                 settings,
+                saved_games,
                 exit,
             ),
             InputLayer::Screen(ScreenPage::NetworkSetup | ScreenPage::Skirmish)
@@ -176,6 +179,7 @@ impl App {
             &state.maps,
             &state.match_state,
             &state.settings,
+            &state.saved_games,
             &state.exit,
             vera20k_gui::InputEvent::Key(vera20k_gui::Key::Backspace),
         )
@@ -190,6 +194,7 @@ impl App {
         maps: &Maps,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
         exit: &ProcessExit,
         text: &str,
     ) -> bool {
@@ -201,6 +206,7 @@ impl App {
             maps,
             match_state,
             settings,
+            saved_games,
             exit,
             vera20k_gui::InputEvent::Text(text),
         )
@@ -216,6 +222,7 @@ impl App {
         maps: &Maps,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
         exit: &ProcessExit,
         event: vera20k_gui::InputEvent,
     ) -> bool {
@@ -225,6 +232,7 @@ impl App {
             frontend,
             match_state,
             settings,
+            saved_games,
             exit,
         )
         .is_none()
@@ -1174,11 +1182,19 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
         exit: &ProcessExit,
     ) -> Option<Instant> {
         use crate::app::input::precedence::{InputLayer, ScreenPage, input_layer};
-        if input_layer(platform, renderer, frontend, match_state, settings, exit)
-            != InputLayer::Screen(ScreenPage::Skirmish)
+        if input_layer(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            settings,
+            saved_games,
+            exit,
+        ) != InputLayer::Screen(ScreenPage::Skirmish)
         {
             return None;
         }
@@ -1542,6 +1558,7 @@ impl App {
         maps: &Maps,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
         exit: &ProcessExit,
         event: &winit::event::KeyEvent,
     ) -> bool {
@@ -1557,6 +1574,7 @@ impl App {
                 maps,
                 match_state,
                 settings,
+                saved_games,
                 exit,
                 backspace,
             );
@@ -1570,6 +1588,7 @@ impl App {
                 maps,
                 match_state,
                 settings,
+                saved_games,
                 exit,
                 typed,
             )

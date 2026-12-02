@@ -27,6 +27,7 @@ use crate::ui::shell::menu_page::MenuPageSpec;
 
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::ui_sound::{UiSound, play_ui_sounds};
 use crate::render::gpu::GpuContext;
 pub(crate) use crate::ui::shell::slide::{
@@ -419,6 +420,7 @@ pub(crate) fn drive_shell_entry(
     frontend: &mut FrontendState,
     maps: &Maps,
     match_state: &MatchState,
+    saved_games: &SavedGamesPage,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
     sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
@@ -474,6 +476,7 @@ pub(crate) fn drive_shell_entry(
         frontend,
         maps,
         match_state,
+        saved_games,
         process_assets,
         strings,
         sfx_player,
@@ -490,6 +493,7 @@ fn show_completion(
     frontend: &mut FrontendState,
     maps: &Maps,
     match_state: &MatchState,
+    saved_games: &SavedGamesPage,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
     sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
@@ -521,7 +525,7 @@ fn show_completion(
         // Choose Map `0x6B`, whose statics outlive the random-map dialog, and
         // `0x105`, whose statics outlive the seed browser.
         ShellSlideKind::ChooseMap | ShellSlideKind::RandomMap => {
-            let title = active_page_title_text(frontend, strings, kind);
+            let title = active_page_title_text(frontend, saved_games, strings, kind);
             let shell = &mut frontend.skirmish_shell_state;
             let statics = if kind == ShellSlideKind::ChooseMap {
                 shell
@@ -578,7 +582,7 @@ fn show_completion(
         ShellSlideKind::MainMenu => {
             crate::app::frontend::main_menu_shell_render::main_menu_title_text(strings).into_owned()
         }
-        _ => active_page_title_text(frontend, strings, kind),
+        _ => active_page_title_text(frontend, saved_games, strings, kind),
     };
     // The family pages' heading 0x694 and status line 0x695.
     frontend.shell_page_title.set_text(&heading, now);

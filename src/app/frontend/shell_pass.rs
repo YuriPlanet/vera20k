@@ -6,6 +6,7 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::render::batch::{BatchTexture, SpriteInstance};
 use crate::render::shell_surface_present::SurfaceEffects;
@@ -32,15 +33,30 @@ pub(crate) fn software_cursor<'a>(
     frontend: &FrontendState,
     match_state: &'a mut MatchState,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     depth: f32,
 ) -> Option<(&'a BatchTexture, SpriteInstance)> {
     use crate::app::input::precedence::{ModalPage, modal_page};
-    if modal_page(platform, renderer, frontend, match_state, settings)
-        == Some(ModalPage::ShellMessageBox)
+    if modal_page(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        settings,
+        saved_games,
+    ) == Some(ModalPage::ShellMessageBox)
     {
         return None;
     }
-    top_software_cursor(platform, renderer, frontend, match_state, settings, depth)
+    top_software_cursor(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        settings,
+        saved_games,
+        depth,
+    )
 }
 
 /// Default software cursor in screen space (camera at the origin): the raw
@@ -53,6 +69,7 @@ pub(crate) fn top_software_cursor<'a>(
     frontend: &FrontendState,
     match_state: &'a mut MatchState,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     depth: f32,
 ) -> Option<(&'a BatchTexture, SpriteInstance)> {
     // Outside the client area, or over an inactive window, the system arrow
@@ -86,6 +103,7 @@ pub(crate) fn top_software_cursor<'a>(
         frontend,
         match_state,
         settings,
+        saved_games,
     );
     Some((
         texture,

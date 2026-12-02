@@ -30,6 +30,7 @@ use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::types::CursorId;
 use crate::render::cursor_atlas::OsCursorImage;
 use crate::ui::game_screen::GameScreen;
@@ -155,6 +156,7 @@ pub(crate) fn show(
     frontend: &FrontendState,
     match_state: &MatchState,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     run: &dyn crate::app::RunHost,
     arrow: bool,
 ) {
@@ -166,6 +168,7 @@ pub(crate) fn show(
             frontend,
             match_state,
             settings,
+            saved_games,
             run,
             id,
             frame,
@@ -201,6 +204,7 @@ fn prepare_image(
     frontend: &FrontendState,
     match_state: &MatchState,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     run: &dyn crate::app::RunHost,
     id: CursorId,
     frame: usize,
@@ -211,6 +215,7 @@ fn prepare_image(
         frontend,
         match_state,
         settings,
+        saved_games,
     ) * zoom_scale(renderer, &frontend.screen);
     let backing = platform.window.scale_factor();
     let art = match_state.match_presentation.software_cursor.as_ref()?;

@@ -1469,7 +1469,6 @@ impl App {
                                 crate::ui::shell::static_reveal::STATUS_LINE_KIND1,
                             ),
                         panel_statics: Default::default(),
-                        loading_box: Default::default(),
                         shell_exit: None,
                         quit_cascade: None,
                         shell_message_box: None,
@@ -1482,7 +1481,6 @@ impl App {
                         credits_roll: None,
                         campaign: None,
                         campaign_art: None,
-                        load_saved_game: None,
                         wol: None,
                         online_cleanup: Default::default(),
                         wol_account: Default::default(),
@@ -1532,6 +1530,7 @@ impl App {
                         options_profile.save_compression(),
                     ),
                     settings: options_profile,
+                    saved_games: Default::default(),
                     diag: crate::app::diagnostics::state::DiagnosticsState::new(
                         match crate::sim::parity_digest::ParityDigestSink::from_env() {
                             Ok(sink) => {

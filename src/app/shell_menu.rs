@@ -26,6 +26,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::strings::Strings;
 use crate::ui::main_menu_dialogs::{OptionsDialogState, shell_menu};
 use crate::ui::shell::controller::gui_input;
@@ -45,6 +46,7 @@ impl App {
         strings: &Strings,
         launcher_audio_available: bool,
         options_profile: &RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
         event: &KeyEvent,
         screen: ScreenPage,
     ) -> bool {
@@ -57,6 +59,7 @@ impl App {
                 renderer,
                 frontend,
                 maps,
+                saved_games,
                 match_state,
                 process_assets,
                 strings,
@@ -98,6 +101,7 @@ impl App {
         renderer: &RendererState,
         frontend: &FrontendState,
         maps: &Maps,
+        saved_games: &SavedGamesPage,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -111,9 +115,7 @@ impl App {
             | ScreenPage::MovieList
             | ScreenPage::Mods
             | ScreenPage::Campaign => true,
-            ScreenPage::LoadSavedGame => {
-                Self::load_saved_game_leaves_escape(frontend.load_saved_game.as_ref())
-            }
+            ScreenPage::LoadSavedGame => Self::load_saved_game_leaves_escape(saved_games.browser()),
             ScreenPage::LanLobby => crate::app::shell_lan::leaves_escape(frontend.lan.as_ref()),
             ScreenPage::NetworkSetup if !chooser_open => {
                 crate::app::input::multiplayer_setup::leaves_escape(
