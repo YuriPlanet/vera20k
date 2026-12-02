@@ -167,6 +167,11 @@ The sections follow the behavior chains of #3024.
 
 ### Combat target, order, fire and damage eligibility
 
+- #2985 (NPExt changelog item 77): a submerged `LandTargeting=1` unit refuses
+  a terrain object standing on land. Native T41 (`0x006FC7EB..0x006FC868`)
+  reads the land type only for a Cell target; a tree is an Object target and
+  its torpedo is `AG=yes`, so submarines and dolphins could force-attack shore
+  trees.
 - #2982 (NPExt changelog item 66): a garrison kill pays the shooter, not the
   next occupant in line. FireAt advances the building's fire index before its
   bullet kills (`0x006FF031..0x006FF085`), and Record_The_Kill's branch 4

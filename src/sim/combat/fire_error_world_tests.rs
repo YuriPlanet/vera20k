@@ -470,3 +470,84 @@ fn npatch_a_crashing_firer_or_target_is_illegal() {
     rules.set_npatch_fixes_for_test(false);
     assert_ne!(error(&rules, &sim), FireError::Illegal, "stock target gate");
 }
+
+/// NPATCH #2985 (NPExt changelog item 77): a submerged LandTargeting=1 unit
+/// refuses a terrain tree on land. Native T41's land refusal is Cell-only; a
+/// tree is an Object target and its torpedo is AG=yes, so it was admitted.
+#[test]
+fn npatch_a_submerged_unit_refuses_a_shore_tree() {
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=SUB\n\
+         [InfantryTypes]\n\
+         [TerrainTypes]\n0=TREE01\n\
+         [SUB]\nStrength=300\nArmor=light\nPrimary=Torpedo\nLandTargeting=1\n\
+         [Torpedo]\nDamage=50\nROF=30\nRange=6\nWarhead=AP\nProjectile=TorpedoP\n\
+         [TorpedoP]\nAG=yes\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [TREE01]\nStrength=50\n",
+    ))
+    .unwrap();
+    let cells = (0..16u16)
+        .flat_map(|ry| (0..16u16).map(move |rx| (rx, ry)))
+        .map(|(rx, ry)| crate::map::resolved_terrain::test_flat_cell(rx, ry))
+        .collect();
+    let mut sim = crate::sim::world::Simulation::new();
+    *sim.map.resolved_terrain =
+        Some(crate::map::resolved_terrain::ResolvedTerrainGrid::from_cells(16, 16, cells));
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    spawn(
+        &mut sim.substrate.entities,
+        1,
+        "SUB",
+        EntityCategory::Unit,
+        "Soviet",
+        (10, 10),
+    );
+    crate::sim::terrain_spawn::construct_terrain_objects(
+        &mut sim,
+        &[crate::map::overlay::TerrainObject {
+            rx: 12,
+            ry: 10,
+            name: "TREE01".into(),
+        }],
+        &rules,
+        false,
+    );
+    let tree = sim.terrain_objects.cell_index()[&(12, 10)];
+    *sim.interner = test_interner();
+    let error = |rules: &RuleSet, sim: &crate::sim::world::Simulation| {
+        crate::sim::combat::fire_error_world::FireSubject {
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            houses: &sim.houses,
+            terrain: sim.map.resolved_terrain.as_ref(),
+            overlays: sim.map.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
+            rules,
+            fog: None,
+            firer: sim.substrate.entities.get(1).unwrap(),
+            obj: rules.object("SUB").unwrap(),
+            target: Some(crate::sim::combat::TargetKind::Entity(tree)),
+            weapon_index: 0,
+        }
+        .fire_error(false)
+    };
+    use crate::sim::combat::fire_error::FireError;
+    assert_ne!(
+        error(&rules, &sim),
+        FireError::Illegal,
+        "stock admits the tree force-attack"
+    );
+    rules.set_npatch_fixes_for_test(true);
+    assert_eq!(
+        error(&rules, &sim),
+        FireError::Illegal,
+        "the shore tree is refused under NPatch"
+    );
+}

@@ -1213,6 +1213,19 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
         {
             return Illegal;
         }
+        // NPATCH (#2985, NPExt changelog item 77): a terrain tree is an
+        // Object target, so the Cell-only refusal never reached it and a
+        // submerged LandTargeting=1 unit shelled shore trees. Native T41 reads
+        // the cell's land type only for a Cell target.
+        if facts.npatch
+            && kind == FireTargetKind::Object
+            && query
+                .target_cell()
+                .is_some_and(|cell| cell.land_type != LAND_WATER && cell.land_type != LAND_BEACH)
+            && firer_type.land_targeting == 1
+        {
+            return Illegal;
+        }
         // NPatch (NPExt bug-fix changelog item 72, issue #2961): a
         // NavalTargeting=6 firer (Type `+0x600`; SelectNavalTargetingWeapon
         // @ 0x006F3820 answers -1 for it against every Techno on water)
