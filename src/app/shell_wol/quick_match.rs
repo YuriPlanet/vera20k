@@ -1969,10 +1969,11 @@ pub(super) fn mouse(
     strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
+    exit: &crate::app::process_exit::ProcessExit,
     sounds: &mut UiSounds,
     pressed: bool,
 ) -> Option<ClientStep> {
-    if shell_transition::blocks_shell_input(frontend) || sync(frontend, renderer).is_none() {
+    if shell_transition::blocks_shell_input(frontend, exit) || sync(frontend, renderer).is_none() {
         return None;
     }
     let events = leaf::pointer(

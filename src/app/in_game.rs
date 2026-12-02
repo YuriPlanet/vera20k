@@ -157,6 +157,7 @@ impl App {
             &state.strings,
             &mut state.audio,
             &mut state.persistence,
+            &state.startup,
         );
         state.match_state.match_presentation.options_page_category = None;
         state.match_state.match_presentation.in_game_menu =
@@ -433,6 +434,7 @@ impl App {
         strings: &mut Strings,
         audio: &mut AppAudioRuntime,
         persistence: &mut PersistenceState,
+        startup: &crate::app::startup::Startup,
     ) {
         use crate::ui::pause_menu::InGameMenuState;
 
@@ -448,6 +450,7 @@ impl App {
                 strings,
                 audio,
                 persistence,
+                startup,
             ) || crate::app::input::pause_menu::back_from_options(
                 &mut match_state.match_presentation,
             ))
@@ -463,6 +466,7 @@ impl App {
             strings,
             audio,
             persistence,
+            startup,
             current.on_escape(),
         );
     }
@@ -485,6 +489,7 @@ impl App {
         strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &mut PersistenceState,
+        startup: &crate::app::startup::Startup,
         next: crate::ui::pause_menu::InGameMenuState,
     ) {
         use crate::ui::pause_menu::InGameMenuState;
@@ -506,6 +511,7 @@ impl App {
                 strings,
                 audio,
                 persistence,
+                startup,
             );
         }
         if !next.is_open() {
@@ -592,6 +598,7 @@ impl App {
                 frontend,
                 match_state,
                 strings,
+                startup,
                 audio.launcher_audio_available(),
                 &persistence.options_profile,
             );
@@ -678,6 +685,7 @@ impl App {
         strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &mut PersistenceState,
+        startup: &crate::app::startup::Startup,
         outcome: crate::ui::pause_menu::ModalOutcome,
     ) {
         use crate::ui::pause_menu::ModalOutcome;
@@ -692,6 +700,7 @@ impl App {
                 strings,
                 audio,
                 persistence,
+                startup,
                 next,
             ),
             ModalOutcome::LeaveMatch { destruct } => {
@@ -708,6 +717,7 @@ impl App {
                     strings,
                     audio,
                     persistence,
+                    startup,
                 )
             }
             ModalOutcome::Observe => {
@@ -725,6 +735,7 @@ impl App {
                     strings,
                     audio,
                     persistence,
+                    startup,
                     crate::ui::pause_menu::InGameMenuState::Closed,
                 );
             }
@@ -741,6 +752,7 @@ impl App {
                     strings,
                     audio,
                     persistence,
+                    startup,
                     crate::ui::pause_menu::InGameMenuState::Closed,
                 );
             }
@@ -785,6 +797,7 @@ impl App {
         strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &mut PersistenceState,
+        startup: &crate::app::startup::Startup,
     ) {
         // The result is already decided and only its commander clip is left.
         // Leaving now cuts that clip: the card, the theme and the score page
@@ -817,6 +830,7 @@ impl App {
                 strings,
                 audio,
                 persistence,
+                startup,
                 crate::ui::pause_menu::InGameMenuState::Closed,
             );
             return;
@@ -857,6 +871,7 @@ impl App {
             strings,
             audio,
             persistence,
+            startup,
             crate::ui::pause_menu::InGameMenuState::Closed,
         );
     }
@@ -1054,8 +1069,8 @@ impl App {
     /// owns its result dialogs, the second reports through cncnet, the third
     /// has `CooperativeResult`.
     fn aborted_score_destination(
-        frontend: &mut crate::app::frontend::state::FrontendState,
-        match_state: &crate::app::match_runtime::state::MatchState,
+        frontend: &crate::app::frontend::state::FrontendState,
+        match_state: &mut crate::app::match_runtime::state::MatchState,
         process_assets: &crate::app::process_assets::ProcessAssets,
         strings: &crate::app::strings::Strings,
         options_profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
@@ -1073,7 +1088,7 @@ impl App {
         }
         // The page numbers itself from this counter, and the natural exit
         // increments before it builds the model.
-        frontend.finished_game_count = frontend.finished_game_count.saturating_add(1);
+        match_state.session.finish_game();
         log::info!("Abort Mission: the score page follows ({elapsed_seconds} s played)");
         Some(
             crate::app::match_runtime::scenario_exit::ScenarioExitDestination::Score {

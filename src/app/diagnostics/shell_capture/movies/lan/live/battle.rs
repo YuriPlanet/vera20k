@@ -332,6 +332,7 @@ impl BattleOpening {
                         &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
+                        &state.startup,
                         "GAPOWR",
                         false,
                     )?;
@@ -355,6 +356,7 @@ impl BattleOpening {
                         &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
+                        &state.startup,
                         "GAPOWR",
                         true,
                     )?;
@@ -398,6 +400,7 @@ impl BattleOpening {
                         &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
+                        &state.startup,
                         "GAPOWR",
                         false,
                     )?;
@@ -423,6 +426,7 @@ impl BattleOpening {
                         &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
+                        &state.startup,
                         "GAPOWR",
                         true,
                     )?;
@@ -444,6 +448,7 @@ impl BattleOpening {
                         &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
+                        &state.startup,
                         "GAPOWR",
                         true,
                     )?;
@@ -469,6 +474,7 @@ impl BattleOpening {
                         &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
+                        &state.startup,
                         "GAPOWR",
                         false,
                     )?;
@@ -495,6 +501,7 @@ impl BattleOpening {
                         &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
+                        &state.startup,
                         "GAPOWR",
                         false,
                     )?;
@@ -558,6 +565,7 @@ impl BattleOpening {
                         &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
+                        &state.startup,
                         "GAPILE",
                         false,
                     )?;
@@ -592,6 +600,7 @@ impl BattleOpening {
                         &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
+                        &state.startup,
                         "GAPILE",
                         false,
                     )?;
@@ -697,6 +706,7 @@ impl BattleOpening {
                         &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
+                        &state.startup,
                         "E1",
                         false,
                     )?;
@@ -723,6 +733,7 @@ impl BattleOpening {
                         &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
+                        &state.startup,
                         "E1",
                         false,
                     )?;
@@ -965,6 +976,7 @@ impl BattleOpening {
                         &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
+                        &state.startup,
                         "E1",
                         false,
                     )?;
@@ -992,6 +1004,7 @@ impl BattleOpening {
                     &state.strings,
                     &mut state.audio,
                     &mut state.persistence,
+                    &state.startup,
                     "E1",
                     false,
                 )?;
@@ -3985,6 +3998,7 @@ fn cameo(
     strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
+    startup: &crate::app::startup::Startup,
     type_id: &str,
     right: bool,
 ) -> Result<()> {
@@ -4015,6 +4029,7 @@ fn cameo(
         strings,
         audio,
         persistence,
+        startup,
         SidebarAction::CameoPress {
             type_id: type_id.into(),
             right,

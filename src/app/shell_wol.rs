@@ -664,6 +664,7 @@ pub(crate) fn reenter_after_match(state: &mut AppState) {
         &mut state.frontend,
         &mut state.match_state,
         &mut state.process_assets,
+        &state.random,
         crate::app::match_runtime::session::SessionMode::Wol,
     ) {
         return;
@@ -1081,6 +1082,7 @@ impl App {
                         &state.strings,
                         &state.renderer,
                         &state.persistence.options_profile,
+                        &state.exit,
                         &mut sounds,
                         pressed,
                     );

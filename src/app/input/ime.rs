@@ -153,6 +153,7 @@ fn target(state: &AppState) -> Option<(ImeTarget, RectPx)> {
             &state.process_assets,
             &state.strings,
             &state.persistence,
+            &state.exit,
         )
     }
     #[cfg(target_os = "android")]
@@ -171,6 +172,7 @@ fn edit_target(
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
     persistence: &crate::app::persistence::PersistenceState,
+    exit: &crate::app::process_exit::ProcessExit,
 ) -> Option<(ImeTarget, RectPx)> {
     use crate::app::input::precedence::{InputLayer, ScreenPage};
     use crate::app::{App, GameScreen};
@@ -193,6 +195,7 @@ fn edit_target(
             frontend,
             match_state,
             persistence,
+            exit,
         ) {
             InputLayer::Screen(ScreenPage::LoadSavedGame) => (
                 ImeTarget::MainMenuConversionName,
@@ -242,7 +245,7 @@ fn edit_target(
         ),
         (
             ImeTarget::LanLobbyChat,
-            crate::app::shell_lan::ime_chat_rect(&renderer.gpu, frontend),
+            crate::app::shell_lan::ime_chat_rect(&renderer.gpu, frontend, exit),
         ),
         (
             ImeTarget::SetupChat,
@@ -252,11 +255,12 @@ fn edit_target(
                 match_state,
                 process_assets,
                 strings,
+                exit,
             ),
         ),
         (
             ImeTarget::WolLobbyEdit,
-            crate::app::shell_wol::lobby::ime_edit_rect(frontend, &renderer.gpu),
+            crate::app::shell_wol::lobby::ime_edit_rect(frontend, exit, &renderer.gpu),
         ),
         (
             ImeTarget::ChooseMapSearch,
@@ -266,6 +270,7 @@ fn edit_target(
                 frontend,
                 match_state,
                 persistence,
+                exit,
             ),
         ),
     ]
@@ -424,6 +429,7 @@ fn gui_screen(state: &AppState) -> Option<(GuiScreen, &vera20k_gui::Gui)> {
         &state.frontend,
         &state.match_state,
         &state.persistence,
+        &state.exit,
     ) {
         InputLayer::Screen(ScreenPage::LanLobby) => Some((GuiScreen::LanLobby, shell.gui())),
         InputLayer::Screen(ScreenPage::NetworkSetup | ScreenPage::Skirmish) if chooser => {
@@ -567,7 +573,7 @@ fn gui_armed(state: &AppState) -> bool {
 fn lobby_shows(state: &AppState) -> bool {
     crate::app::App::wol_page_is_lobby(state.frontend.wol.as_ref())
         && !crate::app::shell_wol::page::open(state.frontend.wol.as_ref())
-        && !crate::app::frontend::shell_transition::blocks_shell_input(&state.frontend)
+        && !crate::app::frontend::shell_transition::blocks_shell_input(&state.frontend, &state.exit)
 }
 
 /// Android: one typed character, or Backspace, into the focused GUI page's
@@ -625,6 +631,7 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
                     &mut state.match_state,
                     &mut state.process_assets,
                     &state.strings,
+                    &mut state.random,
                     &mut sounds,
                     code,
                     text,
@@ -650,6 +657,7 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
                         &mut state.frontend,
                         &state.match_state,
                         &state.persistence,
+                        &state.exit,
                         text,
                     );
                 }
@@ -861,6 +869,7 @@ fn commit(state: &mut AppState, text: &str) {
                 &mut state.frontend,
                 &state.match_state,
                 &state.persistence,
+                &state.exit,
                 text,
             );
         }

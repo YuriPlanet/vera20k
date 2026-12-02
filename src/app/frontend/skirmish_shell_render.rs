@@ -436,6 +436,7 @@ fn render_skirmish_shell_with_atlas(
         &mut state.frontend,
         &mut state.match_state.sim_runtime,
         &mut state.process_assets,
+        &state.random,
     );
     if let Some(step) = step {
         crate::app::App::apply_step(state, step);

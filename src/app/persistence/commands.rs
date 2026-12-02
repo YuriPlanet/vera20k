@@ -583,6 +583,7 @@ pub(crate) fn pump_saved_game_load(state: &mut AppState) -> Option<bool> {
             &state.strings,
             &mut state.audio,
             &mut state.persistence,
+            &state.startup,
             path,
             result,
         );
@@ -665,7 +666,7 @@ fn restore_save_file(
                     .sim_runtime
                     .runtime()
                     .map(|runtime| &runtime.simulation),
-                frontend_main: &state.frontend.frontend_main_rng,
+                frontend_main: state.random.main(),
                 rules_owner,
                 tile_cache: &state.process_assets.tile_variant_selector_cache,
                 lighting: &state.match_state.match_presentation.lighting,

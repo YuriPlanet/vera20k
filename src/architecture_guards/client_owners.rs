@@ -201,7 +201,7 @@ const APP_STATE_TAKERS: &[(&str, usize)] = &[
     ("app/diagnostics/tactical_capture/session.rs", 4),
     ("app/frame.rs", 5),
     ("app/frontend/skirmish_shell_render.rs", 3),
-    ("app/frontend/status_screen.rs", 2),
+    ("app/frontend/status_screen.rs", 1),
     ("app/graphics_lost.rs", 2),
     ("app/graphics_recovery.rs", 7),
     ("app/handler.rs", 23),
@@ -453,6 +453,7 @@ struct Why(&'static str, &'static str);
 #[rustfmt::skip]
 const KEPT_CELLS: &[(&str, usize, Why)] = &[
     ("app/frontend/skirmish_shell_render/text.rs", 1, FN_CALLBACK),
+    ("app/graphics_recovery.rs", 4, BROWSER_GPU),
     ("app/initialize.rs", 5, BROWSER_GPU),
     ("app/loading/init.rs", 1, FN_CALLBACK),
     ("app/presentation/health_templates.rs", 6, THREAD_SCRATCH),
@@ -477,7 +478,6 @@ const CELLS_TO_REMOVE: &[(&str, usize, Why)] = &[
     ("app/diagnostics/performance_overlay.rs", 3, SHARED_DRAW),
     ("app/frontend/skirmish_shell_render/preview.rs", 6, PAINT_STATE),
     ("app/frontend/state.rs", 1, PAINT_STATE),
-    ("app/graphics_recovery.rs", 7, GPU_RECOVERY),
     ("app/input/chat.rs", 3, OWNERLESS),
     ("app/input/ferry.rs", 2, KEPT_ANSWER),
     ("app/input/guard_zone.rs", 2, KEPT_ANSWER),
@@ -589,11 +589,6 @@ const SIM_HOST: Why = Why(
     "the answers `home_answer` keeps and the snapshot costs are cells because draws hold the \
      host through `&`; the presentation frame's `OnceCell`, captured on its first read after a \
      write, stays",
-);
-const GPU_RECOVERY: Why = Why(
-    "GPU_RECOVERY",
-    "the recovery's state is a thread-local instead of its owner's; the pending device, which \
-     the browser's async GPU request shares by `Rc`, stays",
 );
 
 /// The kinds a client `static` is pinned by, besides `static mut` and
@@ -794,6 +789,7 @@ const PLAY_STATE: Why = Why(
 #[rustfmt::skip]
 const CLIENT_OWNERS: &[(&str, &str)] = &[
     ("app/audio_runtime.rs", "AppAudioRuntime"),
+    ("app/device_loss.rs", "DeviceLoss"),
     ("app/diagnostics/state.rs", "DiagnosticsState"),
     ("app/frontend/state.rs", "FrontendState"),
     ("app/input/state.rs", "MatchInputState"),
@@ -804,7 +800,10 @@ const CLIENT_OWNERS: &[(&str, &str)] = &[
     ("app/persistence/options_profile.rs", "RetailOptionsProfile"),
     ("app/presentation/state.rs", "MatchPresentationState"),
     ("app/process_assets.rs", "ProcessAssets"),
+    ("app/process_exit.rs", "ProcessExit"),
+    ("app/process_random.rs", "ProcessRandom"),
     ("app/renderer_state.rs", "RendererState"),
+    ("app/startup.rs", "Startup"),
     ("app/state/platform.rs", "PlatformState"),
     ("app/strings.rs", "Strings"),
     ("ui/skirmish_shell/state/player_name.rs", "SkirmishShellState"),
@@ -895,20 +894,16 @@ fn client_owner_slots_are_owner_types_or_pinned_open() {
 /// owner: (struct, field), sorted.
 #[rustfmt::skip]
 const OPEN_SLOTS: &[(&str, &str)] = &[
-    ("FrontendState", "browser_exit_pending"),
     ("FrontendState", "campaign_art"),
     ("FrontendState", "campaign_score_art"),
     ("FrontendState", "campaign_score_page"),
-    ("FrontendState", "campaign_speed_control"),
     ("FrontendState", "choose_map_last_mode_row"),
     ("FrontendState", "coop_score_page"),
     ("FrontendState", "credits_roll"),
     ("FrontendState", "external_launch"),
     ("FrontendState", "external_launch_error"),
     ("FrontendState", "external_progress"),
-    ("FrontendState", "finished_game_count"),
     ("FrontendState", "frontend_rules"),
-    ("FrontendState", "graphics_lost"),
     ("FrontendState", "keyboard_dialog"),
     ("FrontendState", "lan"),
     ("FrontendState", "load_saved_game"),
@@ -923,8 +918,6 @@ const OPEN_SLOTS: &[(&str, &str)] = &[
     ("FrontendState", "movie_list_selection"),
     ("FrontendState", "multiplayer_setup"),
     ("FrontendState", "native_shell_ui"),
-    ("FrontendState", "network_goodbye_deadline"),
-    ("FrontendState", "next_match_correlation"),
     ("FrontendState", "options_reopen_at"),
     ("FrontendState", "panel_statics"),
     ("FrontendState", "room_limits"),
@@ -940,10 +933,6 @@ const OPEN_SLOTS: &[(&str, &str)] = &[
     ("FrontendState", "skirmish_preview_texture"),
     ("FrontendState", "skirmish_shell_chrome"),
     ("FrontendState", "skirmish_shell_state"),
-    ("FrontendState", "startup_files"),
-    ("FrontendState", "startup_intro_pending"),
-    ("FrontendState", "startup_rng_seed"),
-    ("FrontendState", "status_screen_drawn"),
     ("FrontendState", "wide_menus"),
     ("FrontendState", "wol"),
     ("FrontendState", "wol_account"),

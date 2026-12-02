@@ -449,6 +449,20 @@ fn process_start_is_campaign_with_no_participants() {
 }
 
 #[test]
+fn process_start_counts_no_games_and_hands_out_correlation_one_first() {
+    let mut session = MatchSession::default();
+    assert_eq!(session.finished_games(), 0);
+    let first = session
+        .next_match_correlation()
+        .expect("zero stays reserved");
+    let second = session.next_match_correlation().expect("the next identity");
+    assert_eq!((first.get(), second.get()), (1, 2));
+    session.finish_game();
+    session.finish_game();
+    assert_eq!(session.finished_games(), 2, "the score screen's `Game: n`");
+}
+
+#[test]
 fn offline_skirmish_launch_seats_the_local_player_as_host() {
     let mut session = MatchSession::default();
     session.begin_offline(SessionMode::Skirmish, Some("Commander".to_owned()));

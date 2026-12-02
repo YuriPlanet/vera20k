@@ -632,6 +632,7 @@ pub(crate) fn apply_sidebar_action(
     strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
+    startup: &crate::app::startup::Startup,
     action: SidebarAction,
 ) {
     apply_sidebar_action_inner(
@@ -644,6 +645,7 @@ pub(crate) fn apply_sidebar_action(
         strings,
         audio,
         persistence,
+        startup,
         action,
     );
     super::commands::reconcile_paid_super_weapon_cursor(match_state);
@@ -659,6 +661,7 @@ fn apply_sidebar_action_inner(
     strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
+    startup: &crate::app::startup::Startup,
     action: SidebarAction,
 ) {
     if crate::app::input::campaign_input::is_locked(match_state) {
@@ -678,6 +681,7 @@ fn apply_sidebar_action_inner(
             strings,
             audio,
             persistence,
+            startup,
         ),
         SidebarAction::OpenDiplomacy => crate::app::input::diplomacy::open(
             platform,
@@ -688,6 +692,7 @@ fn apply_sidebar_action_inner(
             strings,
             audio,
             persistence,
+            startup,
             crate::app::input::diplomacy::DiplomacyRequest::SidebarButton,
         ),
         SidebarAction::SelectTab(tab) => {

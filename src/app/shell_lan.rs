@@ -244,6 +244,7 @@ impl App {
         strings: &Strings,
         sfx_player: &mut Option<SfxPlayer>,
         options_profile: &mut crate::app::persistence::options_profile::RetailOptionsProfile,
+        random: &crate::app::process_random::ProcessRandom,
     ) {
         crate::app::shell_main_menu::clear_typed_codes_for_network_session(
             &mut frontend.main_menu_shell_state,
@@ -253,6 +254,7 @@ impl App {
             frontend,
             match_state,
             process_assets,
+            random,
             crate::app::match_runtime::session::SessionMode::Lan,
         ) {
             return;
@@ -323,6 +325,7 @@ impl App {
             &state.strings,
             &mut state.audio.sfx_player,
             &mut state.persistence.options_profile,
+            &state.random,
         );
         if state.frontend.lan.is_none() {
             return;
@@ -1236,7 +1239,9 @@ pub(crate) fn leaves_escape(lan: Option<&LanShellRuntime>) -> bool {
 }
 
 pub(crate) fn key(state: &mut AppState, event: &KeyEvent) {
-    if event.state.is_pressed() && !shell_transition::blocks_shell_input(&state.frontend) {
+    if event.state.is_pressed()
+        && !shell_transition::blocks_shell_input(&state.frontend, &state.exit)
+    {
         let code = match event.physical_key {
             PhysicalKey::Code(code) => Some(code),
             _ => None,
@@ -1252,10 +1257,11 @@ pub(crate) fn key(state: &mut AppState, event: &KeyEvent) {
 pub(crate) fn ime_chat_rect(
     gpu: &GpuContext,
     frontend: &FrontendState,
+    exit: &crate::app::process_exit::ProcessExit,
 ) -> Option<crate::ui::shell::geom::RectPx> {
     let routed = frontend.screen == crate::ui::game_screen::GameScreen::MainMenu
         && frontend.shell_route == ShellRoute::LanLobby
-        && !shell_transition::blocks_shell_input(frontend);
+        && !shell_transition::blocks_shell_input(frontend, exit);
     let chat = frontend.shell_controller.focused_control(PAGE.dialog) == Some(CHAT);
     frontend
         .lan
@@ -1445,7 +1451,9 @@ pub(crate) fn cursor_moved(state: &mut AppState) {
 }
 
 pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
-    if button != MouseButton::Left || shell_transition::blocks_shell_input(&state.frontend) {
+    if button != MouseButton::Left
+        || shell_transition::blocks_shell_input(&state.frontend, &state.exit)
+    {
         return;
     }
     sync_gui(&state.renderer, &mut state.frontend);

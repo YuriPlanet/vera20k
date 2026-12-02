@@ -713,7 +713,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         .match_state
         .sim_runtime
         .install(incoming.map(|(mut simulation, rules)| {
-            simulation.install_fresh_process_main(&state.frontend.frontend_main_rng);
+            simulation.install_fresh_process_main(state.random.main());
             simulation.publish_scenario_started();
             simulation.batch_path_searches();
             simulation.batch_target_scans();

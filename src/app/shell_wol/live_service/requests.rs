@@ -414,6 +414,7 @@ pub(super) fn options(
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    random: &crate::app::process_random::ProcessRandom,
 ) -> Result<wire::Options> {
     let session = &match_state.session;
     let mut launch = session
@@ -469,7 +470,7 @@ pub(super) fn options(
             })
             .flatten(),
         seed: Some(crate::app::shell_network_setup::resident_seed(
-            frontend.startup_rng_seed,
+            random.startup_seed(),
             &match_state.sim_runtime,
         )),
         // Only a host's VERA room has one; a guest publishes no options.
@@ -620,7 +621,8 @@ pub(super) fn poll_start_preparation(
             &state.frontend,
             state.platform.game_config(),
             &state.match_state,
-            &state.process_assets
+            &state.process_assets,
+            &state.random,
         )?)? == start.options,
         "prepared options changed"
     );
@@ -656,6 +658,7 @@ pub(super) fn request_setup(
                 state.platform.game_config(),
                 &state.match_state,
                 &state.process_assets,
+                &state.random,
             )?);
         }
         NetworkSetupRequest::PlayerChoices {
@@ -773,6 +776,7 @@ pub(super) fn request_setup(
                     state.platform.game_config(),
                     &state.match_state,
                     &state.process_assets,
+                    &state.random,
                 )?)?;
                 let revision = (service.room.accepted_options.as_ref() == Some(&snapshot))
                     .then_some(service.revision);

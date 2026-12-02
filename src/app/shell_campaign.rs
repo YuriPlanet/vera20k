@@ -485,7 +485,7 @@ impl App {
                     )?,
                     profile.difficulty,
                     CampaignLaunchOptions::for_speed_control(
-                        state.frontend.campaign_speed_control,
+                        state.startup.campaign_speed_control(),
                         profile.game_speed,
                     ),
                 ),
@@ -493,7 +493,7 @@ impl App {
                     index,
                     profile.difficulty,
                     CampaignLaunchOptions::for_speed_control(
-                        state.frontend.campaign_speed_control,
+                        state.startup.campaign_speed_control(),
                         profile.game_speed,
                     ),
                 ),

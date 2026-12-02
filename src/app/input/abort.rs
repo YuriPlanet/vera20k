@@ -134,6 +134,7 @@ pub(super) fn pointer(
     strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
+    startup: &crate::app::startup::Startup,
     down: Option<bool>,
 ) {
     let Some(layout) = current_abort_layout(platform, renderer, frontend, match_state, persistence)
@@ -175,6 +176,7 @@ pub(super) fn pointer(
                 strings,
                 audio,
                 persistence,
+                startup,
                 button,
             );
         }
@@ -193,6 +195,7 @@ pub(crate) fn activate(
     strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
+    startup: &crate::app::startup::Startup,
     button: AbortButton,
 ) {
     let Some(layout) = current_abort_layout(platform, renderer, frontend, match_state, persistence)
@@ -217,6 +220,7 @@ pub(crate) fn activate(
         strings,
         audio,
         persistence,
+        startup,
         resolve_abort_action(action),
     );
 }

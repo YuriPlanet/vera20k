@@ -256,6 +256,7 @@ impl App {
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
         strings: &Strings,
+        random: &crate::app::process_random::ProcessRandom,
         file: &SavedSeedFile,
         use_map: bool,
     ) {
@@ -323,6 +324,7 @@ impl App {
             frontend,
             match_state,
             process_assets,
+            random,
             &options,
             use_map,
         ) && let Some(modal) = frontend
@@ -341,6 +343,7 @@ impl App {
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
         strings: &Strings,
+        random: &mut crate::app::process_random::ProcessRandom,
         outcome: SavedSeedOutcome,
     ) {
         match outcome {
@@ -354,6 +357,7 @@ impl App {
                 match_state,
                 process_assets,
                 strings,
+                random,
                 &file_name,
                 false,
             ),
@@ -398,11 +402,9 @@ impl App {
                     return;
                 };
                 let assets = process_assets.manager();
-                match saved_seeds::allocate_seed_file_name(
-                    &dir,
-                    &mut frontend.legacy_crt_rng,
-                    |name| assets.is_some_and(|assets| assets.contains(name)),
-                ) {
+                match saved_seeds::allocate_seed_file_name(&dir, random.crt_mut(), |name| {
+                    assets.is_some_and(|assets| assets.contains(name))
+                }) {
                     Ok(file_name) => Self::finish_saved_seed_write(
                         game_config,
                         renderer,
@@ -447,6 +449,7 @@ impl App {
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
         strings: &Strings,
+        random: &mut crate::app::process_random::ProcessRandom,
         sounds: &mut UiSounds,
         results: Vec<BrowserInputResult<SavedSeedFile>>,
     ) {
@@ -459,6 +462,7 @@ impl App {
                     match_state,
                     process_assets,
                     strings,
+                    random,
                     outcome,
                 ),
                 BrowserInputResult::PromptAnswer(answer) => Self::resolve_saved_seed_prompt(
@@ -480,6 +484,7 @@ impl App {
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
         strings: &Strings,
+        random: &mut crate::app::process_random::ProcessRandom,
         sounds: &mut UiSounds,
         code: Option<KeyCode>,
         text: Option<&str>,
@@ -493,6 +498,7 @@ impl App {
                 match_state,
                 process_assets,
                 strings,
+                random,
                 sounds,
                 results,
             );
@@ -508,6 +514,7 @@ impl App {
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
         strings: &Strings,
+        random: &mut crate::app::process_random::ProcessRandom,
         sounds: &mut UiSounds,
         down: Option<bool>,
     ) -> bool {
@@ -528,6 +535,7 @@ impl App {
                 match_state,
                 process_assets,
                 strings,
+                random,
                 sounds,
                 results,
             );
@@ -544,6 +552,7 @@ impl App {
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
         strings: &Strings,
+        random: &mut crate::app::process_random::ProcessRandom,
         sounds: &mut UiSounds,
         pointer_moved: bool,
     ) {
@@ -555,6 +564,7 @@ impl App {
                 match_state,
                 process_assets,
                 strings,
+                random,
                 sounds,
                 None,
             );

@@ -170,6 +170,7 @@ pub(super) fn apply(
     strings: &mut Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
+    startup: &crate::app::startup::Startup,
     id: u16,
     right: bool,
 ) -> bool {
@@ -223,6 +224,7 @@ pub(super) fn apply(
         strings,
         audio,
         persistence,
+        startup,
         (id - 0xD6) as usize,
         right,
     );

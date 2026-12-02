@@ -942,6 +942,7 @@ impl SkirmishCapture {
                 &mut state.match_state,
                 &mut state.process_assets,
                 &state.strings,
+                &mut state.random,
                 &mut sounds,
                 Some(true),
             );
@@ -952,6 +953,7 @@ impl SkirmishCapture {
                 &mut state.match_state,
                 &mut state.process_assets,
                 &state.strings,
+                &mut state.random,
                 &mut sounds,
                 Some(false),
             );
@@ -1010,6 +1012,7 @@ impl SkirmishCapture {
                 &mut state.match_state,
                 &mut state.process_assets,
                 &state.strings,
+                &state.random,
                 &mut sounds,
             );
             play_ui_sounds(
@@ -1086,6 +1089,7 @@ impl SkirmishCapture {
                 &mut state.match_state,
                 &mut state.process_assets,
                 &state.strings,
+                &state.random,
                 &mut sounds,
             );
             play_ui_sounds(
@@ -1674,6 +1678,7 @@ impl SkirmishCapture {
                             &mut state.match_state,
                             &mut state.process_assets,
                             &state.strings,
+                            &state.random,
                             &mut sounds,
                         );
                         play_ui_sounds(
@@ -1734,6 +1739,7 @@ impl SkirmishCapture {
                             &mut state.match_state,
                             &mut state.process_assets,
                             &state.strings,
+                            &state.random,
                             &mut sounds,
                         );
                         play_ui_sounds(
@@ -1866,6 +1872,7 @@ impl SkirmishCapture {
                         &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
+                        &state.startup,
                         crate::ui::shell::abort::AbortButton::Leave,
                     );
                     self.route.push(json!({"screen": "in game", "frame": frame,

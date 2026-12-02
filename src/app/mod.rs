@@ -62,6 +62,7 @@ pub(crate) mod commander_feedback;
 mod cooperative_round;
 #[cfg(feature = "debug-tools")]
 pub(crate) mod debug_tools;
+mod device_loss;
 pub(crate) mod diagnostics;
 #[cfg(target_os = "macos")]
 pub(crate) mod quit_guard;
@@ -119,6 +120,8 @@ pub(crate) mod os_clipboard;
 pub(crate) mod phobos_version;
 pub(crate) mod presentation;
 pub(crate) mod process_assets;
+mod process_exit;
+mod process_random;
 #[cfg(any(feature = "telemetry-dashboard", feature = "perf"))]
 pub(crate) mod process_stats;
 pub(crate) mod radar_movie;
@@ -152,6 +155,7 @@ pub(crate) mod sidebar_projection;
 mod sidebar_projection_tests;
 pub(crate) mod spawn_frame_cost;
 pub(crate) mod spawn_probe;
+mod startup;
 mod state;
 pub(crate) mod strings;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]

@@ -1,10 +1,10 @@
 //! Application orchestration through explicit state owners.
 //!
 //! Platform, renderer, diagnostics, frontend, match, process assets, strings,
-//! audio and persistence each own their state and lifecycle. AppState
-//! coordinates these owners; match-scoped input and presentation live inside
-//! MatchState. The architecture guards keep unrelated flat fields from
-//! returning.
+//! audio, persistence, the process's random sources, startup, exit and device
+//! loss each own their state and lifecycle. AppState coordinates these owners;
+//! match-scoped input and presentation live inside MatchState. The
+//! architecture guards keep unrelated flat fields from returning.
 
 use super::OverlayTypeRegistry;
 use crate::app::shell_route::ShellRoute;
@@ -39,6 +39,14 @@ pub(crate) struct AppState {
     pub(crate) audio: crate::app::audio_runtime::AppAudioRuntime,
     /// Save repository, cached listing, and last save/load metadata.
     pub(crate) persistence: crate::app::persistence::PersistenceState,
+    /// The process's random sources outside the simulation.
+    pub(crate) random: crate::app::process_random::ProcessRandom,
+    /// The start-up splash and intro, and the status card.
+    pub(crate) startup: crate::app::startup::Startup,
+    /// The process's exit while it waits on the network.
+    pub(crate) exit: crate::app::process_exit::ProcessExit,
+    /// What the process does about a lost graphics device.
+    pub(crate) device_loss: crate::app::device_loss::DeviceLoss,
 }
 
 /// Drop app-owned scenario-exit runtime and failure modal after a successful world replacement.
@@ -156,12 +164,14 @@ pub(crate) fn main_menu_at_rest(
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
     persistence: &crate::app::persistence::PersistenceState,
+    startup: &crate::app::startup::Startup,
+    exit: &crate::app::process_exit::ProcessExit,
 ) -> bool {
     use crate::app::input::precedence::{InputLayer, ScreenPage, input_layer};
-    input_layer(platform, renderer, frontend, match_state, persistence)
+    input_layer(platform, renderer, frontend, match_state, persistence, exit)
         == InputLayer::Screen(ScreenPage::MainMenu)
         && frontend.shell_route == ShellRoute::MainMenu
-        && frontend.startup_splash.is_none()
+        && !startup.shows_splash()
         && !frontend.main_menu_dialog_open()
 }
 

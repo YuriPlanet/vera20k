@@ -406,6 +406,7 @@ pub(crate) fn open(
     strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
+    startup: &crate::app::startup::Startup,
     parent: KeyboardParent,
 ) {
     if parent == KeyboardParent::GameControls {
@@ -421,6 +422,7 @@ pub(crate) fn open(
             strings,
             audio,
             persistence,
+            startup,
             crate::ui::pause_menu::InGameMenuState::Keyboard,
         );
     }
@@ -556,6 +558,7 @@ fn close(state: &mut AppState, exit: KeyboardExit) {
                     &state.strings,
                     &mut state.audio,
                     &mut state.persistence,
+                    &state.startup,
                     exit,
                 )
             },
@@ -570,6 +573,7 @@ fn close(state: &mut AppState, exit: KeyboardExit) {
             &state.strings,
             &mut state.audio,
             &mut state.persistence,
+            &state.startup,
             exit,
         );
     }
@@ -585,6 +589,7 @@ pub(crate) fn commit_close(
     strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
+    startup: &crate::app::startup::Startup,
     exit: KeyboardExit,
 ) {
     let Some(dialog) = frontend.keyboard_dialog.take() else {
@@ -628,6 +633,7 @@ pub(crate) fn commit_close(
             strings,
             audio,
             persistence,
+            startup,
             crate::ui::pause_menu::InGameMenuState::Menu,
         ),
     }
