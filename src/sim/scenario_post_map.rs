@@ -254,6 +254,7 @@ impl Simulation {
                 }
             }
             self.ally_special_house_with_every_house(&input);
+            self.apply_call_follow_ups(input.rules, &mut FrameEffects::default());
             self.apply_post_map_step_follow_ups(input.rules);
         }
 
@@ -375,6 +376,7 @@ impl Simulation {
         // ReadScenario684B45..684B53, after 684C30 and before the initial
         // Techno capture: the WOL clan alliances.
         self.apply_squad_alliances(input.rules, Some(input.overlay_registry));
+        self.apply_call_follow_ups(input.rules, &mut FrameEffects::default());
         self.apply_post_map_step_follow_ups(input.rules);
 
         // ReadScenario684ACE completes684C30 before684C05..684C1B captures
@@ -548,7 +550,6 @@ impl Simulation {
                     &mut FrameEffects::default(),
                     false,
                 );
-                self.apply_call_follow_ups(input.rules, &mut FrameEffects::default());
                 make_ally(
                     self.playfield_bounds(),
                     self.playfield_size_height(),
@@ -575,7 +576,6 @@ impl Simulation {
                     &mut FrameEffects::default(),
                     false,
                 );
-                self.apply_call_follow_ups(input.rules, &mut FrameEffects::default());
             }
         }
         self.object_placement_scope.close(bracket);

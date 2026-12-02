@@ -34,7 +34,6 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameChannel;
-use crate::sim::world::FrameEffects;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
 use crate::sim::world::WorldMap;
@@ -55,6 +54,9 @@ impl Simulation {
     /// mission to queue ([`Self::foot_assign_target_command`]). `target` and
     /// `destination` are the event's tokens, which it stores for an
     /// attack-move; no other mission reads them.
+    ///
+    /// It leaves no notes: the team removal takes no idle entry and the radio
+    /// Break leaves none.
     pub(crate) fn begin_megamission_retask(
         &mut self,
         id: u64,
@@ -62,7 +64,6 @@ impl Simulation {
         target: Option<crate::sim::combat::TargetKind>,
         destination: Option<crate::sim::combat::TargetKind>,
         rules: &crate::rules::ruleset::RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> MissionType {
         let Some(entity) = self.substrate.entities.get(id) else {
             return mission;
@@ -124,7 +125,6 @@ impl Simulation {
                 id,
                 true,
             );
-            self.apply_call_follow_ups(rules, frame_effects);
         }
         foot_assign_target_command(
             &mut self.substrate,
@@ -369,6 +369,12 @@ impl Simulation {
     /// blocked step or by the retaliation at 0x00702B41, then retasked, then
     /// losing its new target, marched back to the destination the player had
     /// cancelled or re-latched the cancelled target.
+    ///
+    /// The Slave Manager reset's notes (`0x004C73E1..0x004C73EA`: each slave's
+    /// ResetOrdersToGuard) wait for the caller, which applies them right after
+    /// the call. Sim-scale deviation (native resets the slaves before the
+    /// actor's archive and navigation clears, `0x004C7448..0x004C7453`): the
+    /// notes write only the slaves and the clears only the actor.
     pub(crate) fn queue_megamission(
         &mut self,
         id: u64,
@@ -376,10 +382,8 @@ impl Simulation {
         target: Option<crate::sim::combat::TargetKind>,
         destination: Option<crate::sim::combat::TargetKind>,
         rules: &crate::rules::ruleset::RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
     ) {
-        let queued =
-            self.begin_megamission_retask(id, mission, target, destination, rules, frame_effects);
+        let queued = self.begin_megamission_retask(id, mission, target, destination, rules);
         // Retain the existing miner adapter after radio Break, before Queue.
         // Both ordinary and planned Harvest use this same event prefix.
         if mission == MissionType::Harvest {
@@ -406,7 +410,6 @@ impl Simulation {
         // Slave Miner off its hunt (`sim::slave_manager`).
         if queued != MissionType::Attack {
             reset_slave_manager(&mut self.substrate, &self.session, id);
-            self.apply_call_follow_ups(rules, frame_effects);
         }
         self.substrate.megamission_foot_clears(id, mission);
     }

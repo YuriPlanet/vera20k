@@ -1887,8 +1887,8 @@ impl Simulation {
                             None,
                             None,
                             rules,
-                            frame_effects,
                         );
+                        self.apply_call_follow_ups(rules, frame_effects);
                         Self::flash_order_object(
                             &self.interner,
                             &self.session,
@@ -2667,14 +2667,8 @@ impl Simulation {
         }
         // Assign_Target_Command reads the event tokens only for mission 29.
         // The destination/radio owners handle any existing dock contact.
-        self.queue_megamission(
-            entity_id,
-            mission,
-            target,
-            destination,
-            rules,
-            frame_effects,
-        );
+        self.queue_megamission(entity_id, mission, target, destination, rules);
+        self.apply_call_follow_ups(rules, frame_effects);
         Self::flash_order_object(
             &self.interner,
             &self.session,

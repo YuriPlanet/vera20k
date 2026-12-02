@@ -361,6 +361,13 @@ pub(crate) fn nuke_ball_type(rules: &RuleSet) -> bool {
 /// target (6CDD62..6CDDE9). The one-time branch uses its strike coordinate
 /// (6CDA88..6CDAF5), which includes a structural bridge deck. Both reach
 /// the local targeting and Ready cleanup and request the House recheck.
+///
+/// The one-time payload's Fire is left as a note for the caller
+/// (`SuperClass::Launch`'s case), which applies it right after this
+/// returns. Sim-scale deviation (native fires it inside
+/// `0x006CDA72..0x006CDC85`, before the cues): the cues and the House
+/// recheck request (`0x006CDC98..0x006CDCDC`) read only the strike and the
+/// owner, and the Fire plays no sound.
 pub(super) fn launch(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -404,8 +411,6 @@ pub(super) fn launch(
             None,
             Some(owner),
         );
-        // The payload's Fire, before the strike's sounds.
-        sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::empty());
         strike
     } else {
         launch_from_silo(

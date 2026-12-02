@@ -1100,8 +1100,10 @@ fn launch(
         }
         SuperWeaponKind::MultiMissile => {
             // 6CDD44 reaches local cleanup without launching a missile.
-            return super::nuke::launch(sim, rules, owner, sw_type_id, sw, (rx, ry))
-                .then_some(LaunchRoute::Engine);
+            let launched = super::nuke::launch(sim, rules, owner, sw_type_id, sw, (rx, ry));
+            // The one-time payload's Fire (`0x006CDA72..0x006CDC85`).
+            sim.apply_call_follow_ups(rules, &mut FrameEffects::empty());
+            return launched.then_some(LaunchRoute::Engine);
         }
         SuperWeaponKind::LightningStorm => {
             super::lightning_storm::launch(

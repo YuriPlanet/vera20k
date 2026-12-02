@@ -728,6 +728,14 @@ impl Simulation {
     /// VERA runs its defeated and remaining-enemy gates, which no valid clan
     /// start trips. Whether the live tail's alliance lines reach the message
     /// list at start is not checked.
+    ///
+    /// Make_Ally's notes wait for the caller, which applies them after the
+    /// pass. Sim-scale deviation (native applies them inside each Make_Ally):
+    /// a later pair's walk reads a TarCom its `Assign_Target(NULL)`
+    /// (`0x004F9C7F..0x004F9D48`) has not cleared yet and leaves the same
+    /// clear again, which changes nothing: the setter returns at the
+    /// same-target test (`0x006FCDCC`), and the Infantry one repeats only the
+    /// first clear's path head and latch writes (`0x0051B201..0x0051B310`).
     pub(crate) fn apply_squad_alliances(
         &mut self,
         rules: &RuleSet,
@@ -785,7 +793,6 @@ impl Simulation {
                                 &mut FrameEffects::default(),
                                 false,
                             );
-                            self.apply_call_follow_ups(rules, &mut FrameEffects::default());
                         }
                     }
                 }
