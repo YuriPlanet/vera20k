@@ -64,7 +64,7 @@ Ares 与 `phobos` 和 `npatch` 构建功能相结合，每个实现的功能在�
 - [Country AI power plants](ares-country-powerplants.md)：`AI.PowerPlants=`以及人工智能在拼接一座发电厂时可以构建的发电厂之间的绘制。
 - [Generic production prerequisites](ares-prerequisites.md)、`Prerequisite.Lists`、`Prerequisite.Negative`、`Prerequisite.RequiredTheaters` 和 `Prerequisite.StolenTechs`。
 - [Factory-source restrictions](../../src/sim/production/can_build.rs)（`BuiltAt`、`Factory.ExplicitOnly`）和[Country plan qualification](../../tools/rules_oracle/ares_factory_owners.md)（`FactoryOwners`、禁止国家和永久计划）。
-- [Vehicle drivers](../../src/sim/vehicle_theft.rs)：`CanDrive`，国家`CanBeDriven`，车辆盗窃和驾驶员更换，乘客和幸存者交接。 [KillDriver](../../src/sim/vehicle_theft/driver_kill.rs) 尊重类型/等级保护、健康和机会门；无人驾驶船体停止工作，直到有新驾驶员进入。脚`Operator`要求停用空船体，并在合格乘客进入时通过共享电源/EMP进入恢复它。特定于建筑物的操作员更新仍然在此路径之外。每个类型`Survivor.*`、`Crew.TechnicianChance`、`Crew.EngineerChance` 和可空飞机`Crashable` 共享现有机组人员和安置所有者。这些路径在游戏玩 Ares 时运行。
+- [Vehicle drivers](../../src/sim/vehicle_theft.rs)：`CanDrive`，国家`CanBeDriven`，车辆盗窃和驾驶员更换，乘客和幸存者交接。 [KillDriver](../../src/sim/vehicle_theft/driver_kill.rs) 尊重类型/等级保护、健康和机会门；无人驾驶船体停止工作，直到有新驾驶员进入。Foot `Operator` 要求停用空船体，并在合格乘客进入时通过共享电源/EMP进入恢复它。特定于建筑物的操作员更新仍然在此路径之外。每个类型`Survivor.*`、`Crew.TechnicianChance`、`Crew.EngineerChance` 和可空飞机`Crashable` 共享现有机组人员和安置所有者。这些路径在游戏玩 Ares 时运行。
 - [Extended IFV modes](../../src/rules/gunner_turrets.rs)：炮手车辆的读数`WeaponCount`超出了原来的十八个槽位，包括普通/精英武器、ART射击偏移和`WeaponTurretIndexN`映射。 `WeaponUINameN` 提供当前模式的完整工具提示名称。其他游戏保留原始绑定和仅 FV 映射。枪管几何形状和`TurretLocked` 保留[firing-offset owner](../../src/rules/weapon_offsets.rs) 中记录的单独支撑限制。
 - [Type selection groups](https://ares-developers.github.io/Ares-docs/new/typeselect.html)：保留的`GroupAs` 键在 T tap、hold-T click/band 和附加删除中共享类型 ID 的不区分大小写的命名空间。 `General/TypeSelectUseDeploy` 控制自动部署形式的种子。在没有 Ares 的游戏中，两个标签都会被忽略，原版选择仍然有效。
 - [NoManualFire](../../src/app/input/context_order.rs) 阻止普通的手动攻击； C4 和渗透仍然不完全。
@@ -104,7 +104,7 @@ Ares 与 `phobos` 和 `npatch` 构建功能相结合，每个实现的功能在�
 - [Warhead, AI and techno residuals](ares-warhead-residuals.md)：幕布的空中受害者、EMP 和 AttachEffect、PoweredBy 团队、产卵和奴隶更新、`TeamRetaliate`、`AIInnerBase`、`EVA.Lost`、EMP on Fly 和 Jumpjet 受害者以及 `CanMakeStuffUp` 抽奖。
 - [Sidebar and interface hooks](ares-sidebar-ui-hooks.md)：无图标限制，Ares图标插入和顶行，Shift单击批量生产，额外的字符串表和`NOSTR:`标签。
 - [Radiation types](ares-radiation.md)：Ares 3.0从不加载`[RadiationTypes]`；它的雪地形钩子是唯一的现场辐射钩子。
-- [Random-map generator](ares-rmg.md)：对话框中的群岛和沙漠，城市区域框和让我惊讶，`GenerateUrbanAreas`和`[Urban]`列表，城市区域的道路，建筑物，脚部和广场，以及桥梁，路端和`Medians`修复。
+- [Random-map generator](ares-rmg.md)：对话框中的群岛和沙漠，城市区域框和让我惊讶，`GenerateUrbanAreas`和`[Urban]`列表，城市区域的道路，建筑物，Foot 和广场，以及桥梁，路端和`Medians`修复。
 - [Hooks skipped on purpose](ares-skipped-hooks.md) 和[remaining work](ares-remaining.md)。
 - [INI Include and inheritance](ini-directives.md)。只读 `asset ini-expand` 探针适用于每个版本。
 - [INI syntax](ares-ini-syntax.md)：`+=` 键、`[Child]:[Base]` 部分以及后来在每个 INI 加载中赢得的重复键，并将包含的文件加载到列出它们的 INI 中。

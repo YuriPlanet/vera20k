@@ -99,7 +99,7 @@ DigitalDisplay.Health.FakeAtDisguise= ; boolean; unset inherits [AudioVisual] (t
 - `app/presentation/digital_display.rs` — CanShow、锚点、格式和文本/SHP 发射。
 - `app/presentation/render/*` — 状态运行传输和字体/自定义 SHP 材料； `render/selection_overlay.rs` 每场比赛加载一次自定义 SHP。
 - `app/persistence/phobos_settings.rs` — `[Phobos]` 客户端切换。
-- `app/presentation/ui_overlays.rs` — 建筑健康栏几何形状和脚选择支架，与健康栏和护盾栏共享。
+- `app/presentation/ui_overlays.rs` — 建筑健康栏几何形状和 Foot 选择支架，与健康栏和护盾栏共享。
 
 不添加模拟状态：该功能是规则加绘图，因此保存时将其现有布局与流程规则注册表中的新目录分开。目录和每个类型的绑定都在 `phobos-digital-display-v1` 下进行哈希处理。
 

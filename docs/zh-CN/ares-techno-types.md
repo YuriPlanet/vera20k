@@ -112,7 +112,7 @@ GetSelfHealAmount (10044E80) 替换了 AI_Update 中的资格虚拟（钩子 0x7
 
 ## 跌倒和运输
 
-ObjectClass_Update_MaxFallRate（10049BA0，钩子 0x5F3FB2）通过 `FallRate.*`（默认 1，也是自由落体）步进每个下落的 Techno，并通过降落伞指针 (+0x88) 而不是 +84 选择分支；一个没有 TechnoType 的对象（一个燃烧的家伙）无论哪种方式都步骤 1；原版自由落体回放（`drop_as_bomb_oracle_tests`）仅在没有Ares的情况下运行。 `AirRate`单独决定一个空中Foot的身体计数器（100493D0，钩子0x4DA8B2）。 `NoManualUnload` 使单位运输和飞机的自点击不执行任何操作（1004BEF0，0x740031；10048A90，0x417DD2），并拒绝 CanDeploySlashUnload 中的未掩埋运输（10049E70，0x700EEC）； `NoManualEnter` 拒绝乘客行（1004BEA0，0x74031A；100176E0，0x51ED8E）。
+ObjectClass_Update_MaxFallRate（10049BA0，钩子 0x5F3FB2）通过 `FallRate.*`（默认 1，也是自由落体）步进每个下落的 Techno，并通过降落伞指针 (+0x88) 而不是 +84 选择分支；一个没有 TechnoType 的对象（一个燃烧的家伙）无论哪种方式都步骤 1；原版自由落体回放（`drop_as_bomb_oracle_tests`）仅在没有Ares的情况下运行。 `AirRate`单独决定一个空中 Foot 的身体计数器（100493D0，钩子0x4DA8B2）。 `NoManualUnload` 使单位运输和飞机的自点击不执行任何操作（1004BEF0，0x740031；10048A90，0x417DD2），并拒绝 CanDeploySlashUnload 中的未掩埋运输（10049E70，0x700EEC）； `NoManualEnter` 拒绝乘客行（1004BEA0，0x74031A；100176E0，0x51ED8E）。
 
 ## 类型角色
 

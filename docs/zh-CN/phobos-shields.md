@@ -89,7 +89,7 @@ Phobos安装的钩子`0x701900+0x6`运行在`TechnoClass::ReceiveDamage`的入�
 `ShieldClass::DrawShieldBar_Building`/`DrawShieldBar_Other` 安装在 `TechnoClass::DrawHealthBar`（`0x6F65D1` 建筑物、`0x6F683C` 移动设备）并在原版健康填充之前运行。 VERA 的 `ui_overlays` 发出相同的命令：
 
 - 建筑物在顶部支架锚点处绘制`num_pips`屏蔽点减去`(6,3)`，步进`(-4,+2)`；填充的点使用屏蔽框架，其余的使用空框架（`Pips.Building.Empty`，默认`0`）。
-- 移动设备在脚部左/上括号处绘制最多 17 个点（步兵为 8），步进 `+2` X。选定的对象还会在 `length+1` 处绘制盾牌 `PIPBRD.SHP` 背景（步兵为 `+length+1` 更多）。
+- 移动设备在 Foot 左/上括号处绘制最多 17 个点（步兵为 8），步进 `+2` X。选定的对象还会在 `length+1` 处绘制盾牌 `PIPBRD.SHP` 背景（步兵为 `+length+1` 更多）。
 - `Pips`/`Pips.Building`通过屏蔽条件阈值选择绿/黄/红PIPS.SHP帧； X 为 `-1` 的条目回落到 `[AudioVisual] Pips.Shield`/`Pips.Shield.Building`，然后是本机 16/5。
 - `Pips.HideIfNoStrength` 抑制损坏的屏蔽条，并且填充计数在活动时被 `round(hp / Strength * length)` 钳位到 `[1,length]`，在离线时被钳位到 `0`。
 

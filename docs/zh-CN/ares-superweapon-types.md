@@ -59,7 +59,7 @@ Ares `Type=PsychicReveal` 使用 `SW.Range` 作为其目标光标和探索区域
 
 ChronoSphere 存储单位并在其上循环`SW.Animation`（否则`ChronoPlacement=`）`SW.AnimationHeight`（默认5），显示给所有者的团队；当玩家点击命名 ChronoWarp 时，会选择`SW.PostDependent`，否则选择第一个 ChronoWarp。它的旗帜跳过了常见的动画、EVA、金钱、雷达事件、消息和清理。
 
-ChronoWarp 来自 House 的最后一个 Super，它必须是 ChronoSphere，具有该类型的键：雷达事件，`Chronosphere.BlastSrc`/`.BlastDest`（其他 `ChronoBlast=`/`ChronoBlastDest=`），以及 `SW.AffectsHouse`/`SW.AffectsTarget`（默认步兵和单位）承认的 `SW.Range`（默认 3x3）上的每个 Techno 和`Chronoshift.Allow`。固定的、空中的和扭曲的技术，没有`Chronosphere.AffectsUnwarpable`的`Warpable=no`，没有`.AffectsIronCurtain`的窗帘和陆战工厂中的单位。 `Organic=` 会在 `.KillOrganic` 下死亡（传送器仅适用于 `.KillTeleporters`）； `.KillCargo` 杀死了其他人的乘客。脚的目的地是它自己的坐标，移动了目标单元格的偏移量；它的Locomotor的轨迹被强制到它自己的坐标，一旦曲速结束，驱动器的目的地就会离开源块，因此单位会驱动回来（参见第 2 部分）。
+ChronoWarp 来自 House 的最后一个 Super，它必须是 ChronoSphere，具有该类型的键：雷达事件，`Chronosphere.BlastSrc`/`.BlastDest`（其他 `ChronoBlast=`/`ChronoBlastDest=`），以及 `SW.AffectsHouse`/`SW.AffectsTarget`（默认步兵和单位）承认的 `SW.Range`（默认 3x3）上的每个 Techno 和`Chronoshift.Allow`。固定的、空中的和扭曲的技术，没有`Chronosphere.AffectsUnwarpable`的`Warpable=no`，没有`.AffectsIronCurtain`的窗帘和陆战工厂中的单位。 `Organic=` 会在 `.KillOrganic` 下死亡（传送器仅适用于 `.KillTeleporters`）； `.KillCargo` 杀死了其他人的乘客。Foot 的目的地是它自己的坐标，移动了目标单元格的偏移量；它的Locomotor的轨迹被强制到它自己的坐标，一旦曲速结束，驱动器的目的地就会离开源块，因此单位会驱动回来（参见第 2 部分）。
 
 ## 核弹
 
@@ -106,7 +106,7 @@ SpyPlane.Mission=SpyplaneApproach
 
 **腾出空间。** 扭曲的物体会像以前一样杀死其着陆单位上的物体，但`Chronoshift.Crushable=no`物体像铁幕物体一样受到保护（到达的物体会死亡），而随着`[General] ChronoInfantryCrush=no`到达的步兵会死于任何非步兵的东西。
 
-**单位向后行驶。**Ares扭曲迫使单位的驾驶或船舶轨迹到达其扭曲的坐标。 Teleport 中没有任何内容说明，它们的 END 或脚 AI 会重置隐藏的Locomotor，因此一旦它再次激活，其到源单位的处理路径和单位就会驱动回来，除非源无法访问； Launchpad 上的 Ares 错误报告 896231 描述了时间转移坦克的回归。维拉保留了这个。
+**单位向后行驶。**Ares扭曲迫使单位的驾驶或船舶轨迹到达其扭曲的坐标。 Teleport 中没有任何内容说明，它们的 END 或 Foot AI 会重置隐藏的Locomotor，因此一旦它再次激活，其到源单位的处理路径和单位就会驱动回来，除非源无法访问； Launchpad 上的 Ares 错误报告 896231 描述了时间转移坦克的回归。维拉保留了这个。
 
 **间谍飞机。** `Type=SpyPlane` 前往Ares处理程序：带电发射将 `SpyPlane.Count` (1) 飞机发送至单位 `SpyPlane.Mission` (SpyplaneApproach) 中的 `SpyPlane.Type` (`SPYP`) 飞机，不引发雷达事件并播放 `EVA_SpyPlaneReady` 作为其就绪线。
 
@@ -219,9 +219,9 @@ DropPod.Veterancy=1.0
 
 `Type=DropPod` 现在分派到 SW_DropPod::Activate (`10070E40`, `sim::superweapon::drop_pod`)。它拒绝没有类型（`DropPod.Types`，否则`DropPodTypes=`），否则总是激活。一个场景抽签选择`DropPod.Minimum`/`.Maximum`之间的计数（否则`[General]`对）；每个单位的三次尝试中的每一次都会绘制一个类型（BuildingType 结束掉落），为至少具有 `DropPod.Veterancy`（以 `VeteranCap=` 为上限）的发射器创建它，获取当前单位 (`Find_Nearby_Passable_Cell @ 0x0056DC20`) 附近的 Wheel 单位，并在单位打开时使用 TechnoExt::CreateWithDroppod (`10044030`) 将其降落在那里。然后进行第二次抽签，选择从该单元格的八个邻居开始行走的位置；该单位可能进入的第一个单位成为当前单位。仍处于不确定状态的单位将被删除。
 
-CreateWithDroppod 提供了 Foot gamemd 的 DropPod 运动，搭载在它自己的之上（VERA 将 pod 保持为 Foot 的 `DropPodFlight`；当它设置时，FootClass::AI 的 Process 是 pod 的），将单位发布为 NavCom，排队 Guard 并面向北方。 pod 的 Move_To (`0x004B6040`) 将脚 `DropPodHeight=` (1500) 置于地面之上，沿着 `DropPodAngle=`（pi/2，读取夹入 [pi/8, 3pi/8]）向 +X 运行，或者当该点离开运动场时向 -X 运行，并显示 `AtmosphereEntry=`。其进程 (`0x004B5B70`) 将脚 `max(height / 10 + 2, DropPodSpeed=)` (40) 沿角度移动一帧；每第三帧，`DropPodWeapon=` 都会扫射单位附近的一个点，造成两倍的伤害，除非有盟友站在那里。在地面上，脚再次在其位置与`DropPodPuff=`和`DropPod=`项目0（远端入口的项目1）离开边缘，闲置，开始其任务并分散；被拒绝的 Unlimbo 吹了 100 `C4Warhead=` 并使其陷入困境。普通RulesClass键仅保留在Ares游戏中：没有普通路径安装DropPodLocomotor。
+CreateWithDroppod 提供了 Foot gamemd 的 DropPod 运动，搭载在它自己的之上（VERA 将 pod 保持为 Foot 的 `DropPodFlight`；当它设置时，FootClass::AI 的 Process 是 pod 的），将单位发布为 NavCom，排队 Guard 并面向北方。 pod 的 Move_To (`0x004B6040`) 将 Foot `DropPodHeight=` (1500) 置于地面之上，沿着 `DropPodAngle=`（pi/2，读取夹入 [pi/8, 3pi/8]）向 +X 运行，或者当该点离开运动场时向 -X 运行，并显示 `AtmosphereEntry=`。其进程 (`0x004B5B70`) 将 Foot `max(height / 10 + 2, DropPodSpeed=)` (40) 沿角度移动一帧；每第三帧，`DropPodWeapon=` 都会扫射单位附近的一个点，造成两倍的伤害，除非有盟友站在那里。在地面上，Foot 再次在其位置与`DropPodPuff=`和`DropPod=`项目0（远端入口的项目1）离开边缘，闲置，开始其任务并分散；被拒绝的 Unlimbo 吹了 100 `C4Warhead=` 并使其陷入困境。普通RulesClass键仅保留在Ares游戏中：没有普通路径安装DropPodLocomotor。
 
-电脑之家通过 Ares AI 的 DropPod 模式（PickTarget `10038640`，情况 0x13）发射它：一个场景 `RandomRanged(1, 4)` 选择一个区域（北、东、南、西），`HouseClass::PickRandomCellInZone @ 0x00501AC0` 中的一个随机单位（`RandomRanged(radius, 2 * radius)` 轻子离开底座，半径夹在 0x300..0x800 中，沿着面对区域 0x2000 范围内的原始平局，夹入游戏场），并且附近的脚单位（`Find_Nearby_Passable_Cell`，1x1，允许桥）是目标，除非它是空的或 CanFireAt 拒绝它。同一端口的区域 0 是基地返回搜索 (House500200) 使用的区域。
+电脑之家通过 Ares AI 的 DropPod 模式（PickTarget `10038640`，情况 0x13）发射它：一个场景 `RandomRanged(1, 4)` 选择一个区域（北、东、南、西），`HouseClass::PickRandomCellInZone @ 0x00501AC0` 中的一个随机单位（`RandomRanged(radius, 2 * radius)` 轻子离开底座，半径夹在 0x300..0x800 中，沿着面对区域 0x2000 范围内的原始平局，夹入游戏场），并且附近的 Foot 单位（`Find_Nearby_Passable_Cell`，1x1，允许桥）是目标，除非它是空的或 CanFireAt 拒绝它。同一端口的区域 0 是基地返回搜索 (House500200) 使用的区域。
 
 | gamemd 钩子 | Ares.dll | 名称 |处置 |
 |---|---|---|---|
@@ -233,5 +233,5 @@ CreateWithDroppod 提供了 Foot gamemd 的 DropPod 运动，搭载在它自己�
 
 - 负的 DropPod 计数本机会循环约 2^32 次尝试；维拉什么也没做。
 - CreateWithDroppod 的 SetDestination 仅运行 Foot tail（NavCom 和 pod 的 Move_To），而不运行类 setter 的序言； `Teleporter=` 单位的设定分支未被占用。它的 See(0, 0) 重复了 Unlimbo 的揭示。
-- 当吊舱飞行时，Is_Moving、层和任务的 Move_To 到达脚自己的Locomotor，该Locomotor本身保持悬浮状态并且未被询问；发现空中目标的守卫可以留下驾驶目的地。
+- 当吊舱飞行时，Is_Moving、层和任务的 Move_To 到达 Foot 自己的Locomotor，该Locomotor本身保持悬浮状态并且未被询问；发现空中目标的守卫可以留下驾驶目的地。
 - 超过 `DropPod=` 末尾的着陆（没有项目 0，或者远端条目没有项目 1）本身读取超出范围； VERA 显示没有 pod。

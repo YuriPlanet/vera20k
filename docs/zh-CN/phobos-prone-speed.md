@@ -44,7 +44,7 @@ pTypeExt->ProneSpeed.Get(pType->Crawls ? RulesExt::Global()->ProneSpeed_Crawls
 - `rules/ruleset.rs` — `GeneralRules::prone_speed_crawls` / `prone_speed_no_crawls` 和 `RuleSet::prone_speed_for`，首先解析类型值，然后解析标志选择的全局值。
 - `rules/object_type.rs` — `ObjectType::prone_speed`，只读`[InfantryTypes]` 部分，如`InfantryTypeExt` 一样。
 - `sim/infantry.rs` — `apply_prone_speed` 采用解析后的乘数； `None` 逐字节保存原版整数分支。
-- `sim/movement/walk_step.rs` — 将其应用于支付脚步的地方，并且 `sim/movement/movement_tick.rs` 从爬行字节使用的同一个 `is_prone_for_damage` 门中为每个俯卧步兵解析一次。
+- `sim/movement/walk_step.rs` — 将其应用于支付 Foot 步进的地方，并且 `sim/movement/movement_tick.rs` 从爬行字节使用的同一个 `is_prone_for_damage` 门中为每个俯卧步兵解析一次。
 
 ## 残差
 

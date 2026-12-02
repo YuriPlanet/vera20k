@@ -156,7 +156,7 @@ GhidraMCP 5.14.2 headless 可以在发送标头之前放弃大型 P-Code 回复�
 
 - **字段名称。** 从 INI 键读取的字段带有确切的键。服务器严格的命名策略将匈牙利类型前缀放在前面：`fPowered`、`nX`、`aBuildupFile`、`pToOverlay`。命名文件的键存储在`<Key>File`中，并且从它构建的对象采用该键：`aCameoFile`和`pCameo`。
 - **仍然是占位符。** `ObjectTypeClass`（0x294 字节）仅输入了`pVtable`。 `AircraftClass`（0x6D8 字节）有其 FootClass 基类和 `pType`，没有自己的字段。
-- **接收器。** 自 2026 年 10 月 1 日起，`AbstractClass`、`ObjectClass`、`MissionClass`、`RadioClass`、`TechnoClass`、`FootClass`、`UnitClass`、`InfantryClass`、`AircraftClass` 和 `BuildingClass` 的方法已键入接收器。具有这些名称前缀的 1,079 个函数中有 928 个在其类命名空间中为 `__thiscall`，因此反编译会读取 `TechnoClass::TechnoClass__IronCurtain(TechnoClass *this, ...)` 和 `this->IronCurtainTimer`。每个原型都声明其 RET 弹出的堆栈字节；没有人检查过的参数是`undefined4`。标有`[receivers 2026-10-01]`的板记录了十二个校正原型，其中FootClass和InfantryClass的两个`GetCursorForCell`，它们不带堆栈参数。现在，对 TechnoClass 和 ObjectClass `ReceiveDamage` 的每次直接调用都显示其七个参数，对 `BuildingClass__CreateAnimForSlot` 的 70 次调用显示其五个参数。这些图板还说明了为什么 151 个函数保持未类型化：
+- **接收器。** 自 2026 年 10 月 1 日起，`AbstractClass`、`ObjectClass`、`MissionClass`、`RadioClass`、`TechnoClass`、`FootClass`、`UnitClass`、`InfantryClass`、`AircraftClass` 和 `BuildingClass` 的方法已键入接收器。具有这些名称前缀的 1,079 个函数中有 928 个在其类命名空间中为 `__thiscall`，因此反编译会读取 `TechnoClass::TechnoClass__IronCurtain(TechnoClass *this, ...)` 和 `this->IronCurtainTimer`。每个原型都声明其 RET 弹出的堆栈字节；没有人检查过的参数是`undefined4`。标有`[receivers 2026-10-01]`的板记录了十二个校正原型，其中 FootClass和InfantryClass的两个`GetCursorForCell`，它们不带堆栈参数。现在，对 TechnoClass 和 ObjectClass `ReceiveDamage` 的每次直接调用都显示其七个参数，对 `BuildingClass__CreateAnimForSlot` 的 70 次调用显示其五个参数。这些图板还说明了为什么 151 个函数保持未类型化：
   - COM 方法（主 vtable 插槽 0–7）在堆栈 (`__stdcall`) 上采用 `this`。
   - 辅助接口的方法接收接口指针，而不是对象。 IUnknown 调整器 thunks (`_adjustor<N>`) 将其转移到堆栈上并跳转。 `What_Am_I`、`Fetch_ID` 和 `Create_ID` (+4) 以及 AircraftClass 的 IFlyControl 方法 (+0x6C0) 将其作为第一个堆栈参数。 INoticeSink 覆盖 (+8) 从 ECX 读取它，这是对象 + 8。接口名称是 YRpp 引线。
   - 蹦床尾部跳转通过 vtable，并且某些直接函数没有可用的调用者证据。有些不是方法： `BuildingClass__ReadFromINI` 0x44F820 在 ECX 中与场景 INI 一起运行。
@@ -183,7 +183,7 @@ GhidraMCP 5.14.2 headless 可以在发送标头之前放弃大型 P-Code 回复�
 - 缺少的 EliteAirstrikeTeamType 采用在同一通道上读取的 AirstrikeTeamType。
 - 带有拖车的飞机上的 SpawnDelay 为 0 错误（它划分帧计数器）。
 - TechnoClass 构造函数从场景 RNG (+0x3C8) 中绘制一次，而 TechnoClass::Fire 绘制每次爆发的第一个喷射偏移量 (+0x2A0)。
-- 磁控管释放仅在 vt+0x1C8() 大于 0 的脚部目标上设置 BeingManipulatedBy。
+- 磁控管释放仅在 vt+0x1C8() 大于 0 的 Foot 目标上设置 BeingManipulatedBy。
 - 秘密实验室以抽取的数字本身作为索引来抽取奖励，因此两个实验室可以获得相同的类型（`Assign_Secret_Lab_Production` 0x68C050）。
 
 UnitTypeClass 过程还纠正了两个错误的名称：LandType 名称转换器 0x48DFD0 和 0x48DF80，曾经命名为 `MovementZone_*`，现在是 `LandType__ToName` 和 `LandType__FromName`。 InfantryTypeClass pass发现0x522910，名为`BuildingClass__AddGarrisonOccupant`，与进入的步兵一起运行为`this`；它的铭牌上有证据。 AircraftTypeClass 传递发现 `HouseClass__CheckBuildLimit` 通过其类型参数读取 AirportBound，其中通过 AircraftClass +0x6C4 读取的扫描无法看到它；其盘有其规矩。 TechnoClass pass 重命名了 `this` 或代码与目的相矛盾的九个函数：0x4D0EF0 `FoggedObjectClass__Constructor_Building`、0x6B7D80 `SpawnManagerClass__CountLaunchingSpawns`、0x4C2BD0 `EBolt__SetOwner`、0x56DC20 `MapClass__Find_Nearby_Passable_Cell`、0x720440 `ThemeControl__Constructor` 和铁幕和空袭色调函数 0x70E380、0x70E4B0、0x70E5A0 和 0x70E920（曾经以时间、扭曲和间隙效果命名）。 FootClass pass 重命名为 0x4DFCB0 `FootClass__EnterBattleBunker`（一次 `Find_Nearest_Dock`）和 0x457CE0 `BuildingClass__CanBeOccupiedBy`（一次 `CanDock`；它测试 CanBeOccupied、Occupier 和 Assaulter，而不是对接）。 BuildingClass 通道名为 0x459840 `BuildingClass__GetSecretProduction` 和 0x68C050 `Assign_Secret_Lab_Production`，并更正了 HasTurret 0x4527D0 板（其循环遍历升级，而不是占用者）。每个板块都给出了证据。每个领域的分类账、检查和排练都在 `LOCAL.md` 中列出的研究文件夹中。阅读证实了这些事实。没有执行任何操作，因此端口将转换与原生预言机固定在一起。

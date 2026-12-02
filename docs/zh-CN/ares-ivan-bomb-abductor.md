@@ -53,7 +53,7 @@ Passengers.BySize=yes            ; the hold counts Size= (abduction only here)
 
 ## 绑架者
 
-`conductAbduction` (Ares.dll 10054A80) 运行将子弹捕捉到脚目标 (0x46920B)，然后将其子弹中和，或者运行擦除其目标 (0x71AAAC) 的扭曲。它检查类型、弹头的 CanAffectHouse、铁幕、生命值和控制点 (CanHoldPassenger 100448E0)，停止目标并将其从其团队、捕获者、俘虏、扭曲链、生成和奴隶中释放，播放动画，可能会更改其所有者，将其从地图上删除并将其添加到控制点。敞篷绑架者的盟友绑架者作为骑手登机，其命令重置为警卫（SetInOpenTransport 0x710470）。
+`conductAbduction` (Ares.dll 10054A80) 运行将子弹捕捉到 Foot 目标 (0x46920B)，然后将其子弹中和，或者运行擦除其目标 (0x71AAAC) 的扭曲。它检查类型、弹头的 CanAffectHouse、铁幕、生命值和控制点 (CanHoldPassenger 100448E0)，停止目标并将其从其团队、捕获者、俘虏、扭曲链、生成和奴隶中释放，播放动画，可能会更改其所有者，将其从地图上删除并将其添加到控制点。敞篷绑架者的盟友绑架者作为骑手登机，其命令重置为警卫（SetInOpenTransport 0x710470）。
 
 ## VERA20K 拥有它的地方
 
