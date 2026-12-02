@@ -1304,7 +1304,7 @@ pub(crate) fn cancel_network_loading(state: &mut AppState, text: &str) -> bool {
     );
     // The failure has reopened the lobby. Native returns without a word;
     // VERA's lobbies say why the load stopped.
-    if !state.frontend.native_shell_ui && !state.frontend.external_launch {
+    if !state.frontend.native_shell_ui && !state.external_launch.is_external() {
         crate::app::shell_lan::append_chat(
             &state.renderer,
             &mut state.frontend,
@@ -3564,11 +3564,13 @@ fn fail_loading_with(
         policy,
     );
     reset_loading_presentation(&mut state.renderer, &mut state.frontend);
-    if state.frontend.external_launch {
-        state.frontend.external_launch_error = Some(campaign_notice.map_or_else(
-            || format!("CnCNet map loading failed: {err:#}"),
-            crate::i18n::tr,
-        ));
+    if state.external_launch.is_external() {
+        state
+            .external_launch
+            .replace_failure(campaign_notice.map_or_else(
+                || format!("CnCNet map loading failed: {err:#}"),
+                crate::i18n::tr,
+            ));
         crate::app::App::return_to_main_menu(state);
         return;
     }

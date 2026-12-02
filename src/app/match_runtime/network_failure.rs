@@ -63,12 +63,15 @@ pub(crate) fn labels(
 /// VERA-only: a frame that failed (`frame_stopped`, in any match) is an
 /// error, not a desync, so the box says so and points at the log instead of
 /// the checksum box's own out-of-sync text.
+///
+/// `external_launch`: this process runs an external launch (docs/spawn.md).
 pub(crate) fn vera_body(
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    external_launch: bool,
 ) -> Option<String> {
-    let mut body = reason(frontend, match_state, process_assets)?;
+    let mut body = reason(frontend, match_state, process_assets, external_launch)?;
     if match_state.frame_stopped
         && let Some(path) = crate::util::logging::log_file()
     {
@@ -85,6 +88,7 @@ fn reason(
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    external_launch: bool,
 ) -> Option<String> {
     if match_state.frame_stopped {
         return Some(crate::i18n::tr("VERA:MatchInternalError"));
@@ -98,9 +102,12 @@ fn reason(
             Some(crate::i18n::tr("VERA:GameServerConnectionFailed"))
         }
         NetworkInterruption::FederationLost => Some(crate::i18n::tr("VERA:FederationLost")),
-        NetworkInterruption::StartMismatch => {
-            Some(start_mismatch_text(frontend, match_state, process_assets))
-        }
+        NetworkInterruption::StartMismatch => Some(start_mismatch_text(
+            frontend,
+            match_state,
+            process_assets,
+            external_launch,
+        )),
         NetworkInterruption::StartCancelled => Some(crate::i18n::tr("VERA:MatchStartCancelled")),
         _ => None,
     }
@@ -118,6 +125,7 @@ fn start_mismatch_text(
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    external_launch: bool,
 ) -> String {
     use crate::app::shell_network_setup::agreement::{
         match_keeps_ares_off, match_picture_files, start_changes_text,
@@ -128,7 +136,7 @@ fn start_mismatch_text(
         &start_changes_text(&frontend.mods, &match_state.sim_runtime, process_assets)
             .unwrap_or_else(|| crate::i18n::tr("VERA:RulesDifferOriginal")),
     );
-    if frontend.external_launch
+    if external_launch
         && !process_assets.match_reads_folder_terrain()
         && !match_keeps_ares_off(&match_state.sim_runtime)
         && match_picture_files(&match_state.sim_runtime, process_assets).is_empty()
@@ -150,11 +158,12 @@ fn hold_chat_line(
     match_state: &crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
+    external_launch: bool,
 ) {
     if !online(match_state) {
         return;
     }
-    let line = reason(frontend, match_state, process_assets).or_else(|| {
+    let line = reason(frontend, match_state, process_assets, external_launch).or_else(|| {
         let ((key, _), _) = labels(&match_state.sim_runtime);
         let csf = strings.table()?;
         Some(csf.get(key)?.to_string())
@@ -284,6 +293,7 @@ pub(crate) fn take_acknowledged(
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
+    external_launch: bool,
 ) -> bool {
     if !match_state
         .network_failure
@@ -292,7 +302,13 @@ pub(crate) fn take_acknowledged(
     {
         return false;
     }
-    hold_chat_line(frontend, match_state, process_assets, strings);
+    hold_chat_line(
+        frontend,
+        match_state,
+        process_assets,
+        strings,
+        external_launch,
+    );
     match_state.network_failure = None;
     if frontend.shell_controller.top_id() == Some(DIALOG) {
         frontend.shell_controller.pop();

@@ -1023,6 +1023,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                     &state.frontend,
                     &mut state.match_state,
                     &mut state.audio.sfx_player,
+                    state.external_launch.is_external(),
                 );
             }
             installed.map_err(|error| error.to_string())
@@ -1055,7 +1056,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                     } else {
                         format!("Replay startup failed: {error:#}")
                     };
-                    state.frontend.external_launch_error = Some(message);
+                    state.external_launch.replace_failure(message);
                 }
             }
             // A rejected replay is a frozen inspection view, never a fresh
@@ -1147,6 +1148,7 @@ fn install_watcher(
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
+    external_launch: bool,
 ) {
     if !crate::app::match_runtime::watching::active(match_state) {
         return;
@@ -1154,7 +1156,7 @@ fn install_watcher(
     if let Some(runtime) = match_state.sim_runtime.write_sim(SimWrite::Lifecycle) {
         runtime.simulation.install_watcher();
     }
-    if frontend.external_launch {
+    if external_launch {
         crate::app::match_runtime::watching::begin_on_observers_view(
             platform,
             frontend,

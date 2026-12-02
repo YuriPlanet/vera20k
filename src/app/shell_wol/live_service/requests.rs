@@ -141,7 +141,7 @@ pub(super) fn request_service(
         }
         WolServiceRequest::MatchReturned => {
             service.back_to_room = state.match_state.session.awaiting_wol_room_return();
-            service.match_returned(match_report(&state.frontend), Instant::now());
+            service.match_returned(match_report(&state.external_launch), Instant::now());
         }
         WolServiceRequest::Logout => {
             end_room(

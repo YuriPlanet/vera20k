@@ -1422,13 +1422,6 @@ impl App {
                     },
                     frontend: crate::app::frontend::state::FrontendState {
                         shell_dialog_background: None,
-                        external_launch: false,
-                        external_launch_error: None,
-                        external_rules_mismatch: None,
-                        match_result: None,
-                        match_result_at: None,
-                        match_winners: None,
-                        external_progress: Default::default(),
                         screen: GameScreen::default(),
                         loading_session: None,
                         random_map_generation: None,
@@ -1529,6 +1522,7 @@ impl App {
                     ),
                     settings: options_profile,
                     saved_games: Default::default(),
+                    external_launch: Default::default(),
                     diag: crate::app::diagnostics::state::DiagnosticsState::new(
                         match crate::sim::parity_digest::ParityDigestSink::from_env() {
                             Ok(sink) => {

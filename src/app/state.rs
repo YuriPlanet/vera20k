@@ -51,6 +51,9 @@ pub(crate) struct AppState {
     pub(crate) settings: crate::app::persistence::options_profile::RetailOptionsProfile,
     /// Single Player's Load Saved Game page and the saved-game loading box.
     pub(crate) saved_games: crate::app::saved_games_page::SavedGamesPage,
+    /// The external launch (docs/spawn.md) and the local result of its or
+    /// an online lobby match's match.
+    pub(crate) external_launch: crate::app::external_launch::ExternalLaunch,
     /// The process's random sources outside the simulation.
     pub(crate) random: crate::app::process_random::ProcessRandom,
     /// The start-up splash and intro, and the status card.

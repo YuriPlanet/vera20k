@@ -1689,7 +1689,11 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
     if let Some(service) = state.match_state.lan_service.as_mut() {
         service.flush_setup();
     }
-    let step = poll_direct_start(&mut state.frontend, &mut state.match_state);
+    let step = poll_direct_start(
+        &mut state.frontend,
+        state.external_launch.error().is_some(),
+        &mut state.match_state,
+    );
     if let Some(step) = step {
         super::App::apply_step(state, step);
     }

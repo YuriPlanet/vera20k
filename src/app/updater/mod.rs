@@ -173,9 +173,12 @@ enum Phase {
 /// Start the run's check as startup ends, before the shell's first frame, in
 /// a player's run (not a shell capture or hidden run): the main menu's first
 /// entry waits for it ([`Updater::holds_main_menu`]). A CnCNet-launched match
-/// quits at its end, with no main menu to ask at.
-pub(crate) fn launch(frontend: &mut crate::app::frontend::state::FrontendState) {
-    let phase = if frontend.external_launch {
+/// (`external_launch`) quits at its end, with no main menu to ask at.
+pub(crate) fn launch(
+    frontend: &mut crate::app::frontend::state::FrontendState,
+    external_launch: bool,
+) {
+    let phase = if external_launch {
         Phase::Finished
     } else {
         start(false).unwrap_or(Phase::Finished)
@@ -549,9 +552,12 @@ pub(crate) fn cancel_check(frontend: &mut crate::app::frontend::state::FrontendS
 /// lists only rooms of the player's own version and Quick Match pairs only
 /// equal ones, so the game checks as Check for Updates does: a newer release
 /// is offered at the next idle main menu, even a skipped one. A
-/// CnCNet-launched match has no main menu to ask at.
-pub(crate) fn lobby_outdated(frontend: &mut crate::app::frontend::state::FrontendState) {
-    if !frontend.external_launch {
+/// CnCNet-launched match (`external_launch`) has no main menu to ask at.
+pub(crate) fn lobby_outdated(
+    frontend: &mut crate::app::frontend::state::FrontendState,
+    external_launch: bool,
+) {
+    if !external_launch {
         frontend.updater.lobby_outdated(|| start(false));
     }
 }

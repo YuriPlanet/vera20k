@@ -1472,6 +1472,7 @@ fn app_state_contains_only_named_owners() {
         "persistence",
         "settings",
         "saved_games",
+        "external_launch",
         "random",
         "startup",
         "exit",
@@ -1485,8 +1486,8 @@ fn app_state_contains_only_named_owners() {
         "AppState must contain exactly the owners listed here, in this order. A \
          new per-match fact belongs in MatchState (or one of its owners); a new \
          process fact belongs in the platform/config/renderer/diagnostics/frontend/\
-         process-assets/strings/audio/persistence/settings/random/startup/exit/device-loss/maps/\
-         movie-player/movies owner it is scoped to."
+         process-assets/strings/audio/persistence/settings/external-launch/random/startup/exit/\
+         device-loss/maps/movie-player/movies owner it is scoped to."
     );
 }
 

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use crate::app::BUILD_STAMP;
+use crate::app::external_launch::ExternalLaunch;
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::menu_page_render::{
     FamilyFrame, FamilyPage, PanelState, encode_family_page, help_text, paint_shell_monitor,
@@ -190,7 +191,7 @@ impl MainMenuCover {
         }
     }
 
-    fn of(frontend: &FrontendState) -> Self {
+    fn of(frontend: &FrontendState, external_launch: &ExternalLaunch) -> Self {
         Self::new(
             frontend
                 .shell_message_box
@@ -198,7 +199,7 @@ impl MainMenuCover {
                 .is_some_and(|message_box| !message_box.keeps_page())
                 || frontend.quit_cascade.is_some()
                 || crate::app::frontend::shell_transition::update_check_holds_main_menu(frontend),
-            external_menu_wait(frontend),
+            external_menu_wait(frontend, external_launch),
         )
     }
 }
@@ -745,6 +746,7 @@ pub(crate) fn render_main_menu_shell<R>(
     strings: &Strings,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
+    external_launch: &ExternalLaunch,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<MainMenuShellRenderResult> {
@@ -776,6 +778,7 @@ pub(crate) fn render_main_menu_shell<R>(
             strings,
             settings,
             saved_games,
+            external_launch,
             encoder,
             destination,
             title_window,
@@ -801,6 +804,7 @@ fn render_main_menu<R>(
     strings: &Strings,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
+    external_launch: &ExternalLaunch,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
     title_window: Option<Kind1RevealWindow>,
@@ -812,7 +816,7 @@ fn render_main_menu<R>(
     // through the quit fade (nothing repaints after OK); here the backdrop
     // shows alone (evidence note residual).
     sync_shell_menu_settings(renderer, &mut frontend.shell_message_box);
-    let cover = MainMenuCover::of(frontend);
+    let cover = MainMenuCover::of(frontend, external_launch);
     let backdrop = cover != MainMenuCover::Live;
     if !backdrop {
         ensure_movie_for_current_layout(

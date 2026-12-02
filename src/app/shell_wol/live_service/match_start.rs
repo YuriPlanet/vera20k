@@ -44,7 +44,7 @@ pub(super) fn enter_timed_start(
         service.relay_renewal_due = Some(now_ms);
     }
     // A new match: no earlier one's result may stand for it.
-    crate::app::App::clear_match_result(&mut state.frontend);
+    state.external_launch.clear_result();
     crate::app::lan_service::apply_online_timing(&mut state.match_state, pings)?;
     let count = state
         .match_state
@@ -607,11 +607,13 @@ pub(super) fn poll_spawned_exit(
     strings: &Strings,
     audio: &mut AppAudioRuntime,
     settings: &RetailOptionsProfile,
+    external_launch: &crate::app::external_launch::ExternalLaunch,
     service: &mut LiveService,
 ) {
-    let result = crate::app::App::match_result(frontend)
-        .unwrap_or(crate::app::cncnet::ExternalMatchResult::Quit);
-    let opponents_left = frontend.external_progress.opponents_left;
+    let result = external_launch
+        .result()
+        .unwrap_or(crate::app::external_launch::ExternalMatchResult::Quit);
+    let opponents_left = external_launch.progress().opponents_left;
     let Some(spawned) = spawned_visit_mut(frontend.wol.as_mut()) else {
         return;
     };

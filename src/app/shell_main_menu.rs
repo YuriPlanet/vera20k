@@ -727,7 +727,7 @@ impl App {
     /// WOL its lobby 0x113, Skirmish a new0x102. The session keeps the
     /// admitted network return owner.
     pub(crate) fn resume_shell_after_match(state: &mut AppState) {
-        if state.frontend.external_launch {
+        if state.external_launch.is_external() {
             // A relay launch first reports its result to the match service;
             // its live service starts the same quit once that settles.
             if !crate::app::shell_wol::end_spawned_match(state.frontend.wol.as_mut()) {

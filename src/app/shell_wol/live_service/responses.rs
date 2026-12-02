@@ -183,7 +183,7 @@ pub(super) fn apply_response(
                     &text,
                 );
             }
-            lobby_says_outdated(&mut state.frontend);
+            lobby_says_outdated(&mut state.frontend, state.external_launch.is_external());
         }
         http::Response::Outdated { message } => {
             if let Some(text) = service.outdated_notice(message.as_deref()) {
@@ -197,7 +197,7 @@ pub(super) fn apply_response(
                     &state.renderer,
                     &text,
                 );
-                lobby_says_outdated(&mut state.frontend);
+                lobby_says_outdated(&mut state.frontend, state.external_launch.is_external());
             }
         }
         http::Response::Channels(list) => service_event(

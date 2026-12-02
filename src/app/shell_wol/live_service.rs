@@ -35,6 +35,7 @@ use super::{
 };
 use crate::app::AppState;
 use crate::app::PlatformState;
+use crate::app::external_launch::ExternalLaunch;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::session::MatchSession;
@@ -459,12 +460,13 @@ fn update_required_text(message: Option<&str>) -> String {
 }
 
 /// The lobby says this version is behind: the desktop updater checks again
-/// ([`crate::app::updater::lobby_outdated`]).
-fn lobby_says_outdated(frontend: &mut FrontendState) {
+/// ([`crate::app::updater::lobby_outdated`]), unless this process runs an
+/// external launch (`external_launch`).
+fn lobby_says_outdated(frontend: &mut FrontendState, external_launch: bool) {
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    crate::app::updater::lobby_outdated(frontend);
+    crate::app::updater::lobby_outdated(frontend, external_launch);
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-    let _ = frontend;
+    let _ = (frontend, external_launch);
 }
 
 /// The external launch's online visit: once its match ends or admission
@@ -1056,6 +1058,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
                 &state.strings,
                 &mut state.audio,
                 &state.settings,
+                &state.external_launch,
                 &mut service,
             );
         }
@@ -1285,8 +1288,12 @@ pub(crate) fn keep_network_report(
     }
 }
 
-pub(super) fn match_returned(frontend: &mut FrontendState, session: &MatchSession) {
-    let report = match_report(frontend);
+pub(super) fn match_returned(
+    frontend: &mut FrontendState,
+    external_launch: &ExternalLaunch,
+    session: &MatchSession,
+) {
+    let report = match_report(external_launch);
     let back_to_room = session.awaiting_wol_room_return();
     if let Some(visit) = frontend.wol.as_mut() {
         visit.match_returned(report, Instant::now(), back_to_room);
@@ -1297,12 +1304,13 @@ pub(super) fn match_returned(frontend: &mut FrontendState, session: &MatchSessio
 /// `App::record_match_result` decided them, and when it did.
 type MatchReport = (Option<&'static str>, Option<Vec<String>>, Option<Instant>);
 
-fn match_report(frontend: &FrontendState) -> MatchReport {
+fn match_report(external_launch: &ExternalLaunch) -> MatchReport {
     (
-        crate::app::App::match_result(frontend)
-            .map(crate::app::cncnet::ExternalMatchResult::as_str),
-        crate::app::App::match_winners(frontend).map(<[String]>::to_vec),
-        crate::app::App::match_result_at(frontend),
+        external_launch
+            .result()
+            .map(crate::app::external_launch::ExternalMatchResult::as_str),
+        external_launch.winners().map(<[String]>::to_vec),
+        external_launch.result_at(),
     )
 }
 
@@ -1361,6 +1369,7 @@ pub(super) fn leave_visit(
 /// whose loading failed does.
 pub(crate) fn retire_visit_for_exit(
     frontend: &mut FrontendState,
+    external_launch: &mut ExternalLaunch,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
 ) {
@@ -1378,11 +1387,11 @@ pub(crate) fn retire_visit_for_exit(
         .is_some_and(LiveService::match_unfinished)
     {
         crate::app::App::record_match_result(
-            frontend,
+            external_launch,
             match_state,
-            crate::app::cncnet::ExternalMatchResult::Quit,
+            crate::app::external_launch::ExternalMatchResult::Quit,
         );
-        let report = match_report(frontend);
+        let report = match_report(external_launch);
         if let Some(visit) = frontend.wol.as_mut() {
             visit.match_left_for_exit(report, Instant::now());
         }

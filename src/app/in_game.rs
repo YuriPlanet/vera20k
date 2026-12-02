@@ -74,15 +74,15 @@ impl App {
     /// (0x0064806C..0x006482A6, 0x0055D347).
     pub(super) fn return_disconnected_to_main_menu(state: &mut AppState) {
         Self::record_match_result(
-            &mut state.frontend,
+            &mut state.external_launch,
             &state.match_state,
-            super::cncnet::ExternalMatchResult::Disconnected,
+            super::external_launch::ExternalMatchResult::Disconnected,
         );
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         Self::browser_match_ended(
-            &state.frontend,
+            &state.external_launch,
             &state.match_state,
-            super::cncnet::ExternalMatchResult::Disconnected,
+            super::external_launch::ExternalMatchResult::Disconnected,
         );
         Self::return_to_main_menu(state);
     }
@@ -117,9 +117,9 @@ impl App {
         // Shell return and campaign restart both end the installed match.
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         Self::browser_match_ended(
-            &state.frontend,
+            &state.external_launch,
             &state.match_state,
-            super::cncnet::ExternalMatchResult::Quit,
+            super::external_launch::ExternalMatchResult::Quit,
         );
         state.match_state.input.planning.reset();
         let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
@@ -922,6 +922,7 @@ impl App {
         strings: &Strings,
         audio: &mut AppAudioRuntime,
         settings: &RetailOptionsProfile,
+        external_launch: &mut crate::app::external_launch::ExternalLaunch,
         wall_ms: u64,
     ) {
         if Self::house_outcome_wait_pending(&match_state.sim_runtime) {
@@ -1037,9 +1038,9 @@ impl App {
         // victory/defeat HouseClass SavourDelay or its outcome-voice wait.
         match_state.scenario_outcome = None;
         Self::record_match_result(
-            frontend,
+            external_launch,
             match_state,
-            super::cncnet::ExternalMatchResult::Quit,
+            super::external_launch::ExternalMatchResult::Quit,
         );
         //686570 clears the movie queue before its independent audio fade.
         crate::app::radar_movie::retire(
@@ -1239,11 +1240,11 @@ impl App {
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         {
             Self::browser_match_ended(
-                &state.frontend,
+                &state.external_launch,
                 &state.match_state,
-                super::cncnet::ExternalMatchResult::Quit,
+                super::external_launch::ExternalMatchResult::Quit,
             );
-            if state.frontend.external_launch {
+            if state.external_launch.is_external() {
                 Self::return_to_main_menu(state);
                 return;
             }
