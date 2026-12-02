@@ -22,7 +22,7 @@ Das Steuerungsverhalten wird von der Shell-Owner-Draw-Steuerung von gamemd über
 | `node` | `Tree`, `NodeId`, `NodeKind`, `Prop`, `Value`, `Refused` |
 | `spec` | `NodeSpec` und `create_tree`, `find_id`, `id_of` |
 | `shell` | Öffentliche Kontrollgeometrie und Verhaltensunterstützung: `geom` (`RectPx`=`Rect`, `ShellScale`, `ScaledRects` und `scaled_rects!`, `fit_window`, `layout_on`), `list` (Listen- und Bildlaufleistengeometrie), `combobox` (Dropdown-Fenster), `new_edit` (Neuer Text, Cursor und horizontales Scrollen bearbeiten), `trackbar`, `button` (Tastenrahmen und Blinken) |
-| `time` | Host-Uhr（原生 `std::time`，浏览器 `web-time`） |
+| `time` | Host-Uhr (nativ `std::time`, im Browser `web-time`) |
 | `widget` (Privat) | Verschiedene Bedienelemente reagieren auf Drücken, Ziehen, Loslassen, Rad, Taste und Timer |
 
 `ShellScale` erkennt keine Spielgröße: Es skaliert die vom Host im Fenster angegebene Basisgröße (`ShellScale::unscaled(w, h)`, `ShellScale::fit(base_w, base_h, screen_w, screen_h)`, `in_window`) proportional; wenn `is_unscaled` alles beim Alten bleibt. Die Pixelkonstanten in `list`, `combobox`, `trackbar` sind die **Standardmessungen**, die von der nativen Gamemd-Steuerung gemessen werden, und der Host kann sie gemäß seinem eigenen Text (`RowHeight`, `ListMetrics`) festlegen.
@@ -122,7 +122,7 @@ Das horizontale Scrollen des Bearbeitungsfelds (NewEdit `scroll_to_caret`, `0x00
 
 ## 5. Ereignisse
 
-`drain_events()` Rückkehr in der Befehl des Auftretens `UiEvent`：`Activated`, `Hovered`, `Pressed`, `Changed { value, final_ }`, `ListSelected`, `ListDoubleClicked`, `Scrolled { top }`, `ComboOpened`,  `ComboClosed`, `TextChanged`, `Submitted`, `Cancelled`, `FocusMoved`, `PressedOutside`, `DragStarted`, `DragMoved`, `Dropped`. Der Host selbst ruft `set` auf, ohne ein Ereignis zu generieren. Soundeffekte werden vom Moderator basierend auf Ereignissen abgespielt.
+`drain_events()` gibt die `UiEvent`-Werte in der Reihenfolge ihres Auftretens zurück: `Activated`, `Hovered`, `Pressed`, `Changed { value, final_ }`, `ListSelected`, `ListDoubleClicked`, `Scrolled { top }`, `ComboOpened`, `ComboClosed`, `TextChanged`, `Submitted`, `Cancelled`, `FocusMoved`, `PressedOutside`, `DragStarted`, `DragMoved`, `Dropped`. Ruft der Host selbst `set` auf, entsteht kein Ereignis. Soundeffekte spielt der Host anhand der Ereignisse ab.
 
 Ereignisse, die nicht entfernt wurden, werden zusammengeführt (`append_events`, das `DialogController` der Engine wird auch beim Sammeln verwendet): Der nicht entfernte Eintritts-Hover wird beim Verlassen ausgeglichen; das `Scrolled` neben demselben Knoten behält nur den neuesten (die erste Zeile wird vom Knoten gelesen). Andere Ereignisse werden nicht zusammengeführt.
 

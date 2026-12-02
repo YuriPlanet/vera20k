@@ -400,9 +400,9 @@ pub struct Expiry { pub ms: u32, pub clock: Clock }
 
 | Eigenschaften | Beschreibung |
 |---|---|
-| `Tab` | `Building`, `Defense`, `Infantry`, `Vehicle`。`Items` wird von der game-seitigen Gebäudeliste gefüllt |
+| `Tab` | `Building`, `Defense`, `Infantry`, `Vehicle`. `Items` wird von der spielseitigen Gebäudeliste gefüllt |
 | `Items` | Vom Host festgelegt; Spieler können es nicht über die Schnittstelle ändern (§7.1) |
-| `Columns`（Int）, `GridRows` | Anzahl Spalten 1..8, Anzahl Zeilen 1..60 |
+| `Columns` (Int), `GridRows` | Anzahl Spalten 1..8, Anzahl Zeilen 1..60 |
 | `CellSize` (Int) | Seitenlänge des Symbols (Quadrat). INIs `CellWidth`, `CellHeight` werden bereits vom Layout-Reader (`Cameos` in der Seitenleiste unterstützt), die API für diesen Entwurf ist immer noch nur `CellSize` |
 | `Scroll` | Aktueller Zeilenoffset |
 | `ItemProgress`, `ItemReady` | Fortschritts- und Bereitschaftsmarkierungen für jedes Element |
@@ -1039,7 +1039,7 @@ Wie v2 §14 und in Schritt 0 hinzugefügt: Schreiben Sie zuerst die Testvorricht
 | Aktivierter Bereich | Wirkt auf den Teilbaum und hat keinen Einfluss auf das Schließen des Dialogfelds selbst (§8.9) |
 | Die Taste ist nicht gedrückt | `Toggled` Eigenschaften (§2.3, §5.5) |
 | Neuanordnung der Seitenleiste und Kantenwechsel | `Hold` Kann zur Laufzeit geändert werden, Neuanordnung der Bibliothek (§7.2) |
-| Die Energieleiste blinkt segmentweise | `Segment.blink` und `Anim::Flash`（§4.3, §9.2） |
+| Die Energieleiste blinkt segmentweise | `Segment.blink` und `Anim::Flash` (§4.3, §9.2) |
 | Scroll-Button-Executor | `Command` + `Target`, von der Bibliothek ausgeführt, gibt kein `Activated` aus (§5.5) |
 | Das weiße Feld des Radars blockiert den Klick | `HitTest` Eigenschaften (§2.3, §12.5) |
 | `set_custom` Fehlt | §2.1 hinzugefügt |
