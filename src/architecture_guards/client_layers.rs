@@ -95,9 +95,10 @@ enum Layer {
     /// match, beacons, narrative sync, scenario pause, match audio,
     /// diagnostics and bootstrap), and the network setup vocabulary.
     Match,
-    /// One-job owners and shared vocabulary: settings, diagnostics, platform,
-    /// renderer, audio runtime, strings, process assets, rules parts, the
-    /// process leaves, mods, maps, the movie player, shell layout,
+    /// One-job owners and shared vocabulary: settings, diagnostics, the
+    /// platform and the OS glue it holds or calls (the quit guard, the macOS
+    /// pointer), renderer, audio runtime, strings, process assets, rules
+    /// parts, the process leaves, mods, maps, the movie player, shell layout,
     /// multiplayer, `types.rs` and the browser glue.
     Leaf,
     /// `render/` and the browser GPU files it calls.
@@ -169,6 +170,7 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/input/in_game_options.rs", Layer::Menus),
     ("app/input/keyboard.rs", Layer::Menus),
     ("app/input/layout_edit.rs", Layer::Presentation),
+    ("app/input/mac_pointer.rs", Layer::Leaf),
     ("app/input/messages.rs", Layer::Messages),
     ("app/input/multiplayer_setup.rs", Layer::Pages),
     ("app/input/pause_menu.rs", Layer::Menus),
@@ -207,7 +209,6 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/persistence/commands.rs", Layer::Entry),
     ("app/persistence/resource_load.rs", Layer::Entry),
     ("app/presentation/", Layer::Presentation),
-    ("app/quit_guard.rs", Layer::Entry),
     ("app/radar_movie.rs", Layer::Presentation),
     ("app/random_map_file.rs", Layer::Entry),
     ("app/shell_campaign.rs", Layer::Pages),
@@ -678,7 +679,6 @@ const LAYER_PINS: &[(&str, Layer, usize)] = &[
     ("app/lan_service/setup_room.rs", Layer::Entry, 4),
     ("app/lan_service/setup_room.rs", Layer::Pages, 7),
     ("app/loading/pump.rs", Layer::Entry, 12),
-    ("app/mac_title_bar.rs", Layer::Input, 1),
     ("app/map_library.rs", Layer::Entry, 3),
     ("app/map_library.rs", Layer::Services, 2),
     ("app/map_picture/pictures.rs", Layer::Entry, 1),
@@ -861,9 +861,7 @@ const LAYER_PINS: &[(&str, Layer, usize)] = &[
     ("app/spawn_frame_cost.rs", Layer::Presentation, 1),
     ("app/startup.rs", Layer::Entry, 1),
     ("app/startup.rs", Layer::Pages, 1),
-    ("app/state/platform.rs", Layer::Entry, 2),
     ("app/state/platform.rs", Layer::Input, 2),
-    ("app/state/platform/pointer.rs", Layer::Input, 2),
     ("app/telemetry_server.rs", Layer::Input, 3),
     ("app/types.rs", Layer::Input, 1),
     ("app/ui_modules/local.rs", Layer::Entry, 1),
