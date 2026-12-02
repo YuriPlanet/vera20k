@@ -681,8 +681,27 @@ impl App {
         settings: &mut RetailOptionsProfile,
         key: vera20k_gui::Key,
     ) {
-        use crate::ui::skirmish_shell::game_options;
+        use crate::ui::skirmish_shell::{game_options, superweapons};
         let page = skirmish_layout(renderer, frontend, maps);
+        if frontend.skirmish_shell_state.superweapons.is_some() {
+            let close = superweapons::key(
+                dialogs,
+                &mut frontend.skirmish_shell_state,
+                &superweapons::SuperweaponLayout::over(&page),
+                key,
+            );
+            if close {
+                Self::close_skirmish_superweapons(
+                    platform,
+                    config,
+                    frontend,
+                    dialogs,
+                    process_assets,
+                    settings,
+                );
+            }
+            return;
+        }
         let close = game_options::key(
             dialogs,
             &mut frontend.skirmish_shell_state,
@@ -701,6 +720,49 @@ impl App {
         }
     }
 
+    /// Opens VERA's Superweapons page over Game Options, filled from the
+    /// rules the launch will read and the limits the profile keeps.
+    fn open_skirmish_superweapons(
+        frontend: &mut FrontendState,
+        process_assets: &ProcessAssets,
+        options_profile: &RetailOptionsProfile,
+    ) {
+        use crate::ui::skirmish_shell::superweapons::{SuperweaponBox, SuperweaponPage};
+        let Some(open) = frontend.skirmish_shell_state.game_options.as_mut() else {
+            return;
+        };
+        open.open_superweapons = false;
+        let names = process_assets.superweapon_names();
+        let page = SuperweaponPage::new(&names, options_profile.superweapon_limits());
+        frontend.skirmish_shell_state.superweapons = Some(SuperweaponBox::new(page));
+    }
+
+    /// Back from the Superweapons page: its rows become the profile's limits
+    /// and the next scenario's rules.
+    fn close_skirmish_superweapons(
+        platform: &PlatformState,
+        config: &crate::app::config::Config,
+        frontend: &mut FrontendState,
+        dialogs: &mut crate::ui::shell::controller::DialogController,
+        process_assets: &mut ProcessAssets,
+        options_profile: &mut RetailOptionsProfile,
+    ) {
+        use crate::ui::skirmish_shell::superweapons;
+        let Some(open) = frontend.skirmish_shell_state.superweapons.take() else {
+            return;
+        };
+        if dialogs.top_id() == Some(superweapons::DIALOG) {
+            dialogs.pop();
+        }
+        let values = open.page.values();
+        if *options_profile.superweapon_limits() != values {
+            options_profile.set_superweapon_limits(values.clone());
+            process_assets.set_superweapon_limits(&values);
+            crate::app::persistence::options::persist_options_profile(config, options_profile);
+        }
+        platform.window.request_redraw();
+    }
+
     fn route_game_options_mouse(
         platform: &PlatformState,
         config: &crate::app::config::Config,
@@ -716,12 +778,48 @@ impl App {
         settings: &mut RetailOptionsProfile,
         at: Pointer,
     ) -> bool {
-        use crate::ui::skirmish_shell::game_options;
+        use crate::ui::skirmish_shell::{game_options, superweapons};
+        let page = skirmish_layout(renderer, frontend, maps);
+        let (x, y) = match_state.input.cursor_px();
+        if frontend.skirmish_shell_state.superweapons.is_some() {
+            let (cues, close) = superweapons::pointer(
+                dialogs,
+                &mut frontend.skirmish_shell_state,
+                &superweapons::SuperweaponLayout::over(&page),
+                at,
+                x,
+                y,
+            );
+            sounds.extend(cues.into_iter().map(UiSound::from));
+            if close {
+                Self::close_skirmish_superweapons(
+                    platform,
+                    config,
+                    frontend,
+                    dialogs,
+                    process_assets,
+                    settings,
+                );
+            }
+            platform.window.request_redraw();
+            if at != Pointer::Down {
+                Self::update_skirmish_shell_status_help(
+                    &platform.window,
+                    shell_art,
+                    frontend,
+                    dialogs,
+                    maps,
+                    strings,
+                    x,
+                    y,
+                );
+            }
+            return true;
+        }
         if frontend.skirmish_shell_state.game_options.is_none() {
             return false;
         }
-        let page = skirmish_layout(renderer, frontend, maps);
-        let (x, y) = match_state.input.cursor_px();
+
         let (cues, close) = game_options::pointer(
             dialogs,
             &mut frontend.skirmish_shell_state,
@@ -740,6 +838,13 @@ impl App {
                 process_assets,
                 settings,
             );
+        } else if frontend
+            .skirmish_shell_state
+            .game_options
+            .as_ref()
+            .is_some_and(|open| open.open_superweapons)
+        {
+            Self::open_skirmish_superweapons(frontend, process_assets, settings);
         }
         platform.window.request_redraw();
         if at != Pointer::Down {
