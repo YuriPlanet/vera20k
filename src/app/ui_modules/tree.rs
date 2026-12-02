@@ -34,7 +34,6 @@
 //! ([`UiTree::button_look`]): under the pointer, and held down by a left
 //! press until its release, as the chrome's gadgets do.
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::ControlFlow;
 
@@ -540,8 +539,9 @@ struct Cursor {
 
 /// Client node handles and their sources, over the in-match `Gui`.
 pub(crate) struct UiTree {
-    /// In a cell: `client_node_find` gives handles out through `&self`.
-    table: RefCell<Table>,
+    /// The node handles given to the modules; [`UiTree::find`] gives an
+    /// engine node one the first time a module finds it.
+    table: Table,
     /// The nodes each module made, by `Source as usize`.
     made: [usize; 2],
     events: Vec<ClientEvent>,
@@ -590,7 +590,7 @@ impl Default for UiTree {
 impl UiTree {
     pub(crate) fn new() -> Self {
         Self {
-            table: RefCell::new(Table::default()),
+            table: Table::default(),
             made: [0; 2],
             events: Vec::new(),
             cursor: Cursor::default(),
@@ -610,7 +610,6 @@ impl UiTree {
     /// when `true`. In handle order.
     pub(crate) fn attached(&self) -> Vec<(bool, Attached)> {
         self.table
-            .borrow()
             .records
             .values()
             .filter_map(|record| {
@@ -677,8 +676,7 @@ impl UiTree {
             let Some(Target::Node(serial)) = target(parent) else {
                 return Err(Invalid(format!("parent {parent:#x} is no node")));
             };
-            let table = self.table.get_mut();
-            let Some(holder) = table.live(gui, serial) else {
+            let Some(holder) = self.table.live(gui, serial) else {
                 return Ok((0, Status::Gone));
             };
             if !Self::may_write(source, map_ui, holder.owner) {
@@ -702,7 +700,7 @@ impl UiTree {
             // Held, not drawn: the battlefield layer draws it (`field`).
             let _ = gui.set(node, Prop::Visible, Value::Bool(false));
         }
-        let serial = self.table.get_mut().add(Record::new(
+        let serial = self.table.add(Record::new(
             node,
             kind,
             Owner::source(source),
@@ -731,7 +729,7 @@ impl UiTree {
         let Some(Target::Node(serial)) = target(node) else {
             return Err(Invalid(format!("{node:#x} is no node")));
         };
-        let table = self.table.get_mut();
+        let table = &mut self.table;
         let Some(record) = table.live(gui, serial) else {
             return Ok(Status::Gone);
         };
@@ -759,7 +757,7 @@ impl UiTree {
             gone.push(id);
             ControlFlow::<()>::Continue(())
         });
-        let table = self.table.get_mut();
+        let table = &mut self.table;
         for &id in &gone {
             if let Some(serial) = table.by_node.get(&id).copied() {
                 table.forget(serial);
@@ -791,10 +789,10 @@ impl UiTree {
     /// the mod's and the map's; among one source's the first made. A
     /// `veraui.ini` or `[VeraUI]` part is named by its part name, a
     /// module's node by the `Name` it gave it ([`name`]).
-    pub(crate) fn find(&self, gui: &Gui, source: Source, name: &str) -> (i64, Status) {
+    pub(crate) fn find(&mut self, gui: &Gui, source: Source, name: &str) -> (i64, Status) {
         let own = Owner::source(source);
         let order = [own, Owner::Engine, Owner::Mod, Owner::Map];
-        let mut table = self.table.borrow_mut();
+        let table = &mut self.table;
         for (at, &owner) in order.iter().enumerate() {
             if order[..at].contains(&owner) {
                 continue;
@@ -849,8 +847,7 @@ impl UiTree {
         let Some(prop) = node_prop(prop)? else {
             return Ok((0, Status::Unsupported));
         };
-        let table = self.table.borrow();
-        let Some(record) = table.live(gui, serial) else {
+        let Some(record) = self.table.live(gui, serial) else {
             return Ok((0, Status::Gone));
         };
         if let Some(attached) = record.attached.as_deref() {
@@ -926,7 +923,7 @@ impl UiTree {
             Some(Target::OtherGlobal) => return Ok(Status::Unsupported),
             None => return Err(Invalid(format!("{reference:#x} is no client reference"))),
         };
-        let Some(record) = self.table.get_mut().live(gui, serial) else {
+        let Some(record) = self.table.live(gui, serial) else {
             prop_name(prop)?;
             return Ok(Status::Gone);
         };
@@ -949,8 +946,7 @@ impl UiTree {
         let Some(prop) = node_prop(prop)? else {
             return Ok(Status::Unsupported);
         };
-        let table = self.table.get_mut();
-        let Some(record) = table.records.get_mut(&serial) else {
+        let Some(record) = self.table.records.get_mut(&serial) else {
             return Ok(Status::Gone);
         };
         if let Some(attached) = record.attached.as_deref_mut() {
@@ -1064,7 +1060,7 @@ impl UiTree {
         let prop = node_prop(prop)?;
         let text = std::str::from_utf8(bytes)
             .map_err(|_| Invalid("a string that is no UTF-8".to_owned()))?;
-        let table = self.table.get_mut();
+        let table = &mut self.table;
         let Some(record) = table.live(gui, serial) else {
             return Ok(Status::Gone);
         };
@@ -1162,7 +1158,6 @@ impl UiTree {
             client_event::CLICK => {
                 let serial = (event.reference & PAYLOAD) as u64;
                 self.table
-                    .borrow()
                     .records
                     .get(&serial)
                     .is_some_and(|record| match source {
@@ -1178,7 +1173,7 @@ impl UiTree {
     pub(crate) fn remove_source(&mut self, gui: &mut Gui, source: Source) {
         self.attached += 1;
         gui.remove_origin(module_origin(source));
-        self.table.get_mut().prune(gui);
+        self.table.prune(gui);
         self.made[source as usize] = 0;
         self.capture[source as usize] = false;
         if self
@@ -1213,7 +1208,7 @@ impl UiTree {
     /// Whether text `node` stands on black over the battlefield (appendix
     /// 7.10 `Backdrop`); a node this tree does not know does.
     pub(crate) fn backdrop(&self, node: NodeId) -> bool {
-        let table = self.table.borrow();
+        let table = &self.table;
         table
             .by_node
             .get(&node)
@@ -1231,8 +1226,8 @@ impl UiTree {
     /// The topmost button this tree places at `x`, `y` that a press would
     /// click.
     fn button_at(&self, gui: &Gui, x: i32, y: i32) -> Option<NodeId> {
-        let table = self.table.borrow();
-        clicked_at(&table, gui, x, y).filter(|&id| {
+        let table = &self.table;
+        clicked_at(table, gui, x, y).filter(|&id| {
             table
                 .of_node(id)
                 .is_some_and(|record| record.placed && record.kind == Kind::Button)
@@ -1257,8 +1252,7 @@ impl UiTree {
     /// case aside). `None` while no module wrote the grid's or no line
     /// names the type.
     pub(crate) fn item_tooltip(&self, grid: NodeId, type_name: &str) -> Option<String> {
-        let table = self.table.borrow();
-        table
+        self.table
             .of_node(grid)?
             .item_tooltips
             .lines()
@@ -1287,7 +1281,7 @@ impl UiTree {
         self.cursor = Cursor { x, y, cell };
         self.pointer_seen = true;
         self.point_at(gui, x, y);
-        let table = self.table.get_mut();
+        let table = &self.table;
         let over = gui.top_at(&POINTER_LAYERS, x, y, |id| {
             table.of_node(id).is_some_and(|record| record.hoverable)
         });
@@ -1335,7 +1329,7 @@ impl UiTree {
             self.held = self.pointed;
             self.looks += 1;
         }
-        let table = self.table.get_mut();
+        let table = &self.table;
         let dismissed: Vec<u64> = table
             .records
             .iter()
@@ -1408,7 +1402,6 @@ impl UiTree {
     pub(crate) fn key_escape(&mut self, gui: &Gui) -> bool {
         let dismissed: Vec<u64> = self
             .table
-            .get_mut()
             .records
             .iter()
             .filter(|(_, record)| {
@@ -1429,7 +1422,7 @@ impl UiTree {
     /// is the node's own: its label's, its picture's, its rows'. A map's
     /// text part's `Value=` is brought up to date first.
     pub(crate) fn layout(&mut self, gui: &mut Gui, screen: Rect, measure: &dyn Measure) {
-        let table = self.table.get_mut();
+        let table = &mut self.table;
         table.prune(gui);
         for record in table.records.values() {
             if let Some(value) = record.value {
@@ -1540,7 +1533,6 @@ impl UiTree {
     /// which the layout keeps up to date.
     pub(crate) fn shows_values(&self) -> bool {
         self.table
-            .borrow()
             .records
             .values()
             .any(|record| record.value.is_some())
@@ -1563,7 +1555,7 @@ impl UiTree {
             return Vec::new();
         }
         let (parts, problems) = crate::ui::match_layout::map_parts(map, known);
-        let table = self.table.get_mut();
+        let table = &mut self.table;
         let mut nodes: Vec<Option<NodeId>> = Vec::with_capacity(parts.len());
         for part in &parts {
             let (kind, setup): (Kind, Vec<(Prop, Value)>) = match &part.kind {
@@ -1872,7 +1864,7 @@ mod tests {
         let Some(Target::Node(serial)) = target(handle) else {
             panic!("{handle:#x} is a node");
         };
-        tree.table.borrow().records[&serial].node
+        tree.table.records[&serial].node
     }
 
     fn events(tree: &mut UiTree) -> Vec<(i32, i64, i32)> {
