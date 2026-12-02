@@ -22,6 +22,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::aircraft_may_leave_map;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::ares_tunnel::AresTunnels;
+use crate::sim::ares_tunnel::ares_can_enter_tunnel;
 use crate::sim::ares_tunnel::ares_tunnel_type;
 use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -509,7 +510,12 @@ impl Simulation {
             .get(id)
             .map(|entity| super::foot_path::coord_cell(position_world_coord(&entity.position)));
         // Unit739EC0 invokes the MCV receiver before normal crush/Foot tail.
-        crate::sim::mcv_deploy::per_cell_process(self, id, registry);
+        crate::sim::mcv_deploy::per_cell_process(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            id,
+            registry,
+        );
         self.apply_call_follow_ups(rules, effects);
         if !track_survives(&self.substrate.entities, id) {
             return;
@@ -1845,7 +1851,20 @@ impl Simulation {
                     .get(candidate)
                     .map(|building| building.owner());
                 if let Some(house) = house
-                    && self.ares_can_enter_tunnel(id, candidate, rules)
+                    && ares_can_enter_tunnel(
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.terrain_objects,
+                        &self.house_alliances,
+                        &mut self.lifecycle_test_events,
+                        &self.houses,
+                        &self.map,
+                        &self.ares_tunnels,
+                        self.session.binary_frame(),
+                        id,
+                        candidate,
+                        rules,
+                    )
                     && self
                         .ares_enter_tunnel(id, candidate, house, tunnel, rules, registry, effects)
                 {
@@ -1987,8 +2006,21 @@ impl Simulation {
             && nav_com_is(unit, building)
         {
             let house = unit.owner();
-            let entered = self.ares_can_enter_tunnel(id, building, rules)
-                && self.ares_enter_tunnel(id, building, house, tunnel, rules, registry, effects);
+            let entered = ares_can_enter_tunnel(
+                &mut self.substrate,
+                &self.interner,
+                &self.terrain_objects,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &self.houses,
+                &self.map,
+                &self.ares_tunnels,
+                self.session.binary_frame(),
+                id,
+                building,
+                rules,
+            ) && self
+                .ares_enter_tunnel(id, building, house, tunnel, rules, registry, effects);
             if !entered {
                 self.unit_per_cell_enter_refused(id, rules, registry, effects);
             }

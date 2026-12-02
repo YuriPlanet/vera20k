@@ -858,7 +858,12 @@ impl Simulation {
             // actual457630/457690 providers departs. This is a destructor
             // hold/revoke callback, not an event-time grant pass.
             crate::sim::superweapon::recheck_owned_supers_on_building_destruction(
-                self,
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &self.houses,
+                &self.super_weapons,
                 context.rules(),
                 stable_id,
                 (game_state as u8) != 0,

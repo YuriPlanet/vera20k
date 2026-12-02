@@ -1037,72 +1037,80 @@ pub(crate) fn building_upgrade_host_at(
     })
 }
 
-impl Simulation {
-    /// Building440871..4408DF, Unlimbo's upgrade arm up to its install:
-    /// `None` when `temporary` is no upgrade Building, otherwise the host
-    /// Building at its cell, if any. The caller installs it there
-    /// ([`Self::try_install_building_upgrade`]) and returns before
-    /// Techno/Object Unlimbo either way (440A2F): neither normal Cell
-    /// clear-to-build nor Mark may run for an admitted upgrade. Production and
-    /// authored constructors share the same installation owner.
-    fn constructed_upgrade_host(
-        &self,
-        temporary: u64,
-        position: RevealPosition,
-        rules: &RuleSet,
-        game_active: bool,
-    ) -> Option<Option<u64>> {
-        let entity = self.substrate.entities.get(temporary)?;
-        if entity.category() != EntityCategory::Structure
-            || entity_object_type(&self.interner, entity, rules)?
-                .building_upgrade()
-                .host()
-                .is_none()
-        {
-            return None;
-        }
-        let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&position);
-        // Building4405A5 always asks its class receiver. The ordinary upgrade
-        // arm does not use that answer to reject, but the lookup must retain
-        // its native shared-cell query order before4408C8 selects the host.
-        if let Some(terrain) = self.map.resolved_terrain.as_ref() {
-            let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-            let _ = super::object_entry::classify_object(
-                self.playfield_bounds(),
-                self.object_placement_scope_depth(),
-                &self.substrate.occupancy,
-                &self.substrate.raw_cell_occupation,
-                &self.substrate.entities,
-                &self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &self.fog,
-                &self.house_alliances,
-                &self.team_script_vm,
-                &self.houses,
-                self.map.resolved_terrain.as_ref(),
-                self.map.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                rules,
-                crate::sim::occupancy::CellObjectMember::Entity(temporary),
-                cells.lookup_world(x, y),
-                crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
-            );
-        }
-        Some(
-            Self::map_coord_cell(&self.map.resolved_terrain, x, y).and_then(|cell| {
-                building_upgrade_host_at(
-                    &self.substrate.occupancy,
-                    &self.substrate.entities,
-                    &self.terrain_objects,
-                    cell,
-                    game_active,
-                )
-            }),
-        )
+/// Building440871..4408DF, Unlimbo's upgrade arm up to its install:
+/// `None` when `temporary` is no upgrade Building, otherwise the host
+/// Building at its cell, if any. The caller installs it there
+/// ([`Simulation::try_install_building_upgrade`]) and returns before
+/// Techno/Object Unlimbo either way (440A2F): neither normal Cell
+/// clear-to-build nor Mark may run for an admitted upgrade. Production and
+/// authored constructors share the same installation owner.
+fn constructed_upgrade_host(
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_firestorm: &FirestormHouses,
+    temporary: u64,
+    position: RevealPosition,
+    rules: &RuleSet,
+    game_active: bool,
+) -> Option<Option<u64>> {
+    let entity = entities.get(temporary)?;
+    if entity.category() != EntityCategory::Structure
+        || entity_object_type(interner, entity, rules)?
+            .building_upgrade()
+            .host()
+            .is_none()
+    {
+        return None;
     }
+    let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&position);
+    // Building4405A5 always asks its class receiver. The ordinary upgrade
+    // arm does not use that answer to reject, but the lookup must retain
+    // its native shared-cell query order before4408C8 selects the host.
+    if let Some(terrain) = map.resolved_terrain.as_ref() {
+        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+        let _ = super::object_entry::classify_object(
+            playfield_bounds,
+            object_placement_scope.depth(),
+            occupancy,
+            raw_occupation,
+            entities,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            fog,
+            alliances,
+            teams,
+            houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            ares_firestorm,
+            rules,
+            crate::sim::occupancy::CellObjectMember::Entity(temporary),
+            cells.lookup_world(x, y),
+            crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
+        );
+    }
+    Some(
+        Simulation::map_coord_cell(&map.resolved_terrain, x, y).and_then(|cell| {
+            building_upgrade_host_at(occupancy, entities, terrain_objects, cell, game_active)
+        }),
+    )
+}
 
+impl Simulation {
     fn spawn_authored_building_upgrade(
         &mut self,
         type_id: &str,
@@ -1888,9 +1896,27 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Option<u64> {
-        if let Some(host) =
-            self.constructed_upgrade_host(stable_id, requested_position, rules, true)
-        {
+        if let Some(host) = constructed_upgrade_host(
+            self.playfield_bounds(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.object_placement_scope,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            &self.map,
+            &self.ares_firestorm,
+            stable_id,
+            requested_position,
+            rules,
+            true,
+        ) {
             let installed = host.is_some_and(|host| {
                 self.try_install_building_upgrade(
                     stable_id,
@@ -2583,9 +2609,27 @@ impl Simulation {
             self.object_placement_scope.close(bracket);
             return result;
         }
-        if let Some(host) =
-            self.constructed_upgrade_host(stable_id, position, rules, !scenario_initialization)
-        {
+        if let Some(host) = constructed_upgrade_host(
+            self.playfield_bounds(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.object_placement_scope,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            &self.map,
+            &self.ares_firestorm,
+            stable_id,
+            position,
+            rules,
+            !scenario_initialization,
+        ) {
             let installed = host.is_some_and(|host| {
                 self.try_install_building_upgrade(
                     stable_id,

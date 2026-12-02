@@ -30,11 +30,16 @@ use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
 use crate::sim::team_script_vm::leave_team;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::{
     ConcealOutcome, FrameEffects, PlacementEvidence, RevealRequest, SimSoundEvent, Simulation,
     UninitContext,
@@ -226,37 +231,45 @@ pub fn ares_tunnel_pip_contents<'w>(
     Some((max_cap, ares_tunnels.members(owner, tunnel)))
 }
 
-impl Simulation {
-    /// `TunnelData::CanEnterTunnel @ 100097D0` up to its EnterTunnel: `foot`
-    /// asks `building` CAN_LOAD (RadioCommand QueryCanEnter). Answers whether
-    /// it said ROGER, on which the caller enters the network
-    /// ([`Self::ares_enter_tunnel`]).
-    pub(crate) fn ares_can_enter_tunnel(
-        &mut self,
-        foot: u64,
-        building: u64,
-        rules: &RuleSet,
-    ) -> bool {
-        crate::sim::radio::transmit_object_message(
-            &mut self.substrate,
-            &self.interner,
-            &self.house_alliances,
-            &self.houses,
-            &self.ares_tunnels,
-            &self.terrain_objects,
-            self.map.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
-            &mut self.lifecycle_test_events,
-            foot,
-            building,
-            crate::sim::radio::RadioMessage::CanEnter,
-            crate::sim::radio::RadioPayload::default(),
-            rules,
-        ) == crate::sim::radio::RadioResponse::Roger
-    }
+/// `TunnelData::CanEnterTunnel @ 100097D0` up to its EnterTunnel: `foot`
+/// asks `building` CAN_LOAD (RadioCommand QueryCanEnter). Answers whether
+/// it said ROGER, on which the caller enters the network
+/// ([`Simulation::ares_enter_tunnel`]).
+pub(crate) fn ares_can_enter_tunnel(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_tunnels: &crate::sim::ares_tunnel::AresTunnels,
+    binary_frame: u32,
+    foot: u64,
+    building: u64,
+    rules: &RuleSet,
+) -> bool {
+    crate::sim::radio::transmit_object_message(
+        substrate,
+        interner,
+        alliances,
+        houses,
+        ares_tunnels,
+        terrain_objects,
+        map.resolved_terrain.as_ref(),
+        binary_frame,
+        lifecycle_test_events,
+        foot,
+        building,
+        crate::sim::radio::RadioMessage::CanEnter,
+        crate::sim::radio::RadioPayload::default(),
+        rules,
+    ) == crate::sim::radio::RadioResponse::Roger
+}
 
+impl Simulation {
     /// `TunnelData::EnterTunnel @ 10009000`, on CanEnterTunnel's ROGER
-    /// ([`Self::ares_can_enter_tunnel`]): `foot` enters `house`'s network of
+    /// ([`ares_can_enter_tunnel`]): `foot` enters `house`'s network of
     /// type `tunnel`. The Foot drops its focus
     /// (ArchiveTarget), its mission tick count (`+0xC4`) and gattling spin
     /// and its captor, the tunnel type's `EnterTransportSound=` plays at the

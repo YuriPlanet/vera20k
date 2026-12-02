@@ -167,6 +167,8 @@ use crate::sim::world::WorldMap;
 use crate::sim::world::gap_generator::building_operational_state;
 use crate::sim::world::gap_generator::toggle_gap_supercharge;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::LifecycleOutput;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::planning::PlanningState;
 use crate::sim::world::planning::planning_enter_idle;
 use crate::sim::world::world_spawn::building_enter_idle_mode;
@@ -1580,7 +1582,35 @@ fn attack_arm(
 ) -> i32 {
     match code {
         FireError::Ok => {
-            fire_arm(sim, id, rules, target, weapon, ctx);
+            fire_arm(
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &sim.object_placement_scope,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &sim.house_alliances,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &sim.houses,
+                &mut sim.expiry_listeners,
+                &mut sim.map,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                id,
+                rules,
+                target,
+                weapon,
+                ctx,
+            );
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
             // The tail every OK arm reaches (`0x0044B6D6..0x0044B724`).
             if !gattling_step(
@@ -1995,7 +2025,28 @@ pub(super) fn gattling_idle(
 /// = 1) for [`process_delayed_fire`]; any other calls the existing live
 /// receiver at FireAt (`0x0044B6D0`) before the Gattling charge in its tail.
 fn fire_arm(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    expiry_listeners: &mut ExpiryListeners,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
     id: u64,
     rules: &RuleSet,
     target: TargetKind,
@@ -2005,12 +2056,12 @@ fn fire_arm(
     //44B2BC..44B2F7: any nonzero count admits slot0 only. A hole falls
     //through; a present type suppresses all other shot arms, even when its
     //712130 predicate refuses to fire. The common OK tail still runs.
-    let first_upgrade = sim.substrate.entities.get(id).and_then(|entity| {
+    let first_upgrade = substrate.entities.get(id).and_then(|entity| {
         let upgrades = entity.building_upgrades();
         (upgrades.count() != 0)
             .then(|| upgrades.types()[0])
             .flatten()
-            .and_then(|type_ref| sim.interner.object_type(type_ref, rules))
+            .and_then(|type_ref| interner.object_type(type_ref, rules))
     });
     if let Some(upgrade) = first_upgrade {
         if combat_weapon::has_shared_or_bursting_weapons(upgrade, rules) {
@@ -2021,7 +2072,7 @@ fn fire_arm(
                 //target returns before FireAt6FDDAE has any side effect. The
                 //shots are the arm's last act: each note reloads the TarCom
                 //when it applies, after the shot before it.
-                sim.substrate
+                substrate
                     .call_follow_ups
                     .push(CallFollowUp::BuildingFireAt {
                         id,
@@ -2033,11 +2084,10 @@ fn fire_arm(
         }
         return;
     }
-    let Some(obj) = sim
-        .substrate
+    let Some(obj) = substrate
         .entities
         .get(id)
-        .and_then(|entity| sim.interner.object_type(entity.type_ref(), rules))
+        .and_then(|entity| interner.object_type(entity.type_ref(), rules))
     else {
         return;
     };
@@ -2045,28 +2095,28 @@ fn fire_arm(
         // Ares BuildingClass_Mi_Attack_IsPrism (100167E0, hook 0x44B2FE) takes
         // the arm for a `PrismForwarding=` tower in place of the PrismType test.
         if ares_prism_forwarding::mission_attack_prism(
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &sim.building_upgrade_art_names,
-            &mut sim.terrain_objects,
-            &sim.ore_growth_config,
-            &mut sim.ore_growth_state,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.fog,
-            &sim.house_alliances,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &sim.houses,
-            &mut sim.expiry_listeners,
-            &mut sim.map,
-            &mut sim.dirty_cells,
-            &sim.power_states,
-            &mut sim.alpha_shapes,
+            object_placement_scope.depth(),
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            alliances,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            houses,
+            expiry_listeners,
+            map,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
             id,
             rules,
             obj,
@@ -2075,30 +2125,30 @@ fn fire_arm(
         }
     } else if rules.is_prism_type(obj) {
         prism_arm(
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &sim.building_upgrade_art_names,
-            &mut sim.terrain_objects,
-            &sim.ore_growth_config,
-            &mut sim.ore_growth_state,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.fog,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &sim.houses,
-            &mut sim.expiry_listeners,
-            &mut sim.map.resolved_terrain,
-            &sim.map.shared_cell_dummy,
-            &mut sim.map.overlay_grid,
-            &mut sim.map.smudge_grid,
-            &mut sim.dirty_cells,
-            &sim.power_states,
-            &mut sim.alpha_shapes,
+            object_placement_scope.depth(),
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            houses,
+            expiry_listeners,
+            &mut map.resolved_terrain,
+            &map.shared_cell_dummy,
+            &mut map.overlay_grid,
+            &mut map.smudge_grid,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
             id,
             rules,
             obj,
@@ -2117,29 +2167,29 @@ fn fire_arm(
                 WeaponSlot::Primary
             };
             arm_delayed_fire(
-                sim.object_placement_scope_depth(),
-                &mut sim.substrate,
-                &mut sim.interner,
-                &sim.building_upgrade_art_names,
-                &mut sim.terrain_objects,
-                &sim.ore_growth_config,
-                &mut sim.ore_growth_state,
-                &sim.session,
-                &mut sim.scenario_rng,
-                &mut sim.native_unique_ids,
-                &mut sim.fog,
-                &mut sim.lifecycle_test_events,
-                &mut sim.sound_events,
-                &mut sim.projectiles,
-                &mut sim.waves,
-                &mut sim.expiry_listeners,
-                &mut sim.map.resolved_terrain,
-                &sim.map.shared_cell_dummy,
-                &mut sim.map.overlay_grid,
-                &mut sim.map.smudge_grid,
-                &mut sim.dirty_cells,
-                &sim.power_states,
-                &mut sim.alpha_shapes,
+                object_placement_scope.depth(),
+                substrate,
+                interner,
+                building_upgrade_art_names,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                rng,
+                native_unique_ids_slot,
+                fog,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                waves,
+                expiry_listeners,
+                &mut map.resolved_terrain,
+                &map.shared_cell_dummy,
+                &mut map.overlay_grid,
+                &mut map.smudge_grid,
+                dirty_cells,
+                power_states,
+                alpha_shapes,
                 id,
                 rules,
                 obj,
@@ -2148,7 +2198,7 @@ fn fire_arm(
             );
         }
         None => {
-            sim.substrate
+            substrate
                 .call_follow_ups
                 .push(CallFollowUp::BuildingFireAt {
                     id,
@@ -2495,7 +2545,23 @@ pub(super) fn process_delayed_fire(
     }
     if rules.ares() {
         ares_prism_forwarding::update_prism(sim, id, rules, ctx, bridge_state_changed);
-    } else if let Some(shot) = stock_delayed_fire(sim, id, rules) {
+    } else if let Some(shot) = stock_delayed_fire(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_outputs,
+        &sim.active_wave_links,
+        &sim.houses,
+        &sim.map,
+        &sim.power_states,
+        id,
+        rules,
+    ) {
         *bridge_state_changed |= sim
             .commit_fire_visit(shot, rules, ctx.overlay_registry, &mut ctx.effects)
             .bridge_state_changed;
@@ -2505,14 +2571,26 @@ pub(super) fn process_delayed_fire(
 /// The stock body of [`process_delayed_fire`], up to its FireAt: the shot
 /// (`0x00450492`) its caller makes right after.
 fn stock_delayed_fire(
-    sim: &mut Simulation,
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
+    active_wave_links: &ActiveWaveLinks,
+    houses: &Houses,
+    map: &WorldMap,
+    power_states: &PowerStates,
     id: u64,
     rules: &RuleSet,
 ) -> Option<crate::sim::combat::world_fire::FireVisit> {
-    let now = sim.session.binary_frame() as i32;
+    let now = session.binary_frame() as i32;
     // Health 0 returned before the call (`0x00440072`), and an unarmed slot
     // counts nothing.
-    let entity = sim.substrate.entities.get_mut_if(id, |entity| {
+    let entity = entities.get_mut_if(id, |entity| {
         !entity.death.is_dying()
             && entity.health.current() != 0
             && entity.building.pending_building_fire.pending().is_some()
@@ -2526,19 +2604,19 @@ fn stock_delayed_fire(
                 WeaponSlot::Secondary => 1,
             };
             let fires = fire_error_at(
-                &sim.substrate.occupancy,
-                &sim.substrate.entities,
-                &sim.substrate.voxel_anims,
-                &sim.interner,
-                &sim.terrain_objects,
-                &sim.session,
-                &sim.fog,
-                &sim.house_alliances,
-                &sim.active_wave_links,
-                &sim.houses,
-                sim.map.resolved_terrain.as_ref(),
-                sim.map.overlay_grid.as_ref(),
-                &sim.power_states,
+                occupancy,
+                entities,
+                voxel_anims,
+                interner,
+                terrain_objects,
+                session,
+                fog,
+                alliances,
+                active_wave_links,
+                houses,
+                map.resolved_terrain.as_ref(),
+                map.overlay_grid.as_ref(),
+                power_states,
                 rules,
                 id,
                 Some(target),
@@ -2552,21 +2630,17 @@ fn stock_delayed_fire(
         }
         DelayedFire::SupportBeam { to } => {
             crate::sim::combat::laser::support(
-                &sim.substrate.entities,
-                &sim.interner,
-                &sim.terrain_objects,
-                &sim.session,
-                &mut sim.lifecycle_outputs,
-                sim.map.resolved_terrain.as_ref(),
+                entities,
+                interner,
+                terrain_objects,
+                session,
+                lifecycle_outputs,
+                map.resolved_terrain.as_ref(),
                 rules,
                 id,
                 to,
             );
-            let entity = sim
-                .substrate
-                .entities
-                .get_mut(id)
-                .expect("live support source");
+            let entity = entities.get_mut(id).expect("live support source");
             entity.building.prism_support_count.reset();
             entity
                 .seldom

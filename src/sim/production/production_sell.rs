@@ -69,6 +69,7 @@ use crate::sim::anim_class::clear_building_damage_fire_slots;
 use crate::sim::ares_tiberium_storage::ares_sale_storage_payout;
 use crate::sim::ares_transports::ares_kick_out_hospital_armory;
 use crate::sim::bomb::bomb_detonates_on_sell;
+use crate::sim::building_upgrades::power_down_building_upgrade;
 use crate::sim::combat::gattling::gattling_stop_sale_loop;
 use crate::sim::combat::{KillCallback, KillSource};
 use crate::sim::components::BuildingDown;
@@ -468,7 +469,20 @@ pub(crate) fn sell_after_owner_change(
             true,
         );
         crate::sim::credit_income::add_credits(&mut sim.houses, owner, refund);
-        let _ = sim.power_down_building_upgrade(id, rules);
+        let _ = power_down_building_upgrade(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.fog,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &sim.map,
+            &mut sim.alpha_shapes,
+            id,
+            rules,
+        );
         sim.apply_call_follow_ups(rules, frame_effects);
         Simulation::invalidate_house_power(&sim.houses, &mut sim.power_states, owner, true);
     }
@@ -1006,7 +1020,20 @@ pub fn sell_stage_zero(
         if refund.is_none() {
             return;
         }
-        sim.power_down_building_upgrade(id, rules);
+        power_down_building_upgrade(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.fog,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &sim.map,
+            &mut sim.alpha_shapes,
+            id,
+            rules,
+        );
         sim.apply_call_follow_ups(rules, frame_effects);
         //44AB0E/44AB1B: only the upgrade arm sets both dirty bytes here.
         Simulation::invalidate_house_power(&sim.houses, &mut sim.power_states, owner, true);

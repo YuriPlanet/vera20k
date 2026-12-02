@@ -67,6 +67,7 @@ pub(crate) use placement::base_reservation_house_index;
 pub(crate) use placement::drop_as_bomb;
 pub(crate) use placement::mark_entity_put_leaving_discovery;
 pub(crate) use placement::unmark_entity_remove;
+pub(in crate::sim::world) use pointer_expiry::announce_detach_all;
 pub(crate) use pointer_expiry::lose_projectile_targets;
 pub(crate) use pointer_expiry::notify_anim_pointer_expired;
 #[cfg(any(test, feature = "test-support"))]

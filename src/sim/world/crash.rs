@@ -66,6 +66,7 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::WorldMap;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::announce_detach_all;
 use crate::sim::world::lifecycle::logic_objects::destroy_unfired_projectile;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::lifecycle::unmark_entity_remove;
@@ -284,7 +285,12 @@ impl Simulation {
                 RockingState::spin_for_crash(&mut entity.rocking, vel_sideways, vel_forwards);
             }
         }
-        self.announce_detach_all(id, UninitContext::new(rules).with_effects(frame_effects));
+        announce_detach_all(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            id,
+            None,
+        );
         self.apply_call_follow_ups(rules, frame_effects);
         true
     }

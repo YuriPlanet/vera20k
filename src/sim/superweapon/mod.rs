@@ -2940,7 +2940,12 @@ fn provider_supers(
 /// The recheck is its last act ([`CallFollowUp::OwnedSupers`]), which its
 /// world caller applies right after the call.
 pub(crate) fn recheck_owned_supers_on_building_destruction(
-    sim: &mut Simulation,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    super_weapons: &crate::sim::superweapon::SuperWeapons,
     rules: &RuleSet,
     building: u64,
     game_active: bool,
@@ -2948,13 +2953,13 @@ pub(crate) fn recheck_owned_supers_on_building_destruction(
     if !game_active {
         return;
     }
-    let Some(owner) = sim.substrate.entities.get(building).and_then(|entity| {
+    let Some(owner) = entities.get(building).and_then(|entity| {
         provided_supers(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.session,
-            &sim.houses,
-            &sim.super_weapons,
+            entities,
+            interner,
+            session,
+            houses,
+            super_weapons,
             rules,
             entity,
             false,
@@ -2964,9 +2969,7 @@ pub(crate) fn recheck_owned_supers_on_building_destruction(
     }) else {
         return;
     };
-    sim.substrate
-        .call_follow_ups
-        .push(CallFollowUp::OwnedSupers { owner });
+    call_follow_ups.push(CallFollowUp::OwnedSupers { owner });
 }
 
 /// House50AF10 holds, releases or revokes an owned Super after a power change,
