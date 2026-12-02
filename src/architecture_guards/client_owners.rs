@@ -244,11 +244,10 @@ const APP_STATE_TAKERS: &[(&str, usize)] = &[
     ("app/presentation/render/mod.rs", 2),
     ("app/shell_campaign.rs", 6),
     ("app/shell_lan.rs", 8),
-    ("app/shell_load_saved_game.rs", 5),
     ("app/shell_main_menu.rs", 24),
     ("app/shell_menu.rs", 2),
     ("app/shell_mods.rs", 4),
-    ("app/shell_movies_credits.rs", 4),
+    ("app/shell_movies_credits.rs", 3),
     ("app/shell_network_setup.rs", 7),
     ("app/shell_network_setup/actions.rs", 3),
     ("app/shell_network_setup/service.rs", 5),
@@ -357,7 +356,7 @@ const APP_STATE_CLOSURES: &[(&str, usize)] = &[
     ("app/shell_main_menu.rs", 9),
     ("app/shell_menu.rs", 1),
     ("app/shell_mods.rs", 1),
-    ("app/shell_movies_credits.rs", 7),
+    ("app/shell_movies_credits.rs", 6),
     ("app/shell_network_setup/actions.rs", 1),
     ("app/shell_network_setup/service.rs", 2),
     ("app/shell_random_map.rs", 3),
@@ -711,7 +710,7 @@ const STATICS_TO_REMOVE: &[(&str, &str, usize, Why)] = &[
     ("i18n/mod.rs", "Atomic*", 3, PLAY_STATE), // `Strings`
     ("i18n/mod.rs", "LazyLock", 1, PLAY_STATE), // `Strings`
     ("render/hd_art.rs", "Atomic*", 1, OWNER_COPY), // PACK_AVAILABLE: `ProcessAssets` (the mod folder)
-    ("render/locomotor_visual.rs", "Atomic*", 1, OWNER_COPY), // `PlatformState` (`GameConfig`'s `[graphics]`)
+    ("render/locomotor_visual.rs", "Atomic*", 1, OWNER_COPY), // `Config` (`GameConfig`'s `[graphics]`)
 ];
 
 // Reasons to keep a static.
@@ -771,8 +770,11 @@ const PLAY_STATE: Why = Why(
 #[rustfmt::skip]
 const CLIENT_OWNERS: &[(&str, &str)] = &[
     ("app/audio_runtime.rs", "AppAudioRuntime"),
+    ("app/config.rs", "Config"),
     ("app/device_loss.rs", "DeviceLoss"),
     ("app/diagnostics/state.rs", "DiagnosticsState"),
+    ("app/frontend/fullscreen_movie.rs", "MoviePlayer"),
+    ("app/frontend/movies_page.rs", "MoviesPage"),
     ("app/frontend/state.rs", "FrontendState"),
     ("app/input/state.rs", "MatchInputState"),
     ("app/map_library.rs", "MapLibrary"),
@@ -789,6 +791,7 @@ const CLIENT_OWNERS: &[(&str, &str)] = &[
     ("app/process_exit.rs", "ProcessExit"),
     ("app/process_random.rs", "ProcessRandom"),
     ("app/renderer_state.rs", "RendererState"),
+    ("app/saved_games_page.rs", "SavedGamesPage"),
     ("app/scenario_catalog.rs", "ScenarioCatalog"),
     ("app/startup.rs", "Startup"),
     ("app/state/platform.rs", "PlatformState"),
@@ -886,14 +889,12 @@ const OPEN_SLOTS: &[(&str, &str)] = &[
     ("FrontendState", "campaign_score_page"),
     ("FrontendState", "choose_map_last_mode_row"),
     ("FrontendState", "coop_score_page"),
-    ("FrontendState", "credits_roll"),
     ("FrontendState", "external_launch"),
     ("FrontendState", "external_launch_error"),
     ("FrontendState", "external_progress"),
     ("FrontendState", "frontend_rules"),
     ("FrontendState", "keyboard_dialog"),
     ("FrontendState", "lan"),
-    ("FrontendState", "load_saved_game"),
     ("FrontendState", "main_menu_shell_chrome"),
     ("FrontendState", "main_menu_shell_error"),
     ("FrontendState", "main_menu_shell_state"),
@@ -901,8 +902,6 @@ const OPEN_SLOTS: &[(&str, &str)] = &[
     ("FrontendState", "match_result_at"),
     ("FrontendState", "match_winners"),
     ("FrontendState", "mods"),
-    ("FrontendState", "movie_list"),
-    ("FrontendState", "movie_list_selection"),
     ("FrontendState", "multiplayer_setup"),
     ("FrontendState", "native_shell_ui"),
     ("FrontendState", "options_reopen_at"),

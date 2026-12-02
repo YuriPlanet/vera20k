@@ -2,10 +2,13 @@
 //! lookup, the owner-draw button label clip, the software cursor sprite and
 //! one RGB565-presented composition pass.
 
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::render::batch::{BatchTexture, SpriteInstance};
 use crate::render::shell_surface_present::SurfaceEffects;
@@ -26,33 +29,57 @@ pub(crate) fn owner_draw_button_label_rect(rect: RectPx, pressed: bool) -> RectP
 
 /// The cursor a page draws. A message box over the page draws it above itself
 /// instead ([`top_software_cursor`]).
-pub(crate) fn software_cursor<'a>(
+pub(crate) fn software_cursor<'a, R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &'a mut MatchState,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     depth: f32,
 ) -> Option<(&'a BatchTexture, SpriteInstance)> {
     use crate::app::input::precedence::{ModalPage, modal_page};
-    if modal_page(platform, renderer, frontend, match_state, settings)
-        == Some(ModalPage::ShellMessageBox)
+    if modal_page(
+        platform,
+        renderer,
+        frontend,
+        movie_player,
+        movies,
+        match_state,
+        settings,
+        saved_games,
+    ) == Some(ModalPage::ShellMessageBox)
     {
         return None;
     }
-    top_software_cursor(platform, renderer, frontend, match_state, settings, depth)
+    top_software_cursor(
+        platform,
+        renderer,
+        frontend,
+        movie_player,
+        movies,
+        match_state,
+        settings,
+        saved_games,
+        depth,
+    )
 }
 
 /// Default software cursor in screen space (camera at the origin): the raw
 /// pointer minus the hotspot, sized to the current animation frame and grown
 /// with a fitted menu's art, drawn from the sequence's frame-0 texture. `None`
 /// without a software cursor.
-pub(crate) fn top_software_cursor<'a>(
+pub(crate) fn top_software_cursor<'a, R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &'a mut MatchState,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     depth: f32,
 ) -> Option<(&'a BatchTexture, SpriteInstance)> {
     // Outside the client area, or over an inactive window, the system arrow
@@ -84,8 +111,11 @@ pub(crate) fn top_software_cursor<'a>(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         settings,
+        saved_games,
     );
     Some((
         texture,

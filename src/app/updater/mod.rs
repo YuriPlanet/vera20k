@@ -312,8 +312,11 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                 &state.platform,
                 &state.renderer,
                 &state.frontend,
+                &state.movie_player,
+                &state.movies,
                 &state.match_state,
                 &state.settings,
+                &state.saved_games,
                 &state.startup,
                 &state.exit,
             ) || crate::app::state::main_menu_not_shown(&state.frontend)
@@ -346,6 +349,7 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                 state.frontend.updater.phase = Phase::Finished;
                 restart(
                     &state.platform,
+                    &state.config,
                     &state.renderer,
                     &state.diag,
                     &mut state.frontend,
@@ -611,6 +615,7 @@ pub(crate) fn open_offer(
 /// Esc/Enter) Later.
 pub(crate) fn answer_offer(
     platform: &crate::app::PlatformState,
+    config: &crate::app::config::Config,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -637,7 +642,7 @@ pub(crate) fn answer_offer(
         (0, Offer::NewKey { .. }) => open_in_browser(GITHUB_RELEASES),
         (2, offer @ (Offer::Update(_) | Offer::Manual { .. })) => {
             settings.skip_update(offer.version().to_string());
-            if let Some(config) = platform.game_config()
+            if let Some(config) = config.game_config()
                 && let Err(error) = settings.commit_skipped_update(config.paths.settings_dir())
             {
                 log::warn!("Updater: cannot save the skipped version: {error}");
@@ -791,6 +796,7 @@ fn progress_text(version: Version, received: u64, size: u64) -> String {
 /// it, then quit the way Exit Game does.
 fn restart(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
@@ -810,6 +816,7 @@ fn restart(
             log::info!("Updater: restarting into VERA20k {}", release.version);
             App::confirm_quit(
                 platform,
+                config,
                 renderer,
                 diag,
                 frontend,

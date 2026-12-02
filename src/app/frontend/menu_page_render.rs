@@ -6,6 +6,8 @@
 //! with what it draws under and over them. [`FamilyPage`] names the pages
 //! whose buttons are `ui::shell::menu_page` specs.
 
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_route::ShellRoute;
@@ -30,6 +32,7 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
@@ -63,12 +66,16 @@ pub(crate) enum FamilyPage {
 
 impl FamilyPage {
     /// Which RA2TS menu page owns the `MainMenu` screen, if any.
-    pub(crate) fn menu_page(frontend: &FrontendState) -> Option<Self> {
+    pub(crate) fn menu_page<R>(
+        frontend: &FrontendState,
+        movie_player: &MoviePlayer<R>,
+        movies: &MoviesPage,
+    ) -> Option<Self> {
         if frontend.screen != crate::ui::game_screen::GameScreen::MainMenu {
             return None;
         }
         // Play_Movie and Show_Credits run after the page is destroyed.
-        if frontend.fullscreen_movie.is_some() || frontend.credits_roll.is_some() {
+        if movie_player.is_playing() || movies.credits_rolling() {
             return None;
         }
         match frontend.shell_route {
@@ -461,6 +468,7 @@ pub(crate) fn paint_shell_status_line(
 /// Heading text of the menu page a first-paint slide belongs to.
 pub(crate) fn active_page_title_text(
     frontend: &FrontendState,
+    saved_games: &SavedGamesPage,
     strings: &Strings,
     kind: crate::app::frontend::shell_transition::ShellSlideKind,
 ) -> String {
@@ -475,7 +483,7 @@ pub(crate) fn active_page_title_text(
         ShellSlideKind::MovieList => crate::ui::movies_credits_shell::MOVIE_LIST_PAGE.title_key,
         ShellSlideKind::Mods => crate::ui::mods_shell::PAGE.title_key,
         ShellSlideKind::Campaign => crate::ui::campaign_shell::CAMPAIGN_PAGE.title_key,
-        ShellSlideKind::LoadSavedGame => frontend.load_saved_game.as_ref().map_or(
+        ShellSlideKind::LoadSavedGame => saved_games.browser().map_or(
             crate::ui::shell::saved_games::LOAD_SAVED_GAME_PAGE.title_key,
             |browser| browser.game_title_label().0,
         ),
@@ -529,26 +537,32 @@ fn wol_login_title_key(policy: Option<crate::ui::wol_login::LoginPolicy>) -> &'s
 }
 
 /// Paint whichever RA2TS menu page the route selects.
-pub(crate) fn render_active_menu_page(
+pub(crate) fn render_active_menu_page<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<MenuPageRenderResult> {
-    match FamilyPage::menu_page(frontend) {
+    match FamilyPage::menu_page(frontend, movie_player, movies) {
         Some(page) => render_menu_page(
             platform,
             renderer,
             frontend,
+            movie_player,
+            movies,
             match_state,
             process_assets,
             strings,
             settings,
+            saved_games,
             encoder,
             destination,
             page,
@@ -559,14 +573,17 @@ pub(crate) fn render_active_menu_page(
 
 /// Single Player `0x100` or Movies & Credits `0x101`: the RA2TS movie under
 /// the shared family shell.
-pub(crate) fn render_menu_page(
+pub(crate) fn render_menu_page<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
     page: FamilyPage,
@@ -625,9 +642,12 @@ pub(crate) fn render_menu_page(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         strings,
         settings,
+        saved_games,
         encoder,
         destination,
         frame,
@@ -737,13 +757,16 @@ impl<'a> FamilyFrame<'a> {
 /// strip with the monitor, the button column (owner-draw buttons with their
 /// captions, or the slide's tiles), the page's text, heading and status line,
 /// what it draws over them, and the cursor.
-pub(crate) fn encode_family_page(
+pub(crate) fn encode_family_page<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
     frame: FamilyFrame<'_>,
@@ -890,8 +913,11 @@ pub(crate) fn encode_family_page(
                     platform,
                     renderer,
                     frontend,
+                    movie_player,
+                    movies,
                     match_state,
                     settings,
+                    saved_games,
                     CURSOR_DEPTH,
                 )
             } else {

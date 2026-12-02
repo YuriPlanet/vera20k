@@ -548,7 +548,7 @@ impl App {
             let (Some(assets), Some(rules), Some(config)) = (
                 state.process_assets.manager(),
                 state.process_assets.native_rules(),
-                state.platform.game_config(),
+                state.config.game_config(),
             ) else {
                 return Ok(None);
             };
@@ -584,9 +584,7 @@ impl App {
             Self::start_fullscreen_movie(
                 state,
                 &movie,
-                crate::app::frontend::fullscreen_movie::MovieReturn::CampaignStart(Box::new(
-                    request,
-                )),
+                crate::app::shell_movies_credits::MovieReturn::CampaignStart(Box::new(request)),
             );
         } else {
             crate::app::loading::pump::begin_loading(state, request);

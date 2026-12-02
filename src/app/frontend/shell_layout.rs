@@ -6,11 +6,14 @@
 //! here; a render path computing one layout and an input handler the other
 //! misaligns clicks by the scale factor.
 
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::shell_route::ShellRoute;
 use crate::app::shell_wol::WolPage;
 use crate::app::state::PlatformState;
@@ -48,12 +51,15 @@ pub(crate) fn window_takes_fitted_shell(size: (u32, u32)) -> bool {
 
 /// The fitted shell sets the cursor scale. VERA's visible online lobby and
 /// rooms use a compact cursor. In-game shell cursors follow the match zoom.
-pub(crate) fn menu_cursor_scale(
+pub(crate) fn menu_cursor_scale<R>(
     platform: &PlatformState,
     renderer: &RendererState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &MatchState,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
 ) -> f32 {
     if frontend.screen == crate::ui::game_screen::GameScreen::InGame {
         return 1.0;
@@ -63,8 +69,11 @@ pub(crate) fn menu_cursor_scale(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         settings,
+        saved_games,
     )
     .is_some()
     {
@@ -394,10 +403,10 @@ fn pick_wide<L: ScaledRects>(
 pub(crate) fn load_saved_game_layout(
     gpu: &GpuContext,
     frontend: &FrontendState,
+    saved_games: &SavedGamesPage,
 ) -> saved_games::MainMenuSavedGameLayout {
-    let mode = frontend
-        .load_saved_game
-        .as_ref()
+    let mode = saved_games
+        .browser()
         .map_or(SavedSeedMode::Load, |browser| browser.mode);
     load_saved_game_layout_for_mode(gpu, frontend, mode)
 }

@@ -5,6 +5,9 @@
 //! shell in a second renderer. It waits for the production main-menu dispatcher
 //! to reach one ordinary steady frame, then records the final swapchain bytes.
 
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::shell_route::ShellRoute;
 use crate::util::time::{Duration, Instant};
 use std::ffi::OsString;
@@ -36,6 +39,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::scenario_catalog::ScenarioCatalog;
 use crate::app::shell_network_setup::NetworkSetupProtocol;
 use crate::app::shell_wol::WolVisit;
@@ -2830,22 +2834,28 @@ impl ShellCaptureSession {
         renderer: &RendererState,
         frontend: &FrontendState,
         maps: &Maps,
+        movie_player: &MoviePlayer<MovieReturn>,
+        movies: &MoviesPage,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
         persistence: &PersistenceState,
         settings: &RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
     ) -> Result<bool> {
         if let Some(capture) = &self.movies {
             return capture.ready(
                 platform,
                 renderer,
                 frontend,
+                movie_player,
+                movies,
                 match_state,
                 process_assets,
                 strings,
                 persistence,
                 settings,
+                saved_games,
             );
         }
         if let Some(capture) = &self.score {
@@ -2910,11 +2920,14 @@ impl ShellCaptureSession {
         renderer: &RendererState,
         frontend: &FrontendState,
         maps: &Maps,
+        movie_player: &MoviePlayer<MovieReturn>,
+        movies: &MoviesPage,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
         persistence: &PersistenceState,
         settings: &RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
     ) -> Result<bool> {
         ensure!(
             self.outcome.is_none(),
@@ -2944,11 +2957,14 @@ impl ShellCaptureSession {
             renderer,
             frontend,
             maps,
+            movie_player,
+            movies,
             match_state,
             process_assets,
             strings,
             persistence,
             settings,
+            saved_games,
         )?;
         if ready {
             self.readback_started = true;
@@ -3112,15 +3128,19 @@ impl ShellCaptureSession {
     pub(crate) fn complete(
         &mut self,
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &FrontendState,
         maps: &Maps,
+        movies: &MoviesPage,
+        movie_player: &MoviePlayer<MovieReturn>,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
         sfx_player: &Option<SfxPlayer>,
         persistence: &PersistenceState,
         settings: &RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
         surface_format: wgpu::TextureFormat,
         pixels: &[u8],
     ) -> Result<()> {
@@ -3218,11 +3238,14 @@ impl ShellCaptureSession {
                 renderer,
                 frontend,
                 maps,
+                movie_player,
+                movies,
                 match_state,
                 process_assets,
                 strings,
                 persistence,
                 settings,
+                saved_games,
             )?,
             "capture state changed before bundle write"
         );
@@ -3245,8 +3268,10 @@ impl ShellCaptureSession {
                 pixels,
                 self.frames_seen,
                 platform,
+                config,
                 renderer,
                 frontend,
+                movie_player,
                 match_state,
                 process_assets,
                 strings,

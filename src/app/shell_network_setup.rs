@@ -863,6 +863,7 @@ impl App {
         }
         if let Err(error) = install_setup(
             &state.platform,
+            &state.config,
             &mut state.frontend,
             &state.maps,
             &mut state.match_state,
@@ -880,7 +881,7 @@ impl App {
         // later chain; LAN BC runs them here.
         if !dialog.wol()
             && let Err(error) = cooperative::host_opened(
-                state.platform.game_config(),
+                state.config.game_config(),
                 &mut state.frontend,
                 &state.maps,
                 &mut state.match_state.session,
@@ -942,6 +943,7 @@ impl App {
         let dialog = setup_dialog(&state.frontend, false, flavor);
         if let Err(error) = install_setup(
             &state.platform,
+            &state.config,
             &mut state.frontend,
             &state.maps,
             &mut state.match_state,
@@ -971,6 +973,7 @@ fn initialize_host_seed(
 
 fn install_setup(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     frontend: &mut FrontendState,
     maps: &Maps,
     match_state: &mut MatchState,
@@ -1063,12 +1066,8 @@ fn install_setup(
             .network_setup()
             .and_then(|launch| launch.selected_map_file.clone())
         {
-            let metadata = local_map_metadata(
-                platform.game_config(),
-                maps.catalog(),
-                process_assets,
-                &file,
-            )?;
+            let metadata =
+                local_map_metadata(config.game_config(), maps.catalog(), process_assets, &file)?;
             match_state
                 .session
                 .accept_network_map_metadata(metadata, None, true)?;
@@ -1088,7 +1087,7 @@ fn install_setup(
     frontend.multiplayer_setup = Some(setup_ui);
     let mut protocol = NetworkSetupProtocol::new(dialog, quick_match);
     if dialog.modern && !quick_match {
-        protocol.campaign_catalog = campaign_room::discover(platform.game_config());
+        protocol.campaign_catalog = campaign_room::discover(config.game_config());
     }
     // VERA's online room publishes its host's Watching from Create Game,
     // also when it comes back after a match; Quick Match's lobby decides.

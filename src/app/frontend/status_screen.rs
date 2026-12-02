@@ -19,12 +19,15 @@ use winit::keyboard::PhysicalKey;
 
 use vera20k_gui::{DialogId, DialogKind, Gui, InputEvent, NodeKind, Prop, UiEvent, Value};
 
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_pass::{TexturedDraw, encode_sprite_pass};
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::precedence::{InputLayer, ModalPage, ScreenPage};
 use crate::app::input::state::MatchInputState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::startup::Startup;
 use crate::app::strings::Strings;
 use crate::app::{App, AppState, BUILD_STAMP};
@@ -91,6 +94,7 @@ impl Action {
             Self::BackToMenu => App::leave_mission_result_screen(state),
             Self::Resume => App::enter_in_game_menu_state(
                 &mut state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.frontend,
                 &mut state.match_state,
@@ -104,6 +108,7 @@ impl Action {
             ),
             Self::Abort => App::enter_in_game_menu_state(
                 &mut state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.frontend,
                 &mut state.match_state,
@@ -117,6 +122,7 @@ impl Action {
             ),
             Self::Leave => App::apply_in_game_modal_outcome(
                 &mut state.platform,
+                &state.config,
                 &state.renderer,
                 &state.diag,
                 &mut state.frontend,
@@ -178,13 +184,16 @@ impl Buttons {
 
     /// The card that takes input now: render draws the same card from the
     /// same decision (`input::precedence`).
-    fn for_state(
+    fn for_state<R>(
         platform: &crate::app::PlatformState,
         renderer: &RendererState,
         frontend: &FrontendState,
+        movie_player: &MoviePlayer<R>,
+        movies: &MoviesPage,
         match_state: &crate::app::match_runtime::state::MatchState,
         process_assets: &ProcessAssets,
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
         startup: &Startup,
         exit: &crate::app::process_exit::ProcessExit,
     ) -> Option<Self> {
@@ -192,8 +201,11 @@ impl Buttons {
             platform,
             renderer,
             frontend,
+            movie_player,
+            movies,
             match_state,
             settings,
+            saved_games,
             exit,
         ) {
             InputLayer::Page(ModalPage::ShellError) => Some(Self::for_shell_error(
@@ -498,13 +510,16 @@ pub(crate) enum CardEvent {
     Pressed(Vec<Action>),
 }
 
-pub(crate) fn handle_event(
+pub(crate) fn handle_event<R>(
     platform: &crate::app::PlatformState,
     renderer: &RendererState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &ProcessAssets,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     startup: &mut Startup,
     exit: &crate::app::process_exit::ProcessExit,
     event: &WindowEvent,
@@ -513,9 +528,12 @@ pub(crate) fn handle_event(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         process_assets,
         settings,
+        saved_games,
         startup,
         exit,
     ) else {

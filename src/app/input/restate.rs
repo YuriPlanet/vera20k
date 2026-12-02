@@ -45,6 +45,7 @@ fn scenario_file_name(sim_runtime: &SimHost) -> Option<String> {
 /// `0x0065F520`: read the briefing, then open 0x10C.
 pub(crate) fn open(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
@@ -73,6 +74,7 @@ pub(crate) fn open(
     match_state.match_presentation.restate_text = text;
     App::enter_in_game_menu_state(
         platform,
+        config,
         renderer,
         frontend,
         match_state,
@@ -143,6 +145,7 @@ pub(crate) fn sync(
 /// One pointer message on 0x10C (`down`: `None` moves).
 pub(super) fn pointer(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
@@ -190,6 +193,7 @@ pub(super) fn pointer(
         // clears state 9 (0x0048C97A).
         App::enter_in_game_menu_state(
             platform,
+            config,
             renderer,
             frontend,
             match_state,

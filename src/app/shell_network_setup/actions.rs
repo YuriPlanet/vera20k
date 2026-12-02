@@ -102,7 +102,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
     }
     let result = match action {
         SetupAction::Start => start::request_start(
-            state.platform.game_config(),
+            state.config.game_config(),
             &state.renderer,
             &mut state.frontend,
             &state.maps,
@@ -174,7 +174,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
                     crate::app::frontend::shell_transition::ShellSlideKind::NetworkSetup(dialog),
                     |state| {
                         crate::app::shell_network_setup::open_choose_map(
-                            &state.platform,
+                            &state.config,
                             &state.renderer,
                             &mut state.frontend,
                             &mut state.maps,
@@ -207,7 +207,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             value,
         ),
         SetupAction::Select { control, value } => select(
-            state.platform.game_config(),
+            state.config.game_config(),
             &state.renderer,
             &mut state.frontend,
             &state.maps,
@@ -1046,7 +1046,7 @@ pub(super) fn try_commit_start(state: &mut AppState, agreed_seed: u32) -> anyhow
         super::persist_setup_preferences(&mut state.frontend, &state.match_state);
     }
     let campaign = super::campaign_room::prepared_start(
-        state.platform.game_config(),
+        state.config.game_config(),
         &state.match_state.session,
         &state.process_assets,
     )?;
@@ -1159,7 +1159,7 @@ pub(super) fn try_commit_start(state: &mut AppState, agreed_seed: u32) -> anyhow
 }
 
 pub(crate) fn open_choose_map(
-    platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
     maps: &mut Maps,
@@ -1181,7 +1181,7 @@ pub(crate) fn open_choose_map(
             .position(|record| record.file_name.eq_ignore_ascii_case(file))
     });
     App::open_choose_map_modal(
-        platform,
+        config,
         renderer,
         frontend,
         maps,

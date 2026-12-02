@@ -677,7 +677,7 @@ impl LanCapture {
                 vacancies,
                 map_metadata: if self.target == LanTarget::CoopGuest {
                     setup::local_map_metadata(
-                        state.platform.game_config(),
+                        state.config.game_config(),
                         state.maps.catalog(),
                         &state.process_assets,
                         COOP_MAP,
@@ -1633,7 +1633,7 @@ impl LanCapture {
                                 .position(|map| map.player_capacity >= 3)
                                 .context("a map for three players")?;
                             crate::app::shell_network_setup::commit_map_selection(
-                                state.platform.game_config(),
+                                state.config.game_config(),
                                 &mut state.frontend,
                                 &state.maps,
                                 &mut state.match_state,
@@ -2548,6 +2548,7 @@ impl LanCapture {
                     let mut sounds = UiSounds::default();
                     let (pressed, step) = App::handle_choose_map_modal_mouse_down(
                         &state.platform,
+                        &state.config,
                         &state.renderer,
                         &mut state.frontend,
                         &mut state.maps,
@@ -2569,6 +2570,7 @@ impl LanCapture {
                     let mut sounds = UiSounds::default();
                     let step = App::handle_choose_map_modal_mouse_up(
                         &state.platform,
+                        &state.config,
                         &state.renderer,
                         &mut state.frontend,
                         &mut state.maps,
@@ -3398,7 +3400,7 @@ impl LanCapture {
                     .context("published map metadata")?
                     .clone();
                 let root = &state
-                    .platform
+                    .config
                     .game_config()
                     .context("retail root")?
                     .paths
@@ -4311,6 +4313,7 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
         let mut sounds = UiSounds::default();
         let (_, step) = App::handle_choose_map_modal_mouse_down(
             &state.platform,
+            &state.config,
             &state.renderer,
             &mut state.frontend,
             &mut state.maps,
@@ -4331,6 +4334,7 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
         let mut sounds = UiSounds::default();
         let step = App::handle_choose_map_modal_mouse_up(
             &state.platform,
+            &state.config,
             &state.renderer,
             &mut state.frontend,
             &mut state.maps,
@@ -4359,6 +4363,7 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
         );
         let steps = App::handle_random_map_setup_mouse_up(
             &mut state.platform,
+            &state.config,
             &state.renderer,
             &mut state.frontend,
             &mut state.maps,

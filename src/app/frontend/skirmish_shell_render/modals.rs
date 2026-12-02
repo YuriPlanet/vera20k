@@ -2,10 +2,13 @@
 //!
 //! Covers Choose Map and validation modal instance construction.
 
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
@@ -34,13 +37,16 @@ const VALIDATION_MODAL_SPRITE_DEPTHS: shell_paint::ModalDepths = shell_paint::Mo
 /// copies its existing AlternateSurface backing, overlays the selected side's
 /// PUDLGBG frame, and paints the plain left/top Static. It neither regenerates a
 /// parent shell nor draws Cancel. Executed controls: saved_game_layout.json.
-pub(crate) fn render_saved_game_loading(
+pub(crate) fn render_saved_game_loading<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
+    saved_games: &mut SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
@@ -95,11 +101,7 @@ pub(crate) fn render_saved_game_loading(
         body,
     );
     // Its widgets, which only this paint keeps.
-    let ui = &mut frontend.loading_box;
-    if ui.root_in(shell_box.dialog).is_none() {
-        ui.push(shell_box.dialog);
-    }
-    crate::ui::shell::menu_page::sync_box(ui, &shell_box, &layout);
+    let loading_box = saved_games.lay_out_loading_box(&shell_box, &layout);
     // A zoomed match's text is drawn in the window (`window_ui`).
     let raster = crate::app::presentation::window_ui::shell_raster(
         platform,
@@ -115,7 +117,7 @@ pub(crate) fn render_saved_game_loading(
         atlas.mode_two_dialog_background(side),
         VALIDATION_MODAL_SPRITE_DEPTHS,
     );
-    let tree = super::controller_tree(&frontend.loading_box, shell_box.dialog);
+    let tree = super::controller_tree(loading_box, shell_box.dialog);
     let modal = super::paint_shell_box(
         &platform.ime,
         &renderer.bit_font,
@@ -133,8 +135,11 @@ pub(crate) fn render_saved_game_loading(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         settings,
+        saved_games,
         encoder,
         destination,
         InGameShellFrame {

@@ -1,12 +1,14 @@
 //! Application orchestration through explicit state owners.
 //!
-//! Platform, renderer, diagnostics, frontend, match, process assets, strings,
-//! audio, persistence, the process's random sources, startup, exit and device
-//! loss each own their state and lifecycle. AppState coordinates these owners;
-//! match-scoped input and presentation live inside MatchState. The
-//! architecture guards keep unrelated flat fields from returning.
+//! Platform, config, renderer, diagnostics, frontend, match, process assets,
+//! strings, audio, persistence, the process's random sources, startup, exit
+//! and device loss each own their state and lifecycle. AppState coordinates
+//! these owners; match-scoped input and presentation live inside MatchState.
+//! The architecture guards keep unrelated flat fields from returning.
 
 use super::OverlayTypeRegistry;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::shell_route::ShellRoute;
 
 mod platform;
@@ -19,6 +21,10 @@ pub(crate) use platform_window::PlatformWindow;
 /// pub(crate) so the app presentation/render paths can access fields.
 pub(crate) struct AppState {
     pub(crate) platform: PlatformState,
+    /// VERA's `config.toml` as this launch read it: the game and settings
+    /// folders, the INI roots and the graphics, gameplay and profile
+    /// options. Read-only after start-up.
+    pub(crate) config: crate::app::config::Config,
     /// Process-wide renderer owner (F12): GPU context, batch renderer,
     /// pools, passes, fonts, and rendering caches.
     pub(crate) renderer: crate::app::renderer_state::RendererState,
@@ -43,6 +49,8 @@ pub(crate) struct AppState {
     /// profile). UI, window, render and audio state are projections of this
     /// one retained value; it changes only through its own operations.
     pub(crate) settings: crate::app::persistence::options_profile::RetailOptionsProfile,
+    /// Single Player's Load Saved Game page and the saved-game loading box.
+    pub(crate) saved_games: crate::app::saved_games_page::SavedGamesPage,
     /// The process's random sources outside the simulation.
     pub(crate) random: crate::app::process_random::ProcessRandom,
     /// The start-up splash and intro, and the status card.
@@ -54,6 +62,13 @@ pub(crate) struct AppState {
     /// The maps the menus offer: the scenario catalog, the game types, the
     /// online map library and the map pictures.
     pub(crate) maps: crate::app::maps::Maps,
+    /// The full-screen movie that plays, and its caller's return.
+    pub(crate) movie_player: crate::app::frontend::fullscreen_movie::MoviePlayer<
+        crate::app::shell_movies_credits::MovieReturn,
+    >,
+    /// Movies & Credits' movie list and its retained row, and the credits
+    /// roll.
+    pub(crate) movies: crate::app::frontend::movies_page::MoviesPage,
 }
 
 /// Drop app-owned scenario-exit runtime and failure modal after a successful world replacement.
@@ -149,18 +164,30 @@ pub(crate) fn sync_cursor_space(
 /// The main menu at rest, where a box may ask or tell the player
 /// something: its page takes input (not sliding, no movie, page or error
 /// over it), past the splash, with no dialog.
-pub(crate) fn main_menu_at_rest(
+pub(crate) fn main_menu_at_rest<R>(
     platform: &PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &crate::app::frontend::state::FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &crate::app::match_runtime::state::MatchState,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    saved_games: &crate::app::saved_games_page::SavedGamesPage,
     startup: &crate::app::startup::Startup,
     exit: &crate::app::process_exit::ProcessExit,
 ) -> bool {
     use crate::app::input::precedence::{InputLayer, ScreenPage, input_layer};
-    input_layer(platform, renderer, frontend, match_state, settings, exit)
-        == InputLayer::Screen(ScreenPage::MainMenu)
+    input_layer(
+        platform,
+        renderer,
+        frontend,
+        movie_player,
+        movies,
+        match_state,
+        settings,
+        saved_games,
+        exit,
+    ) == InputLayer::Screen(ScreenPage::MainMenu)
         && frontend.shell_route == ShellRoute::MainMenu
         && !startup.shows_splash()
         && !frontend.main_menu_dialog_open()
@@ -215,10 +242,10 @@ pub(crate) fn use_software_cursor(
 /// The game folder map lookups start from: the configured one, else the
 /// asset manager's.
 pub(crate) fn ra2_dir<'a>(
-    platform: &'a PlatformState,
+    config: &'a crate::app::config::Config,
     process_assets: &'a crate::app::process_assets::ProcessAssets,
 ) -> Option<&'a std::path::Path> {
-    platform
+    config
         .game_config()
         .map(|config| config.paths.ra2_dir.as_path())
         .or_else(|| process_assets.manager().map(|assets| assets.ra2_dir()))

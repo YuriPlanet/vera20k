@@ -101,7 +101,7 @@ pub(crate) struct CursorTargets {
 
 impl CursorTargets {
     pub(crate) fn read(
-        platform: &PlatformState,
+        config: &crate::app::config::Config,
         frontend: &FrontendState,
         match_state: &MatchState,
     ) -> Self {
@@ -111,7 +111,7 @@ impl CursorTargets {
             || Self {
                 selected: crate::app::input::dispatch::selected_in_order(frontend, match_state),
                 hover: crate::app::input::entity_pick::cursor_hover_object(
-                    platform,
+                    config,
                     frontend,
                     match_state,
                 ),
@@ -125,6 +125,7 @@ impl CursorTargets {
 /// beside a lent tick (`sim_host::home_answer`).
 pub(crate) fn current_cursor_feedback_kind(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
@@ -134,7 +135,17 @@ pub(crate) fn current_cursor_feedback_kind(
     crate::app::match_runtime::sim_host::home_answer(
         &match_state.sim_runtime,
         &match_state.input.cursor_feedback_seen,
-        || find_cursor_feedback_kind(platform, renderer, frontend, match_state, settings, targets),
+        || {
+            find_cursor_feedback_kind(
+                platform,
+                config,
+                renderer,
+                frontend,
+                match_state,
+                settings,
+                targets,
+            )
+        },
     )
 }
 
@@ -145,15 +156,17 @@ pub(crate) fn current_cursor_feedback_kind(
 /// may find the world home until the ticks stop being lent.
 pub(crate) fn answer_kept_questions(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) {
-    let targets = CursorTargets::read(platform, frontend, match_state);
+    let targets = CursorTargets::read(config, frontend, match_state);
     current_cursor_feedback_kind(
         platform,
+        config,
         renderer,
         frontend,
         match_state,
@@ -171,6 +184,7 @@ pub(crate) fn answer_kept_questions(
     );
     crate::app::input::tooltips::answer_kept_tactical_tip(
         platform,
+        config,
         renderer,
         frontend,
         match_state,
@@ -181,6 +195,7 @@ pub(crate) fn answer_kept_questions(
 
 fn find_cursor_feedback_kind(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
@@ -317,7 +332,7 @@ fn find_cursor_feedback_kind(
             }
         }
         if !crate::app::input::commands::super_weapon_pointer_target_at_cursor_is_valid(
-            platform,
+            config,
             frontend,
             match_state,
             section,
@@ -361,7 +376,7 @@ fn find_cursor_feedback_kind(
         // Aircraft answers SellUnit.
         if !repair
             && crate::app::input::commands::own_sellable_unit_under_point(
-                platform,
+                config,
                 frontend,
                 match_state,
                 wx,
@@ -373,7 +388,7 @@ fn find_cursor_feedback_kind(
         }
         let valid = if repair {
             crate::app::input::commands::own_repairable_building_under_point(
-                platform,
+                config,
                 frontend,
                 match_state,
                 wx,
@@ -382,7 +397,7 @@ fn find_cursor_feedback_kind(
             .is_some()
         } else {
             crate::app::input::commands::own_sellable_building_under_point(
-                platform,
+                config,
                 frontend,
                 match_state,
                 wx,
@@ -390,7 +405,7 @@ fn find_cursor_feedback_kind(
             )
             .is_some()
                 || crate::app::input::commands::sell_wall_under_cursor_is_eligible(
-                    platform,
+                    config,
                     frontend,
                     match_state,
                 )
@@ -406,7 +421,7 @@ fn find_cursor_feedback_kind(
     // entries.
     if matches!(pointer_mode, super::state::TacticalPointerMode::Power) {
         let kind = CursorFeedbackKind::TogglePower(
-            super::power_mode::building_under_cursor(platform, frontend, match_state).is_some(),
+            super::power_mode::building_under_cursor(config, frontend, match_state).is_some(),
         );
         return Some(super::ares_cursor::tactical(
             kind,

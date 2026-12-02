@@ -10,6 +10,9 @@
 //! in the private `tests` child.
 
 mod render;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 pub(crate) use render::push_progress_meter;
 
@@ -1490,7 +1493,7 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
         .the_team_enabled();
     let mut session = LoadingSession::from_request(request);
     session.job.ra2_dir = state
-        .platform
+        .config
         .game_config()
         .map(|config| config.paths.ra2_dir.clone());
     // Resolve the backing fill from the live rules `[Colors]` schemes now that
@@ -1887,10 +1890,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
                     .map(|runtime| &mut runtime.simulation),
                 session,
                 false,
-                state
-                    .platform
-                    .game_config()
-                    .map(|c| c.paths.ra2_dir.clone()),
+                state.config.game_config().map(|c| c.paths.ra2_dir.clone()),
                 network,
             ) {
                 Ok(session) => {
@@ -2405,7 +2405,7 @@ fn pump_presentation(
 }
 
 fn ensure_job_asset_manager(
-    platform: &crate::app::PlatformState,
+    config: &crate::app::config::Config,
     frontend: &mut crate::app::frontend::state::FrontendState,
     process_assets: &mut crate::app::process_assets::ProcessAssets,
 ) -> anyhow::Result<()> {
@@ -2415,7 +2415,7 @@ fn ensure_job_asset_manager(
     let result = ensure_session_job_asset_manager(
         process_assets,
         &mut session,
-        platform.game_config().map(|c| c.paths.ra2_dir.clone()),
+        config.game_config().map(|c| c.paths.ra2_dir.clone()),
     );
     frontend.loading_session = Some(session);
     result
@@ -2734,7 +2734,7 @@ fn prepare_loading_session(
 /// accepted staged starts. The loader's raw 8 is intentionally swallowed here
 /// and visibly handed off only after the first frame has been presented.
 fn prepare_scenario_initial_before_first_frame(
-    platform: &crate::app::PlatformState,
+    config: &crate::app::config::Config,
     frontend: &mut crate::app::frontend::state::FrontendState,
     sim_runtime: &mut crate::app::match_runtime::sim_host::SimHost,
     process_assets: &mut crate::app::process_assets::ProcessAssets,
@@ -2769,7 +2769,7 @@ fn prepare_scenario_initial_before_first_frame(
             .map(|runtime| &mut runtime.simulation),
         session,
         true,
-        platform.game_config().map(|c| c.paths.ra2_dir.clone()),
+        config.game_config().map(|c| c.paths.ra2_dir.clone()),
         None,
     )?);
     Ok(())
@@ -2981,7 +2981,7 @@ pub(crate) fn theater_ramp_changed_values(runtime_color_scheme_count: usize) -> 
 }
 
 pub(crate) fn ensure_native_loading_atlas(
-    platform: &crate::app::PlatformState,
+    config: &crate::app::config::Config,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
@@ -3006,7 +3006,7 @@ pub(crate) fn ensure_native_loading_atlas(
         .and_then(loading_asset_manager)
         .is_none()
     {
-        ensure_job_asset_manager(platform, frontend, process_assets)?;
+        ensure_job_asset_manager(config, frontend, process_assets)?;
     }
     let loading_archives_ready = frontend
         .loading_session
@@ -3022,7 +3022,7 @@ pub(crate) fn ensure_native_loading_atlas(
         ));
     }
     prepare_scenario_initial_before_first_frame(
-        platform,
+        config,
         frontend,
         &mut match_state.sim_runtime,
         process_assets,
@@ -3310,7 +3310,7 @@ pub(crate) fn render_loading_screen(
 ) -> LoadingRenderResult {
     let failure_policy = loading_failure_policy(&state.frontend);
     match encode_loading_screen(
-        &state.platform,
+        &state.config,
         &state.renderer,
         &mut state.frontend,
         &mut state.match_state,
@@ -3329,7 +3329,7 @@ pub(crate) fn render_loading_screen(
 }
 
 fn encode_loading_screen(
-    platform: &crate::app::PlatformState,
+    config: &crate::app::config::Config,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
@@ -3351,7 +3351,7 @@ fn encode_loading_screen(
         return Ok(LoadingRenderResult::NativeRendered);
     }
     ensure_native_loading_atlas(
-        platform,
+        config,
         renderer,
         frontend,
         match_state,
@@ -3417,7 +3417,7 @@ pub(crate) fn advance_hidden_network_loading(state: &mut AppState) {
         return;
     }
     if let Err(error) = ensure_native_loading_atlas(
-        &state.platform,
+        &state.config,
         &state.renderer,
         &mut state.frontend,
         &mut state.match_state,
@@ -3638,10 +3638,13 @@ pub(crate) fn present_saved_game_loading(
     platform: &mut crate::app::PlatformState,
     renderer: &mut crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    movie_player: &MoviePlayer<MovieReturn>,
+    movies: &MoviesPage,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    saved_games: &mut crate::app::saved_games_page::SavedGamesPage,
 ) -> anyhow::Result<bool> {
     if !crate::app::App::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, settings)
     {
@@ -3666,9 +3669,12 @@ pub(crate) fn present_saved_game_loading(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         strings,
         settings,
+        saved_games,
         &mut encoder,
         &output.texture,
     )?;

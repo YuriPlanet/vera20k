@@ -463,6 +463,7 @@ pub(crate) fn build_bridge_shadow_instances_inner(
 
 pub(crate) fn build_bridge_shadow_instances(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
@@ -503,7 +504,7 @@ pub(crate) fn build_bridge_shadow_instances(
     let window = bridge_shadow_window(terrain, atlas.shadow_extent(), cam_x, cam_y, sw, sh);
     // Translucent fog: the shadow sweep is a second overlay pass, so it needs
     // the same wall-cell concealment as the body sweep.
-    let concealment = (platform.translucent_fog_enabled() && !match_state.sandbox_full_visibility)
+    let concealment = (config.translucent_fog_enabled() && !match_state.sandbox_full_visibility)
         .then(|| {
             (
                 crate::app::input::commands::preferred_local_owner_name(match_state)

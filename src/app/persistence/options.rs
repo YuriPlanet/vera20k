@@ -113,10 +113,10 @@ pub(crate) fn apply_in_game_speed(match_state: &mut crate::app::match_runtime::s
 /// Commit the retained complete profile. A settings error is non-fatal for both
 /// dialog close and quit.
 pub(crate) fn persist_options_profile(
-    platform: &crate::app::PlatformState,
+    config: &crate::app::config::Config,
     profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) {
-    let Some(config) = platform.game_config() else {
+    let Some(config) = config.game_config() else {
         return;
     };
     if let Err(error) = profile.commit_settings(config.paths.settings_dir()) {

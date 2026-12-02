@@ -6,12 +6,15 @@
 
 use super::gui_paint::{ButtonArt, GuiStyle, SideButtons, paint_gui_styled};
 use super::{chrome::*, *};
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::menu_page_render::{PanelStatic, paint_panel_statics};
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
@@ -217,13 +220,16 @@ fn wide_options_instances(
     out
 }
 
-pub(crate) fn render_launcher_options(
+pub(crate) fn render_launcher_options<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
@@ -370,8 +376,11 @@ pub(crate) fn render_launcher_options(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         settings,
+        saved_games,
         encoder,
         destination,
         super::in_game_shell::InGameShellFrame {

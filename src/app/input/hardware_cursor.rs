@@ -25,11 +25,14 @@ use std::collections::HashMap;
 use winit::event_loop::ActiveEventLoop;
 
 use crate::app::PlatformState;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::types::CursorId;
 use crate::render::cursor_atlas::OsCursorImage;
 use crate::ui::game_screen::GameScreen;
@@ -149,12 +152,15 @@ fn zoom_scale(renderer: &RendererState, screen: &GameScreen) -> f32 {
 
 /// After a draw, put what it settled on at the pointer: the shape it offered,
 /// else the `arrow`, else nothing.
-pub(crate) fn show(
+pub(crate) fn show<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &MatchState,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     run: &dyn crate::app::RunHost,
     arrow: bool,
 ) {
@@ -164,8 +170,11 @@ pub(crate) fn show(
             platform,
             renderer,
             frontend,
+            movie_player,
+            movies,
             match_state,
             settings,
+            saved_games,
             run,
             id,
             frame,
@@ -195,12 +204,15 @@ pub(crate) fn hide_game_cursor(platform: &mut PlatformState) {
 /// The image for `frame` of `id` at the window's current size, made on its
 /// first use. `None` leaves this draw without a cursor and the next ones with
 /// the sprite.
-fn prepare_image(
+fn prepare_image<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &MatchState,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     run: &dyn crate::app::RunHost,
     id: CursorId,
     frame: usize,
@@ -209,8 +221,11 @@ fn prepare_image(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         settings,
+        saved_games,
     ) * zoom_scale(renderer, &frontend.screen);
     let backing = platform.window.scale_factor();
     let art = match_state.match_presentation.software_cursor.as_ref()?;

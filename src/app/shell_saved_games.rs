@@ -12,6 +12,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, play_ui_sounds};
 use crate::map::rmg::SeedDescription;
@@ -51,6 +52,7 @@ impl App {
 
     pub(crate) fn open_saved_game_browser(
         platform: &mut PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
@@ -81,6 +83,7 @@ impl App {
         match_state.match_presentation.saved_game_browser = Some(browser);
         Self::enter_in_game_menu_state(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
@@ -94,14 +97,18 @@ impl App {
         );
     }
 
-    fn saved_game_browser_slot<'a>(
-        frontend: &'a mut FrontendState,
-        presentation: &'a mut MatchPresentationState,
-    ) -> &'a mut Option<SavedSeedBrowserState<PathBuf>> {
-        if frontend.screen == GameScreen::MainMenu {
-            &mut frontend.load_saved_game
+    /// The browser the saved-game loop drives: Load Saved Game's on the
+    /// menu, the in-game dialog's otherwise. Each write below picks its
+    /// browser the same way.
+    fn saved_game_browser<'a>(
+        screen: &GameScreen,
+        saved_games: &'a SavedGamesPage,
+        presentation: &'a MatchPresentationState,
+    ) -> Option<&'a SavedSeedBrowserState<PathBuf>> {
+        if *screen == GameScreen::MainMenu {
+            saved_games.browser()
         } else {
-            &mut presentation.saved_game_browser
+            presentation.saved_game_browser.as_ref()
         }
     }
 
@@ -134,13 +141,16 @@ impl App {
                 .frontend
                 .shell_page_title
                 .set_text(&title, crate::util::time::Instant::now());
-        }
-        *Self::saved_game_browser_slot(
-            &mut state.frontend,
-            &mut state.match_state.match_presentation,
-        ) = Some(browser);
-        if state.frontend.screen == GameScreen::MainMenu {
-            Self::handle_load_saved_game_mouse_move(state);
+            state.saved_games.show_rows(browser);
+            let results = Self::handle_load_saved_game_mouse_move(
+                &state.renderer.gpu,
+                &mut state.frontend,
+                &state.match_state.input,
+                &mut state.saved_games,
+            );
+            Self::apply_saved_game_input(state, results);
+        } else {
+            state.match_state.match_presentation.saved_game_browser = Some(browser);
         }
     }
 
@@ -166,11 +176,11 @@ impl App {
     }
 
     pub(super) fn close_saved_game_browser(state: &mut AppState) {
-        if let Some(source) = Self::saved_game_browser_slot(
-            &mut state.frontend,
-            &mut state.match_state.match_presentation,
+        if let Some(source) = Self::saved_game_browser(
+            &state.frontend.screen,
+            &state.saved_games,
+            &state.match_state.match_presentation,
         )
-        .as_ref()
         .and_then(|b| b.conversion_source())
         .cloned()
         {
@@ -178,12 +188,17 @@ impl App {
         } else if state.frontend.screen == GameScreen::MainMenu {
             let slide = crate::app::frontend::shell_transition::ShellSlideKind::LoadSavedGame;
             Self::leave_shell_dialog(state, slide, |state| {
-                App::commit_load_saved_game_back(&mut state.frontend, &state.persistence.repository)
+                App::commit_load_saved_game_back(
+                    &mut state.saved_games,
+                    &mut state.frontend,
+                    &state.persistence.repository,
+                )
             });
         } else {
             state.match_state.match_presentation.saved_game_browser = None;
             Self::enter_in_game_menu_state(
                 &mut state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.frontend,
                 &mut state.match_state,
@@ -199,7 +214,8 @@ impl App {
     }
 
     pub(super) fn show_saved_game_prompt(
-        frontend: &mut FrontendState,
+        screen: &GameScreen,
+        saved_games: &mut SavedGamesPage,
         presentation: &mut MatchPresentationState,
         strings: &Strings,
         purpose: SavedSeedPromptPurpose<PathBuf>,
@@ -207,7 +223,9 @@ impl App {
         confirm: bool,
     ) {
         let prompt = Self::saved_browser_prompt(strings, purpose, body, confirm);
-        if let Some(browser) = Self::saved_game_browser_slot(frontend, presentation).as_mut() {
+        if *screen == GameScreen::MainMenu {
+            saved_games.show_prompt(prompt);
+        } else if let Some(browser) = presentation.saved_game_browser.as_mut() {
             browser.show_prompt(prompt);
         }
     }
@@ -217,11 +235,11 @@ impl App {
         path: Option<PathBuf>,
         description: SeedDescription,
     ) {
-        if let Some(source) = Self::saved_game_browser_slot(
-            &mut state.frontend,
-            &mut state.match_state.match_presentation,
+        if let Some(source) = Self::saved_game_browser(
+            &state.frontend.screen,
+            &state.saved_games,
+            &state.match_state.match_presentation,
         )
-        .as_ref()
         .and_then(|b| b.conversion_source())
         .cloned()
         {
@@ -234,7 +252,8 @@ impl App {
                 Err(error) => {
                     log::warn!("Convert save {}: {error}", source.display());
                     Self::show_saved_game_prompt(
-                        &mut state.frontend,
+                        &state.frontend.screen,
+                        &mut state.saved_games,
                         &mut state.match_state.match_presentation,
                         &state.strings,
                         SavedSeedPromptPurpose::Error,
@@ -263,7 +282,8 @@ impl App {
                     .strings
                     .label("TXT_GAME_WAS_SAVED", "The game was saved.");
                 Self::show_saved_game_prompt(
-                    &mut state.frontend,
+                    &state.frontend.screen,
+                    &mut state.saved_games,
                     &mut state.match_state.match_presentation,
                     &state.strings,
                     SavedSeedPromptPurpose::Saved,
@@ -277,7 +297,8 @@ impl App {
                     .strings
                     .label("TXT_ERROR_SAVING_GAME", "Error saving game.");
                 Self::show_saved_game_prompt(
-                    &mut state.frontend,
+                    &state.frontend.screen,
+                    &mut state.saved_games,
                     &mut state.match_state.match_presentation,
                     &state.strings,
                     SavedSeedPromptPurpose::Error,
@@ -289,21 +310,28 @@ impl App {
     }
 
     fn resolve_saved_game_prompt(state: &mut AppState, affirmative: bool) {
-        let Some(prompt) = Self::saved_game_browser_slot(
-            &mut state.frontend,
-            &mut state.match_state.match_presentation,
-        )
-        .as_mut()
-        .and_then(|browser| browser.take_prompt()) else {
+        let prompt = if state.frontend.screen == GameScreen::MainMenu {
+            state.saved_games.take_prompt()
+        } else {
+            state
+                .match_state
+                .match_presentation
+                .saved_game_browser
+                .as_mut()
+                .and_then(|browser| browser.take_prompt())
+        };
+        let Some(prompt) = prompt else {
             return;
         };
         match prompt.purpose {
             SavedSeedPromptPurpose::EmptyDescription => {
-                if let Some(browser) = Self::saved_game_browser_slot(
-                    &mut state.frontend,
-                    &mut state.match_state.match_presentation,
-                )
-                .as_mut()
+                if state.frontend.screen == GameScreen::MainMenu {
+                    state.saved_games.focus_name();
+                } else if let Some(browser) = state
+                    .match_state
+                    .match_presentation
+                    .saved_game_browser
+                    .as_mut()
                 {
                     browser.focus_edit();
                 }
@@ -328,15 +356,22 @@ impl App {
                     SavedSeedMode::Delete,
                 );
                 let rows = layout.as_ref().map_or(1, saved_browser_rows);
-                let empty = Self::saved_game_browser_slot(
-                    &mut state.frontend,
-                    &mut state.match_state.match_presentation,
-                )
-                .as_mut()
-                .is_some_and(|browser| {
+                if state.frontend.screen == GameScreen::MainMenu {
+                    state.saved_games.remove_save(&file_name, rows);
+                } else if let Some(browser) = state
+                    .match_state
+                    .match_presentation
+                    .saved_game_browser
+                    .as_mut()
+                {
                     browser.remove_entry(&file_name, rows);
-                    browser.entries.is_empty()
-                });
+                }
+                let empty = Self::saved_game_browser(
+                    &state.frontend.screen,
+                    &state.saved_games,
+                    &state.match_state.match_presentation,
+                )
+                .is_some_and(|browser| browser.entries.is_empty());
                 if empty {
                     Self::close_saved_game_browser(state);
                 }
@@ -357,7 +392,8 @@ impl App {
                         .strings
                         .label("TXT_MUSTENTER_DESCRIPTION", "You must enter a description!");
                     Self::show_saved_game_prompt(
-                        &mut state.frontend,
+                        &state.frontend.screen,
+                        &mut state.saved_games,
                         &mut state.match_state.match_presentation,
                         &state.strings,
                         SavedSeedPromptPurpose::EmptyDescription,
@@ -365,11 +401,11 @@ impl App {
                         false,
                     );
                 } else if let Some(file_name) = file_name.filter(|path| {
-                    Self::saved_game_browser_slot(
-                        &mut state.frontend,
-                        &mut state.match_state.match_presentation,
+                    Self::saved_game_browser(
+                        &state.frontend.screen,
+                        &state.saved_games,
+                        &state.match_state.match_presentation,
                     )
-                    .as_ref()
                     .is_some_and(|b| b.is_naming_conversion())
                         || state.persistence.repository.exists(path)
                 }) {
@@ -377,7 +413,8 @@ impl App {
                         .strings
                         .label("TXT_CONFIRM_SAVE", "Overwrite existing save game?");
                     Self::show_saved_game_prompt(
-                        &mut state.frontend,
+                        &state.frontend.screen,
+                        &mut state.saved_games,
                         &mut state.match_state.match_presentation,
                         &state.strings,
                         SavedSeedPromptPurpose::Overwrite {
@@ -392,11 +429,11 @@ impl App {
                 }
             }
             SavedSeedOutcome::Load(path) => {
-                let loadable = Self::saved_game_browser_slot(
-                    &mut state.frontend,
-                    &mut state.match_state.match_presentation,
+                let loadable = Self::saved_game_browser(
+                    &state.frontend.screen,
+                    &state.saved_games,
+                    &state.match_state.match_presentation,
                 )
-                .as_ref()
                 .and_then(|browser| browser.selected_entry())
                 .is_none_or(|row| row.loadable);
                 if loadable {
@@ -407,7 +444,8 @@ impl App {
                     );
                 } else {
                     Self::show_saved_game_prompt(
-                        &mut state.frontend,
+                        &state.frontend.screen,
+                        &mut state.saved_games,
                         &mut state.match_state.match_presentation,
                         &state.strings,
                         SavedSeedPromptPurpose::Error,
@@ -448,7 +486,8 @@ impl App {
                     .map(|entry| entry.description.display_text())
                     .unwrap_or_default();
                 Self::show_saved_game_prompt(
-                    &mut state.frontend,
+                    &state.frontend.screen,
+                    &mut state.saved_games,
                     &mut state.match_state.match_presentation,
                     &state.strings,
                     SavedSeedPromptPurpose::Delete { file_name },
@@ -461,8 +500,10 @@ impl App {
 
     pub(crate) fn finish_saved_game_load(
         platform: &mut PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        saved_games: &mut SavedGamesPage,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -478,6 +519,7 @@ impl App {
                 match_state.match_presentation.saved_game_browser = None;
                 Self::enter_in_game_menu_state(
                     platform,
+                    config,
                     renderer,
                     frontend,
                     match_state,
@@ -491,7 +533,8 @@ impl App {
                 );
             }
             Err(error) => Self::report_saved_game_load_error(
-                frontend,
+                &frontend.screen,
+                saved_games,
                 &mut match_state.match_presentation,
                 strings,
                 path,
@@ -501,7 +544,8 @@ impl App {
     }
 
     pub(super) fn report_saved_game_load_error(
-        frontend: &mut FrontendState,
+        screen: &GameScreen,
+        saved_games: &mut SavedGamesPage,
         presentation: &mut MatchPresentationState,
         strings: &Strings,
         path: &std::path::Path,
@@ -514,7 +558,8 @@ impl App {
             body.push_str(detail);
         }
         Self::show_saved_game_prompt(
-            frontend,
+            screen,
+            saved_games,
             presentation,
             strings,
             SavedSeedPromptPurpose::Error,
@@ -535,7 +580,13 @@ impl App {
                 BrowserInputResult::PromptAnswer(answer) => {
                     Self::resolve_saved_game_prompt(state, answer);
                     if state.frontend.screen == GameScreen::MainMenu {
-                        Self::handle_load_saved_game_mouse_move(state);
+                        let results = Self::handle_load_saved_game_mouse_move(
+                            &state.renderer.gpu,
+                            &mut state.frontend,
+                            &state.match_state.input,
+                            &mut state.saved_games,
+                        );
+                        Self::apply_saved_game_input(state, results);
                     }
                 }
                 // B7/2B4/2B5's action and Back are owner-draw (0x0061376B).
@@ -551,15 +602,19 @@ impl App {
     }
 
     pub(crate) fn saved_game_key(state: &mut AppState, code: Option<KeyCode>, text: Option<&str>) {
-        if let Some(browser) = Self::saved_game_browser_slot(
-            &mut state.frontend,
-            &mut state.match_state.match_presentation,
-        )
-        .as_mut()
+        let results = if state.frontend.screen == GameScreen::MainMenu {
+            state.saved_games.key(code, text)
+        } else if let Some(browser) = state
+            .match_state
+            .match_presentation
+            .saved_game_browser
+            .as_mut()
         {
-            let results = saved_file_input::key(browser, code, text);
-            Self::apply_saved_game_input(state, results);
-        }
+            saved_file_input::key(browser, code, text)
+        } else {
+            return;
+        };
+        Self::apply_saved_game_input(state, results);
     }
 
     /// One pointer message on the browser (`down`: `None` moves).
@@ -591,15 +646,19 @@ impl App {
             &state.match_state,
             &state.settings,
         );
-        if let Some(browser) = Self::saved_game_browser_slot(
-            &mut state.frontend,
-            &mut state.match_state.match_presentation,
-        )
-        .as_mut()
+        let results = if state.frontend.screen == GameScreen::MainMenu {
+            state.saved_games.pointer(&layout, extent, pointer, down)
+        } else if let Some(browser) = state
+            .match_state
+            .match_presentation
+            .saved_game_browser
+            .as_mut()
         {
-            let results = saved_file_input::pointer(browser, &layout, extent, pointer, down);
-            Self::apply_saved_game_input(state, results);
-        }
+            saved_file_input::pointer(browser, &layout, extent, pointer, down)
+        } else {
+            return;
+        };
+        Self::apply_saved_game_input(state, results);
     }
 
     pub(crate) fn saved_game_mouse(state: &mut AppState, pressed: bool) {

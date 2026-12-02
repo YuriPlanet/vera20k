@@ -16,6 +16,8 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use super::{App, AppState};
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_layout;
 use crate::app::frontend::shell_transition;
 use crate::app::frontend::state::FrontendState;
@@ -26,6 +28,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::strings::Strings;
 use crate::ui::main_menu_dialogs::{OptionsDialogState, shell_menu};
 use crate::ui::shell::controller::gui_input;
@@ -35,16 +38,19 @@ impl App {
     /// An Esc press on `screen`. True when the key was used: the page's
     /// widgets took it (an open drop-down closes, without a cue), or it
     /// opened the menu.
-    pub(super) fn shell_menu_key(
+    pub(super) fn shell_menu_key<R>(
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         maps: &Maps,
+        movie_player: &MoviePlayer<R>,
+        movies: &MoviesPage,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
         launcher_audio_available: bool,
         options_profile: &RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
         event: &KeyEvent,
         screen: ScreenPage,
     ) -> bool {
@@ -52,11 +58,18 @@ impl App {
             || !event.state.is_pressed()
             || event.repeat
             || frontend.shell_message_box.is_some()
-            || shell_transition::current_shell_slide_target(frontend, match_state).is_none()
+            || shell_transition::current_shell_slide_target(
+                frontend,
+                movie_player,
+                movies,
+                match_state,
+            )
+            .is_none()
             || !Self::page_leaves_escape(
                 renderer,
                 frontend,
                 maps,
+                saved_games,
                 match_state,
                 process_assets,
                 strings,
@@ -98,6 +111,7 @@ impl App {
         renderer: &RendererState,
         frontend: &FrontendState,
         maps: &Maps,
+        saved_games: &SavedGamesPage,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -111,9 +125,7 @@ impl App {
             | ScreenPage::MovieList
             | ScreenPage::Mods
             | ScreenPage::Campaign => true,
-            ScreenPage::LoadSavedGame => {
-                Self::load_saved_game_leaves_escape(frontend.load_saved_game.as_ref())
-            }
+            ScreenPage::LoadSavedGame => Self::load_saved_game_leaves_escape(saved_games.browser()),
             ScreenPage::LanLobby => crate::app::shell_lan::leaves_escape(frontend.lan.as_ref()),
             ScreenPage::NetworkSetup if !chooser_open => {
                 crate::app::input::multiplayer_setup::leaves_escape(
@@ -173,6 +185,7 @@ impl App {
     /// as a click outside the list only closes it.
     pub(super) fn shell_menu_pointer(
         platform: &mut PlatformState,
+        config: &crate::app::config::Config,
         renderer: &mut RendererState,
         frontend: &mut FrontendState,
         maps: &mut Maps,
@@ -201,6 +214,7 @@ impl App {
         }
         Self::run_shell_menu_settings(
             platform,
+            config,
             renderer,
             frontend,
             maps,
@@ -216,6 +230,7 @@ impl App {
     /// Esc closes the menu's open list before the menu.
     pub(super) fn close_shell_menu_list(
         platform: &mut PlatformState,
+        config: &crate::app::config::Config,
         renderer: &mut RendererState,
         frontend: &mut FrontendState,
         maps: &mut Maps,
@@ -232,6 +247,7 @@ impl App {
         }
         Self::run_shell_menu_settings(
             platform,
+            config,
             renderer,
             frontend,
             maps,
@@ -257,6 +273,7 @@ impl App {
     /// so a language is written as it is picked.
     fn run_shell_menu_settings(
         platform: &mut PlatformState,
+        config: &crate::app::config::Config,
         renderer: &mut RendererState,
         frontend: &mut FrontendState,
         maps: &mut Maps,
@@ -272,6 +289,7 @@ impl App {
         let output = dialog.drain_output();
         if Self::run_launcher_options_events(
             platform,
+            config,
             renderer,
             frontend,
             maps,
@@ -292,14 +310,14 @@ impl App {
                     dialog.set_labels(option_labels);
                 }
             }
-            crate::app::persistence::options::persist_options_profile(platform, settings);
+            crate::app::persistence::options::persist_options_profile(config, settings);
         }
     }
 
     /// The menu's box shows what the window is. A change is written once the
     /// window has made it, which is what the box and the profile follow.
     pub(super) fn shell_menu_follow_full_screen(
-        platform: &PlatformState,
+        config: &crate::app::config::Config,
         shell_message_box: &mut Option<ShellMessageBox>,
         options_profile: &RetailOptionsProfile,
         full_screen: bool,
@@ -310,7 +328,7 @@ impl App {
         };
         settings.sync_full_screen(full_screen);
         if changed {
-            crate::app::persistence::options::persist_options_profile(platform, options_profile);
+            crate::app::persistence::options::persist_options_profile(config, options_profile);
         }
     }
 
@@ -331,6 +349,8 @@ impl App {
         match answer {
             0 => match shell_transition::current_shell_slide_target(
                 &state.frontend,
+                &state.movie_player,
+                &state.movies,
                 &state.match_state,
             ) {
                 Some(kind) => {
@@ -360,6 +380,7 @@ impl App {
                 Self::prepare_shell_terminal_exit(state);
                 Self::confirm_quit(
                     &state.platform,
+                    &state.config,
                     &state.renderer,
                     &state.diag,
                     &mut state.frontend,
@@ -388,6 +409,7 @@ impl App {
         }
         Self::close_launcher_options_terminal(
             &mut state.platform,
+            &state.config,
             &state.renderer,
             &mut state.frontend,
             &mut state.match_state,

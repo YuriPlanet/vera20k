@@ -547,10 +547,13 @@ pub(crate) fn pump_saved_game_load(state: &mut AppState) -> Option<bool> {
             &mut state.platform,
             &mut state.renderer,
             &mut state.frontend,
+            &state.movie_player,
+            &state.movies,
             &mut state.match_state,
             &state.process_assets,
             &state.strings,
             &state.settings,
+            &mut state.saved_games,
         ) {
             Ok(presented) => presented,
             Err(error) => {
@@ -575,7 +578,8 @@ pub(crate) fn pump_saved_game_load(state: &mut AppState) -> Option<bool> {
     let result = restore_save_file(state, path);
     if from_menu {
         crate::app::App::finish_load_saved_game_from_menu(
-            &mut state.frontend,
+            &state.frontend.screen,
+            &mut state.saved_games,
             &mut state.match_state.match_presentation,
             &state.strings,
             path,
@@ -584,8 +588,10 @@ pub(crate) fn pump_saved_game_load(state: &mut AppState) -> Option<bool> {
     } else if from_browser {
         crate::app::App::finish_saved_game_load(
             &mut state.platform,
+            &state.config,
             &state.renderer,
             &mut state.frontend,
+            &mut state.saved_games,
             &mut state.match_state,
             &state.process_assets,
             &state.strings,
@@ -617,10 +623,13 @@ pub(crate) fn try_load_save_file(
         &mut state.platform,
         &mut state.renderer,
         &mut state.frontend,
+        &state.movie_player,
+        &state.movies,
         &mut state.match_state,
         &state.process_assets,
         &state.strings,
         &state.settings,
+        &mut state.saved_games,
     ) {
         log::warn!("Saved-game loading dialog presentation failed: {error:#}");
     }

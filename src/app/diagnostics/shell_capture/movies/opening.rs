@@ -735,6 +735,7 @@ impl OpeningCapture {
         }
         App::enter_in_game_menu_state(
             &mut state.platform,
+            &state.config,
             &state.renderer,
             &mut state.frontend,
             &mut state.match_state,
@@ -749,6 +750,7 @@ impl OpeningCapture {
         try_load_save_file(state, &unlocked).context("load the unlocked save in the lock")?;
         App::enter_in_game_menu_state(
             &mut state.platform,
+            &state.config,
             &state.renderer,
             &mut state.frontend,
             &mut state.match_state,
@@ -764,13 +766,14 @@ impl OpeningCapture {
         let locked_after = crate::app::input::campaign_input::is_locked(&state.match_state);
         let depth_after = state.match_state.input.cursor_visibility.level();
         let cursor_targets_after = crate::app::input::cursor::CursorTargets::read(
-            &state.platform,
+            &state.config,
             &state.frontend,
             &state.match_state,
         );
         let cursor_instances_after =
             crate::app::presentation::ui_overlays::build_software_cursor_instances(
                 &state.platform,
+                &state.config,
                 &state.renderer,
                 &state.frontend,
                 &mut state.match_state,

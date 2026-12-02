@@ -45,7 +45,7 @@ impl WolCapture {
                     }];
                 }
                 if !self.target.online_login() {
-                    write_wolinfo(state.platform.game_config(), self.target)?;
+                    write_wolinfo(state.config.game_config(), self.target)?;
                 }
                 App::leave_shell_dialog(
                     state,
@@ -447,7 +447,7 @@ impl WolCapture {
                         let ui = &state.frontend.shell_controller;
                         ensure!(
                             ui.text(LOGIN_DIALOG, crate::ui::wol_login::NICKNAME) == NICKNAME
-                                && info_file(state.platform.game_config())?
+                                && info_file(state.config.game_config())?
                                     .auto_login()
                                     .is_empty(),
                             "0x10F did not take the persona nickname with AutoLogin cleared"
@@ -643,7 +643,7 @@ impl WolCapture {
                 self.persona_page(state, frame)?;
             }
             WolPhase::PersonaClosing if state.frontend.shell_exit.is_none() => {
-                let file = info_file(state.platform.game_config())?;
+                let file = info_file(state.config.game_config())?;
                 if let Some(locale) = self.chosen_locale {
                     let persona = file.load_persona(NICKNAME, &|key| state.strings.label(key, key));
                     ensure!(
@@ -2181,7 +2181,7 @@ impl WolCapture {
                         })
                         .context("a two-player map")?;
                     crate::app::shell_network_setup::commit_map_selection(
-                        state.platform.game_config(),
+                        state.config.game_config(),
                         &mut state.frontend,
                         &state.maps,
                         &mut state.match_state,
@@ -2439,7 +2439,7 @@ impl WolCapture {
                 self.event(frame, json!({"0x2BC reopened": checked}));
                 // The capture's isolated profile goes back as it was.
                 let (bytes, _) = self.options_before.clone().context("saved VERA.INI")?;
-                restore_settings(state.platform.game_config(), bytes)?;
+                restore_settings(state.config.game_config(), bytes)?;
                 self.hover_settle(state);
             }
             WolPhase::SoundOpening

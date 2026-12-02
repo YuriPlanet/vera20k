@@ -18,10 +18,13 @@
 //!   An in-game modal or a result without its retail page is a status card.
 
 use crate::app::PlatformState;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::shell_route::ShellRoute;
 use crate::app::{App, GameScreen};
 use crate::ui::pause_menu::InGameMenuState;
@@ -119,12 +122,15 @@ struct Layers {
 }
 
 impl Layers {
-    fn of(
+    fn of<R>(
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &FrontendState,
+        movie_player: &MoviePlayer<R>,
+        movies: &MoviesPage,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
     ) -> Self {
         let frontend = frontend;
         Self {
@@ -148,9 +154,9 @@ impl Layers {
                 GameScreen::InGame => Screen::InGame,
                 GameScreen::MissionResult { .. } => Screen::MissionResult,
             },
-            route_page: route_page(frontend),
-            fullscreen_movie: frontend.fullscreen_movie.is_some(),
-            credits_roll: frontend.credits_roll.is_some(),
+            route_page: route_page(frontend, saved_games, movies),
+            fullscreen_movie: movie_player.is_playing(),
+            credits_roll: movies.credits_rolling(),
             launcher_options: App::native_launcher_options_active(frontend),
             in_game_menu: match_state.match_presentation.in_game_menu,
             in_game_shell: crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(
@@ -248,21 +254,23 @@ impl Layers {
 /// The page the shell route shows on the main-menu screen once its model is
 /// built, else the main menu, which also stands in for a page not built.
 /// Overlays (a movie, the credits, Options) are left to [`Layers`].
-pub(crate) fn route_page(frontend: &FrontendState) -> ScreenPage {
+pub(crate) fn route_page(
+    frontend: &FrontendState,
+    saved_games: &SavedGamesPage,
+    movies: &MoviesPage,
+) -> ScreenPage {
     if frontend.screen != GameScreen::MainMenu {
         return ScreenPage::MainMenu;
     }
     match frontend.shell_route {
-        ShellRoute::MovieList if frontend.movie_list.is_some() => ScreenPage::MovieList,
+        ShellRoute::MovieList if movies.list().is_some() => ScreenPage::MovieList,
         ShellRoute::Mods if frontend.mods.page.is_some() => ScreenPage::Mods,
         ShellRoute::Campaign if frontend.campaign.is_some() => ScreenPage::Campaign,
         ShellRoute::LanLobby => ScreenPage::LanLobby,
         ShellRoute::NetworkSetup => ScreenPage::NetworkSetup,
         // One WOL visit owns both routes.
         ShellRoute::Wol | ShellRoute::WolLobby if frontend.wol.is_some() => ScreenPage::Wol,
-        ShellRoute::LoadSavedGame if frontend.load_saved_game.is_some() => {
-            ScreenPage::LoadSavedGame
-        }
+        ShellRoute::LoadSavedGame if saved_games.browser().is_some() => ScreenPage::LoadSavedGame,
         ShellRoute::Skirmish => ScreenPage::Skirmish,
         ShellRoute::SinglePlayer => ScreenPage::SinglePlayer,
         ShellRoute::MoviesAndCredits => ScreenPage::MoviesAndCredits,
@@ -271,42 +279,79 @@ pub(crate) fn route_page(frontend: &FrontendState) -> ScreenPage {
 }
 
 /// What render draws: the top modal page, and the screen's page under it.
-pub(crate) fn presented(
+pub(crate) fn presented<R>(
     platform: &PlatformState,
     renderer: &RendererState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &MatchState,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
 ) -> (Option<ModalPage>, ScreenPage) {
-    let layers = Layers::of(platform, renderer, frontend, match_state, settings);
+    let layers = Layers::of(
+        platform,
+        renderer,
+        frontend,
+        movie_player,
+        movies,
+        match_state,
+        settings,
+        saved_games,
+    );
     (layers.page(), layers.screen_page())
 }
 
 /// The modal page drawn over the current screen.
-pub(crate) fn modal_page(
+pub(crate) fn modal_page<R>(
     platform: &PlatformState,
     renderer: &RendererState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &MatchState,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
 ) -> Option<ModalPage> {
-    Layers::of(platform, renderer, frontend, match_state, settings).page()
+    Layers::of(
+        platform,
+        renderer,
+        frontend,
+        movie_player,
+        movies,
+        match_state,
+        settings,
+        saved_games,
+    )
+    .page()
 }
 
 /// The layer that takes a window input event now.
-pub(crate) fn input_layer(
+pub(crate) fn input_layer<R>(
     platform: &PlatformState,
     renderer: &RendererState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &MatchState,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     exit: &crate::app::process_exit::ProcessExit,
 ) -> InputLayer {
     Layers {
         shell_transition: crate::app::frontend::shell_transition::blocks_shell_input(
             frontend, exit,
         ),
-        ..Layers::of(platform, renderer, frontend, match_state, settings)
+        ..Layers::of(
+            platform,
+            renderer,
+            frontend,
+            movie_player,
+            movies,
+            match_state,
+            settings,
+            saved_games,
+        )
     }
     .input()
 }

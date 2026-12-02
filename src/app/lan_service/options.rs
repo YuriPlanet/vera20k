@@ -38,12 +38,12 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
         return Ok(false);
     }
     let campaign =
-        campaign_room::publication(state.platform.game_config(), &state.match_state.session)?;
+        campaign_room::publication(state.config.game_config(), &state.match_state.session)?;
     if let Some(room) = &campaign {
-        campaign_room::verify_current(state.platform.game_config(), &state.process_assets, room)?;
+        campaign_room::verify_current(state.config.game_config(), &state.process_assets, room)?;
     }
     let agreement = crate::app::shell_network_setup::agreement::local(
-        state.platform.game_config(),
+        state.config.game_config(),
         &state.match_state.session,
         &mut state.process_assets,
     )?;
@@ -72,7 +72,7 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
         },
         None => TaggedOptionsBody::Stock {
             random_map: crate::app::shell_network_setup::maps::host_generated_manifest(
-                state.platform.game_config(),
+                state.config.game_config(),
                 &state.frontend.multiplayer_shell_runtime,
                 &state.match_state.session,
             )?,
@@ -414,7 +414,7 @@ fn apply_host_room(
                 .accept_campaign_room(Some(room.clone()), envelope.game_speed)?;
             state.match_state.session.set_network_start_seed(*seed)?;
             let verified = campaign_room::verify_current(
-                state.platform.game_config(),
+                state.config.game_config(),
                 &state.process_assets,
                 room,
             );

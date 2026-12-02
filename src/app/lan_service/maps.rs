@@ -460,7 +460,7 @@ impl Transfers {
         let asset = key.assets[self.resource].clone();
         let host = key.host;
         let local = shared::local_transfer_source(
-            state.platform.game_config(),
+            state.config.game_config(),
             &mut state.frontend,
             &state.maps,
             &state.match_state.session,
@@ -495,7 +495,7 @@ impl Transfers {
             self.queue_job(asset, JobAction::Read(source))?;
         } else {
             let directory = state
-                .platform
+                .config
                 .game_config()
                 .ok_or_else(|| anyhow!("settings directory missing"))?
                 .paths
@@ -563,7 +563,7 @@ impl Transfers {
                 let key = self.key.as_ref().expect("selected LAN asset");
                 if resource == TransferResource::Preview {
                     let source = shared::local_transfer_source(
-                        state.platform.game_config(),
+                        state.config.game_config(),
                         &mut state.frontend,
                         &state.maps,
                         &state.match_state.session,
@@ -589,6 +589,7 @@ impl Transfers {
             {
                 shared::accept_transfer_asset(
                     &state.platform,
+                    &state.config,
                     &state.renderer,
                     &mut state.frontend,
                     &mut state.maps,
@@ -613,6 +614,7 @@ impl Transfers {
             (Flow::AwaitInstall(expected), IoValue::Installed(loaded)) if *expected == resource => {
                 shared::accept_transfer_asset(
                     &state.platform,
+                    &state.config,
                     &state.renderer,
                     &mut state.frontend,
                     &mut state.maps,
@@ -993,7 +995,7 @@ pub(super) fn poll(state: &mut AppState) {
             && maps.key.as_ref().is_none_or(|key| key.scope != scope)
         {
             let generated = shared::host_generated_manifest(
-                state.platform.game_config(),
+                state.config.game_config(),
                 &state.frontend.multiplayer_shell_runtime,
                 &state.match_state.session,
             )?;

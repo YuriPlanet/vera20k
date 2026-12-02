@@ -3,7 +3,9 @@ use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::performance_overlay::PerformanceOverlay;
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::menu_page_render::FamilyPage;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_layout;
 use crate::app::frontend::shell_transition::{ShellExitThen, ShellSlideKind};
 use crate::app::frontend::state::FrontendState;
@@ -933,6 +935,7 @@ impl App {
     /// keeping the event loop awake for it even on a still screen.
     pub(super) fn poll_language_files(
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         frontend: &mut FrontendState,
         maps: &mut Maps,
         match_state: &mut MatchState,
@@ -941,7 +944,7 @@ impl App {
         if !crate::i18n::string_keys_enabled() {
             return None;
         }
-        let settings_dir = platform
+        let settings_dir = config
             .game_config()
             .map(|config| config.paths.settings_dir().to_path_buf());
         if strings.poll_language_files(settings_dir.as_deref()) {
@@ -1052,6 +1055,7 @@ impl App {
     /// read again ([`Self::launcher_options_labels`]).
     pub(crate) fn run_launcher_options_events(
         platform: &mut PlatformState,
+        config: &crate::app::config::Config,
         renderer: &mut RendererState,
         frontend: &mut FrontendState,
         maps: &mut Maps,
@@ -1079,6 +1083,7 @@ impl App {
         for event in events {
             crate::app::persistence::options::launcher::dispatch_launcher_preview_event(
                 platform,
+                config,
                 renderer,
                 frontend,
                 maps,
@@ -1146,6 +1151,7 @@ impl App {
         let output = dialog.drain_output();
         if Self::run_launcher_options_events(
             &mut state.platform,
+            &state.config,
             &mut state.renderer,
             &mut state.frontend,
             &mut state.maps,
@@ -1174,6 +1180,7 @@ impl App {
                 Self::leave_shell_dialog(state, ShellSlideKind::Options, move |state| {
                     App::commit_launcher_options_result(
                         &mut state.platform,
+                        &state.config,
                         &state.renderer,
                         &mut state.frontend,
                         &mut state.match_state,
@@ -1190,6 +1197,7 @@ impl App {
             Some(result) => {
                 crate::app::persistence::options::launcher::dispatch_launcher_parent_result(
                     &mut state.platform,
+                    &state.config,
                     &state.renderer,
                     &mut state.frontend,
                     &mut state.match_state,
@@ -1214,6 +1222,7 @@ impl App {
                         // updater's last box.
                         Self::commit_launcher_options_result(
                             &mut state.platform,
+                            &state.config,
                             &state.renderer,
                             &mut state.frontend,
                             &mut state.match_state,
@@ -1244,6 +1253,7 @@ impl App {
     /// run the Keyboard page or VERA's Mods page.
     pub(super) fn commit_launcher_options_result(
         platform: &mut PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
@@ -1270,6 +1280,7 @@ impl App {
         };
         crate::app::persistence::options::launcher::dispatch_launcher_parent_result(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
@@ -1289,6 +1300,7 @@ impl App {
     /// moved commit as the main menu's do, and the profile is written once.
     pub(crate) fn commit_in_game_options_page(
         platform: &mut PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
@@ -1303,6 +1315,7 @@ impl App {
     ) {
         crate::app::persistence::options::launcher::dispatch_launcher_parent_result(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
@@ -1365,6 +1378,7 @@ impl App {
     /// as Back, then writes once before the caller performs unrelated exit work.
     pub(crate) fn close_launcher_options_terminal(
         platform: &mut PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
@@ -1380,6 +1394,7 @@ impl App {
         };
         crate::app::persistence::options::launcher::dispatch_launcher_parent_result(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
@@ -1612,6 +1627,7 @@ impl App {
                             let step = App::handle_movies_credits_action(
                                 &state.renderer.gpu,
                                 &mut state.frontend,
+                                &mut state.movies,
                                 &state.settings,
                                 action,
                             );
@@ -1652,6 +1668,7 @@ impl App {
         crate::app::updater::notes::sync(&state.renderer.gpu, &mut state.frontend);
         if Self::shell_menu_pointer(
             &mut state.platform,
+            &state.config,
             &mut state.renderer,
             &mut state.frontend,
             &mut state.maps,
@@ -1775,6 +1792,7 @@ impl App {
             Purpose::ShellMenu(_) => Self::answer_shell_menu(state, answer),
             Purpose::ExitGame if yes => Self::confirm_quit(
                 &state.platform,
+                &state.config,
                 &state.renderer,
                 &state.diag,
                 &mut state.frontend,
@@ -1796,6 +1814,7 @@ impl App {
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
             Purpose::UpdateOffer(_) => crate::app::updater::answer_offer(
                 &state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
@@ -1816,6 +1835,7 @@ impl App {
             Purpose::UpdateCheck => crate::app::updater::cancel_check(&mut state.frontend),
             Purpose::ModRestart(folder) => Self::answer_mod_restart(
                 &state.platform,
+                &state.config,
                 &state.renderer,
                 &state.diag,
                 &mut state.frontend,
@@ -1843,11 +1863,14 @@ impl App {
             #[cfg(target_os = "android")]
             Purpose::ModDelete(folder) => Self::answer_mod_delete(
                 &state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.frontend,
+                &state.movies,
                 &state.process_assets,
                 &state.strings,
                 &state.settings,
+                &state.saved_games,
                 &folder,
                 yes,
             ),
@@ -1869,6 +1892,7 @@ impl App {
             ))]
             Purpose::ModImport(dialog) => Self::answer_mod_import(
                 &mut state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
@@ -1924,6 +1948,7 @@ impl App {
     /// immediately. The updater quits the same way once its update is ready.
     pub(super) fn confirm_quit(
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         diag: &DiagnosticsState,
         frontend: &mut FrontendState,
@@ -1934,7 +1959,7 @@ impl App {
         settings: &RetailOptionsProfile,
     ) {
         Self::close_shell_message_box_from_controller(frontend);
-        Self::persist_settings_on_quit(platform, settings);
+        Self::persist_settings_on_quit(config, settings);
         Self::start_quit_cascade(
             platform,
             renderer,
@@ -1956,6 +1981,7 @@ impl App {
         crate::app::input::keyboard::prepare_terminal_exit(state);
         Self::close_launcher_options_terminal(
             &mut state.platform,
+            &state.config,
             &state.renderer,
             &mut state.frontend,
             &mut state.match_state,
@@ -1968,6 +1994,7 @@ impl App {
         );
         crate::app::input::pause_menu::on_match_end(
             &mut state.platform,
+            &state.config,
             &state.renderer,
             &mut state.frontend,
             &mut state.match_state,
@@ -1978,8 +2005,11 @@ impl App {
             &mut state.settings,
             &state.startup,
         );
-        if crate::app::input::precedence::route_page(&state.frontend)
-            == crate::app::input::precedence::ScreenPage::Skirmish
+        if crate::app::input::precedence::route_page(
+            &state.frontend,
+            &state.saved_games,
+            &state.movies,
+        ) == crate::app::input::precedence::ScreenPage::Skirmish
         {
             // A terminal exit has no Start/Back transaction, so pack the
             // page's current controls into the durable record first. The
@@ -2065,6 +2095,8 @@ impl App {
         match begin_shell_exit(
             &state.renderer,
             &mut state.frontend,
+            &state.movie_player,
+            &state.movies,
             &state.match_state,
             kind,
             network_start,
@@ -2090,6 +2122,8 @@ impl App {
         if let Some(then) = crate::app::frontend::shell_transition::advance_shell_exit(
             &state.platform,
             &mut state.frontend,
+            &state.movie_player,
+            &state.movies,
             &state.match_state,
             &mut state.audio.sfx_player,
             Instant::now(),
@@ -2098,8 +2132,10 @@ impl App {
         }
     }
 
-    pub(super) fn maintain_main_menu_intro(
+    pub(super) fn maintain_main_menu_intro<R>(
         frontend: &FrontendState,
+        movie_player: &MoviePlayer<R>,
+        movies: &MoviesPage,
         process_assets: &ProcessAssets,
         audio: &mut AppAudioRuntime,
     ) {
@@ -2107,13 +2143,13 @@ impl App {
             return;
         }
         // Play_Movie runs no audio pump; the paused theme resumes afterwards.
-        if frontend.fullscreen_movie.is_some() {
+        if movie_player.is_playing() {
             return;
         }
         let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
         // The common service pumps Theme for Credits and WOL too, without
         // these routes running the menu loop's Play_Song(INTRO).
-        if frontend.credits_roll.is_some() {
+        if movies.credits_rolling() {
             return;
         }
         // GameExit::Defeat6860E5's replay prompt is still inside Main_Game.
@@ -2256,7 +2292,17 @@ impl App {
                     .single_player_shell_state
                     .load_saved_game_enabled =>
             {
-                Self::open_load_saved_game_page(state)
+                let results = Self::open_load_saved_game_page(
+                    &state.renderer,
+                    &mut state.frontend,
+                    &state.match_state,
+                    &state.process_assets,
+                    &state.strings,
+                    &state.settings,
+                    &state.persistence.repository,
+                    &mut state.saved_games,
+                );
+                Self::apply_saved_game_input(state, results);
             }
             Action::LoadSavedGame => {}
             Action::NewCampaign => Self::open_campaign_page(
@@ -2308,7 +2354,9 @@ impl App {
                 &state.audio,
                 &state.settings,
             ),
-            Action::MoviesAndCredits => Self::open_movies_credits_page(&mut state.frontend),
+            Action::MoviesAndCredits => {
+                Self::open_movies_credits_page(&mut state.frontend, &mut state.movies)
+            }
             Action::Network | Action::WwOnline if state.process_assets.uses_client_catalog() => {
                 Self::open_shell_notice(
                     &state.platform.window,
@@ -2339,7 +2387,7 @@ impl App {
                     _ => {
                         let step = Self::open_wol_welcome_page(
                             &mut state.frontend,
-                            state.platform.game_config(),
+                            state.config.game_config(),
                             &state.process_assets,
                             &state.renderer,
                             &mut state.settings,
@@ -2405,7 +2453,7 @@ impl App {
 
     fn confirm_edition_switch(state: &mut AppState, ra2: bool) {
         let settings_dir = state
-            .platform
+            .config
             .game_config()
             .map(|config| config.paths.settings_dir());
         if let Err(error) = state.settings.save_edition(ra2, settings_dir) {

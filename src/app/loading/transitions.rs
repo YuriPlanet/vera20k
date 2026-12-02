@@ -157,6 +157,7 @@ pub(crate) fn resolve_status_texts(
 
 pub(crate) fn install_world_presentation(
     platform: &crate::app::PlatformState,
+    config: &crate::app::config::Config,
     renderer: &mut crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
@@ -246,6 +247,7 @@ pub(crate) fn install_world_presentation(
     // sidebar, and with it the battlefield, from the world's first frame.
     crate::app::presentation::player_layout::install(
         platform,
+        config,
         frontend,
         match_state,
         settings,
@@ -367,7 +369,7 @@ pub(crate) fn install_world_presentation(
     match_state.match_presentation.beacon_art =
         build_beacon_art(renderer, frontend, match_state, process_assets);
     match_state.match_presentation.shroud_buffer =
-        build_shroud_buffer(platform, renderer, frontend, match_state, process_assets);
+        build_shroud_buffer(config, renderer, frontend, match_state, process_assets);
 }
 
 /// The radar's minimap of the match's terrain, at the playfield the map
@@ -536,7 +538,7 @@ pub(crate) fn build_beacon_art(
 
 /// The shroud and fog buffer over the map's cells; see [`build_minimap`].
 pub(crate) fn build_shroud_buffer(
-    platform: &crate::app::PlatformState,
+    config: &crate::app::config::Config,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
@@ -559,7 +561,7 @@ pub(crate) fn build_shroud_buffer(
             [cw, ch],
             crate::render::shroud_buffer::SHROUD_EDGE_LUT,
         );
-        buffer.set_translucent_fog(renderer.gpu.queue(), platform.translucent_fog_enabled());
+        buffer.set_translucent_fog(renderer.gpu.queue(), config.translucent_fog_enabled());
         // Cell47EFE0/47F250 use FOG.SHP's raw A bytes when Scenario0x1000
         // is set. It belongs to this same tactical source, not a sprite atlas.
         let fog = crate::assets::shp_file::ShpFile::from_bytes(assets.get_ref("fog.shp")?).ok()?;
@@ -611,7 +613,7 @@ pub(crate) fn finish_fresh_scenario_read(state: &mut AppState, mut result: init:
         crate::app::App::start_fullscreen_movie(
             state,
             &movie,
-            crate::app::frontend::fullscreen_movie::MovieReturn::CampaignLoaded(Box::new(result)),
+            crate::app::shell_movies_credits::MovieReturn::CampaignLoaded(Box::new(result)),
         );
     } else {
         apply_map_load_result(state, result);
@@ -751,6 +753,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         .map(|runtime| runtime.simulation.take_lighting_events());
     install_world_presentation(
         &state.platform,
+        &state.config,
         &mut state.renderer,
         &mut state.frontend,
         &mut state.match_state,
@@ -1010,6 +1013,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             }
             let installed = crate::app::lan_service::install_gameplay(
                 &state.platform,
+                &state.config,
                 &mut state.match_state,
                 &mut state.process_assets,
             );
@@ -1090,7 +1094,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                 &state.renderer,
                 &mut state.frontend,
                 &state.match_state,
-                (state.platform.game_config()).map(|config| config.paths.settings_dir()),
+                (state.config.game_config()).map(|config| config.paths.settings_dir()),
             );
             if !initial_replay_effects.is_empty() {
                 crate::app::match_runtime::sim_tick::apply_trigger_effects(

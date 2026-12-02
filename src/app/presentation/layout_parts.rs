@@ -518,6 +518,7 @@ pub(crate) fn run(state: &mut AppState, command: ButtonCommand, right: bool) {
     match command {
         ButtonCommand::Bar(id) => crate::app::input::dispatch::dispatch_command_bar(
             &mut state.platform,
+            &state.config,
             &mut state.renderer,
             &state.diag,
             &mut state.frontend,

@@ -699,7 +699,7 @@ impl App {
         if let Some(reason) = state.frontend.mods.refusal() {
             anyhow::bail!("{reason}");
         }
-        Self::check_spawn_expectations(&state.platform, &state.process_assets, &request)?;
+        Self::check_spawn_expectations(&state.config, &state.process_assets, &request)?;
         state.frontend.external_launch = true;
         state.frontend.external_progress = ExternalLaunchProgress::default();
         if let SpawnGame::Network(network) = &request.game {
@@ -775,7 +775,7 @@ impl App {
                             request.game_speed
                         );
                         return crate::app::lan_service::begin_direct_spawn(
-                            state.platform.game_config(),
+                            state.config.game_config(),
                             &mut state.frontend,
                             &mut state.match_state,
                             &mut state.process_assets,
@@ -808,7 +808,7 @@ impl App {
     /// starts when this build, its rules or the client map differ from what
     /// the launcher probed.
     fn check_spawn_expectations(
-        platform: &crate::app::PlatformState,
+        config: &crate::app::config::Config,
         process_assets: &crate::app::process_assets::ProcessAssets,
         request: &SpawnRequest,
     ) -> Result<()> {
@@ -828,7 +828,7 @@ impl App {
             },
             || {
                 let map = map.context("launch has no map")?;
-                let root = &platform
+                let root = &config
                     .game_config()
                     .context("no asset directory")?
                     .paths
@@ -1106,6 +1106,7 @@ impl App {
                 // Observe/Leave from the live match), then press a button.
                 Self::enter_in_game_menu_state(
                     &mut state.platform,
+                    &state.config,
                     &state.renderer,
                     &mut state.frontend,
                     &mut state.match_state,
@@ -1125,6 +1126,7 @@ impl App {
                         );
                         crate::app::input::abort::activate(
                             &mut state.platform,
+                            &state.config,
                             &state.renderer,
                             &state.diag,
                             &mut state.frontend,
@@ -1142,6 +1144,7 @@ impl App {
                         log::info!("Spawn action: resigning through the abort box's Observe");
                         crate::app::input::abort::activate(
                             &mut state.platform,
+                            &state.config,
                             &state.renderer,
                             &state.diag,
                             &mut state.frontend,
@@ -1161,6 +1164,7 @@ impl App {
                         );
                         Self::enter_in_game_menu_state(
                             &mut state.platform,
+                            &state.config,
                             &state.renderer,
                             &mut state.frontend,
                             &mut state.match_state,

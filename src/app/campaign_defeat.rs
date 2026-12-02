@@ -51,9 +51,7 @@ impl App {
             Some(movie) => Self::start_fullscreen_movie(
                 state,
                 &movie,
-                crate::app::frontend::fullscreen_movie::MovieReturn::CampaignDefeat(Box::new(
-                    defeat,
-                )),
+                crate::app::shell_movies_credits::MovieReturn::CampaignDefeat(Box::new(defeat)),
             ),
             None => Self::open_campaign_replay_prompt(
                 &state.platform.window,

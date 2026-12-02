@@ -19,6 +19,7 @@ impl App {
     /// Carries out the item last picked from the page's two lists, if any.
     pub(super) fn run_skirmish_menu_pick(
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         frontend: &mut FrontendState,
         maps: &Maps,
         match_state: &MatchState,
@@ -29,7 +30,7 @@ impl App {
         };
         match pick {
             MenuPick::Team(TeamTool::Starts) => {
-                Self::skirmish_team_starts(platform.game_config(), frontend, maps, process_assets)
+                Self::skirmish_team_starts(config.game_config(), frontend, maps, process_assets)
             }
             MenuPick::Team(TeamTool::Colors) => {
                 let listed = crate::app::state::active_rules(frontend, match_state)

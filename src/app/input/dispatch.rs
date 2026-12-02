@@ -138,8 +138,11 @@ pub(crate) fn handle_mouse_input(
         &state.platform,
         &state.renderer,
         &state.frontend,
+        &state.movie_player,
+        &state.movies,
         &state.match_state,
         &state.settings,
+        &state.saved_games,
     ) == Some(ModalPage::NetworkFailure)
     {
         let mut sounds = UiSounds::default();
@@ -177,8 +180,11 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         &state.platform,
         &state.renderer,
         &state.frontend,
+        &state.movie_player,
+        &state.movies,
         &state.match_state,
         &state.settings,
+        &state.saved_games,
     ) {
         // 0xEA is pushed over the game and any open page.
         Some(ModalPage::NetworkWait) => {
@@ -222,6 +228,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
     {
         crate::app::input::layout_edit::mouse(
             &state.platform,
+            &state.config,
             &state.renderer,
             &state.diag,
             &state.frontend,
@@ -263,6 +270,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
             menu if button == MouseButton::Left => {
                 crate::app::input::dialog_page::in_game_pointer(
                     &mut state.platform,
+                    &state.config,
                     &mut state.renderer,
                     &state.diag,
                     &mut state.frontend,
@@ -320,6 +328,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
             let mut sounds = UiSounds::default();
             tactical_mouse(
                 &state.platform,
+                &state.config,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
@@ -342,6 +351,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
             let mut sounds = UiSounds::default();
             minimap_mouse(
                 &state.platform,
+                &state.config,
                 &mut state.renderer,
                 &state.diag,
                 &state.frontend,
@@ -450,6 +460,7 @@ fn left_click_can_issue_orders(
 /// stock tactical path has no middle-button case, so the Rust dispatcher ignores it.
 pub(crate) fn tactical_mouse(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
@@ -577,6 +588,7 @@ pub(crate) fn tactical_mouse(
                 }
                 band_box_left_up(
                     platform,
+                    config,
                     renderer,
                     diag,
                     frontend,
@@ -619,6 +631,7 @@ pub(crate) fn tactical_mouse(
                     if is_click {
                         handle_tactical_right_click(
                             platform,
+                            config,
                             renderer,
                             diag,
                             frontend,
@@ -688,6 +701,7 @@ pub(crate) enum LeftUp {
 /// (`0x004ABC67`, `0x004ABC85`, `0x004AC294`), whatever the release did.
 pub(crate) fn band_box_left_up(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
@@ -699,6 +713,7 @@ pub(crate) fn band_box_left_up(
 ) {
     left_up_branches(
         platform,
+        config,
         renderer,
         diag,
         frontend,
@@ -714,6 +729,7 @@ pub(crate) fn band_box_left_up(
 
 fn left_up_branches(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
@@ -756,6 +772,7 @@ fn left_up_branches(
     else {
         tactical_left_up(
             platform,
+            config,
             renderer,
             diag,
             frontend,
@@ -799,6 +816,7 @@ fn left_up_branches(
     // in Planning Mode. Effect: that record's third target. Frequency: rare.
     try_queue_context_order(
         platform,
+        config,
         renderer,
         diag,
         frontend,
@@ -829,6 +847,7 @@ fn left_up_branches(
 /// SPECIAL_PLACE, a planning node's connection, the band box and the click.
 fn tactical_left_up(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
@@ -857,6 +876,7 @@ fn tactical_left_up(
             let section = section.to_owned();
             crate::app::input::commands::launch_super_weapon_at_cursor(
                 platform,
+                config,
                 renderer,
                 frontend,
                 match_state,
@@ -868,6 +888,7 @@ fn tactical_left_up(
         super::state::TacticalPointerMode::RepairSell => {
             crate::app::input::commands::try_repair_sell_mode_click(
                 platform,
+                config,
                 renderer,
                 diag,
                 frontend,
@@ -881,6 +902,7 @@ fn tactical_left_up(
         super::state::TacticalPointerMode::Power => {
             crate::app::input::power_mode::click(
                 platform,
+                config,
                 renderer,
                 diag,
                 frontend,
@@ -1002,7 +1024,7 @@ fn tactical_left_up(
                 settings,
             );
         if band_caught_drawn_object(
-            platform,
+            config,
             frontend,
             match_state,
             &order,
@@ -1051,6 +1073,7 @@ fn tactical_left_up(
         |sx, sy| {
             Some(try_queue_context_order(
                 platform,
+                config,
                 renderer,
                 diag,
                 frontend,
@@ -1093,6 +1116,7 @@ fn tactical_left_up(
         if double_click
             && let Some(mutation) = double_click_type_select(
                 platform,
+                config,
                 renderer,
                 frontend,
                 match_state,
@@ -1162,7 +1186,7 @@ fn tactical_left_up(
                 if held_type_select {
                     let picked = pick_entity_at_point(
                         crate::app::input::entity_pick::presented(
-                            platform,
+                            config,
                             frontend,
                             match_state,
                             sim,
@@ -1190,7 +1214,7 @@ fn tactical_left_up(
                     } else {
                         compute_click_selection_snapshot_with_playfield(
                             crate::app::input::entity_pick::presented(
-                                platform,
+                                config,
                                 frontend,
                                 match_state,
                                 sim,
@@ -1212,7 +1236,7 @@ fn tactical_left_up(
                 } else {
                     queued_selection = compute_click_selection_snapshot_with_playfield(
                         crate::app::input::entity_pick::presented(
-                            platform,
+                            config,
                             frontend,
                             match_state,
                             sim,
@@ -1247,7 +1271,7 @@ fn tactical_left_up(
                 if held_type_select {
                     queued_selection = Some(compute_type_select_box_mutation_with_playfield(
                         crate::app::input::entity_pick::presented(
-                            platform,
+                            config,
                             frontend,
                             match_state,
                             sim,
@@ -1273,7 +1297,7 @@ fn tactical_left_up(
                         .unwrap_or(screen_order.as_slice());
                     queued_selection = compute_box_selection_snapshot_with_playfield(
                         crate::app::input::entity_pick::presented(
-                            platform,
+                            config,
                             frontend,
                             match_state,
                             sim,
@@ -1358,6 +1382,7 @@ fn tactical_left_up(
 /// T key's screen pass; there is no map-wide fallback.
 fn double_click_type_select(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
@@ -1387,7 +1412,7 @@ fn double_click_type_select(
     let fog = (!match_state.sandbox_full_visibility)
         .then_some((sim.fog(), sim.house_alliances().as_map()));
     compute_double_click_type_select_with_playfield(
-        crate::app::input::entity_pick::presented(platform, frontend, match_state, sim),
+        crate::app::input::entity_pick::presented(config, frontend, match_state, sim),
         &click_order,
         &screen_order,
         fog,
@@ -1442,6 +1467,7 @@ fn cancel_armed_pointer_mode(
 
 fn handle_tactical_right_click(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
@@ -1469,6 +1495,7 @@ fn handle_tactical_right_click(
     if settings.right_click_orders() {
         try_queue_context_order(
             platform,
+            config,
             renderer,
             diag,
             frontend,
@@ -1524,7 +1551,7 @@ pub(crate) fn unselect_all(
 /// Did the band rectangle cover any drawn object? Screen-space rectangle in, the
 /// native "is the box empty" answer out.
 fn band_caught_drawn_object(
-    platform: &PlatformState,
+    config: &crate::app::config::Config,
     frontend: &FrontendState,
     match_state: &MatchState,
     encounter_order: &[u64],
@@ -1538,7 +1565,7 @@ fn band_caught_drawn_object(
     };
     let z = match_state.input.zoom_level;
     crate::app::input::entity_pick::band_rect_contains_drawn_object(
-        crate::app::input::entity_pick::presented(platform, frontend, match_state, sim),
+        crate::app::input::entity_pick::presented(config, frontend, match_state, sim),
         encounter_order,
         min_x / z + match_state.input.camera_x,
         min_y / z + match_state.input.camera_y,
@@ -1554,6 +1581,7 @@ fn band_caught_drawn_object(
 /// camera. Explicit left-button targeting still uses the context action.
 pub(crate) fn minimap_mouse(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &mut RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
@@ -1617,6 +1645,7 @@ pub(crate) fn minimap_mouse(
         (MouseButton::Left, false) => {
             crate::app::input::radar::finish_order_press(
                 platform,
+                config,
                 renderer,
                 diag,
                 frontend,
@@ -1645,6 +1674,7 @@ pub(crate) fn minimap_mouse(
             } else {
                 crate::app::input::radar::finish_order_press(
                     platform,
+                    config,
                     renderer,
                     diag,
                     frontend,
@@ -1682,8 +1712,11 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
         &state.platform,
         &state.renderer,
         &state.frontend,
+        &state.movie_player,
+        &state.movies,
         &state.match_state,
         &state.settings,
+        &state.saved_games,
     ) {
         Some(ModalPage::NetworkFailure) => {
             let mut sounds = UiSounds::default();
@@ -1768,6 +1801,7 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
             }
             menu => crate::app::input::dialog_page::in_game_pointer(
                 &mut state.platform,
+                &state.config,
                 &mut state.renderer,
                 &state.diag,
                 &mut state.frontend,

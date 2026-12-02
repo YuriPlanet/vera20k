@@ -4,6 +4,8 @@
 //! captures, and loading-after-present remain in their original source order.
 
 use super::diagnostics::state::DebugFrameStep;
+use super::frontend::fullscreen_movie::MoviePlayer;
+use super::frontend::movies_page::MoviesPage;
 use super::frontend::state::FrontendState;
 use super::input::precedence::{ModalPage, ScreenPage};
 use super::loading::transitions;
@@ -13,12 +15,14 @@ use super::match_runtime::state::MatchState;
 use super::persistence::options_profile::RetailOptionsProfile;
 use super::presentation::state::MatchPresentationState;
 use super::renderer_state::RendererState;
+use super::shell_movies_credits::MovieReturn;
 use super::strings::Strings;
 use super::{
     ActiveEventLoop, App, AppState, GameScreen, Instant, PlatformState, Result,
     frontend::startup_splash, render, sim_tick,
 };
 use crate::app::maps::Maps;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 
 fn match_screen_runs_while_hidden(
@@ -297,6 +301,7 @@ impl App {
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
+                &state.movie_player,
                 &mut state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -510,6 +515,7 @@ impl App {
                 &state.platform,
                 &state.renderer,
                 &state.frontend,
+                &state.movie_player,
                 &state.match_state,
                 &state.process_assets,
                 &mut state.audio,
@@ -558,6 +564,7 @@ impl App {
                 &state.platform,
                 &state.renderer,
                 &state.frontend,
+                &state.movie_player,
                 &state.match_state,
                 &state.process_assets,
                 &mut state.audio,
@@ -626,6 +633,7 @@ impl App {
                 &state.platform,
                 &state.renderer,
                 &state.frontend,
+                &state.movie_player,
                 &state.match_state,
                 &state.process_assets,
                 &mut state.audio,
@@ -781,6 +789,7 @@ impl App {
                 &state.platform,
                 &state.renderer,
                 &state.frontend,
+                &state.movie_player,
                 &state.match_state,
                 &state.process_assets,
                 &mut state.audio,
@@ -997,10 +1006,11 @@ impl App {
     pub(super) fn match_runs_while_hidden(
         platform: &PlatformState,
         frontend: &FrontendState,
+        movie_player: &MoviePlayer<MovieReturn>,
         match_state: &MatchState,
     ) -> bool {
         crate::app::match_runtime::narrative_sync::owns_fullscreen(
-            frontend,
+            movie_player,
             &match_state.match_presentation,
         ) || match_screen_runs_while_hidden(
             &frontend.screen,
@@ -1018,9 +1028,12 @@ impl App {
         renderer: &mut RendererState,
         frontend: &FrontendState,
         maps: &Maps,
+        movie_player: &MoviePlayer<MovieReturn>,
+        movies: &MoviesPage,
         match_state: &mut MatchState,
         strings: &Strings,
         settings: &RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
         encoder: &mut wgpu::CommandEncoder,
         destination: &wgpu::Texture,
         page: ScreenPage,
@@ -1034,9 +1047,12 @@ impl App {
                     platform,
                     renderer,
                     frontend,
+                    movie_player,
+                    movies,
                     match_state,
                     strings,
                     settings,
+                    saved_games,
                     encoder,
                     destination,
                     buttons,
@@ -1046,9 +1062,12 @@ impl App {
                 platform,
                 renderer,
                 frontend,
+                movie_player,
+                movies,
                 match_state,
                 strings,
                 settings,
+                saved_games,
                 encoder,
                 destination,
             ),
@@ -1056,9 +1075,12 @@ impl App {
                 platform,
                 renderer,
                 frontend,
+                movie_player,
+                movies,
                 match_state,
                 strings,
                 settings,
+                saved_games,
                 encoder,
                 destination,
             ),
@@ -1067,9 +1089,12 @@ impl App {
                 renderer,
                 frontend,
                 maps,
+                movie_player,
+                movies,
                 match_state,
                 strings,
                 settings,
+                saved_games,
                 encoder,
                 destination,
             ),
@@ -1078,9 +1103,12 @@ impl App {
                     platform,
                     renderer,
                     frontend,
+                    movie_player,
+                    movies,
                     match_state,
                     strings,
                     settings,
+                    saved_games,
                     encoder,
                     destination,
                 )
@@ -1090,9 +1118,12 @@ impl App {
                     platform,
                     renderer,
                     frontend,
+                    movie_player,
+                    movies,
                     match_state,
                     strings,
                     settings,
+                    saved_games,
                     encoder,
                     destination,
                 )
@@ -1119,8 +1150,11 @@ impl App {
         platform: &mut PlatformState,
         renderer: &RendererState,
         frontend: &FrontendState,
+        movie_player: &MoviePlayer<MovieReturn>,
+        movies: &MoviesPage,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
         startup: &mut crate::app::startup::Startup,
         run: &dyn crate::app::RunHost,
         battlefield_drawn: bool,
@@ -1164,8 +1198,11 @@ impl App {
             platform,
             renderer,
             frontend,
+            movie_player,
+            movies,
             match_state,
             settings,
+            saved_games,
             run,
             arrow,
         );
@@ -1265,6 +1302,7 @@ impl App {
         );
         let tooltip_ms = crate::app::input::tooltips::update(
             &state.platform,
+            &state.config,
             &state.renderer,
             &state.diag,
             &state.frontend,
@@ -1275,7 +1313,7 @@ impl App {
         // `Init_Game` plays the startup logo (`0x0052C5E2`) before it presents
         // the splash (`0x0052C5F3`): the splash waits while a movie owns the
         // screen through the ordinary FullscreenMovie page below.
-        let startup_movie_playing = state.frontend.fullscreen_movie.is_some();
+        let startup_movie_playing = state.movie_player.is_playing();
         if !startup_movie_playing && let Some(splash) = state.startup.active_splash(Instant::now())
         {
             state.diag.frame_timer.sample(Instant::now());
@@ -1323,7 +1361,7 @@ impl App {
                 Self::start_fullscreen_movie(
                     state,
                     crate::app::frontend::fullscreen_movie::STARTUP_INTRO_MOVIE,
-                    crate::app::frontend::fullscreen_movie::MovieReturn::StartupIntro,
+                    crate::app::shell_movies_credits::MovieReturn::StartupIntro,
                 );
             }
         }
@@ -1439,9 +1477,12 @@ impl App {
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
+                    &state.movie_player,
+                    &state.movies,
                     &state.match_state,
                     &state.persistence,
                     &state.settings,
+                    &state.saved_games,
                     false,
                     runtime_pass.screen_shake_offset,
                     picture_clock,
@@ -1498,7 +1539,13 @@ impl App {
         // next screen's first frame. Native queues/maintains [INTRO] before
         // arming the 0xE2 first-paint owner.
         Self::drive_shell_exit(state);
-        Self::maintain_main_menu_intro(&state.frontend, &state.process_assets, &mut state.audio);
+        Self::maintain_main_menu_intro(
+            &state.frontend,
+            &state.movie_player,
+            &state.movies,
+            &state.process_assets,
+            &mut state.audio,
+        );
         state.frontend.wide_menus = state.settings.wide_main_menu();
         if let Some(visit) = state.frontend.wol.as_mut() {
             visit.wide_menus = state.frontend.wide_menus;
@@ -1517,7 +1564,10 @@ impl App {
             &state.renderer,
             &mut state.frontend,
             &state.maps,
+            &state.movie_player,
+            &state.movies,
             &state.match_state,
+            &state.saved_games,
             &state.process_assets,
             &state.strings,
             &mut state.audio.sfx_player,
@@ -1590,11 +1640,14 @@ impl App {
                 &state.renderer,
                 &state.frontend,
                 &state.maps,
+                &state.movie_player,
+                &state.movies,
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,
                 &state.persistence,
                 &state.settings,
+                &state.saved_games,
             )?,
             None => false,
         };
@@ -1633,8 +1686,11 @@ impl App {
             &state.platform,
             &state.renderer,
             &state.frontend,
+            &state.movie_player,
+            &state.movies,
             &state.match_state,
             &state.settings,
+            &state.saved_games,
         );
         // VERA's enlarged map preview shows only over the pages that open it.
         if page.is_some() || !matches!(screen_page, ScreenPage::Skirmish | ScreenPage::NetworkSetup)
@@ -1644,7 +1700,7 @@ impl App {
         match &state.frontend.screen {
             _ if page == Some(ModalPage::ShellError) => {
                 Self::render_shell_error(
-                    state.platform.game_config(),
+                    state.config.game_config(),
                     &state.renderer,
                     &mut state.frontend,
                     &state.match_state.input,
@@ -1660,10 +1716,13 @@ impl App {
                     &mut state.platform,
                     &mut state.renderer,
                     &mut state.frontend,
+                    &state.movie_player,
+                    &state.movies,
                     &mut state.match_state,
                     &state.process_assets,
                     &state.strings,
                     &state.settings,
+                    &state.saved_games,
                     &mut encoder,
                     &output.texture,
                 )?;
@@ -1682,9 +1741,12 @@ impl App {
                     &mut state.platform,
                     &mut state.renderer,
                     &state.frontend,
+                    &state.movie_player,
+                    &state.movies,
                     &mut state.match_state,
                     &state.strings,
                     &state.settings,
+                    &state.saved_games,
                     &mut encoder,
                     &output.texture,
                 )?;
@@ -1694,9 +1756,12 @@ impl App {
                     &mut state.platform,
                     &mut state.renderer,
                     &mut state.frontend,
+                    &state.movie_player,
+                    &state.movies,
                     &mut state.match_state,
                     &state.strings,
                     &state.settings,
+                    &state.saved_games,
                     &mut encoder,
                     &output.texture,
                 )?;
@@ -1704,17 +1769,17 @@ impl App {
             _ if screen_page == ScreenPage::FullscreenMovie => {
                 let step = Self::advance_fullscreen_movie(
                     &state.renderer.gpu,
-                    &mut state.frontend.fullscreen_movie,
+                    &mut state.movie_player,
                     &mut state.audio,
                     &state.settings,
                 );
                 if let Some(step) = step {
                     Self::apply_step(state, step);
                 }
-                if state.frontend.fullscreen_movie.is_some() {
+                if state.movie_player.is_playing() {
                     crate::app::frontend::movies_credits_render::render_fullscreen_movie(
                         &state.renderer,
-                        &state.frontend.fullscreen_movie,
+                        &state.movie_player,
                         &mut encoder,
                         &output.texture,
                     )?;
@@ -1732,17 +1797,18 @@ impl App {
             _ if screen_page == ScreenPage::CreditsRoll => {
                 let step = Self::advance_credits_roll(
                     &mut state.frontend,
+                    &mut state.movies,
                     &mut state.audio,
                     &mut state.settings,
                 );
                 if let Some(step) = step {
                     Self::apply_step(state, step);
                 }
-                if state.frontend.credits_roll.is_some() {
+                if state.movies.credits_rolling() {
                     crate::app::frontend::movies_credits_render::render_credits_roll(
                         state.platform.focus.window_active(),
                         &state.renderer,
-                        &mut state.frontend.credits_roll,
+                        &mut state.movies,
                         &mut encoder,
                         &output.texture,
                     )?;
@@ -1768,10 +1834,13 @@ impl App {
                         &mut state.platform,
                         &state.renderer,
                         &mut state.frontend,
+                        &state.movie_player,
+                        &state.movies,
                         &mut state.match_state,
                         &state.process_assets,
                         &state.strings,
                         &state.settings,
+                        &state.saved_games,
                         encoder,
                         texture,
                     )?
@@ -1780,10 +1849,13 @@ impl App {
                         &mut state.platform,
                         &state.renderer,
                         &mut state.frontend,
+                        &state.movie_player,
+                        &state.movies,
                         &mut state.match_state,
                         &state.process_assets,
                         &state.strings,
                         &state.settings,
+                        &state.saved_games,
                         encoder,
                         texture,
                     )?
@@ -1792,10 +1864,13 @@ impl App {
                         &mut state.platform,
                         &state.renderer,
                         &mut state.frontend,
+                        &state.movie_player,
+                        &state.movies,
                         &mut state.match_state,
                         &state.process_assets,
                         &state.strings,
                         &state.settings,
+                        &state.saved_games,
                         encoder,
                         texture,
                     )?
@@ -1805,9 +1880,12 @@ impl App {
                             &mut state.platform,
                             &mut state.renderer,
                             &mut state.frontend,
+                            &state.movie_player,
+                            &state.movies,
                             &mut state.match_state,
                             &state.strings,
                             &state.settings,
+                            &state.saved_games,
                             encoder,
                             texture,
                         )?;
@@ -1824,13 +1902,17 @@ impl App {
                         } else {
                             skirmish::render_multiplayer_setup(
                                 &mut state.platform,
+                                &state.config,
                                 &mut state.renderer,
                                 &mut state.frontend,
                                 &mut state.maps,
+                                &state.movie_player,
+                                &state.movies,
                                 &mut state.match_state,
                                 &state.process_assets,
                                 &state.strings,
                                 &state.settings,
+                                &state.saved_games,
                                 encoder,
                                 texture,
                             )?;
@@ -1842,10 +1924,13 @@ impl App {
                         &state.renderer,
                         &mut state.frontend,
                         &state.maps,
+                        &state.movie_player,
+                        &state.movies,
                         &mut state.match_state,
                         &state.process_assets,
                         &state.strings,
                         &state.settings,
+                        &state.saved_games,
                         &state.audio,
                         encoder,
                         texture,
@@ -1856,10 +1941,13 @@ impl App {
                             &mut state.platform,
                             &state.renderer,
                             &mut state.frontend,
+                            &state.movie_player,
+                            &state.movies,
                             &mut state.match_state,
                             &state.process_assets,
                             &state.strings,
                             &state.settings,
+                            &state.saved_games,
                             encoder,
                             texture,
                         )?
@@ -1870,9 +1958,12 @@ impl App {
                             &mut state.platform,
                             &mut state.renderer,
                             &mut state.frontend,
+                            &state.movie_player,
+                            &state.movies,
                             &mut state.match_state,
                             &state.strings,
                             &state.settings,
+                            &state.saved_games,
                             encoder,
                             texture,
                         )?;
@@ -1891,10 +1982,13 @@ impl App {
                             &mut state.platform,
                             &state.renderer,
                             &mut state.frontend,
+                            &state.movie_player,
+                            &state.movies,
                             &mut state.match_state,
                             &state.process_assets,
                             &state.strings,
                             &state.settings,
+                            &state.saved_games,
                             encoder,
                             &output.texture,
                         )? {
@@ -1912,10 +2006,13 @@ impl App {
                         &mut state.platform,
                         &state.renderer,
                         &mut state.frontend,
+                        &state.movie_player,
+                        &state.movies,
                         &mut state.match_state,
                         &state.process_assets,
                         &state.strings,
                         &state.settings,
+                        &state.saved_games,
                         encoder,
                         texture,
                     )? {
@@ -1930,7 +2027,7 @@ impl App {
                     Some(_) if state.frontend.shell_first_paint_slide.is_some() => {}
                     Some(shell) => presented_shell = shell,
                     None => Self::render_shell_error(
-                        state.platform.game_config(),
+                        state.config.game_config(),
                         &state.renderer,
                         &mut state.frontend,
                         &state.match_state.input,
@@ -1946,9 +2043,12 @@ impl App {
                         &mut state.platform,
                         &state.renderer,
                         &mut state.frontend,
+                        &state.movie_player,
+                        &state.movies,
                         &mut state.match_state,
                         &state.strings,
                         &state.settings,
+                        &state.saved_games,
                         encoder,
                         texture,
                     );
@@ -2004,9 +2104,12 @@ impl App {
                     &mut state.renderer,
                     &state.frontend,
                     &state.maps,
+                    &state.movie_player,
+                    &state.movies,
                     &mut state.match_state,
                     &state.strings,
                     &state.settings,
+                    &state.saved_games,
                     &mut encoder,
                     &output.texture,
                     screen_page,
@@ -2171,13 +2274,17 @@ impl App {
                     ScreenPage::CoopScore => {
                         crate::app::frontend::skirmish_shell_render::render_coop_score(
                             &mut state.platform,
+                            &state.config,
                             &mut state.renderer,
                             &mut state.frontend,
                             &mut state.maps,
+                            &state.movie_player,
+                            &state.movies,
                             &mut state.match_state,
                             &state.process_assets,
                             &state.strings,
                             &state.settings,
+                            &state.saved_games,
                             &mut encoder,
                             &output.texture,
                         )?
@@ -2187,10 +2294,13 @@ impl App {
                             &mut state.platform,
                             &state.renderer,
                             &mut state.frontend,
+                            &state.movie_player,
+                            &state.movies,
                             &mut state.match_state,
                             &state.process_assets,
                             &state.strings,
                             &state.settings,
+                            &state.saved_games,
                             &mut encoder,
                             &output.texture,
                         )?
@@ -2200,10 +2310,13 @@ impl App {
                             &mut state.platform,
                             &state.renderer,
                             &mut state.frontend,
+                            &state.movie_player,
+                            &state.movies,
                             &mut state.match_state,
                             &state.process_assets,
                             &state.strings,
                             &state.settings,
+                            &state.saved_games,
                             &mut encoder,
                             &output.texture,
                         )?
@@ -2264,8 +2377,11 @@ impl App {
             &mut state.platform,
             &state.renderer,
             &state.frontend,
+            &state.movie_player,
+            &state.movies,
             &state.match_state,
             &state.settings,
+            &state.saved_games,
             &mut state.startup,
             run,
             game_render_output.is_some(),
@@ -2299,6 +2415,7 @@ impl App {
             match (hidden_run.as_deref_mut(), game_render_output.as_ref()) {
                 (Some(session), Some(render_output)) => session.observe_after_render(
                     &state.platform,
+                    &state.config,
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
@@ -2582,9 +2699,12 @@ impl App {
             &state.renderer,
             &state.diag,
             &state.frontend,
+            &state.movie_player,
+            &state.movies,
             &state.match_state,
             &state.persistence,
             &state.settings,
+            &state.saved_games,
             shell_capture.is_some() || hidden_run.is_some(),
             runtime_pass.screen_shake_offset,
             picture_clock,
@@ -2593,8 +2713,11 @@ impl App {
             &state.platform,
             &state.renderer,
             &state.frontend,
+            &state.movie_player,
+            &state.movies,
             &state.match_state,
             &state.settings,
+            &state.saved_games,
             status_step,
         );
         state
@@ -2654,15 +2777,19 @@ impl App {
                     .expect("shell capture session exists when readback completes");
                 session.complete(
                     &state.platform,
+                    &state.config,
                     &state.renderer,
                     &state.frontend,
                     &state.maps,
+                    &state.movies,
+                    &state.movie_player,
                     &state.match_state,
                     &state.process_assets,
                     &state.strings,
                     &state.audio.sfx_player,
                     &state.persistence,
                     &state.settings,
+                    &state.saved_games,
                     surface_format,
                     &pixels,
                 )?;
@@ -2672,6 +2799,7 @@ impl App {
                     .expect("hidden run exists when readback completes")
                     .complete_after_readback(
                         &state.platform,
+                        &state.config,
                         &state.renderer,
                         &state.frontend,
                         &state.match_state,

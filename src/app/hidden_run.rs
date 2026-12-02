@@ -102,8 +102,12 @@ impl HiddenRun {
         match self {
             Self::Capture(session) => session.prepare_state(state),
             Self::Picture(session) => {
-                let request =
-                    session.prepare(&mut state.platform, &state.maps, &mut state.process_assets)?;
+                let request = session.prepare(
+                    &mut state.platform,
+                    &state.config,
+                    &state.maps,
+                    &mut state.process_assets,
+                )?;
                 crate::app::loading::pump::begin_loading(state, request);
                 state.match_state.input.zoom_level = 1.0;
                 state.match_state.input.zoom_target = 1.0;
@@ -133,6 +137,7 @@ impl HiddenRun {
     pub(crate) fn observe_after_render(
         &mut self,
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         diag: &DiagnosticsState,
         frontend: &FrontendState,
@@ -144,6 +149,7 @@ impl HiddenRun {
         match self {
             Self::Capture(session) => session.observe_after_render(
                 platform,
+                config,
                 renderer,
                 diag,
                 frontend,
@@ -180,6 +186,7 @@ impl HiddenRun {
     pub(crate) fn complete_after_readback(
         &mut self,
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &FrontendState,
         match_state: &MatchState,
@@ -192,6 +199,7 @@ impl HiddenRun {
             Self::Capture(session) => session
                 .complete_after_readback(
                     platform,
+                    config,
                     renderer,
                     frontend,
                     match_state,

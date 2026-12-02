@@ -1254,7 +1254,7 @@ pub(super) fn verify_setup_agreement(state: &mut AppState) -> anyhow::Result<()>
         .and_then(|service| service.setup_agreement.clone())
         .ok_or_else(|| anyhow::anyhow!("LAN host agreement is not admitted"))?;
     let actual = match super::shell_network_setup::agreement::local(
-        state.platform.game_config(),
+        state.config.game_config(),
         &state.match_state.session,
         &mut state.process_assets,
     ) {
@@ -1910,7 +1910,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
             "LAN map packet outside a LAN visit"
         );
         return maps::receive(
-            state.platform.game_config(),
+            state.config.game_config(),
             &mut state.frontend,
             &mut state.match_state,
             incoming.source,

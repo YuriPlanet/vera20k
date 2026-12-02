@@ -44,6 +44,7 @@ pub(crate) enum SurrenderButton {
 /// otherwise the box opens.
 pub(crate) fn open(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
@@ -58,6 +59,7 @@ pub(crate) fn open(
     if frontend.multiplayer_shell_runtime.lan_observer() {
         App::apply_in_game_modal_outcome(
             platform,
+            config,
             renderer,
             diag,
             frontend,
@@ -83,6 +85,7 @@ pub(crate) fn open(
         .unwrap_or(true);
     App::enter_in_game_menu_state(
         platform,
+        config,
         renderer,
         frontend,
         match_state,
@@ -160,6 +163,7 @@ pub(crate) fn root(presentation: &MatchPresentationState) -> Option<vera20k_gui:
 /// One pointer message on the box (`down`: `None` moves).
 pub(super) fn pointer(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
@@ -192,6 +196,7 @@ pub(super) fn pointer(
         match event {
             PageEvent::Activated(0x5AE) => activate(
                 platform,
+                config,
                 renderer,
                 diag,
                 frontend,
@@ -206,6 +211,7 @@ pub(super) fn pointer(
             ),
             PageEvent::Activated(2) => activate(
                 platform,
+                config,
                 renderer,
                 diag,
                 frontend,
@@ -232,6 +238,7 @@ pub(crate) fn pressed(presentation: &MatchPresentationState, button: SurrenderBu
 /// Enter (IDOK) and Escape (IDCANCEL) both give result 1.
 pub(crate) fn key(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
@@ -245,6 +252,7 @@ pub(crate) fn key(
 ) {
     activate(
         platform,
+        config,
         renderer,
         diag,
         frontend,
@@ -263,6 +271,7 @@ pub(crate) fn key(
 /// latch (`0x0048CBAE..0x0048CC23`); anything else returns to state 0.
 fn activate(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
@@ -277,6 +286,7 @@ fn activate(
 ) {
     App::apply_in_game_modal_outcome(
         platform,
+        config,
         renderer,
         diag,
         frontend,

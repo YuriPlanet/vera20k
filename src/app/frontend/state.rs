@@ -98,10 +98,6 @@ pub(crate) struct FrontendState {
     /// ([`crate::app::frontend::menu_page_render::paint_panel_statics`]).
     pub(crate) panel_statics:
         std::cell::RefCell<crate::app::frontend::menu_page_render::PanelStatics>,
-    /// The saved-game loading box `0xF0`'s widgets: it takes no input, so
-    /// no other controller holds it
-    /// ([`crate::app::frontend::skirmish_shell_render::render_saved_game_loading`]).
-    pub(crate) loading_box: crate::ui::shell::controller::DialogController,
     /// The showing family dialog's teardown slide-out while it runs; its
     /// continuation commits the route change when the slide ends.
     pub(crate) shell_exit: Option<crate::app::frontend::shell_transition::ShellExit>,
@@ -120,15 +116,6 @@ pub(crate) struct FrontendState {
     pub(crate) options_reopen_at: Option<crate::ui::main_menu_dialogs::options::Category>,
     /// Shared A3 child, reached from launcher Options or paused Game Controls.
     pub(crate) keyboard_dialog: Option<crate::ui::shell::keyboard::KeyboardState>,
-    /// Movie list `0x129` instance while `ShellRoute::MovieList` is shown.
-    pub(crate) movie_list: Option<crate::ui::movies_credits_shell::MovieListState>,
-    /// `DAT_00825C80`: the list row last played, retained for the process
-    /// (initially -1) and reapplied when `0x129` is recreated.
-    pub(crate) movie_list_selection: i32,
-    /// Full-screen Play_Movie session (Sneak Peeks or a movie-list entry).
-    pub(crate) fullscreen_movie: Option<crate::app::frontend::fullscreen_movie::FullscreenMovie>,
-    /// Show_Credits session.
-    pub(crate) credits_roll: Option<crate::app::frontend::credits_roll::CreditsRollSession>,
     /// Campaign selection `0x94` instance while its route shows.
     pub(crate) campaign: Option<crate::ui::campaign_shell::CampaignShellState>,
     /// Its emblem and background art (`0x0072D9A0`), loaded with the dialog
@@ -188,9 +175,6 @@ pub(crate) struct FrontendState {
     /// entry copies the profile's (`0x0077DED0`); the chat filter words and
     /// WOL Options' OK change them.
     pub(crate) wol_preferences: crate::ui::wol_options::WolPreferences,
-    /// Single Player's Load Saved Game `0xB7` while its route shows.
-    pub(crate) load_saved_game:
-        Option<crate::ui::skirmish_shell::SavedSeedBrowserState<std::path::PathBuf>>,
     /// The score dialog `0x108` after a finished match, decorated from the
     /// sim-owned terminal snapshot and held until Continue's teardown. `None`
     /// for result screens with no native score analogue (a load failure, a

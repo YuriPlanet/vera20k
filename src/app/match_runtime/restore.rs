@@ -97,7 +97,7 @@ pub(crate) fn commit_prepared_load(
                 .simulation,
             committed.map.source(),
             state
-                .platform
+                .config
                 .game_config()
                 .map(|config| config.paths.ra2_dir.as_path()),
             launch_dir,
@@ -184,6 +184,7 @@ pub(crate) fn commit_prepared_load(
     };
     crate::app::loading::transitions::install_world_presentation(
         &state.platform,
+        &state.config,
         &mut state.renderer,
         &mut state.frontend,
         &mut state.match_state,
@@ -407,7 +408,7 @@ pub(crate) fn commit_prepared_load(
             assets,
             map_source,
             state
-                .platform
+                .config
                 .game_config()
                 .map(|config| config.paths.ra2_dir.as_path()),
             launch_dir.as_deref(),

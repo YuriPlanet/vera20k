@@ -659,11 +659,11 @@ pub(crate) fn translucent_fog_conceals_cell(
 /// plan and the tactical pickers ([`crate::app::input::entity_pick::presented`])
 /// both read it, so whatever the fog takes out of the plan no pick finds.
 pub(crate) fn translucent_fog_viewer(
-    platform: &PlatformState,
+    config: &crate::app::config::Config,
     match_state: &MatchState,
     sim: &crate::sim::world::Simulation,
 ) -> Option<InternedId> {
-    if !platform.translucent_fog_enabled() || match_state.sandbox_full_visibility {
+    if !config.translucent_fog_enabled() || match_state.sandbox_full_visibility {
         return None;
     }
     let name = crate::app::input::commands::preferred_local_owner_name(match_state)?;

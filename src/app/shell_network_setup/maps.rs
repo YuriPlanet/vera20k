@@ -223,6 +223,7 @@ pub(crate) fn local_transfer_source(
 
 pub(crate) fn accept_transfer_asset(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
     maps: &mut Maps,
@@ -313,6 +314,7 @@ pub(crate) fn accept_transfer_asset(
             if let Some((file, digest)) = keep {
                 keep_for_choose_map(
                     platform,
+                    config,
                     renderer,
                     frontend,
                     maps,
@@ -333,6 +335,7 @@ pub(crate) fn accept_transfer_asset(
 /// never waits on it, and a file the player already has is left alone.
 fn keep_for_choose_map(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
     maps: &mut Maps,
@@ -353,6 +356,7 @@ fn keep_for_choose_map(
             );
             crate::app::shell_maps::keep_map(
                 platform,
+                config,
                 renderer,
                 frontend,
                 maps,

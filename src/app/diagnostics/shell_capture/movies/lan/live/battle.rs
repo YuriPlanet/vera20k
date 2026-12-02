@@ -324,6 +324,7 @@ impl BattleOpening {
                     self.starting_credits = Some(credits(&state.match_state)?);
                     cameo(
                         &mut state.platform,
+                        &state.config,
                         &state.renderer,
                         &state.diag,
                         &mut state.frontend,
@@ -349,6 +350,7 @@ impl BattleOpening {
                     self.first_product = factory.id;
                     cameo(
                         &mut state.platform,
+                        &state.config,
                         &state.renderer,
                         &state.diag,
                         &mut state.frontend,
@@ -394,6 +396,7 @@ impl BattleOpening {
                 if frame >= held_at + 30 {
                     cameo(
                         &mut state.platform,
+                        &state.config,
                         &state.renderer,
                         &state.diag,
                         &mut state.frontend,
@@ -421,6 +424,7 @@ impl BattleOpening {
                     );
                     cameo(
                         &mut state.platform,
+                        &state.config,
                         &state.renderer,
                         &state.diag,
                         &mut state.frontend,
@@ -444,6 +448,7 @@ impl BattleOpening {
                 {
                     cameo(
                         &mut state.platform,
+                        &state.config,
                         &state.renderer,
                         &state.diag,
                         &mut state.frontend,
@@ -471,6 +476,7 @@ impl BattleOpening {
                     );
                     cameo(
                         &mut state.platform,
+                        &state.config,
                         &state.renderer,
                         &state.diag,
                         &mut state.frontend,
@@ -499,6 +505,7 @@ impl BattleOpening {
                     self.placed_product = factory.id;
                     cameo(
                         &mut state.platform,
+                        &state.config,
                         &state.renderer,
                         &state.diag,
                         &mut state.frontend,
@@ -564,6 +571,7 @@ impl BattleOpening {
                     );
                     cameo(
                         &mut state.platform,
+                        &state.config,
                         &state.renderer,
                         &state.diag,
                         &mut state.frontend,
@@ -600,6 +608,7 @@ impl BattleOpening {
                     );
                     cameo(
                         &mut state.platform,
+                        &state.config,
                         &state.renderer,
                         &state.diag,
                         &mut state.frontend,
@@ -664,7 +673,7 @@ impl BattleOpening {
                         "GAPILE PLACE replaced its paid identity"
                     );
                     let (clicked, prepared) =
-                        rally_click(&state.platform, &state.frontend, &state.match_state, id)?;
+                        rally_click(&state.config, &state.frontend, &state.match_state, id)?;
                     let eva_requests_added = planning_rally_with_mouse(state, id, clicked)?;
                     ensure!(
                         simulation(&state.match_state.sim_runtime)?
@@ -707,6 +716,7 @@ impl BattleOpening {
                     self.gi_wallet = Some(wallet(&state.match_state)?);
                     cameo(
                         &mut state.platform,
+                        &state.config,
                         &state.renderer,
                         &state.diag,
                         &mut state.frontend,
@@ -735,6 +745,7 @@ impl BattleOpening {
                     );
                     cameo(
                         &mut state.platform,
+                        &state.config,
                         &state.renderer,
                         &state.diag,
                         &mut state.frontend,
@@ -832,7 +843,7 @@ impl BattleOpening {
             }
             Step::Approaching if host => {
                 let [actor, target] = self.fighter_ids()?;
-                if mouse_can_pick(&state.platform, &state.frontend, &state.match_state, target)? {
+                if mouse_can_pick(&state.config, &state.frontend, &state.match_state, target)? {
                     select_entity(state, actor)?;
                     click_entity(state, target)?;
                     self.attack_input_frame = Some(frame);
@@ -979,6 +990,7 @@ impl BattleOpening {
                     repair_mode_key(state, false)?;
                     cameo(
                         &mut state.platform,
+                        &state.config,
                         &state.renderer,
                         &state.diag,
                         &mut state.frontend,
@@ -1008,6 +1020,7 @@ impl BattleOpening {
                 let producer = self.barracks_product.context("original paid sale GAPILE")?;
                 cameo(
                     &mut state.platform,
+                    &state.config,
                     &state.renderer,
                     &state.diag,
                     &mut state.frontend,
@@ -3033,7 +3046,7 @@ fn rally_eva_requests(match_audio: &MatchAudioState) -> usize {
 }
 
 fn rally_click(
-    platform: &PlatformState,
+    config: &crate::app::config::Config,
     frontend: &FrontendState,
     match_state: &MatchState,
     producer: u64,
@@ -3073,7 +3086,7 @@ fn rally_click(
         };
         let world = crate::app::input::camera::cell_centre_world_point(x, y, cell.level);
         if crate::app::input::entity_pick::hover_object_at_point(
-            crate::app::input::entity_pick::presented(platform, frontend, match_state, sim),
+            crate::app::input::entity_pick::presented(config, frontend, match_state, sim),
             world.0,
             world.1,
             &local_owner(&match_state.session)?,
@@ -3186,14 +3199,14 @@ fn legal_move_cell(
 }
 
 fn mouse_can_pick(
-    platform: &PlatformState,
+    config: &crate::app::config::Config,
     frontend: &FrontendState,
     match_state: &MatchState,
     id: u64,
 ) -> Result<bool> {
     let sim = simulation(&match_state.sim_runtime)?;
     let entity = sim.entities().get(id).context("opposing GI")?;
-    let presented = crate::app::input::entity_pick::presented(platform, frontend, match_state, sim);
+    let presented = crate::app::input::entity_pick::presented(config, frontend, match_state, sim);
     let world = presented.screen_position(entity);
     Ok(crate::app::input::entity_pick::hover_object_at_point(
         presented,
@@ -3386,7 +3399,7 @@ pub(super) fn latency_move_with_mouse(
                             fixed_view_cursor(world, camera, zoom, viewport).is_ok()
                                 && empty_ground_point(
                                     crate::app::input::entity_pick::presented(
-                                        &state.platform,
+                                        &state.config,
                                         &state.frontend,
                                         &state.match_state,
                                         sim,
@@ -3475,7 +3488,7 @@ pub(super) fn mobile_move_with_mouse(
                 .filter(|cell| {
                     *cell != from
                         && clicks_own_cell(
-                            &state.platform,
+                            &state.config,
                             &state.frontend,
                             &state.match_state,
                             *cell,
@@ -3491,7 +3504,7 @@ pub(super) fn mobile_move_with_mouse(
 /// object covers the point: random Quick Match maps put some candidates
 /// behind a cliff.
 fn clicks_own_cell(
-    platform: &PlatformState,
+    config: &crate::app::config::Config,
     frontend: &FrontendState,
     match_state: &MatchState,
     cell: (u16, u16),
@@ -3509,7 +3522,7 @@ fn clicks_own_cell(
         crate::app::match_runtime::sim_tick::tactical_cells(sim),
     ) == cell
         && empty_ground_point(
-            crate::app::input::entity_pick::presented(platform, frontend, match_state, sim),
+            crate::app::input::entity_pick::presented(config, frontend, match_state, sim),
             world,
             &owner,
         )
@@ -3624,7 +3637,7 @@ pub(super) fn selected_move_with_mouse(
                 crate::app::input::camera::cell_centre_world_point(cell.0, cell.1, terrain.level);
             if empty_ground_point(
                 crate::app::input::entity_pick::presented(
-                    &state.platform,
+                    &state.config,
                     &state.frontend,
                     &state.match_state,
                     sim,
@@ -4003,6 +4016,7 @@ fn live_type(match_state: &MatchState, type_id: &str) -> Result<Option<(u64, (u1
 
 fn cameo(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
@@ -4035,6 +4049,7 @@ fn cameo(
     );
     dispatch::apply_sidebar_action(
         platform,
+        config,
         renderer,
         diag,
         frontend,
@@ -4078,7 +4093,7 @@ fn point_at_entity(state: &mut AppState, id: u64) -> Result<Option<u64>> {
         .context("mouse actor")?;
     let cell = (entity.position.rx(), entity.position.ry());
     let world = crate::app::input::entity_pick::presented(
-        &state.platform,
+        &state.config,
         &state.frontend,
         &state.match_state,
         simulation(&state.match_state.sim_runtime)?,
@@ -4097,7 +4112,7 @@ fn point_at_entity(state: &mut AppState, id: u64) -> Result<Option<u64>> {
     let sim = simulation(&state.match_state.sim_runtime)?;
     Ok(crate::app::input::entity_pick::hover_object_at_point(
         crate::app::input::entity_pick::presented(
-            &state.platform,
+            &state.config,
             &state.frontend,
             &state.match_state,
             sim,

@@ -1538,7 +1538,7 @@ fn room_reopened(state: &mut AppState, joined: WolJoined) {
     if open_game_room(state, &listed, observe, resume)
         && let Some(campaign) = campaign
         && let Err(error) = setup::campaign_room::resume_after_wol_result(
-            state.platform.game_config(),
+            state.config.game_config(),
             &state.renderer,
             &mut state.frontend,
             &state.maps,
@@ -1613,7 +1613,7 @@ fn open_game_room(
         // its two players.
         if let Some(resume) = resume.filter(|_| !observe)
             && let Err(error) = crate::app::shell_network_setup::resume_cooperative(
-                state.platform.game_config(),
+                state.config.game_config(),
                 &mut state.frontend,
                 &state.maps,
                 &mut state.match_state.session,
@@ -2416,7 +2416,7 @@ fn leave_finished(state: &mut AppState, left: bool) {
             close_wait(&mut state.frontend);
             send_create(
                 &mut state.frontend,
-                state.platform.game_config(),
+                state.config.game_config(),
                 &state.strings,
                 channel,
                 key,
@@ -2710,7 +2710,12 @@ fn wait_for_room(
 /// and the room is joined as Join on its row would; a refusal names the
 /// room, then says why.
 fn join_next_room(state: &mut AppState) -> Option<ClientStep> {
-    let takes_input = input::takes_input(&state.frontend, &state.exit);
+    let takes_input = input::takes_input(
+        &state.frontend,
+        &state.movies,
+        &state.exit,
+        &state.saved_games,
+    );
     let lobby = lobby_mut(state.frontend.wol.as_mut())?;
     let channel = lobby.next_room.as_ref()?.listed(&lobby.games)?.clone();
     if !(takes_input
@@ -2945,6 +2950,7 @@ fn answer_resolution(
     frontend: &mut FrontendState,
     maps: &Maps,
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -2958,7 +2964,7 @@ fn answer_resolution(
         // OptionsClass::WriteToINI 0x5FAD10 with the limited size.
         let (width, height) = limited_screen(limit);
         settings.accept_resolution_limit(width, height);
-        crate::app::persistence::options::persist_options_profile(platform, settings);
+        crate::app::persistence::options::persist_options_profile(config, settings);
     }
     let window = &platform.window;
     if limit < options_screen(&renderer.gpu, settings).0 {
@@ -3025,6 +3031,7 @@ pub(crate) fn cancel_popup(state: &mut AppState) -> bool {
         &mut state.frontend,
         &state.maps,
         &state.platform,
+        &state.config,
         &mut state.match_state,
         &state.process_assets,
         &state.strings,
@@ -3044,6 +3051,7 @@ fn popup_action(
     frontend: &mut FrontendState,
     maps: &Maps,
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -3084,7 +3092,7 @@ fn popup_action(
             create_confirmed(
                 frontend,
                 maps,
-                platform.game_config(),
+                config.game_config(),
                 &match_state.session,
                 process_assets,
                 strings,
@@ -3631,6 +3639,7 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
                 &mut state.frontend,
                 &state.maps,
                 &state.platform,
+                &state.config,
                 &mut state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -3693,6 +3702,7 @@ pub(super) fn box_command(state: &mut AppState, answer: usize) -> Option<ClientS
                     &mut state.frontend,
                     &state.maps,
                     &state.platform,
+                    &state.config,
                     &mut state.match_state,
                     &state.process_assets,
                     &state.strings,

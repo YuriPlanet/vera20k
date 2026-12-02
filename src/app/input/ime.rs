@@ -43,6 +43,8 @@
 //! - Part of the app layer — may depend on everything.
 
 use crate::app::AppState;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::maps::Maps;
 use crate::ui::shell::geom::RectPx;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
@@ -151,10 +153,13 @@ fn target(state: &AppState) -> Option<(ImeTarget, RectPx)> {
             &state.renderer,
             &state.frontend,
             &state.maps,
+            &state.movie_player,
+            &state.movies,
             &state.match_state,
             &state.process_assets,
             &state.strings,
             &state.settings,
+            &state.saved_games,
             &state.exit,
         )
     }
@@ -166,15 +171,18 @@ fn target(state: &AppState) -> Option<(ImeTarget, RectPx)> {
 
 /// The desktop's and the browser's edits that take an input method.
 #[cfg(not(target_os = "android"))]
-fn edit_target(
+fn edit_target<R>(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &crate::app::frontend::state::FrontendState,
     maps: &Maps,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    saved_games: &crate::app::saved_games_page::SavedGamesPage,
     exit: &crate::app::process_exit::ProcessExit,
 ) -> Option<(ImeTarget, RectPx)> {
     use crate::app::input::precedence::{InputLayer, ScreenPage};
@@ -184,7 +192,7 @@ fn edit_target(
     // The conversion edit owns the keys when a battlefield chat edit is
     // underneath it; a prompt over the name keeps the IME closed.
     let saved_browser = match frontend.screen {
-        GameScreen::MainMenu => frontend.load_saved_game.as_ref(),
+        GameScreen::MainMenu => saved_games.browser(),
         GameScreen::InGame => match_state.match_presentation.saved_game_browser.as_ref(),
         _ => None,
     };
@@ -196,14 +204,21 @@ fn edit_target(
             platform,
             renderer,
             frontend,
+            movie_player,
+            movies,
             match_state,
             settings,
+            saved_games,
             exit,
         ) {
             InputLayer::Screen(ScreenPage::LoadSavedGame) => (
                 ImeTarget::MainMenuConversionName,
-                crate::app::frontend::shell_layout::load_saved_game_layout(&renderer.gpu, frontend)
-                    .browser,
+                crate::app::frontend::shell_layout::load_saved_game_layout(
+                    &renderer.gpu,
+                    frontend,
+                    saved_games,
+                )
+                .browser,
             ),
             InputLayer::Screen(ScreenPage::InGameShell(InGameMenuState::SavedGame(_))) => (
                 ImeTarget::InGameConversionName,
@@ -264,7 +279,13 @@ fn edit_target(
         ),
         (
             ImeTarget::WolLobbyEdit,
-            crate::app::shell_wol::lobby::ime_edit_rect(frontend, exit, &renderer.gpu),
+            crate::app::shell_wol::lobby::ime_edit_rect(
+                frontend,
+                movies,
+                exit,
+                saved_games,
+                &renderer.gpu,
+            ),
         ),
         (
             ImeTarget::ChooseMapSearch,
@@ -272,8 +293,11 @@ fn edit_target(
                 platform,
                 renderer,
                 frontend,
+                movie_player,
+                movies,
                 match_state,
                 settings,
+                saved_games,
                 exit,
             ),
         ),
@@ -431,8 +455,11 @@ fn gui_screen(state: &AppState) -> Option<(GuiScreen, &vera20k_gui::Gui)> {
         &state.platform,
         &state.renderer,
         &state.frontend,
+        &state.movie_player,
+        &state.movies,
         &state.match_state,
         &state.settings,
+        &state.saved_games,
         &state.exit,
     ) {
         InputLayer::Screen(ScreenPage::LanLobby) => Some((GuiScreen::LanLobby, shell.gui())),
@@ -477,7 +504,7 @@ fn gui_screen(state: &AppState) -> Option<(GuiScreen, &vera20k_gui::Gui)> {
         }
         InputLayer::Screen(ScreenPage::LoadSavedGame) => Some((
             GuiScreen::LoadSavedGame,
-            state.frontend.load_saved_game.as_ref()?.ui.gui(),
+            state.saved_games.browser()?.ui.gui(),
         )),
         InputLayer::Screen(ScreenPage::InGameShell(InGameMenuState::SavedGame(_))) => Some((
             GuiScreen::InGameSavedGame,
@@ -630,7 +657,7 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
             } else {
                 let mut sounds = crate::app::ui_sound::UiSounds::default();
                 crate::app::App::handle_saved_seed_browser_key(
-                    state.platform.game_config(),
+                    state.config.game_config(),
                     &state.renderer,
                     &mut state.frontend,
                     &state.maps,
@@ -662,16 +689,22 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
                         &state.renderer,
                         &mut state.frontend,
                         &state.maps,
+                        &state.movie_player,
+                        &state.movies,
                         &state.match_state,
                         &state.settings,
+                        &state.saved_games,
                         &state.exit,
                         text,
                     );
                 }
             }
         },
-        GuiScreen::LoadSavedGame => crate::app::App::handle_load_saved_game_key(state, code, text),
-        GuiScreen::InGameSavedGame => crate::app::App::saved_game_key(state, code, text),
+        // The saved-game loop takes the key on the menu's page and in the
+        // in-game dialog alike.
+        GuiScreen::LoadSavedGame | GuiScreen::InGameSavedGame => {
+            crate::app::App::saved_game_key(state, code, text)
+        }
         GuiScreen::ModName => crate::app::App::name_dialog_input(state, code, text),
     }
 }
@@ -875,18 +908,17 @@ fn commit(state: &mut AppState, text: &str) {
                 &state.renderer,
                 &mut state.frontend,
                 &state.maps,
+                &state.movie_player,
+                &state.movies,
                 &state.match_state,
                 &state.settings,
+                &state.saved_games,
                 &state.exit,
                 text,
             );
         }
         #[cfg(not(target_os = "android"))]
-        Some(ImeTarget::MainMenuConversionName) => {
-            crate::app::App::handle_load_saved_game_key(state, None, Some(text));
-        }
-        #[cfg(not(target_os = "android"))]
-        Some(ImeTarget::InGameConversionName) => {
+        Some(ImeTarget::MainMenuConversionName | ImeTarget::InGameConversionName) => {
             crate::app::App::saved_game_key(state, None, Some(text))
         }
         #[cfg(target_os = "android")]

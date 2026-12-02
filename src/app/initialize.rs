@@ -1224,13 +1224,15 @@ impl App {
                     && game_config.as_ref().is_some_and(|config| {
                         crate::app::persistence::intro_play::consume(config.paths.settings_dir())
                     });
+                let config = crate::app::config::Config::new(game_config);
                 let mut state = AppState {
                     platform: PlatformState::new(
                         window,
-                        game_config,
+                        config.pauses_on_focus_loss(),
                         capture_dimensions.map(|(w, h)| PhysicalSize::new(w, h)),
                         launch_window_size,
                     ),
+                    config,
                     match_state: crate::app::match_runtime::state::MatchState {
                         campaign_names: Default::default(),
                         session: Default::default(),
@@ -1469,20 +1471,14 @@ impl App {
                                 crate::ui::shell::static_reveal::STATUS_LINE_KIND1,
                             ),
                         panel_statics: Default::default(),
-                        loading_box: Default::default(),
                         shell_exit: None,
                         quit_cascade: None,
                         shell_message_box: None,
                         options_dialog: None,
                         options_reopen_at: None,
                         keyboard_dialog: None,
-                        movie_list: None,
-                        movie_list_selection: -1,
-                        fullscreen_movie: None,
-                        credits_roll: None,
                         campaign: None,
                         campaign_art: None,
-                        load_saved_game: None,
                         wol: None,
                         online_cleanup: Default::default(),
                         wol_account: Default::default(),
@@ -1532,6 +1528,7 @@ impl App {
                         options_profile.save_compression(),
                     ),
                     settings: options_profile,
+                    saved_games: Default::default(),
                     diag: crate::app::diagnostics::state::DiagnosticsState::new(
                         match crate::sim::parity_digest::ParityDigestSink::from_env() {
                             Ok(sink) => {
@@ -1558,6 +1555,8 @@ impl App {
                     exit: Default::default(),
                     device_loss: Default::default(),
                     maps: crate::app::maps::Maps::new(scenario_catalog, skirmish_modes),
+                    movie_player: Default::default(),
+                    movies: Default::default(),
                 };
 
                 // The saved cursor-lock choice; the first focus applies it.
@@ -1579,7 +1578,7 @@ impl App {
                         Self::start_fullscreen_movie(
                             &mut state,
                             crate::app::frontend::fullscreen_movie::STARTUP_LOGO_MOVIE,
-                            crate::app::frontend::fullscreen_movie::MovieReturn::StartupLogo,
+                            crate::app::shell_movies_credits::MovieReturn::StartupLogo,
                         );
                     }
                 }
