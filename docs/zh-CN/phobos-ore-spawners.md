@@ -26,7 +26,7 @@ SpawnsTiberium.Particle=           ; ParticleType
 
 生成器的动画中点 (`TerrainClass_AI_Animated @ 0x0071C84D`) 绘制 `CellsPerAnim=`，然后用 `force=1` 调用 `CellClass::SpreadTiberium @ 0x00483780` 多次，并在第一次调用时停止，不会产生任何东西。两个 Phobos 钩子改变了这个调用：
 
-- `CellClass_SpreadTiberium_TiberiumType @ 0x00483811` 取代了 `mov [esp+0x20],0` 存储，只有当生成器自己的单元格解析为没有 `TiberiumClass` 时，原始存储才会到达。因此，`SpawnsTiberium.Type=` 取代了原版 Riparius 后备，并且站在自己矿石上的生成器仍然会传播该矿石：已解析的索引会跳过 `0x004837FE`/`0x0048380F` 处的商店。
+- `CellClass_SpreadTiberium_TiberiumType @ 0x00483811` 取代了 `mov [esp+0x20],0` 存储，只有当生成器自己的单元格解析为没有 `TiberiumClass` 时，原始存储才会到达。因此，`SpawnsTiberium.Type=` 取代了原版 Riparius 后备，并且站在自己矿石上的生成器仍然会传播该矿石：已解析的索引会跳过 `0x004837FE`/`0x0048380F` 处的存储。
 - `CellClass_SpreadTiberium_CellSpread @ 0x0048381D` 替换了加载`TiberiumClass::Array` 的六个字节、`0x00483839` 处的`Random__RandomRanged @ 0x0065C7E0(0,7)` 以及八向循环。它在 `AdjacentCellsInRange(Range)` 上绘制一个起始索引，获取 `CanTiberiumGerminate @ 0x004838E0` 承认的第一个单元格，将绘制的生长阶段固定到 `0..=NumFrames-1` 并将其作为金额传递给 `IncreaseTiberium @ 0x00487190`。与原始版本一样，它返回第一个放置结果并且不重试其他邻居。生成器立即成熟的单位也通过 `RegisterForSpread @ 0x00722AF0` 加入该资源的传播队列，它保留自己的准入和重复数据删除功能。
 
 `Range` 在枚举器将其限制为 256 之前转换为无符号；因此，负值选择有界最大值。

@@ -58,7 +58,7 @@ Passengers.BySize=yes            ; the hold counts Size= (abduction only here)
 ## VERA20K 拥有它的地方
 
 - `rules/ares_weapon.rs`：`AresIvanBomb`和`AresAbductor`（读取器10055520，构造器100548B0）； `rules/weapon_type.rs`：`ApplyDamage` 和`ProjectileRange`； `rules/object_type.rs`：两个 TechnoType 键。 `IvanBomb.Warhead` 和 `Abductor.Anim` 在有序处理器中解析；这两个提示与其他规则声音绑定。
-- `sim/bomb.rs`：植物、引信、爆炸、销售引爆、转移、时钟框架（100568C0）和引爆谓词（`bomb_detonate_action`）。 `sim/combat/fire_error.rs` 和工程师的光标并单击读取`Simulation::bomb_detachable`。
+- `sim/bomb.rs`：植物、引信、爆炸、销售引爆、转移、时钟帧（100568C0）和引爆谓词（`bomb_detonate_action`）。 `sim/combat/fire_error.rs` 和工程师的光标并单击读取`Simulation::bomb_detachable`。
 - `sim/abduction.rs`：进行绑架； `sim/passenger.rs`：它的尾巴。
 - `sim/projectile.rs`：FireAt 子弹携带和消耗的射程。
 - `render/selection_overlay.rs` 和 `app/presentation/ui_overlays.rs`：`IvanBomb.Image` 艺术 (0x6F523C)。

@@ -116,7 +116,7 @@ ObjectClass_Update_MaxFallRate（10049BA0，钩子 0x5F3FB2）通过 `FallRate.*
 
 ## 类型角色
 
-`IsDesolator` 替换部署的 Guard shim 中的`ImmuneToRadiation=`（100497C0/100497F0，钩子 0x5215F9/0x52138C）和步兵 Mission_Unload 中的 `DESO` ID（10049790，0x51F76D）； `IsCow` 替换了空闲卷中的 `COW` ID（10049740，0x51CE9A），其 EMP 分支不采取任何偏置，并让卷寄存器保持框架。 `IsBomb` 在伞降座舱盖上引发 IsABomb（10047C60，0x5F5ADD）。 `Drain.Local` 植物或排水器从 House 输出中减去有限排水量，而不是将其归零，然后永远不会保持负值（10024690/10024760，钩子 0x508D32/0x508D4A）。医院或军械库以外的建筑物通过 TechnoClass::Reload（100478E0，钩子 0x43FE8E）重新加载，因此 `ReloadAmount` 和重新加载时钟到达原版访问立即重新填充空弹匣的位置。
+`IsDesolator` 替换部署的 Guard shim 中的`ImmuneToRadiation=`（100497C0/100497F0，钩子 0x5215F9/0x52138C）和步兵 Mission_Unload 中的 `DESO` ID（10049790，0x51F76D）； `IsCow` 替换了空闲卷中的 `COW` ID（10049740，0x51CE9A），其 EMP 分支不采取任何偏置，并让卷寄存器保持帧。 `IsBomb` 在伞降座舱盖上引发 IsABomb（10047C60，0x5F5ADD）。 `Drain.Local` 植物或排水器从 House 输出中减去有限排水量，而不是将其归零，然后永远不会保持负值（10024690/10024760，钩子 0x508D32/0x508D4A）。医院或军械库以外的建筑物通过 TechnoClass::Reload（100478E0，钩子 0x43FE8E）重新加载，因此 `ReloadAmount` 和重新加载时钟到达原版访问立即重新填充空弹匣的位置。
 
 ## VERA20K 拥有第 2 部分
 

@@ -27,7 +27,7 @@ lang: zh-CN
 |---|---|---|
 | `CanMakeStuffUp` | 规则绘制和 90 帧步兵恐慌被移植，写入的值保存在 `AresMadeUpRules` 中，但还没有读取它们：28 个规则字段，大约 110 个读取站点，其中许多是没有模拟的免费功能 | [ares-warhead-residuals.md](ares-warhead-residuals.md) |
 | 电磁脉冲 | LaserFencePost 的栅栏重新计算（0x4533A0，VERA 不构建栅栏部分） | [ares-emp.md](ares-emp.md) |
-| 炼油厂储存 | Weeder 商店、Removed_From_Game 的 keepTiberium 分支、第五个泰矿槽、存储点（0x44D755、0x709B4E）和 `Message.SilosNeeded` 文本（需要 sim-to-client 消息事件） | [ares-tiberium.md](ares-tiberium.md) |
+| 炼油厂储存 | Weeder 存储、Removed_From_Game 的 keepTiberium 分支、第五个泰矿槽、存储点（0x44D755、0x709B4E）和 `Message.SilosNeeded` 文本（需要 sim-to-client 消息事件） | [ares-tiberium.md](ares-tiberium.md) |
 | 壕沟穿越 | 只有仅选择建筑物才能获得光标并单击； Ctrl+Alt 在友方战壕上保持其默认答案； `GarrisonedIn` 未保留 | [ares-building-hooks.md](ares-building-hooks.md) |
 | 风暴区 | 除了切换（覆盖更改，触发操作 40）之外的重新计算写入器以及在风暴期间放置一个部分时，请保留旧的区域类 | [ares-firestorm.md](ares-firestorm.md) |
 | DropPod | 负计数（本机循环约 2^32 次尝试）、SetDestination 的序言和传送器分支、脚自身的Locomotor在吊舱飞行时进行应答、着陆超过 `DropPod=` | 的末端[ares-superweapon-types.md](ares-superweapon-types.md) |

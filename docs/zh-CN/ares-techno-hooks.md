@@ -75,7 +75,7 @@ InfantryElectrocuted=         ; Find only; unset: ELECTRO, else AnimTypes[1]
 - `sim/team_script_vm/actions.rs`：脚本操作 54 重新组合其参数加上来自基础单位的`AIFriendlyDistance`（否则`AISafeDistance`）单元格（`1003A2A0`，钩子`0x6EFB69`）；动作 53 收集其参数以及来自敌方基地的`AISafeDistance`（`1003A270`，钩子`0x6EF8A1`）。
 - `sim/scenario_bootstrap.rs`：一组`StartInMultiplayerUnitCost`每个起始单位的价格（`1001EE10`，钩`0x5D6D9A`）。
 - `sim/world/disk_laser.rs`：盘状激光器的命中使其弹头闪烁，并与`DiskLaserAnimEnabled`一起播放其伤害动画（`1004CFF0`，钩`0x4A76ED`）。
-- `app/presentation/ui_overlays.rs`：`EnemyWrench`，扭曲测试，修理扳手的框架和偏移，以及所有者将其关闭的建筑物上的断电标记，供该玩家和观战者使用（`10049FE0`，钩`0x6F526C`；它仅覆盖建筑物，不包括停用的单位）。乘客点（`1004A280`，钩`0x709D38`）采用TechnoExt::GetPassengerPips（`10044C90`）：只有`PipScale=Passengers`类型，最后一位乘客在前，每个人都夹在左边的点上，在枪手的第一个点之后一个间隙步骤，`Passengers.BySize`，以及隧道网络；另一个 PipScale 则绘制自己的比例。
+- `app/presentation/ui_overlays.rs`：`EnemyWrench`，扭曲测试，修理扳手的帧和偏移，以及所有者将其关闭的建筑物上的断电标记，供该玩家和观战者使用（`10049FE0`，钩`0x6F526C`；它仅覆盖建筑物，不包括停用的单位）。乘客点（`1004A280`，钩`0x709D38`）采用TechnoExt::GetPassengerPips（`10044C90`）：只有`PipScale=Passengers`类型，最后一位乘客在前，每个人都夹在左边的点上，在枪手的第一个点之后一个间隙步骤，`Passengers.BySize`，以及隧道网络；另一个 PipScale 则绘制自己的比例。
 
 ### 未涵盖
 
