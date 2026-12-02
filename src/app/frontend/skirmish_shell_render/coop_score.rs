@@ -11,6 +11,8 @@ use super::in_game_shell::{
     self, InGameShellFrame, ShellFrameArt, ShellFrameCursor, ShellFrameOverlay,
 };
 use super::preview::{build_preview_surface_instance, ensure_map_preview_texture};
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
@@ -29,11 +31,13 @@ use crate::ui::shell::geom::RectPx;
 /// SCRBK's place on the 800x600 page.
 const WIDE_SCORE_PLACE: RectPx = RectPx::new(0, 0, 632, 568);
 
-pub(crate) fn render_coop_score(
+pub(crate) fn render_coop_score<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     frontend: &mut FrontendState,
     maps: &mut Maps,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -305,6 +309,8 @@ pub(crate) fn render_coop_score(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         settings,
         saved_games,

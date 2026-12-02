@@ -8,6 +8,8 @@ use super::gui_paint::{ButtonArt, CellRow, GuiStyle, paint_gui_into};
 use super::in_game_shell::{InGamePaint, render_in_game_shell_frame};
 use super::shell_box::{BoxLook, push_skirmish_box, skirmish_parts};
 use super::{SHELL_LABEL_TEXT_RGB, SHELL_MODAL_PANEL_RGB};
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
@@ -236,10 +238,12 @@ pub(super) fn seed_browser_paint<I>(
     paint
 }
 
-pub(crate) fn render_saved_game_shell(
+pub(crate) fn render_saved_game_shell<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -374,6 +378,8 @@ pub(crate) fn render_saved_game_shell(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         settings,
         saved_games,

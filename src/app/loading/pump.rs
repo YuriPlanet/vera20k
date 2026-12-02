@@ -10,6 +10,9 @@
 //! in the private `tests` child.
 
 mod render;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 pub(crate) use render::push_progress_meter;
 
@@ -3638,6 +3641,8 @@ pub(crate) fn present_saved_game_loading(
     platform: &mut crate::app::PlatformState,
     renderer: &mut crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    movie_player: &MoviePlayer<MovieReturn>,
+    movies: &MoviesPage,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
@@ -3667,6 +3672,8 @@ pub(crate) fn present_saved_game_loading(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         strings,
         settings,

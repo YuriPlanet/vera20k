@@ -12,6 +12,7 @@ use super::{App, AppState};
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_layout::mods_layout;
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::state::FrontendState;
@@ -68,8 +69,9 @@ impl App {
         game_config: Option<&GameConfig>,
         saved_games: &SavedGamesPage,
         frontend: &mut FrontendState,
+        movies: &MoviesPage,
     ) {
-        if crate::app::input::precedence::route_page(frontend, saved_games)
+        if crate::app::input::precedence::route_page(frontend, saved_games, movies)
             != crate::app::input::precedence::ScreenPage::Mods
         {
             return;
@@ -350,6 +352,7 @@ impl App {
                 &state.platform,
                 &state.renderer,
                 &mut state.frontend,
+                &state.movies,
                 &state.process_assets,
                 &state.strings,
                 &state.settings,
@@ -440,6 +443,7 @@ impl App {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        movies: &MoviesPage,
         process_assets: &ProcessAssets,
         strings: &Strings,
         options_profile: &RetailOptionsProfile,
@@ -481,7 +485,7 @@ impl App {
                 tr("VERA:ModActionFailed")
             }
         };
-        Self::refresh_mods_page(platform.game_config(), saved_games, frontend);
+        Self::refresh_mods_page(platform.game_config(), saved_games, frontend, movies);
         Self::mods_notice(
             &platform.window,
             renderer,
@@ -909,6 +913,7 @@ impl App {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        movies: &MoviesPage,
         process_assets: &ProcessAssets,
         strings: &Strings,
         options_profile: &RetailOptionsProfile,
@@ -955,7 +960,13 @@ impl App {
         // Android: the folder gets the id a pinned shortcut finds it by.
         #[cfg(target_os = "android")]
         let _ = crate::app::mods::ensure_mod_id(&made.dir);
-        Self::select_installed_mod(platform.game_config(), saved_games, frontend, &made.folder);
+        Self::select_installed_mod(
+            platform.game_config(),
+            saved_games,
+            frontend,
+            movies,
+            &made.folder,
+        );
         let files = made.copied.join(", ");
         let text = tr_fill("VERA:ModMade", &[("mod", &made.folder), ("files", &files)]);
         // Android: no file manager opens the app's folders.
@@ -1163,6 +1174,7 @@ impl App {
                     &state.platform,
                     &state.renderer,
                     &mut state.frontend,
+                    &state.movies,
                     &state.process_assets,
                     &state.strings,
                     &state.settings,
@@ -1174,6 +1186,7 @@ impl App {
                 &state.platform,
                 &state.renderer,
                 &mut state.frontend,
+                &state.movies,
                 &state.process_assets,
                 &state.strings,
                 &state.settings,
@@ -1194,6 +1207,7 @@ impl App {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        movies: &MoviesPage,
         process_assets: &ProcessAssets,
         strings: &Strings,
         options_profile: &RetailOptionsProfile,
@@ -1244,17 +1258,19 @@ impl App {
                 Some(name),
             );
         }
-        Self::select_installed_mod(platform.game_config(), saved_games, frontend, name);
+        Self::select_installed_mod(platform.game_config(), saved_games, frontend, movies, name);
     }
 
     /// Android: paints the name dialog over the finished page, in the same
     /// pass as the message boxes, so its panel, buttons and text sit above the
     /// page's own text.
     #[cfg(target_os = "android")]
-    pub(crate) fn draw_name_dialog_over(
+    pub(crate) fn draw_name_dialog_over<R>(
         platform: &mut PlatformState,
         renderer: &RendererState,
         frontend: &FrontendState,
+        movie_player: &crate::app::frontend::fullscreen_movie::MoviePlayer<R>,
+        movies: &MoviesPage,
         match_state: &mut MatchState,
         settings: &RetailOptionsProfile,
         saved_games: &SavedGamesPage,
@@ -1380,6 +1396,8 @@ impl App {
             platform,
             renderer,
             frontend,
+            movie_player,
+            movies,
             match_state,
             settings,
             saved_games,
@@ -1405,9 +1423,10 @@ impl App {
         game_config: Option<&GameConfig>,
         saved_games: &SavedGamesPage,
         frontend: &mut FrontendState,
+        movies: &MoviesPage,
         folder: &str,
     ) {
-        Self::refresh_mods_page(game_config, saved_games, frontend);
+        Self::refresh_mods_page(game_config, saved_games, frontend, movies);
         let selected = frontend.mods.page.as_ref().and_then(|rows| {
             rows.iter()
                 .position(|row| row.folder.as_deref() == Some(folder))

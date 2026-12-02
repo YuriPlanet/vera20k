@@ -10,6 +10,8 @@
 
 use super::gui_paint::{ButtonArt, GuiStyle, HostRows};
 use super::in_game_shell;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::connection::DIALOG;
 use crate::app::match_runtime::state::MatchState;
@@ -44,10 +46,12 @@ pub(crate) fn connection_shell_drawable(
         .is_some()
 }
 
-pub(crate) fn render_connection_shell(
+pub(crate) fn render_connection_shell<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -141,6 +145,8 @@ pub(crate) fn render_connection_shell(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         settings,
         saved_games,

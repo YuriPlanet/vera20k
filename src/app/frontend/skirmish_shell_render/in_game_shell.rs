@@ -5,6 +5,8 @@
 //! so at a larger Sidebar size (Options) the shell grows with the sidebar and
 //! its column covers the battle's.
 
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::dialog_page::InGameDialog;
 use crate::app::input::ime::ImeState;
@@ -579,10 +581,12 @@ pub(super) struct InGameShellFrame {
 
 /// One compositor for active-game shells: sidebar art, optional generic
 /// controls, individually clipped text and the software cursor, in native order.
-pub(super) fn render_in_game_shell_frame(
+pub(super) fn render_in_game_shell_frame<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
@@ -594,6 +598,8 @@ pub(super) fn render_in_game_shell_frame(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         settings,
         saved_games,
@@ -657,10 +663,12 @@ pub(super) struct ShellFrameOverlay {
 /// ([`crate::render::bit_font::BitFont::raster`], set by the caller through
 /// `window_ui::shell_raster`) are drawn there after that, with the popups
 /// and the cursor over them (`app::presentation::window_ui`).
-pub(super) fn render_shell_frame(
+pub(super) fn render_shell_frame<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
@@ -722,6 +730,8 @@ pub(super) fn render_shell_frame(
             platform,
             renderer,
             frontend,
+            movie_player,
+            movies,
             match_state,
             settings,
             saved_games,

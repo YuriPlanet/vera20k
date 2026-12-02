@@ -24,6 +24,7 @@ use super::{
     Instant, KeyCode, KeyEventExtModifierSupplement, MouseButton, MouseScrollDelta, PhysicalKey,
     PhysicalSize, PlatformState, SfxPlayer, WindowEvent, WindowId,
 };
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::maps::Maps;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::ui::pause_menu::InGameMenuState;
@@ -422,10 +423,9 @@ impl App {
         match screen {
             // Play_Movie reads and ignores mouse buttons; Show_Credits
             // queues them as ordinary Keyboard entries.
-            ScreenPage::CreditsRoll if down.is_some() => Self::credits_roll_input(
-                &mut state.frontend.credits_roll,
-                crate::app::frontend::credits_roll::CreditsInput::Other,
-            ),
+            ScreenPage::CreditsRoll if down.is_some() => state
+                .movies
+                .credits_input(crate::app::frontend::credits_roll::CreditsInput::Other),
             ScreenPage::LanLobby => match edge {
                 None => crate::app::shell_lan::cursor_moved(state),
                 Some((button, edge)) => {
@@ -448,6 +448,7 @@ impl App {
                 let step = Self::handle_movie_list_mouse(
                     &state.renderer.gpu,
                     &mut state.frontend,
+                    &mut state.movies,
                     &state.match_state,
                     &mut sounds,
                     state.settings.wide_main_menu(),
@@ -587,6 +588,8 @@ impl App {
             &state.platform,
             &state.renderer,
             &state.frontend,
+            &state.movie_player,
+            &state.movies,
             &state.match_state,
             &state.settings,
             &state.saved_games,
@@ -1097,6 +1100,8 @@ impl App {
             &state.platform,
             &state.renderer,
             &state.frontend,
+            &state.movie_player,
+            &state.movies,
             &state.match_state,
             &state.settings,
             &state.saved_games,
@@ -1162,6 +1167,8 @@ impl App {
             &state.platform,
             &state.renderer,
             &state.frontend,
+            &state.movie_player,
+            &state.movies,
             &state.match_state,
             &state.settings,
             &state.saved_games,
@@ -1201,6 +1208,7 @@ impl App {
                     if let Some(step) = Self::handle_movies_credits_action(
                         &state.renderer.gpu,
                         &mut state.frontend,
+                        &mut state.movies,
                         &state.settings,
                         crate::ui::movies_credits_shell::MoviesCreditsAction::MainMenu,
                     ) {
@@ -1211,7 +1219,7 @@ impl App {
             // The movie list's Back reopens Movies & Credits.
             ScreenPage::MovieList => {
                 Self::leave_shell_dialog(state, ShellSlideKind::MovieList, |state| {
-                    Self::open_movies_credits_page(&mut state.frontend)
+                    Self::open_movies_credits_page(&mut state.frontend, &mut state.movies)
                 })
             }
             ScreenPage::Mods => Self::leave_shell_dialog(state, ShellSlideKind::Mods, |state| {
@@ -1306,21 +1314,20 @@ impl App {
                 let modifiers = winit::keyboard::ModifiersState::empty();
                 Self::fullscreen_movie_key(
                     modifiers,
-                    &mut state.frontend.fullscreen_movie,
+                    &mut state.movie_player,
                     KeyCode::Escape,
                     true,
                 );
                 Self::fullscreen_movie_key(
                     modifiers,
-                    &mut state.frontend.fullscreen_movie,
+                    &mut state.movie_player,
                     KeyCode::Escape,
                     false,
                 );
             }
-            ScreenPage::CreditsRoll => Self::credits_roll_input(
-                &mut state.frontend.credits_roll,
-                crate::app::frontend::credits_roll::CreditsInput::Escape,
-            ),
+            ScreenPage::CreditsRoll => state
+                .movies
+                .credits_input(crate::app::frontend::credits_roll::CreditsInput::Escape),
             // The score pages leave on their Continue button, which is what
             // BACK means there too.
             ScreenPage::Score | ScreenPage::CampaignScore => Self::leave_shell_dialog(
@@ -1401,6 +1408,8 @@ impl App {
                 &state.renderer,
                 &mut state.frontend,
                 &state.maps,
+                &state.movie_player,
+                &state.movies,
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -1439,6 +1448,8 @@ impl App {
                     &state.renderer,
                     &mut state.frontend,
                     &state.maps,
+                    &state.movie_player,
+                    &state.movies,
                     &state.match_state,
                     &state.settings,
                     &state.saved_games,
@@ -1608,7 +1619,7 @@ impl App {
             ScreenPage::FullscreenMovie => {
                 return Self::fullscreen_movie_key(
                     state.platform.modifiers.live(),
-                    &mut state.frontend.fullscreen_movie,
+                    &mut state.movie_player,
                     code,
                     pressed,
                 );
@@ -1624,7 +1635,7 @@ impl App {
                 } else {
                     CreditsInput::Other
                 };
-                return Self::credits_roll_input(&mut state.frontend.credits_roll, input);
+                return state.movies.credits_input(input);
             }
             _ => {}
         }
@@ -1883,11 +1894,12 @@ impl App {
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        movies: &MoviesPage,
         process_assets: &ProcessAssets,
         saved_games: &mut SavedGamesPage,
         sfx_player: &mut Option<SfxPlayer>,
     ) -> Option<Instant> {
-        match crate::app::input::precedence::route_page(frontend, saved_games) {
+        match crate::app::input::precedence::route_page(frontend, saved_games, movies) {
             ScreenPage::MovieList | ScreenPage::Mods => {
                 Self::poll_family_list(window, &mut frontend.shell_controller)
             }
@@ -2419,10 +2431,10 @@ impl ApplicationHandler for App {
                 // while a movie plays, exactly as on every other platform.
                 #[cfg(target_os = "android")]
                 if matches!(touch.phase, winit::event::TouchPhase::Started)
-                    && let Some(movie) = state.frontend.fullscreen_movie.as_mut()
+                    && state.movie_player.is_playing()
                 {
                     log::info!("Touch skipped the movie");
-                    movie.abort();
+                    state.movie_player.skip();
                     state.platform.window.request_redraw();
                     return;
                 }
@@ -2855,7 +2867,7 @@ impl ApplicationHandler for App {
         // owns the display. Keep close/resize/redraw operational, but discard
         // player input until the post-present deadline has elapsed. The startup
         // logo plays before the splash and takes Play_Movie's own input.
-        if state.frontend.fullscreen_movie.is_none()
+        if !state.movie_player.is_playing()
             && state.startup.active_splash(Instant::now()).is_some()
             && matches!(
                 &event,
@@ -2926,6 +2938,8 @@ impl ApplicationHandler for App {
             &state.platform,
             &state.renderer,
             &state.frontend,
+            &state.movie_player,
+            &state.movies,
             &mut state.match_state,
             &state.process_assets,
             &state.settings,
@@ -2960,6 +2974,7 @@ impl ApplicationHandler for App {
                 Self::set_window_hidden(
                     &mut state.platform,
                     &mut state.frontend,
+                    &mut state.movie_player,
                     state.match_state.session_mode(),
                     &mut state.match_state.match_presentation,
                     hidden,
@@ -3010,6 +3025,7 @@ impl ApplicationHandler for App {
                         state.platform.game_config(),
                         &state.saved_games,
                         &mut state.frontend,
+                        &state.movies,
                     );
                 }
                 if !active {
@@ -3091,6 +3107,7 @@ impl ApplicationHandler for App {
                     &state.renderer,
                     &state.diag,
                     &mut state.frontend,
+                    &mut state.movie_player,
                     &mut state.match_state,
                     &state.strings,
                     &state.settings,
@@ -3107,6 +3124,7 @@ impl ApplicationHandler for App {
                 Self::set_window_hidden(
                     &mut state.platform,
                     &mut state.frontend,
+                    &mut state.movie_player,
                     state.match_state.session_mode(),
                     &mut state.match_state.match_presentation,
                     occluded && !invisible_spawn,
@@ -3442,6 +3460,7 @@ impl ApplicationHandler for App {
                         &state.platform.window,
                         &state.renderer,
                         &mut state.frontend,
+                        &state.movies,
                         &state.process_assets,
                         &mut state.saved_games,
                         &mut state.audio.sfx_player,
@@ -3469,6 +3488,7 @@ impl ApplicationHandler for App {
                         &state.renderer,
                         &state.diag,
                         &mut state.frontend,
+                        &state.movies,
                         &mut state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -3490,6 +3510,8 @@ impl ApplicationHandler for App {
                         &state.platform,
                         &state.renderer,
                         &mut state.frontend,
+                        &state.movie_player,
+                        &state.movies,
                         &state.match_state,
                         &state.settings,
                         &state.saved_games,
@@ -3534,6 +3556,8 @@ impl ApplicationHandler for App {
                         &state.platform,
                         &state.renderer,
                         &mut state.frontend,
+                        &state.movie_player,
+                        &state.movies,
                         &state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -3567,6 +3591,7 @@ impl ApplicationHandler for App {
             let wake = if Self::match_runs_while_hidden(
                 &state.platform,
                 &state.frontend,
+                &state.movie_player,
                 &state.match_state,
             ) {
                 if Self::service_match_runtime(state, event_loop, true, true, false).quit_requested
@@ -3731,6 +3756,7 @@ impl ApplicationHandler for App {
                 if Self::match_runs_while_hidden(
                     &state.platform,
                     &state.frontend,
+                    &state.movie_player,
                     &state.match_state,
                 ) {
                     // Minimised or fully covered, but the match is not frozen:

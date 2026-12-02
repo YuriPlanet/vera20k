@@ -5,6 +5,9 @@
 
 use super::*;
 use crate::app::App;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::shell_route::ShellRoute;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
@@ -679,9 +682,8 @@ impl MoviesCapture {
             }
             if rendered == PresentedShell::FullscreenMovie {
                 let displayed_frame = state
-                    .frontend
-                    .fullscreen_movie
-                    .as_ref()
+                    .movie_player
+                    .movie()
                     .context("campaign movie ended before its presented frame")?
                     .displayed_frame();
                 // Play_Movie5BED40 accepts only the ordinary bare Escape release.
@@ -692,13 +694,13 @@ impl MoviesCapture {
                 );
                 App::fullscreen_movie_key(
                     state.platform.modifiers.live(),
-                    &mut state.frontend.fullscreen_movie,
+                    &mut state.movie_player,
                     winit::keyboard::KeyCode::Escape,
                     true,
                 );
                 App::fullscreen_movie_key(
                     state.platform.modifiers.live(),
-                    &mut state.frontend.fullscreen_movie,
+                    &mut state.movie_player,
                     winit::keyboard::KeyCode::Escape,
                     false,
                 );
@@ -969,6 +971,7 @@ impl MoviesCapture {
                     let step = App::handle_movies_credits_action(
                         &state.renderer.gpu,
                         &mut state.frontend,
+                        &mut state.movies,
                         &state.settings,
                         action,
                     );
@@ -1570,6 +1573,7 @@ impl MoviesCapture {
                         let step = App::handle_movie_list_mouse(
                             &state.renderer.gpu,
                             &mut state.frontend,
+                            &mut state.movies,
                             &state.match_state,
                             &mut sounds,
                             state.settings.wide_main_menu(),
@@ -1641,7 +1645,12 @@ impl MoviesCapture {
                         App::leave_shell_dialog(
                             state,
                             crate::app::frontend::shell_transition::ShellSlideKind::MovieList,
-                            |state| App::open_movies_credits_page(&mut state.frontend),
+                            |state| {
+                                App::open_movies_credits_page(
+                                    &mut state.frontend,
+                                    &mut state.movies,
+                                )
+                            },
                         );
                         ensure!(
                             state.frontend.shell_exit.is_some(),
@@ -1823,18 +1832,15 @@ impl MoviesCapture {
                 let MoviesTarget::Credits { frame: target } = self.target else {
                     bail!("credits phase without a credits target");
                 };
-                let session = state
-                    .frontend
-                    .credits_roll
-                    .as_mut()
+                // The held frame is drawn even if the capture window is inactive.
+                let held = state
+                    .movies
+                    .hold_credits_for_capture(target)
                     .context("credits roll ended before capture")?;
-                session.roll.hold_at_frame_for_capture(target);
                 ensure!(
-                    session.roll.frame() == target,
+                    held == target,
                     "credits roll could not reach frame {target}"
                 );
-                // Redraw the held frame even if the capture window is inactive.
-                session.last_drawn.clear();
                 self.route.push(
                     json!({"presentation": "Show_Credits", "frame": frame, "roll_frame": target}),
                 );
@@ -1844,14 +1850,14 @@ impl MoviesCapture {
                 let MoviesTarget::SneakPeek { frame: target } = self.target else {
                     bail!("movie phase without a movie target");
                 };
-                let movie = state
-                    .frontend
-                    .fullscreen_movie
-                    .as_mut()
-                    .context("Play_Movie ended before capture")?;
-                movie.hold_at_frame_for_capture(&state.renderer.gpu, target)?;
                 ensure!(
-                    movie.displayed_frame() == target,
+                    state.movie_player.is_playing(),
+                    "Play_Movie ended before capture"
+                );
+                (state.movie_player).hold_at_frame_for_capture(&state.renderer.gpu, target)?;
+                ensure!(
+                    (state.movie_player.movie())
+                        .is_some_and(|movie| movie.displayed_frame() == target),
                     "Play_Movie could not reach frame {target}"
                 );
                 self.route.push(
@@ -1936,6 +1942,7 @@ impl MoviesCapture {
                     ))? {
                         let cleanup = campaign_abort_cleanup_receipt(
                             &state.frontend,
+                            &state.movie_player,
                             &state.match_state,
                             &state.process_assets,
                         )?;
@@ -1955,6 +1962,8 @@ impl MoviesCapture {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &FrontendState,
+        movie_player: &MoviePlayer<MovieReturn>,
+        movies: &MoviesPage,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -1991,7 +2000,7 @@ impl MoviesCapture {
                 self.observed_campaign_runtime.is_some() && self.observed_exit_cascade,
                 "campaign abort return omitted its installed-game/EXIT observations"
             );
-            campaign_abort_cleanup_receipt(frontend, match_state, process_assets)?;
+            campaign_abort_cleanup_receipt(frontend, movie_player, match_state, process_assets)?;
             return steady_main_menu_capture_ready(MainMenuCaptureSnapshot::from_state(
                 platform,
                 renderer,
@@ -2187,10 +2196,10 @@ impl MoviesCapture {
             MoviesTarget::List0x129
             | MoviesTarget::List0x129Selected
             | MoviesTarget::FullList { .. } => {
-                frontend.shell_route == ShellRoute::MovieList && frontend.movie_list.is_some()
+                frontend.shell_route == ShellRoute::MovieList && movies.list().is_some()
             }
-            MoviesTarget::Credits { .. } => frontend.credits_roll.is_some(),
-            MoviesTarget::SneakPeek { .. } => frontend.fullscreen_movie.is_some(),
+            MoviesTarget::Credits { .. } => movies.credits_rolling(),
+            MoviesTarget::SneakPeek { .. } => movie_player.is_playing(),
             MoviesTarget::ExitConfirm => frontend.shell_message_box.is_some(),
             MoviesTarget::NetworkBounce
             | MoviesTarget::WolWelcome {
@@ -2200,6 +2209,8 @@ impl MoviesCapture {
                 frontend.shell_exit.is_none()
                     && crate::app::frontend::shell_transition::current_shell_slide_target(
                         frontend,
+                        movie_player,
+                        movies,
                         match_state,
                     ) == Some(ShellSlideKind::MainMenu)
             }
@@ -2289,6 +2300,7 @@ impl MoviesCapture {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &FrontendState,
+        movie_player: &MoviePlayer<MovieReturn>,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -2470,8 +2482,12 @@ impl MoviesCapture {
             }
             if target == CampaignStartTarget::AbortReturn {
                 manifest["runtime_observation"] = json!("first-live-frame-before-Escape-press");
-                manifest["cleanup"] =
-                    campaign_abort_cleanup_receipt(frontend, match_state, process_assets)?;
+                manifest["cleanup"] = campaign_abort_cleanup_receipt(
+                    frontend,
+                    movie_player,
+                    match_state,
+                    process_assets,
+                )?;
             }
             if target == CampaignStartTarget::InitialSaved {
                 manifest["initial_save"] = initial_save_receipt(
@@ -2759,6 +2775,7 @@ fn process_source_ini_hashes(process_assets: &ProcessAssets) -> Result<Value> {
 
 fn campaign_abort_cleanup_receipt(
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<MovieReturn>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
 ) -> Result<Value> {
@@ -2778,7 +2795,7 @@ fn campaign_abort_cleanup_receipt(
     );
     ensure!(
         frontend.campaign.is_none()
-            && frontend.fullscreen_movie.is_none()
+            && !movie_player.is_playing()
             && match_state.scenario_exit.is_none()
             && match_state.scenario_outcome.is_none()
             && match_state.match_presentation.in_game_menu
@@ -2814,7 +2831,7 @@ fn campaign_abort_cleanup_receipt(
         "match_startup_receipt_present": match_state.startup.receipt().is_some(),
         "campaign_installation_present": match_state.startup.campaign_installed(),
         "asset_manager_leased": process_assets.is_leased(), "asset_manager_available": process_assets.is_available(),
-        "campaign_page_present": frontend.campaign.is_some(), "fullscreen_movie_present": frontend.fullscreen_movie.is_some(),
+        "campaign_page_present": frontend.campaign.is_some(), "fullscreen_movie_present": movie_player.is_playing(),
         "scenario_exit_present": match_state.scenario_exit.is_some(), "scenario_outcome_present": match_state.scenario_outcome.is_some(),
         "in_game_menu": format!("{:?}", match_state.match_presentation.in_game_menu),
         "retained_runtime_present": match_state.sim_runtime.is_installed(), "retained_tick": sim.session().tick(),

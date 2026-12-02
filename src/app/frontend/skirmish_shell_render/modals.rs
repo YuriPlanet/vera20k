@@ -2,6 +2,8 @@
 //!
 //! Covers Choose Map and validation modal instance construction.
 
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -35,10 +37,12 @@ const VALIDATION_MODAL_SPRITE_DEPTHS: shell_paint::ModalDepths = shell_paint::Mo
 /// copies its existing AlternateSurface backing, overlays the selected side's
 /// PUDLGBG frame, and paints the plain left/top Static. It neither regenerates a
 /// parent shell nor draws Cancel. Executed controls: saved_game_layout.json.
-pub(crate) fn render_saved_game_loading(
+pub(crate) fn render_saved_game_loading<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -131,6 +135,8 @@ pub(crate) fn render_saved_game_loading(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         settings,
         saved_games,

@@ -2710,7 +2710,12 @@ fn wait_for_room(
 /// and the room is joined as Join on its row would; a refusal names the
 /// room, then says why.
 fn join_next_room(state: &mut AppState) -> Option<ClientStep> {
-    let takes_input = input::takes_input(&state.frontend, &state.exit, &state.saved_games);
+    let takes_input = input::takes_input(
+        &state.frontend,
+        &state.movies,
+        &state.exit,
+        &state.saved_games,
+    );
     let lobby = lobby_mut(state.frontend.wol.as_mut())?;
     let channel = lobby.next_room.as_ref()?.listed(&lobby.games)?.clone();
     if !(takes_input

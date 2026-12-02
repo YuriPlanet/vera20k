@@ -220,7 +220,7 @@ impl App {
         if state.frontend.loading_session.is_some() {
             anyhow::bail!("lost while a match was loading");
         }
-        if state.frontend.fullscreen_movie.is_some() || state.startup.shows_splash() {
+        if state.movie_player.is_playing() || state.startup.shows_splash() {
             anyhow::bail!("lost while a movie played");
         }
         // What outlives the old device: the radar's alerts and its housing.

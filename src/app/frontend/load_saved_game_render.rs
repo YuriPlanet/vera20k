@@ -6,10 +6,12 @@
 
 use anyhow::Result;
 
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::main_menu_shell_render as main_menu;
 use crate::app::frontend::menu_page_render::{
     FamilyFrame, encode_family_page, family_art_ready, page_panel_state,
 };
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::skirmish_shell_render::gui_paint::ButtonArt;
 use crate::app::frontend::skirmish_shell_render::{paint_saved_browser, push_saved_browser_box};
@@ -27,10 +29,12 @@ use crate::ui::skirmish_shell::saved_seed_browser::BROWSER_DIALOG;
 use vera20k_gui::shell::list::{ListMetrics, ShellListGeometry};
 
 /// Paint `0xB7`. Returns `false` when the shell chrome is missing.
-pub(crate) fn render_load_saved_game_page(
+pub(crate) fn render_load_saved_game_page<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -118,6 +122,8 @@ pub(crate) fn render_load_saved_game_page(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         strings,
         settings,

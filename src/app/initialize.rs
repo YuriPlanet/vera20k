@@ -1475,10 +1475,6 @@ impl App {
                         options_dialog: None,
                         options_reopen_at: None,
                         keyboard_dialog: None,
-                        movie_list: None,
-                        movie_list_selection: -1,
-                        fullscreen_movie: None,
-                        credits_roll: None,
                         campaign: None,
                         campaign_art: None,
                         wol: None,
@@ -1557,6 +1553,8 @@ impl App {
                     exit: Default::default(),
                     device_loss: Default::default(),
                     maps: crate::app::maps::Maps::new(scenario_catalog, skirmish_modes),
+                    movie_player: Default::default(),
+                    movies: Default::default(),
                 };
 
                 // The saved cursor-lock choice; the first focus applies it.
@@ -1578,7 +1576,7 @@ impl App {
                         Self::start_fullscreen_movie(
                             &mut state,
                             crate::app::frontend::fullscreen_movie::STARTUP_LOGO_MOVIE,
-                            crate::app::frontend::fullscreen_movie::MovieReturn::StartupLogo,
+                            crate::app::shell_movies_credits::MovieReturn::StartupLogo,
                         );
                     }
                 }

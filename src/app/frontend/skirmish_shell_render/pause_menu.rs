@@ -4,6 +4,8 @@
 use super::gui_paint::{ButtonArt, FrameArt, GuiStyle};
 use super::in_game_shell::{self, InGamePaint};
 use super::launcher_options;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -26,10 +28,12 @@ use crate::ui::shell::pause_menu::{
 /// statics paint from its `vera20k-gui` nodes ([`super::gui_paint`]), made
 /// current first every frame. The Options page's column buttons are its
 /// own dialog's nodes, painted as the menu's on the side's art.
-pub(crate) fn render_pause_menu_shell(
+pub(crate) fn render_pause_menu_shell<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -190,6 +194,8 @@ pub(crate) fn render_pause_menu_shell(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         settings,
         saved_games,

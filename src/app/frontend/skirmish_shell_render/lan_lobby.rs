@@ -6,6 +6,8 @@ use super::chrome::*;
 use super::in_game_shell::{
     self, InGameShellFrame, ShellFrameArt, ShellFrameCursor, ShellFrameOverlay,
 };
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
@@ -95,10 +97,12 @@ fn lan_notice(
     Some(crate::ui::shell::modal::ShellBox::new(MODAL, body).button(OK, ok))
 }
 
-pub(crate) fn render_lan_lobby(
+pub(crate) fn render_lan_lobby<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -364,6 +368,8 @@ pub(crate) fn render_lan_lobby(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         settings,
         saved_games,

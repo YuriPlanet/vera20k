@@ -15,6 +15,8 @@
 //! `GUIMoveInSound` (stock `MenuSlideIn`); the end cue `ShellButtonSlideSound` is
 //! empty in stock rules.
 
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
@@ -290,9 +292,11 @@ pub(crate) enum ShellExitStart {
 /// Begin the teardown slide of dialog `kind`, which produced `then`. Only the
 /// steadily shown dialog slides out: one still sliding in, or one that is not
 /// the showing dialog, returns its result at once.
-pub(crate) fn begin_shell_exit(
+pub(crate) fn begin_shell_exit<R>(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &MatchState,
     kind: ShellSlideKind,
     network_start: bool,
@@ -301,7 +305,7 @@ pub(crate) fn begin_shell_exit(
     if frontend.shell_exit.is_some() {
         return ShellExitStart::AlreadyLeaving;
     }
-    if current_shell_slide_target(frontend, match_state) != Some(kind)
+    if current_shell_slide_target(frontend, movie_player, movies, match_state) != Some(kind)
         || frontend.shell_slide_active_shell != Some(kind)
         || frontend.shell_first_paint_slide.is_some()
     {
@@ -335,15 +339,17 @@ impl ShellExit {
 /// has been shown. A dialog that stopped showing while it slid out (another
 /// route replaced it, such as a game loaded from an overlay panel) takes its
 /// result with it.
-pub(crate) fn advance_shell_exit(
+pub(crate) fn advance_shell_exit<R>(
     platform: &PlatformState,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &MatchState,
     sfx_player: &mut Option<SfxPlayer>,
     now: Instant,
 ) -> Option<ShellExitThen> {
     let kind = frontend.shell_exit.as_ref()?.kind;
-    if current_shell_slide_target(frontend, match_state) != Some(kind) {
+    if current_shell_slide_target(frontend, movie_player, movies, match_state) != Some(kind) {
         frontend.shell_exit = None;
         return None;
     }
@@ -415,10 +421,12 @@ pub(crate) fn invalidate_main_menu_dialog_instance(frontend: &mut FrontendState)
 /// advances one 30 ms tick when due; once every tick has been shown the
 /// dialog's SHOW completion runs, so this frame already paints the steady
 /// dialog. Returns the dialog whose slide-in completed.
-pub(crate) fn drive_shell_entry(
+pub(crate) fn drive_shell_entry<R>(
     renderer: &RendererState,
     frontend: &mut FrontendState,
     maps: &Maps,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &MatchState,
     saved_games: &SavedGamesPage,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -426,7 +434,7 @@ pub(crate) fn drive_shell_entry(
     sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
     now: Instant,
 ) -> Option<ShellSlideKind> {
-    let target = current_shell_slide_target(frontend, match_state);
+    let target = current_shell_slide_target(frontend, movie_player, movies, match_state);
     let previous = frontend.shell_slide_active_shell;
     if target != previous {
         frontend.shell_slide_active_shell = target;
@@ -647,8 +655,10 @@ pub(crate) fn external_menu_wait(frontend: &FrontendState) -> Option<ExternalMen
 /// Utility-card / skirmish-setup paths are not native shell dialogs and do not
 /// slide. Returns the score dialog on the result screen and `None` off the
 /// shell screens.
-pub(crate) fn current_shell_slide_target(
+pub(crate) fn current_shell_slide_target<R>(
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &MatchState,
 ) -> Option<ShellSlideKind> {
     use crate::ui::game_screen::GameScreen;
@@ -672,7 +682,7 @@ pub(crate) fn current_shell_slide_target(
     }
     // Play_Movie and Show_Credits run after their source dialog is destroyed
     // and before the next one exists: no shell dialog is showing.
-    if frontend.fullscreen_movie.is_some() || frontend.credits_roll.is_some() {
+    if movie_player.is_playing() || movies.credits_rolling() {
         return None;
     }
     // Options `0xD5` runs after `0xE2` is destroyed (state 5,

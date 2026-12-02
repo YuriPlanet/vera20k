@@ -6,10 +6,12 @@
 
 use anyhow::Result;
 
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::main_menu_shell_render::{self as main_menu, push_list_backing};
 use crate::app::frontend::menu_page_render::{
     FamilyFrame, FamilyPage, encode_family_page, family_art_ready, page_panel_state,
 };
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_layout;
 use crate::app::frontend::shell_pass::TexturedDraw;
 use crate::app::frontend::shell_transition::ShellSlideKind;
@@ -282,10 +284,12 @@ fn wide_grounds(
 }
 
 /// Paint dialog `0x94`. Returns `false` when its art is missing.
-pub(crate) fn render_campaign_page(
+pub(crate) fn render_campaign_page<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -302,6 +306,8 @@ pub(crate) fn render_campaign_page(
             platform,
             renderer,
             frontend,
+            movie_player,
+            movies,
             match_state,
             strings,
             settings,
@@ -440,6 +446,8 @@ pub(crate) fn render_campaign_page(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         strings,
         settings,
@@ -453,10 +461,12 @@ pub(crate) fn render_campaign_page(
 
 /// Launcher mission catalogs use the same list, trackbar, buttons and panel
 /// art as the other family pages. The chapter and group follow the selected row.
-fn render_catalog(
+fn render_catalog<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -601,6 +611,8 @@ fn render_catalog(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         strings,
         settings,

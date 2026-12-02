@@ -1,5 +1,7 @@
 use super::*;
 use crate::app::PlatformState;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_layout::{choose_map_layout, skirmish_layout};
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::state::FrontendState;
@@ -131,10 +133,12 @@ impl App {
 
     /// The Choose Map search line takes keys only while its page is active.
     /// Its visible rectangle also anchors the platform's IME candidate UI.
-    pub(super) fn choose_map_search_ime_rect(
+    pub(super) fn choose_map_search_ime_rect<R>(
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &FrontendState,
+        movie_player: &MoviePlayer<R>,
+        movies: &MoviesPage,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,
         saved_games: &SavedGamesPage,
@@ -146,6 +150,8 @@ impl App {
                 platform,
                 renderer,
                 frontend,
+                movie_player,
+                movies,
                 match_state,
                 settings,
                 saved_games,
@@ -177,6 +183,8 @@ impl App {
             &state.renderer,
             &mut state.frontend,
             &state.maps,
+            &state.movie_player,
+            &state.movies,
             &state.match_state,
             &state.settings,
             &state.saved_games,
@@ -187,11 +195,13 @@ impl App {
 
     /// Apply committed input-method text to Choose Map's search line, as
     /// the ordinary key path does; its control characters are dropped.
-    pub(super) fn choose_map_search_text(
+    pub(super) fn choose_map_search_text<R>(
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         maps: &Maps,
+        movie_player: &MoviePlayer<R>,
+        movies: &MoviesPage,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,
         saved_games: &SavedGamesPage,
@@ -204,6 +214,8 @@ impl App {
             renderer,
             frontend,
             maps,
+            movie_player,
+            movies,
             match_state,
             settings,
             saved_games,
@@ -215,11 +227,13 @@ impl App {
     /// Typed text or Backspace for the search line of a Choose Map that
     /// takes keys (see [`Self::choose_map_search_ime_rect`]), through its
     /// edit; false when none does.
-    fn choose_map_search_input(
+    fn choose_map_search_input<R>(
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         maps: &Maps,
+        movie_player: &MoviePlayer<R>,
+        movies: &MoviesPage,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,
         saved_games: &SavedGamesPage,
@@ -230,6 +244,8 @@ impl App {
             platform,
             renderer,
             frontend,
+            movie_player,
+            movies,
             match_state,
             settings,
             saved_games,
@@ -1176,10 +1192,12 @@ impl App {
 
     /// Arrow repeat on VERA's scrollbar beside the Skirmish computer rows;
     /// returns the next wake deadline.
-    pub(super) fn poll_skirmish_opponent_scroll(
+    pub(super) fn poll_skirmish_opponent_scroll<R>(
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        movie_player: &MoviePlayer<R>,
+        movies: &MoviesPage,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,
         saved_games: &SavedGamesPage,
@@ -1190,6 +1208,8 @@ impl App {
             platform,
             renderer,
             frontend,
+            movie_player,
+            movies,
             match_state,
             settings,
             saved_games,
@@ -1551,11 +1571,13 @@ impl App {
     /// VERA: a printable key or Backspace while Choose Map shows edits its
     /// search line. False for other keys, and while a box or the random-map
     /// run is over the chooser.
-    pub(super) fn choose_map_search_key(
+    pub(super) fn choose_map_search_key<R>(
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         maps: &Maps,
+        movie_player: &MoviePlayer<R>,
+        movies: &MoviesPage,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,
         saved_games: &SavedGamesPage,
@@ -1572,6 +1594,8 @@ impl App {
                 renderer,
                 frontend,
                 maps,
+                movie_player,
+                movies,
                 match_state,
                 settings,
                 saved_games,
@@ -1586,6 +1610,8 @@ impl App {
                 renderer,
                 frontend,
                 maps,
+                movie_player,
+                movies,
                 match_state,
                 settings,
                 saved_games,

@@ -3,7 +3,9 @@ use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::performance_overlay::PerformanceOverlay;
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::menu_page_render::FamilyPage;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_layout;
 use crate::app::frontend::shell_transition::{ShellExitThen, ShellSlideKind};
 use crate::app::frontend::state::FrontendState;
@@ -1612,6 +1614,7 @@ impl App {
                             let step = App::handle_movies_credits_action(
                                 &state.renderer.gpu,
                                 &mut state.frontend,
+                                &mut state.movies,
                                 &state.settings,
                                 action,
                             );
@@ -1845,6 +1848,7 @@ impl App {
                 &state.platform,
                 &state.renderer,
                 &mut state.frontend,
+                &state.movies,
                 &state.process_assets,
                 &state.strings,
                 &state.settings,
@@ -1979,8 +1983,11 @@ impl App {
             &mut state.settings,
             &state.startup,
         );
-        if crate::app::input::precedence::route_page(&state.frontend, &state.saved_games)
-            == crate::app::input::precedence::ScreenPage::Skirmish
+        if crate::app::input::precedence::route_page(
+            &state.frontend,
+            &state.saved_games,
+            &state.movies,
+        ) == crate::app::input::precedence::ScreenPage::Skirmish
         {
             // A terminal exit has no Start/Back transaction, so pack the
             // page's current controls into the durable record first. The
@@ -2066,6 +2073,8 @@ impl App {
         match begin_shell_exit(
             &state.renderer,
             &mut state.frontend,
+            &state.movie_player,
+            &state.movies,
             &state.match_state,
             kind,
             network_start,
@@ -2091,6 +2100,8 @@ impl App {
         if let Some(then) = crate::app::frontend::shell_transition::advance_shell_exit(
             &state.platform,
             &mut state.frontend,
+            &state.movie_player,
+            &state.movies,
             &state.match_state,
             &mut state.audio.sfx_player,
             Instant::now(),
@@ -2099,8 +2110,10 @@ impl App {
         }
     }
 
-    pub(super) fn maintain_main_menu_intro(
+    pub(super) fn maintain_main_menu_intro<R>(
         frontend: &FrontendState,
+        movie_player: &MoviePlayer<R>,
+        movies: &MoviesPage,
         process_assets: &ProcessAssets,
         audio: &mut AppAudioRuntime,
     ) {
@@ -2108,13 +2121,13 @@ impl App {
             return;
         }
         // Play_Movie runs no audio pump; the paused theme resumes afterwards.
-        if frontend.fullscreen_movie.is_some() {
+        if movie_player.is_playing() {
             return;
         }
         let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
         // The common service pumps Theme for Credits and WOL too, without
         // these routes running the menu loop's Play_Song(INTRO).
-        if frontend.credits_roll.is_some() {
+        if movies.credits_rolling() {
             return;
         }
         // GameExit::Defeat6860E5's replay prompt is still inside Main_Game.
@@ -2319,7 +2332,9 @@ impl App {
                 &state.audio,
                 &state.settings,
             ),
-            Action::MoviesAndCredits => Self::open_movies_credits_page(&mut state.frontend),
+            Action::MoviesAndCredits => {
+                Self::open_movies_credits_page(&mut state.frontend, &mut state.movies)
+            }
             Action::Network | Action::WwOnline if state.process_assets.uses_client_catalog() => {
                 Self::open_shell_notice(
                     &state.platform.window,

@@ -356,9 +356,7 @@ impl App {
             Self::start_fullscreen_movie(
                 state,
                 &movie,
-                crate::app::frontend::fullscreen_movie::MovieReturn::CampaignVictory(Box::new(
-                    victory,
-                )),
+                crate::app::shell_movies_credits::MovieReturn::CampaignVictory(Box::new(victory)),
             );
             return;
         }

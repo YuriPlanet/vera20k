@@ -19,6 +19,8 @@ use winit::keyboard::PhysicalKey;
 
 use vera20k_gui::{DialogId, DialogKind, Gui, InputEvent, NodeKind, Prop, UiEvent, Value};
 
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_pass::{TexturedDraw, encode_sprite_pass};
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::precedence::{InputLayer, ModalPage, ScreenPage};
@@ -179,10 +181,12 @@ impl Buttons {
 
     /// The card that takes input now: render draws the same card from the
     /// same decision (`input::precedence`).
-    fn for_state(
+    fn for_state<R>(
         platform: &crate::app::PlatformState,
         renderer: &RendererState,
         frontend: &FrontendState,
+        movie_player: &MoviePlayer<R>,
+        movies: &MoviesPage,
         match_state: &crate::app::match_runtime::state::MatchState,
         process_assets: &ProcessAssets,
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
@@ -194,6 +198,8 @@ impl Buttons {
             platform,
             renderer,
             frontend,
+            movie_player,
+            movies,
             match_state,
             settings,
             saved_games,
@@ -501,10 +507,12 @@ pub(crate) enum CardEvent {
     Pressed(Vec<Action>),
 }
 
-pub(crate) fn handle_event(
+pub(crate) fn handle_event<R>(
     platform: &crate::app::PlatformState,
     renderer: &RendererState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &ProcessAssets,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
@@ -517,6 +525,8 @@ pub(crate) fn handle_event(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         process_assets,
         settings,

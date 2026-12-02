@@ -3,12 +3,12 @@
 
 use anyhow::Result;
 
-use crate::app::frontend::credits_roll::CreditsRollSession;
-use crate::app::frontend::fullscreen_movie::FullscreenMovie;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::main_menu_shell_render as main_menu;
 use crate::app::frontend::menu_page_render::{
     FamilyFrame, encode_family_page, family_art_ready, page_panel_state, page_tree,
 };
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_pass::{ShellComposition, TexturedDraw, encode_shell_pass};
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::skirmish_shell_render::gui_paint::{
@@ -72,10 +72,12 @@ fn movie_list_status_key(shell_controller: &DialogController) -> Option<&'static
 }
 
 /// Paint dialog `0x129`. Returns `false` when the shell chrome is missing.
-pub(crate) fn render_movie_list(
+pub(crate) fn render_movie_list<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -123,7 +125,7 @@ pub(crate) fn render_movie_list(
         let controller = &frontend.shell_controller;
         let gui = controller.gui();
         let mut bar = None;
-        if let Some(list) = frontend.movie_list.as_ref()
+        if let Some(list) = movies.list()
             && let Some(node) = find_family_list(controller, dialog)
             && let Some(geometry) = gui.list_geometry(node)
         {
@@ -188,6 +190,8 @@ pub(crate) fn render_movie_list(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         strings,
         settings,
@@ -216,13 +220,13 @@ pub(crate) fn render_fullscreen_black(
 }
 
 /// Paint the active full-screen movie on black, without a cursor.
-pub(crate) fn render_fullscreen_movie(
+pub(crate) fn render_fullscreen_movie<R>(
     renderer: &RendererState,
-    fullscreen_movie: &Option<FullscreenMovie>,
+    movie_player: &MoviePlayer<R>,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<()> {
-    let Some(movie) = fullscreen_movie.as_ref() else {
+    let Some(movie) = movie_player.movie() else {
         return Ok(());
     };
     let instance = movie.instance(
@@ -256,23 +260,19 @@ pub(crate) fn render_fullscreen_movie(
 pub(crate) fn render_credits_roll(
     window_active: bool,
     renderer: &RendererState,
-    credits_roll: &mut Option<CreditsRollSession>,
+    movies: &mut MoviesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<()> {
     let screen_w = renderer.gpu.config().width;
     let screen_h = renderer.gpu.config().height;
     let viewport = super::credits_roll::CreditsViewport::new(screen_w, screen_h);
-    let active = window_active;
-    let Some(session) = credits_roll.as_mut() else {
+    let Some(glyphs) = movies.credits_text(&renderer.bit_font, viewport, window_active) else {
         return Ok(());
     };
-    if active || session.last_drawn.is_empty() {
-        session.last_drawn = session.roll.instances(&renderer.bit_font, viewport);
-    }
     // Glyphs are clipped to the 520 px box (0x006211D0 sets the clip rect).
     let text = [ShellTextDraw {
-        instances: session.last_drawn.clone(),
+        instances: glyphs.to_vec(),
         scissor: viewport.scissor,
     }];
     encode_shell_pass(

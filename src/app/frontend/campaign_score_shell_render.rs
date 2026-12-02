@@ -14,10 +14,12 @@ use crate::util::time::Instant;
 use anyhow::Result;
 use vera20k_gui::Prop;
 
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::main_menu_shell_render as main_menu;
 use crate::app::frontend::menu_page_render::{
     FamilyFrame, PanelState, encode_family_page, family_art_ready, page_tree,
 };
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::score_shell_render::static_reveal;
 use crate::app::frontend::shell_pass::TexturedDraw;
 use crate::app::frontend::skirmish_shell_render::gui_paint::{GuiStyle, PageArt, paint_gui_into};
@@ -42,10 +44,12 @@ use crate::ui::shell::menu_page::hovered_id;
 
 /// Paint campaign dialog `0x103` or `0xBC7`. It needs the shared shell chrome,
 /// but no Skirmish score art: each template has its own static controls.
-pub(crate) fn render_campaign_score_page(
+pub(crate) fn render_campaign_score_page<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -307,6 +311,8 @@ pub(crate) fn render_campaign_score_page(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         strings,
         settings,

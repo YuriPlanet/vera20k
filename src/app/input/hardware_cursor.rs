@@ -25,6 +25,8 @@ use std::collections::HashMap;
 use winit::event_loop::ActiveEventLoop;
 
 use crate::app::PlatformState;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::state::MatchState;
@@ -150,10 +152,12 @@ fn zoom_scale(renderer: &RendererState, screen: &GameScreen) -> f32 {
 
 /// After a draw, put what it settled on at the pointer: the shape it offered,
 /// else the `arrow`, else nothing.
-pub(crate) fn show(
+pub(crate) fn show<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &MatchState,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
@@ -166,6 +170,8 @@ pub(crate) fn show(
             platform,
             renderer,
             frontend,
+            movie_player,
+            movies,
             match_state,
             settings,
             saved_games,
@@ -198,10 +204,12 @@ pub(crate) fn hide_game_cursor(platform: &mut PlatformState) {
 /// The image for `frame` of `id` at the window's current size, made on its
 /// first use. `None` leaves this draw without a cursor and the next ones with
 /// the sprite.
-fn prepare_image(
+fn prepare_image<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &MatchState,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
@@ -213,6 +221,8 @@ fn prepare_image(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         settings,
         saved_games,

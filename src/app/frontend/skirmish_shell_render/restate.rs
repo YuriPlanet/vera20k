@@ -7,6 +7,8 @@
 //! ([`super::gui_paint`]), made current first every frame.
 
 use super::gui_paint::GuiStyle;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::restate::DIALOG;
 use crate::app::match_runtime::state::MatchState;
@@ -17,10 +19,12 @@ use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::ui::shell::restate::RestateControl;
 
-pub(crate) fn render_restate_shell(
+pub(crate) fn render_restate_shell<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -59,6 +63,8 @@ pub(crate) fn render_restate_shell(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         settings,
         saved_games,

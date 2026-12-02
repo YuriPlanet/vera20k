@@ -5,6 +5,9 @@
 //! shell in a second renderer. It waits for the production main-menu dispatcher
 //! to reach one ordinary steady frame, then records the final swapchain bytes.
 
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::shell_route::ShellRoute;
 use crate::util::time::{Duration, Instant};
 use std::ffi::OsString;
@@ -2831,6 +2834,8 @@ impl ShellCaptureSession {
         renderer: &RendererState,
         frontend: &FrontendState,
         maps: &Maps,
+        movie_player: &MoviePlayer<MovieReturn>,
+        movies: &MoviesPage,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -2843,6 +2848,8 @@ impl ShellCaptureSession {
                 platform,
                 renderer,
                 frontend,
+                movie_player,
+                movies,
                 match_state,
                 process_assets,
                 strings,
@@ -2913,6 +2920,8 @@ impl ShellCaptureSession {
         renderer: &RendererState,
         frontend: &FrontendState,
         maps: &Maps,
+        movie_player: &MoviePlayer<MovieReturn>,
+        movies: &MoviesPage,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -2948,6 +2957,8 @@ impl ShellCaptureSession {
             renderer,
             frontend,
             maps,
+            movie_player,
+            movies,
             match_state,
             process_assets,
             strings,
@@ -3120,6 +3131,8 @@ impl ShellCaptureSession {
         renderer: &RendererState,
         frontend: &FrontendState,
         maps: &Maps,
+        movies: &MoviesPage,
+        movie_player: &MoviePlayer<MovieReturn>,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -3224,6 +3237,8 @@ impl ShellCaptureSession {
                 renderer,
                 frontend,
                 maps,
+                movie_player,
+                movies,
                 match_state,
                 process_assets,
                 strings,
@@ -3254,6 +3269,7 @@ impl ShellCaptureSession {
                 platform,
                 renderer,
                 frontend,
+                movie_player,
                 match_state,
                 process_assets,
                 strings,

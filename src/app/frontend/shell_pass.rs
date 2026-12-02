@@ -2,6 +2,8 @@
 //! lookup, the owner-draw button label clip, the software cursor sprite and
 //! one RGB565-presented composition pass.
 
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -27,10 +29,12 @@ pub(crate) fn owner_draw_button_label_rect(rect: RectPx, pressed: bool) -> RectP
 
 /// The cursor a page draws. A message box over the page draws it above itself
 /// instead ([`top_software_cursor`]).
-pub(crate) fn software_cursor<'a>(
+pub(crate) fn software_cursor<'a, R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &'a mut MatchState,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
@@ -41,6 +45,8 @@ pub(crate) fn software_cursor<'a>(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         settings,
         saved_games,
@@ -52,6 +58,8 @@ pub(crate) fn software_cursor<'a>(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         settings,
         saved_games,
@@ -63,10 +71,12 @@ pub(crate) fn software_cursor<'a>(
 /// pointer minus the hotspot, sized to the current animation frame and grown
 /// with a fitted menu's art, drawn from the sequence's frame-0 texture. `None`
 /// without a software cursor.
-pub(crate) fn top_software_cursor<'a>(
+pub(crate) fn top_software_cursor<'a, R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &'a mut MatchState,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
@@ -101,6 +111,8 @@ pub(crate) fn top_software_cursor<'a>(
         platform,
         renderer,
         frontend,
+        movie_player,
+        movies,
         match_state,
         settings,
         saved_games,
