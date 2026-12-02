@@ -16,11 +16,21 @@
 //!   continuations the frame loop runs). Every other function takes the
 //!   owners or parts it uses. Later chains replace the per-file counts with
 //!   those entry points by name, each with its reason.
+//! - [`app_state_closures_are_pinned_per_file`]: the closures and callback
+//!   types that hand the whole client to code that runs later only fall: a
+//!   handler or a handler table takes the owners its handlers use, and what
+//!   stays is the deferred continuations (`ShellExitThen`) that rebuild
+//!   several owners at once, which the frame loop runs.
 //! - [`client_cells_are_pinned_per_file_with_a_reason`]: a `RefCell`,
 //!   `Cell`, `OnceCell`, `LazyCell`, `UnsafeCell` or `thread_local!` stays
 //!   only for a stated reason, and [`CELLS_TO_REMOVE`], the cells that only
 //!   get around a shared borrow of their owner or keep state out of it, is
 //!   empty.
+//! - [`client_statics_are_pinned_per_file_and_kind_with_a_reason`]: a
+//!   `static` stays only for a stated reason (immutable data built once, a
+//!   process input read once, a service the process has one of), and
+//!   [`STATICS_TO_REMOVE`], client state kept in a global instead of its
+//!   owner, is empty.
 //! - [`client_owner_slots_are_owner_types_or_pinned_open`]: every
 //!   non-private slot of the client's owner structs is an owner itself, its
 //!   fields private and its state changed through its operations, and
@@ -36,10 +46,10 @@ use std::path::Path;
 
 use super::shared_state::std_cell_uses;
 use super::{
-    ENGINE, FieldDecl, FnSpan, blank_comments_and_literals, closing, count_identifier, fn_at,
-    ident_before, impl_blocks, is_ident_byte, owner_type_verdict, production_files_in,
-    slot_base_type, source_files, strip_test_items, struct_definitions, test_gated_files,
-    trait_blocks, visibility_precedes,
+    CallKind, ENGINE, FieldDecl, FnSpan, blank_comments_and_literals, call_at, closing,
+    count_identifier, fn_at, ident_before, impl_blocks, is_ident_byte, owner_type_verdict,
+    production_files_in, slot_base_type, source_files, split_top_level, strip_test_items,
+    struct_definitions, test_gated_files, trait_blocks, visibility_precedes,
 };
 
 /// The client crate's (`vera20k`) sources under `src/`.
@@ -117,11 +127,7 @@ fn app_state_takers_are_pinned_per_file() {
     let names = standing_names(&files, &["AppState"], true);
     let mut found: BTreeMap<&str, (&str, Vec<(&str, usize)>)> = BTreeMap::new();
     for &(file, code) in &files {
-        let visible: Vec<&str> = visible(&names, file)
-            .into_iter()
-            .map(|stand| stand.name.as_str())
-            .collect();
-        let takers = app_state_takers(code, &visible);
+        let takers = app_state_takers(code, &visible_names(&names, file));
         if !takers.is_empty() {
             found.insert(file, (code, takers));
         }
@@ -130,31 +136,7 @@ fn app_state_takers_are_pinned_per_file() {
         APP_STATE_TAKERS.iter().map(|&(file, _)| file),
         "APP_STATE_TAKERS",
     );
-    let pinned: BTreeMap<&str, usize> = APP_STATE_TAKERS.iter().copied().collect();
-    let files: BTreeSet<&str> = found.keys().chain(pinned.keys()).copied().collect();
-    let mut changes = Vec::new();
-    let mut lines = Vec::new();
-    for file in files {
-        let pin = pinned.get(file).copied().unwrap_or(0);
-        let (count, list) = found
-            .get(file)
-            .map_or((0, String::new()), |(code, takers)| {
-                let list: Vec<String> = takers
-                    .iter()
-                    .map(|&(name, at)| format!("{name}:{}", line_of(code, at)))
-                    .collect();
-                (takers.len(), list.join(", "))
-            });
-        if count == pin {
-            continue;
-        }
-        changes.push(format!("{file}: {pin} -> {count} [{list}]"));
-        lines.push(if count == 0 {
-            format!("delete (\"{file}\", {pin}),")
-        } else {
-            format!("    (\"{file}\", {count}),")
-        });
-    }
+    let (changes, lines) = exact_pin_changes(&found, APP_STATE_TAKERS);
     let standing: Vec<String> = names
         .iter()
         .map(|stand| match stand.file {
@@ -302,6 +284,110 @@ const APP_STATE_TAKERS: &[(&str, usize)] = &[
     ("web/loop_wake.rs", 12),
 ];
 
+/// Closures and callback types that hand the whole client to code that runs
+/// later, by file, pinned exactly. What names `AppState` is what names it
+/// for [`APP_STATE_TAKERS`]: itself, an alias or rename of it, or a type that
+/// holds it. What counts:
+///
+/// - each `Fn`, `FnMut`, `FnOnce` or `fn` pointer type whose own parameters
+///   name it, wherever it is written: an alias (`type ShellExitThen =
+///   Box<dyn FnOnce(&mut AppState)>`), a parameter (`then: impl FnOnce(&mut
+///   AppState)`), a binding or a closure's parameter;
+/// - each closure with a parameter typed so (`|state: &mut AppState| ..`);
+/// - each other closure written where such a callback is expected: as the
+///   argument of a function, method, tuple struct or tuple variant whose
+///   parameter there is one or holds one (`then: ShellExitThen`), or in the
+///   value of a `let`, `const` or `static` typed so (a handler table),
+///   through `Box::new`, `Rc::new`, `Arc::new`, `Some`, `Ok`, `Err`,
+///   tuples, arrays and blocks. A closure in another closure's body counts
+///   only by where it is itself.
+///
+/// Calls find their function by its name. Closures are not followed into a
+/// parameter whose type is a generic bounded by such a callback, nor into a
+/// return value; the callback type written there counts.
+#[test]
+fn app_state_closures_are_pinned_per_file() {
+    let files = client_files();
+    let names = standing_names(&files, &["AppState"], true);
+    let callbacks = callback_names(&files, &names);
+    let slots = callback_slots(&files, &names, &callbacks);
+    let mut found: BTreeMap<&str, (&str, Vec<(&str, usize)>)> = BTreeMap::new();
+    for &(file, code) in &files {
+        let closures = app_state_closures(
+            code,
+            &visible_names(&names, file),
+            &visible_names(&callbacks, file),
+            &slots,
+        );
+        if !closures.is_empty() {
+            found.insert(file, (code, closures));
+        }
+    }
+    assert_sorted(
+        APP_STATE_CLOSURES.iter().map(|&(file, _)| file),
+        "APP_STATE_CLOSURES",
+    );
+    let (changes, lines) = exact_pin_changes(&found, APP_STATE_CLOSURES);
+    let callbacks: Vec<&str> = callbacks.iter().map(|stand| stand.name.as_str()).collect();
+    assert!(
+        changes.is_empty(),
+        "closures and callback types over AppState, through the callback names \
+         {callbacks:?}, by file (pinned -> found [kind:line]):\n{}\n\
+         More: new code hands the whole client to code that runs later. Give the handler \
+         a callback over the owners or parts it uses, or return what must happen as data \
+         for its caller to apply. Only a deferred continuation that rebuilds several owners \
+         at once, as the module doc of src/architecture_guards/client_owners.rs names them, \
+         may hold it.\n\
+         Fewer: lower the pin, so the ratchet keeps them out.\n\
+         Lines for APP_STATE_CLOSURES (sorted by file):\n{}",
+        changes.join("\n"),
+        lines.join("\n")
+    );
+}
+
+/// Each client file's count of closures and callback types over AppState.
+#[rustfmt::skip]
+const APP_STATE_CLOSURES: &[(&str, usize)] = &[
+    ("app/diagnostics/shell_capture/movies.rs", 8),
+    ("app/diagnostics/shell_capture/movies/lan.rs", 8),
+    ("app/diagnostics/shell_capture/movies/lan/live/battle.rs", 2),
+    ("app/diagnostics/shell_capture/movies/wol.rs", 3),
+    ("app/diagnostics/shell_capture/movies/wol/driver.rs", 6),
+    ("app/diagnostics/shell_capture/movies/wol/lobby.rs", 7),
+    ("app/diagnostics/shell_capture/movies/wol/my_info.rs", 1),
+    ("app/diagnostics/shell_capture/movies/wol/options.rs", 1),
+    ("app/diagnostics/shell_capture/movies/wol/pages.rs", 3),
+    ("app/diagnostics/shell_capture/movies/wol/test_service.rs", 3),
+    ("app/diagnostics/shell_capture/skirmish.rs", 3),
+    ("app/diagnostics/tactical_capture/map_observation/drive.rs", 3),
+    ("app/diagnostics/tactical_capture/map_observation/input.rs", 1),
+    ("app/frontend/shell_transition.rs", 1),
+    ("app/handler.rs", 30),
+    ("app/input/keyboard.rs", 1),
+    ("app/lan_service.rs", 1),
+    ("app/lan_service/online.rs", 1),
+    ("app/shell_campaign.rs", 2),
+    ("app/shell_lan.rs", 3),
+    ("app/shell_main_menu.rs", 9),
+    ("app/shell_menu.rs", 1),
+    ("app/shell_mods.rs", 1),
+    ("app/shell_movies_credits.rs", 7),
+    ("app/shell_network_setup/actions.rs", 1),
+    ("app/shell_network_setup/service.rs", 2),
+    ("app/shell_random_map.rs", 3),
+    ("app/shell_saved_games.rs", 1),
+    ("app/shell_skirmish.rs", 7),
+    ("app/shell_wol.rs", 16),
+    ("app/shell_wol/buddy.rs", 1),
+    ("app/shell_wol/lobby.rs", 5),
+    ("app/shell_wol/lobby/join.rs", 1),
+    ("app/shell_wol/login.rs", 1),
+    ("app/shell_wol/my_info.rs", 1),
+    ("app/shell_wol/options.rs", 4),
+    ("app/shell_wol/persona.rs", 3),
+    ("app/updater/mod.rs", 1),
+];
+
 /// The cell kinds the client keeps only with a reason.
 const CELL_KINDS: [&str; 6] = [
     "Cell",
@@ -320,57 +406,29 @@ const CELL_KINDS: [&str; 6] = [
 fn client_cells_are_pinned_per_file_with_a_reason() {
     let files = client_files();
     let names = standing_names(&files, &CELL_KINDS, false);
-    let mut found: BTreeMap<&str, BTreeMap<&str, usize>> = BTreeMap::new();
+    let mut found: BTreeMap<&str, (usize, String)> = BTreeMap::new();
     for &(file, code) in &files {
         let uses = cell_uses(code, &visible(&names, file));
         if !uses.is_empty() {
-            found.insert(file, uses);
+            found.insert(file, (uses.values().sum(), format!(" {uses:?}")));
         }
     }
-    let lists = [
-        ("KEPT_CELLS", KEPT_CELLS),
-        ("CELLS_TO_REMOVE", CELLS_TO_REMOVE),
-    ];
-    let mut pinned: BTreeMap<&str, (usize, &Why, &str)> = BTreeMap::new();
-    for (list, pins) in lists {
-        assert_sorted(pins.iter().map(|&(file, _, _)| file), list);
-        for (file, count, why) in pins {
-            let earlier = pinned.insert(*file, (*count, why, list));
-            assert!(earlier.is_none(), "{file} is pinned twice: keep one line");
-        }
-    }
-    let files: BTreeSet<&str> = found.keys().chain(pinned.keys()).copied().collect();
-    let mut changes = Vec::new();
-    let mut lines = Vec::new();
-    for file in files {
-        let uses = found.get(file);
-        let count: usize = uses.map_or(0, |uses| uses.values().sum());
-        let pin = pinned.get(file);
-        if count == pin.map_or(0, |&(pin, _, _)| pin) {
-            continue;
-        }
-        let by_kind = uses.map_or(String::new(), |uses| format!(" {uses:?}"));
-        match pin {
-            Some(&(pin, why, list)) => {
-                changes.push(format!(
-                    "{file}: {pin} -> {count}{by_kind} ({list}, {}: {})",
-                    why.0, why.1
-                ));
-                lines.push(if count == 0 {
-                    format!("delete from {list}: (\"{file}\", {pin}, {}),", why.0)
-                } else {
-                    format!("{list}: (\"{file}\", {count}, {}),", why.0)
-                });
-            }
-            None => {
-                changes.push(format!("{file}: 0 -> {count}{by_kind}"));
-                lines.push(format!(
-                    "KEPT_CELLS or CELLS_TO_REMOVE: (\"{file}\", {count}, WHY), \
-                     with WHY one of the reasons below those lists, or a new one"
-                ));
-            }
-        }
-    }
+    let kept: Vec<_> = KEPT_CELLS
+        .iter()
+        .map(|(file, count, why)| (*file, *count, why))
+        .collect();
+    let remove: Vec<_> = CELLS_TO_REMOVE
+        .iter()
+        .map(|(file, count, why)| (*file, *count, why))
+        .collect();
+    let (changes, lines) = reasoned_pin_changes(
+        &found,
+        [
+            ("KEPT_CELLS", kept.as_slice()),
+            ("CELLS_TO_REMOVE", remove.as_slice()),
+        ],
+        |file| format!("\"{file}\""),
+    );
     assert!(
         changes.is_empty(),
         "cell uses in the client, by file (pinned -> found):\n{}\n\
@@ -536,6 +594,194 @@ const GPU_RECOVERY: Why = Why(
     "GPU_RECOVERY",
     "the recovery's state is a thread-local instead of its owner's; the pending device, which \
      the browser's async GPU request shares by `Rc`, stays",
+);
+
+/// The kinds a client `static` is pinned by, besides `static mut` and
+/// `other`: the lazy and once cells, the locks, the channel ends and the
+/// atomics. Every atomic, and any type named `Atomic..` from any crate, is
+/// the one kind `Atomic*`.
+const STATIC_KINDS: [&str; 23] = [
+    "AtomicBool",
+    "AtomicI16",
+    "AtomicI32",
+    "AtomicI64",
+    "AtomicI8",
+    "AtomicIsize",
+    "AtomicPtr",
+    "AtomicU16",
+    "AtomicU32",
+    "AtomicU64",
+    "AtomicU8",
+    "AtomicUsize",
+    "Condvar",
+    "Lazy",
+    "LazyLock",
+    "Mutex",
+    "Once",
+    "OnceCell",
+    "OnceLock",
+    "Receiver",
+    "RwLock",
+    "Sender",
+    "SyncSender",
+];
+
+/// The client's `static` items, by file and kind, pinned exactly with a
+/// reason: every `static` in production text, `static mut` and those in a
+/// function or `macro_rules!` body included, but not those `thread_local!`
+/// declares, which the cell guard pins. A static's kind is the first name
+/// in its type that stands for one of [`STATIC_KINDS`] (itself, a type
+/// alias or a `use .. as` rename), `static mut` for a mutable static, and
+/// `other` for any other type: plain data, a foreign static, the global
+/// allocator.
+#[test]
+fn client_statics_are_pinned_per_file_and_kind_with_a_reason() {
+    let files = client_files();
+    let names = standing_names(&files, &STATIC_KINDS, false);
+    let mut statics: BTreeMap<(&str, &str), Vec<String>> = BTreeMap::new();
+    for &(file, code) in &files {
+        for (name, at, kind) in client_statics(code, &visible(&names, file)) {
+            statics
+                .entry((file, kind))
+                .or_default()
+                .push(format!("{name}:{}", line_of(code, at)));
+        }
+    }
+    let found = statics
+        .into_iter()
+        .map(|(key, list)| (key, (list.len(), format!(" [{}]", list.join(", ")))))
+        .collect();
+    let (changes, lines) = static_pin_changes(&found, KEPT_STATICS, STATICS_TO_REMOVE);
+    assert!(
+        changes.is_empty(),
+        "statics in the client, by file and kind (pinned -> found [name:line]):\n{}\n\
+         A static is state that no owner holds and any code can reach: give it to the owner \
+         that changes it, and pass that owner, or the value, to its readers. A static with a \
+         real reason (immutable data built once, a process input read once, a service the \
+         process has one of, such as the log or the panic hook, or the target of a callback \
+         with no receiver to reach an owner) is pinned in KEPT_STATICS with that reason; one \
+         that still has to move to its owner is pinned in STATICS_TO_REMOVE, with that owner \
+         in a comment. A count that fell needs its pin lowered, and a file and kind with none \
+         left leaves its list.\n\
+         Lines to paste (src/architecture_guards/client_owners.rs, sorted by file and kind):\n{}",
+        changes.join("\n"),
+        lines.join("\n")
+    );
+}
+
+/// Client statics that stay, by file and kind, with their reason.
+#[rustfmt::skip]
+const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
+    ("app/cncnet.rs", "OnceLock", 5, PROCESS_INPUT),
+    ("app/diagnostics/core_load.rs", "OnceLock", 1, PROCESS_INPUT),
+    ("app/diagnostics/core_load.rs", "other", 1, FFI_STATIC),
+    ("app/diagnostics/debug_overlays.rs", "Once", 1, LOG_ONCE),
+    ("app/diagnostics/tactical_capture/manifest.rs", "Atomic*", 1, SERIAL),
+    ("app/input/android_back.rs", "other", 1, NO_RECEIVER),
+    ("app/input/android_mouse.rs", "Mutex", 1, NO_RECEIVER),
+    ("app/input/chrome_input.rs", "Atomic*", 1, SERIAL),
+    ("app/input/cursor.rs", "OnceLock", 1, PROCESS_INPUT),
+    ("app/input/hotkeys/catalog.rs", "OnceLock", 1, BUILT_ONCE),
+    ("app/match_runtime/frame_pacer.rs", "OnceLock", 1, PROCESS_INPUT),
+    ("app/match_runtime/sim_host.rs", "OnceLock", 1, PROCESS_INPUT),
+    ("app/match_runtime/sim_tick.rs", "Atomic*", 1, LOG_ONCE),
+    ("app/persistence/mod.rs", "Atomic*", 1, SERIAL),
+    ("app/persistence/startup_backend.rs", "Atomic*", 1, PANIC_HOOK),
+    ("app/persistence/startup_backend.rs", "OnceLock", 2, PANIC_HOOK),
+    ("app/presentation/health_templates.rs", "LazyLock", 1, BUILT_ONCE),
+    ("app/presentation/instances/overlays.rs", "OnceLock", 1, PROCESS_INPUT),
+    ("app/presentation/render/build_instances.rs", "Once", 1, LOG_ONCE),
+    ("app/process_stats.rs", "OnceLock", 1, PROCESS_INPUT),
+    ("app/system_dialog.rs", "Atomic*", 2, PANIC_HOOK),
+    ("app/system_dialog.rs", "Mutex", 1, PANIC_HOOK),
+    ("app/system_dialog.rs", "OnceLock", 1, PANIC_HOOK),
+    ("asset_tools/canvas.rs", "OnceLock", 1, BUILT_ONCE),
+    ("audio/events.rs", "Once", 1, LOG_ONCE),
+    ("audio/theme.rs", "Mutex", 1, LOG_ONCE),
+    ("main.rs", "other", 1, FFI_STATIC),
+    ("render/batch.rs", "OnceLock", 1, PROCESS_INPUT),
+    ("render/cursor_atlas.rs", "Atomic*", 1, SERIAL),
+    ("render/gpu.rs", "Mutex", 1, PANIC_HOOK),
+    ("render/gpu.rs", "OnceLock", 1, PANIC_HOOK),
+    ("render/hd_switch.rs", "OnceLock", 2, PROCESS_INPUT),
+    ("render/overlay_assets.rs", "OnceLock", 2, PROCESS_INPUT),
+    ("render/overlay_atlas.rs", "OnceLock", 1, PROCESS_INPUT),
+    ("render/text_audit.rs", "LazyLock", 1, LOG_ONCE),
+    ("render/text_engine/fonts.rs", "other", 1, BUILT_ONCE),
+    ("render/text_engine/web_fonts.rs", "Atomic*", 1, NO_RECEIVER),
+    ("render/text_engine/web_fonts.rs", "LazyLock", 1, BUILT_ONCE),
+    ("render/text_engine/web_fonts.rs", "Mutex", 1, NO_RECEIVER),
+    ("render/text_engine/web_fonts.rs", "OnceLock", 1, NO_RECEIVER),
+    ("render/vxl_normals.rs", "other", 2, BUILT_ONCE),
+    ("render/vxl_raster.rs", "OnceLock", 1, BUILT_ONCE),
+    ("render/wave_geometry.rs", "OnceLock", 1, BUILT_ONCE),
+    ("touch_hud.rs", "LazyLock", 1, TOUCH_BRIDGE),
+    ("ui/match_layout.rs", "LazyLock", 2, BUILT_ONCE),
+    ("ui/shell/layout_data.rs", "OnceLock", 1, BUILT_ONCE),
+    ("ui/wol_account.rs", "Atomic*", 1, SERIAL),
+    ("web/sim_worker.rs", "OnceLock", 1, PANIC_HOOK),
+    ("web/sim_worker.rs", "other", 1, FFI_STATIC),
+];
+
+/// Client statics that hold state an owner should hold, each with that
+/// owner in a comment: a later chain gives each to it, until none is left.
+#[rustfmt::skip]
+const STATICS_TO_REMOVE: &[(&str, &str, usize, Why)] = &[
+    ("app/diagnostics/thread_load.rs", "Atomic*", 1, PLAY_STATE), // `SimHost`: the worker's time can come back with each job, for the performance panel
+    ("app/input/mac_pointer.rs", "Atomic*", 1, PLAY_STATE), // `PlatformState` (`OsPointer`)
+    ("app/quit_guard.rs", "Atomic*", 2, PLAY_STATE), // `PlatformState`: the key monitor's block can hold what it reads
+    ("app/restart.rs", "Atomic*", 1, PLAY_STATE), // the frame loop's exit, handed to `entry::finish`
+    ("i18n/mod.rs", "Atomic*", 3, PLAY_STATE), // `Strings`
+    ("i18n/mod.rs", "LazyLock", 1, PLAY_STATE), // `Strings`
+    ("render/hd_art.rs", "Atomic*", 2, OWNER_COPY), // ACTIVE: `PersistenceState` (the Options' HD art); PACK_AVAILABLE: `ProcessAssets` (the mod folder)
+    ("render/locomotor_visual.rs", "Atomic*", 1, OWNER_COPY), // `PlatformState` (`GameConfig`'s `[graphics]`)
+    ("render/vxl_raster.rs", "Atomic*", 2, OWNER_COPY), // `RendererState` (`hd_art_zoom` and the camera's zoom)
+];
+
+// Reasons to keep a static.
+const BUILT_ONCE: Why = Why(
+    "BUILT_ONCE",
+    "immutable data built once from code or from files the build bundles: a table, a parsed \
+     built-in file, compiled-in bytes",
+);
+const PROCESS_INPUT: Why = Why(
+    "PROCESS_INPUT",
+    "read once from what the process starts with and never changed after: an environment \
+     switch, the page's launch setting, the core count, an OS handle, a clock's origin",
+);
+const SERIAL: Why = Why(
+    "SERIAL",
+    "a process-unique serial that only tells things apart; never saved, hashed or compared \
+     across runs",
+);
+const LOG_ONCE: Why = Why(
+    "LOG_ONCE",
+    "keeps a warning or diagnostic from repeating in the log, process-wide as the log is",
+);
+const PANIC_HOOK: Why = Why(
+    "PANIC_HOOK",
+    "the panic hook, or the driver's device-loss callback, reads it: neither has a receiver \
+     to reach an owner, and the hook runs on whichever thread panicked",
+);
+const NO_RECEIVER: Why = Why(
+    "NO_RECEIVER",
+    "filled from outside the frame loop by calls with no receiver to reach an owner: the \
+     Android activity's, and the browser's fetch callbacks",
+);
+const FFI_STATIC: Why = Why(
+    "FFI_STATIC",
+    "a static that Rust or a foreign interface requires: the global allocator, a static the \
+     OS or the page defines",
+);
+// Reasons to remove one.
+const OWNER_COPY: Why = Why(
+    "OWNER_COPY",
+    "a copy of an owner's state (a setting, the mod in use, the frame's HD switches) kept in \
+     a global because its readers do not hold that owner: pass them the value or the owner",
+);
+const PLAY_STATE: Why = Why(
+    "PLAY_STATE",
+    "client state that play changes, kept in a global instead of in its owner",
 );
 
 /// The client's owner structs whose slots are scanned, by file: AppState's
@@ -989,6 +1235,120 @@ fn assert_sorted<K: Ord + std::fmt::Debug>(keys: impl IntoIterator<Item = K>, li
     }
 }
 
+/// What a scan found in each file, as (text, its finds as (label, offset)),
+/// against exact pins by file: (each changed file with its pin, its count
+/// and its finds as `label:line`; the lines to paste).
+fn exact_pin_changes(
+    found: &BTreeMap<&str, (&str, Vec<(&str, usize)>)>,
+    pins: &[(&str, usize)],
+) -> (Vec<String>, Vec<String>) {
+    let pinned: BTreeMap<&str, usize> = pins.iter().copied().collect();
+    let files: BTreeSet<&str> = found.keys().chain(pinned.keys()).copied().collect();
+    let mut changes = Vec::new();
+    let mut lines = Vec::new();
+    for file in files {
+        let pin = pinned.get(file).copied().unwrap_or(0);
+        let (count, list) = found.get(file).map_or((0, String::new()), |(code, finds)| {
+            let list: Vec<String> = finds
+                .iter()
+                .map(|&(label, at)| format!("{label}:{}", line_of(code, at)))
+                .collect();
+            (finds.len(), list.join(", "))
+        });
+        if count == pin {
+            continue;
+        }
+        changes.push(format!("{file}: {pin} -> {count} [{list}]"));
+        lines.push(if count == 0 {
+            format!("delete (\"{file}\", {pin}),")
+        } else {
+            format!("    (\"{file}\", {count}),")
+        });
+    }
+    (changes, lines)
+}
+
+/// What a scan found by key (a file, or a file and kind), as its count and
+/// what to show for it, against the two lists of pins with a reason that
+/// `lists` names (a key pinned in one): (each changed key with its pin and
+/// what was found; the lines to paste). `fields` spells a key as its pin
+/// line starts.
+fn reasoned_pin_changes<K: Copy + Ord + std::fmt::Debug>(
+    found: &BTreeMap<K, (usize, String)>,
+    lists: [(&str, &[(K, usize, &Why)]); 2],
+    fields: impl Fn(K) -> String,
+) -> (Vec<String>, Vec<String>) {
+    let mut pinned: BTreeMap<K, (usize, &Why, &str)> = BTreeMap::new();
+    for (list, pins) in lists {
+        assert_sorted(pins.iter().map(|&(key, _, _)| key), list);
+        for &(key, count, why) in pins {
+            let earlier = pinned.insert(key, (count, why, list));
+            assert!(
+                earlier.is_none(),
+                "{} is pinned twice: keep one line",
+                fields(key)
+            );
+        }
+    }
+    let keys: BTreeSet<K> = found.keys().chain(pinned.keys()).copied().collect();
+    let mut changes = Vec::new();
+    let mut lines = Vec::new();
+    for key in keys {
+        let (count, what) = found
+            .get(&key)
+            .map_or((0, ""), |(count, what)| (*count, what.as_str()));
+        let named = fields(key);
+        match pinned.get(&key) {
+            Some(&(pin, _, _)) if pin == count => {}
+            Some(&(pin, why, list)) => {
+                changes.push(format!(
+                    "{named}: {pin} -> {count}{what} ({list}, {}: {})",
+                    why.0, why.1
+                ));
+                lines.push(if count == 0 {
+                    format!("delete from {list}: ({named}, {pin}, {}),", why.0)
+                } else {
+                    format!("{list}: ({named}, {count}, {}),", why.0)
+                });
+            }
+            None => {
+                changes.push(format!("{named}: 0 -> {count}{what}"));
+                lines.push(format!(
+                    "{} or {}: ({named}, {count}, WHY), with WHY one of the reasons below those \
+                     lists, or a new one",
+                    lists[0].0, lists[1].0
+                ));
+            }
+        }
+    }
+    (changes, lines)
+}
+
+/// [`reasoned_pin_changes`] for statics found by file and kind, against pin
+/// lists shaped as [`KEPT_STATICS`] and [`STATICS_TO_REMOVE`] are.
+fn static_pin_changes(
+    found: &BTreeMap<(&'static str, &'static str), (usize, String)>,
+    kept: &[(&'static str, &'static str, usize, Why)],
+    remove: &[(&'static str, &'static str, usize, Why)],
+) -> (Vec<String>, Vec<String>) {
+    let kept: Vec<_> = kept
+        .iter()
+        .map(|(file, kind, count, why)| ((*file, *kind), *count, why))
+        .collect();
+    let remove: Vec<_> = remove
+        .iter()
+        .map(|(file, kind, count, why)| ((*file, *kind), *count, why))
+        .collect();
+    reasoned_pin_changes(
+        found,
+        [
+            ("KEPT_STATICS", kept.as_slice()),
+            ("STATICS_TO_REMOVE", remove.as_slice()),
+        ],
+        |(file, kind)| format!("\"{file}\", \"{kind}\""),
+    )
+}
+
 /// A name that stands for a scanned type: the type itself, a type alias or
 /// `use .. as` rename of it, or, for `AppState`, a type that holds it.
 struct Stand<'a> {
@@ -1008,7 +1368,7 @@ fn standing_names<'a>(
     targets: &[&'static str],
     holders: bool,
 ) -> Vec<Stand<'a>> {
-    let mut names: Vec<Stand<'a>> = targets
+    let seeds = targets
         .iter()
         .map(|&target| Stand {
             name: target.to_string(),
@@ -1016,6 +1376,38 @@ fn standing_names<'a>(
             file: None,
         })
         .collect();
+    followed_names(files, seeds, holders, |_, text, known| {
+        let text = without_callbacks(text);
+        known
+            .iter()
+            .find(|stand| !uses_of(&text, &stand.name).is_empty())
+            .map(|stand| stand.target)
+    })
+}
+
+/// Every name that stands for a callback over the whole client in `files`,
+/// `app_state` being the names that stand for `AppState`: a type alias
+/// whose type is or holds such a callback ([`is_callback_type`]), and a
+/// `use .. as` rename of one, followed as [`standing_names`] follows names.
+fn callback_names<'a>(files: &[(&'a str, &'a str)], app_state: &[Stand<'a>]) -> Vec<Stand<'a>> {
+    followed_names(files, Vec::new(), false, |file, text, known| {
+        let known: Vec<&str> = known.iter().map(|stand| stand.name.as_str()).collect();
+        is_callback_type(text, &visible_names(app_state, file), &known).then_some("callback")
+    })
+}
+
+/// `seeds` and every name in `files` that stands for one of their targets,
+/// until none is new: a type alias whose type `stands_for` (given the file,
+/// the type and the names known there) gives a target, a `use .. as` rename
+/// of a known name, and with `holders`, a struct or enum whose body
+/// `stands_for` gives one.
+fn followed_names<'a>(
+    files: &[(&'a str, &'a str)],
+    seeds: Vec<Stand<'a>>,
+    holders: bool,
+    stands_for: impl Fn(&str, &str, &[&Stand<'a>]) -> Option<&'static str>,
+) -> Vec<Stand<'a>> {
+    let mut names = seeds;
     let declarations: Vec<_> = files
         .iter()
         .map(|&(file, code)| {
@@ -1032,16 +1424,9 @@ fn standing_names<'a>(
         for (file, code, aliases, renames, items) in &declarations {
             let (file, code) = (*file, *code);
             let visible = visible(&names, file);
-            let named = |text: &str| {
-                let text = without_callbacks(text);
-                visible
-                    .iter()
-                    .find(|stand| !uses_of(&text, &stand.name).is_empty())
-                    .map(|stand| stand.target)
-            };
             let scope = |at: usize| (!visibility_precedes(code, at)).then_some(file);
             for &(name, at, aliased) in aliases.iter().chain(items) {
-                if let Some(target) = named(aliased) {
+                if let Some(target) = stands_for(file, aliased, &visible) {
                     new.push(Stand {
                         name: name.to_string(),
                         target,
@@ -1082,6 +1467,14 @@ fn visible<'n, 'a>(names: &'n [Stand<'a>], file: &str) -> Vec<&'n Stand<'a>> {
     names
         .iter()
         .filter(|stand| stand.file.is_none_or(|own| own == file))
+        .collect()
+}
+
+/// The names in `names` that `file` can use, as text.
+fn visible_names<'n>(names: &'n [Stand<'_>], file: &str) -> Vec<&'n str> {
+    visible(names, file)
+        .into_iter()
+        .map(|stand| stand.name.as_str())
         .collect()
 }
 
@@ -1170,29 +1563,67 @@ fn header_end(code: &str, from: usize) -> usize {
 /// `FnOnce` and `fn` pointer types blanked: a callback is handed what it
 /// names later, by whoever calls it.
 fn without_callbacks(text: &str) -> String {
-    let bytes = text.as_bytes();
     let mut blank = vec![false; text.len()];
-    for keyword in ["Fn", "FnMut", "FnOnce", "fn"] {
-        for at in identifier_positions(text, keyword) {
-            let after = &text[at + keyword.len()..];
-            let open = text.len() - after.trim_start().len();
-            if bytes.get(open) != Some(&b'(') {
-                continue;
-            }
-            let Some(close) = closing(text, open, b'(', b')') else {
-                continue;
-            };
-            let mut end = close + 1;
-            let rest = text[end..].trim_start();
-            if rest.starts_with("->") {
-                end = type_end(text, text.len() - rest.len() + 2);
-            }
-            blank[at..end].fill(true);
+    for (at, _, close) in callback_signatures(text) {
+        let mut end = close + 1;
+        let rest = text[end..].trim_start();
+        if rest.starts_with("->") {
+            end = type_end(text, text.len() - rest.len() + 2);
         }
+        blank[at..end].fill(true);
     }
     text.char_indices()
         .map(|(at, c)| if blank[at] { ' ' } else { c })
         .collect()
+}
+
+/// The `Fn`, `FnMut`, `FnOnce` and `fn` pointer signatures in `text`, in
+/// order: the offsets of the keyword and of the parentheses around its
+/// arguments.
+fn callback_signatures(text: &str) -> Vec<(usize, usize, usize)> {
+    let mut out = Vec::new();
+    for keyword in ["Fn", "FnMut", "FnOnce", "fn"] {
+        for at in identifier_positions(text, keyword) {
+            let after = text[at + keyword.len()..].trim_start();
+            let open = text.len() - after.len();
+            if !after.starts_with('(') {
+                continue;
+            }
+            if let Some(close) = closing(text, open, b'(', b')') {
+                out.push((at, open, close));
+            }
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
+/// Where each callback signature in `text` starts whose own arguments name
+/// one of `names`; a callback among its arguments does not make it one.
+fn callbacks_over(text: &str, names: &[&str]) -> Vec<usize> {
+    callback_signatures(text)
+        .into_iter()
+        .filter(|&(_, open, close)| {
+            let arguments = without_callbacks(&text[open + 1..close]);
+            names
+                .iter()
+                .any(|name| count_identifier(&arguments, name) > 0)
+        })
+        .map(|(at, _, _)| at)
+        .collect()
+}
+
+/// Whether type text `ty` is or holds a callback over one of `names`: a
+/// signature whose own arguments name one, or a name in `callbacks`
+/// outside any signature's arguments.
+fn is_callback_type(ty: &str, names: &[&str], callbacks: &[&str]) -> bool {
+    if !callbacks_over(ty, names).is_empty() {
+        return true;
+    }
+    let plain = without_callbacks(ty);
+    callbacks
+        .iter()
+        .any(|name| count_identifier(&plain, name) > 0)
 }
 
 /// The byte offset of the `{` of the innermost brace block around `at`.
@@ -1391,6 +1822,442 @@ fn declares(code: &str, at: usize) -> bool {
     })
 }
 
+/// The `static` items in production text `code`, but those `thread_local!`
+/// declares: (name, offset of `static`, kind), the kind as
+/// [`client_statics_are_pinned_per_file_and_kind_with_a_reason`] reads it,
+/// with `kinds` the names that stand for [`STATIC_KINDS`]. A static whose
+/// name and type do not read so counts as `?`, of kind `other`.
+fn client_statics<'c>(code: &'c str, kinds: &[&Stand<'_>]) -> Vec<(&'c str, usize, &'static str)> {
+    let thread_locals: Vec<(usize, usize)> = identifier_positions(code, "thread_local")
+        .into_iter()
+        .filter_map(|at| {
+            let body = code[at + "thread_local".len()..]
+                .strip_prefix('!')?
+                .trim_start();
+            let open = code.len() - body.len();
+            let close = match body.bytes().next()? {
+                b'{' => b'}',
+                b'(' => b')',
+                b'[' => b']',
+                _ => return None,
+            };
+            Some((open, closing(code, open, code.as_bytes()[open], close)?))
+        })
+        .collect();
+    identifier_positions(code, "static")
+        .into_iter()
+        .filter(|&at| {
+            (at == 0 || code.as_bytes()[at - 1] != b'\'')
+                && !thread_locals
+                    .iter()
+                    .any(|&(open, close)| open < at && at < close)
+        })
+        .map(|at| match typed_binding(code, at + "static".len()) {
+            Some((true, name, _)) => (name, at, "static mut"),
+            Some((false, name, (start, end))) => (name, at, static_kind(&code[start..end], kinds)),
+            None => ("?", at, "other"),
+        })
+        .collect()
+}
+
+/// The kind of a static of type `ty`: the first name in it that stands for
+/// one of [`STATIC_KINDS`] by `kinds`, every atomic as `Atomic*`, else
+/// `other`.
+fn static_kind(ty: &str, kinds: &[&Stand<'_>]) -> &'static str {
+    ty.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .find_map(|word| {
+            if word.starts_with("Atomic") {
+                return Some("Atomic*");
+            }
+            let target = kinds.iter().find(|stand| stand.name == word)?.target;
+            Some(if target.starts_with("Atomic") {
+                "Atomic*"
+            } else {
+                target
+            })
+        })
+        .unwrap_or("other")
+}
+
+/// The binding that a `let`, `const` or `static` keyword ending at `from`
+/// in `code` declares, when it is a name with a type: (whether it is `mut`,
+/// its name, where its type starts and ends).
+fn typed_binding(code: &str, from: usize) -> Option<(bool, &str, (usize, usize))> {
+    let (start, mut name) = identifier_at(code, from)?;
+    let mutable = name == "mut";
+    let mut end = start + name.len();
+    if mutable {
+        let (start, after) = identifier_at(code, end)?;
+        (name, end) = (after, start + after.len());
+    }
+    let ty = code[end..].trim_start().strip_prefix(':')?;
+    if ty.starts_with(':') {
+        return None;
+    }
+    let start = code.len() - ty.len();
+    Some((mutable, name, (start, type_end(code, start))))
+}
+
+/// Where the expression that starts at `from` in `code` ends: at one of
+/// `stops` outside brackets, or before the bracket that closes around it.
+fn expression_end(code: &str, from: usize, stops: &[u8]) -> usize {
+    let mut depth = 0usize;
+    for (offset, b) in code[from..].bytes().enumerate() {
+        match b {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' if depth == 0 => return from + offset,
+            b')' | b']' | b'}' => depth -= 1,
+            _ if depth == 0 && stops.contains(&b) => return from + offset,
+            _ => {}
+        }
+    }
+    code.len()
+}
+
+/// What in production text `code` hands the whole client to code that runs
+/// later, as [`app_state_closures_are_pinned_per_file`] counts it, with
+/// `names` standing for `AppState`, `callbacks` for a callback over it and
+/// `slots` the parameters that take one: each callback type as `callback`
+/// and each closure as `closure`, with its offset, in order.
+fn app_state_closures(
+    code: &str,
+    names: &[&str],
+    callbacks: &[&str],
+    slots: &BTreeMap<&str, Vec<(usize, bool)>>,
+) -> Vec<(&'static str, usize)> {
+    let mut out: Vec<(&'static str, usize)> = callbacks_over(code, names)
+        .into_iter()
+        .map(|at| ("callback", at))
+        .collect();
+    let (closures, parents) = closures(code);
+    let bindings = callback_bindings(code, names, callbacks);
+    for closure in &closures {
+        let params = without_callbacks(closure.params);
+        if names.iter().any(|name| count_identifier(&params, name) > 0)
+            || expects_callback(code, closure, &parents, &bindings, slots)
+        {
+            out.push(("closure", closure.at));
+        }
+    }
+    out.sort_unstable_by_key(|&(_, at)| at);
+    out
+}
+
+/// The parameters that take a callback over the whole client, by the name
+/// a call uses: each `fn`'s, with whether the `fn` takes `self` (a method
+/// call passes it before the arguments), and each tuple struct's and tuple
+/// variant's fields, as (index, takes `self`). `names` stand for
+/// `AppState`, and `callbacks` for a callback over it.
+fn callback_slots<'a>(
+    files: &[(&'a str, &'a str)],
+    names: &[Stand<'a>],
+    callbacks: &[Stand<'a>],
+) -> BTreeMap<&'a str, Vec<(usize, bool)>> {
+    let mut slots: BTreeMap<&'a str, Vec<(usize, bool)>> = BTreeMap::new();
+    for &(file, code) in files {
+        let (names, callbacks) = (visible_names(names, file), visible_names(callbacks, file));
+        let mut add = |name: &'a str, types: Vec<&str>, takes_self: bool| {
+            for (index, ty) in types.into_iter().enumerate() {
+                if is_callback_type(ty, &names, &callbacks) {
+                    slots.entry(name).or_default().push((index, takes_self));
+                }
+            }
+        };
+        for at in identifier_positions(code, "fn") {
+            let Some(span) = fn_at(code, at) else {
+                continue;
+            };
+            let params = split_top_level(span.params);
+            let takes_self = params.first().is_some_and(|first| {
+                first
+                    .split(':')
+                    .next()
+                    .is_some_and(|pattern| count_identifier(pattern, "self") > 0)
+            });
+            let types = params
+                .iter()
+                .map(|param| param.split_once(':').map_or("", |(_, ty)| ty))
+                .collect();
+            add(span.name, types, takes_self);
+        }
+        for (name, fields) in tuple_fields(code) {
+            add(name, fields, false);
+        }
+    }
+    slots
+}
+
+/// The field types of each tuple struct and tuple variant in `code`, by the
+/// name a call constructs it by.
+fn tuple_fields(code: &str) -> Vec<(&str, Vec<&str>)> {
+    let mut out = Vec::new();
+    for (name, at, body) in type_items(code) {
+        if body.is_empty() {
+            continue;
+        }
+        if code.as_bytes()[offset_in(code, body) - 1] == b'(' {
+            out.push((name, split_top_level(body)));
+        } else if code[at..].starts_with("enum") {
+            for variant in split_top_level(body) {
+                let variant = without_attributes(variant);
+                let Some((start, name)) = identifier_at(variant, 0) else {
+                    continue;
+                };
+                let fields = variant[start + name.len()..].trim_start();
+                if fields.starts_with('(') {
+                    if let Some(close) = closing(fields, 0, b'(', b')') {
+                        out.push((name, split_top_level(&fields[1..close])));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `text` after its leading attributes.
+fn without_attributes(text: &str) -> &str {
+    let mut rest = text.trim_start();
+    while rest.starts_with("#[") {
+        let Some(close) = closing(rest, 1, b'[', b']') else {
+            break;
+        };
+        rest = rest[close + 1..].trim_start();
+    }
+    rest
+}
+
+/// The values of the `let`, `const` and `static` bindings in `code` typed
+/// as a callback over one of `names` or as a type that holds one (a handler
+/// table): where each starts and ends.
+fn callback_bindings(code: &str, names: &[&str], callbacks: &[&str]) -> Vec<(usize, usize)> {
+    ["const", "let", "static"]
+        .into_iter()
+        .flat_map(|keyword| {
+            identifier_positions(code, keyword)
+                .into_iter()
+                .map(move |at| at + keyword.len())
+        })
+        .filter_map(|from| {
+            let (_, _, (start, end)) = typed_binding(code, from)?;
+            (code.as_bytes().get(end) == Some(&b'=')
+                && is_callback_type(&code[start..end], names, callbacks))
+            .then(|| (end + 1, expression_end(code, end + 1, b";")))
+        })
+        .collect()
+}
+
+/// A closure with parameters in blanked `code`.
+struct Closure<'c> {
+    /// The offset of the `|` that opens its parameters.
+    at: usize,
+    params: &'c str,
+    /// The bracket around it.
+    around: Option<usize>,
+    /// Where the body of the innermost closure around it starts.
+    inside: Option<usize>,
+}
+
+/// The closures with parameters in blanked `code`, and each `(`, `[` and
+/// `{` with the bracket around it, both in order.
+fn closures(code: &str) -> (Vec<Closure<'_>>, Vec<(usize, Option<usize>)>) {
+    let bytes = code.as_bytes();
+    let mut found = Vec::new();
+    let mut parents = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
+    let mut bodies: Vec<(usize, usize)> = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'(' | b'[' | b'{' => {
+                parents.push((at, open.last().copied()));
+                open.push(at);
+            }
+            b')' | b']' | b'}' => {
+                open.pop();
+            }
+            b'|' if opens_closure(code, at) => {
+                if let Some(end) = params_end(code, at + 1) {
+                    while bodies.last().is_some_and(|&(_, stop)| stop <= at) {
+                        bodies.pop();
+                    }
+                    found.push(Closure {
+                        at,
+                        params: &code[at + 1..end],
+                        around: open.last().copied(),
+                        inside: bodies.last().map(|&(start, _)| start),
+                    });
+                    bodies.push(closure_body(code, end + 1));
+                    at = end;
+                }
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    (found, parents)
+}
+
+/// Whether the `|` at `at` in blanked `code` opens a closure's parameters:
+/// it starts an operand (after an opening bracket, a separator, `=`, a match
+/// arm's `=>`, an attribute, `&`, `move`, `mut` or `return`), rather than
+/// being the operator of an `|` or `||`.
+fn opens_closure(code: &str, at: usize) -> bool {
+    let bytes = code.as_bytes();
+    if bytes.get(at + 1) == Some(&b'|') || (at > 0 && bytes[at - 1] == b'|') {
+        return false;
+    }
+    let head = code[..at].trim_end();
+    match head.as_bytes().last() {
+        Some(b'(' | b'[' | b'{' | b',' | b';' | b'&') => true,
+        Some(b'>') => head.ends_with("=>"),
+        Some(b'=') => !["==", "!=", "<=", ">="]
+            .iter()
+            .any(|operator| head.ends_with(operator)),
+        Some(b':') => !head.ends_with("::"),
+        Some(b']') => {
+            let mut depth = 0usize;
+            head.bytes()
+                .enumerate()
+                .rev()
+                .find(|&(_, b)| {
+                    match b {
+                        b']' => depth += 1,
+                        b'[' => depth -= 1,
+                        _ => {}
+                    }
+                    depth == 0
+                })
+                .is_some_and(|(open, _)| head[..open].ends_with('#'))
+        }
+        _ => ident_before(head, head.len())
+            .is_some_and(|word| ["move", "mut", "return"].contains(&word)),
+    }
+}
+
+/// The offset of the `|` that closes closure parameters starting at `from`
+/// in `code`, outside brackets.
+fn params_end(code: &str, from: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut prev = 0u8;
+    for (offset, b) in code[from..].bytes().enumerate() {
+        match b {
+            b'(' | b'[' | b'{' | b'<' => depth += 1,
+            b'>' if prev == b'-' => {}
+            b')' | b']' | b'}' | b'>' => depth = depth.checked_sub(1)?,
+            b'|' if depth == 0 => return Some(from + offset),
+            _ => {}
+        }
+        prev = b;
+    }
+    None
+}
+
+/// Where the body of a closure whose parameters close before `from` in
+/// `code` starts and ends: a block, after any return type, or an
+/// expression up to the `,` or `;` after it.
+fn closure_body(code: &str, from: usize) -> (usize, usize) {
+    let rest = code[from..].trim_start();
+    let start = code.len() - rest.len();
+    if rest.starts_with("->") || rest.starts_with('{') {
+        if let Some(open) = rest.find('{').map(|open| start + open) {
+            let end = closing(code, open, b'{', b'}').map_or(code.len(), |close| close + 1);
+            return (open, end);
+        }
+    }
+    (start, expression_end(code, start, b",;"))
+}
+
+/// The bracket around the bracket that opens at `open`, from the list
+/// [`closures`] makes.
+fn parent_of(parents: &[(usize, Option<usize>)], open: usize) -> Option<usize> {
+    let index = parents.binary_search_by_key(&open, |&(at, _)| at).ok()?;
+    parents[index].1
+}
+
+/// Whether `closure` in `code` is written where a callback over the whole
+/// client is expected. Out from it through `Box::new`, `Rc::new`,
+/// `Arc::new`, `Some`, `Ok`, `Err`, tuples, arrays and blocks, it is the
+/// argument of a call whose parameter there is in `slots`, or it is within
+/// one of the binding values in `bindings`. Any other call, an index or the
+/// body of a closure around it ends the walk.
+fn expects_callback(
+    code: &str,
+    closure: &Closure<'_>,
+    parents: &[(usize, Option<usize>)],
+    bindings: &[(usize, usize)],
+    slots: &BTreeMap<&str, Vec<(usize, bool)>>,
+) -> bool {
+    let value = bindings
+        .iter()
+        .filter(|&&(start, end)| start <= closure.at && closure.at < end)
+        .map(|&(start, _)| start)
+        .max();
+    let (mut inner, mut around) = (closure.at, closure.around);
+    while let Some(open) = around {
+        if closure.inside.is_some_and(|body| open <= body) {
+            return false;
+        }
+        if value.is_some_and(|start| open < start) {
+            return true;
+        }
+        match code.as_bytes()[open] {
+            b'(' => {
+                let keywords = ["break", "if", "in", "let", "match", "return", "while"];
+                if let Some(call) =
+                    call_at(code, open).filter(|call| !keywords.contains(&call.name.as_str()))
+                {
+                    let wraps = match &call.kind {
+                        CallKind::Assoc(ty) if call.name == "new" => {
+                            ["Arc", "Box", "Rc"].contains(&ty.as_str())
+                        }
+                        _ => ["Err", "Ok", "Some"].contains(&call.name.as_str()),
+                    };
+                    if !wraps {
+                        let index = argument_index(&code[open + 1..inner]);
+                        let receiver = usize::from(call.kind == CallKind::Method);
+                        return slots.get(call.name.as_str()).is_some_and(|params| {
+                            params.iter().any(|&(param, takes_self)| {
+                                param == index + receiver * usize::from(takes_self)
+                            })
+                        });
+                    }
+                }
+            }
+            b'[' if is_index(code, open) => return false,
+            _ => {}
+        }
+        inner = open;
+        around = parent_of(parents, open);
+    }
+    false
+}
+
+/// Whether the `[` at `open` in `code` indexes what precedes it, rather than
+/// opening an array.
+fn is_index(code: &str, open: usize) -> bool {
+    let head = code[..open].trim_end();
+    head.ends_with(|c: char| c.is_ascii_alphanumeric() || "_)]?".contains(c))
+        && ident_before(head, head.len())
+            .is_none_or(|word| !["in", "mut", "return"].contains(&word))
+}
+
+/// Which argument `before`, an argument list from its `(` up to that
+/// argument, ends in: its count of commas outside brackets.
+fn argument_index(before: &str) -> usize {
+    let mut depth = 0usize;
+    let mut index = 0;
+    for b in before.bytes() {
+        match b {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => index += 1,
+            _ => {}
+        }
+    }
+    index
+}
+
 #[test]
 fn app_state_scan_counts_evading_spellings() {
     let source = r#"
@@ -1554,4 +2421,148 @@ pub(crate) enum Mode { Plain, Fancy }
         .map(|(field, _)| field)
         .collect();
     assert_eq!(open, ["open", "raw", "mode", "memo", "debug"]);
+}
+
+#[test]
+fn static_scan_reads_kinds_through_aliases_and_skips_thread_locals() {
+    let source = r#"
+use std::sync::Mutex as Lock;
+use std::sync::atomic::{AtomicBool, AtomicU64 as Counter};
+type Table = std::sync::OnceLock<Vec<u8>>;
+static FLAG: AtomicBool = AtomicBool::new(false);
+static COUNT: Counter = Counter::new(0);
+pub(crate) static LOCKED: Lock<Vec<u8>> = Lock::new(Vec::new());
+static TABLE: Table = Table::new();
+static PAIRS: [(&str, std::sync::OnceLock<u8>); 1] = [("a", std::sync::OnceLock::new())];
+static FLOAT: atomic_float::AtomicF32 = atomic_float::AtomicF32::new(0.0);
+static mut RAW: u8 = 0;
+static NAME: &'static str = "vera";
+extern "C" { static environ: *const *const u8; }
+fn local(text: &'static str) { static ONCE: std::sync::Once = std::sync::Once::new(); }
+thread_local! { static SCRATCH: Vec<u8> = Vec::new(); }
+// static COMMENTED: u8 = 0;
+#[cfg(test)]
+static FIXTURE: u8 = 0;
+#[cfg(target_os = "android")]
+static QUEUE: Lock<Vec<u8>> = Lock::new(Vec::new());
+"#;
+    let production = strip_test_items(source, &blank_comments_and_literals(source));
+    let files = [("app/scan.rs", production.as_str())];
+    let names = standing_names(&files, &STATIC_KINDS, false);
+    let found: Vec<(&str, &str)> = client_statics(&production, &visible(&names, "app/scan.rs"))
+        .into_iter()
+        .map(|(name, _, kind)| (name, kind))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("FLAG", "Atomic*"),
+            ("COUNT", "Atomic*"),
+            ("LOCKED", "Mutex"),
+            ("TABLE", "OnceLock"),
+            ("PAIRS", "OnceLock"),
+            ("FLOAT", "Atomic*"),
+            ("RAW", "static mut"),
+            ("NAME", "other"),
+            ("environ", "other"),
+            ("ONCE", "Once"),
+            ("QUEUE", "Mutex"),
+        ],
+        "{production}"
+    );
+}
+
+#[test]
+fn static_pins_flag_new_and_stale_statics() {
+    let found = BTreeMap::from([
+        (("app/kept.rs", "OnceLock"), (2, " [A:3, B:4]".to_string())),
+        (("app/new.rs", "Mutex"), (1, " [QUEUE:7]".to_string())),
+    ]);
+    let kept = [
+        ("app/kept.rs", "OnceLock", 2, BUILT_ONCE),
+        ("app/stale.rs", "Atomic*", 1, SERIAL),
+    ];
+    let (_, lines) = static_pin_changes(&found, &kept, &[]);
+    assert_eq!(
+        lines,
+        [
+            "KEPT_STATICS or STATICS_TO_REMOVE: (\"app/new.rs\", \"Mutex\", 1, WHY), with WHY \
+             one of the reasons below those lists, or a new one",
+            "delete from KEPT_STATICS: (\"app/stale.rs\", \"Atomic*\", 1, SERIAL),",
+        ]
+    );
+}
+
+#[test]
+fn closure_scan_counts_callbacks_and_closures_over_app_state() {
+    // Each line's trailing comment names what the scan counts on it.
+    let source = r#"
+pub(crate) type Then = Box<dyn FnOnce(&mut AppState)>; // callback
+type Pair = (fn(&mut AppState), fn(&mut AppState, bool)); // callback callback
+type Plain = fn(u8);
+pub(crate) enum Step { Leave(u8, Then), Now(Then) }
+pub(crate) struct Deferred(Then);
+pub(crate) struct App { state: AppState }
+fn leave(state: &mut AppState, kind: u8, then: impl FnOnce(&mut AppState) + 'static) {} // callback
+fn begin(state: &mut AppState, then: Then) {}
+impl Runner { fn queue(&mut self, then: Then) {} }
+fn uses(state: &mut AppState, runner: &mut Runner, items: Vec<u8>) {
+    leave(state, 1, |state| state.close()); // closure
+    leave(state, 2, move |state| { // closure
+        let ids: Vec<u8> = items.iter().map(|item| item + 1).collect();
+        begin(state, Box::new(|state| state.open(ids))); // closure
+    });
+    Step::Now(Box::new(|state| state.open())); // closure
+    Step::Leave(3, Box::new(move |state| state.open())); // closure
+    Deferred(Box::new(|state| state.open())); // closure
+    runner.queue(Box::new(|state| state.open())); // closure
+    let typed = |state: &mut AppState| state.open(); // closure
+    let held = |app: &mut App| app.run(); // closure
+    let pointer = |run: fn(&mut AppState)| run; // callback
+    let polls: &[fn(&mut AppState) -> Option<u8>] = &[ // callback
+        #[cfg(target_os = "linux")]
+        |state| state.recheck(), // closure
+        |state| { // closure
+            state.poll();
+            None
+        },
+    ];
+    let pair: Option<Pair> = match items.len() {
+        0 => Some((|state| state.hover(), |state, down| state.press(down))), // closure closure
+        _ => None,
+    };
+    let plain: Plain = |byte| ();
+    let count = items.iter().filter(|item| **item > 0).count();
+    let flags = items[0] | items[1];
+    other(state, |state| state.open());
+}
+#[cfg(test)]
+fn fixture(state: &mut AppState) { leave(state, 1, |state| state.open()); }
+"#;
+    let production = strip_test_items(source, &blank_comments_and_literals(source));
+    let files = [("app/scan.rs", production.as_str())];
+    let names = standing_names(&files, &["AppState"], true);
+    let callbacks = callback_names(&files, &names);
+    let mut callback_list = visible_names(&callbacks, "app/scan.rs");
+    callback_list.sort_unstable();
+    assert_eq!(callback_list, ["Pair", "Then"]);
+    let slots = callback_slots(&files, &names, &callbacks);
+    let found: Vec<(&str, usize)> = app_state_closures(
+        &production,
+        &visible_names(&names, "app/scan.rs"),
+        &callback_list,
+        &slots,
+    )
+    .into_iter()
+    .map(|(kind, at)| (kind, line_of(&production, at)))
+    .collect();
+    let expected: Vec<(&str, usize)> = source
+        .lines()
+        .enumerate()
+        .flat_map(|(index, line)| {
+            let marks = line.split_once("// ").map_or("", |(_, marks)| marks);
+            marks.split_whitespace().map(move |mark| (mark, index + 1))
+        })
+        .collect();
+    assert_eq!(found, expected, "{production}");
 }
