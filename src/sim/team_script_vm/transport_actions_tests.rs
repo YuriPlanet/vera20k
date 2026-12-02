@@ -922,11 +922,25 @@ impl OracleTeam {
 fn load_onto_transport_matches_the_original() {
     for (case, row) in oracle_rows("load").iter().enumerate() {
         let mut team = OracleTeam::new(row, 14);
-        team.sim.team_action_load_onto_transport(
+        team_action_load_onto_transport(
+            &team.sim.substrate.occupancy,
+            &mut team.sim.substrate.entities,
+            &mut team.sim.substrate.call_follow_ups,
+            &team.sim.substrate.voxel_anims,
+            &team.sim.interner,
+            &team.sim.terrain_objects,
+            &team.sim.session,
+            &team.sim.object_placement_scope,
+            &team.sim.house_alliances,
+            &mut team.sim.team_script_vm,
+            &team.sim.houses,
+            &team.sim.map,
             team.team,
             &team.rules,
-            &mut FrameEffects::default(),
         );
+        // `team_run_action` applies the action's notes right after it.
+        team.sim
+            .apply_call_follow_ups(&team.rules, &mut FrameEffects::default());
         team.check(row, case, true);
     }
 }
