@@ -70,7 +70,9 @@ impl Simulation {
                 let mut initiated = team.member_initiated(position, member);
                 let mut stray = team.stray(vm, rules);
                 if member_awaits_join_up(entity, initiated, self.object_placement_scope_active()) {
-                    if self.team_member_join_up(team_id, position, member, rules, frame_effects) {
+                    let sent = self.team_member_join_up(team_id, position, member, rules);
+                    self.apply_call_follow_ups(rules, frame_effects);
+                    if sent {
                         finished = false;
                     }
                     let Some(joining) = self.substrate.entities.get(member) else {

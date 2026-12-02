@@ -418,9 +418,10 @@ pub(crate) enum CallFollowUp {
     /// (`0x00415DF6..0x00415EAA`).
     TeamRemove { team: u64, id: u64 },
     /// `TeamClass::Add_Member(id, 0)` ([`Simulation::team_add_member`], which
-    /// asks Can_Add) of `id` to `team` that its callee made as its last act:
+    /// asks Can_Add) of `id` to `team`: one its callee made as its last act,
     /// a released parasite's owner rejoining its team (`0x0062A759`,
-    /// `0x0062A3BC`).
+    /// `0x0062A3BC`), or Change Team's join of each member behind its
+    /// removal's idle entry (script action 18, `0x006E96BD..0x006E972B`).
     TeamAdd { team: u64, id: u64 },
     /// The rest of `TeamClass::Add_Member @ 0x006EA500` after the old team's
     /// Remove_Member (`0x006EA53D..0x006EA603`,

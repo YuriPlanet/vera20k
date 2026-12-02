@@ -645,7 +645,8 @@ impl Simulation {
                 return;
             };
             if super::membership::entry_short(entry.count, team.slot_counts[slot]) {
-                self.team_recruit(team_id, slot, &mut walks, rules, frame_effects);
+                self.team_recruit(team_id, slot, &mut walks, rules);
+                self.apply_call_follow_ups(rules, frame_effects);
             }
             slot += 1;
         }
@@ -987,7 +988,8 @@ impl Simulation {
             if !entity.lifecycle.object_alive() {
                 continue;
             }
-            self.team_member_join_up(team_id, position, member, rules, frame_effects);
+            self.team_member_join_up(team_id, position, member, rules);
+            self.apply_call_follow_ups(rules, frame_effects);
             let Some(entity) = self.substrate.entities.get(member) else {
                 continue;
             };
@@ -1476,13 +1478,15 @@ impl Simulation {
     /// centre (Move, target cleared). True when it stayed outside stray.
     /// `position` is where the caller's walk met `member`
     /// ([`Self::team_member_initiated`]).
+    /// The target and destination setters leave their notes for the caller,
+    /// which applies them right after the call because its walk reads the
+    /// member again; action 14's walk leaves them to `team_run_action`.
     pub(super) fn team_member_join_up(
         &mut self,
         team_id: u64,
         position: usize,
         member: u64,
         rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
         use crate::sim::mission::MissionType;
         let Some(entity) = self.substrate.entities.get(member) else {
@@ -1535,7 +1539,6 @@ impl Simulation {
                 member,
                 rules,
             );
-            self.apply_call_follow_ups(rules, frame_effects);
             team_member_set_destination(
                 &self.substrate.entities,
                 &mut self.substrate.call_follow_ups,
@@ -1551,7 +1554,6 @@ impl Simulation {
                 zone,
                 rules,
             );
-            self.apply_call_follow_ups(rules, frame_effects);
         }
         true
     }

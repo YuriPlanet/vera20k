@@ -784,13 +784,16 @@ impl Simulation {
     /// (`vt+0x3C8`) and joins ([`Self::team_add_member`]). `walks` carries
     /// the walk of the house's objects to the team's later short entries in
     /// the same update.
+    /// The target note and the join's notes (an old team's idle entry and
+    /// [`CallFollowUp::TeamJoin`](crate::sim::world::CallFollowUp)) wait for
+    /// the caller, which applies them right after the call: the next short
+    /// entry's search reads slot counts, `Can_Add` and membership again.
     pub(super) fn team_recruit(
         &mut self,
         team_id: u64,
         slot: usize,
         walks: &mut RecruitWalks,
         rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
         let vm = &self.team_script_vm;
         let Some(team) = vm.teams.get(&team_id) else {
@@ -955,7 +958,6 @@ impl Simulation {
             winner,
             rules,
         );
-        self.apply_call_follow_ups(rules, frame_effects);
         team_add_member(
             self.playfield_bounds(),
             &self.substrate.occupancy,
@@ -981,7 +983,6 @@ impl Simulation {
             false,
             rules,
         );
-        self.apply_call_follow_ups(rules, frame_effects);
         true
     }
 }

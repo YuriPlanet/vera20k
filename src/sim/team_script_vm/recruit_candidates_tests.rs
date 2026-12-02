@@ -80,7 +80,7 @@ fn a_short_entry_weighs_only_objects_of_a_task_force_type() {
     let before = sim.substrate.entities.lookups().0;
 
     let mut walks = membership::RecruitWalks::default();
-    assert!(sim.team_recruit(team, 0, &mut walks, &rules, &mut FrameEffects::default()));
+    assert!(sim.team_recruit(team, 0, &mut walks, &rules));
 
     let lookups = sim.substrate.entities.lookups().0 - before;
     assert!(

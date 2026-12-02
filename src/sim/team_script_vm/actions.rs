@@ -155,7 +155,6 @@ mod coordinate_move;
 use crate::sim::building_entry::foot_enter_nearest_occupiable;
 use crate::sim::movement::infantry_action::foot_play_idle_animation;
 use crate::sim::team_script_vm::membership::destroy_team;
-use crate::sim::team_script_vm::membership::team_add_member;
 use crate::sim::world::WorldMap;
 #[cfg(all(test, tests_sim_t_z))]
 pub(super) use coordinate_move::team_quarry_mission;
@@ -607,7 +606,10 @@ impl Simulation {
                     team.advance_pending = true;
                 }
             }
-            14 => self.team_action_load_onto_transport(team_id, rules, frame_effects),
+            14 => {
+                self.team_action_load_onto_transport(team_id, rules);
+                self.apply_call_follow_ups(rules, frame_effects);
+            }
             16 => self.team_action_patrol_waypoint(
                 team_id,
                 action.argument,
@@ -1312,7 +1314,10 @@ impl Simulation {
                     team.advance_pending = true;
                 }
             }
-            18 => self.team_action_change_team(team_id, action.argument, rules, frame_effects),
+            18 => {
+                self.team_action_change_team(team_id, action.argument, rules);
+                self.apply_call_follow_ups(rules, frame_effects);
+            }
             // Case 28 (`0x006E9958..0x006E99C7`): head first, each member's
             // GetCoords (`vt+0x48`) as a cell (signed /256 into shorts) is
             // reduced around (Map `0x0057B790`); then Team+80=1, also for an
@@ -1448,13 +1453,16 @@ impl Simulation {
     /// Native indexes the array with no bounds check; VERA keeps a team whose
     /// argument names no TeamType it can build (past the array, or a
     /// TeamType without a definition) on this step instead.
-    fn team_action_change_team(
-        &mut self,
-        team_id: u64,
-        argument: i32,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
+    /// Each join waits as a
+    /// [`CallFollowUp::TeamAdd`](crate::sim::world::CallFollowUp::TeamAdd)
+    /// note behind its removal's idle entry, and the notes apply at
+    /// `team_run_action`'s drain after this team is deleted. Sim-scale
+    /// deviation (native joins each member before the next removal and the
+    /// destructor) with the same outcome: a removal reads only this team
+    /// and its own object, `Can_Add` still reads the mission the idle entry
+    /// queued and the members joined before it, and the destructor reads
+    /// only this team, whose Tag is its own (`0x006E8D76..0x006E8D99`).
+    fn team_action_change_team(&mut self, team_id: u64, argument: i32, rules: &RuleSet) {
         let Some(owner) = self
             .team_script_vm
             .teams
@@ -1509,7 +1517,6 @@ impl Simulation {
                 member,
                 false,
             );
-            self.apply_call_follow_ups(rules, frame_effects);
             if self
                 .team_script_vm
                 .teams
@@ -1520,32 +1527,12 @@ impl Simulation {
                 // The owner refused to unlink it; native cannot reach this.
                 break;
             }
-            team_add_member(
-                self.playfield_bounds(),
-                &self.substrate.occupancy,
-                &self.substrate.raw_cell_occupation,
-                &mut self.substrate.entities,
-                &mut self.substrate.call_follow_ups,
-                &self.substrate.voxel_anims,
-                &self.interner,
-                &self.type_tech_levels,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &self.object_placement_scope,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.team_script_vm,
-                &self.houses,
-                &self.map,
-                &self.ares_firestorm,
-                &mut self.trigger_runtime,
-                new_team,
-                member,
-                false,
-                rules,
-            );
-            self.apply_call_follow_ups(rules, frame_effects);
+            self.substrate
+                .call_follow_ups
+                .push(crate::sim::world::CallFollowUp::TeamAdd {
+                    team: new_team,
+                    id: member,
+                });
         }
         destroy_team(
             &mut self.substrate,
@@ -1557,7 +1544,6 @@ impl Simulation {
             team_id,
             rules,
         );
-        self.apply_call_follow_ups(rules, frame_effects);
     }
 }
 
@@ -2239,7 +2225,8 @@ impl Simulation {
             if !entity.lifecycle.object_alive() {
                 continue;
             }
-            self.team_member_join_up(team_id, position, member, rules, frame_effects);
+            self.team_member_join_up(team_id, position, member, rules);
+            self.apply_call_follow_ups(rules, frame_effects);
             let Some(entity) = self.substrate.entities.get(member) else {
                 continue;
             };
@@ -2435,12 +2422,18 @@ impl Simulation {
     /// the action is finished. An infantryman's destination setter makes the
     /// transport his radio contact (`0x0051AC25..0x0051AD17`), so the next
     /// member is ordered once he has boarded and his Limbo broke it.
-    fn team_action_load_onto_transport(
-        &mut self,
-        team_id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
+    /// Join-up's notes and the ordered member's target and destination
+    /// notes wait for `team_run_action`'s drain after the action. Sim-scale
+    /// deviation (native applies them inside the walk) with the same
+    /// outcome: the walk reads the team, each member's own mission,
+    /// `+0x689` and position, and the transport's radio contacts before it
+    /// starts, none of which the notes write. A sent aircraft (live joined
+    /// while not initiated) now takes Enter before its destination, which
+    /// reads Enter only for a Building (`0x0041AA80`); a transport member
+    /// sent to a member centre breaks contact with an infantryman walking
+    /// aboard it (`0x00741AD1..0x00741B22`, which clears the contact and
+    /// changes no mission) after the walk's Enter order instead of before.
+    fn team_action_load_onto_transport(&mut self, team_id: u64, rules: &RuleSet) {
         let transport_class =
             if team_air_transports(&self.interner, &self.team_script_vm, team_id, rules) {
                 EntityCategory::Aircraft
@@ -2488,7 +2481,7 @@ impl Simulation {
                 {
                     break;
                 }
-                self.team_member_join_up(team_id, position, member, rules, frame_effects);
+                self.team_member_join_up(team_id, position, member, rules);
                 let Some(entity) = self.substrate.entities.get(member) else {
                     continue;
                 };
@@ -2528,7 +2521,6 @@ impl Simulation {
                         member,
                         rules,
                     );
-                    self.apply_call_follow_ups(rules, frame_effects);
                     team_member_set_destination(
                         &self.substrate.entities,
                         &mut self.substrate.call_follow_ups,
@@ -2544,7 +2536,6 @@ impl Simulation {
                         Some(TeamTarget::Object(transport)),
                         rules,
                     );
-                    self.apply_call_follow_ups(rules, frame_effects);
                     break 'walk;
                 }
             }
@@ -2646,7 +2637,8 @@ impl Simulation {
         'walk: {
             let mut unloaded = true;
             for (position, &member) in members.iter().enumerate() {
-                self.team_member_join_up(team_id, position, member, rules, frame_effects);
+                self.team_member_join_up(team_id, position, member, rules);
+                self.apply_call_follow_ups(rules, frame_effects);
                 let Some(entity) = self.substrate.entities.get(member) else {
                     continue;
                 };
@@ -2903,7 +2895,8 @@ impl Simulation {
         let members = self.team_script_vm.copy_members(team_id);
         let mut deployed = true;
         for (position, &member) in members.iter().enumerate() {
-            self.team_member_join_up(team_id, position, member, rules, frame_effects);
+            self.team_member_join_up(team_id, position, member, rules);
+            self.apply_call_follow_ups(rules, frame_effects);
             let Some(entity) = self.substrate.entities.get(member) else {
                 continue;
             };
@@ -4402,7 +4395,8 @@ impl Simulation {
                 };
                 let mut initiated = team.member_initiated(position, member);
                 if member_awaits_join_up(entity, initiated, self.object_placement_scope_active()) {
-                    self.team_member_join_up(team_id, position, member, rules, frame_effects);
+                    self.team_member_join_up(team_id, position, member, rules);
+                    self.apply_call_follow_ups(rules, frame_effects);
                     let Some(joining) = self.substrate.entities.get(member) else {
                         continue;
                     };
