@@ -113,11 +113,16 @@ impl CooperativeRun {
         self.ending != CoopEnding::Retry
     }
 
-    fn setup_settled(&self, frontend: &FrontendState, host: bool) -> bool {
+    fn setup_settled(
+        &self,
+        frontend: &FrontendState,
+        shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+        host: bool,
+    ) -> bool {
         if self.online {
-            super::online::online_setup_settled(frontend, host)
+            super::online::online_setup_settled(frontend, shell_layout, host)
         } else {
-            setup_settled(frontend, host)
+            setup_settled(frontend, shell_layout, host)
         }
     }
 
@@ -133,7 +138,7 @@ impl CooperativeRun {
         match self.phase {
             CoopPhase::OpenChooser
                 if rendered == PresentedShell::NetworkSetup
-                    && self.setup_settled(&state.frontend, true) =>
+                    && self.setup_settled(&state.frontend, &state.shell_layout, true) =>
             {
                 setup_button(state, crate::ui::multiplayer_setup::CHOOSE_MAP)?;
                 self.phase = CoopPhase::Chooser;
@@ -166,7 +171,7 @@ impl CooperativeRun {
             }
             CoopPhase::ChooserReturn
                 if rendered == PresentedShell::NetworkSetup
-                    && self.setup_settled(&state.frontend, true) =>
+                    && self.setup_settled(&state.frontend, &state.shell_layout, true) =>
             {
                 let launch = state.match_state.session.network_setup().context("BC")?;
                 ensure!(
@@ -212,6 +217,7 @@ impl CooperativeRun {
     pub(super) fn room_returned(
         &mut self,
         frontend: &FrontendState,
+        shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
         maps: &Maps,
         session: &MatchSession,
         strings: &Strings,
@@ -219,7 +225,7 @@ impl CooperativeRun {
         route: &mut Vec<Value>,
         frame: u32,
     ) -> Result<bool> {
-        if self.phase != CoopPhase::AwaitRoom || !self.setup_settled(frontend, host) {
+        if self.phase != CoopPhase::AwaitRoom || !self.setup_settled(frontend, shell_layout, host) {
             return Ok(false);
         }
         let launch = session.network_setup().context("kept room")?;
@@ -455,7 +461,7 @@ impl CooperativeRun {
                         crate::app::frontend::shell_layout::shell_screen_size(&state.renderer.gpu);
                     let fills =
                         crate::app::frontend::shell_layout::fills_window(&state.renderer.gpu);
-                    page.layout(width, height, fills, state.frontend.wide_menus)
+                    page.layout(width, height, fills, state.shell_layout.wide())
                 };
                 let continue_button = page_layout.control_rect(page.dialog.continue_button());
                 set_window_pointer_to_rect_center(
@@ -537,9 +543,10 @@ impl CooperativeRun {
 
 /// Clicks one of BC6's buttons through its ordinary mouse input.
 fn press_score_button(state: &mut AppState, control: u16) -> Result<()> {
-    let rect = crate::app::input::coop_score::layout(&state.renderer.gpu, state.frontend.wide_menus)
-        .control_rect(control)
-        .with_context(|| format!("BC6 control {control:#06x}"))?;
+    let rect =
+        crate::app::input::coop_score::layout(&state.renderer.gpu, state.shell_layout.wide())
+            .control_rect(control)
+            .with_context(|| format!("BC6 control {control:#06x}"))?;
     set_window_pointer_to_rect_center(
         &state.renderer,
         &state.frontend.screen,
@@ -549,7 +556,9 @@ fn press_score_button(state: &mut AppState, control: u16) -> Result<()> {
     let mut sounds = UiSounds::default();
     crate::app::input::coop_score::cursor_moved(
         &state.renderer,
-        &mut state.frontend,
+        &state.frontend,
+        &mut state.dialogs,
+        &state.shell_layout,
         &state.match_state,
         &state.strings,
         &mut sounds,

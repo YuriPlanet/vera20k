@@ -21,6 +21,7 @@ use crate::app::frontend::menu_page_render::{
 };
 use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::score_shell_render::static_reveal;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_pass::TexturedDraw;
 use crate::app::frontend::skirmish_shell_render::gui_paint::{GuiStyle, PageArt, paint_gui_into};
 use crate::app::frontend::state::FrontendState;
@@ -40,6 +41,7 @@ use crate::ui::campaign_score_shell::{
     CampaignScoreDialog, SCORE_ART_REGION_STATIC, STATUS_HELP_STATIC,
 };
 use crate::ui::score_shell::sync_static_texts;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::menu_page::hovered_id;
 
 /// Paint campaign dialog `0x103` or `0xBC7`. It needs the shared shell chrome,
@@ -50,6 +52,8 @@ pub(crate) fn render_campaign_score_page<R>(
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -116,22 +120,16 @@ pub(crate) fn render_campaign_score_page<R>(
         } else {
             page.poll_emblem_animation(now)
         };
-        let wide = frontend.wide_menus;
+        let wide = shell_layout.wide();
         (page.layout(width, height, fills_window, wide), frame)
     };
     let rect_of = |id| layout.control_rect(id);
-    let mut tree = page_tree(
-        &mut frontend.shell_controller,
-        dialog.id(),
-        || dialog.nodes(),
-        rect_of,
-        &[],
-    );
+    let mut tree = page_tree(dialogs, dialog.id(), || dialog.nodes(), rect_of, &[]);
     // `0xBC7`'s monitor `0x71C` runs the shared kind-4 timer.
     let monitor_frame = (children && dialog == CampaignScoreDialog::CampaignEnd)
         .then(|| crate::app::frontend::menu_page_render::paint_shell_monitor(frontend))
         .flatten();
-    let controller = &frontend.shell_controller;
+    let controller = &*dialogs;
     let active = controller.top_id() == Some(dialog.id());
     let hovered = (children && active)
         .then(|| hovered_id(controller, dialog.id()))
@@ -157,7 +155,7 @@ pub(crate) fn render_campaign_score_page<R>(
             let text = page.statics.text(id).or_else(cell);
             Some((Prop::Text, text.unwrap_or_default()))
         };
-        let controller = &mut frontend.shell_controller;
+        let controller = &mut *dialogs;
         match tree.as_mut() {
             Some((gui, root)) => sync_static_texts(gui, *root, text_of),
             None => {
@@ -198,7 +196,7 @@ pub(crate) fn render_campaign_score_page<R>(
         rgb: SHELL_TEXT_RGB_ENABLED,
         ..Default::default()
     };
-    let controller = &frontend.shell_controller;
+    let controller = &*dialogs;
     let nodes = match &tree {
         Some((gui, root)) => Some((gui, *root)),
         None => (controller.root_in(dialog.id())).map(|root| (controller.gui(), root)),
@@ -211,6 +209,7 @@ pub(crate) fn render_campaign_score_page<R>(
             &platform.ime,
             &renderer.bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             None,
@@ -236,7 +235,7 @@ pub(crate) fn render_campaign_score_page<R>(
     };
     let title = dialog.page().title_key;
     let mut frame = FamilyFrame::new("Campaign Score Shell", &layout.page, panel, title).on(
-        &frontend.shell_controller,
+        dialogs,
         dialog.id(),
         &tree,
     );
@@ -313,6 +312,8 @@ pub(crate) fn render_campaign_score_page<R>(
         frontend,
         movie_player,
         movies,
+        dialogs,
+        shell_layout,
         match_state,
         strings,
         settings,

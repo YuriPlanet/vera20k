@@ -1,6 +1,7 @@
 //! The LAN lobby's join flow: chat packets, discovered-game projection, lobby
 //! requests, and the host/guest join offer, confirm, denial and cancel exchange.
 
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::session::MatchSession;
@@ -15,6 +16,7 @@ use crate::net::lan_messages::LanNamedMessage;
 use crate::net::lan_messages::LanParticipantDetails;
 use crate::net::lan_messages::LanSessionProof;
 use crate::net::lan_messages::SessionScope;
+use crate::ui::shell::controller::DialogController;
 use std::net::SocketAddrV4;
 
 use super::{
@@ -66,6 +68,8 @@ pub(super) fn chat_line(
 pub(super) fn project_games(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -87,6 +91,8 @@ pub(super) fn project_games(
     super::shell_lan::service_event(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -99,6 +105,8 @@ pub(super) fn project_games(
 pub(super) fn drain_requests(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -115,6 +123,8 @@ pub(super) fn drain_requests(
         if let Err(error) = lobby_request(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -143,6 +153,8 @@ pub(super) fn drain_requests(
         project_games(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -154,6 +166,8 @@ pub(super) fn drain_requests(
         project_players(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -166,6 +180,8 @@ pub(super) fn drain_requests(
 fn lobby_request(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -192,6 +208,8 @@ fn lobby_request(
             project_players(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 match_state,
                 process_assets,
@@ -255,6 +273,8 @@ fn lobby_request(
                 super::shell_lan::service_event(
                     renderer,
                     frontend,
+                    dialogs,
+                    shell_layout,
                     maps,
                     match_state,
                     process_assets,

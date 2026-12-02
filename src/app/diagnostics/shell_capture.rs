@@ -23,6 +23,7 @@ use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::main_menu_shell_render::Ra2tsDialogOwner;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_transition::ShellFrameWave;
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::state::FrontendState;
@@ -2731,6 +2732,7 @@ impl ShellCaptureSession {
     pub(crate) fn prepare_state(
         &mut self,
         frontend: &mut FrontendState,
+        shell_layout: &mut ShellLayout,
         maps: &mut Maps,
         match_state: &mut MatchState,
         strings: &mut Strings,
@@ -2739,7 +2741,7 @@ impl ShellCaptureSession {
         settings.apply_capture_layout(self.request.wide_main_menu, self.request.skirmish_panel_map);
         match_state.input.cursor_x = self.request.cursor_x as f32;
         match_state.input.cursor_y = self.request.cursor_y as f32;
-        frontend.native_shell_ui = self.request.native_shell_ui();
+        shell_layout.use_native_controls(self.request.native_shell_ui());
         frontend.wol_capture_provider = self.request.wol_welcome_provider();
         // As the Language list applies a pick; a language no file provides
         // fails the capture instead of drawing English under its name.
@@ -2833,6 +2835,8 @@ impl ShellCaptureSession {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &FrontendState,
+        dialogs: &DialogController,
+        shell_layout: &ShellLayout,
         maps: &Maps,
         movie_player: &MoviePlayer<MovieReturn>,
         movies: &MoviesPage,
@@ -2850,6 +2854,7 @@ impl ShellCaptureSession {
                 frontend,
                 movie_player,
                 movies,
+                shell_layout,
                 match_state,
                 process_assets,
                 strings,
@@ -2862,12 +2867,18 @@ impl ShellCaptureSession {
             return capture.ready(frontend);
         }
         if let Some(capture) = &self.campaign_score {
-            return capture.ready(frontend);
+            return capture.ready(frontend, dialogs);
         }
         match &self.skirmish {
-            Some(capture) => {
-                capture.ready(platform, renderer, frontend, maps, match_state, settings)
-            }
+            Some(capture) => capture.ready(
+                platform,
+                renderer,
+                frontend,
+                dialogs,
+                maps,
+                match_state,
+                settings,
+            ),
             None => {
                 let mut snapshot = MainMenuCaptureSnapshot::from_state(
                     platform,
@@ -2919,6 +2930,8 @@ impl ShellCaptureSession {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &FrontendState,
+        dialogs: &DialogController,
+        shell_layout: &ShellLayout,
         maps: &Maps,
         movie_player: &MoviePlayer<MovieReturn>,
         movies: &MoviesPage,
@@ -2956,6 +2969,8 @@ impl ShellCaptureSession {
             platform,
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             movie_player,
             movies,
@@ -2980,6 +2995,8 @@ impl ShellCaptureSession {
         &mut self,
         gpu: &GpuContext,
         frontend: &FrontendState,
+        dialogs: &DialogController,
+        shell_layout: &ShellLayout,
         rendered: PresentedShell,
     ) -> Result<bool> {
         let Some(capture) = self.campaign_score.as_mut() else {
@@ -2990,9 +3007,15 @@ impl ShellCaptureSession {
             "campaign score capture requested overlapping readbacks"
         );
         let should_capture = if capture.is_animation_sequence() {
-            capture.should_capture_animation_frame(gpu, frontend, rendered, self.frames_seen)?
+            capture.should_capture_animation_frame(
+                gpu,
+                frontend,
+                shell_layout,
+                rendered,
+                self.frames_seen,
+            )?
         } else {
-            capture.should_capture_steady_frame(frontend)?
+            capture.should_capture_steady_frame(frontend, dialogs)?
         };
         self.readback_started = should_capture;
         Ok(should_capture)
@@ -3131,6 +3154,8 @@ impl ShellCaptureSession {
         config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &FrontendState,
+        dialogs: &DialogController,
+        shell_layout: &ShellLayout,
         maps: &Maps,
         movies: &MoviesPage,
         movie_player: &MoviePlayer<MovieReturn>,
@@ -3237,6 +3262,8 @@ impl ShellCaptureSession {
                 platform,
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 movie_player,
                 movies,
@@ -3272,6 +3299,7 @@ impl ShellCaptureSession {
                 renderer,
                 frontend,
                 movie_player,
+                dialogs,
                 match_state,
                 process_assets,
                 strings,

@@ -1094,6 +1094,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             crate::app::frontend::skirmish_shell_render::prepare_in_game_pictures(
                 &state.renderer,
                 &mut state.frontend,
+                &state.shell_layout,
                 &state.match_state,
                 (state.config.game_config()).map(|config| config.paths.settings_dir()),
             );

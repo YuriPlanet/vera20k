@@ -15,6 +15,7 @@ use super::{
     ex_info, join_channel, join_failed_locally, leave_then_create, lobby_mut, nickname,
     options_screen, request, show_box, show_wait,
 };
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::session::MatchSession;
@@ -26,6 +27,7 @@ use crate::app::shell_main_menu::ClientStep;
 use crate::app::shell_wol::WolVisit;
 use crate::app::strings::Strings;
 use crate::render::gpu::GpuContext;
+use crate::ui::shell::controller::DialogController;
 use crate::util::config::GameConfig;
 
 pub(super) fn new_runner(
@@ -70,6 +72,7 @@ pub(super) fn new_runner(
 /// observer preference (`0x0079FC40..0x0079FC5D`).
 pub(in crate::app::shell_wol) fn open_runner(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     session: &mut MatchSession,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -96,7 +99,7 @@ pub(in crate::app::shell_wol) fn open_runner(
     super::leaf::free_art(&mut frontend.wol_art, crate::ui::wol_login::DIALOG);
     frontend.shell_route = crate::app::shell_route::ShellRoute::Wol;
     let _ = App::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, options_profile);
-    show_wait(frontend, strings, "TXT_REQ_CHANLIST");
+    show_wait(frontend, dialogs, strings, "TXT_REQ_CHANLIST");
     request(
         frontend.wol.as_mut(),
         WolServiceRequest::ListChannels { kind: 0, flags: 0 },
@@ -109,6 +112,8 @@ pub(in crate::app::shell_wol) fn open_runner(
 #[must_use]
 pub(in crate::app::shell_wol) fn quick_match_join(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
@@ -121,6 +126,8 @@ pub(in crate::app::shell_wol) fn quick_match_join(
 ) -> Option<ClientStep> {
     join_channel(
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         window,
         match_state,
@@ -143,6 +150,8 @@ pub(in crate::app::shell_wol) fn quick_match_join(
 #[must_use]
 pub(in crate::app::shell_wol) fn quick_match_join_game(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
@@ -164,6 +173,8 @@ pub(in crate::app::shell_wol) fn quick_match_join_game(
         );
         super::quick_match::game_refused(
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -175,6 +186,8 @@ pub(in crate::app::shell_wol) fn quick_match_join_game(
     }
     join_channel(
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         window,
         match_state,
@@ -194,6 +207,7 @@ pub(in crate::app::shell_wol) fn quick_match_join_game(
 /// create then run as for Create.
 pub(in crate::app::shell_wol) fn quick_match_create(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     maps: &Maps,
     game_config: Option<&GameConfig>,
     session: &MatchSession,
@@ -213,6 +227,7 @@ pub(in crate::app::shell_wol) fn quick_match_create(
     let channel = quick_match_channel(&nickname, tournament, globals.lobby_number, ex_info);
     leave_then_create(
         frontend,
+        dialogs,
         game_config,
         strings,
         channel,
@@ -244,11 +259,19 @@ pub(super) fn quick_match_channel(
 /// A box of the Quick Match runner over `0x117` or the backdrop.
 pub(in crate::app::shell_wol) fn quick_match_box(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     strings: &Strings,
     key: &str,
     then: QuickMatchBoxThen,
 ) {
-    show_box(frontend, strings, key, false, BoxThen::QuickMatch(then));
+    show_box(
+        frontend,
+        dialogs,
+        strings,
+        key,
+        false,
+        BoxThen::QuickMatch(then),
+    );
 }
 
 /// The runner's exit leave (`0x007A03A0..0x007A0410`): a channel this user
@@ -269,7 +292,12 @@ pub(in crate::app::shell_wol) fn quick_match_leave_and_return(state: &mut AppSta
         then: AfterLeave::Return,
     };
     request(state.frontend.wol.as_mut(), WolServiceRequest::LeaveChannel);
-    show_wait(&mut state.frontend, &state.strings, "WOL:LeavingChannel");
+    show_wait(
+        &mut state.frontend,
+        &mut state.dialogs,
+        &state.strings,
+        "WOL:LeavingChannel",
+    );
 }
 
 /// The Buddy List runner's dialog loop takes over: its records stay, the
@@ -320,6 +348,8 @@ pub(crate) fn host_setup_left(mut wol: Option<&mut WolVisit>) {
 #[must_use]
 pub(in crate::app::shell_wol) fn buddy_join(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
@@ -343,6 +373,8 @@ pub(in crate::app::shell_wol) fn buddy_join(
     {
         join_failed_locally(
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             window,
             match_state,
@@ -356,6 +388,8 @@ pub(in crate::app::shell_wol) fn buddy_join(
     }
     continue_join(
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         window,
         match_state,
@@ -372,6 +406,7 @@ pub(in crate::app::shell_wol) fn buddy_join(
 /// second search.
 pub(in crate::app::shell_wol) fn buddy_find_game(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     strings: &Strings,
     name: String,
 ) {
@@ -381,7 +416,7 @@ pub(in crate::app::shell_wol) fn buddy_find_game(
             deadline: Instant::now() + LIST_WAIT,
         };
     }
-    show_wait(frontend, strings, "TXT_REQ_CHANLIST");
+    show_wait(frontend, dialogs, strings, "TXT_REQ_CHANLIST");
     request(
         frontend.wol.as_mut(),
         WolServiceRequest::ListChannels {

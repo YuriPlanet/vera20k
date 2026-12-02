@@ -1,5 +1,6 @@
 //! Shared A3 lifecycle/input. Original5FBEF0/5FB320 and command assignment5FBB38.
 use crate::app::audio_runtime::AppAudioRuntime;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::hotkeys::{self, BindingAssignmentError, catalog::registered_commands};
 #[cfg(any(
@@ -15,6 +16,7 @@ use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::app::{App, AppState, PlatformState};
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::keyboard::*;
 use crate::ui::shell::page::PageEvent;
 use crate::util::time::Instant;
@@ -245,11 +247,19 @@ pub(crate) fn layout(
     platform: &PlatformState,
     renderer: &RendererState,
     frontend: &FrontendState,
+    shell_layout: &ShellLayout,
     match_state: &MatchState,
     settings: &RetailOptionsProfile,
 ) -> Option<KeyboardLayout> {
-    layout_and_pointer(platform, renderer, frontend, match_state, settings)
-        .map(|(layout, _)| layout)
+    layout_and_pointer(
+        platform,
+        renderer,
+        frontend,
+        shell_layout,
+        match_state,
+        settings,
+    )
+    .map(|(layout, _)| layout)
 }
 
 /// [`layout`] and the pointer in its pixels: the active-game shell's in game,
@@ -258,6 +268,7 @@ fn layout_and_pointer(
     platform: &PlatformState,
     renderer: &RendererState,
     frontend: &FrontendState,
+    shell_layout: &ShellLayout,
     match_state: &MatchState,
     settings: &RetailOptionsProfile,
 ) -> Option<(KeyboardLayout, (i32, i32))> {
@@ -297,7 +308,7 @@ fn layout_and_pointer(
             width,
             height,
             shell,
-            frontend.wide_menus,
+            shell_layout.wide(),
         ),
         pointer,
     ))
@@ -309,11 +320,19 @@ pub(crate) fn sync(
     platform: &PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    shell_layout: &ShellLayout,
     match_state: &MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) -> Option<KeyboardLayout> {
-    let layout = layout(platform, renderer, frontend, match_state, settings)?;
+    let layout = layout(
+        platform,
+        renderer,
+        frontend,
+        shell_layout,
+        match_state,
+        settings,
+    )?;
     let dialog = frontend.keyboard_dialog.as_ref()?;
     let catalog = registered_commands();
     let bindings = &match_state.input.hotkey_bindings;
@@ -403,6 +422,8 @@ pub(crate) fn open(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -421,6 +442,8 @@ pub(crate) fn open(
             config,
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             match_state,
             process_assets,
             strings,
@@ -559,6 +582,8 @@ fn close(state: &mut AppState, exit: KeyboardExit) {
                     &state.config,
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &mut state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -576,6 +601,8 @@ fn close(state: &mut AppState, exit: KeyboardExit) {
             &state.config,
             &state.renderer,
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &mut state.match_state,
             &state.process_assets,
             &state.strings,
@@ -594,6 +621,8 @@ pub(crate) fn commit_close(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -627,6 +656,7 @@ pub(crate) fn commit_close(
             platform,
             renderer,
             frontend,
+            dialogs,
             process_assets,
             strings,
             audio,
@@ -640,6 +670,8 @@ pub(crate) fn commit_close(
             config,
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             match_state,
             process_assets,
             strings,
@@ -748,6 +780,7 @@ fn pointer(state: &mut AppState, down: Option<bool>) {
         &state.platform,
         &state.renderer,
         &state.frontend,
+        &state.shell_layout,
         &state.match_state,
         &state.settings,
     ) else {
@@ -790,6 +823,7 @@ pub(crate) fn wheel(state: &mut AppState, lines: f32) {
         &state.platform,
         &state.renderer,
         &state.frontend,
+        &state.shell_layout,
         &state.match_state,
         &state.settings,
     ) else {

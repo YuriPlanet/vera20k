@@ -145,6 +145,8 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
                 campaign_room::report_local_files(
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &mut state.match_state,
                     &state.process_assets,
@@ -424,6 +426,8 @@ fn apply_host_room(
             campaign_room::report_local_files(
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &mut state.match_state,
                 &state.process_assets,
@@ -527,6 +531,8 @@ pub(super) fn receive_extended(
                 let step = super::reject_setup_compatibility(
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &state.match_state,
                     &state.process_assets,

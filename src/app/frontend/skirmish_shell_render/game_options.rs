@@ -17,6 +17,7 @@ use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::Material;
 use crate::render::shell_paint;
 use crate::render::shell_text::ShellTextDraw;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::skirmish_shell::game_options::{GameOptionsControl, GameOptionsLayout, sync};
 
 /// The open box's art and controls, then its text, over the page: the
@@ -27,7 +28,8 @@ pub(super) fn push_game_options_box(
     texts: &mut Vec<ShellTextDraw>,
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &mut FrontendState,
+    frontend: &FrontendState,
+    dialogs: &mut DialogController,
     match_state: &MatchState,
     strings: &Strings,
     atlas: &SkirmishShellChromeAtlas,
@@ -36,10 +38,10 @@ pub(super) fn push_game_options_box(
     let Some(open) = frontend.skirmish_shell_state.game_options else {
         return;
     };
-    let Some(root) = sync(&mut frontend.shell_controller, &open, layout) else {
+    let Some(root) = sync(dialogs, &open, layout) else {
         return;
     };
-    let gui = frontend.shell_controller.gui();
+    let gui = dialogs.gui();
     let ok_id = GameOptionsControl::Ok.id();
     let ok = gui.find_id(root, ok_id);
     // OK shows pushed while its press holds it.
@@ -69,6 +71,7 @@ pub(super) fn push_game_options_box(
             ime,
             bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             atlas,
@@ -85,6 +88,7 @@ pub(super) fn push_game_options_box(
         ime,
         bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         atlas,

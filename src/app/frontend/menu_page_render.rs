@@ -23,6 +23,7 @@ use crate::app::frontend::main_menu_shell_render::{
     shell_reveal_path_a,
 };
 use crate::app::frontend::shell_layout;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_pass::{
     ShellComposition, TexturedDraw, encode_shell_pass, software_cursor,
 };
@@ -184,7 +185,8 @@ impl FamilyPage {
     pub(crate) fn tree(
         self,
         gpu: &GpuContext,
-        frontend: &mut FrontendState,
+        frontend: &FrontendState,
+        dialogs: &mut DialogController,
         wide_main_menu: bool,
     ) -> Option<(Gui, NodeId)> {
         let layout = self.layout(gpu, wide_main_menu);
@@ -201,7 +203,7 @@ impl FamilyPage {
             frontend.campaign.as_ref(),
         );
         page_tree(
-            &mut frontend.shell_controller,
+            dialogs,
             self.dialog(),
             || self.nodes(menu),
             rect_of,
@@ -376,6 +378,7 @@ pub(crate) fn paint_panel_statics(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     statics: [Option<PanelStatic<'_>>; 2],
@@ -419,6 +422,7 @@ pub(crate) fn paint_panel_statics(
         ime,
         bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         None,
@@ -543,6 +547,8 @@ pub(crate) fn render_active_menu_page<R>(
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -558,6 +564,8 @@ pub(crate) fn render_active_menu_page<R>(
             frontend,
             movie_player,
             movies,
+            dialogs,
+            shell_layout,
             match_state,
             process_assets,
             strings,
@@ -579,6 +587,8 @@ pub(crate) fn render_menu_page<R>(
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -617,7 +627,7 @@ pub(crate) fn render_menu_page<R>(
         return Ok(MenuPageRenderResult::Fallback);
     }
     let wide_main_menu = settings.wide_main_menu();
-    let tree = page.tree(&renderer.gpu, frontend, wide_main_menu);
+    let tree = page.tree(&renderer.gpu, frontend, dialogs, wide_main_menu);
     let layout = page.layout(&renderer.gpu, wide_main_menu);
     movie::sync_wide_backdrop(renderer, frontend, &layout, page.wide_page());
     let panel = page_panel_state(
@@ -625,7 +635,7 @@ pub(crate) fn render_menu_page<R>(
         strings,
         page.slide_kind(),
         true,
-        |frontend| page.status_key(&frontend.shell_controller),
+        |_| page.status_key(dialogs),
         layout.status_help,
     );
     let title = page.spec().title_key;
@@ -637,13 +647,15 @@ pub(crate) fn render_menu_page<R>(
     frame
         .under
         .extend(movie::movie_draw(&frontend.main_menu_movie, layout.movie).filter(|_| !sliding));
-    let frame = frame.on(&frontend.shell_controller, page.dialog(), &tree);
+    let frame = frame.on(dialogs, page.dialog(), &tree);
     encode_family_page(
         platform,
         renderer,
         frontend,
         movie_player,
         movies,
+        dialogs,
+        shell_layout,
         match_state,
         strings,
         settings,
@@ -763,6 +775,8 @@ pub(crate) fn encode_family_page<R>(
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    dialogs: &DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -846,6 +860,7 @@ pub(crate) fn encode_family_page<R>(
                 &platform.ime,
                 &renderer.bit_font,
                 frontend,
+                dialogs,
                 match_state,
                 strings,
                 gui,
@@ -868,6 +883,7 @@ pub(crate) fn encode_family_page<R>(
         &platform.ime,
         &renderer.bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         [title, status],
@@ -915,6 +931,7 @@ pub(crate) fn encode_family_page<R>(
                     frontend,
                     movie_player,
                     movies,
+                    shell_layout,
                     match_state,
                     settings,
                     saved_games,

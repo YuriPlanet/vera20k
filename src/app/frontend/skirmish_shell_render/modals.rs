@@ -4,6 +4,7 @@
 
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -14,6 +15,7 @@ use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::shell_paint;
 use crate::render::skirmish_shell_chrome::{SkirmishShellChromeAtlas, SkirmishShellChromeEntry};
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::LOWER_STRIP_H;
 use crate::ui::skirmish_shell::{ChooseMapModalLayout, RectPx, SkirmishShellLayout};
 
@@ -40,9 +42,11 @@ const VALIDATION_MODAL_SPRITE_DEPTHS: shell_paint::ModalDepths = shell_paint::Mo
 pub(crate) fn render_saved_game_loading<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
-    frontend: &mut FrontendState,
+    frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    dialogs: &DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -122,6 +126,7 @@ pub(crate) fn render_saved_game_loading<R>(
         &platform.ime,
         &renderer.bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         Some(atlas),
@@ -137,6 +142,7 @@ pub(crate) fn render_saved_game_loading<R>(
         frontend,
         movie_player,
         movies,
+        shell_layout,
         match_state,
         settings,
         saved_games,
@@ -262,7 +268,7 @@ pub(super) fn push_wide_choose_map_text_shades(
     out: &mut Vec<SpriteInstance>,
     atlas: &SkirmishShellChromeAtlas,
     bit_font: &crate::render::bit_font::BitFont,
-    controller: &crate::ui::shell::controller::DialogController,
+    controller: &DialogController,
     layout: &ChooseMapModalLayout,
 ) {
     use crate::ui::skirmish_shell::choose_map_page;

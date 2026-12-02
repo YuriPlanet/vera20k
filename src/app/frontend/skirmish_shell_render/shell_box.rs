@@ -106,6 +106,7 @@ fn paint_box_into(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
@@ -149,6 +150,7 @@ fn paint_box_into(
             ime,
             bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             atlas,
@@ -175,6 +177,7 @@ fn paint_box_into(
                 ime,
                 bit_font,
                 frontend,
+                dialogs,
                 match_state,
                 strings,
                 atlas,
@@ -194,6 +197,7 @@ pub(crate) fn paint_shell_box(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
@@ -209,6 +213,7 @@ pub(crate) fn paint_shell_box(
         ime,
         bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         atlas,
@@ -262,6 +267,7 @@ fn skirmish_box_into(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
@@ -289,6 +295,7 @@ fn skirmish_box_into(
         ime,
         bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         atlas,
@@ -311,6 +318,7 @@ pub(crate) fn skirmish_box(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
@@ -326,6 +334,7 @@ pub(crate) fn skirmish_box(
         ime,
         bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         atlas,
@@ -344,6 +353,7 @@ pub(crate) fn push_skirmish_box(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
@@ -359,6 +369,7 @@ pub(crate) fn push_skirmish_box(
         ime,
         bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         atlas,
@@ -401,6 +412,7 @@ pub(crate) fn choose_map_prompt_box(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     maps: &Maps,
     match_state: &MatchState,
     strings: &Strings,
@@ -429,7 +441,7 @@ pub(crate) fn choose_map_prompt_box(
         });
     }
     // Its widgets' captured button keeps its pushed look off the pointer too.
-    let controller = &frontend.shell_controller;
+    let controller = dialogs;
     let held = crate::ui::shell::menu_page::pressed_id(controller, shell_box.dialog);
     let pressed = |id| held == Some(id);
     let look = BoxLook::prompt(background);
@@ -439,6 +451,7 @@ pub(crate) fn choose_map_prompt_box(
         ime,
         bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         atlas,

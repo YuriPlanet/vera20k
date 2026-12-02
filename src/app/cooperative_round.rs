@@ -254,6 +254,7 @@ pub(crate) fn open_result(state: &mut AppState, victory: bool) {
     App::prepare_campaign_score_art(
         &state.renderer,
         &mut state.frontend,
+        &state.shell_layout,
         &state.process_assets,
         model.side,
     );
@@ -271,8 +272,7 @@ pub(crate) fn open_result(state: &mut AppState, victory: bool) {
         detail: String::new(),
     };
     state
-        .frontend
-        .shell_controller
+        .dialogs
         .reset_to(crate::ui::coop_score_shell::COOP_SCORE_DIALOG);
 }
 
@@ -601,6 +601,8 @@ pub(crate) fn apply_action(state: &mut AppState, action: CoopScoreAction) {
             send_chat(
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &mut state.match_state.session,
                 text,
             );
@@ -666,7 +668,14 @@ fn run_step(state: &mut AppState, step: CooperativeRoundStep) {
                 &format,
                 &[crate::assets::csf_file::CsfArg::Str(&name)],
             );
-            append_line(&state.renderer, &mut state.frontend, text, u32::MAX);
+            append_line(
+                &state.renderer,
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                text,
+                u32::MAX,
+            );
         }
         CooperativeRoundStep::Chat {
             source,
@@ -677,6 +686,8 @@ fn run_step(state: &mut AppState, step: CooperativeRoundStep) {
             append_line(
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 format!("{name}: {text}"),
                 color,
             );
@@ -689,6 +700,8 @@ fn run_step(state: &mut AppState, step: CooperativeRoundStep) {
             crate::app::shell_lan::append_chat(
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.match_state,
                 &state.process_assets,
@@ -808,6 +821,8 @@ fn finish(state: &mut AppState) {
             App::open_campaign_end_page(
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.process_assets,
                 &state.strings,
                 model,
@@ -844,6 +859,8 @@ fn leave_result(state: &mut AppState) {
 fn send_chat(
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     session: &mut MatchSession,
     text: Vec<u16>,
 ) {
@@ -856,6 +873,8 @@ fn send_chat(
     append_line(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         format!("{name}: {text}"),
         crate::ui::wol_chat::SAY_COLOR,
     );
@@ -876,10 +895,12 @@ fn send_chat(
 fn append_line(
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     text: String,
     color: u32,
 ) {
-    let layout = crate::app::input::coop_score::layout(&renderer.gpu, frontend.wide_menus);
+    let layout = crate::app::input::coop_score::layout(&renderer.gpu, shell_layout.wide());
     let rect = layout
         .control_rect(crate::ui::coop_score_shell::CHAT_LOG)
         .expect("BC6 lays out its chat list");
@@ -888,7 +909,7 @@ fn append_line(
     let Some(page) = frontend.coop_score_page.as_mut() else {
         return;
     };
-    let controller = &mut frontend.shell_controller;
+    let controller = dialogs;
     let dialog = crate::ui::coop_score_shell::COOP_SCORE_DIALOG;
     let list = controller.control(dialog, crate::ui::coop_score_shell::CHAT_LOG);
     // The log's list keeps the view, following new lines at the bottom.

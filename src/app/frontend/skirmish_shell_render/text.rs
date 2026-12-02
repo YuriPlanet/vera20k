@@ -30,6 +30,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::strings::Strings;
 use crate::assets::csf_file::CsfFile;
 use crate::render::hud_paint::HudPaint;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::skirmish_shell::SkirmishShellState;
 
 pub(super) fn checkbox_label(id: SkirmishCheckboxId) -> (&'static str, &'static str) {
@@ -452,6 +453,7 @@ pub(super) fn random_map_paint(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     match_state: &MatchState,
     strings: &Strings,
     atlas: &crate::render::skirmish_shell_chrome::SkirmishShellChromeAtlas,
@@ -481,7 +483,7 @@ pub(super) fn random_map_paint(
         sliding,
     );
     let modal = &*modal;
-    let controller = &mut frontend.shell_controller;
+    let controller = &mut *dialogs;
     let root = random_map_page::sync_page(controller, modal, layout)?;
     let csf = strings.table();
     random_map_page::show_texts(controller, modal, sliding, &|key, fallback| {
@@ -554,11 +556,12 @@ pub(super) fn random_map_paint(
         frame_of: Some(&frame_of),
         ..Default::default()
     };
-    let gui = frontend.shell_controller.gui();
+    let gui = dialogs.gui();
     let mut paint = paint_gui_with(
         ime,
         bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         atlas,
@@ -570,7 +573,7 @@ pub(super) fn random_map_paint(
     );
     // The open list never covered Ares' Urban Areas caption: it still paints
     // over a list that reaches it.
-    let (open, _) = random_map_page::view(&frontend.shell_controller, modal);
+    let (open, _) = random_map_page::view(dialogs, modal);
     let list = open.map(|combo| {
         random_map_setup_dropdown_rect(layout, combo.row(), modal.combo_items(combo).len())
     });
@@ -584,6 +587,7 @@ pub(super) fn random_map_paint(
             ime,
             bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             atlas,
@@ -610,6 +614,7 @@ pub(super) fn choose_map_paint(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     maps: &Maps,
     match_state: &MatchState,
     strings: &Strings,
@@ -631,7 +636,7 @@ pub(super) fn choose_map_paint(
         ),
     };
     let modal = &*modal;
-    let controller = &mut frontend.shell_controller;
+    let controller = &mut *dialogs;
     let root = choose_map_page::sync_page(controller, modal, layout)?;
     let csf = strings.table();
     let label = |key: &str, fallback: &str| crate::i18n::label(csf, key, fallback);
@@ -685,11 +690,12 @@ pub(super) fn choose_map_paint(
         empty_of: Some(&empty_of),
         ..Default::default()
     };
-    let gui = frontend.shell_controller.gui();
+    let gui = dialogs.gui();
     let mut paint = paint_gui_with(
         ime,
         bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         atlas,

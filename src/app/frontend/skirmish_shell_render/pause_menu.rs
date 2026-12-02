@@ -6,6 +6,7 @@ use super::in_game_shell::{self, InGamePaint};
 use super::launcher_options;
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -14,6 +15,7 @@ use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::render::hud_paint::Material;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::pause_menu::{
     FOOTER, INTERNET_CAPTIONS, INTERNET_GROUP, INTERNET_GROUP_LABEL, INTERNET_VALUES,
     InternetSlider, KEYBOARD_LABEL, PAUSE_MENU_FOOTER, PauseMenuButton, PauseMenuButtonState,
@@ -34,6 +36,8 @@ pub(crate) fn render_pause_menu_shell<R>(
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    dialogs: &DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -59,7 +63,14 @@ pub(crate) fn render_pause_menu_shell<R>(
         PauseMenuTemplate::Internet => "Active Pause Menu FF",
     };
     let frame = {
-        let mut paint = InGamePaint::new(platform, renderer, frontend, match_state, settings);
+        let mut paint = InGamePaint::new(
+            platform,
+            renderer,
+            frontend,
+            shell_layout,
+            match_state,
+            settings,
+        );
         let (ime, bit_font) = (&platform.ime, &renderer.bit_font);
         let ui = &match_state.match_presentation.dialog_ui;
         let pause = &match_state.match_presentation.internet_pause;
@@ -121,6 +132,7 @@ pub(crate) fn render_pause_menu_shell<R>(
             ime,
             bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             ui,
@@ -131,6 +143,7 @@ pub(crate) fn render_pause_menu_shell<R>(
             ime,
             bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             ui,
@@ -150,6 +163,7 @@ pub(crate) fn render_pause_menu_shell<R>(
                 ime,
                 bit_font,
                 frontend,
+                dialogs,
                 match_state,
                 strings,
                 &page.dialog,
@@ -181,6 +195,7 @@ pub(crate) fn render_pause_menu_shell<R>(
                 ime,
                 bit_font,
                 frontend,
+                dialogs,
                 match_state,
                 strings,
                 ui,
@@ -196,6 +211,7 @@ pub(crate) fn render_pause_menu_shell<R>(
         frontend,
         movie_player,
         movies,
+        shell_layout,
         match_state,
         settings,
         saved_games,

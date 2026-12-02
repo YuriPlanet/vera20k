@@ -20,6 +20,8 @@ fn setup_control_at_row(
         if setup::view(
             &state.renderer,
             &state.frontend,
+            &state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.match_state,
             &state.process_assets,
@@ -37,6 +39,8 @@ fn setup_control_at_row(
         let view = setup::view(
             &state.renderer,
             &state.frontend,
+            &state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.match_state,
             &state.process_assets,
@@ -576,6 +580,8 @@ impl LiveLanCapture {
             let view = setup::view(
                 &state.renderer,
                 &state.frontend,
+                &state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.match_state,
                 &state.process_assets,
@@ -693,6 +699,8 @@ impl LiveLanCapture {
         let view = setup::view(
             &state.renderer,
             &state.frontend,
+            &state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.match_state,
             &state.process_assets,
@@ -792,6 +800,8 @@ impl LiveLanCapture {
         let view = setup::view(
             &state.renderer,
             &state.frontend,
+            &state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.match_state,
             &state.process_assets,
@@ -1018,7 +1028,7 @@ impl LiveLanCapture {
                 let name = if self.host() { HOST_NAME } else { GUEST_NAME };
                 lobby_click(
                     state,
-                    lobby::layout(&state.renderer.gpu, state.frontend.wide_menus)
+                    lobby::layout(&state.renderer.gpu, state.shell_layout.wide())
                         .rect(crate::ui::lan_shell::NAME)
                         .unwrap_or_default(),
                 );
@@ -1030,7 +1040,7 @@ impl LiveLanCapture {
                 if state.frontend.multiplayer_shell_runtime.lan_observer() {
                     lobby_click(
                         state,
-                        lobby::layout(&state.renderer.gpu, state.frontend.wide_menus)
+                        lobby::layout(&state.renderer.gpu, state.shell_layout.wide())
                             .rect(crate::ui::lan_shell::OBSERVER_TOGGLE)
                             .unwrap_or_default(),
                     );
@@ -1058,12 +1068,9 @@ impl LiveLanCapture {
                 if let Some(index) = found {
                     // Index0 is BB's synthetic no-game row. Drive its normal
                     // selection handler, which emits the real query packet.
-                    let layout = lobby::layout(&state.renderer.gpu, state.frontend.wide_menus);
+                    let layout = lobby::layout(&state.renderer.gpu, state.shell_layout.wide());
                     let lobby_state = &state.frontend.lan.as_ref().context("BB")?.lobby;
-                    let top = lobby::list_top(
-                        &state.frontend.shell_controller,
-                        crate::ui::lan_shell::GAMES,
-                    );
+                    let top = lobby::list_top(&state.dialogs, crate::ui::lan_shell::GAMES);
                     let geometry = vera20k_gui::shell::list::ShellListGeometry::new(
                         layout.rect(crate::ui::lan_shell::GAMES).unwrap_or_default(),
                         lobby_state.game_count(),
@@ -1093,7 +1100,7 @@ impl LiveLanCapture {
                     self.rounds = Some(rounds);
                     result?
                 } else if rendered == PresentedShell::NetworkSetup
-                    && setup_settled(&state.frontend, true)
+                    && setup_settled(&state.frontend, &state.shell_layout, true)
                 {
                     self.prepare_host_setup(
                         state,
@@ -1116,7 +1123,7 @@ impl LiveLanCapture {
             }
             Phase::HostReady
                 if rendered == PresentedShell::NetworkSetup
-                    && setup_settled(&state.frontend, true) =>
+                    && setup_settled(&state.frontend, &state.shell_layout, true) =>
             {
                 if self.select_start(state, self.isolation_start())? {
                     return Ok(());
@@ -1145,7 +1152,7 @@ impl LiveLanCapture {
             }
             Phase::GuestSetup
                 if rendered == PresentedShell::NetworkSetup
-                    && setup_settled(&state.frontend, false) =>
+                    && setup_settled(&state.frontend, &state.shell_layout, false) =>
             {
                 // The guest's game accepts the received options and map by
                 // itself, and again after each host change, so the run stays
@@ -1288,6 +1295,7 @@ impl LiveLanCapture {
         setup::commit_map_selection(
             state.config.game_config(),
             &mut state.frontend,
+            &state.shell_layout,
             &state.maps,
             &mut state.match_state,
             &state.process_assets,
@@ -1336,6 +1344,8 @@ impl LiveLanCapture {
             if setup::view(
                 &state.renderer,
                 &state.frontend,
+                &state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.match_state,
                 &state.process_assets,

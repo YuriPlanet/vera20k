@@ -10,6 +10,7 @@ use vera20k_gui::{Gui, InputEvent, MouseButton, NodeId, NodeKind, NodeSpec};
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
@@ -221,6 +222,8 @@ pub(crate) fn in_game_pointer(
     renderer: &mut RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &mut Maps,
     match_state: &mut MatchState,
     process_assets: &mut ProcessAssets,
@@ -240,6 +243,8 @@ pub(crate) fn in_game_pointer(
             renderer,
             diag,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -256,6 +261,8 @@ pub(crate) fn in_game_pointer(
             renderer,
             diag,
             frontend,
+            dialogs,
+            shell_layout,
             match_state,
             process_assets,
             strings,
@@ -271,6 +278,8 @@ pub(crate) fn in_game_pointer(
             renderer,
             diag,
             frontend,
+            dialogs,
+            shell_layout,
             match_state,
             process_assets,
             strings,
@@ -285,6 +294,8 @@ pub(crate) fn in_game_pointer(
             config,
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             match_state,
             process_assets,
             strings,
@@ -299,6 +310,8 @@ pub(crate) fn in_game_pointer(
             config,
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -314,6 +327,8 @@ pub(crate) fn in_game_pointer(
             config,
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             match_state,
             process_assets,
             strings,

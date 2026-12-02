@@ -11,6 +11,7 @@ use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::strings::Strings;
 use crate::render::bit_font::BitFont;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::wol_quick_match::{
     CAPTION, DIALOG, TRANSCRIPT, WolQuickMatchLayout, WolQuickMatchPage,
 };
@@ -19,12 +20,13 @@ pub(crate) fn paint_wol_quick_match_children(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     ui: &WolQuickMatchPage,
     layout: &WolQuickMatchLayout,
 ) -> WolLobbyPaint {
-    let controller = &frontend.shell_controller;
+    let controller = dialogs;
     let gui = controller.gui();
     let Some(root) = controller.root_in(DIALOG) else {
         return WolLobbyPaint::default();
@@ -56,6 +58,7 @@ pub(crate) fn paint_wol_quick_match_children(
         ime,
         bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         gui,

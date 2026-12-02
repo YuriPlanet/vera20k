@@ -12,6 +12,7 @@ use super::{
     lobby_mut, local_ini_hash, message_line, modern_lobby, nickname, options_screen, request,
     retext_wait, show_wait,
 };
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::session::MatchSession;
@@ -21,6 +22,7 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::render::gpu::GpuContext;
+use crate::ui::shell::controller::DialogController;
 use crate::util::config::GameConfig;
 
 /// Create's slide has run: `UI__BeginDialog(0xC2)` over a hidden `0x113`.
@@ -29,6 +31,8 @@ pub(crate) fn commit_create(state: &mut AppState, observe: bool) {
     if App::open_host_setup(state, observe) && modern_lobby(state.frontend.wol.as_ref()) {
         message_line(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.match_state,
             &state.process_assets,
@@ -45,6 +49,7 @@ pub(crate) fn commit_create(state: &mut AppState, observe: bool) {
 /// to the setup owner that creates C2 ([`App::open_host_setup`]).
 pub(super) fn send_create(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     game_config: Option<&GameConfig>,
     strings: &Strings,
     channel: WolChannel,
@@ -74,7 +79,7 @@ pub(super) fn send_create(
             ranked,
         },
     );
-    show_wait(frontend, strings, "GUI:CreatingChannel");
+    show_wait(frontend, dialogs, strings, "GUI:CreatingChannel");
 }
 
 /// `0x00789B60`'s record (`0x10C` bytes): type `0x29`, `"%s's_game"` of the
@@ -231,6 +236,7 @@ pub(crate) fn republish_channel(
 /// `0x00789B60` after `0xC3` OK.
 pub(super) fn create_confirmed(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     maps: &Maps,
     game_config: Option<&GameConfig>,
     session: &MatchSession,
@@ -267,6 +273,7 @@ pub(super) fn create_confirmed(
     lobby.ui.set_observer(observe);
     leave_then_create(
         frontend,
+        dialogs,
         game_config,
         strings,
         channel,
@@ -282,6 +289,7 @@ pub(super) fn create_confirmed(
 /// `ranked` false asks VERA's lobby to keep the room's games unranked.
 pub(super) fn leave_then_create(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     game_config: Option<&GameConfig>,
     strings: &Strings,
     channel: WolChannel,
@@ -311,6 +319,7 @@ pub(super) fn leave_then_create(
     } else {
         send_create(
             frontend,
+            dialogs,
             game_config,
             strings,
             channel,
@@ -326,6 +335,8 @@ pub(super) fn leave_then_create(
 /// runner takes its stop path back to `0x116`.
 pub(super) fn create_ended(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
@@ -337,6 +348,8 @@ pub(super) fn create_ended(
     if buddy_runner(frontend.wol.as_ref()) {
         super::buddy::stopped(
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             window,
             match_state,
@@ -352,5 +365,5 @@ pub(super) fn create_ended(
         lobby.step = Step::Ready;
         lobby.ui.set_commands(true, false, false);
     }
-    frontend.shell_controller.reset_to(super::WOL_LOBBY_DIALOG);
+    dialogs.reset_to(super::WOL_LOBBY_DIALOG);
 }

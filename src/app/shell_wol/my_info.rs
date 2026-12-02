@@ -10,6 +10,7 @@ use super::leaf::{self, Pointer};
 use super::service::{self, WolServiceRequest};
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::frontend::shell_layout;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -113,6 +114,8 @@ fn color_rows(
 /// `[0xAC1170]`; none is modelled, so none is sent.
 pub(super) fn open(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -155,13 +158,13 @@ pub(super) fn open(
         countries,
         colors,
     };
-    super::leaf::open_art(frontend, process_assets, renderer, DIALOG);
+    super::leaf::open_art(frontend, shell_layout, process_assets, renderer, DIALOG);
     let _ = App::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, options_profile);
-    frontend.shell_controller.reset_to(DIALOG);
-    let Some(root) = sync(&mut frontend.shell_controller, renderer) else {
+    dialogs.reset_to(DIALOG);
+    let Some(root) = sync(dialogs, renderer) else {
         return;
     };
-    let gui = frontend.shell_controller.gui_mut();
+    let gui = dialogs.gui_mut();
     let persona = view(&persona);
     let page = WolMyInfoPage::open(
         gui, root, rows, &nickname, &persona, texts, auto_login, &unknown,
@@ -176,6 +179,7 @@ pub(super) fn open(
 /// locale.
 pub(super) fn locale_count(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     game_config: Option<&GameConfig>,
     strings: &Strings,
     renderer: &RendererState,
@@ -189,7 +193,7 @@ pub(super) fn locale_count(
     let rows = (rows.into_iter())
         .map(|row| MyInfoRow::text(row.text, row.locale))
         .collect();
-    with_page(frontend, renderer, |page, gui, root| {
+    with_page(frontend, dialogs, renderer, |page, gui, root| {
         page.fill_locales(gui, root, rows, persona.locale)
     });
 }
@@ -204,12 +208,13 @@ pub(crate) fn page(wol: Option<&WolVisit>) -> Option<&WolMyInfoPage> {
 /// Runs `f` on the page and its widgets.
 fn with_page<R>(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     renderer: &RendererState,
     f: impl FnOnce(&mut WolMyInfoPage, &mut vera20k_gui::Gui, NodeId) -> R,
 ) -> Option<R> {
-    let root = sync(&mut frontend.shell_controller, renderer)?;
+    let root = sync(dialogs, renderer)?;
     match &mut frontend.wol.as_mut()?.page {
-        WolPage::MyInformation(page) => Some(f(page, frontend.shell_controller.gui_mut(), root)),
+        WolPage::MyInformation(page) => Some(f(page, dialogs.gui_mut(), root)),
         _ => None,
     }
 }
@@ -254,6 +259,7 @@ pub(crate) fn drop_down(
 #[must_use]
 fn apply(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     game_config: Option<&GameConfig>,
     strings: &Strings,
     renderer: &RendererState,
@@ -290,7 +296,7 @@ fn apply(
             let texts = super::persona::profile_texts(strings, &name, &persona);
             let auto_login = auto_login_names(frontend, game_config);
             let persona = view(&persona);
-            with_page(frontend, renderer, |page, gui, root| {
+            with_page(frontend, dialogs, renderer, |page, gui, root| {
                 page.nickname_changed(gui, root, &persona, texts, !name.is_empty(), auto_login)
             });
         }
@@ -350,7 +356,7 @@ fn apply(
             let default = super::persona::load(frontend.wol.as_ref(), game_config, strings, "");
             let texts = super::persona::profile_texts(strings, "", &default);
             let default = view(&default);
-            with_page(frontend, renderer, |page, gui, root| {
+            with_page(frontend, dialogs, renderer, |page, gui, root| {
                 page.refresh(gui, root, &default, texts)
             });
         }
@@ -401,22 +407,31 @@ pub(crate) fn commit_close(
 
 pub(super) fn cursor_moved(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
     renderer: &RendererState,
     sounds: &mut UiSounds,
 ) {
-    sync(&mut frontend.shell_controller, renderer);
-    leaf::pointer(frontend, window, match_state, sounds, Pointer::Move);
+    sync(dialogs, renderer);
+    leaf::pointer(
+        frontend,
+        dialogs,
+        window,
+        match_state,
+        sounds,
+        Pointer::Move,
+    );
 }
 
 pub(super) fn mouse(state: &mut AppState, pressed: bool) {
-    if sync(&mut state.frontend.shell_controller, &state.renderer).is_none() {
+    if sync(&mut state.dialogs, &state.renderer).is_none() {
         return;
     }
     let mut sounds = UiSounds::default();
     let events = leaf::pointer(
         &mut state.frontend,
+        &mut state.dialogs,
         &state.platform.window,
         &state.match_state,
         &mut sounds,
@@ -433,6 +448,7 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
         // CBN_SELCHANGE, a box's BS_AUTOCHECKBOX flip, a released button.
         let action = with_page(
             &mut state.frontend,
+            &mut state.dialogs,
             &state.renderer,
             |page, gui, root| match event {
                 PageEvent::Picked(id, row) => usize::try_from(row)
@@ -447,6 +463,7 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
             Some(Some(action)) => {
                 let step = apply(
                     &mut state.frontend,
+                    &mut state.dialogs,
                     state.config.game_config(),
                     &state.strings,
                     &state.renderer,

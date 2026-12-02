@@ -72,6 +72,16 @@ pub(crate) struct AppState {
     /// Movies & Credits' movie list and its retained row, and the credits
     /// roll.
     pub(crate) movies: crate::app::frontend::movies_page::MoviesPage,
+    /// Shared descriptor-driven input authority for the front-end shell
+    /// dialogs (0xE2 main menu, 0x100 single player): the dialog stack and
+    /// the widget tree the pages edit their own widgets in. Owns hit-test +
+    /// press-must-match; its press/hover state is mirrored back into the
+    /// per-shell structs of `FrontendState` for the render path (substrate
+    /// Slice 2).
+    pub(crate) dialogs: crate::ui::shell::controller::DialogController,
+    /// The shell's layout switches: the wide menus, latched once per frame,
+    /// and a native capture's retail controls.
+    pub(crate) shell_layout: crate::app::frontend::shell_layout::ShellLayout,
 }
 
 /// Drop app-owned scenario-exit runtime and failure modal after a successful world replacement.

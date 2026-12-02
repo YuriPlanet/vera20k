@@ -79,9 +79,8 @@ impl WolCapture {
                 else {
                     bail!("0xFE is not open");
                 };
-                let (geometry, _) =
-                    crate::app::shell_wol::persona::list_view(&state.frontend.shell_controller)
-                        .context("0xFE list")?;
+                let (geometry, _) = crate::app::shell_wol::persona::list_view(&state.dialogs)
+                    .context("0xFE list")?;
                 let locale = page.rows.get(2).context("0xFE rows")?.locale;
                 welcome_click(state, geometry.row(2));
                 welcome_click(state, layout.page.button_rect(ACCEPT).context("0xFE OK")?);
@@ -211,7 +210,7 @@ impl WolCapture {
                 key(state, None, Some(text));
                 ensure!(
                     crate::app::shell_wol::leaf::enabled(
-                        &state.frontend.shell_controller,
+                        &state.dialogs,
                         crate::ui::wol_page::PAGE_DIALOG,
                         crate::ui::wol_page::SEND
                     ),
@@ -513,7 +512,7 @@ impl WolCapture {
         match target {
             WolTarget::ModernForgotPassword => {
                 account_type(state, &["Player"]);
-                let (login, ui) = login_mut(&mut state.frontend)?;
+                let (login, ui) = login_mut(&mut state.frontend, &mut state.dialogs)?;
                 let form = login.account.as_mut().context("Forgot Password")?;
                 ensure!(
                     matches!(
@@ -534,7 +533,7 @@ impl WolCapture {
                 account_type(state, &["Player", "player@example.com", PASSWORD, PASSWORD]);
                 self.event(frame, "Create Account filled in");
                 if target == WolTarget::ModernAccountCode {
-                    let (login, ui) = login_mut(&mut state.frontend)?;
+                    let (login, ui) = login_mut(&mut state.frontend, &mut state.dialogs)?;
                     let form = login.account.as_mut().context("Create Account")?;
                     ensure!(
                         matches!(form.activate(ui, FORM_OK), Some(AccountFormAction::Send(_)))
@@ -547,7 +546,7 @@ impl WolCapture {
                 }
             }
         }
-        let (login, ui) = login_mut(&mut state.frontend)?;
+        let (login, ui) = login_mut(&mut state.frontend, &mut state.dialogs)?;
         let form = login.account.as_ref().context("account popup")?;
         ensure!(
             form.ok_enabled(ui),

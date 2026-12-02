@@ -21,9 +21,11 @@ use super::{
     ActiveEventLoop, App, AppState, GameScreen, Instant, PlatformState, Result,
     frontend::startup_splash, render, sim_tick,
 };
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::maps::Maps;
 use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
+use crate::ui::shell::controller::DialogController;
 
 fn match_screen_runs_while_hidden(
     screen: &GameScreen,
@@ -563,7 +565,7 @@ impl App {
             // while Main_Tick's terminal tests and frame tail wait for Stop.
             crate::app::match_runtime::network_failure::show(
                 &state.platform,
-                &mut state.frontend.shell_controller,
+                &mut state.dialogs,
                 &mut state.match_state,
             );
             crate::app::match_runtime::sim_tick::pump_audio_service(
@@ -581,6 +583,7 @@ impl App {
             let frame_stopped = state.match_state.frame_stopped;
             if crate::app::match_runtime::network_failure::take_acknowledged(
                 &mut state.frontend,
+                &mut state.dialogs,
                 &mut state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -866,6 +869,7 @@ impl App {
                 &state.renderer,
                 &state.diag,
                 &mut state.frontend,
+                &mut state.dialogs,
                 &mut state.match_state,
                 &state.strings,
                 &mut sounds,
@@ -1038,6 +1042,8 @@ impl App {
         platform: &mut PlatformState,
         renderer: &mut RendererState,
         frontend: &FrontendState,
+        dialogs: &DialogController,
+        shell_layout: &ShellLayout,
         maps: &Maps,
         movie_player: &MoviePlayer<MovieReturn>,
         movies: &MoviesPage,
@@ -1060,6 +1066,8 @@ impl App {
                     frontend,
                     movie_player,
                     movies,
+                    dialogs,
+                    shell_layout,
                     match_state,
                     strings,
                     settings,
@@ -1075,6 +1083,8 @@ impl App {
                 frontend,
                 movie_player,
                 movies,
+                dialogs,
+                shell_layout,
                 match_state,
                 strings,
                 settings,
@@ -1088,6 +1098,8 @@ impl App {
                 frontend,
                 movie_player,
                 movies,
+                dialogs,
+                shell_layout,
                 match_state,
                 strings,
                 settings,
@@ -1099,6 +1111,8 @@ impl App {
                 platform,
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 movie_player,
                 movies,
@@ -1116,6 +1130,8 @@ impl App {
                     frontend,
                     movie_player,
                     movies,
+                    dialogs,
+                    shell_layout,
                     match_state,
                     strings,
                     settings,
@@ -1131,6 +1147,8 @@ impl App {
                     frontend,
                     movie_player,
                     movies,
+                    dialogs,
+                    shell_layout,
                     match_state,
                     strings,
                     settings,
@@ -1163,6 +1181,7 @@ impl App {
         frontend: &FrontendState,
         movie_player: &MoviePlayer<MovieReturn>,
         movies: &MoviesPage,
+        shell_layout: &ShellLayout,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,
         saved_games: &SavedGamesPage,
@@ -1211,6 +1230,7 @@ impl App {
             frontend,
             movie_player,
             movies,
+            shell_layout,
             match_state,
             settings,
             saved_games,
@@ -1557,11 +1577,16 @@ impl App {
             &state.process_assets,
             &mut state.audio,
         );
-        state.frontend.wide_menus = state.settings.wide_main_menu();
+        state.shell_layout.latch(&state.settings);
         if let Some(visit) = state.frontend.wol.as_mut() {
-            visit.wide_menus = state.frontend.wide_menus;
+            visit.wide_menus = state.shell_layout.wide();
         }
-        Self::sync_campaign_score_art(&state.renderer, &mut state.frontend, &state.process_assets);
+        Self::sync_campaign_score_art(
+            &state.renderer,
+            &mut state.frontend,
+            &state.shell_layout,
+            &state.process_assets,
+        );
         // The entry slide it may start has the wide Skirmish page's buttons.
         if crate::app::frontend::shell_layout::shows_skirmish_pages(state.frontend.shell_route) {
             crate::app::frontend::shell_layout::sync_skirmish_wide(
@@ -1574,6 +1599,8 @@ impl App {
         let entry_completed = crate::app::frontend::shell_transition::drive_shell_entry(
             &state.renderer,
             &mut state.frontend,
+            &state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.movie_player,
             &state.movies,
@@ -1650,6 +1677,8 @@ impl App {
                 &state.platform,
                 &state.renderer,
                 &state.frontend,
+                &state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.movie_player,
                 &state.movies,
@@ -1706,7 +1735,11 @@ impl App {
         // VERA's enlarged map preview shows only over the pages that open it.
         if page.is_some() || !matches!(screen_page, ScreenPage::Skirmish | ScreenPage::NetworkSetup)
         {
-            crate::app::frontend::preview_zoom::close(&state.platform.window, &mut state.frontend);
+            crate::app::frontend::preview_zoom::close(
+                &state.platform.window,
+                &mut state.frontend,
+                &mut state.dialogs,
+            );
         }
         match &state.frontend.screen {
             _ if page == Some(ModalPage::ShellError) => {
@@ -1729,6 +1762,8 @@ impl App {
                     &mut state.frontend,
                     &state.movie_player,
                     &state.movies,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &mut state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -1755,6 +1790,8 @@ impl App {
                     &state.frontend,
                     &state.movie_player,
                     &state.movies,
+                    &state.dialogs,
+                    &state.shell_layout,
                     &mut state.match_state,
                     &state.strings,
                     &state.settings,
@@ -1770,6 +1807,8 @@ impl App {
                     &mut state.frontend,
                     &state.movie_player,
                     &state.movies,
+                    &state.dialogs,
+                    &state.shell_layout,
                     &mut state.match_state,
                     &state.strings,
                     &state.settings,
@@ -1810,6 +1849,7 @@ impl App {
                 let step = Self::advance_credits_roll(
                     &mut state.frontend,
                     &mut state.movies,
+                    &mut state.dialogs,
                     &mut state.audio,
                     &mut state.settings,
                 );
@@ -1848,6 +1888,8 @@ impl App {
                         &mut state.frontend,
                         &state.movie_player,
                         &state.movies,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &mut state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -1863,6 +1905,8 @@ impl App {
                         &mut state.frontend,
                         &state.movie_player,
                         &state.movies,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &mut state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -1878,6 +1922,8 @@ impl App {
                         &mut state.frontend,
                         &state.movie_player,
                         &state.movies,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &mut state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -1894,6 +1940,8 @@ impl App {
                             &mut state.frontend,
                             &state.movie_player,
                             &state.movies,
+                            &mut state.dialogs,
+                            &state.shell_layout,
                             &mut state.match_state,
                             &state.strings,
                             &state.settings,
@@ -1917,6 +1965,8 @@ impl App {
                                 &state.config,
                                 &mut state.renderer,
                                 &mut state.frontend,
+                                &mut state.dialogs,
+                                &state.shell_layout,
                                 &mut state.maps,
                                 &state.movie_player,
                                 &state.movies,
@@ -1935,6 +1985,8 @@ impl App {
                         &mut state.platform,
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &state.maps,
                         &state.movie_player,
                         &state.movies,
@@ -1955,6 +2007,8 @@ impl App {
                             &mut state.frontend,
                             &state.movie_player,
                             &state.movies,
+                            &state.dialogs,
+                            &state.shell_layout,
                             &mut state.match_state,
                             &state.process_assets,
                             &state.strings,
@@ -1972,6 +2026,8 @@ impl App {
                             &mut state.frontend,
                             &state.movie_player,
                             &state.movies,
+                            &state.dialogs,
+                            &state.shell_layout,
                             &mut state.match_state,
                             &state.strings,
                             &state.settings,
@@ -1996,6 +2052,8 @@ impl App {
                             &mut state.frontend,
                             &state.movie_player,
                             &state.movies,
+                            &mut state.dialogs,
+                            &state.shell_layout,
                             &mut state.match_state,
                             &state.process_assets,
                             &state.strings,
@@ -2020,6 +2078,8 @@ impl App {
                         &mut state.frontend,
                         &state.movie_player,
                         &state.movies,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &mut state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -2058,6 +2118,8 @@ impl App {
                         &mut state.frontend,
                         &state.movie_player,
                         &state.movies,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &mut state.match_state,
                         &state.strings,
                         &state.settings,
@@ -2116,6 +2178,8 @@ impl App {
                     &mut state.platform,
                     &mut state.renderer,
                     &state.frontend,
+                    &state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &state.movie_player,
                     &state.movies,
@@ -2290,6 +2354,8 @@ impl App {
                             &state.config,
                             &mut state.renderer,
                             &mut state.frontend,
+                            &mut state.dialogs,
+                            &state.shell_layout,
                             &mut state.maps,
                             &state.movie_player,
                             &state.movies,
@@ -2309,6 +2375,8 @@ impl App {
                             &mut state.frontend,
                             &state.movie_player,
                             &state.movies,
+                            &mut state.dialogs,
+                            &state.shell_layout,
                             &mut state.match_state,
                             &state.process_assets,
                             &state.strings,
@@ -2325,6 +2393,8 @@ impl App {
                             &mut state.frontend,
                             &state.movie_player,
                             &state.movies,
+                            &mut state.dialogs,
+                            &state.shell_layout,
                             &mut state.match_state,
                             &state.process_assets,
                             &state.strings,
@@ -2392,6 +2462,7 @@ impl App {
             &state.frontend,
             &state.movie_player,
             &state.movies,
+            &state.shell_layout,
             &state.match_state,
             &state.settings,
             &state.saved_games,
@@ -2443,6 +2514,8 @@ impl App {
             shell_capture_current_frame |= session.should_capture_after_render(
                 &state.renderer.gpu,
                 &state.frontend,
+                &state.dialogs,
+                &state.shell_layout,
                 presented_shell,
             )?;
         }
@@ -2794,6 +2867,8 @@ impl App {
                     &state.config,
                     &state.renderer,
                     &state.frontend,
+                    &state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &state.movies,
                     &state.movie_player,

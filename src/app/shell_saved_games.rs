@@ -5,6 +5,7 @@ use super::shell_saved_seeds::saved_browser_rows;
 use super::{App, AppState};
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
@@ -18,6 +19,7 @@ use crate::app::ui_sound::{UiSound, play_ui_sounds};
 use crate::map::rmg::SeedDescription;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::pause_menu::InGameMenuState;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::saved_file_input::{self, BrowserInputResult};
 use crate::ui::skirmish_shell::{
     SavedSeedBrowserState, SavedSeedLayout, SavedSeedMode, SavedSeedOutcome, SavedSeedPromptPurpose,
@@ -55,6 +57,8 @@ impl App {
         config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -86,6 +90,8 @@ impl App {
             config,
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             match_state,
             process_assets,
             strings,
@@ -116,6 +122,7 @@ impl App {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &FrontendState,
+        shell_layout: &ShellLayout,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,
         mode: SavedSeedMode,
@@ -123,7 +130,7 @@ impl App {
         if frontend.screen == GameScreen::MainMenu {
             let layout = crate::app::frontend::shell_layout::load_saved_game_layout_for_mode(
                 &renderer.gpu,
-                frontend,
+                shell_layout,
                 mode,
             );
             saved_browser_rows(&layout.browser)
@@ -145,6 +152,7 @@ impl App {
             let results = Self::handle_load_saved_game_mouse_move(
                 &state.renderer.gpu,
                 &mut state.frontend,
+                &state.shell_layout,
                 &state.match_state.input,
                 &mut state.saved_games,
             );
@@ -159,6 +167,7 @@ impl App {
             &state.platform,
             &state.renderer,
             &state.frontend,
+            &state.shell_layout,
             &state.match_state,
             &state.settings,
             SavedSeedMode::Load,
@@ -191,6 +200,7 @@ impl App {
                 App::commit_load_saved_game_back(
                     &mut state.saved_games,
                     &mut state.frontend,
+                    &mut state.dialogs,
                     &state.persistence.repository,
                 )
             });
@@ -201,6 +211,8 @@ impl App {
                 &state.config,
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &mut state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -459,6 +471,7 @@ impl App {
                     &state.platform,
                     &state.renderer,
                     &state.frontend,
+                    &state.shell_layout,
                     &state.match_state,
                     &state.settings,
                     SavedSeedMode::Save,
@@ -504,6 +517,8 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         saved_games: &mut SavedGamesPage,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -522,6 +537,8 @@ impl App {
                     config,
                     renderer,
                     frontend,
+                    dialogs,
+                    shell_layout,
                     match_state,
                     process_assets,
                     strings,
@@ -583,6 +600,7 @@ impl App {
                         let results = Self::handle_load_saved_game_mouse_move(
                             &state.renderer.gpu,
                             &mut state.frontend,
+                            &state.shell_layout,
                             &state.match_state.input,
                             &mut state.saved_games,
                         );

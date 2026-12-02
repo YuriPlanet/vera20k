@@ -25,6 +25,7 @@ use crate::render::bridge_atlas::BridgeAtlas;
 use crate::render::overlay_atlas::OverlayAtlas;
 use crate::render::tactical_draw_plan::RenderZPolicy;
 use crate::ui::game_screen::GameScreen;
+use crate::ui::shell::controller::DialogController;
 
 use super::merge_passes;
 use super::terrain_picture::{
@@ -388,6 +389,7 @@ pub(super) fn dispatch_draw_passes(
     platform: &PlatformState,
     renderer: &mut RendererState,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -1320,6 +1322,7 @@ pub(super) fn dispatch_draw_passes(
             &platform.ime,
             renderer,
             frontend,
+            dialogs,
             match_state,
             strings,
         );

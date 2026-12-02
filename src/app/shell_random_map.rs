@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_layout::random_map_setup_layout;
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::state::FrontendState;
@@ -13,6 +14,7 @@ use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, UiSounds};
 use crate::map::skirmish_scenarios::{RANDMAP_PREVIEW, RANDMAP_SED};
 use crate::sim::rng::MainRng;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::ui::skirmish_shell::page::Pointer;
 use crate::util::config::GameConfig;
@@ -1583,6 +1585,8 @@ impl App {
                         &state.config,
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &mut state.maps,
                         &mut state.match_state,
                         &state.process_assets,
@@ -1638,6 +1642,8 @@ impl App {
         config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
         maps: &mut Maps,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
@@ -1660,6 +1666,8 @@ impl App {
             config,
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -1723,6 +1731,8 @@ impl App {
         config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
         maps: &mut Maps,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
@@ -1769,6 +1779,8 @@ impl App {
             Self::commit_choose_map_use(
                 config.game_config(),
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 match_state,
                 process_assets,
@@ -1784,6 +1796,7 @@ impl App {
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
         match_state: &MatchState,
         sounds: &mut UiSounds,
         at: Pointer,
@@ -1794,14 +1807,8 @@ impl App {
             .skirmish_shell_state
             .random_map_setup_modal
             .as_mut()?;
-        let (cues, activated) = crate::ui::skirmish_shell::random_map_page::pointer(
-            &mut frontend.shell_controller,
-            modal,
-            &layout,
-            at,
-            x,
-            y,
-        );
+        let (cues, activated) =
+            crate::ui::skirmish_shell::random_map_page::pointer(dialogs, modal, &layout, at, x, y);
         sounds.extend(cues.into_iter().map(UiSound::from));
         window.request_redraw();
         activated
@@ -1811,12 +1818,13 @@ impl App {
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
         match_state: &MatchState,
         sounds: &mut UiSounds,
     ) -> bool {
         use crate::app::frontend::preview_zoom;
         let preview = preview_zoom::over_box(
-            &frontend.shell_controller,
+            dialogs,
             &match_state.input,
             crate::ui::skirmish_shell::random_map_page::DIALOG,
         );
@@ -1827,14 +1835,15 @@ impl App {
             .skirmish_shell_state
             .random_map_setup_modal
             .as_ref();
-        let resting = modal.is_some_and(|modal| {
-            !modal.generating && frontend.shell_controller.gui().popup().is_none()
-        });
-        if !(resting && preview_zoom::press_on_box(frontend, &match_state.input, preview)) {
+        let resting =
+            modal.is_some_and(|modal| !modal.generating && dialogs.gui().popup().is_none());
+        if !(resting && preview_zoom::press_on_box(frontend, dialogs, &match_state.input, preview))
+        {
             Self::random_map_pointer(
                 window,
                 renderer,
                 frontend,
+                dialogs,
                 match_state,
                 sounds,
                 Pointer::Down,
@@ -1847,6 +1856,7 @@ impl App {
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
         match_state: &MatchState,
         strings: &Strings,
         sounds: &mut UiSounds,
@@ -1855,11 +1865,12 @@ impl App {
             window,
             renderer,
             frontend,
+            dialogs,
             match_state,
             sounds,
             Pointer::Move,
         );
-        Self::update_random_map_status_help(window, frontend, strings);
+        Self::update_random_map_status_help(window, frontend, dialogs, strings);
     }
 
     /// `0x105`'s proc runs the common handler first (`0x0059631A`): every move
@@ -1872,10 +1883,11 @@ impl App {
     fn update_random_map_status_help(
         window: &crate::app::state::PlatformWindow,
         frontend: &mut FrontendState,
+        dialogs: &DialogController,
         strings: &Strings,
     ) {
         use crate::ui::skirmish_shell::random_map_page;
-        let controller = &frontend.shell_controller;
+        let controller = dialogs;
         let shell = &frontend.skirmish_shell_state;
         let Some(modal) = shell.random_map_setup_modal.as_ref() else {
             return;
@@ -1907,6 +1919,7 @@ impl App {
         config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
         maps: &mut Maps,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
@@ -1922,18 +1935,18 @@ impl App {
         };
         // The release goes to a slider holding the mouse; freeing it lets the
         // dialog's hit test run again.
-        let held =
-            crate::ui::skirmish_shell::random_map_page::holding(&frontend.shell_controller, modal);
+        let held = crate::ui::skirmish_shell::random_map_page::holding(dialogs, modal);
         let released = Self::random_map_pointer(
             &platform.window,
             renderer,
             frontend,
+            dialogs,
             match_state,
             sounds,
             Pointer::Up,
         );
         if held {
-            Self::update_random_map_status_help(&platform.window, frontend, strings);
+            Self::update_random_map_status_help(&platform.window, frontend, dialogs, strings);
         }
         let Some(released) = released else {
             return Vec::new();
@@ -2099,7 +2112,14 @@ impl App {
         }
 
         if let Some(mode) = open_browser {
-            Self::open_saved_seed_browser(config.game_config(), renderer, frontend, strings, mode);
+            Self::open_saved_seed_browser(
+                config.game_config(),
+                renderer,
+                frontend,
+                dialogs,
+                strings,
+                mode,
+            );
             return Vec::new();
         }
         if export_requested {
@@ -2167,6 +2187,8 @@ impl App {
                         &state.config,
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &mut state.maps,
                         &mut state.match_state,
                         &state.process_assets,

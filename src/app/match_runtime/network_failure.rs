@@ -290,6 +290,7 @@ pub(crate) fn show(
 
 pub(crate) fn take_acknowledged(
     frontend: &mut crate::app::frontend::state::FrontendState,
+    dialogs: &mut DialogController,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
@@ -310,8 +311,8 @@ pub(crate) fn take_acknowledged(
         external_launch,
     );
     match_state.network_failure = None;
-    if frontend.shell_controller.top_id() == Some(DIALOG) {
-        frontend.shell_controller.pop();
+    if dialogs.top_id() == Some(DIALOG) {
+        dialogs.pop();
     }
     true
 }
@@ -329,12 +330,13 @@ pub(crate) fn ok_pressed(shell_controller: &DialogController) -> bool {
 pub(crate) fn key(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
+    frontend: &crate::app::frontend::state::FrontendState,
+    dialogs: &mut DialogController,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     sounds: &mut UiSounds,
     event: &KeyEvent,
 ) {
-    show(platform, &mut frontend.shell_controller, match_state);
+    show(platform, dialogs, match_state);
     if let PhysicalKey::Code(code) = event.physical_key {
         if !event.state.is_pressed() {
             match_state.input.keys_held.remove(&code);
@@ -344,6 +346,7 @@ pub(crate) fn key(
             route(
                 renderer,
                 frontend,
+                dialogs,
                 match_state,
                 sounds,
                 InputEvent::Key(key),
@@ -355,16 +358,18 @@ pub(crate) fn key(
 fn pointer(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
+    frontend: &crate::app::frontend::state::FrontendState,
+    dialogs: &mut DialogController,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     sounds: &mut UiSounds,
     down: Option<bool>,
 ) {
-    show(platform, &mut frontend.shell_controller, match_state);
+    show(platform, dialogs, match_state);
     let (x, y) = match_state.input.cursor_px();
     route(
         renderer,
         frontend,
+        dialogs,
         match_state,
         sounds,
         dialog_page::event_at(x, y, down),
@@ -373,7 +378,8 @@ fn pointer(
 
 fn route(
     renderer: &crate::app::renderer_state::RendererState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
+    frontend: &crate::app::frontend::state::FrontendState,
+    dialogs: &mut DialogController,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     sounds: &mut UiSounds,
     event: InputEvent,
@@ -386,7 +392,7 @@ fn route(
         .network_failure
         .as_mut()
         .expect("shown modal")
-        .input(&mut frontend.shell_controller, event, ok);
+        .input(dialogs, event, ok);
     // The box's owner-draw OK plays GUIMainButtonSound (0x0061376B).
     dialog_page::take_cues(sounds, events);
 }
@@ -394,17 +400,27 @@ fn route(
 pub(crate) fn cursor_moved(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
+    frontend: &crate::app::frontend::state::FrontendState,
+    dialogs: &mut DialogController,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     sounds: &mut UiSounds,
 ) {
-    pointer(platform, renderer, frontend, match_state, sounds, None);
+    pointer(
+        platform,
+        renderer,
+        frontend,
+        dialogs,
+        match_state,
+        sounds,
+        None,
+    );
 }
 
 pub(crate) fn mouse(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
+    frontend: &crate::app::frontend::state::FrontendState,
+    dialogs: &mut DialogController,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     sounds: &mut UiSounds,
     button: MouseButton,
@@ -415,12 +431,13 @@ pub(crate) fn mouse(
             platform,
             renderer,
             frontend,
+            dialogs,
             match_state,
             sounds,
             Some(pressed),
         );
     } else {
-        show(platform, &mut frontend.shell_controller, match_state);
+        show(platform, dialogs, match_state);
     }
 }
 

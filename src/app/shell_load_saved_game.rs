@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use super::App;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_layout::load_saved_game_layout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::state::MatchInputState;
@@ -21,6 +22,7 @@ use crate::app::shell_route::ShellRoute;
 use crate::app::strings::Strings;
 use crate::render::gpu::GpuContext;
 use crate::ui::game_screen::GameScreen;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::saved_file_input::BrowserInputResult;
 use crate::ui::shell::saved_games::LOAD_SAVED_GAME_PAGE;
 use crate::ui::skirmish_shell::{SavedSeedBrowserState, SavedSeedMode};
@@ -34,6 +36,8 @@ impl App {
     pub(super) fn open_load_saved_game_page(
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -41,11 +45,11 @@ impl App {
         repository: &SaveRepository,
         saved_games: &mut SavedGamesPage,
     ) -> Vec<BrowserInputResult<PathBuf>> {
-        Self::destroy_current_shell_dialog(frontend);
+        Self::destroy_current_shell_dialog(frontend, dialogs);
         // The error message box paints from the skirmish chrome atlas.
         let _ = Self::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, settings);
         let rows = super::shell_saved_seeds::saved_browser_rows(
-            &load_saved_game_layout(&renderer.gpu, frontend, saved_games).browser,
+            &load_saved_game_layout(&renderer.gpu, saved_games, shell_layout).browser,
         );
         let browser = Self::open_saved_game_rows(
             match_state,
@@ -59,13 +63,13 @@ impl App {
         // The status help is the cursor's from the first frame.
         let results = Self::load_saved_game_pointer(
             &renderer.gpu,
-            frontend,
+            shell_layout,
             &match_state.input,
             saved_games,
             None,
         );
         let dialog = LOAD_SAVED_GAME_PAGE.dialog;
-        Self::show_shell_page(frontend, ShellRoute::LoadSavedGame, dialog);
+        Self::show_shell_page(frontend, dialogs, ShellRoute::LoadSavedGame, dialog);
         results
     }
 
@@ -74,22 +78,23 @@ impl App {
     pub(super) fn commit_load_saved_game_back(
         saved_games: &mut SavedGamesPage,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
         repository: &SaveRepository,
     ) {
         saved_games.close();
-        Self::open_single_player_shell(frontend, repository);
+        Self::open_single_player_shell(frontend, dialogs, repository);
     }
 
     /// One pointer message on the page (`down`: `None` moves), and what it
     /// asks of the saved-game loop.
     fn load_saved_game_pointer(
         gpu: &GpuContext,
-        frontend: &FrontendState,
+        shell_layout: &ShellLayout,
         input: &MatchInputState,
         saved_games: &mut SavedGamesPage,
         down: Option<bool>,
     ) -> Vec<BrowserInputResult<PathBuf>> {
-        let layout = load_saved_game_layout(gpu, frontend, saved_games);
+        let layout = load_saved_game_layout(gpu, saved_games, shell_layout);
         let extent = (gpu.config().width, gpu.config().height);
         let pointer = input.cursor_px();
         saved_games.pointer(&layout.browser, extent, pointer, down)
@@ -100,12 +105,12 @@ impl App {
     #[must_use]
     pub(super) fn handle_load_saved_game_mouse(
         gpu: &GpuContext,
-        frontend: &FrontendState,
+        shell_layout: &ShellLayout,
         input: &MatchInputState,
         saved_games: &mut SavedGamesPage,
         pressed: bool,
     ) -> Vec<BrowserInputResult<PathBuf>> {
-        Self::load_saved_game_pointer(gpu, frontend, input, saved_games, Some(pressed))
+        Self::load_saved_game_pointer(gpu, shell_layout, input, saved_games, Some(pressed))
     }
 
     /// A pointer move on the page, and what it asks of the saved-game loop,
@@ -114,10 +119,11 @@ impl App {
     pub(super) fn handle_load_saved_game_mouse_move(
         gpu: &GpuContext,
         frontend: &mut FrontendState,
+        shell_layout: &ShellLayout,
         input: &MatchInputState,
         saved_games: &mut SavedGamesPage,
     ) -> Vec<BrowserInputResult<PathBuf>> {
-        let results = Self::load_saved_game_pointer(gpu, frontend, input, saved_games, None);
+        let results = Self::load_saved_game_pointer(gpu, shell_layout, input, saved_games, None);
         // Every hover message repaints the status line (0x00615EF7).
         frontend.shell_status_line.repaint();
         results
@@ -134,10 +140,10 @@ impl App {
     /// Scrollbar arrow repeat (`0x0061C690`), each frame the page shows.
     pub(super) fn update_load_saved_game_scroll(
         renderer: &RendererState,
-        frontend: &FrontendState,
         saved_games: &mut SavedGamesPage,
+        shell_layout: &ShellLayout,
     ) {
-        let layout = load_saved_game_layout(&renderer.gpu, frontend, saved_games);
+        let layout = load_saved_game_layout(&renderer.gpu, saved_games, shell_layout);
         let extent = (renderer.gpu.config().width, renderer.gpu.config().height);
         let font = &renderer.bit_font;
         saved_games.scroll(&layout.browser, extent, |text| font.text_width(text));

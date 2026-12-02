@@ -26,7 +26,7 @@ pub(crate) fn open(state: &mut AppState, outcome: HouseOutcomeKind) {
         return;
     }
     super::sim_tick::flush_replay_log(state);
-    App::destroy_current_shell_dialog(&mut state.frontend);
+    App::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
     state.frontend.screen = GameScreen::MainMenu;
     state.frontend.shell_route = crate::app::shell_route::ShellRoute::MainMenu;
     let initial = usize::from(
@@ -41,6 +41,7 @@ pub(crate) fn open(state: &mut AppState, outcome: HouseOutcomeKind) {
         &state.platform.window,
         &state.renderer,
         &mut state.frontend,
+        &mut state.dialogs,
         &state.match_state.session,
         &state.process_assets,
         &state.settings,
@@ -78,6 +79,7 @@ fn present(
     window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
     session: &super::session::MatchSession,
     process_assets: &crate::app::process_assets::ProcessAssets,
     options_profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
@@ -108,6 +110,7 @@ fn present(
         window,
         renderer,
         frontend,
+        dialogs,
         process_assets,
         options_profile,
         shell_box,
@@ -128,6 +131,7 @@ pub(crate) fn answer(state: &mut AppState, index: Option<usize>, response: usize
                 &state.platform.window,
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
                 &state.match_state.session,
                 &state.process_assets,
                 &state.settings,
@@ -152,6 +156,7 @@ pub(crate) fn answer(state: &mut AppState, index: Option<usize>, response: usize
                 &state.platform.window,
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
                 &state.process_assets,
                 &state.settings,
                 shell_box,
@@ -301,13 +306,14 @@ fn abort(state: &mut AppState, notice: Option<&str>) {
             Signal::StageAbort,
         );
     }
-    App::close_shell_message_box_from_controller(&mut state.frontend);
+    App::close_shell_message_box_from_controller(&mut state.frontend, &mut state.dialogs);
     App::return_to_main_menu(state);
     if let Some(notice) = notice {
         App::open_shell_notice(
             &state.platform.window,
             &state.renderer,
             &mut state.frontend,
+            &mut state.dialogs,
             &state.process_assets,
             &state.strings,
             &state.settings,
@@ -332,7 +338,7 @@ fn commit(state: &mut AppState, now_ms: u64) {
     }
     match state.match_state.session.commit_campaign_stage(now_ms) {
         Ok(StageHandoff::Lan(startup)) => {
-            App::close_shell_message_box_from_controller(&mut state.frontend);
+            App::close_shell_message_box_from_controller(&mut state.frontend, &mut state.dialogs);
             App::retire_finished_scenario(state);
             crate::app::loading::pump::begin_loading(
                 state,
@@ -340,7 +346,7 @@ fn commit(state: &mut AppState, now_ms: u64) {
             );
         }
         Ok(StageHandoff::Wol) => {
-            App::close_shell_message_box_from_controller(&mut state.frontend);
+            App::close_shell_message_box_from_controller(&mut state.frontend, &mut state.dialogs);
             App::retire_finished_scenario(state);
             App::resume_shell_after_match(state);
         }

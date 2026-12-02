@@ -15,12 +15,14 @@ pub(super) fn request_start(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &mut ProcessAssets,
     strings: &Strings,
 ) -> anyhow::Result<()> {
-    let dialog = super::super::dialog(frontend, match_state);
+    let dialog = super::super::dialog(frontend, shell_layout, match_state);
     let wol = dialog.wol();
     anyhow::ensure!(
         match_state.session.host(),
@@ -42,13 +44,15 @@ pub(super) fn request_start(
             game_config,
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
             strings,
         );
     }
-    super::super::remember_setup(frontend, maps, match_state);
+    super::super::remember_setup(frontend, shell_layout, maps, match_state);
     let launch = match_state
         .session
         .network_setup()
@@ -64,6 +68,8 @@ pub(super) fn request_start(
         message(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -83,6 +89,8 @@ pub(super) fn request_start(
         message(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -103,6 +111,8 @@ pub(super) fn request_start(
             message(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 match_state,
                 process_assets,
@@ -133,6 +143,8 @@ pub(super) fn request_start(
             message(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 match_state,
                 process_assets,
@@ -145,6 +157,8 @@ pub(super) fn request_start(
         if !all_ready(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -156,6 +170,8 @@ pub(super) fn request_start(
             message(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 match_state,
                 process_assets,
@@ -171,6 +187,8 @@ pub(super) fn request_start(
             message(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 match_state,
                 process_assets,
@@ -183,6 +201,8 @@ pub(super) fn request_start(
         if !mode_start(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -211,6 +231,8 @@ pub(super) fn request_start(
                 message(
                     renderer,
                     frontend,
+                    dialogs,
+                    shell_layout,
                     maps,
                     match_state,
                     process_assets,
@@ -227,6 +249,8 @@ pub(super) fn request_start(
             message(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 match_state,
                 process_assets,
@@ -240,6 +264,8 @@ pub(super) fn request_start(
         let mode_ok = mode_start(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -253,6 +279,8 @@ pub(super) fn request_start(
             message(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 match_state,
                 process_assets,
@@ -265,6 +293,8 @@ pub(super) fn request_start(
         if !all_ready(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -397,17 +427,21 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
 ) -> anyhow::Result<()> {
     use super::super::campaign_room;
-    let wol = super::super::dialog(frontend, match_state).wol();
+    let wol = super::super::dialog(frontend, shell_layout, match_state).wol();
     if wol && !crate::app::shell_wol::lobby_campaign_rooms(frontend.wol.as_ref()) {
         message(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -425,6 +459,8 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
             message(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 match_state,
                 process_assets,
@@ -444,6 +480,8 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
         message(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -457,6 +495,8 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
         super::super::room_notice(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -472,6 +512,8 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
         message(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -497,6 +539,8 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
         if !all_ready(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -561,11 +605,12 @@ fn queue_lan_go(
 /// completion are the ordinary LAN owners'.
 pub(crate) fn begin_external_lan_go(
     frontend: &mut FrontendState,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     match_state: &mut MatchState,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(
         super::super::external(frontend.network_setup_protocol.as_ref())
-            && !super::super::dialog(frontend, match_state).wol(),
+            && !super::super::dialog(frontend, shell_layout, match_state).wol(),
         "no direct spawn setup"
     );
     anyhow::ensure!(match_state.session.host(), "only the direct host sends GO");
@@ -625,6 +670,8 @@ fn all_allied(session: &MatchSession) -> bool {
 fn all_ready(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -646,6 +693,8 @@ fn all_ready(
     message(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -660,6 +709,8 @@ fn all_ready(
 fn mode_start(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -696,6 +747,8 @@ fn mode_start(
                 message(
                     renderer,
                     frontend,
+                    dialogs,
+                    shell_layout,
                     maps,
                     match_state,
                     process_assets,

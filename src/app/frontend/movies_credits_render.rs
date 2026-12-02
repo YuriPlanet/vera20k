@@ -9,6 +9,7 @@ use crate::app::frontend::menu_page_render::{
     FamilyFrame, encode_family_page, family_art_ready, page_panel_state, page_tree,
 };
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_pass::{ShellComposition, TexturedDraw, encode_shell_pass};
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::skirmish_shell_render::gui_paint::{
@@ -78,6 +79,8 @@ pub(crate) fn render_movie_list<R>(
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -95,16 +98,8 @@ pub(crate) fn render_movie_list<R>(
     );
     let (page, dialog) = (&layout.page, MOVIE_LIST_DIALOG);
     let rect_of = |id| layout.rect_of(id);
-    let tree = page_tree(
-        &mut frontend.shell_controller,
-        dialog,
-        movie_list_nodes,
-        rect_of,
-        &[],
-    );
-    let status = |frontend: &FrontendState| {
-        movie_list_status_key(&frontend.shell_controller).map(str::to_owned)
-    };
+    let tree = page_tree(dialogs, dialog, movie_list_nodes, rect_of, &[]);
+    let status = |_: &FrontendState| movie_list_status_key(dialogs).map(str::to_owned);
     let kind = ShellSlideKind::MovieList;
     let panel = page_panel_state(frontend, strings, kind, true, status, page.status_help);
     // The teardown slide covers every child with the dialog's own repaint
@@ -112,17 +107,14 @@ pub(crate) fn render_movie_list<R>(
     // the list box and the prompt stay blank.
     let leaving = panel.leaving;
     let title = MOVIE_LIST_PAGE.title_key;
-    let mut frame = FamilyFrame::new("Movie List Shell", page, panel, title).on(
-        &frontend.shell_controller,
-        dialog,
-        &tree,
-    );
+    let mut frame =
+        FamilyFrame::new("Movie List Shell", page, panel, title).on(dialogs, dialog, &tree);
     frame.backdrop = !page.is_wide();
     frame.wide = main_menu::wide_still_draws(renderer, frontend, page, WidePage::MovieList);
     if !leaving {
         // The list over its widget, its rows the movies' captions: only the
         // rows it shows are named.
-        let controller = &frontend.shell_controller;
+        let controller = &*dialogs;
         let gui = controller.gui();
         let mut bar = None;
         if let Some(list) = movies.list()
@@ -152,6 +144,7 @@ pub(crate) fn render_movie_list<R>(
                 &platform.ime,
                 &renderer.bit_font,
                 frontend,
+                dialogs,
                 match_state,
                 strings,
                 gui,
@@ -176,6 +169,7 @@ pub(crate) fn render_movie_list<R>(
                 &platform.ime,
                 &renderer.bit_font,
                 frontend,
+                dialogs,
                 match_state,
                 strings,
                 gui,
@@ -192,6 +186,8 @@ pub(crate) fn render_movie_list<R>(
         frontend,
         movie_player,
         movies,
+        dialogs,
+        shell_layout,
         match_state,
         strings,
         settings,

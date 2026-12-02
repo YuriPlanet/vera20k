@@ -1,6 +1,7 @@
 //! BC6 (`0xBC6`) window input adapter. The dialog produces intents;
 //! `app::cooperative_round` and `MatchSession` decide their effects.
 
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::frontend::{shell_layout, shell_transition};
 use crate::app::match_runtime::state::MatchState;
@@ -17,7 +18,7 @@ use winit::event::{KeyEvent, MouseButton};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
 /// BC6, for painting and for the pointer alike; `wide` is
-/// [`FrontendState::wide_menus`].
+/// [`ShellLayout::wide`].
 pub(crate) fn layout(gpu: &GpuContext, wide: bool) -> CoopScoreLayout {
     let (w, h) = shell_layout::shell_screen_size(gpu);
     let (w, h) = (w as i32, h as i32);
@@ -41,7 +42,8 @@ pub(crate) fn active(frontend: &FrontendState) -> bool {
 /// lines, and NewEdit keeps the chat's caret in view.
 fn sync(
     renderer: &RendererState,
-    frontend: &mut FrontendState,
+    frontend: &FrontendState,
+    dialogs: &mut DialogController,
     match_state: &MatchState,
     strings: &Strings,
     layout: &CoopScoreLayout,
@@ -55,7 +57,7 @@ fn sync(
         view.slots.each_ref().map(Option::is_some)
     });
     let font = &renderer.bit_font;
-    let controller = &mut frontend.shell_controller;
+    let controller = dialogs;
     controller.ensure_active(COOP_SCORE_DIALOG);
     controller.set_scale_in(COOP_SCORE_DIALOG, layout.page.scale);
     let rect_of = |id| match id {
@@ -154,13 +156,15 @@ fn sync_values(
 
 pub(crate) fn update_geometry(
     renderer: &RendererState,
-    frontend: &mut FrontendState,
+    frontend: &FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &MatchState,
     strings: &Strings,
 ) {
     if active(frontend) {
-        let layout = layout(&renderer.gpu, frontend.wide_menus);
-        sync(renderer, frontend, match_state, strings, &layout);
+        let layout = layout(&renderer.gpu, shell_layout.wide());
+        sync(renderer, frontend, dialogs, match_state, strings, &layout);
     }
 }
 
@@ -208,16 +212,17 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
     if state.frontend.coop_score_page.is_none() {
         return;
     }
-    let layout = layout(&state.renderer.gpu, state.frontend.wide_menus);
+    let layout = layout(&state.renderer.gpu, state.shell_layout.wide());
     sync(
         &state.renderer,
-        &mut state.frontend,
+        &state.frontend,
+        &mut state.dialogs,
         &state.match_state,
         &state.strings,
         &layout,
     );
     // The chat edit has the focus and takes every key; Enter submits.
-    let controller = &mut state.frontend.shell_controller;
+    let controller = &mut state.dialogs;
     let sent = crate::ui::lan_shell::chat_key(controller, COOP_SCORE_DIALOG, code, text);
     if let Some(action) = sent.map(CoopScoreAction::Chat) {
         crate::app::cooperative_round::apply_action(state, action);
@@ -231,18 +236,19 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
 /// activated button.
 fn pointer(
     renderer: &RendererState,
-    frontend: &mut FrontendState,
+    frontend: &FrontendState,
+    dialogs: &mut DialogController,
     match_state: &MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
     layout: &CoopScoreLayout,
     down: Option<bool>,
 ) -> Option<u16> {
-    sync(renderer, frontend, match_state, strings, layout);
+    sync(renderer, frontend, dialogs, match_state, strings, layout);
     let (x, y) = match_state.input.cursor_px();
     let event = crate::app::input::dialog_page::event_at(x, y, down);
-    frontend.shell_controller.on_input(event);
-    let events = App::shell_page_events(frontend, sounds, false);
+    dialogs.on_input(event);
+    let events = App::shell_page_events(dialogs, sounds, false);
     events.into_iter().rev().find_map(|event| match event {
         PageEvent::Activated(id) => Some(id),
         _ => None,
@@ -251,15 +257,18 @@ fn pointer(
 
 pub(crate) fn cursor_moved(
     renderer: &RendererState,
-    frontend: &mut FrontendState,
+    frontend: &FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
 ) {
-    let layout = layout(&renderer.gpu, frontend.wide_menus);
+    let layout = layout(&renderer.gpu, shell_layout.wide());
     pointer(
         renderer,
         frontend,
+        dialogs,
         match_state,
         strings,
         sounds,
@@ -280,14 +289,15 @@ pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
     {
         return;
     }
-    let layout = layout(&state.renderer.gpu, state.frontend.wide_menus);
-    let controller = &state.frontend.shell_controller;
+    let layout = layout(&state.renderer.gpu, state.shell_layout.wide());
+    let controller = &state.dialogs;
     let over = crate::ui::shell::menu_page::hovered_id(controller, COOP_SCORE_DIALOG)
         .filter(|id| enabled(&state.frontend, &state.match_state, &state.strings, *id));
     let mut sounds = UiSounds::default();
     let pressed = pointer(
         &state.renderer,
-        &mut state.frontend,
+        &state.frontend,
+        &mut state.dialogs,
         &state.match_state,
         &state.strings,
         &mut sounds,
@@ -309,7 +319,7 @@ pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
     // A click over a control that takes no input leaves no status help
     // until the pointer moves again.
     if over.is_none() {
-        state.frontend.shell_controller.gui_mut().cancel_pointer();
+        state.dialogs.gui_mut().cancel_pointer();
     }
     if let Some(action) = action {
         crate::app::cooperative_round::apply_action(state, action);

@@ -13,6 +13,7 @@ use super::{
     lobby, lobby_mut, message_line, quick_match_runner, refill_players, request, request_games,
     request_listed, sort_lobby, switching_room,
 };
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
@@ -20,6 +21,7 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_wol::WolVisit;
 use crate::app::strings::Strings;
+use crate::ui::shell::controller::DialogController;
 
 /// VERA: the room's Lobby (docs/lobby-protocol.md "Visiting the lobby"):
 /// this player also joins the public lobby to look round it. Their room
@@ -71,6 +73,8 @@ pub(in crate::app::shell_wol) fn page_target<'a>(
 /// lobby again; one this game no longer waits for ends the visit.
 pub(super) fn visit_joined(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -105,6 +109,8 @@ pub(super) fn visit_joined(
     request_listed(frontend, &listed);
     show_visit(
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -117,6 +123,8 @@ pub(super) fn visit_joined(
             .unwrap_or_default();
         message_line(
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -130,19 +138,23 @@ pub(super) fn visit_joined(
 /// The lobby page over the visitor's hidden room.
 fn show_visit(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
 ) {
-    crate::app::shell_network_setup::hide_room(frontend, match_state);
+    crate::app::shell_network_setup::hide_room(frontend, dialogs, shell_layout, match_state);
     if let Some(visit) = frontend.wol.as_mut() {
         visit.page = WolPage::Lobby;
     }
-    frontend.shell_controller.reset_to(super::WOL_LOBBY_DIALOG);
+    dialogs.reset_to(super::WOL_LOBBY_DIALOG);
     let join = selected_admits(
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -161,6 +173,8 @@ fn show_visit(
 /// Whether the selected game row admits Join, as a player or a spectator.
 pub(super) fn selected_admits(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -172,6 +186,8 @@ pub(super) fn selected_admits(
         .is_some_and(|row| {
             admit_row(
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 match_state,
                 process_assets,
@@ -182,6 +198,8 @@ pub(super) fn selected_admits(
                 false,
             ) || admit_row(
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 match_state,
                 process_assets,
@@ -198,6 +216,8 @@ pub(super) fn selected_admits(
 /// went on meanwhile, shows as it is now.
 pub(super) fn back_to_room(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
@@ -207,6 +227,8 @@ pub(super) fn back_to_room(
 ) {
     if visit_ends(
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         window,
         match_state,
@@ -222,6 +244,8 @@ pub(super) fn back_to_room(
 /// it for a start itself): the room shows again. False without a visit.
 pub(in crate::app::shell_wol) fn visit_ends(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
@@ -250,6 +274,8 @@ pub(in crate::app::shell_wol) fn visit_ends(
         window,
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -261,6 +287,8 @@ pub(in crate::app::shell_wol) fn visit_ends(
 /// A refused or lost visit: the player stays in their room.
 pub(super) fn visit_failed(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -273,6 +301,8 @@ pub(super) fn visit_failed(
     runner.step = Step::Ready;
     message_line(
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -287,6 +317,7 @@ pub(super) fn visit_failed(
 /// there was a visit.
 pub(super) fn take_visit(
     frontend: &mut FrontendState,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
 ) -> Option<LobbyVisit> {
@@ -294,7 +325,12 @@ pub(super) fn take_visit(
     let visit = runner.visit.take()?;
     runner.ui.set_visiting(false);
     if frontend.network_setup_protocol.is_some() {
-        crate::app::shell_network_setup::abandon_for_wol_runner(frontend, maps, match_state);
+        crate::app::shell_network_setup::abandon_for_wol_runner(
+            frontend,
+            shell_layout,
+            maps,
+            match_state,
+        );
     }
     Some(visit)
 }
@@ -305,7 +341,12 @@ pub(super) fn visit_room_left(state: &mut AppState) {
     if lobby(state.frontend.wol.as_ref())
         .is_some_and(|lobby| matches!(lobby.step, Step::Leaving { .. }))
     {
-        take_visit(&mut state.frontend, &state.maps, &mut state.match_state);
+        take_visit(
+            &mut state.frontend,
+            &state.shell_layout,
+            &state.maps,
+            &mut state.match_state,
+        );
         leave_finished(state, true);
         return;
     }
@@ -321,6 +362,8 @@ pub(super) fn visit_room_left(state: &mut AppState) {
     };
     visit_settles(
         &mut state.frontend,
+        &mut state.dialogs,
+        &state.shell_layout,
         &state.maps,
         &mut state.match_state,
         &state.process_assets,
@@ -335,6 +378,8 @@ pub(super) fn visit_room_left(state: &mut AppState) {
 /// why with `line`.
 pub(super) fn visit_settles(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -342,12 +387,14 @@ pub(super) fn visit_settles(
     renderer: &RendererState,
     line: String,
 ) {
-    let Some(visit) = take_visit(frontend, maps, match_state) else {
+    let Some(visit) = take_visit(frontend, shell_layout, maps, match_state) else {
         return;
     };
     frontend.wol_lobby_globals.lobby_number = visit.channel.joined_lobby_number();
     let join = selected_admits(
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -362,6 +409,8 @@ pub(super) fn visit_settles(
     refill_players(frontend);
     message_line(
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,

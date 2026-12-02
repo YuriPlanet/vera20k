@@ -534,6 +534,8 @@ impl Transfers {
         setup::accept_network_map_source(
             &state.renderer,
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &mut state.match_state,
             &state.process_assets,

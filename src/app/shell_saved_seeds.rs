@@ -21,6 +21,7 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, UiSounds};
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::saved_file_input::{self, BrowserInputResult};
 use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::config::GameConfig;
@@ -54,6 +55,7 @@ impl App {
         game_config: Option<&GameConfig>,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
         strings: &Strings,
         mode: SavedSeedMode,
     ) {
@@ -74,7 +76,7 @@ impl App {
         let time = saved_seeds::new_slot_file_time(crate::util::time::SystemTime::now());
         let browser = SavedSeedBrowserState::open(mode, entries, current, empty.into(), time, rows);
         frontend.skirmish_shell_state.saved_seed_browser = Some(browser);
-        Self::blur_player_name(&mut frontend.shell_controller);
+        Self::blur_player_name(dialogs);
     }
 
     fn close_saved_seed_browser(

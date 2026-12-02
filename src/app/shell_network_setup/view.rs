@@ -1,6 +1,7 @@
 //! Read-only BC/BD control projection. Native5EB060 builds Player entries;
 //!5EA180/5E9E70 gate their siblings. MatchSession is the sole setup authority.
 
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::skirmish_shell_render::{
     combo_item_label, flag_pcx_for_side_item_data, side_item_data_for_country,
 };
@@ -17,6 +18,7 @@ use crate::render::gpu::GpuContext;
 use crate::skirmish_launch::{AiDifficulty, LaunchStartPosition, LaunchTeam};
 use crate::skirmish_modes::mode_by_id;
 use crate::ui::multiplayer_setup::*;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::skirmish_shell::{
     self, SkirmishComboItem, SkirmishCountryChoice, SkirmishTrackbarId,
 };
@@ -202,6 +204,8 @@ fn visible_rows(session: &MatchSession) -> usize {
 pub(crate) fn room_listing(
     gpu: &GpuContext,
     frontend: &FrontendState,
+    dialogs: &DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
 ) -> Option<RoomListing> {
@@ -262,7 +266,7 @@ pub(crate) fn room_listing(
         places: Vec::new(),
         roster_scroll: (0, 0),
     };
-    let dialog = super::dialog(frontend, match_state);
+    let dialog = super::dialog(frontend, shell_layout, match_state);
     let ui = frontend.multiplayer_setup.as_ref();
     if dialog.modern {
         let items: Vec<RosterItem> = (0..row_count)
@@ -276,6 +280,7 @@ pub(crate) fn room_listing(
         let frame = crate::app::input::multiplayer_setup::roster_frame(
             gpu,
             frontend,
+            shell_layout,
             match_state,
             grouped,
             room_size_shown(
@@ -286,7 +291,7 @@ pub(crate) fn room_listing(
         let scroll = roster_scroll(&items, frame);
         // Its scrollbar node keeps the place (none before the room's dialog
         // is built), shown within the places the roster has now.
-        let controller = &frontend.shell_controller;
+        let controller = dialogs;
         let top = match controller.prop(dialog.page().dialog, ROSTER_SCROLL, vera20k_gui::Prop::Top)
         {
             Some(vera20k_gui::Value::Int(top)) => usize::try_from(*top).unwrap_or(0),
@@ -310,6 +315,8 @@ pub(crate) fn room_listing(
 pub(crate) fn view(
     renderer: &RendererState,
     frontend: &FrontendState,
+    dialogs: &DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -323,7 +330,7 @@ pub(crate) fn view(
     let host_name = protocol.wol_host.as_deref();
     let local = launch.humans.get(launch.local_player_index)?;
     let room = session.network_room();
-    let dialog = super::dialog(frontend, match_state);
+    let dialog = super::dialog(frontend, shell_layout, match_state);
     let campaign = session.campaign_room().is_some();
     // 0x4E5C5B..0x4E5C90, 0x4E5FD5..0x4E6004: a WOL clan room hides every
     // team combo and the team header 0x794.
@@ -331,7 +338,14 @@ pub(crate) fn view(
     let map_index = (!campaign)
         .then(|| local_map_index(frontend, maps, &match_state.session))
         .flatten();
-    let listing = room_listing(&renderer.gpu, frontend, maps, match_state)?;
+    let listing = room_listing(
+        &renderer.gpu,
+        frontend,
+        dialogs,
+        shell_layout,
+        maps,
+        match_state,
+    )?;
     let RoomListing {
         capacity,
         observer_row,
@@ -992,6 +1006,7 @@ pub(crate) fn view(
         .collect();
     combos.extend(super::team_menus::combos(
         frontend,
+        shell_layout,
         maps,
         match_state,
         grouped,

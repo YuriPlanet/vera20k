@@ -7,6 +7,7 @@
 use super::{WolProvider, WolServiceRequest};
 use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
@@ -18,6 +19,7 @@ use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
 use crate::ui::chat_translation::{ChatLanguage, ChatReply, MARKER, without_note};
 use crate::ui::lan_shell::LanChatLine;
+use crate::ui::shell::controller::DialogController;
 
 /// Where a translation is shown: under a WOL transcript line, with that
 /// line's prefix and colour, or as a match message row from its sender.
@@ -77,6 +79,8 @@ pub(crate) fn received(
 /// says was already in it.
 pub(super) fn show(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     platform: &PlatformState,
     match_state: &mut MatchState,
@@ -111,6 +115,8 @@ pub(super) fn show(
                 crate::app::shell_lan::append_room_chat(
                     renderer,
                     frontend,
+                    dialogs,
+                    shell_layout,
                     maps,
                     match_state,
                     process_assets,
@@ -121,6 +127,8 @@ pub(super) fn show(
                 crate::app::shell_lan::append_wol_lobby_chat(
                     renderer,
                     frontend,
+                    dialogs,
+                    shell_layout,
                     maps,
                     match_state,
                     process_assets,

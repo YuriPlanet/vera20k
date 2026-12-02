@@ -11,6 +11,7 @@
 use super::gui_paint::{ButtonArt, GuiStyle};
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::diplomacy::DIALOG;
 use crate::app::maps::Maps;
@@ -20,6 +21,7 @@ use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::diplomacy::{
     DIPLOMACY_ROWS, DiplomacyControl, DiplomacyHeader, TAUNTS_LABEL,
 };
@@ -29,6 +31,8 @@ pub(crate) fn render_diplomacy_shell<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     frontend: &FrontendState,
+    dialogs: &DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -53,6 +57,8 @@ pub(crate) fn render_diplomacy_shell<R>(
         platform,
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         match_state,
         strings,
         settings,
@@ -87,6 +93,7 @@ pub(crate) fn render_diplomacy_shell<R>(
                 ime,
                 bit_font,
                 frontend,
+                dialogs,
                 match_state,
                 strings,
                 ui,
@@ -99,6 +106,7 @@ pub(crate) fn render_diplomacy_shell<R>(
                 ime,
                 bit_font,
                 frontend,
+                dialogs,
                 match_state,
                 strings,
                 ui,
@@ -118,6 +126,7 @@ pub(crate) fn render_diplomacy_shell<R>(
                     ime,
                     bit_font,
                     frontend,
+                    dialogs,
                     match_state,
                     strings,
                     ui,
@@ -137,6 +146,7 @@ pub(crate) fn render_diplomacy_shell<R>(
                 ime,
                 bit_font,
                 frontend,
+                dialogs,
                 match_state,
                 strings,
                 ui,
@@ -151,6 +161,7 @@ pub(crate) fn render_diplomacy_shell<R>(
         frontend,
         movie_player,
         movies,
+        shell_layout,
         match_state,
         settings,
         saved_games,

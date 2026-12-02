@@ -23,6 +23,7 @@ use crate::app::frontend::menu_page_render::{
     FamilyFrame, encode_family_page, family_art_ready, page_panel_state, page_tree,
 };
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_pass::TexturedDraw;
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::skirmish_shell_render::gui_paint::{GuiStyle, PageArt, paint_gui_into};
@@ -46,6 +47,7 @@ use crate::ui::score_shell::{
     BAND_IDS, CONTINUE_BUTTON, HEADING, NEXT_PAGE, PREVIOUS_PAGE, SCORE_PAGE, ScoreStatics,
     sync_static_texts,
 };
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::{RectPx, dialog_origin};
 use crate::ui::shell::{menu_page, paging};
 use crate::util::time::Instant;
@@ -81,6 +83,8 @@ pub(crate) fn render_score_page<R>(
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -96,28 +100,22 @@ pub(crate) fn render_score_page<R>(
         return Ok(false);
     }
     let layout =
-        crate::app::frontend::shell_layout::score_layout(&renderer.gpu, frontend.wide_menus);
+        crate::app::frontend::shell_layout::score_layout(&renderer.gpu, shell_layout.wide());
     let (screen, scale, dialog) = (layout.page.screen, layout.page.scale, SCORE_PAGE.dialog);
     let paged = frontend
         .score_page
         .as_ref()
         .is_some_and(|page| page.page_count() > 1);
     let rect_of = |id| layout.node_rect(id, paged);
-    let mut tree = page_tree(
-        &mut frontend.shell_controller,
-        dialog,
-        crate::ui::score_shell::nodes,
-        rect_of,
-        &[],
-    );
+    let mut tree = page_tree(dialogs, dialog, crate::ui::score_shell::nodes, rect_of, &[]);
     // Only Continue has status help; the paging pair has none.
     let mut panel = page_panel_state(
         frontend,
         strings,
         ShellSlideKind::Score,
         true,
-        |frontend| {
-            let controller = &frontend.shell_controller;
+        |_| {
+            let controller = &*dialogs;
             (controller.top_id() == Some(dialog))
                 .then(|| menu_page::hovered_help(controller, dialog))
                 .flatten()
@@ -142,7 +140,7 @@ pub(crate) fn render_score_page<R>(
             paging::COUNTER => None,
             id => Some((Prop::Text, page.statics.text(id).unwrap_or_default())),
         };
-        let controller = &mut frontend.shell_controller;
+        let controller = &mut *dialogs;
         match tree.as_mut() {
             Some((gui, root)) => sync_static_texts(gui, *root, text_of),
             None => {
@@ -185,7 +183,7 @@ pub(crate) fn render_score_page<R>(
         rgb: SHELL_TEXT_RGB_ENABLED,
         ..Default::default()
     };
-    let controller = &frontend.shell_controller;
+    let controller = &*dialogs;
     let nodes = match &tree {
         Some((gui, root)) => Some((gui, *root)),
         None => controller
@@ -199,6 +197,7 @@ pub(crate) fn render_score_page<R>(
             &platform.ime,
             &renderer.bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             None,
@@ -285,11 +284,8 @@ pub(crate) fn render_score_page<R>(
         instances: art_sprites,
     };
     let title = SCORE_PAGE.title_key;
-    let mut frame = FamilyFrame::new("Score Shell", &layout.page, panel, title).on(
-        &frontend.shell_controller,
-        dialog,
-        &tree,
-    );
+    let mut frame =
+        FamilyFrame::new("Score Shell", &layout.page, panel, title).on(dialogs, dialog, &tree);
     frame.ids = vec![CONTINUE_BUTTON, PREVIOUS_PAGE, NEXT_PAGE];
     frame.over = paint;
     frame.wide = wide;
@@ -305,6 +301,8 @@ pub(crate) fn render_score_page<R>(
         frontend,
         movie_player,
         movies,
+        dialogs,
+        shell_layout,
         match_state,
         strings,
         settings,

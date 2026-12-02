@@ -444,6 +444,8 @@ impl TacticalCaptureSession {
                 &state.config,
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &mut state.maps,
                 &mut state.match_state,
                 &state.process_assets,

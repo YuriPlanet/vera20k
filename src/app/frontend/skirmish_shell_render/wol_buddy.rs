@@ -14,6 +14,7 @@ use crate::app::strings::Strings;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::Material;
 use crate::render::main_menu_shell_chrome::WolPageArt;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::ShellAlign;
 use crate::ui::wol_buddy::*;
 
@@ -21,6 +22,7 @@ pub(crate) fn paint_wol_buddy_children(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     ui: &WolBuddyPage,
@@ -36,7 +38,7 @@ pub(crate) fn paint_wol_buddy_children(
     // are Refresh's picture (released, pressed, or disabled: the released
     // face; the owner-draw button greys nothing of a picture) and the
     // observer image's eye.
-    let controller = &frontend.shell_controller;
+    let controller = dialogs;
     let gui = controller.gui();
     // The page's Refresh and list, found when its tree was built.
     let Some(nodes) = controller
@@ -72,6 +74,7 @@ pub(crate) fn paint_wol_buddy_children(
             ime,
             bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             gui,
@@ -114,6 +117,7 @@ pub(crate) fn paint_wol_buddy_children(
         ime,
         bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         gui,

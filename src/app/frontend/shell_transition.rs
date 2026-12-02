@@ -27,11 +27,13 @@ use crate::app::AppState;
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::menu_page::MenuPageSpec;
 
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::ui_sound::{UiSound, play_ui_sounds};
 use crate::render::gpu::GpuContext;
+use crate::ui::shell::controller::DialogController;
 pub(crate) use crate::ui::shell::slide::{
     ColumnDraw, PanelArt, ShellFrameWave, SlideColumn, WaveDirection,
 };
@@ -297,6 +299,7 @@ pub(crate) fn begin_shell_exit<R>(
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    shell_layout: &ShellLayout,
     match_state: &MatchState,
     kind: ShellSlideKind,
     network_start: bool,
@@ -305,7 +308,8 @@ pub(crate) fn begin_shell_exit<R>(
     if frontend.shell_exit.is_some() {
         return ShellExitStart::AlreadyLeaving;
     }
-    if current_shell_slide_target(frontend, movie_player, movies, match_state) != Some(kind)
+    if current_shell_slide_target(frontend, movie_player, movies, shell_layout, match_state)
+        != Some(kind)
         || frontend.shell_slide_active_shell != Some(kind)
         || frontend.shell_first_paint_slide.is_some()
     {
@@ -344,12 +348,15 @@ pub(crate) fn advance_shell_exit<R>(
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    shell_layout: &ShellLayout,
     match_state: &MatchState,
     sfx_player: &mut Option<SfxPlayer>,
     now: Instant,
 ) -> Option<ShellExitThen> {
     let kind = frontend.shell_exit.as_ref()?.kind;
-    if current_shell_slide_target(frontend, movie_player, movies, match_state) != Some(kind) {
+    if current_shell_slide_target(frontend, movie_player, movies, shell_layout, match_state)
+        != Some(kind)
+    {
         frontend.shell_exit = None;
         return None;
     }
@@ -404,16 +411,17 @@ pub(crate) fn shell_slide_running(frontend: &FrontendState) -> bool {
 /// boundary, even when the destination never reaches a paint, so a collapsed
 /// 0xE2 -> 0x100 -> Back round trip makes a fresh 0xE2 entry edge (new
 /// statics, new slide) instead of inheriting the old terminal title.
-pub(crate) fn invalidate_main_menu_dialog_instance(frontend: &mut FrontendState) {
+pub(crate) fn invalidate_main_menu_dialog_instance(
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+) {
     frontend.shell_slide_active_shell = None;
     frontend.shell_first_paint_slide = None;
     // A new 0xE2 starts with no press or hover: its status line stays empty
     // until a hover message arrives from the real cursor position. The
     // controller's 0xE2 instance is cleared wherever it sits, under a message
     // box included.
-    frontend
-        .shell_controller
-        .restart_instance(crate::ui::main_menu_shell::MAIN_MENU_DIALOG);
+    dialogs.restart_instance(crate::ui::main_menu_shell::MAIN_MENU_DIALOG);
 }
 
 /// Drive the entry slide before the frame is drawn: a newly showing dialog
@@ -424,6 +432,8 @@ pub(crate) fn invalidate_main_menu_dialog_instance(frontend: &mut FrontendState)
 pub(crate) fn drive_shell_entry<R>(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -434,7 +444,8 @@ pub(crate) fn drive_shell_entry<R>(
     sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
     now: Instant,
 ) -> Option<ShellSlideKind> {
-    let target = current_shell_slide_target(frontend, movie_player, movies, match_state);
+    let target =
+        current_shell_slide_target(frontend, movie_player, movies, shell_layout, match_state);
     let previous = frontend.shell_slide_active_shell;
     if target != previous {
         frontend.shell_slide_active_shell = target;
@@ -482,6 +493,8 @@ pub(crate) fn drive_shell_entry<R>(
     show_completion(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         saved_games,
@@ -499,6 +512,8 @@ pub(crate) fn drive_shell_entry<R>(
 fn show_completion(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
     saved_games: &SavedGamesPage,
@@ -516,6 +531,8 @@ fn show_completion(
             return crate::app::shell_network_setup::show_statics(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 match_state,
                 process_assets,
@@ -666,6 +683,7 @@ pub(crate) fn current_shell_slide_target<R>(
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    shell_layout: &ShellLayout,
     match_state: &MatchState,
 ) -> Option<ShellSlideKind> {
     use crate::ui::game_screen::GameScreen;
@@ -726,7 +744,7 @@ pub(crate) fn current_shell_slide_target<R>(
             skirmish_slide_target(shell)?
         }
         ShellRoute::NetworkSetup => ShellSlideKind::NetworkSetup(
-            crate::app::shell_network_setup::dialog(frontend, match_state),
+            crate::app::shell_network_setup::dialog(frontend, shell_layout, match_state),
         ),
         ShellRoute::SinglePlayer => ShellSlideKind::SinglePlayer,
         ShellRoute::MoviesAndCredits => ShellSlideKind::MoviesAndCredits,

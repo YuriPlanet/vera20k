@@ -57,6 +57,7 @@ impl App {
                 &state.platform.window,
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
                 &state.process_assets,
                 &state.strings,
                 &state.settings,
@@ -70,6 +71,7 @@ impl App {
         window: &crate::app::state::PlatformWindow,
         renderer: &crate::app::renderer_state::RendererState,
         frontend: &mut crate::app::frontend::state::FrontendState,
+        dialogs: &mut crate::ui::shell::controller::DialogController,
         process_assets: &crate::app::process_assets::ProcessAssets,
         strings: &crate::app::strings::Strings,
         options_profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
@@ -77,12 +79,13 @@ impl App {
     ) {
         let csf = |key: &str, fallback: &str| strings.label(key, fallback);
         let shell_box = crate::ui::main_menu_dialogs::campaign_replay(&csf);
-        Self::destroy_current_shell_dialog(frontend);
+        Self::destroy_current_shell_dialog(frontend, dialogs);
         frontend.shell_route = crate::app::shell_route::ShellRoute::MainMenu;
         Self::open_shell_message_box(
             window,
             renderer,
             frontend,
+            dialogs,
             process_assets,
             options_profile,
             shell_box,
@@ -116,7 +119,7 @@ impl App {
 
     /// `0x006863C3` clears g_GameActive; PrepareSession rebuilds the shell.
     fn resume_shell_after_campaign_defeat(state: &mut AppState) {
-        Self::destroy_current_shell_dialog(&mut state.frontend);
+        Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
         state.frontend.shell_route = crate::app::shell_route::ShellRoute::MainMenu;
         Self::resume_shell_after_match(state);
     }

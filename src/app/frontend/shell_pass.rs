@@ -4,6 +4,7 @@
 
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -35,6 +36,7 @@ pub(crate) fn software_cursor<'a, R>(
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    shell_layout: &ShellLayout,
     match_state: &'a mut MatchState,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
@@ -60,6 +62,7 @@ pub(crate) fn software_cursor<'a, R>(
         frontend,
         movie_player,
         movies,
+        shell_layout,
         match_state,
         settings,
         saved_games,
@@ -77,6 +80,7 @@ pub(crate) fn top_software_cursor<'a, R>(
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    shell_layout: &ShellLayout,
     match_state: &'a mut MatchState,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
@@ -113,6 +117,7 @@ pub(crate) fn top_software_cursor<'a, R>(
         frontend,
         movie_player,
         movies,
+        shell_layout,
         match_state,
         settings,
         saved_games,
