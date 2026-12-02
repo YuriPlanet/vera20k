@@ -1038,17 +1038,20 @@ pub(crate) fn building_upgrade_host_at(
 }
 
 impl Simulation {
-    /// Building440871..440A2F returns before Techno/Object Unlimbo. Neither
-    /// normal Cell clear-to-build nor Mark may run for an admitted upgrade.
-    /// Production and authored constructors share the same installation owner.
-    fn unlimbo_constructed_upgrade(
-        &mut self,
+    /// Building440871..4408DF, Unlimbo's upgrade arm up to its install:
+    /// `None` when `temporary` is no upgrade Building, otherwise the host
+    /// Building at its cell, if any. The caller installs it there
+    /// ([`Self::try_install_building_upgrade`]) and returns before
+    /// Techno/Object Unlimbo either way (440A2F): neither normal Cell
+    /// clear-to-build nor Mark may run for an admitted upgrade. Production and
+    /// authored constructors share the same installation owner.
+    fn constructed_upgrade_host(
+        &self,
         temporary: u64,
         position: RevealPosition,
         rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
         game_active: bool,
-    ) -> Option<RevealOutcome> {
+    ) -> Option<Option<u64>> {
         let entity = self.substrate.entities.get(temporary)?;
         if entity.category() != EntityCategory::Structure
             || entity_object_type(&self.interner, entity, rules)?
@@ -1087,28 +1090,17 @@ impl Simulation {
                 crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
             );
         }
-        let host = Self::map_coord_cell(&self.map.resolved_terrain, x, y).and_then(|cell| {
-            building_upgrade_host_at(
-                &self.substrate.occupancy,
-                &self.substrate.entities,
-                &self.terrain_objects,
-                cell,
-                game_active,
-            )
-        });
-        let installed = host.is_some_and(|host| {
-            self.try_install_building_upgrade(
-                temporary,
-                host,
-                rules,
-                super::lifecycle::UninitContext::new(rules).with_effects(effects),
-            )
-        });
-        Some(if installed {
-            RevealOutcome::Consumed
-        } else {
-            RevealOutcome::Failed(super::lifecycle::RevealFailure::RejectedEarly)
-        })
+        Some(
+            Self::map_coord_cell(&self.map.resolved_terrain, x, y).and_then(|cell| {
+                building_upgrade_host_at(
+                    &self.substrate.occupancy,
+                    &self.substrate.entities,
+                    &self.terrain_objects,
+                    cell,
+                    game_active,
+                )
+            }),
+        )
     }
 
     fn spawn_authored_building_upgrade(
@@ -1896,14 +1888,18 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Option<u64> {
-        if let Some(outcome) = self.unlimbo_constructed_upgrade(
-            stable_id,
-            requested_position,
-            rules,
-            frame_effects,
-            true,
-        ) {
-            return (outcome == RevealOutcome::Consumed).then_some(stable_id);
+        if let Some(host) =
+            self.constructed_upgrade_host(stable_id, requested_position, rules, true)
+        {
+            let installed = host.is_some_and(|host| {
+                self.try_install_building_upgrade(
+                    stable_id,
+                    host,
+                    rules,
+                    super::lifecycle::UninitContext::new(rules).with_effects(frame_effects),
+                )
+            });
+            return installed.then_some(stable_id);
         }
         if let Some(outcome) = self.unlimbo_constructed_wall(
             stable_id,
@@ -2587,13 +2583,22 @@ impl Simulation {
             self.object_placement_scope.close(bracket);
             return result;
         }
-        if let Some(outcome) = self.unlimbo_constructed_upgrade(
-            stable_id,
-            position,
-            rules,
-            frame_effects,
-            !scenario_initialization,
-        ) {
+        if let Some(host) =
+            self.constructed_upgrade_host(stable_id, position, rules, !scenario_initialization)
+        {
+            let installed = host.is_some_and(|host| {
+                self.try_install_building_upgrade(
+                    stable_id,
+                    host,
+                    rules,
+                    super::lifecycle::UninitContext::new(rules).with_effects(frame_effects),
+                )
+            });
+            let outcome = if installed {
+                RevealOutcome::Consumed
+            } else {
+                RevealOutcome::Failed(super::lifecycle::RevealFailure::RejectedEarly)
+            };
             return (stable_id, outcome);
         }
         if let Some(outcome) = self.unlimbo_constructed_wall(

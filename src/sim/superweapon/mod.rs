@@ -132,6 +132,7 @@ use crate::sim::trigger_runtime::raise_ares_super_event;
 use crate::sim::vehicle_theft::ares_is_operated;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUp;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
@@ -2936,11 +2937,12 @@ fn provider_supers(
 
 /// Building43BE47..43BEF0 rechecks existing grants when one of its actual
 /// providers departs. The destructor checks only the base type, not upgrades.
+/// The recheck is its last act ([`CallFollowUp::OwnedSupers`]), which its
+/// world caller applies right after the call.
 pub(crate) fn recheck_owned_supers_on_building_destruction(
     sim: &mut Simulation,
     rules: &RuleSet,
     building: u64,
-    effects: &mut FrameEffects<'_>,
     game_active: bool,
 ) {
     if !game_active {
@@ -2962,7 +2964,9 @@ pub(crate) fn recheck_owned_supers_on_building_destruction(
     }) else {
         return;
     };
-    update_owned_supers(sim, rules, owner, effects);
+    sim.substrate
+        .call_follow_ups
+        .push(CallFollowUp::OwnedSupers { owner });
 }
 
 /// House50AF10 holds, releases or revokes an owned Super after a power change,

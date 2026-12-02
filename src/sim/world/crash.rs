@@ -284,7 +284,8 @@ impl Simulation {
                 RockingState::spin_for_crash(&mut entity.rocking, vel_sideways, vel_forwards);
             }
         }
-        self.detach_all_pointer_expired(id, rules, frame_effects);
+        self.announce_detach_all(id, UninitContext::new(rules).with_effects(frame_effects));
+        self.apply_call_follow_ups(rules, frame_effects);
         true
     }
 

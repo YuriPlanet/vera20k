@@ -236,7 +236,8 @@ impl Simulation {
         if all {
             self.notify_pointer_expired(stable_id, context);
         } else {
-            self.announce_detach_all(stable_id, context);
+            self.announce_detach_all(stable_id, context.reborrow());
+            self.apply_call_follow_ups(context.rules(), context.effects());
         }
     }
 

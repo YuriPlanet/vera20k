@@ -12,6 +12,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::projectile::ProjectileTarget;
+use crate::sim::world::CallFollowUp;
 use crate::sim::world::expiry_listeners::{ExpiryListeners, ListenerStores};
 use crate::sim::world::substrate::ObjectKind;
 use crate::sim::world::{FrameEffects, Simulation};
@@ -991,12 +992,27 @@ impl Simulation {
         self.broadcast_pointer_expired(expired_id, PointerExpiryControl::Uninit, context);
     }
 
+    /// For a test: the control-0 announcement ([`Self::announce_detach_all`])
+    /// as `FootClass::Crash` makes it, applied right after.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn detach_all_pointer_expired(
+        &mut self,
+        expired_id: u64,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        self.announce_detach_all(expired_id, UninitContext::new(rules).with_effects(effects));
+        self.apply_call_follow_ups(rules, effects);
+    }
+
     /// `DispatchPointerExpiredCleanup @ 0x007258D0` with control **0**, as
-    /// `FootClass::Crash` calls it directly (`0x004DED4F`). `Detach_All(false)`
-    /// ([`Self::detach_all`]) ends with the same announcement. It runs the same
-    /// `TechnoClass::PointerExpired` body as the UnInit path over the same
-    /// registered-object roster. The detaching object survives, so no
-    /// House-side BuildConst removal happens here.
+    /// `FootClass::Crash` calls it directly (`0x004DED4F`), for a stored
+    /// object. `Detach_All(false)` ([`Self::detach_all`]) ends with the same
+    /// announcement. It runs the same `TechnoClass::PointerExpired` body as
+    /// the UnInit path over the same registered-object roster. The detaching
+    /// object survives, so no House-side BuildConst removal happens here. The
+    /// broadcast is the caller's last act ([`CallFollowUp::DetachAllExpired`]),
+    /// which its world caller applies right after the call.
     ///
     /// **The non-Techno listeners on that roster are control-INSENSITIVE**, read
     /// this session and no longer a residual:
@@ -1021,19 +1037,18 @@ impl Simulation {
     ///
     /// The victim's FootClass parasite forward is control-insensitive too, so a
     /// cloaking host releases its parasite; the rules place the released owner.
-    pub fn detach_all_pointer_expired(
+    pub(in crate::sim::world) fn announce_detach_all(
         &mut self,
         expired_id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
+        context: UninitContext<'_>,
     ) {
-        self.announce_detach_all(expired_id, UninitContext::new(rules).with_effects(effects));
-    }
-
-    /// [`Self::detach_all_pointer_expired`] under a caller's context.
-    pub(super) fn announce_detach_all(&mut self, expired_id: u64, context: UninitContext<'_>) {
         if self.substrate.entities.contains(expired_id) {
-            self.broadcast_pointer_expired(expired_id, PointerExpiryControl::DetachAll, context);
+            self.substrate
+                .call_follow_ups
+                .push(CallFollowUp::DetachAllExpired {
+                    id: expired_id,
+                    facing: context.requested_facing(),
+                });
         }
     }
 
@@ -1278,7 +1293,7 @@ fn expiry_listener_index<'w>(
 }
 
 impl Simulation {
-    fn broadcast_pointer_expired(
+    pub(in crate::sim::world) fn broadcast_pointer_expired(
         &mut self,
         expired_id: u64,
         control: PointerExpiryControl,

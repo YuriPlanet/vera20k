@@ -159,6 +159,7 @@ use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUp;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
@@ -471,7 +472,7 @@ pub(super) fn dispatch(
                 }
             }
         }
-        Some(MissionType::Attack) => mission_attack(sim, id, rules, ctx, bridge_state_changed),
+        Some(MissionType::Attack) => mission_attack(sim, id, rules, ctx),
         Some(MissionType::Construction) => mission_construction(sim, id, rules, ctx),
         Some(MissionType::Unload) => match mission_unload(sim, id, rules, ctx) {
             Some(delay) => delay,
@@ -1412,7 +1413,6 @@ fn mission_attack(
     id: u64,
     rules: &RuleSet,
     ctx: &mut ObjectAiCtx<'_>,
-    bridge_state_changed: &mut bool,
 ) -> i32 {
     let prelude = attack_prelude(
         &mut sim.substrate,
@@ -1483,16 +1483,7 @@ fn mission_attack(
             true,
         );
     }
-    attack_arm(
-        sim,
-        id,
-        rules,
-        target,
-        weapon,
-        code,
-        ctx,
-        bridge_state_changed,
-    )
+    attack_arm(sim, id, rules, target, weapon, code, ctx)
 }
 
 /// Mission_Attack up to its GetFireError (`0x0044B00F`): with no target, the
@@ -1586,11 +1577,11 @@ fn attack_arm(
     weapon: i32,
     code: FireError,
     ctx: &mut ObjectAiCtx<'_>,
-    bridge_state_changed: &mut bool,
 ) -> i32 {
     match code {
         FireError::Ok => {
-            fire_arm(sim, id, rules, target, weapon, ctx, bridge_state_changed);
+            fire_arm(sim, id, rules, target, weapon, ctx);
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
             // The tail every OK arm reaches (`0x0044B6D6..0x0044B724`).
             if !gattling_step(
                 &mut sim.substrate,
@@ -2009,8 +2000,7 @@ fn fire_arm(
     rules: &RuleSet,
     target: TargetKind,
     weapon: i32,
-    ctx: &mut ObjectAiCtx<'_>,
-    bridge_state_changed: &mut bool,
+    ctx: &ObjectAiCtx<'_>,
 ) {
     //44B2BC..44B2F7: any nonzero count admits slot0 only. A hole falls
     //through; a present type suppresses all other shot arms, even when its
@@ -2028,25 +2018,17 @@ fn fire_arm(
                 //44B2DD/44B6C7 reload TarCom for EACH FireAt. The previous
                 //transaction may clear/retask it or remove the actor; no
                 //extra rearm, health or selection gate belongs here. A null
-                //target returns before FireAt6FDDAE has any side effect.
-                if let Some(target) = sim
-                    .substrate
-                    .entities
-                    .get(id)
-                    .and_then(|entity| entity.attack_target.target())
-                {
-                    *bridge_state_changed |= sim
-                        .commit_fire_visit(
-                            crate::sim::combat::world_fire::FireVisit::Building {
-                                id,
-                                shot: BuildingShot::Mission { weapon, target },
-                            },
-                            rules,
-                            ctx.overlay_registry,
-                            &mut ctx.effects,
-                        )
-                        .bridge_state_changed;
-                }
+                //target returns before FireAt6FDDAE has any side effect. The
+                //shots are the arm's last act: each note reloads the TarCom
+                //when it applies, after the shot before it.
+                sim.substrate
+                    .call_follow_ups
+                    .push(CallFollowUp::BuildingFireAt {
+                        id,
+                        weapon,
+                        target: None,
+                        registry: ctx.overlay_registry.is_some(),
+                    });
             }
         }
         return;
@@ -2166,17 +2148,14 @@ fn fire_arm(
             );
         }
         None => {
-            *bridge_state_changed |= sim
-                .commit_fire_visit(
-                    crate::sim::combat::world_fire::FireVisit::Building {
-                        id,
-                        shot: BuildingShot::Mission { weapon, target },
-                    },
-                    rules,
-                    ctx.overlay_registry,
-                    &mut ctx.effects,
-                )
-                .bridge_state_changed;
+            sim.substrate
+                .call_follow_ups
+                .push(CallFollowUp::BuildingFireAt {
+                    id,
+                    weapon,
+                    target: Some(target),
+                    registry: ctx.overlay_registry.is_some(),
+                });
         }
     }
 }
@@ -2516,42 +2495,37 @@ pub(super) fn process_delayed_fire(
     }
     if rules.ares() {
         ares_prism_forwarding::update_prism(sim, id, rules, ctx, bridge_state_changed);
-    } else {
-        stock_delayed_fire(sim, id, rules, ctx, bridge_state_changed);
+    } else if let Some(shot) = stock_delayed_fire(sim, id, rules) {
+        *bridge_state_changed |= sim
+            .commit_fire_visit(shot, rules, ctx.overlay_registry, &mut ctx.effects)
+            .bridge_state_changed;
     }
 }
 
-/// The stock body of [`process_delayed_fire`].
+/// The stock body of [`process_delayed_fire`], up to its FireAt: the shot
+/// (`0x00450492`) its caller makes right after.
 fn stock_delayed_fire(
     sim: &mut Simulation,
     id: u64,
     rules: &RuleSet,
-    ctx: &mut ObjectAiCtx<'_>,
-    bridge_state_changed: &mut bool,
-) {
+) -> Option<crate::sim::combat::world_fire::FireVisit> {
     let now = sim.session.binary_frame() as i32;
     // Health 0 returned before the call (`0x00440072`), and an unarmed slot
     // counts nothing.
-    let Some(entity) = sim.substrate.entities.get_mut_if(id, |entity| {
+    let entity = sim.substrate.entities.get_mut_if(id, |entity| {
         !entity.death.is_dying()
             && entity.health.current() != 0
             && entity.building.pending_building_fire.pending().is_some()
-    }) else {
-        return;
-    };
-    let Some(fire) = entity.building.pending_building_fire.count_down() else {
-        return;
-    };
+    })?;
+    let fire = entity.building.pending_building_fire.count_down()?;
     match fire {
         DelayedFire::Weapon(slot) => {
-            let Some(target) = entity.attack_target.target() else {
-                return;
-            };
+            let target = entity.attack_target.target()?;
             let weapon = match slot {
                 WeaponSlot::Primary => 0,
                 WeaponSlot::Secondary => 1,
             };
-            if fire_error_at(
+            let fires = fire_error_at(
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
                 &sim.substrate.voxel_anims,
@@ -2570,20 +2544,11 @@ fn stock_delayed_fire(
                 Some(target),
                 weapon,
                 true,
-            ) == FireError::Ok
-            {
-                *bridge_state_changed |= sim
-                    .commit_fire_visit(
-                        crate::sim::combat::world_fire::FireVisit::Building {
-                            id,
-                            shot: BuildingShot::Delayed { slot, target },
-                        },
-                        rules,
-                        ctx.overlay_registry,
-                        &mut ctx.effects,
-                    )
-                    .bridge_state_changed;
-            }
+            ) == FireError::Ok;
+            fires.then_some(crate::sim::combat::world_fire::FireVisit::Building {
+                id,
+                shot: BuildingShot::Delayed { slot, target },
+            })
         }
         DelayedFire::SupportBeam { to } => {
             crate::sim::combat::laser::support(
@@ -2607,6 +2572,7 @@ fn stock_delayed_fire(
                 .seldom
                 .rearm_timer
                 .start(now, rules.general.prism_support.delay);
+            None
         }
     }
 }
@@ -2920,7 +2886,7 @@ impl Simulation {
             .get(id)
             .is_some_and(|entity| entity.attack_target.target().is_some())
         {
-            let _ = mission_attack(self, id, rules, &mut ctx, &mut false);
+            let _ = mission_attack(self, id, rules, &mut ctx);
         }
         process_delayed_fire(self, id, rules, &mut ctx, &mut false);
     }

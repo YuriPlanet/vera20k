@@ -509,7 +509,8 @@ impl Simulation {
             .get(id)
             .map(|entity| super::foot_path::coord_cell(position_world_coord(&entity.position)));
         // Unit739EC0 invokes the MCV receiver before normal crush/Foot tail.
-        crate::sim::mcv_deploy::per_cell_process(self, id, rules, registry, effects);
+        crate::sim::mcv_deploy::per_cell_process(self, id, registry);
+        self.apply_call_follow_ups(rules, effects);
         if !track_survives(&self.substrate.entities, id) {
             return;
         }
@@ -1844,9 +1845,9 @@ impl Simulation {
                     .get(candidate)
                     .map(|building| building.owner());
                 if let Some(house) = house
-                    && self.ares_can_enter_tunnel(
-                        id, candidate, house, tunnel, rules, registry, effects,
-                    )
+                    && self.ares_can_enter_tunnel(id, candidate, rules)
+                    && self
+                        .ares_enter_tunnel(id, candidate, house, tunnel, rules, registry, effects)
                 {
                     return Ok(Some(false));
                 }
@@ -1986,7 +1987,9 @@ impl Simulation {
             && nav_com_is(unit, building)
         {
             let house = unit.owner();
-            if !self.ares_can_enter_tunnel(id, building, house, tunnel, rules, registry, effects) {
+            let entered = self.ares_can_enter_tunnel(id, building, rules)
+                && self.ares_enter_tunnel(id, building, house, tunnel, rules, registry, effects);
+            if !entered {
                 self.unit_per_cell_enter_refused(id, rules, registry, effects);
             }
             return true;

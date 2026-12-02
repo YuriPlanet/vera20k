@@ -861,9 +861,9 @@ impl Simulation {
                 self,
                 context.rules(),
                 stable_id,
-                context.effects(),
                 (game_state as u8) != 0,
             );
+            self.apply_call_follow_ups(context.rules(), context.effects());
             // Active-frame Building43BEF5..43BF11 compares Health+6C with
             // the retained AI sample+544 after its slot/fire destructors.
             // A mismatch dirties power only, without publishing a sample or

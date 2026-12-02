@@ -227,20 +227,17 @@ pub fn ares_tunnel_pip_contents<'w>(
 }
 
 impl Simulation {
-    /// `TunnelData::CanEnterTunnel @ 100097D0`: `foot` asks `building`
-    /// CAN_LOAD (RadioCommand QueryCanEnter) and, on ROGER, enters `house`'s
-    /// network of type `tunnel`. Answers whether it went in.
+    /// `TunnelData::CanEnterTunnel @ 100097D0` up to its EnterTunnel: `foot`
+    /// asks `building` CAN_LOAD (RadioCommand QueryCanEnter). Answers whether
+    /// it said ROGER, on which the caller enters the network
+    /// ([`Self::ares_enter_tunnel`]).
     pub(crate) fn ares_can_enter_tunnel(
         &mut self,
         foot: u64,
         building: u64,
-        house: InternedId,
-        tunnel: usize,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
     ) -> bool {
-        if crate::sim::radio::transmit_object_message(
+        crate::sim::radio::transmit_object_message(
             &mut self.substrate,
             &self.interner,
             &self.house_alliances,
@@ -255,23 +252,23 @@ impl Simulation {
             crate::sim::radio::RadioMessage::CanEnter,
             crate::sim::radio::RadioPayload::default(),
             rules,
-        ) != crate::sim::radio::RadioResponse::Roger
-        {
-            return false;
-        }
-        self.ares_enter_tunnel(foot, building, house, tunnel, rules, registry, effects)
+        ) == crate::sim::radio::RadioResponse::Roger
     }
 
-    /// `TunnelData::EnterTunnel @ 10009000`: the Foot drops its focus
+    /// `TunnelData::EnterTunnel @ 10009000`, on CanEnterTunnel's ROGER
+    /// ([`Self::ares_can_enter_tunnel`]): `foot` enters `house`'s network of
+    /// type `tunnel`. The Foot drops its focus
     /// (ArchiveTarget), its mission tick count (`+0xC4`) and gattling spin
     /// and its captor, the tunnel type's `EnterTransportSound=` plays at the
     /// building's coordinates, and the Foot is limboed (which also BREAKs
     /// its contacts and conceals it) and appended to the network; a Unit
     /// also aborts its motion.
     ///
+    /// Answers whether it went in.
+    ///
     /// RESIDUAL: native clears OnBridge before Limbo; VERA clears it after,
     /// as [`crate::sim::passenger::board_passenger`] does (see there).
-    fn ares_enter_tunnel(
+    pub(crate) fn ares_enter_tunnel(
         &mut self,
         foot: u64,
         building: u64,

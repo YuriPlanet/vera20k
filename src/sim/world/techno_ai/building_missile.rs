@@ -336,7 +336,14 @@ fn emp_cannon(
                 else {
                     return 1;
                 };
-                fire_weapon_zero(sim, id, rules, ctx, bridge_state_changed, target);
+                *bridge_state_changed |= sim
+                    .commit_fire_visit(
+                        weapon_zero_shot(id, target),
+                        rules,
+                        ctx.overlay_registry,
+                        &mut ctx.effects,
+                    )
+                    .bridge_state_changed;
                 queue_guard(
                     &sim.substrate.occupancy,
                     &mut sim.substrate.entities,
@@ -350,7 +357,14 @@ fn emp_cannon(
                 return 1;
             }
         } else if let Some(target) = nuke_target(&sim.substrate.entities, &sim.houses, id) {
-            fire_weapon_zero(sim, id, rules, ctx, bridge_state_changed, target);
+            *bridge_state_changed |= sim
+                .commit_fire_visit(
+                    weapon_zero_shot(id, target),
+                    rules,
+                    ctx.overlay_registry,
+                    &mut ctx.effects,
+                )
+                .bridge_state_changed;
             queue_guard(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
@@ -576,27 +590,13 @@ pub(crate) fn emp_cannon_detonate_self(
 
 /// `TechnoClass::FireAt @ 0x006FDD50` with weapon 0 at the cell (vt+0x3CC
 /// at `0x0044CD04`; Ares 10036570's `Fire(pTarget, 0)`), with no fire-error
-/// question.
-fn fire_weapon_zero(
-    sim: &mut Simulation,
-    id: u64,
-    rules: &RuleSet,
-    ctx: &mut ObjectAiCtx<'_>,
-    bridge_state_changed: &mut bool,
-    (rx, ry): (u16, u16),
-) {
-    *bridge_state_changed |= sim
-        .commit_fire_visit(
-            crate::sim::combat::world_fire::FireVisit::Direct {
-                id,
-                target: TargetKind::Cell(rx, ry),
-                weapon_index: 0,
-            },
-            rules,
-            ctx.overlay_registry,
-            &mut ctx.effects,
-        )
-        .bridge_state_changed;
+/// question: the shot its caller makes.
+fn weapon_zero_shot(id: u64, (rx, ry): (u16, u16)) -> crate::sim::combat::world_fire::FireVisit {
+    crate::sim::combat::world_fire::FireVisit::Direct {
+        id,
+        target: TargetKind::Cell(rx, ry),
+        weapon_index: 0,
+    }
 }
 
 /// The shell's launch speed from the cannon to `cell` (`0x0043EBED..

@@ -473,7 +473,6 @@ fn gattling_attack_matches_the_original() {
                     weapon,
                     code,
                     &mut ObjectAiCtx::default(),
-                    &mut false,
                 )
             })
         });
@@ -540,7 +539,6 @@ fn gattling_attack_matches_the_original() {
                 weapon,
                 FireError::Ok,
                 &mut ObjectAiCtx::default(),
-                &mut false,
             );
             let shot = live_shot(&live, firer);
             assert_eq!(
@@ -608,7 +606,6 @@ fn building_fire_finishes_before_the_mission_returns() {
         weapon,
         FireError::Ok,
         &mut ObjectAiCtx::default(),
-        &mut false,
     );
     assert!(
         sim.substrate
