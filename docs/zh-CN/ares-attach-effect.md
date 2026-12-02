@@ -8,72 +8,72 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-当游戏玩Ares ([Ares](ares.md)) 时，每个构建都会运行普通的地面受害者和类型拥有的自身效果，具有有序的 Foot 速度、Techno 火力/装甲/ROF 和临时隐形能力。没有Ares的游戏就没有附件向量、更新、伤害预效或动画根。快照包含自动快照布局摘要中的新状态；旧的布局被拒绝。
+当游戏按 Ares 运行时（[Ares](ares.md)），每个构建都会运行普通的地面受击目标效果与类型自有效果，按序叠加 Foot 速度、Techno 火力/装甲/装填速度与临时隐形能力。没有 Ares 的游戏既没有附着向量，也没有更新、伤害预效果或动画根。快照会把这份新状态纳入自动快照布局摘要；旧布局一律拒绝。
 
-## 所有者和命令
+## 所有者与顺序
 
-保留的规则注册表拥有`AresWarheadRules`：EMP 和 AttachEffect 共享现有的 House 准入功能，而不是维护单独的副本。 WarheadExt 构造函数 `10051890` 提供默认值。读取器 `10058A50` 通过现有的 Ares 标量读取器和注册的 AnimType 查找按本机顺序读取 15 个 AttachEffect 键。丢失和无效的键保留实时值。 `AttachEffect.Damage`、`AttachEffect.DamageDelay` 和 `AttachEffect.Warhead`（`Misc/AttachEffect.cpp` 的残留损伤概念）在源代码中被注释掉，`10058A50` 中不存在；安装的 Ares 无法读取它们，因此随着时间的推移，附加效果不会造成任何伤害，并且 VERA 无法读取任何键。 `RuleSet` 项目配置；它的动画在模拟构建之前进入现有的资产闭合和物理帧绑定。
+保留的规则注册表持有 `AresWarheadRules`：EMP 与 AttachEffect 共用现有的 House 准入函数，而不是各存一份副本。WarheadExt 构造函数 `10051890` 提供默认值。读取器 `10058A50` 按原生顺序、经现有的 Ares 标量读取器与已注册的 AnimType 查找，读取 15 个 AttachEffect 键。缺失或非法的键保留当前值。`AttachEffect.Damage`、`AttachEffect.DamageDelay` 与 `AttachEffect.Warhead`（`Misc/AttachEffect.cpp` 的残留伤害构想）在源码中被注释掉，`10058A50` 里也不存在；已安装的 Ares 从不读取它们，所以附着效果不会造成持续伤害，VERA 两个键都不读。`RuleSet` 投影这份配置；其动画在模拟构建之前进入现有的资产闭包与物理帧绑定。
 
-`GameEntity::attach_effects` 拥有对应于 TechnoExt+20 的有序实例和隐藏动画标志。每个实例都保留其描述符标识（弹头或类别限定的TechnoType）、动画、剩余持续时间和第一个源阵营。它被保存并散列。其他地方没有额外的计时器、效果列表或指针注册表。
+`GameEntity::attach_effects` 持有有序实例与隐藏动画标志，对应 TechnoExt+20。每个实例保留描述符标识（弹头，或带类别限定的 TechnoType）、动画、剩余时长与首个来源阵营。它会存档并参与哈希。其他位置没有额外的计时器、效果列表或指针注册表。
 
-安装的子弹钩 `46920B -> 100536E0` 在 EMP 回调之前捕获现场射击者的阵营，然后在 EMP 之后和普通伤害（包括零伤害命中）之前调用 AttachEffect `10052700`。两种效果均调用同一个收集器 `10076660` 端口（单位列表加上空中 FootClass 通道）。 House、健康、live/limbo、绝对Verses和原生铁幕计时器决定入场； EMP 免疫不会拒绝 AttachEffect。
+已安装的 Bullet 钩 `46920B -> 100536E0` 在 EMP 回调之前捕获现场发射者的阵营，然后在 EMP 之后、普通伤害之前调用 AttachEffect `10052700`，零伤害命中同样如此。两种效果都调用同一个收集器 `10076660` 的移植（单元格列表加上空中 FootClass 遍历）。阵营、生命、存活/Limbo、绝对 Verses 与原生铁幕计时器决定准入；EMP 免疫不会拒绝 AttachEffect。
 
-附加`10058520`重置非累积持续时间而不替换其第一个源阵营。公共头 `1004B434 -> 10058E00` 在正持续时间递减之前、延迟 EMP 恢复 `1004B528` 之前处理动画可见性。 Limbo、传送器和超时空传送仪的 +27C 闩锁跳过整个访问。负持续时间不会减少。零使实例过期。
+Attach `10058520` 重置非累积时长，但不替换其首个来源阵营。公共头部 `1004B434 -> 10058E00` 在递减正时长之前处理动画可见性，早于延迟的 EMP 恢复 `1004B528`。Limbo、运输载具与超时空传送仪的 +27C 锁存跳过整个访问。负时长不递减；零则让实例到期。
 
-动画创建`100586E0`使用现有的Anim构造函数、标志`600`、SetOwnerObject、循环byte255和保留的源House。动画指针到期接收器 `10046F20 -> 10058770` 仅清除所保留的引用。丢失的指针不会独立重生；隐藏到可见的转换可以。替换动画时，Create 在旧的 UnInit 之前发布新引用，然后设置owner/iterations/House。其早期的可见性门保留了旧的动画。 Reapply 不会在调用 Create 之前清除它。现有的到期索引源自附件所有者的引用。
+动画创建 `100586E0` 使用现有的 Anim 构造函数、标志 `600`、SetOwnerObject、循环字节 255 与保留的来源阵营。动画指针到期接收器 `10046F20 -> 10058770` 只清除所持引用。指针缺失不会自行重生；隐藏转可见才会。替换动画时，Create 先发布新引用，再执行旧的 UnInit，然后设置 owner/iterations/House。它前置的可见性门会保留旧动画。Reapply 在调用 Create 之前不会清除它。现有的到期索引从附着所有者身上取得引用。
 
-删除 `6F6AC9 -> 1004B140 -> 100588E0` 会破坏保留的动画并仅针对非空向量设置隐藏标志。默认效果保持暂停状态；那些带有 DiscardOnEntry 的被删除。技术析构函数 `6F4500 -> 10046FA0 -> 10042C30` 会销毁原版语音尾部之前的剩余动画。两者都重用现有的 Anim UnInit/expiry/sound/deferred-deletion 所有者。
+Remove `6F6AC9 -> 1004B140 -> 100588E0` 销毁所持动画，并且仅在向量非空时设置隐藏标志。默认效果保持暂停；带 DiscardOnEntry 的效果被移除。Techno 析构函数 `6F4500 -> 10046FA0 -> 10042C30` 在原版语音尾部之前销毁剩余动画。两者都复用现有的 Anim UnInit/到期/声音/延迟删除所有者。
 
 ## 附着速度
 
-`GameEntity::recompute_ares_attached_stats`拥有原生`100460A0`的速度分支。它读取相同的有序实例向量。 `FootSpeedState` 将永久木箱基准 (Ares TechnoExt+90) 与派生的 Foot+580 输出分开；只有它的方法才写那些私有字段。派生的缓存被保存并散列，并且规则绑定的快照恢复拒绝与其基准和保留效果不一致的缓存。自动布局摘要覆盖缓存。
+`GameEntity::recompute_ares_attached_stats` 持有原生 `100460A0` 的速度分支。它读取同一个有序实例向量。`FootSpeedState` 把永久补给箱基准（Ares TechnoExt+90）与派生的 Foot+580 输出分开；只有它的方法会写这些私有字段。派生缓存会存档并参与哈希，绑定规则的快照恢复会拒绝与基准或保留效果不一致的缓存。自动布局摘要覆盖该缓存。
 
-新附件在动画构建后聚合 (`1005869F`)。公共更新会在一次重新计算之前压缩所有过期实例 (`10058F79`)，并且仅当 DiscardOnEntry 删除实例时才会删除聚合 (`1004B197`)。 speed-crate 接收者 (`1005FA00`) 承认永久基准，写入它，然后重新计算。刷新、指针过期、可见性更改和销毁不会发明聚合写入。
+新附着在动画构建之后汇总（`1005869F`）。公共更新会先压缩所有已过期实例，然后只重新计算一次（`10058F79`）；Remove 仅在 DiscardOnEntry 移除了实例时才汇总（`1004B197`）。速度补给箱接受者（`1005FA00`）按永久基准准入，写入基准，然后重新计算。刷新、指针到期、可见性变化与销毁都不会凭空产生汇总写入。
 
-该功能还保留了已安装的 Ares 的速度板条级门：Speed1 在测试永久基准后直接进入 481D52，绕过原版飞机排除。 Speed2 拒绝 WhatAmI3，原始 vtable 将其识别为 AircraftType，而不是 Aircraft2。因此，受支持的地面显示步兵 Actor（Unit1、Aircraft2 和 Infantry15）共享 Ares 基准准入。没有Ares的游戏保留了最初的飞机排除项。一个小型生产等级/基准表检查这两个配置文件；此准入检查不会得出飞机飞行速度或自然木箱可达性等价性。
+该功能还保留已安装 Ares 的速度补给箱类别门：Speed1 在测试永久基准后直接跳到 481D52，绕过原版的飞机排除。Speed2 拒绝 WhatAmI3——原版 vtable 将其识别为 AircraftType 而非 Aircraft2。因此受支持的地面显示 Foot Actor（Unit1、Aircraft2 与 Infantry15）共用 Ares 的基准准入。没有 Ares 的游戏保留两条原有的飞机排除。生产代码中的一张小类别/基准表同时校验两份配置；这次准入检查并不推出飞机飞行速度或自然补给箱可达性的等价。
 
-现有的`current_type_speed`/Foot getter消耗其原始House、截断、FASTER和速度分数顺序中的有效乘数。`Drive`、`Walk`、`Hover`、运动准备和目标提前量已经共享该吸气剂；没有人再次乘以 AttachEffect。通过现有的确定性算术所有者，折叠保留本机有序 x87 状态，直到进行二进制 64 存储为止。当前的 Rust Fly、Jumpjet 和 Rocket 运动不读取此 Foot getter。他们的附加速度消费者行为仍未得到该 Drive 链的证实；来源观察并不能证明本地人不需要这种支持。
+现有的 `current_type_speed`/Foot 取值函数按其原有的阵营、截断、FASTER 与速度分数顺序消费有效乘数。Drive/Ship、Walk、Hover、移动就绪与目标提前量都已共用该取值函数；没有一处再次乘 AttachEffect。折叠经现有的确定性算术所有者保留原生有序 x87 状态，直到存入 binary64。当前 Rust 的 Fly、Jumpjet 与 Rocket 运动不读这个 Foot 取值函数。它们的附着速度消费行为仍未被这条 Drive 链证明；该源码观察不能证明原生不需要这类支持。
 
-[Four native speed histories](../../tools/rules_oracle/ares_attach_speed.json) 覆盖刷新/过期、先前的速度木箱、减速时的木箱拾取，然后重复拒绝和DiscardOnEntry，以及与中性附件共存。他们的[producer](../../tools/rules_oracle/ares_attach_speed.py) 重用现有的本机探针并执行真正的读取器、聚合、木箱钩子和常见的 Foot getter。这些历史是与六部保留的中立历史分开执行的；断言输出投影不会重新运行或从 Rust 派生数字黄金。 [Metadata](../../tools/rules_oracle/ares_attach_speed.meta.json) 记录本地身份和提供的世界边界。
+[四份原生速度历史](../../tools/rules_oracle/ares_attach_speed.json)覆盖刷新/到期、先前已有速度补给箱、减速时拾取补给箱后重复拒绝与 DiscardOnEntry，以及与中性附着共存。其[生成脚本](../../tools/rules_oracle/ares_attach_speed.py)复用现有的原生探针，执行真实的读取器、汇总、补给箱钩与公共 Foot 取值函数。这些历史与保留的六份中性历史分开执行；断言输出投影不会重跑，也不会从 Rust 推导数值基准。[元数据](../../tools/rules_oracle/ares_attach_speed.meta.json)记录原生标识与给定的世界边界。
 
-在那些有界控件中，文本`0.2`存储`3FC9999999999999`；原始速度 10 变为 1，而不是 2。 prior1.2 crate 会降低速度2并在到期时恢复11。 Drive Process 和父 Bullet 是 Rust 生产集成检查，而不是本机移动距离黄金。父级 Airburst 爆炸先于其后来的子级风扇达到共享的预效果。未实现的Airburst风扇仍然是一个单独的射弹残留物；该链不制造它。
+在这些有界对照中，文本 `0.2` 存为 `3FC9999999999999`；原始速度 10 变成 1 而非 2。先前的 1.2 补给箱使减速后的速度为 2，到期后恢复为 11。Drive Process 与父子弹是 Rust 生产集成检查，不是原生移动距离基准。父级空爆起爆先到达共享预效果，之后才是其子级扇面。未实现的空爆扇面仍是独立的弹丸残留；本链不伪造它。
 
-## 附属火力
+## 附着火力
 
-同一个 `100460A0` 所有者现在从永久 firepower-crate 基准 (Ext+80) 折叠 FirepowerMultiplier。每个有序条目都会在`10046180`处溢出binary64；这与 Foot 速度累加器保留的 x87 堆栈不同。 `CrateMultipliers` 私人拥有该基准和Promise的 Techno+160 输出。选择器和重复收件人检查读取基准，而现有的 FireAt 和 EstimateDamage 查询读取有效输出。 House 和 FIREPOWER 等级乘数仍保持其现有的下游顺序。没有第二个每次射击/目标扫描乘数或效果列表。
+同一 `100460A0` 所有者现在还从永久火力补给箱基准（Ext+80）折叠 FirepowerMultiplier。每个有序条目在 `10046180` 溢出为 binary64；这与 Foot 速度累加器保留的 x87 栈不同。`CrateMultipliers` 私有持有该基准与已提交的 Techno+160 输出。选取器与重复接受者检查读取基准，而现有的 FireAt 与 EstimateDamage 查询读取有效输出。阵营与 FIREPOWER 等级乘数仍保持各自原有的下游顺序。没有第二份逐次射击/目标扫描乘数，也没有效果列表。
 
-接受的 crate 接收者会在其回调和下一个接收者之前立即重新计算，就像`1005F997..1005F99D` 所做的那样。 Ares Firepower1 在基准测试后绕过了原版 Is_Armed 排除；没有Ares的游戏会保留这种排除。刷新、指针过期、可见性和销毁保留现有的非聚合边界。过期和实际丢弃清除通过同一所有者所使用的速度重新计算一次。
+被接受的补给箱接受者会在自己的回调与下一个接受者之前立即重新计算，正如 `1005F997..1005F99D` 所做。Ares Firepower1 在基准测试之后绕过原版 Is_Armed 排除；没有 Ares 的游戏保留该排除。刷新、指针到期、可见性与销毁维持现有的不汇总边界。到期与实际 Discard 移除会经速度所用的同一所有者重新计算一次。
 
-[Two native histories](../../tools/rules_oracle/ares_attach_firepower.json)，它们的[producer](../../tools/rules_oracle/ares_attach_firepower.py)和[metadata](../../tools/rules_oracle/ares_attach_firepower.meta.json)涵盖了非身份读取器、效果之前/期间的木箱、重复拒绝、刷新、到期、有序累积因子、丢弃、阵营/排名阶段和负伤害旁路。原生 FireAt 伤害片段和完整估计器读取原生聚合写入的相同 actor+160；没有注入预期因子。本机覆盖范围不包括整个 FireAt、Bullet/health 提交和扫描调度程序。单独的 Rust 生产集成遵循真正的父项目符号，包括效果、下一次射击/HP、共享扫描借记和恢复。两项指定的火力测试均在支持 R25 Ares 的集成运行中通过。该批次在 7 项不相关的固定装置检查中退出 101；优化后的生产验收仍有待确定。
+[两份原生历史](../../tools/rules_oracle/ares_attach_firepower.json)、其[生成脚本](../../tools/rules_oracle/ares_attach_firepower.py)与[元数据](../../tools/rules_oracle/ares_attach_firepower.meta.json)覆盖非恒等读取器、效果之前/期间的补给箱、重复拒绝、刷新、到期、按序累乘因子、Discard、阵营/等级阶段与负伤害旁路。原生 FireAt 伤害片段与完整估算器读取由原生汇总写入的同一个 actor+160；没有注入任何预期因子。原生覆盖不含完整 FireAt、Bullet/生命提交与扫描调度器。另有 Rust 生产集成跟踪一颗真实父子弹走完效果、下一发/生命值、共享扫描扣减与恢复。两项指定的火力测试在启用 Ares 的 R25 集成运行中通过。该批次因 7 项无关夹具检查以 101 退出；优化构建的生产验收仍待完成。
 
-保存保留私有可选的派生火力值，并在恢复之前根据永久基准和规范有序条目对其进行验证。没有 Ares 的游戏会保留其哈希流；不同的有效值和基准值会添加仅限 Ares 的哈希记录。待删除参与者保留本机 DTOR 的不重新计算行为。
+存档保留私有的可选派生火力值，并在恢复前按永久基准与规范有序条目校验。没有 Ares 的游戏保持自己的哈希流；有效值与基准值不同时追加一条仅 Ares 的哈希记录。待删除的 Actor 保留原生析构函数的不重算行为。
 
-## 证据和限制
+## 证据与限制
 
-[Native controls](../../tools/rules_oracle/ares_attach_effect.json) 和它们的 [reproducible harness](../../tools/rules_oracle/ares_attach_effect.py) 执行六个历史记录：使用另一个源重复命中、外部动画指针到期、删除/unlimbo/析构函数、DiscardOnEntry、取消隐藏之前的新命中以及跨隐身过渡的动画重置。最后两个作为一个增量批次执行，无需回放原始四个批次。 [metadata](../../tools/rules_oracle/ares_attach_effect.meta.json) 固定Ares身份、执行入口点和明确的世界服务边界。动画内部 RNG、渲染、构造函数和 Detach 级联在此不是本机模拟的； Rust 集成分别锻炼了生产所有者。这些控制不支持整体模式或像素奇偶校验。
+[原生对照](../../tools/rules_oracle/ares_attach_effect.json)与其[可复现工具](../../tools/rules_oracle/ares_attach_effect.py)执行六份历史：另一来源的重复命中、外部动画指针到期、Remove/脱离 Limbo/析构函数、DiscardOnEntry、取消隐藏前的新命中，以及跨隐身切换的动画重置。后两份作为一次增量批次执行，没有重放最初四份。[元数据](../../tools/rules_oracle/ares_attach_effect.meta.json)固定 Ares 标识、执行的入口点与显式世界服务边界。动画内部 RNG、渲染、构造函数与 Detach 级联在此不做原生仿真；Rust 集成另行驱动生产所有者。这些对照不构成整体 mod 或像素级一致的结论。
 
-`ForceDecloak` 在新条目动画/聚合工作或非累积刷新后调用现有的 `CloakRuntime::start_uncloaking` 所有者。安装的 Ares `AttachEffectTypeClass::Attach` (`0x100586A4..0x100586C0`) 使用声音抑制参数集调用 Stock `StartUncloaking` (`0x007036C0`)。状态1/2进入解锁状态；状态 0/3 保留其时钟和进度。效果到期不会逆转该转变。没有引入额外的隐身计时器或状态，并且没有Ares的游戏保留原版读取器/调度。
+`ForceDecloak` 在新条目动画/汇总工作或非累积刷新之后调用现有的 `CloakRuntime::start_uncloaking` 所有者。已安装 Ares 的 `AttachEffectTypeClass::Attach`（`0x100586A4..0x100586C0`）以置位的声音抑制参数调用原版 `StartUncloaking`（`0x007036C0`）。状态 1/2 进入解除隐形；状态 0/3 保留各自时钟与进度。效果到期不会逆转这一转换。没有引入额外的隐身计时器或状态，没有 Ares 的游戏保留原版读取器/分派。
 
-地面弹头装甲效果使用现有的木箱倍增器所有者作为永久木箱基准和有效装甲。 Ares `RecalculateStats`（`0x100460A0`，装甲环`0x10046192..0x10046199`）从Ext+88开始，乘以有序效果并发布Techno+158。现有原版 ReceiveDamage 和 EstimateDamage 消费者会读取该有效值。 Armor1/Armor2 木箱钩子 (`0x1005F840`/`0x1005F870`、[Ares Crates.cpp](https://github.com/Ares-Developers/Ares/blob/master/src/Misc/Crates.cpp)) 测试/写入基准，然后在下一个接收者之前重新计算。 Expiry 和 DiscardOnEntry 通过共享附件生命周期恢复基准。基准和有效装甲都会在恢复时保存、散列和验证；添加的保存字段仅限Ares。 Ares 不玩的游戏会保留其状态和哈希值。
+地面弹头装甲效果对永久补给箱基准与有效装甲都使用现有的补给箱乘数所有者。Ares `RecalculateStats`（`0x100460A0`，装甲循环 `0x10046192..0x10046199`）从 Ext+88 开始，按序乘入各效果并发布到 Techno+158。现有的原版 ReceiveDamage 与 EstimateDamage 消费方读取该有效值。Armor1/Armor2 补给箱钩（`0x1005F840`/`0x1005F870`，[Ares Crates.cpp](https://github.com/Ares-Developers/Ares/blob/master/src/Misc/Crates.cpp)）先测试/写入基准，再在下一个接受者之前重新计算。到期与 DiscardOnEntry 经共享的附着生命周期恢复基准。基准与有效装甲都会存档、哈希并在恢复时校验；新增的存档字段仅 Ares 使用。未启用 Ares 的游戏保留自己的状态与哈希。
 
-当前链允许禁用 TemporalHidesAnim 的效果。时间隐藏行为和空中半距离收集仍然是后期机制，而不是默默的纯视觉效果。他们的活跃调用者保持更广泛的兼容性目标开放。共享收集器保留其记录的分数距离舍入残留。除了实际的正持续时间访问之外，没有添加明确的 RNG 抽签或计时器；现有的 Anim 构造函数拥有自己的 RNG，同步 UnInit 拥有分离/到期工作。手动游戏接受仍有待确定。
+当前链允许关闭 TemporalHidesAnim 的效果。时间隐藏行为与空中半距离收集仍是后续机制，而不是悄悄做成纯视觉效果。它们的活跃调用者让更宽的兼容目标保持未完成。共享收集器保留其记录在案的小数距离取整残留。除实际的正时长访问外，没有新增显式 RNG 抽取或计时器；现有 Anim 构造函数拥有自己的 RNG，同步 UnInit 负责分离/到期工作。手动游戏验收仍待完成。
 
-## 自身效果和临时隐形能力
+## 自有效果与临时隐形
 
-TechnoTypeExt的嵌入式描述符（构造函数`0x1003CA84`）使用相同的`ReadINI`阅读器（`0x10058A50`，调用者`0x1003E8D4`）作为弹头。保留的层、默认值和注册的动画查找使用现有的规则所有者。 `Cloakable.Allowed` 默认为 true（`0x1003C9D7`，阅读`0x1003EBEF`）。
+TechnoTypeExt 的内嵌描述符（构造函数 `0x1003CA84`）与弹头使用同一个 `ReadINI` 读取器（`0x10058A50`，调用者 `0x1003E8D4`）。保留的层、默认值与已注册动画查找都沿用现有的规则所有者。`Cloakable.Allowed` 默认为 true（`0x1003C9D7`，在 `0x1003EBEF` 读取）。
 
-现有附件所有者存储初始/重复等待、已应用或禁用状态。安装的分配 `0x10042CD7` 用 INT_MAX 播种等待；更新 `0x10058F82..0x10058FE7` 在首次使用时替换 InitialDelay。实际 Actor 的访问的积极等待减少；零次尝试共享 Attach 所有者，负等待仍待处理。 《地狱边境》、乘客和计时锁暂停了整个更新。停用会使当前类型拥有的条目过期，并且过期会在同一访问的挂起状态处理之前安装延迟。使用 DiscardOnEntry 进行删除不会重置已应用的状态 (`0x100588E0`)。
+现有附着所有者保存初始/重复等待与已应用或已禁用状态。安装的分配处 `0x10042CD7` 用 INT_MAX 播种等待；更新 `0x10058F82..0x10058FE7` 在首次使用时替换为 InitialDelay。正等待在 Actor 实际访问时递减；零会尝试共享的 Attach 所有者，负等待保持挂起。Limbo、乘客与超时空锁存会暂停整个更新。停用会让当前类型自有的条目到期，而到期会在同一次访问的挂起状态处理之前装入 Delay。带 DiscardOnEntry 的移除不会重置已应用状态（`0x100588E0`）。
 
-RecalculateStats (`0x100460A0`, cloak OR at `0x1004617D`) 将来自规范效应向量的临时隐形性投影到现有的隐形所有者中。它保留了永久的木箱补助； Cloak1 (`0x1005F8D0`) 单独检查类型/等级能力，即永久授予和 Cloakable.Allowed。到期使正常的隐身时钟在其非隐身转换过程中保持运行。序列化、散列和恢复一致性检查涵盖了等待和导出的能力。
+RecalculateStats（`0x100460A0`，隐身形 OR 在 `0x1004617D`）把规范效果向量中的临时隐形能力投影到现有的隐身所有者。它保留永久补给箱授予；Cloak1（`0x1005F8D0`）另行检查类型/等级能力、该永久授予与 Cloakable.Allowed。到期让正常的隐身时钟经解除隐形转换继续运行。序列化、哈希与恢复一致性检查覆盖等待与派生能力。
 
-现有的 Foot 隐身生成器消耗了这种能力。安装的ShouldNotCloak（`0x10043A40`）检查实际持有的降落伞动画、允许、停用、EMP、麻痹和计时状态。 CloakStop使用现有的Is_Moving查询（`0x10048250`）；正常计时器、战斗范围查询和隐身转换保留其现有所有者。固有的自隐身不适用原版地面高度限制（`0x10043990`）。
+现有的 Foot 隐身生成器消费该能力。已安装的 ShouldNotCloak（`0x10043A40`）检查实际持有的降落伞动画、Allowed、停用、EMP、瘫痪与超时空状态。CloakStop 使用现有的 Is_Moving 查询（`0x10048250`）；正常计时器、战斗距离查询与隐身转换保留各自的所有者。固有自隐身不应用原版地面高度限制（`0x10043990`）。
 
-这涵盖了非武装地面自我隐形路径。依赖于功率和仅部署的隐身、自定义隐身阶段/高度和声音覆盖、驱动程序丢失和 CloakSkipTimer 生成器、无源发电机高度准入以及构建隐身 AI 仍然需要自己的链。使用这些机制的配置不会通过此更改建立为等效的。不增加新的RNG抽签；效果动画保留现有的构造函数并分离生命周期。
+这覆盖无武装地面自隐身路径。依赖电力与仅部署状态才能隐身的路径、自定义隐身阶段/高度与声音覆盖、驾驶员死亡与 CloakSkipTimer 生成器、被动发电机高度准入，以及建筑隐身 AI，仍需要各自的链。使用这些机制的配置不因本次改动而被认定为等价。没有新增 RNG 抽取；效果动画沿用现有构造函数与分离生命周期。
 
-## 附上重装时间
+## 附着装填时间
 
-同一附件所有者从共享描述符读取器（`0x10058AF4`，描述符+28）折叠`AttachEffect.ROFMultiplier`。安装的 Ares `TechnoExt::RecalculateStats` (`0x10046184..0x1004618B`) 从 1 开始，在每个有序因子后溢出 binary64，然后在 `0x10046130..0x10046134` 处提交 Ext+78。导出的值将被保存、散列并在恢复时根据规范条目进行检查。它使用现有的创建、到期和 DiscardOnEntry 重新计算边界，包括自身效果。
+同一附着所有者从共享描述符读取器（`0x10058AF4`，描述符+28）折叠 `AttachEffect.ROFMultiplier`。已安装 Ares 的 `TechnoExt::RecalculateStats`（`0x10046184..0x1004618B`）从 1 开始，每乘入一个有序因子就溢出为 binary64，然后在 `0x10046130..0x10046134` 提交 Ext+78。派生值会存档、哈希，并在恢复时按规范条目校验。它沿用现有的创建、到期与 DiscardOnEntry 重算边界，包括自有效果。
 
-共享`TechnoClass::GetROF`端口在已安装的`TechnoClass_GetROF_AttachEffect`钩子（`0x10047A40`，原始站点`0x6FD0BF`）处消耗它：在加载武器ROF之后，在乘以House偏置并添加抖动之前。将其应用于最终的整数重新加载会产生不同的结果。建筑钩子（`0x10047A60`，站点`0x6FCFA4`）绕过了原来的Ammo>1返回。声波/活粒子和中爆发返回不会到达 ROF 钩。 FireAt、C4 和炮手切换都使用现有的快照/查询所有者。应用程序和到期永远不会重写已运行的重新配置计时器，以匹配 [Ares reload sampling rule](https://ares-developers.github.io/Ares-docs/new/attacheffect.html)。
+共享的 `TechnoClass::GetROF` 移植在已安装的 `TechnoClass_GetROF_AttachEffect` 钩（`0x10047A40`，原位置 `0x6FD0BF`）消费它：在载入武器 ROF 之后，乘入阵营偏置并加上抖动之前。把它作用到最终整数装填值上会得到不同结果。建筑钩（`0x10047A60`，位置 `0x6FCFA4`）绕过原有的 Ammo>1 返回。声波/活动粒子与连发中途返回不会到达 ROF 钩。FireAt、C4 与炮手交接都使用现有的快照/查询所有者。应用与到期从不改写已在运行的重新装填计时器，这与 [Ares 的装填采样规则](https://ares-developers.github.io/Ares-docs/new/attacheffect.html)一致。
 
-两个重点回归涵盖四个执行的本机数字控制、没有 Ares 的原版结果/RNG，以及真正的 Bullet/FireAt/ObjectAI 到期加上保存/恢复链。不添加任何模组资产、本机工具或执行语料库。这不会实现单独记录的 MobileFire=no stop-rearm caller；选定的地面武器调用者使用 MobileFire 的默认值 yes。
+两项重点回归覆盖四组已执行的原生数值对照、没有 Ares 时的原版结果/RNG，以及真实的 Bullet/FireAt/ObjectAI 到期加存档/恢复链。没有新增 mod 资产、原生工具或执行语料。这不实现另行记录的 MobileFire=no 停止装填调用者；所选地面武器调用者使用 MobileFire 的默认值 yes。
