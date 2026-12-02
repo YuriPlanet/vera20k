@@ -1133,7 +1133,7 @@ impl App {
             return;
         }
         if state.frontend.screen == GameScreen::InGame {
-            Self::android_back_in_game(state);
+            Self::escape_press_in_game(state);
             return;
         }
         let layer = crate::app::input::precedence::input_layer(
@@ -1311,12 +1311,12 @@ impl App {
         }
     }
 
-    /// Android: the activity's BACK press in a match is the Escape key's press.
-    /// An open menu closes on it first; otherwise the Escape edge runs, whose
-    /// binding opens the pause menu. A press left over when the match ends is
-    /// dropped (`input::android_back`).
-    #[cfg(target_os = "android")]
-    fn android_back_in_game(state: &mut AppState) {
+    /// Android's BACK press and macOS's Cmd+Q (`app::quit_guard`) in a match
+    /// are the Escape key's press. An open menu closes on it first; otherwise
+    /// the Escape edge runs, whose binding opens the pause menu. A BACK press
+    /// left over when the match ends is dropped (`input::android_back`).
+    #[cfg(any(target_os = "android", target_os = "macos"))]
+    fn escape_press_in_game(state: &mut AppState) {
         if Self::in_game_menu_owns_escape(&state.match_state.match_presentation) {
             return Self::route_in_game_menu_escape(
                 &mut state.platform,
@@ -2878,6 +2878,21 @@ impl ApplicationHandler for App {
                 state.match_state.input.reset_window_cursor_motion();
             }
             WindowEvent::Focused(active) => {
+                #[cfg(target_os = "linux")]
+                {
+                    state.platform.x11_focus_recheck = None;
+                    if !active
+                        && state.platform.window_active
+                        && state.platform.window.has_x11_input_focus()
+                    {
+                        // X11 global shortcuts grab the keyboard. Winit sends
+                        // Focused(false) for that grab and suppresses another
+                        // loss if real focus moves before the grab ends.
+                        state.platform.x11_focus_recheck =
+                            Some(Instant::now() + std::time::Duration::from_millis(100));
+                        return;
+                    }
+                }
                 #[cfg(target_os = "android")]
                 if !active {
                     self.android_pointer = Default::default();
@@ -3148,6 +3163,19 @@ impl ApplicationHandler for App {
         // For the performance panel's Ticks row.
         if let Some(state) = self.state.as_mut() {
             state.platform.frame_pacer.count_loop_turn();
+            // macOS Cmd+Q during a match is the Escape key's press instead of
+            // a process exit (see `quit_guard`). The monitor only records it
+            // while a match is running; serving it here keeps the request out
+            // of the render path and clears it when the menus are up.
+            #[cfg(target_os = "macos")]
+            {
+                let in_match = state.frontend.screen == GameScreen::InGame;
+                crate::app::quit_guard::set_in_match(in_match);
+                if crate::app::quit_guard::take_quit_request() && in_match {
+                    Self::escape_press_in_game(state);
+                    state.platform.window.request_redraw();
+                }
+            }
         }
         // A tick on the simulation thread has ended (its wake brought this
         // call): finish it, replay the window events it held, then service
@@ -3161,6 +3189,18 @@ impl ApplicationHandler for App {
                     && state.match_state.sim_runtime.pass_may_run(false)
             });
         self.release_held_events(event_loop);
+        #[cfg(target_os = "linux")]
+        if let Some(state) = self.state.as_mut()
+            && state
+                .platform
+                .x11_focus_recheck
+                .is_some_and(|deadline| deadline <= Instant::now())
+        {
+            // Use the normal focus handler, including deferral behind a tick.
+            state.platform.x11_focus_recheck = None;
+            let window = state.platform.window.id();
+            self.window_event(event_loop, window, WindowEvent::Focused(false));
+        }
         if tick_back
             && let Some(state) = self.state.as_mut()
             && !state.platform.window_hidden
@@ -3232,6 +3272,8 @@ impl ApplicationHandler for App {
             );
             type Poll = fn(&mut AppState) -> Option<Instant>;
             let polls: &[Poll] = &[
+                #[cfg(target_os = "linux")]
+                |state| state.platform.x11_focus_recheck,
                 |state| {
                     crate::app::input::keyboard::poll_scroll_repeat(
                         &state.platform.window,

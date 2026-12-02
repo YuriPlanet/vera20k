@@ -364,6 +364,10 @@ pub struct WarheadType {
     /// -> warhead `+0x1C4`. Native RAISES this to `min_debris` when it is
     /// lower (`0x0075DAE0`); it never lowers `min_debris` to meet it.
     pub max_debris: i32,
+    /// Kratos `ShowMeTheMoney` (`WarheadTypeExt::TypeData`): the attacking
+    /// house gains this many credits at every `MapClass::DamageArea` entry
+    /// (`0x00489280`, hook `0x489280`). A negative value takes credits away.
+    pub show_me_the_money: i32,
     /// Phobos `WarheadTypeExt::AllowDamageOnSelf` (`Nullable<bool>`): this
     /// warhead may deal damage and damage-adjacent effects to the object that
     /// fired it even when that object's type keeps `DamageSelf=no`.
@@ -795,6 +799,9 @@ impl WarheadType {
             debris_maximums,
             min_debris,
             max_debris,
+            show_me_the_money: crate::rules::kratos_switch::kratos_read(|| {
+                section.read_int("ShowMeTheMoney", 0)
+            }),
             #[cfg(feature = "phobos")]
             allow_damage_on_self: section.read_phobos_nullable_bool("AllowDamageOnSelf", None),
             #[cfg(feature = "phobos")]

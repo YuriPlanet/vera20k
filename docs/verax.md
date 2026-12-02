@@ -1,13 +1,9 @@
 # VeraX extension
 
 VeraX is VERA20K's own first-party extension namespace, separate from the Ares, Phobos and
-NPatch extensions. Build it explicitly:
-
-```sh
-cargo run --release --bin vera20k --features verax
-```
-
-The `verax` feature currently compiles Skirmish map hot reload only.
+NPatch extensions. It is not ported yet, so no build has it: its code, so far Skirmish map hot
+reload only, is still behind `cfg(feature = "verax")`, which is no Cargo feature any more. It moves
+into every build behind a VeraX switch as it is ported.
 The Ctrl+D smart command (formerly AutoLoad) is now a first-party convenience
 feature in every build. The translucent-fog and high-terrain building lift
 options and the foot-path overlay in "Origins and related first-party work"
@@ -31,11 +27,11 @@ but the behaviour is no longer gated by `verax`. The implementation is
 ## Map hot reload
 
 Without this extension the Skirmish map list is scanned once at startup, so a map copied into the
-game directory is only visible after restarting. A VeraX build rescans the directory each time the
-Skirmish Choose Map dialog opens (`SessionClass::ScanMultiplayerMapFiles` @ `0x00699980` again), so
-the new loose `.pkt`, `.yrm` or `.yro` map and its rows appear without a restart. Rows already
-listed are not duplicated, and the current selection keeps following the same map file when the
-rescan moves its index.
+game directory is only visible after restarting. The unported VeraX code rescans the directory each
+time the Skirmish Choose Map dialog opens (`SessionClass::ScanMultiplayerMapFiles` @ `0x00699980`
+again), so the new loose `.pkt`, `.yrm` or `.yro` map and its rows appear without a restart. Rows
+already listed are not duplicated, and the current selection keeps following the same map file when
+the rescan moves its index.
 
 This is not a directory watcher: the list changes on the next open of the chooser. Network lobbies
 keep their launch snapshot, because the map list is local and every peer must still compare the same
@@ -69,14 +65,13 @@ related presentation work came from:
 
 ## Namespace
 
-`--features verax` compiles `rules::VERAX_ENABLED`. VeraX-only readers take their keys and
-commands under `#[cfg(feature = "verax")]`. AutoLoad's distribution and range are VeraX input
-policy; its ordinary Enter orders and boarding admission reuse the native-derived engine owners
-(`FootClass::ClickedAction` at `0x004D74E0`, `UnitClass::Receive_Radio` at `0x00737430`).
+`rules::VERAX_ENABLED` is false in every build. VeraX-only readers take their keys and commands
+under `#[cfg(feature = "verax")]`, which no build compiles. AutoLoad's distribution and range are
+VeraX input policy; its ordinary Enter orders and boarding admission reuse the native-derived engine
+owners (`FootClass::ClickedAction` at `0x004D74E0`, `UnitClass::Receive_Radio` at `0x00737430`).
 VeraX is orthogonal to the other extensions: it combines with Ares and NPatch, which every build
-holds and whose game data switches them on ([Ares](ares.md), [NPatch](npatch.md)), and with the
-`phobos` build feature (`--features phobos,verax`). The compatibility rule and the pattern for two
-extensions touching one native site are in
-[NPatch compatibility](npatch.md#cross-extension-compatibility).
+holds and whose game data switches them on ([Ares](ares.md), [NPatch](npatch.md)), and with Phobos
+([Phobos](phobos.md)). The compatibility rule and the pattern for two extensions touching one native
+site are in [NPatch compatibility](npatch.md#cross-extension-compatibility).
 
 简体中文：[扩展支持与原作者](zh-CN/credits.md)。

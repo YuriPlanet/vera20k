@@ -26,20 +26,6 @@ pub use vera20k_core::{
     assets, headless_scenario, map, net, rules, sim, skirmish_launch, skirmish_modes, util,
 };
 
-// Cargo unifies dependency features across a workspace. Refuse a client built
-// without its Phobos consumers when another package enables the core
-// capability; the capability is enabled through the client package.
-const _: () = assert!(
-    cfg!(feature = "phobos") == rules::PHOBOS_ENABLED,
-    "enable Phobos through the vera20k package's phobos feature"
-);
-// VERA20K's own VeraX capability; NPatch needs no boundary, every build
-// carries its switch.
-const _: () = assert!(
-    cfg!(feature = "verax") == rules::VERAX_ENABLED,
-    "enable VeraX through the vera20k package's verax feature"
-);
-
 // Opaque process-RNG cursor receipt shared by map generation and simulation.
 use vera20k_core::rng_continuation;
 

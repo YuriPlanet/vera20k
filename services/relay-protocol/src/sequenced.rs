@@ -50,6 +50,14 @@ pub const ABSENT_MS: u64 = 600_000;
 /// VERA: once started, a source silent this long is named in the other
 /// players' STATUS until it is heard again (README "Silence").
 const SILENT_NOTICE_MS: u64 = 10_000;
+/// VERA: a player whose game has lagged behind the sealed frames this long,
+/// and then reports it runs fewer than are sealed, is named in every player's
+/// STATUS (README "Behind")...
+const BEHIND_NOTICE_MS: u64 = 10_000;
+/// ...until its game has reported keeping up this long: longer than a game
+/// reports keeping up after a stall before its new backlog counts
+/// (`PACE_BACKLOG_MS`).
+const BEHIND_CLEAR_MS: u64 = 5_000;
 // A started room ends at its final frame, which pauses postpone, and silence
 // ends an abandoned one. Past this age it is retired anyway: a day of play and
 // as long again paused.
@@ -520,6 +528,38 @@ pub struct OrderStatus {
     /// heard from for `SILENT_NOTICE_MS` (README "Silence"). 0 while it heard
     /// every player lately, and always from a relay that does not tell.
     pub silent_sources: u32,
+    /// VERA: a player's STATUS only: the active sources named as unable to
+    /// keep up with the match (README "Behind"), none of them silent. 0 while
+    /// every player keeps up, and always from a relay that does not tell.
+    pub behind_sources: u32,
+}
+
+/// VERA: the players a player's STATUS names after its hop feedback:
+/// `[silent sources u32]` while any is silent or behind, then `[sources
+/// behind u32]` while any is behind (README "Silence" and "Behind").
+#[derive(Clone, Copy)]
+pub(super) struct StatusNames {
+    silent: u32,
+    behind: u32,
+}
+
+impl StatusNames {
+    /// The bytes [`Self::append`] adds.
+    fn tail_len(self) -> usize {
+        let fields = usize::from(self.silent | self.behind != 0) + usize::from(self.behind != 0);
+        fields * std::mem::size_of::<u32>()
+    }
+
+    /// Appends them to an encoded STATUS. A reader tells the fields apart
+    /// by their order, so the silent sources come first whenever both do.
+    fn append(self, status: &mut Vec<u8>) {
+        if self.silent | self.behind != 0 {
+            status.extend_from_slice(&self.silent.to_le_bytes());
+        }
+        if self.behind != 0 {
+            status.extend_from_slice(&self.behind.to_le_bytes());
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -1001,13 +1041,16 @@ impl ClientSession {
                         feedback: crate::link::read_feedback(reader)?,
                         watch_sample: None,
                         silent_sources: 0,
+                        behind_sources: 0,
                     };
-                    // After the feedback, a watcher's sample or a player's
-                    // silent sources, each absent without one.
+                    // After the feedback, a watcher's sample, or a player's
+                    // silent sources and then the sources behind, each
+                    // absent without one.
                     if watching {
                         status.watch_sample = watch::read_sample(reader);
                     } else {
                         status.silent_sources = reader.u32().unwrap_or(0);
+                        status.behind_sources = reader.u32().unwrap_or(0);
                     }
                     Ok(status)
                 };
@@ -1296,6 +1339,12 @@ struct PaceReport {
     capacity: Option<(u16, u64, u32)>,
     // When its unbroken run of behind or catching-up reports began.
     lagging_since: Option<u64>,
+    // When its unbroken run of keeping-up reports began.
+    keeping_up_since: Option<u64>,
+    // VERA: every player is told it cannot keep up (README "Behind"): from a
+    // Behind report once its lagging run is `BEHIND_NOTICE_MS` old, across
+    // any gap in its reports, until it has kept up for `BEHIND_CLEAR_MS`.
+    named_behind: bool,
     // Continuous pacing's hold on this player: the low point of what its
     // reports say the clock may run for it (`PaceReport::evidence`), and
     // when it was last confirmed...
@@ -1321,19 +1370,21 @@ impl PaceReport {
         let running_behind = sample.pace == OrderPace::Behind
             && tick_micros.is_some()
             && (1..rate).contains(&sample.frames_per_second);
-        let behind_since = running_behind.then(|| {
-            previous
-                .filter(|p| at_ms.saturating_sub(p.at_ms) <= PACE_REPORT_MS)
-                .and_then(|p| p.behind_since)
-                .unwrap_or(at_ms)
-        });
-        let lagging_since =
-            (sample.pace != OrderPace::KeepingUp && tick_micros.is_some()).then(|| {
-                previous
-                    .filter(|p| at_ms.saturating_sub(p.at_ms) <= PACE_REPORT_MS)
-                    .and_then(|p| p.lagging_since)
-                    .unwrap_or(at_ms)
-            });
+        // A run carries on only from a report this recent.
+        let recent = previous.filter(|p| at_ms.saturating_sub(p.at_ms) <= PACE_REPORT_MS);
+        let behind_since =
+            running_behind.then(|| recent.and_then(|p| p.behind_since).unwrap_or(at_ms));
+        let lagging_since = (sample.pace != OrderPace::KeepingUp && tick_micros.is_some())
+            .then(|| recent.and_then(|p| p.lagging_since).unwrap_or(at_ms));
+        let keeping_up_since = (sample.pace == OrderPace::KeepingUp)
+            .then(|| recent.and_then(|p| p.keeping_up_since).unwrap_or(at_ms));
+        let kept_up =
+            keeping_up_since.is_some_and(|since| at_ms.saturating_sub(since) >= BEHIND_CLEAR_MS);
+        let named_behind = !kept_up
+            && (previous.is_some_and(|p| p.named_behind)
+                || sample.pace == OrderPace::Behind
+                    && lagging_since
+                        .is_some_and(|since| at_ms.saturating_sub(since) >= BEHIND_NOTICE_MS));
         let mut report = Self {
             pace: sample.pace,
             frames_per_second: sample.frames_per_second,
@@ -1342,6 +1393,8 @@ impl PaceReport {
             behind_since,
             capacity: previous.and_then(|p| p.capacity),
             lagging_since,
+            keeping_up_since,
+            named_behind,
             low: previous.and_then(|p| p.low),
             ran_since: previous.map_or(0, |p| p.ran_since),
             raise_after_ms: previous.map_or(RAISE_AFTER_MS, |p| p.raise_after_ms),
@@ -2599,6 +2652,36 @@ impl OrderingRoom {
             .fold(0, |mask, source| mask | 1 << source)
     }
 
+    /// VERA: active sources homed here whose own reports name them as unable
+    /// to keep up (README "Behind").
+    pub(super) fn local_behind(&self) -> u32 {
+        (0..MAX_PEERS)
+            .filter(|&source| {
+                self.active & self.local & (1 << source) != 0
+                    && self.sources[usize::from(source)]
+                        .pace
+                        .is_some_and(|report| report.named_behind)
+            })
+            .fold(0, |mask, source| mask | 1 << source)
+    }
+
+    /// VERA: the players a player's STATUS names (README "Silence" and
+    /// "Behind"). This relay names its own players behind by their reports,
+    /// and another relay's as that relay reports them; a silent player only
+    /// as silent.
+    pub(super) fn status_names(
+        &self,
+        federation: Option<&federation::Federation>,
+        now_ms: u64,
+    ) -> StatusNames {
+        let silent = self.silent_sources(federation, now_ms);
+        let reported = federation.map_or(0, federation::Federation::reported_behind);
+        StatusNames {
+            silent,
+            behind: (self.local_behind() | reported) & self.active & !silent,
+        }
+    }
+
     /// When this relay last heard each active source homed here, as
     /// `[source][LE age u32]` entries for the other relays of the match.
     pub(super) fn local_silence(&self, now_ms: u64) -> Vec<u8> {
@@ -3844,8 +3927,9 @@ impl RelayServer {
 
     /// Sends `replies` on `ticket`'s hop under every rate budget. STATUS and
     /// ACK get the hop feedback tail as they are encoded (spec §4.1), and a
-    /// STATUS then the silent sources if any (README "Silence"); PACKs are
-    /// logged as `pack_kind`, everything else as non-PACK (spec §4.2).
+    /// STATUS then the players it names, if any (README "Silence" and
+    /// "Behind"); PACKs are logged as `pack_kind`, everything else as
+    /// non-PACK (spec §4.2).
     fn ordering_reply(
         &mut self,
         ticket: Ticket,
@@ -3858,15 +3942,18 @@ impl RelayServer {
             && let Some(peer) = room.peers.iter().find(|peer| peer.ticket == ticket)
         {
             let feedback = peer.link.feedback(now_ms);
-            let silent = room.ordering.as_ref().map_or(0, |ordering| {
-                ordering.silent_sources(room.federation.as_ref(), now_ms)
-            });
+            let names = room
+                .ordering
+                .as_ref()
+                .map(|ordering| ordering.status_names(room.federation.as_ref(), now_ms));
             for reply in &mut replies {
                 if matches!(reply.first(), Some(&STATUS_EVENT | &ACK_EVENT)) {
                     crate::link::append_feedback(reply, feedback);
                 }
-                if reply.first() == Some(&STATUS_EVENT) && silent != 0 {
-                    reply.extend_from_slice(&silent.to_le_bytes());
+                if reply.first() == Some(&STATUS_EVENT)
+                    && let Some(names) = names
+                {
+                    names.append(reply);
                 }
             }
         }

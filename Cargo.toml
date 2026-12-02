@@ -79,12 +79,11 @@ wasm-threads = ["wasm", "vera20k-core/wasm-threads", "dep:wasm-bindgen-rayon", "
 # Development builds carry the Ctrl+Shift dev chord. The release workflow builds
 # with `--no-default-features`, so shipped binaries do not.
 default = ["dev-overlays"]
-# Optional Phobos extensions; neither default nor shipping builds enable this.
 # Ares and NPatch need no feature: they switch on from a game's data in every
-# build.
-phobos = ["vera20k-core/phobos"]
-# VERA20K's own first-party extension capability; VeraX-gated chains read it.
-verax = ["vera20k-core/verax"]
+# build, as does the ported part of Phobos (`rules::phobos_switch`). `phobos`
+# and `verax` are not features: code still behind `cfg(feature = "phobos")` or
+# `cfg(feature = "verax")` is unported and no build compiles it
+# (docs/phobos.md, docs/verax.md).
 # The Noto/Unifont fallback fonts (27 MB embedded) for text a retail font
 # lacks. Android only (docs/android.md#hd-map-previews): every other build has
 # them whatever its features; on Android the app library turns this on and the
@@ -249,6 +248,10 @@ wgpu = { version = "30.0.1", features = ["webgl"] }
 # existing core dependency already pins the same libc version in Cargo.lock.
 libc = "0.2"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Read X11 input focus independently of keyboard grabs. Already used by winit.
+x11-dl = "2.21"
+
 # --- Android ---
 # The client crate also builds for Android, where winit refuses to compile
 # without a platform backend feature; the desktop features above stay in the
@@ -264,10 +267,12 @@ winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "
 # after the window buttons (`app::mac_title_bar`). The app bundle's first launch asks for
 # the game folder with NSAlert and NSOpenPanel (`app::app_bundle`). objc2 0.6 and Foundation 0.3
 # are the versions already in the lock (via cpal), and AppKit 0.3 matches them;
-# default features are off because they enable every AppKit framework class.
+# default features are off because they enable every AppKit framework class. The Cmd+Q
+# monitor (`app::quit_guard`) hands AppKit a block2 block (block2 0.6 is in the lock too).
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAlert", "NSApplication", "NSBitmapImageRep", "NSButton", "NSColor", "NSControl", "NSCursor", "NSFont", "NSImage", "NSImageRep", "NSImageView", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSTextField", "NSView", "NSWindow", "objc2-core-foundation"] }
+block2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAlert", "NSApplication", "NSBitmapImageRep", "NSButton", "NSColor", "NSControl", "NSCursor", "NSEvent", "NSFont", "NSImage", "NSImageRep", "NSImageView", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSTextField", "NSView", "NSWindow", "objc2-core-foundation", "block2"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSGeometry", "NSLocale", "NSString", "NSURL", "objc2-core-foundation"] }
 
 # --- Clipboard ---
@@ -353,6 +358,9 @@ unused_must_use = "deny"
 unsafe_op_in_unsafe_fn = "deny"
 # A lifetime parameter equal to another (or to `'static`) is noise to read.
 redundant_lifetimes = "deny"
+# `phobos` and `verax` are no features (see `[features]`): their gates mark
+# unported code that no build compiles, so the values are declared, not warned.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("phobos", "verax"))'] }
 
 # --- Build speed ---
 # Optimize all code at opt-level 1 in dev builds. The game rebuilds sprite

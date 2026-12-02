@@ -104,8 +104,8 @@ class CapabilityRegistryTests(unittest.TestCase):
                 self.assertIn(feature, self.features, f"combination feature {feature!r}")
 
     def test_core_only_feature_cannot_skip_coverage(self):
-        root = {"features": {"phobos": ["vera20k-core/phobos"]}}
-        core = {"phobos": ["radiation"], "radiation": [], "unregistered": []}
+        root = {"features": {"video": ["vera20k-core/video"]}}
+        core = {"video": ["encoder"], "encoder": [], "unregistered": []}
         self.assertEqual(uncovered_core_features(root, core), {"unregistered"})
 
 
@@ -114,7 +114,7 @@ class CheckSequenceTests(unittest.TestCase):
 
     def test_suite_keeps_running_other_crates_after_a_test_binary_fails(self):
         with mock.patch.object(capability_tests, "run_cargo", return_value=101) as run:
-            self.assertEqual(capability_tests.command_test("phobos", ()), 101)
+            self.assertEqual(capability_tests.command_test("perf", ()), 101)
         self.assertIn("--no-fail-fast", run.call_args.args[0])
 
     def run_check(self, test_status: int, soft_tests: bool) -> int:

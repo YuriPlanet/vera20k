@@ -7,6 +7,7 @@
 use super::world_fire::{object_get_coords, retaliation_reaches};
 use super::*;
 use crate::rules::ruleset::SoundName;
+use crate::sim::credit_income;
 use crate::sim::ext_modules::modifiers::Immunity::Radiation;
 use crate::sim::movement::{DamageRetaliation, ScatterFlags};
 use crate::sim::world::cell_grid;
@@ -551,6 +552,13 @@ fn collect_area_at<'r>(
     origin: (u64, Option<InternedId>, InternedId),
     effects: &mut FrameEffects<'_>,
 ) -> AreaAtImpact<'r> {
+    // Kratos `MapClass_DamageArea` (hook `0x489280`): one `TransactMoney` per entry.
+    if rules.kratos()
+        && warhead.show_me_the_money != 0
+        && let Some(house) = origin.1
+    {
+        credit_income::transact_money(&mut world.houses, house, warhead.show_me_the_money);
+    }
     // Observe the shared entry, including Bullet and nested receiver calls;
     // an external-only wrapper misses those paths and must not double-count.
     #[cfg(test)]
