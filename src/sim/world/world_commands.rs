@@ -1129,13 +1129,19 @@ impl Simulation {
                     *entity_id,
                     rules,
                 );
-                CommandRefusal::Other.unless(self.undeploy_building(
+                let undeployed = super::world_spawn::undeploy_building(
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
                     *entity_id,
                     delegated,
                     rules,
-                    overlay_registry,
-                    frame_effects,
-                ))
+                    overlay_registry.is_some(),
+                );
+                self.apply_call_follow_ups(rules, frame_effects);
+                CommandRefusal::Other.unless(undeployed)
             }
             // The synchronized self-deploy order is the Unload MEGAMISSION
             // (see the transport arm of `UnloadPassengers`); the concrete

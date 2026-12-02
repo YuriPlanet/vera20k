@@ -15,37 +15,35 @@
 //!
 //! Ledger: no RNG draws, timer writes or detach calls of its own.
 
-use crate::rules::overlay_types::OverlayTypeRegistry;
-use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;
-use crate::sim::world::{FrameEffects, Simulation};
+use crate::sim::world::{CallFollowUp, CallFollowUps};
 
 /// SW_Firewall::Activate `0x100715C0`: SetFirestormState(true) of the
-/// Super's owner. Always activates.
+/// Super's owner, then the tech-tree recheck for the player's own click,
+/// both left for the world caller ([`CallFollowUp::FirestormState`]).
+/// Always activates. `registry`: whether the caller passed the overlay
+/// types.
 pub(super) fn activate(
-    sim: &mut Simulation,
-    rules: &RuleSet,
+    call_follow_ups: &mut CallFollowUps,
     owner: InternedId,
     is_player: bool,
-    registry: Option<&OverlayTypeRegistry>,
-    effects: &mut FrameEffects<'_>,
+    registry: bool,
 ) {
-    sim.ares_set_firestorm_state(owner, true, rules, registry, effects);
-    if is_player {
-        sim.houses.request_house_tech_tree_recheck(owner);
-    }
+    call_follow_ups.push(CallFollowUp::FirestormState {
+        house: owner,
+        active: true,
+        registry,
+        recheck: is_player,
+    });
 }
 
-/// SW_Firewall::Deactivate `0x100715F0`: SetFirestormState(false).
-pub(super) fn deactivate(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    owner: InternedId,
-    is_player: bool,
-    effects: &mut FrameEffects<'_>,
-) {
-    sim.ares_set_firestorm_state(owner, false, rules, Some(rules.overlay_registry()), effects);
-    if is_player {
-        sim.houses.request_house_tech_tree_recheck(owner);
-    }
+/// SW_Firewall::Deactivate `0x100715F0`: SetFirestormState(false), left
+/// for the world caller as [`activate`] leaves its.
+pub(super) fn deactivate(call_follow_ups: &mut CallFollowUps, owner: InternedId, is_player: bool) {
+    call_follow_ups.push(CallFollowUp::FirestormState {
+        house: owner,
+        active: false,
+        registry: true,
+        recheck: is_player,
+    });
 }

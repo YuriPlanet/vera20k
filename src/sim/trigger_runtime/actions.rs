@@ -31,6 +31,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::chrono_screen::start_chrono_screen;
 use crate::sim::team_script_vm::trigger_create_team;
 use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::trigger_runtime::ares::ares_execute_action;
 use crate::sim::trigger_runtime::lifecycle::trigger_difficulty;
 use crate::sim::vision::FogState;
 use crate::sim::world::DiscoveryFollowUps;
@@ -355,13 +356,21 @@ impl Simulation {
         // own kinds before the stock switch.
         let ares = rules.ares_form();
         if ares
-            && let Some(handled) = self.ares_execute_action(
+            && let Some(handled) = ares_execute_action(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &self.houses,
+                &self.map,
+                &mut self.power_states,
+                &self.trigger_runtime,
                 action,
                 context,
                 effects,
                 rules,
                 overlay_registry,
-                frame_effects,
             )
         {
             return handled;

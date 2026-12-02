@@ -22,7 +22,6 @@ use super::{
 use crate::map::entities::{EntityCategory, MapEntity};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::{Ability, ObjectCategory, ObjectType};
-use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::base_plan::pack_base_plan_cell;
@@ -3940,34 +3939,30 @@ impl Simulation {
         true
     }
 
-    /// The player's undeploy order (VERA's stand-in for the retail undeploy
-    /// click, `BuildingClass::Active_Click_With 0x004436F0`, whose SELL event
-    /// follows the event that sets the building's ArchiveTarget): a building
-    /// that can undeploy takes `Sell_Back(-1)`, and its Selling mission packs
-    /// it up and converts it into its `UndeploysInto=` unit
-    /// ([`Self::finish_undeploy`]).
+    /// [`undeploy_building`] as its world caller makes it, with the sale it
+    /// left applied right after.
+    #[cfg(test)]
     pub(crate) fn undeploy_building(
         &mut self,
         stable_id: u64,
         delegated: bool,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
+        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let order = if delegated {
-            production::SellOrder::DelegatedRedeploy { explicit: true }
-        } else {
-            production::SellOrder::Undeploy
-        };
-        can_undeploy_building_runtime(
+        let undeployed = undeploy_building(
             &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
             &self.interner,
             &self.session,
             &self.houses,
             stable_id,
             delegated,
             rules,
-        ) && production::sell_back(self, rules, stable_id, order, registry, frame_effects)
+            registry.is_some(),
+        );
+        self.apply_call_follow_ups(rules, frame_effects);
+        undeployed
     }
 
     /// `BuildingClass::Mission_Selling`'s UndeploysInto conversion (`0x00449CEA`), on
@@ -4270,6 +4265,46 @@ impl Simulation {
             super::UninitContext::new(rules).with_effects(frame_effects),
         );
     }
+}
+
+/// The player's undeploy order (VERA's stand-in for the retail undeploy
+/// click, `BuildingClass::Active_Click_With 0x004436F0`, whose SELL event
+/// follows the event that sets the building's ArchiveTarget): a building
+/// that can undeploy takes `Sell_Back(-1)`, which this answers and leaves for
+/// the world caller ([`crate::sim::production::leave_sell_back`]); its
+/// Selling mission packs it up and converts it into its `UndeploysInto=`
+/// unit ([`Simulation::finish_undeploy`]). `registry`: whether the caller
+/// read the overlay types.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn undeploy_building(
+    entities: &EntityStore,
+    call_follow_ups: &mut super::CallFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    stable_id: u64,
+    delegated: bool,
+    rules: &RuleSet,
+    registry: bool,
+) -> bool {
+    let order = if delegated {
+        production::SellOrder::DelegatedRedeploy { explicit: true }
+    } else {
+        production::SellOrder::Undeploy
+    };
+    can_undeploy_building_runtime(
+        entities, interner, session, houses, stable_id, delegated, rules,
+    ) && production::leave_sell_back(
+        entities,
+        call_follow_ups,
+        interner,
+        rules,
+        stable_id,
+        order,
+        registry,
+        false,
+    )
+    .unwrap_or(false)
 }
 
 pub(crate) fn can_undeploy_building_runtime(
