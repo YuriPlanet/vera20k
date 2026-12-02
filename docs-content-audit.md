@@ -35,6 +35,7 @@
 - 术语表统一：德语 399 处（`Staffel`→`Relay-Server`、`Bewegungsapparat`→`Locomotor`、`Häkchen`→`Tick`、`Veranstaltung`→`Ereignis`、`Unterschrift`→`Signatur`、`Repräsentantenhaus`→`Haus` 等），中文 742 处（零售／库存／股票→原版、客串／浮雕→图标、接力→中继、刻度→tick、播放器／球员→玩家、计算机房→电脑阵营 等）；代码跨度内不动。
 - 德文分号大小写：119 篇 652 处句中小写。
 - 第三轮术语与分号：德语 9 篇（`Staaten`→`Zustände`、`pro Rahmen`→`pro Frame`、5 处分号后非名词小写），中文 9 篇（`技术类型`→`TechnoType`）。
+- 第九十九轮：同时整页重写 `level-bridge-decks.md` 与 `phobos-hide-if-no-ore-threshold.md`——前者改标题 `高桥面水平`→“高架桥的桥面高度”，全页 `甲板`→桥面、`水平/电平`→高度、`桥头堡`→桥头、`倾斜或倾斜`→凹陷或倾斜、`一个单位容纳一个桥件`→一格一件一个高度，并修首句“每张地图都与原版游戏有很大不同”这一完全反意的误译；后者修 `进行构建`→构建、`原始测试`→原版判断、`原版门`→原版开关、`人工智能`→AI、`拖尾工作`→trailer 部分、`资金值`→资源值、`像元值`→格子值。指标：桥面页 8→1，矿石动画页 8→2。
 - 第九十八轮：同时整页重写 `ares-ivan-bomb-abductor.md` 与 `ares-country-powerplants.md`——前者修 `每个版本都会按下下面的键`→每个构建都生效、`常规的 Crazy Ivan`→原版疯狂伊文、`被卖掉的载体炸弹`→卖掉载体时炸弹起爆、`货舱`统一（原译 `控制点`）、`等级梯子`→类继承链、`奴隶主的经理`→奴隶主的管理器、`被吸收旗帜`→Absorbed 标志，并把回退日志还原为英文原文 `Fall back to the first one`；后者把标题 `Ares之国AI发电厂` 改为“Ares 国家 AI 电厂”、表头 `关键/分辨率`→`键/取值方式`、`选股权`→原版挑法、`电源接头`→电源拼接、`消费者`→使用方、`一名幸存者`→只剩一个候选。指标：伊万页 8→4，国家电厂页 8→3。
 - 第九十七轮：同时整页重写 `dormant-stock-rules.md` 与 `phobos-power-plant-enhancer.md`——前者把标题 `原版规则原版业被淘汰` 改为“原版规则中未被启用的键”，修 `内脏类`→变异体、`书籍中的每个杀戮方式都是错误的`→把每次击杀都记反了、`最后一个`→后进先杀、`掉落航母的计划令牌`→丢弃载体的计划令牌、`未代表`→未实现、`共享一个单位`→共占一格；后者修 `进行建造`→构建、`增强剂`统一为增强器、`工厂`→电厂、`阵营权力评估`→阵营电力评估、`脱离困境`→离开 Limbo、`两人同意`→两者一致、`会砍掉`→做截断。指标：休眠规则页 8→2，电厂增强器页 8→6（长定语串，可接受）。
 - 第九十六轮：同时整页重写 `phobos-ore-spawners.md` 与 `map-format.md`——前者修 `单位`→格子（cell 全页误作单位）、`承认`→被接受、`固定到`→钳制、`金额`→增量、`本地取消引用`→原生解引用、`原始/原版`混用，并补回“第一个值也不抽取”的并列结构；后者修表格首行丢失的 `512 × 512 字节`、`原创`→原版、`航点`统一为路径点、`主小区`→主基地格、`单位标签`→格子标记、`创作的地图`→制作好的地图、`覆盖包`→覆盖物包。指标：矿石生成器页 8→4，地图格式页 8→2。
@@ -2676,7 +2677,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 第 6 个代码块内容与源文不同
   - 第 7 个代码块内容与源文不同
   - 第 8 个代码块内容与源文不同
-  - 译文缺少行内代码：`MyTakenDamageAmount + 114`、`vera_behaviors() == false`、`AttachEffectClass::AI()`、`EntityRecorderSlot`、`AllOf(latch_mask)`
+  - 译文缺少行内代码：`vera_behaviors() == false`、`MyTakenDamageAmount + 114`、`AttachEffectClass::AI()`、`EntityRecorderSlot`、`AllOf(latch_mask)`
   - 译文缺少源文链接目标：../.github/workflows/wasm.yml、../AGENTS.md、../src/Cargo.toml、../src/architecture_guards.rs、../src/bin/sim-bench.rs
   - 1 段疑似残留英文正文：| `AffectTypes`、`IgnoreTypes`、`AffectsTarget`、`Groups`、`AllowTransfer*` | `attach_condition` + `grou
 - 人工阅读发现：
@@ -2692,7 +2693,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`SpecialFlags`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2712,7 +2713,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`SpecialFlags`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2738,7 +2739,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`SpecialFlags`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2755,7 +2756,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`SpecialFlags`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2772,7 +2773,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`SpecialFlags`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2788,7 +2789,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`SpecialFlags`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`campaign.ini`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -4027,7 +4028,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 需复核：
   - 结构差异 · 行内代码 · L3
   - 结构差异 · 链接 · L5
-  - 译文缺少行内代码：`Battlefield`、`CommandBar`、`PowerBar`、`Image`、`Panel`
+  - 译文缺少行内代码：`Battlefield`、`CommandBar`、`PowerBar`、`Panel`、`Image`
   - 译文缺少源文链接目标：../src/ui/veraui_default.ini、examples/veraui.ini
   - 5 段疑似残留英文正文：| `Money` | The money number. Its `X` is measured from the middle of the plate | `Credits` | 0, 2 | 
 - 说明：
@@ -4249,7 +4250,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 ### 250 · `docs/zh-CN/level-bridge-decks.md`
 **⚠ 需复核** · 中文 · translation
 
-- 标题：高桥面水平
+- 标题：高架桥的桥面高度
 - 源文：`docs/level-bridge-decks.md`
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -5638,13 +5639,12 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 ### 323 · `docs/zh-CN/phobos-hide-if-no-ore-threshold.md`
 **⚠ 需复核** · 中文 · translation
 
-- 标题：可选的Phobos矿石阶段动画隐藏
+- 标题：可选的 Phobos 矿石阶段动画隐藏
 - 源文：`docs/phobos-hide-if-no-ore-threshold.md`
 - 需复核：
   - 第 1 个代码块内容与源文不同
 - 说明：
   - 机器译；语义未逐句人工确认
-  - 标题与源文相同（可能是术语/专名）：residuals
 - 人工阅读发现：
   - 阅读：中文译文，1,958 字节 / 27 行；1 个标题（H1，无 `##` 小节）、9 段正文（+1 段声明）、0 表格、0 链接、23 处行内代码、1 个 `ini` 代码块。全文逐句读完。
   - 第 21 行 „将**密钥**读取为构造函数默认值 0 的 `Valueable<int>`“（key→密钥）。
