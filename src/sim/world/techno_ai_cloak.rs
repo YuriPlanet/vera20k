@@ -690,8 +690,10 @@ pub(crate) fn sensor_reevaluate_stock_cloak(
 /// `0x004524A3`, [`set_building_stuff_enabled`]) after the rest of
 /// DisableStuff (`0x00452480`: its light, gap and anim writes). A caller that
 /// walks twice (a remove, then an add) applies the first walk's entries
-/// before the second. An entry reads its own object, its cell's bit and
-/// counts and its targeters. Dormant: VERA never writes the `CloakedByHouses`
+/// before the second, except the PerCell refresh
+/// ([`Simulation::refresh_unit_sensor_at_per_cell`], `0x004D8611`), whose
+/// remove walk's entries apply after its add walk. An entry reads its own
+/// object, its cell's bit and counts and its targeters. Dormant: VERA never writes the `CloakedByHouses`
 /// plane outside tests (`FogState::is_cloaked_by_house`), as no stock
 /// building sets `CloakGenerator=`.
 ///

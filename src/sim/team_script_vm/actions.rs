@@ -154,6 +154,8 @@ pub(crate) use mission_target::{
 mod coordinate_move;
 use crate::sim::building_entry::foot_enter_nearest_occupiable;
 use crate::sim::movement::infantry_action::foot_play_idle_animation;
+use crate::sim::team_script_vm::membership::destroy_team;
+use crate::sim::team_script_vm::membership::team_add_member;
 use crate::sim::world::WorldMap;
 #[cfg(all(test, tests_sim_t_z))]
 pub(super) use coordinate_move::team_quarry_mission;
@@ -275,7 +277,17 @@ impl Simulation {
                 }
             }
             if (cursor as u32) >= count {
-                self.destroy_team(team_id, rules, frame_effects);
+                destroy_team(
+                    &mut self.substrate,
+                    &self.session,
+                    &self.object_placement_scope,
+                    &mut self.team_script_vm,
+                    &self.houses,
+                    &mut self.trigger_runtime,
+                    team_id,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, frame_effects);
                 return;
             }
             team_assign_mission_target(
@@ -1508,9 +1520,44 @@ impl Simulation {
                 // The owner refused to unlink it; native cannot reach this.
                 break;
             }
-            self.team_add_member(new_team, member, false, rules, frame_effects);
+            team_add_member(
+                self.playfield_bounds(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.type_tech_levels,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.object_placement_scope,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.team_script_vm,
+                &self.houses,
+                &self.map,
+                &self.ares_firestorm,
+                &mut self.trigger_runtime,
+                new_team,
+                member,
+                false,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
         }
-        self.destroy_team(team_id, rules, frame_effects);
+        destroy_team(
+            &mut self.substrate,
+            &self.session,
+            &self.object_placement_scope,
+            &mut self.team_script_vm,
+            &self.houses,
+            &mut self.trigger_runtime,
+            team_id,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, frame_effects);
     }
 }
 

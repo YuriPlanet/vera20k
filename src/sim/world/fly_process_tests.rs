@@ -1047,7 +1047,64 @@ fn a_harrier_powered_off_while_moving_spins_until_power_returns() {
         assert_eq!(facing(&sim), before.wrapping_add((turned << 8) as u16));
         assert_eq!(spin(&sim), Some(turned - turned.signum()));
     }
-    sim.techno_reactivate(plane, &rules, &mut FrameEffects::default());
+    sim.techno_reactivate(plane, &rules);
+    sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
     step(&mut sim);
     assert_eq!(spin(&sim), None);
+}
+
+/// Reactivate (`0x0070FBE0`) resets orders to Guard before Power_On, so the
+/// re-target its null destination makes through Fly's Stop_Moving
+/// (`0x004CCFD0`) reaches Move_To while the Fly is still unpowered, and
+/// Move_To refuses it (`0x004CCD35`): a Fly heading elsewhere keeps its
+/// destination.
+#[test]
+fn a_fly_reactivated_while_heading_elsewhere_keeps_its_destination() {
+    use crate::sim::world::FrameEffects;
+    let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art() else {
+        return;
+    };
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 17, 128);
+    let plane = sim
+        .spawn_object("ORCA", "Americans", 50, 64, 0, &rules)
+        .unwrap();
+    sim.assign_aircraft_destination(
+        plane,
+        Some(NavTargetRef::Cell { rx: 100, ry: 64 }),
+        &rules,
+        &mut FrameEffects::default(),
+    );
+    let destination = |sim: &Simulation| {
+        sim.entities()
+            .get(plane)
+            .unwrap()
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .fly_runtime()
+            .unwrap()
+            .destination()
+    };
+    let heading_for = destination(&sim);
+    // Unpowered while it heads there: the base's flag (`0x0055A910`).
+    sim.substrate
+        .entities
+        .get_mut(plane)
+        .unwrap()
+        .locomotor
+        .as_mut()
+        .unwrap()
+        .power_off();
+    sim.techno_reactivate(plane, &rules);
+    sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
+    assert_eq!(destination(&sim), heading_for);
+    assert!(
+        sim.entities()
+            .get(plane)
+            .unwrap()
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .is_powered()
+    );
 }

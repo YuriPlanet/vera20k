@@ -50,6 +50,7 @@ use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::rng::SimRng;
+use crate::sim::slave_manager::infantry_mission_harvest;
 use crate::sim::slave_manager::slave_deposit;
 use crate::sim::slave_manager::slave_manager_hand_off;
 use crate::sim::slave_manager::{DeployCellSearch, ManagerState, SlaveLink, SlaveNode, SlaveState};
@@ -748,16 +749,34 @@ fn slave_mission_harvest_matches_the_original_dig() {
     for (row, name) in rows(&corpus, "slave_harvest") {
         let mut s = row_scene(&row["input"]);
         let slave = s.slaves[&0];
-        let (delay, guard) = s
-            .scene
-            .sim
-            .infantry_mission_harvest(
-                slave,
-                &s.scene.rules,
-                Some(registry()),
-                &mut crate::sim::world::FrameEffects::default(),
-            )
-            .unwrap();
+        let (delay, guard) = infantry_mission_harvest(
+            s.scene.sim.playfield_bounds(),
+            s.scene.sim.playfield_size_height(),
+            &mut s.scene.sim.substrate,
+            &mut s.scene.sim.interner,
+            &s.scene.sim.terrain_objects,
+            &s.scene.sim.ore_growth_config,
+            &mut s.scene.sim.ore_growth_state,
+            &s.scene.sim.session,
+            &s.scene.sim.debug_tools,
+            &s.scene.sim.object_placement_scope,
+            &mut s.scene.sim.scenario_rng,
+            &s.scene.sim.fog,
+            &s.scene.sim.house_alliances,
+            &mut s.scene.sim.lifecycle_test_events,
+            &mut s.scene.sim.sound_events,
+            &s.scene.sim.team_script_vm,
+            &s.scene.sim.houses,
+            &mut s.scene.sim.map,
+            &mut s.scene.sim.dirty_cells,
+            &s.scene.sim.ares_firestorm,
+            &s.scene.sim.trigger_runtime,
+            slave,
+            &s.scene.rules,
+            Some(registry()),
+        )
+        .unwrap();
+        s.scene.sim.apply_call_follow_ups_for_test(&s.scene.rules);
         if guard {
             let frame = s.scene.sim.session.binary_frame();
             mission_queue_exact(

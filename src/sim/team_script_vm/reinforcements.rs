@@ -36,6 +36,8 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::actions::canonical_team_cell;
 use crate::sim::team_script_vm::actions::team_air_transports;
+use crate::sim::team_script_vm::membership::destroy_team;
+use crate::sim::team_script_vm::membership::team_add_member;
 use crate::sim::team_script_vm::orders::team_member_assign_target;
 use crate::sim::team_script_vm::orders::team_member_queue_mission;
 use crate::sim::team_script_vm::orders::team_member_set_destination;
@@ -1146,7 +1148,32 @@ impl Simulation {
                     _ => {}
                 }
                 let bracket = self.object_placement_scope.open();
-                self.team_add_member(team, member, false, rules, effects);
+                team_add_member(
+                    self.playfield_bounds(),
+                    &self.substrate.occupancy,
+                    &self.substrate.raw_cell_occupation,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.type_tech_levels,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &self.object_placement_scope,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.team_script_vm,
+                    &self.houses,
+                    &self.map,
+                    &self.ares_firestorm,
+                    &mut self.trigger_runtime,
+                    team,
+                    member,
+                    false,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, effects);
                 self.object_placement_scope.close(bracket);
                 //65DEE4 explicitly initiates each new member, even when it
                 //was not the first one AddMember prepended.
@@ -1179,7 +1206,17 @@ impl Simulation {
             }
         }
         if members.is_empty() && transports.is_empty() {
-            self.destroy_team(team, rules, effects);
+            destroy_team(
+                &mut self.substrate,
+                &self.session,
+                &self.object_placement_scope,
+                &mut self.team_script_vm,
+                &self.houses,
+                &mut self.trigger_runtime,
+                team,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, effects);
             return None;
         }
         //65DF63..65E004: both +30 temporary chains prepend on construction.

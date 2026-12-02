@@ -932,64 +932,70 @@ impl Simulation {
         );
         self.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
     }
+}
 
-    /// Foot4D8611/4D8621 executes both receivers for PerCellProcess(2),
-    /// including a terminal or chain callback in the same cell. gamemd
-    /// removes at +55C, even where a ChangeOwner in high flight added the
-    /// circle elsewhere (it keeps +55C, `0x004DBF37..0x004DBF53`), whose add
-    /// then stays with the new owner. A Jumpjet unit ([`is_jumpjet_unit`])
-    /// has its circle where VERA recorded it, which
-    /// [`Self::refresh_airborne_sensor_at_cell_change`] moves in flight: VERA
-    /// removes it there and leaves one already in the current cell alone, so
-    /// it is not credited twice.
-    pub fn refresh_unit_sensor_at_per_cell(
-        &mut self,
-        stable_id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-    ) {
-        let Some(entity) = self.substrate.entities.get(stable_id) else {
-            return;
-        };
-        let old = if is_jumpjet_unit(entity) {
-            let current = (entity.position.rx() as i16, entity.position.ry() as i16);
-            match unit_sensor_deposit_cell(&self.substrate.entities, &self.fog, stable_id) {
-                Some(old) if old != current => old,
-                _ => return,
-            }
-        } else {
-            entity.navigation.neighbor_state().cell()
-        };
-        remove_unit_sensors_at(
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.interner,
-            &self.session,
-            &mut self.fog,
-            &mut self.lifecycle_outputs,
-            &self.houses,
-            stable_id,
-            Some(old),
-            rules,
-            registry,
-        );
-        self.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
-        add_unit_sensors_at_current(
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.interner,
-            &self.session,
-            &mut self.fog,
-            &mut self.lifecycle_outputs,
-            &self.houses,
-            stable_id,
-            rules,
-            registry,
-        );
-        self.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
-    }
+/// Foot4D8611/4D8621 executes both receivers for PerCellProcess(2),
+/// including a terminal or chain callback in the same cell. gamemd
+/// removes at +55C, even where a ChangeOwner in high flight added the
+/// circle elsewhere (it keeps +55C, `0x004DBF37..0x004DBF53`), whose add
+/// then stays with the new owner. A Jumpjet unit ([`is_jumpjet_unit`])
+/// has its circle where VERA recorded it, which
+/// [`Self::refresh_airborne_sensor_at_cell_change`] moves in flight: VERA
+/// removes it there and leaves one already in the current cell alone, so
+/// it is not credited twice. What the two walks leave is left for the
+/// world caller, which applies it when this call returns.
+pub(crate) fn refresh_unit_sensor_at_per_cell(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
+    houses: &Houses,
+    stable_id: u64,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) {
+    let Some(entity) = entities.get(stable_id) else {
+        return;
+    };
+    let old = if is_jumpjet_unit(entity) {
+        let current = (entity.position.rx() as i16, entity.position.ry() as i16);
+        match unit_sensor_deposit_cell(&*entities, &*fog, stable_id) {
+            Some(old) if old != current => old,
+            _ => return,
+        }
+    } else {
+        entity.navigation.neighbor_state().cell()
+    };
+    remove_unit_sensors_at(
+        occupancy,
+        &mut *entities,
+        &mut *call_follow_ups,
+        interner,
+        session,
+        &mut *fog,
+        &mut *lifecycle_outputs,
+        houses,
+        stable_id,
+        Some(old),
+        rules,
+        registry,
+    );
+    add_unit_sensors_at_current(
+        occupancy,
+        &mut *entities,
+        &mut *call_follow_ups,
+        interner,
+        session,
+        &mut *fog,
+        &mut *lifecycle_outputs,
+        houses,
+        stable_id,
+        rules,
+        registry,
+    );
 }
 
 #[cfg(all(test, tests_sim_p_s))]
@@ -1074,7 +1080,20 @@ mod tests {
             &mut crate::sim::world::FrameEffects::default(),
         );
         move_to(&mut sim, 26);
-        sim.refresh_unit_sensor_at_per_cell(ship, &rules, None);
+        refresh_unit_sensor_at_per_cell(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &mut sim.lifecycle_outputs,
+            &sim.houses,
+            ship,
+            &rules,
+            None,
+        );
+        sim.apply_call_follow_ups_for_test(&rules);
         // (30,40) lies in the circles around x 23 and 26, not around +55C's 20.
         let index = 40 * usize::from(sim.fog.width()) + 30;
         assert_eq!(sim.fog.sensors_by_house()[&soviet][index], 2);
@@ -1095,7 +1114,20 @@ mod tests {
         *entity.navigation.neighbor_state_mut() = Default::default();
         entity.position.set_rx_for_test(23);
         let owner = entity.owner();
-        sim.refresh_unit_sensor_at_per_cell(ship, &rules, None);
+        refresh_unit_sensor_at_per_cell(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &mut sim.lifecycle_outputs,
+            &sim.houses,
+            ship,
+            &rules,
+            None,
+        );
+        sim.apply_call_follow_ups_for_test(&rules);
         // (20,40) lies in the circles around x 20 and 23: the remove around
         // 23 takes back the Unlimbo's add there before the PerCell add.
         let index = 40 * usize::from(sim.fog.width()) + 20;

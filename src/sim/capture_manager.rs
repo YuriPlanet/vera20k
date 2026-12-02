@@ -113,6 +113,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::team_script_vm::leave_team;
+use crate::sim::team_script_vm::team_add_member;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
@@ -2445,8 +2446,33 @@ impl Simulation {
             && !changed_house
             && unit_is_foot
             && let Some(team_id) = controller_team
-            && self.team_add_member(team_id, unit_id, true, rules, frame_effects)
+            && team_add_member(
+                self.playfield_bounds(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.type_tech_levels,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.object_placement_scope,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.team_script_vm,
+                &self.houses,
+                &self.map,
+                &self.ares_firestorm,
+                &mut self.trigger_runtime,
+                team_id,
+                unit_id,
+                true,
+                rules,
+            )
         {
+            self.apply_call_follow_ups(rules, frame_effects);
             return;
         }
         // 47260E..47261D ->4725E5: preserve PutInGrinder's Eaten and
