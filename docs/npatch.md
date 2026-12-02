@@ -346,6 +346,14 @@ The sections follow the behavior chains of #3024.
 - #2976 (NPExt changelog item 64): a control ring whose owner is cloaked
   is not drawn until the owner decloaks; the anim and its state stay
   untouched.
+- #2969 (NPExt changelog item 68): an engineer capture of a mind-controlled
+  building dissolves the old controller's link. Native
+  `TechnoClass::ChangeOwner` clears only the +2E0 original owner, so the
+  `CaptureManager` node, +2C0 controller, ring and +2CC house controller
+  survived and the building kept counting against the controller's limit.
+  Under NPatch the ordinary structure transfer calls `FreeUnit` on the old
+  controller first, then clears +2CC with the +2E0 write; a mind-control
+  release keeps its own order.
 
 ### UI, presentation, audio and scenario lifetime
 
