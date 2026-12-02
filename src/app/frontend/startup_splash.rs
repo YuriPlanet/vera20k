@@ -229,7 +229,7 @@ pub(crate) fn render_and_present(
     let draws = splash.map(|splash| {
         // The window can enter fullscreen while the startup logo is playing.
         // Fit both art and text to the surface this pass actually presents.
-        let (_, placement) = splash_placement(gpu.config.width, gpu.config.height);
+        let (_, placement) = splash_placement(gpu.config().width, gpu.config().height);
         let art = SpriteInstance {
             position: [placement.x as f32, placement.y as f32],
             size: [placement.w as f32, placement.h as f32],
