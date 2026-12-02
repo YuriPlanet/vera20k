@@ -80,8 +80,8 @@ Message.SilosNeeded=MSG:Silos  ; read; its print is a client residual
 | `522D75` | `10024B60` | InfantryClass_Slave_UnloadAt_Storage | 移植 (`ares_deposit_tiberium`) |
 | `441B30` | `10023DA0` | BuildingClass_Destroy_Refinery | 建筑类_销毁_炼油厂移植 (`ares_destroy_refinery_storage`) |
 | `4F8C23` | `10024AE0` | HouseClass_Update_SilosNeededEVA | 插口EVA线；消息打印剩余（客户端） |
-| `44D755` | `10013FD0` | BuildingClass_GetPipFillLevel_Tiberium | BuildingClass_GetPipFillLevel_Tiberium剩余：存储点数（客户端） |
-| `709B4E` | `100148B0` | TechnoClass_DrawPipscale_SkipSkipTiberium | 剩余：存储点数（客户端） |
+| `44D755` | `10013FD0` | BuildingClass_GetPipFillLevel_Tiberium | BuildingClass_GetPipFillLevel_Tiberium残留：存储点数（客户端） |
+| `709B4E` | `100148B0` | TechnoClass_DrawPipscale_SkipSkipTiberium | 残留：存储点数（客户端） |
 
 ## 未涵盖
 

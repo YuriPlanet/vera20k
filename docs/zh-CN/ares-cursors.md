@@ -48,5 +48,5 @@ NoCursor=Disallowed                     ; over a cell it may not fire at
 - `FootClass_ActionOnObject_Allow` (`0x4D7524`) 只让Ares超级武器的动作达到一个 Foot 的点击； VERA 的雷达发出 NoCursor 单击，而不是发送它。 `0x4AB366`、`0x4AB44A` 和 `0x5BDD9F` 是 0.A hooks 3.0 不再安装。
 - InfantryHeal 和 UnitRepair (`0x5A`/`0x5B`)：治疗分支 (`0x51E710`, `0x73FDBD`) 将它们设置在单位或步兵目标以及任何其他目标 (`unit_repair_feedback`) 上；步兵的治疗直接显示光标。
 - 光标为 -1 (`none`) 或超出 Ares 列表故障； VERA 保留原版光标。Ares除以零计数，绘制一帧。
-- 覆盖同一帧中留下的另一个选定对象的 What_Action 不会被再现；只有最好的对象的答案才会写下它们。类分支在没有 Techno 梯级的情况下应答的攻击仍然需要`Cursor.Attack`。
+- 覆盖同一帧中留下的另一个选定对象的 What_Action 不会被再现；只有最好的对象的答案才会写下它们。类分支在没有 Techno 档位的情况下应答的攻击仍然需要`Cursor.Attack`。
 - 未移植的原版重定向（ParaDrop、IronCurtain、ForceShield、PsychicReveal）保留原版超级武器光标； UnitDelivery 和其他处理的类型现在显示它们的`Cursor`。

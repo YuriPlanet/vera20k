@@ -77,7 +77,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 | `44BB1B` | BuildingClass_Mi_Repair_Promote | `10014170` | 不适用：军械库晋升部门的空实习警卫，VERA 不移植 |
 | `44C844` | BuildingClass_MissionRepair_Reload | `10014190` | 移植：每个泊位的重装计时器（BuildingExt DockReloadTimers）与 TechnoType 的 `ReloadRate`（`sim::docking::airfield_reload`）；Ares 从未写入的槽位读作 0 |
 | `44D4CA` | BuildingClass_Mi_Missile_NoReport | `10014130` | 早已移植 |
-| `44D755` | BuildingClass_GetPipFillLevel_Tiberium | `10013FD0` | 剩余：存储点数 (ares-tiberium.md) |
+| `44D755` | BuildingClass_GetPipFillLevel_Tiberium | `10013FD0` | 残留：存储点数 (ares-tiberium.md) |
 | `44D760` | BuildingClass_Destroyed_UnitLost | `10013F10` | ported: building `EVA.Lost` (`combat::ares_building_lost_event`) |
 | `44D8A1` | BuildingClass_UnloadPassengers_Unload | `100145B0` | 移植：医院/军械库的 Mission_Unload 会踢出第一名乘客（`building_missions::mission_unload`） |
 | `44E855` | BuildingClass_PowerProduced_EMP | `10014440` | 移植：EMP 工厂不输出电力 (`power_system`) |
@@ -95,7 +95,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 | `4A8FF5` | MapClass_CanBuildingTypeBePlacedHere_Ignore | `10014890` | 移植：NoBaseNormal 交付仍然服务于 BuildOffAlly (`is_within_build_area`) |
 | `51E4ED` | InfantryClass_GetActionOnObject_EngineerRepairable | `10014850` | 早已移植 |
 | `51FA82` | InfantryClass_GetActionOnCell_EngineerRepairable | `10014810` | 不适用：What_Action_OnCell (0x51F953..0x51FAAB) 的雾化构建分支未移植 |
-| `709B4E` | TechnoClass_DrawPipscale_SkipSkipTiberium | `100148B0` | 剩余：存储点数 (ares-tiberium.md) |
+| `709B4E` | TechnoClass_DrawPipscale_SkipSkipTiberium | `100148B0` | 残留：存储点数 (ares-tiberium.md) |
 | `7376D9` | UnitClass_ReceivedRadioCommand_DockUnload_Facing | `10014970` | 早已移植 |
 | `73DF66` | UnitClass_Mi_Unload_DockUnload_Facing | `10014910` | 早已移植 |
 
@@ -241,7 +241,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 | `553D06` | LoadProgressMgr_Draw_LSBrief | `1001DF70` | 早已移植 |
 | `69B670` | HTExt_PickRandom_AI | `1001DD30` | 等价：加权AI随机国家 |
 | `69B774` | HTExt_PickRandom_Human | `1001DD50` | 等效：加权人类随机国家 (`skirmish_session`) |
-| `6AA0CA` | StripClass_Draw_DrawObserverBackground | `1001E160` | 剩余：观战者脱衣舞艺术（ares-country-presentation.md：仅限原版图片） |
+| `6AA0CA` | StripClass_Draw_DrawObserverBackground | `1001E160` | 残留：观战者脱衣舞艺术（ares-country-presentation.md：仅限原版图片） |
 | `6AA164` | StripClass_Draw_DrawObserverFlag | `1001E1E0` | 残留：观战者带标志（相同） |
 | `72B690` | LoadScreenPal_Load | `1001E0E0` | 早已移植 |
 | `752B70` | 玩嘲讽 | `1001E130` | 先前移植（File.Taunt） |
@@ -252,7 +252,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 |---|---|---|---|
 | `469C4E` | BulletClass_DetonateAt_DamageAnimSelected | `10025C90` | 残留：Phobos之外的子弹伤害动画 MakeInfantryOwner（休眠：没有原版 AnimList 动画具有 MakeInfantry）；其 -15 ZAdjust 等于 Explosion_Z_Adjust |
 | `5183DE` | InfantryClass_ReceiveDamage_InfantryVirus1 | `10025EF0` | 移植：paradrop InfantryVirus 所有者，不保留 SpawnsParticle (`emit_inline_virus_particle`) |
-| `51849A` | InfantryClass_ReceiveDamage_DeathAnim | `10025D60` | 剩余：`DeathAnims=` 所有者：原版 DeathAnims 梯级未移植（原版时处于休眠状态） |
+| `51849A` | InfantryClass_ReceiveDamage_DeathAnim | `10025D60` | 残留：`DeathAnims=` 所有者：原版 DeathAnims 档位未移植（原版时处于休眠状态） |
 | `518575` | InfantryClass_ReceiveDamage_InfantryVirus1 | `10025EF0` | 移植：非人类步兵病毒所有者，相同 |
 | `5185C8` | InfantryClass_ReceiveDamage_InfDeath | `10025DE0` | 早已移植 |
 | `518698` | InfantryClass_ReceiveDamage_Anims | `10025D20` | ported: InfantryExplode owner (`InfantryDeathPostlude::commit`) |
@@ -269,13 +269,13 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 
 | 钩子 | 名称 | Ares.dll |状态 |
 |---|---|---|---|
-| `518434` | InfantryClass_ReceiveDamage_SkipDeathAnim | `10025640` | 剩余：驻守步兵跳过其死亡动画（驻防不保留） |
+| `518434` | InfantryClass_ReceiveDamage_SkipDeathAnim | `10025640` | 残留：驻守步兵跳过其死亡动画（驻防不保留） |
 | `519D9C` | InfantryClass_UpdatePosition_MultiEngineer | `10025880` | 早已移植 |
 | `519FAF` | InfantryClass_UpdatePosition_EngineerRepairsFriendly | `100257A0` | 早已移植 |
 | `51A4D2` | InfantryClass_UpdatePosition_C4Ability | `10025730` | 移植：C4 能力等级安放(`c4_plant`) |
 | `51C325` | InfantryClass_IsCellOccupied_C4Ability | `10025580` | 移植：C4 能力等级进入 Sabotage 的建筑单位 (`object_entry`) |
-| `51D799` | InfantryClass_PlayAnim_WaterSound | `100255F0` | 残余：水声仅适用于 AmphibiousDestroyer 外部运输（音频） |
-| `51DF38` | InfantryClass_Remove | `10025660` | 剩余：驻军在 Limbo 上发布（仅Ares驻军向后指针；VERA 驻军拥有自己的占领者列表） |
+| `51D799` | InfantryClass_PlayAnim_WaterSound | `100255F0` | 残留：水声仅适用于 AmphibiousDestroyer 外部运输（音频） |
+| `51DF38` | InfantryClass_Remove | `10025660` | 残留：驻军在 Limbo 上发布（仅Ares驻军向后指针；VERA 驻军拥有自己的占领者列表） |
 | `51DFFD` | InfantryClass_Put | `10025620` | 残留：GarrisonedIn 在 Unlimbo 上发布（相同） |
 | `51E5BB` | InfantryClass_GetActionOnObject_MultiEngineerA | `10025540` | 早已移植 |
 | `51E5E1` | InfantryClass_GetActionOnObject_MultiEngineerB | `10025550` | 早已移植 |
@@ -320,7 +320,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 | `4FAF2A` | HouseClass_SWDefendAgainst_Aborted | `10034C70` | 移植：仍在充能的超级武器不会警告任何阵营（`superweapon::fire`） |
 | `50CFAA` | HouseClass_PickOffensiveSWTarget | `10034C50` | 移植：被隐形的集结目标会在不绘制的情况下跳过（`ai_fire::pick_best_rally_target`） |
 | `653B3A` | RadarClass_GetMouseAction_CustomSWAction | `10034D00` | 早已移植 |
-| `6A932B` | StripClass_GetTip_MoneySW | `10034F80` | 剩余：Money SW 工具提示文本（演示文稿） |
+| `6A932B` | StripClass_GetTip_MoneySW | `10034F80` | 残留：Money SW 工具提示文本（表现层） |
 | `6A99B7` | StripClass_Draw_SuperDarken | `10034EF0` | 早已移植 |
 | `6AAEDF` | SidebarClass_ProcessCameoClick_SuperWeapons | `10034DA0` | 早已移植 |
 | `6AAF9D` | SidebarClass_ProcessCameoClick_SelectTarget | `10034D60` | 早已移植 |
@@ -338,6 +338,6 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 | `6CC2B0` | SuperClass_NameReadiness | `100356A0` | 早已移植 |
 | `6CC390` | SuperClass_Launch | `100355C0` | 早已移植 |
 | `6CEE96` | SuperWeaponTypeClass_FindIndex | `10035A20` | 等效：自定义 SW `Type=` 名称在 SuperWeaponType 读取器中解析 |
-| `6CEEB0` | SuperWeaponTypeClass_FindFirstOfAction | `100359A0` | 剩余：ICBM 木箱还带有Ares核型 SW（休眠：原版 NukeSpecial 具有 Action=Nuke） |
+| `6CEEB0` | SuperWeaponTypeClass_FindFirstOfAction | `100359A0` | 残留：ICBM 木箱还带有Ares核型 SW（休眠：原版 NukeSpecial 具有 Action=Nuke） |
 | `6CEF84` | SuperWeaponTypeClass_GetAction | `10035A40` | 早已移植 |
 | `6D49D1` | TacticalClass_Draw_TimerVisibility | `10035A80` | 移植：通过 IsTimerVisible `10032E80` 提供的 `SW.TimerVisibility`（`AresSuperWeaponPresentation`）（`sim::superweapon::ares_timer_visible`），在计时器线之前询问（`app/presentation/super_timers.rs`） |

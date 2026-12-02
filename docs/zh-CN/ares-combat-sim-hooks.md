@@ -44,15 +44,15 @@ lang: zh-CN
 | `0x71B99E` | `1004F4E0` | TerrainClass_ReceiveDamage_ForestFire | `sim::combat::world_receiver::commit_terrain` |
 | `0x71C5D2` | `1004F4B0` | TerrainClass_Ignite_IsFlammable | `sim::terrain_fire` (`terrain_catch_fire`) |
 | `0x71C7C2` | `1004F530` | TerrainClass_Update_ForestFire | `sim::terrain_fire` (`ares_spread_forest_fire`, from `terrain_spawn`) |
-| `0x6FF5F5` | `10056E60` | TechnoClass_Fire_OtherWaves (laser arm) | `sim::combat::world_fire` (FireAt tail); the wave types in `sim::wave` |
+| `0x6FF5F5` | `10056E60` | TechnoClass_Fire_OtherWaves (laser arm) | `sim::combat::world_fire`（FireAt 尾部）；波类型在 `sim::wave` |
 | `0x75FA29` | `10057080` | WaveClass_Draw_Colors | `app::presentation::fire_effects::ares_wave_blend`, now for lasers too |
 | `0x760BC2` | `10057000` | WaveClass_Draw2 | `render::terrain_surface_lines` (a laser pixel in mode 11) |
 | `0x760DE2` | `10057040` | WaveClass_Draw3 | 相同 |
 | `0x7609E3` | `10057120` | WaveClass_Draw_NodLaser_Details | `app::presentation::fire_effects::build_weapon_wave_draws` (every laser is drawn) |
-| `0x686D7F` | `1002F680` | INIClass_ReadScenario_CacheSP | `CampaignLoadingMetadata::load_text_color` (MISSIONMD `LoadScreenText.Color`, default by the file name's `SOV`/`YUR`/`TUT` prefix); without a MISSIONMD the static keeps an earlier scenario's colour in Ares, the stock one in VERA |
-| `0x642B36` | `1002F870` | ProgressScreenClass_GetLoadTextColor | `app::loading::pump`: the campaign title and briefing take that scheme when it exists |
-| `0x642B91` | `1002F870` | ProgressScreenClass_GetSideColor | `NativeLoadingScreenState::resolve_player_colors`: the Country's `LoadScreenText.Color` (early `0x6847B7` read) after the observer LightGrey test |
-| `0x715320` | `10041DC0` | TechnoTypeClass_LoadFromINI_EarlyReader | `WaterImage=`, read in `rules::native_processing::pass_techno`; its VXL and SHP draws are in `app::presentation::instances` (`0x73B4A0`, `0x73C5FC`) |
+| `0x686D7F` | `1002F680` | INIClass_ReadScenario_CacheSP | `CampaignLoadingMetadata::load_text_color`（MISSIONMD 的 `LoadScreenText.Color`，缺省按文件名的 `SOV`/`YUR`/`TUT` 前缀）；没有 MISSIONMD 时，Ares 的静态变量保留上一个场景的颜色，VERA 则用原版颜色 |
+| `0x642B36` | `1002F870` | ProgressScreenClass_GetLoadTextColor | `app::loading::pump`：战役标题与简报在配色存在时采用它 |
+| `0x642B91` | `1002F870` | ProgressScreenClass_GetSideColor | `NativeLoadingScreenState::resolve_player_colors`：观察者 LightGrey 测试之后使用国家的 `LoadScreenText.Color`（早期 `0x6847B7` 读取） |
+| `0x715320` | `10041DC0` | TechnoTypeClass_LoadFromINI_EarlyReader | `WaterImage=`，在 `rules::native_processing::pass_techno` 中读取；其 VXL 与 SHP 绘制在 `app::presentation::instances`（`0x73B4A0`、`0x73C5FC`） |
 
 - 区域伤害使 Ares 的 `CellSpreadEnumerator` 超过了原版范围 `ftol(CellSpread + 0.99)`，上限为 0x100。对于带 1..10，单元格是 `(-1,-1)` 在 `(1,-1)` 之前访问过的原版表；带 11 丢失原版表的重复 `(-3,11)`；负带什么也不走。
 - `LaserThickness=` (WeaponTypeExt `+0x64`, -1) 被读取。 SpawnLaser 将其置于 1 以上。FireAt 的Ares分支（`100563D0`、钩子`0x6FF4DE`）现在设置每个宽度：建筑物的梁是厚度或 3（受支持的棱镜塔然后添加其强度），任何其他发射器的厚度是厚度（受支持高于 3）或 2，无论其颜色如何。棱镜支撑梁 (`10016490`) 采用非负厚度。
@@ -70,21 +70,21 @@ lang: zh-CN
 
 | 钩子 | Ares.dll | 名称 | 原因 |
 |---|---|---|---|
-| `0x70CEA0` | `10054310` | TechnoClass_EvalThreatRating_Verses1 | the threat score reads `WarheadType::interaction`, the Ares verses table (`sim::combat::greatest_threat`) |
+| `0x70CEA0` | `10054310` | TechnoClass_EvalThreatRating_Verses1 | 威胁分数读取 `WarheadType::interaction`，即 Ares 的 Verses 表（`sim::combat::greatest_threat`） |
 | `0x70CF45` | `100542E0` | TechnoClass_EvalThreatRating | 相同 |
-| `0x76110B` | `10057180` | WaveClass_RecalculateAffectedCells_Clear | Ares zeroes the count instead of freeing; `Vec::clear` (`sim::wave`) |
-| `0x483226` | `1005F970` | CellClass_CrateBeingCollected_Firepower2 | ported with the crate multipliers (`sim::crates::effects`); storing the magnitude into a 1.0 slot is the stock product |
+| `0x76110B` | `10057180` | WaveClass_RecalculateAffectedCells_Clear | Ares 把计数清零而不是释放；`Vec::clear`（`sim::wave`） |
+| `0x483226` | `1005F970` | CellClass_CrateBeingCollected_Firepower2 | 随箱子倍率一起移植（`sim::crates::effects`）；把幅值存入 1.0 槽位是原版乘积 |
 | `0x523932` | `10041890` | InfantryTypeClass_CTOR_Initialize | 步兵类型类_CTOR_初始化将原版构造函数未设置的序列声场归零； Rust 序列开始归零 |
 | `0x72FA1A` | `1002FA50` | Sides_MixFileYuriFiles1 | `Sidebar.YuriFileNames` picks RADARY/BKGD*Y in `render::sidebar_chrome` (`SidebarArtNames::for_yuri`, with siblings `1002FA60`/`1002FA70`) |
-| `0x6FFF9E` | `10056D70` | TechnoClass_GetActionOnObject_IvanBombsB | skips stock's self-detonate rung; `Simulation::bomb_detonate_action` answers the Ares predicate in its place |
-| `0x643BB9` | `1002F890` | ProgressScreenClass_UpdateSingleProgressBar | the campaign meter row shows no colour scheme: DrawFill `0x643400` draws through the SPLDBR convert at `+0x74`, `+0x71` draws no outline in mode 0, and the label is empty (`app::loading::pump::render`) |
-| `0x55403D` | `1002F850` | LoadProgressMgr_Draw_SkipShadowOnNullString3 | the loading text draw adds its backing only behind laid-out glyphs, in every build (`app::loading::pump::render`); stock blends a box under an empty `GUI:LoadingEx` |
+| `0x6FFF9E` | `10056D70` | TechnoClass_GetActionOnObject_IvanBombsB | 跳过原版的自爆档位；`Simulation::bomb_detonate_action` 代为回答 Ares 谓词 |
+| `0x643BB9` | `1002F890` | ProgressScreenClass_UpdateSingleProgressBar | 战役进度条行不显示配色：DrawFill `0x643400` 通过 `+0x74` 的 SPLDBR 转换绘制，`+0x71` 在模式 0 下不画轮廓，标签为空（`app::loading::pump::render`） |
+| `0x55403D` | `1002F850` | LoadProgressMgr_Draw_SkipShadowOnNullString3 | 加载文本绘制只在已排版的字形后面加底衬，所有构建皆如此（`app::loading::pump::render`）；原版会在空的 `GUI:LoadingEx` 下混合一个框 |
 
 ## 不适用
 
 | 钩子 | Ares.dll | 名称 | 原因 |
 |---|---|---|---|
-| `0x5BE974` | `100079D0` | MouseClass_GetCursorFirstFrame | the table readers serve only `Tactical::DrawWaypointPaths`, whose YR paths are always empty (`render::cursor_atlas`) |
+| `0x5BE974` | `100079D0` | MouseClass_GetCursorFirstFrame | 表读取者只服务 `Tactical::DrawWaypointPaths`，其 YR 路径始终为空（`render::cursor_atlas`） |
 | `0x5BE994` | `10007A50` | MouseClass_GetCursorFrameCount | 相同 |
 | `0x4F8F54` | `1002F610` | HouseClass_Update_SlaveMinerCheck | 在 3.0 中无法访问：HasBeenDefeated (`10024990`, hook `0x4F8EBD`) 总是返回到 `0x4F8F87`，超过它 |
 | `0x474DEE` | `10067700` | INIClass_GetFoundation | 仅包含无效值的调试日志 |
@@ -95,7 +95,7 @@ lang: zh-CN
 
 | 钩子 | Ares.dll | 名称 | 原因 |
 |---|---|---|---|
-| `0x5227A3` | `1002F9C0` | Sides_Disguise | the PermaDisguise arm of `InfantryClass::ClearDisguise` (`0x522780`) has no Rust caller (the damage reveal admits only non-PermaDisguise types); the construction arm `0x6F422F` of the same function is ported |
+| `0x5227A3` | `1002F9C0` | Sides_Disguise | `InfantryClass::ClearDisguise`（`0x522780`）的 PermaDisguise 分支没有 Rust 调用者（伤害揭示只接纳非 PermaDisguise 类型）；同一函数的构造分支 `0x6F422F` 已移植 |
 | `0x4016F0` | `1005AF20` | IDXContainer_LoadSample | Ares 松散 WAV 样本和额外音频包 (`Misc/Audio.cpp`)；客户端音频两者都没有 |
 
 2026-11-08后续通道移植机制说明：

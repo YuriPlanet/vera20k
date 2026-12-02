@@ -40,7 +40,7 @@ Buffer hooks 通过 ParseList（`1005B340` 及其实例）读取规则类型列�
 | `0x47243F` | `1005C680` | 被攻陷的电脑大楼排队守卫，无缘滚滚 | ported: `capture_manager::decide_unit_fate` |
 | `0x4748A0` | `1005CC40` | ReadPip 没有默认索引失真；整数值 | ported: `IniSection::read_pip` (`rules/ini_value.rs`); a negative integer keeps the current frame |
 | `0x4759D4` | `1005CD00` | WriteEdge 具有超出范围的边缘 | 不适用：INI 写入器 |
-| `0x47F9A4` | `1005C6F0` | 墙壁以所有者的颜色绘制 | 介绍 |
+| `0x47F9A4` | `1005C6F0` | 墙壁以所有者的颜色绘制 | 表现层 |
 | `0x483BF1`, `0x565215` | `1006ADE0`, `1006AEC0` | A loaded save keeps its crates: CellClass::Load no longer clears a CRATE or WCRATE overlay (179, 242) and Map's no-init constructor no longer empties the crate slots (#895374, `Misc/Savegame.cpp`) | ported: `Simulation::restore_map_authority_after_user_load` skips `reset_crates_after_user_load` |
 | `0x48A4F9` | `1005D070` | 负伤害包根据强度选择爆炸 | ported: `detonation_anim::select_with_context` |
 | `0x4B5EB0`, `0x4B5F9E`, `0x4B619F` | `1005C8B0`, `1005C890`, `1005C870` | 在没有武器的情况下掉落吊舱拖车烟雾，报告除以零，未设置时没有 AtmosphereEntry 动画 | 超级武器：DropPod Locomotor（`0x004B5B70`、`0x004B6040`）尚未有端口 |
@@ -56,19 +56,19 @@ Buffer hooks 通过 ParseList（`1005B340` 及其实例）读取规则类型列�
 | `0x51DF27` | `1005CD50` | 传送器的 Limbo 清除其传送机的标记坐标 | ported: `lifecycle::techno_limbo_with_context` |
 | `0x51F716` | `1005CD20` | 部署人员的卸载在守卫之后返回 1，而不是 450 | ported: `deploy::infantry_mission_unload` |
 | `0x52070F` | `1005CDD0` | 一名隐身步兵浮出水面，仅在射程内开火 | 移植：`world_fire`步兵案例9（无测试：火路装置） |
-| `0x52BA78` | `1005D7F0` | 动画 ParaDrop、Chronosphere、IronCurtain、Detonate、BlueMove 和 IvanBomb 光标 | 演示文稿（光标计时） |
+| `0x52BA78` | `1005D7F0` | 动画 ParaDrop、Chronosphere、IronCurtain、Detonate、BlueMove 和 IvanBomb 光标 | 表现层（光标计时） |
 | `0x52BB64`, `0x53029E`, `0x6BD7E3` | `1005C940`, `1005CE30`, `1005C950` | 基础 MIX 文件安装在 LANGMD.MIX 之前，`ares.mix` 安装在扩展存档之后，位于主 MIX 之前 | ported: `AssetManager::mount_base_mix_files` |
 | `0x6BE9BD` | `1005D840` | Ares资源 | 不适用：DLL/资源管道 |
-| `0x531726`, `0x53173F` | `1005D130`, `1005D140` | 加载屏幕点 | 介绍 |
+| `0x531726`, `0x53173F` | `1005D130`, `1005D140` | 加载屏幕点 | 表现层 |
 | `0x534F89`, `0x5C9A6E`, `0x5FDDA4`, `0x615BD3`, `0x6BB9DD`, `0x720A61`, `0x720C42`, `0x720DE8`, `0x720F37` | 各种 | 日志行 | 不适用：记录 |
 | `0x547043` | `1005E270` | 缺少tileset文件的致命错误 | 不适用：装载机诊断 |
-| `0x56017A`, `0x5601E3` | `1005CF10`, `1005CF00` | 选项对话框分辨率限制 | 演示文稿（启动器 UI） |
+| `0x56017A`, `0x5601E3` | `1005CF10`, `1005CF00` | 选项对话框分辨率限制 | 表现层（启动器 UI） |
 | `0x56BC54` | `1005D4A0` | 具有 512 边界检查的威胁索引 `(130*Y)/4 + X/4 + 131` | ported: `house_threat::HouseSpatialThreat::caller_index`, for the `0x0056BC50` callers only (Cell `0x00481884`, Foot `0x004D8657`/`0x004D8664`, House rebuild `0x005094BE`/`0x0050957C`); the inline readers (`0x0056BCD0`, `0x00585F40`, the hierarchy seeds) keep the stock index, so off every fourth row a threat lands away from the cell they read. Affects computer threat maps only |
 | `0x5CB0B1` | `1005D020` | 性能定时器为零 | 不适用：CRT |
 | `0x5F6515`, `0x5F6560` | `1005C1A0`, `1005C240` | 64 位 XY 距离平方，钳位至 `INT_MAX` | ported: `util::native_coord::squared_xy_distance` (team recruit/centre, dock search) |
 | `0x5F698F` | `1005CE70` | GetCell 跳过重复查找 | 不适用：没有行为改变 |
 | `0x5F77F0` | `1005CE80` | 通过 `delete` 释放 Pip SHP | 不适用：内存 |
-| `0x621B80` | `1005C720` | FillRect 裁剪到表面 | 介绍 |
+| `0x621B80` | `1005C720` | FillRect 裁剪到表面 | 表现层 |
 | `0x62A2F8` | `1005CF20` | 受害者死亡两级的寄生虫会以炸弹形式从受害者身上掉落 | ported: `parasite::parasite_pointer_expired` (no test: parasite fixture) |
 | `0x62C2ED`, `0x62CDE8` | `1005CFE0`, `1005CFA0` | 气体和火粒子将其 Techno 所有者及其阵营命名为攻击者 | ported: `particles::gas`, `particles::fire` (no test: attribution only) |
 | `0x65D8FB`, `0x65EC4A` | `1005D170` | 援军（行动 7、80、107）需要一栋现有阵营，而不是多人游戏中被击败的 `Player@X` 阵营 | ported: `team_script_vm::reinforcements` (no test) |
@@ -77,9 +77,9 @@ Buffer hooks 通过 ParseList（`1005B340` 及其实例）读取规则类型列�
 | `0x699C1C` | `1005CA80` | 清除文件之间的 PKT INI | 不适用：装载机管道 |
 | `0x6B7D50` | `1005D0A0` | CountDockedSpawns 使用已完成的停止计时器对死节点进行计数 | 演示：只有点数、NoSpawnAlt 和数字显示屏读取它 |
 | `0x6E20D8` | `1005D150` | DestroyAttached 传递存活下来的接收器而不是循环 | 移植：`trigger_runtime` 操作 32（由`destroy_attached_*` 测试覆盖） |
-| `0x6F661D` | `1005D280` | 一座死建筑的最后一个生命值呈红色 | 介绍 |
+| `0x6F661D` | `1005D280` | 一座死建筑的最后一个生命值呈红色 | 表现层 |
 | `0x6F7561` | `1005C450` | InRange 的飞机发射器平面分支（经过普通测试的 AircraftType） | ported: `in_range::direct_reaches` |
-| `0x6FA2C7` | `1005D330` | 敞篷交通工具的乘客不会被动画所吸引 | 介绍 |
+| `0x6FA2C7` | `1005D330` | 敞篷交通工具的乘客不会被动画所吸引 | 表现层 |
 | `0x6FC339` | `1005D200` | 炮手 OpenToppped 运输机的 Temporal 射击需要自己的 TemporalImUsing | 移植：`fire_error` T22（无测试：需要火灾查询装置） |
 | `0x6FCA30` | `1005D2B0` | DecloakToFire：隐形交通工具的乘客回答“隐形” | 移植：`fire_error` T48（未测试） |
 | `0x6FCF53` | `1005D320` | Assign_Target(NULL) 保留 CurrentBurstIndex | ported: `concrete_effects::represented_assign_target_admitted` |
@@ -116,7 +116,7 @@ Buffer hooks 通过 ParseList（`1005B340` 及其实例）读取规则类型列�
 | `0x75D660`, `0x75DAE6` | `1005C080`, `1005C0E0` | WarheadType AnimList、DebrisMaximums、DebrisTypes 通过 ParseList at `0x75D660`；稍后的碎片读取被跳过 | ported: `process_warhead_family`, `WarheadType::debris_maximums` |
 | `0x772462` | `1005C0F0` | WeaponType `Anim=` 通过 ParseList | 移植：`process_weapon_family` |
 | `0x511D16` | `1005BE70` | 乡村老兵通过ParseList列出 | 早已移植 (`process_house_family`) |
-| `0x4750EC`, `0x475107` | `1005BED0`, `1005BEF0` | ReadHouseTypesList (Owner、RequiredHouses、ForbiddenHouses、SecretHouses) 读入 0x800 缓冲区 | 移植：`object_type`阵营列表；剩余：Phobos `SuperWeaponSidebar.*Houses`（同一读者）在游戏玩 Ares 时将 0x80 保留在 `phobos` 版本中 |
+| `0x4750EC`, `0x475107` | `1005BED0`, `1005BEF0` | ReadHouseTypesList (Owner、RequiredHouses、ForbiddenHouses、SecretHouses) 读入 0x800 缓冲区 | 移植：`object_type`阵营列表；残留：Phobos `SuperWeaponSidebar.*Houses`（同一读者）在游戏玩 Ares 时将 0x80 保留在 `phobos` 版本中 |
 | `0x47527C`, `0x475297` | `1005BED0`, `1005BEF0` | GetAlliesBitfield 缓冲区 | 早已移植 (`read_houses_list`) |
 | `0x7274AF`, `0x7274C8`, `0x727529`, `0x727544` | `1005BED0`, `1005BEF0`, `1005C070` | 触发 `[Events]`/`[Actions]` 行读入 0x800 缓冲区 | 不适用：INI 加载程序 (`0x00525A60`) 保留一行的 511 字节，因此值永远不会填充原始 512 字节缓冲区 |
 | `0x6A9348` | `1005BF00` | 图标工具提示格式为 `_TRUNCATE` | 不适用：缓冲区保护； VERA 将工具提示构建为字符串 |
@@ -124,6 +124,6 @@ Buffer hooks 通过 ParseList（`1005B340` 及其实例）读取规则类型列�
 | `0x489562` | `1005BE20` | DamageArea 在空中接收器之后和展开行走之前滚动冲击单位的可破坏悬崖 (RandomRanged(0,99) < CollapseChance) | ported: `world_receiver::collect_area` |
 | `0x48A634`, `0x5FF86E`, `0x422FCC`, `0x550BCA`, `0x62CEC9`, `0x6D7847`, `0x420F40` | `1005E090`, `1005E190`, `1005E020`, `1005E0B0`, `1005E170`, `1005E1B0`, `1005E000` | Detail effects (warhead flash, spotlights, anims, lasers, particles, pixel sparkles, alpha shapes) stay on while the frame rate meets the game speed's target (`RulesExt::DetailsCurrentlyEnabled` `1002A6C0`: `fps >= 60/clamp(GameSpeed,1,6)` before the Rules hysteresis is asked) | presentation: not ported; `app::presentation::detail::DetailState` has no game-speed input |
 | `0x551A30` | `1005E0D0` | The Ground layer's single adjacent Y-sort pass becomes a full `std::sort` of one fifteenth of the layer per frame (`CurrentFrame % 15`, a quarter chunk overlap, the last window to the end) | n/a: VERA's simulation keeps Ground unordered and its picture sorts the whole layer every frame (`Simulation::ground_draw_order`), which this fix approaches |
-| `0x5F6612` | `1005E140` | UnInit 仅在 Limbo 失败时才宣布对象过期； Limbo 自己的 Destroy(1) 广播是唯一成功的 | 残余：VERA 保持广播及其围绕 Limbo 的步骤的顺序；差异仅表明听众以不同的方式对待重复或较早的广播（死建筑动画槽）；独立的生命周期机制 |
+| `0x5F6612` | `1005E140` | UnInit 仅在 Limbo 失败时才宣布对象过期； Limbo 自己的 Destroy(1) 广播是唯一成功的 | 残留：VERA 保持广播及其围绕 Limbo 的步骤的顺序；差异仅表明听众以不同的方式对待重复或较早的广播（死建筑动画槽）；独立的生命周期机制 |
 | `0x725A1F` | `1005E040` | `[General] Behind=` 动画的到期不会向动画听众宣布 | 不适用：只有其所有者持有“背后”动画，并且所有者在销毁它之前将其丢弃（`techno_ai` 背后指示器） |
 | `0x6F90F8`, `0x707EEA`, `0x70133E`, `0x458E1E` | `1005E210`, `1005E1D0`, `1005E1F0`, `1005E070` | `max`/`min` 宏不再调用 GetWeaponRange / GetFoundationWidth 两次 | 不适用：相同的结果（`70133E` 的第二次乘客扫描重新计算相同的最小值） |

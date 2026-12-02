@@ -47,7 +47,7 @@ SizeLimit=15              ; the largest Size= that may enter
 
 | 钩子 | Ares.dll | 名称 |状态 |
 |---|---|---|---|
-| `0x440709` | `100156F0` | BuildingClass_Put | ported: in the `Gate=` arm of `BuildingClass::Unlimbo`, a placed gate sells its owner's wall of any `Wall=yes` overlay under its foundation, the walls the placement hook `0x47C8AB` lets it stand on, not only overlays 0, 2 and 0x1A (`world_spawn::wall_unlimbo`) |
+| `0x440709` | `100156F0` | BuildingClass_Put | 移植：在 `BuildingClass::Unlimbo` 的 `Gate=` 分支中，已放置的闸门会卖掉其所有者位于地基下方的任何 `Wall=yes` 覆盖层墙体，即放置钩子 `0x47C8AB` 允许它站立的墙，而不只是覆盖层 0、2 和 0x1A（`world_spawn::wall_unlimbo`） |
 | `0x47C8AB` | `10015780` | CellClass_CanThisExistHere_GateOnWall | ported: `sim::build_site::overlay_admits` |
 | `0x480534` | `10015740` | CellClass_AttachesToNeighbourOverlay | ported: `sim::cell_kernel::wall_connection_step` |
 | `0x4574D2` | `10015E70` | BuildingClass_Infiltrate_Standard | 不适用：侧边栏重新绘制； VERA 每帧重绘侧边栏 |
@@ -55,16 +55,16 @@ SizeLimit=15              ; the largest Size= that may enter
 | `0x509303` | `10015EE0` | HouseClass_AllyWith_unused | 不适用：gamemd `0x005092F0` 没有调用者 |
 | `0x4557BC` | `10016DF0` | BuildingClass_SensorArray_BuildingRedraw | 不适用：标记隐藏的敌方建筑以进行重绘； VERA 重绘每一帧 |
 | `0x455923` | `10016DF0` | BuildingClass_SensorArray_BuildingRedraw | 不适用：同上 |
-| `0x443414` | `10016F60` | BuildingClass_ActionOnObject | ported: `app::input::context_order::building_object_orders` raises event 0x60 (`AresTrenchRedirectRecord`; handler `Simulation::ares_respond_to_trench_redirect`); its Deactivated arm is `Simulation::click_order_receivers` ([ares-techno-hooks.md](ares-techno-hooks.md)) |
+| `0x443414` | `10016F60` | BuildingClass_ActionOnObject | 移植：`app::input::context_order::building_object_orders` 引发事件 0x60（`AresTrenchRedirectRecord`；处理者 `Simulation::ares_respond_to_trench_redirect`）；其停用分支是 `Simulation::click_order_receivers`（[ares-techno-hooks.md](ares-techno-hooks.md)） |
 | `0x44725F` | `100171B0` | BuildingClass_GetActionOnObject_TargetABuilding | ported: `app::input::cursor::capability_cursor_for_hover` and the click release, through `Simulation::ares_can_traverse_to` |
-| `0x4C6CCD` | `1006A540` | Networking_RespondToEvent | ported for 0x60: `decode_native_command_record` keeps the record raw and `apply_command` runs `Simulation::ares_respond_to_trench_redirect`; the 0x61 FirewallToggle arm has no raiser ([ares-firestorm.md](ares-firestorm.md)) |
+| `0x4C6CCD` | `1006A540` | Networking_RespondToEvent | 已为 0x60 移植：`decode_native_command_record` 保留原始记录，`apply_command` 运行 `Simulation::ares_respond_to_trench_redirect`；0x61 FirewallToggle 分支没有引发者（[ares-firestorm.md](ares-firestorm.md)） |
 | `0x64B704` | `1006A5F0` | sub_64B660_PayloadSize | ported: `sim::command::event_body_len` answers 10 for 0x60 (GetEventPayloadSize `1006A130`); 0x61 has no raiser |
 | `0x64BE83` | `1006A620` | sub_64BDD0_PayloadSize1 | 移植：如上所述，一个有效负载表服务于两个方向 |
 | `0x64C314` | `1006A660` | sub_64BDD0_PayloadSize2 | 移植：如上所述 |
-| `0x4586CA` | `10017220` | BuildingClass_KillOccupiers_EachOccupierKilled | ported: `passenger::garrison_eject::kill_building_occupants` runs evalRaidStatus before each assaulted occupant's kill; the vector still holds them all there, so only the all-killed hook `0x458729` can return a raided building |
+| `0x4586CA` | `10017220` | BuildingClass_KillOccupiers_EachOccupierKilled | 移植：`passenger::garrison_eject::kill_building_occupants` 在每个被攻击驻军的击杀前运行 evalRaidStatus；向量此时仍保留全部驻军，因此只有全灭钩子 `0x458729` 能让建筑返回被袭击状态 |
 | `0x43C326` | `100174E0` | BuildingClass_ReceivedRadioCommand_QueryCanEnter_Tunnel | ported: `sim::radio::receive::can_load`, IsPassengerAllowed included |
 | `0x43C716` | `100176B0` | BuildingClass_ReceivedRadioCommand_RequestCompleteEnter_Tunnel | ported: `sim::radio::receive` DOCK_NOW |
-| `0x44351A` | `100172F0` | BuildingClass_ActionOnObject_Tunnel | ported: the self-click `UnloadPassengers` (`app::input::context_order::self_click`), an Unload MegaMission on the building |
+| `0x44351A` | `100172F0` | BuildingClass_ActionOnObject_Tunnel | 移植：自点击 `UnloadPassengers`（`app::input::context_order::self_click`），对建筑执行 Unload MegaMission |
 | `0x44731C` | `100173A0` | BuildingClass_GetActionOnObject_Tunnel | ported: `app::input::context_order` self click, `Command::UnloadPassengers` admission |
 | `0x44D8A7` | `100174A0` | BuildingClass_Mi_Unload_Tunnel | ported: `transport_unload::ares_tunnel_mission_unload` |
 | `0x442DF2` | `10017350` | BuildingClass_Demolish_Tunnel | ported: `crew_survival::spawn_building_survivors` |
@@ -76,6 +76,6 @@ SizeLimit=15              ; the largest Size= that may enter
 | `0x51ED8E` | `100176E0` | InfantryClass_GetActionOnObject_Tunnel | ported: `world::world_orders::entry_click_action` |
 | `0x51A2AD` | `10017760` | InfantryClass_UpdatePosition_Tunnel | ported: `movement::per_cell::infantry_per_cell_enter` |
 | `0x45ECE0` | `10010150` | BuildingTypeClass_GetMaxPips | ported: `ObjectType::pip_max` |
-| `0x465550` | `10010120` | BuildingTypeClass_GetFoundationOutline | equivalent: gamemd `0x00465550` has no caller; the outline consumers read `Foundation::custom_outline` (`docking::building_dock`) |
+| `0x465550` | `10010120` | BuildingTypeClass_GetFoundationOutline | 等效：gamemd `0x00465550` 没有调用者；轮廓消费者读取 `Foundation::custom_outline`（`docking::building_dock`） |
 | `0x465D4A` | `100101D0` | BuildingTypeClass_IsUndeployable | equivalent: `ObjectType::is_1x1_with_undeploy` reads `Foundation::dimensions`, the custom width and height |
-| `0x483D94` | `10014B70` | CellClass_UpdatePassability | ported: `map::resolved_terrain::recalc_zone_type_with_buildings` in SetFirestormState's zone batch (`Simulation::ares_firestorm_update_pathfinding`); other Recalc writers residual ([ares-firestorm.md](ares-firestorm.md)) |
+| `0x483D94` | `10014B70` | CellClass_UpdatePassability | 移植：`map::resolved_terrain::recalc_zone_type_with_buildings` 位于 SetFirestormState 的区域批处理（`Simulation::ares_firestorm_update_pathfinding`）；其他 Recalc 写入者仍是残留（[ares-firestorm.md](ares-firestorm.md)） |

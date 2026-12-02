@@ -70,7 +70,7 @@ DigitalDisplay.Health.FakeAtDisguise= ; boolean; unset inherits [AudioVisual] (t
 
 ## 价值来源
 
-`sim::digital_display::values_for_display` 是从信息类型到`(value, maximum)` 映射的单一所有者；它只读取保留状态。当值为负数或最大值不是正数时，演示文稿会跳过显示，与 Phobos 匹配。
+`sim::digital_display::values_for_display` 是从信息类型到`(value, maximum)` 映射的单一所有者；它只读取保留状态。当值为负数或最大值不是正数时，表现层会跳过显示，与 Phobos 匹配。
 
 - Health 读取实体的健康状况和类型的`Strength`。 `DigitalDisplay.Health.FakeAtDisguise` 用伪装类型的 `Strength` 替换最大值，并在观看者与所有者不结盟时缩放当前值。
 - Shield 读取 Phobos Shield 点并输入`Strength`；破损的、不会重生的护盾不会产生任何效果。
