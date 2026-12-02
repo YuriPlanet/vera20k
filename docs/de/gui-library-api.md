@@ -795,7 +795,7 @@ Korrespondenz zwischen INI-Schlüsseln und Attributen: `Art` → `Picture` (Butt
 
 Neun Positionen (`TopLeft`, `Top`, `TopRight`, `Left`, `Middle`, `Right`, `BottomLeft`, `Bottom`, `BottomRight`) oder vier Seiten (Seitenleisten `Left`, `Right`, `Top`, `Bottom`). INI unterscheidet nicht zwischen Groß- und Kleinschreibung. Die `Left`, `Right` Kanten der Seitenleiste: untergeordnete Knoten sind vertikal gestapelt (`Column`); die Kanten `Top`, `Bottom`: Die untergeordneten Knoten sind horizontal angeordnet (`Row`).
 
-### 11.3 So schreiben Sie die Größen-INI
+### 11.3 Die Größen-INI schreiben
 
 - `Rest` wird nur verwendet, wenn die Dokumentation dies zulässt; anderswo ist es `LayoutProblem`.
 

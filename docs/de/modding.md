@@ -203,7 +203,7 @@ Drücken Sie im Mods-Menü auf **Neuer Mod**. Das Spiel erstellt in `Mods` einen
 
 Um von vorne zu beginnen, löschen Sie den Ordner und drücken Sie erneut **Neuer Mod**. Der neue Mod schreibt niemals in einen Ordner, der bereits vorhanden ist, und Ihr ursprüngliches Spiel wird nicht verändert.
 
-#### Überprüfen Sie die Dateien eines Mods <a id="check-a-mods-files"></a>
+#### Die Dateien eines Mods überprüfen <a id="check-a-mods-files"></a>
 
 Wählen Sie im Mods-Menü einen Mod aus und klicken Sie auf **Dateien prüfen**. Das Spiel liest jede Datei im Mod-Ordner und sagt Ihnen, wie viele es sind und welchen **Code** sie haben, wie zum Beispiel `4F2A-91C3`. Bei einem in Teilen verteilten Mod werden die zusammengestellten Dateien überprüft. Zwei Kopien mit demselben Code enthalten die gleichen verglichenen Datendateien: Der Code lässt weg, was [playing with others](#playing-with-others) auslässt, wie zum Beispiel ein übersetztes `.csf`, obwohl die Liste und die Anzahl jede Datei benennen. Halten Sie auch ihre `mod.ini` Ladedeklarationen synchron; die Anzeigemetadaten können unterschiedlich sein.
 
@@ -232,7 +232,7 @@ Sie müssen nichts in diesen Ordner einfügen. Eine Datei, die Sie dort ablegen,
 
 ## Die Grundlagen
 
-### Finden Sie heraus, was Sie ändern möchten
+### Herausfinden, was geändert werden soll
 
 Mods ändern die Einstellungen in den INI-Dateien des Spiels, also lesen Sie sie zunächst durch. Das meiste, was Sie brauchen, finden Sie in `rulesmd.ini` (Einheiten, Gebäude und Waffen) und `artmd.ini` (wie sie aussehen). [New Mod](#start-a-new-mod) kopiert diese und vier weitere für Sie in einen Mod-Ordner.
 
@@ -257,7 +257,7 @@ Strength=200
 
 Dann [pick the mod](#pick-a-mod). Wie im Originalspiel haben die eigenen Regeln einer Karte Vorrang vor denen des Mods.
 
-### Ersetzen Sie Kunst, Sounds, die KI oder die Hauptregeln
+### Kunst, Sounds, KI oder Hauptregeln ersetzen
 
 Legen Sie Ihre Version unter demselben Namen im Ordner Ihres Mods ab, z. B. `rulesmd.ini` oder `aimd.ini`. Um neue Einheiten, Gebäude oder Waffen hinzuzufügen, fügen Sie sie wie im Original zu `rulesmd.ini` und `artmd.ini` hinzu und legen Sie ihre Grafiken im selben Ordner ab. Ein Mod, der andere Root-Namen verwendet, deklariert diese in `[Files]`.
 
@@ -303,7 +303,7 @@ Ein Match beginnt nur, wenn alle die gleiche VERA20k-Version und den gleichen Bu
 
 Quick Match bringt Sie mit jemandem zusammen, der die gleiche VERA20k-Version verwendet, sodass das Originalspiel ohne Geländeverformung, Superwaffenlimit oder Gebäudeproduktionswarteschlange gespielt wird. Wenn ein Mod verwendet wird, werden Sie aufgefordert, zuerst **Kein Mod** im Mods-Menü auszuwählen. Es benennt auch alle Dateien im Spielordner, die die ursprünglichen Regeln ändern, z. B. ein loses `rulesmd.ini` oder ein `expandmd99.mix`, ein alter Mod, der dort zurückgeblieben ist. Die dortigen Geländedateien spielen keine Rolle: Ihre Übereinstimmungen lesen das ursprüngliche Gelände.
 
-## Teilen Sie Ihren Mod
+## Den eigenen Mod teilen
 
 - Geben Sie den Leuten den Ordner Ihres Mods, der nur die Dateien enthält, die Sie erstellt oder geändert haben. Sie legen es in ihrem eigenen `Mods`-Ordner ab und wählen es im Mods-Menü aus.
 - Sagen Sie in `mod.ini`s `Terms=`, was andere mit Ihrer Arbeit machen dürfen. Das Mods-Menü zeigt es.

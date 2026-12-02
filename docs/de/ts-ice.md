@@ -40,7 +40,7 @@ Diese Kartenoption lädt das Standard-Schneegelände von Yuri's Revenge sowie da
 
 Malen Sie beispielsweise die Fliese 4096 über einen See mit einer Breite von mindestens zwei Feldern und lassen Sie eine trockene Route für schwere Fahrzeuge frei. Wählen Sie im World-Altering Editor **Bearbeiten → Eiswachstum umschalten** und bürsten Sie die Zellen, die möglicherweise wieder einfrieren. Verwenden Sie **Clear IceGrowth** auf Dauerwasser. Das letzte Byte jedes `IsoMapPack5`-Zellendatensatzes enthält dieses Flag (1 oder 0). Ein neu erstellter Crack verfügt außerdem über einen eigenen Verfestigungstimer. Die Regeln der Karte können `IceGrowthRate=`, `IceSolidifyFrameTime=` und `Weight=` jedes Fahrzeugs festlegen. Retail YR legt beide Gewichtsschwellen auf 50,0 fest. Ice Lake setzt die Schwellenwerte auf 2 und 4 und gibt `MTNK`, `HTNK` und `APOC` die Gewichtungen 2, 4 und 5. [Ice Lake map](../../src/map/bundled/vera-ice-lake.map)
 
-### Malen Sie die Kacheln in einem Editor
+### Kacheln in einem Editor malen
 
 Das Installationsprogramm liefert `vera_ice.mix` und `vera_ice_tiles.ini` zusammen. Öffnen Sie unter Windows den Ordner `Terrain` neben `vera20k.exe`. Starten Sie unter macOS und Linux das Spiel einmal und öffnen Sie dann `Terrain` neben `VERA.INI` in Ihrem VERA20k-Einstellungsordner. Die Standardeinstellungen sind `~/Library/Application Support/VERA20k/Terrain` unter macOS und `~/.local/share/VERA20k/Terrain` unter Linux. VERA verwaltet diese Freigabedateien. Nehmen Sie alle Änderungen in Ihrem eigenen Editor oder Mod-Ordner vor.
 

@@ -236,7 +236,7 @@ void OnFrame() {
 }
 ```
 
-## 18. Erkennen Sie den Landepunkt
+## 18. Den Landepunkt erkennen
 
 - Der Sprachkern befindet sich in der Kernkiste: `src/script/{lexer,parser,ast,check,ir,eval,state}.rs`. Es hat keine externen Abhängigkeiten und kann unter wasm32 kompiliert werden.
 - Sampling-/Verkabelungsverstärker `src/sim/script_host.rs`: Der Besitzer der Sim sorgt für Lesen, Schreiben und Aktionen. Die Skriptseite enthält nur das Handle und kopiert nicht den Status.
