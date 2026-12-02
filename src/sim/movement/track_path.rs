@@ -1118,8 +1118,11 @@ impl Simulation {
     ///
     /// What the stops leave for the world ([`crate::sim::world::CallFollowUp`])
     /// is left for the caller, which applies it when its call returns
-    /// ([`Simulation::apply_call_follow_ups`]).
-    #[cfg(test)]
+    /// ([`Simulation::apply_call_follow_ups`]). Out of line: the applier's
+    /// [`CallFollowUp::NullDestination`](crate::sim::world::CallFollowUp::NullDestination)
+    /// arm calls it, whose frame the 2 MB Tag chain test bounds in
+    /// unoptimized builds.
+    #[inline(never)]
     pub(crate) fn assign_null_destination(&mut self, id: u64, rules: &RuleSet) {
         assign_null_destination(
             self.playfield_bounds(),

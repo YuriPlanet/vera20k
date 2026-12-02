@@ -54,6 +54,7 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
@@ -61,8 +62,10 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
 use crate::sim::world::StructureNavigationCells;
+use crate::sim::world::WorldMap;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::map_size_diamond;
 use crate::sim::world::owner_is_human;
 use crate::util::direction::cell_delta_unchecked;
@@ -406,9 +409,9 @@ impl Simulation {
     /// (`0x004D6F32`), Mission_Rescue (`0x004DDFEB`) and TechnoClass::AI's
     /// reach block (`0x006FAB74`) call it: a Unit's head
     /// ([`approach_unit_head`]) or an infantryman's deploy arm
-    /// ([`Self::approach_infantry_deploy_arm`]) for a deploy action, then the
+    /// ([`approach_infantry_deploy_arm`]) for a deploy action, then the
     /// Foot body ([`Self::approach_foot_target`]; Unit `0x00741689`, Infantry
-    /// `0x0052236E`) for a mover [`Self::owns_foot_approach`] represents.
+    /// `0x0052236E`) for a mover [`owns_foot_approach`] represents.
     pub(crate) fn approach_target(
         &mut self,
         id: u64,
@@ -447,7 +450,31 @@ impl Simulation {
         if self.substrate.entities.get(id).is_some_and(|actor| {
             actor.attack_target.target().is_some() && actor.infantry_deploy_doing()
         }) {
-            self.approach_infantry_deploy_arm(id, rules, frame_effects);
+            approach_infantry_deploy_arm(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.object_placement_scope,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.active_wave_links,
+                &self.team_script_vm,
+                &self.houses,
+                &self.map,
+                &self.power_states,
+                &self.ares_firestorm,
+                &self.trigger_runtime,
+                id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
             return;
         }
         if !owns_foot_approach(
@@ -475,7 +502,31 @@ impl Simulation {
             .and_then(|actor| self.object_type(actor.type_ref(), rules))
             .is_some_and(|object| rules.infantry_auto_deploy_for(object))
         {
-            self.approach_infantry_deploy_arm(id, rules, frame_effects);
+            approach_infantry_deploy_arm(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.object_placement_scope,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.active_wave_links,
+                &self.team_script_vm,
+                &self.houses,
+                &self.map,
+                &self.power_states,
+                &self.ares_firestorm,
+                &self.trigger_runtime,
+                id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
         }
     }
 }
@@ -531,175 +582,226 @@ pub(crate) fn approach_unit_head(
     true
 }
 
-impl Simulation {
-    /// The deploy arm of `InfantryClass::Approach_Target @ 0x00522340`
-    /// (`0x00522378..0x005224C6`). Retail reaches it only for an infantryman
-    /// with a Target in a deploy action (Doing 27..30); Phobos
-    /// `InfantryAutoDeploy` also enters it after the Foot body
-    /// ([`Self::approach_target`]). A computer house's (`0x00522381`)
-    /// `Deployer=` (`+0xEC8`), `DeployFire=` (`+0x6AC`) man whose
-    /// `DeployFireWeapon=` (`+0x6A8`) slot holds a weapon that is not
-    /// `AreaFire=` (GetWeapon, vt+0x3F8) acts on whether he can fire on the
-    /// Target with it from where he stands (CanFireAt, vt+0x3A8, asked first):
-    /// - in a deploy action (Doing re-read at `0x005223EF`), out of reach, he
-    ///   undeploys (Do_Action(0x1F, 0, 0), vt+0x558) so his next Approach can
-    ///   walk;
-    /// - otherwise (`0x00522434`), in reach, a still man deploys (unforced
-    ///   Do_Action(0x1B), `0x00522472`), and a moving one is stopped
-    ///   (ILocomotion+0x48), marked pending-deploy (Infantry `+0x6E4`) and
-    ///   draws one Scenario RandomRanged(0, 2) the arm discards
-    ///   (`0x0052247F..0x005224C1`).
-    ///
-    /// Both arms also test the no-move argument (`0x00522411`, `0x0052243C`),
-    /// which every Approach caller passes as 0. Not ported: the
-    /// `Get_MissionControl` call at `0x005224A8` only supplies a pointer the
-    /// arm discards.
-    fn approach_infantry_deploy_arm(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(actor) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if owner_is_human(&self.session, &self.houses, actor.owner()) {
-            return;
-        }
-        let Some(object) = self.object_type(actor.type_ref(), rules) else {
-            return;
-        };
-        if !object.deployer || !object.deploy_fire {
-            return;
-        }
-        let slot = object.deploy_fire_weapon;
-        // CanFireAt answers true for a null Target (`0x006F77BB..0x006F77C6`),
-        // which only the Phobos re-entry after a Foot body that cleared it
-        // can bring here.
-        let in_reach = actor.attack_target.target().is_none_or(|target| {
-            crate::sim::world::can_fire_at(
-                &self.substrate.occupancy,
-                &self.substrate.entities,
-                &self.substrate.voxel_anims,
-                &self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.fog,
-                &self.house_alliances,
-                &self.active_wave_links,
-                &self.houses,
-                self.map.resolved_terrain.as_ref(),
-                self.map.overlay_grid.as_ref(),
-                &self.power_states,
-                rules,
-                id,
-                target,
-                slot,
-            )
-        });
-        if crate::sim::world::weapon_at_index(
-            &self.substrate.entities,
-            &self.interner,
+/// The deploy arm of `InfantryClass::Approach_Target @ 0x00522340`
+/// (`0x00522378..0x005224C6`). Retail reaches it only for an infantryman
+/// with a Target in a deploy action (Doing 27..30); Phobos
+/// `InfantryAutoDeploy` also enters it after the Foot body
+/// ([`Simulation::approach_target`]). A computer house's (`0x00522381`)
+/// `Deployer=` (`+0xEC8`), `DeployFire=` (`+0x6AC`) man whose
+/// `DeployFireWeapon=` (`+0x6A8`) slot holds a weapon that is not
+/// `AreaFire=` (GetWeapon, vt+0x3F8) acts on whether he can fire on the
+/// Target with it from where he stands (CanFireAt, vt+0x3A8, asked first):
+/// - in a deploy action (Doing re-read at `0x005223EF`), out of reach, he
+///   undeploys (Do_Action(0x1F, 0, 0), vt+0x558) so his next Approach can
+///   walk;
+/// - otherwise (`0x00522434`), in reach, a still man deploys (unforced
+///   Do_Action(0x1B), `0x00522472`), and a moving one is stopped
+///   (ILocomotion+0x48), marked pending-deploy (Infantry `+0x6E4`) and
+///   draws one Scenario RandomRanged(0, 2) the arm discards
+///   (`0x0052247F..0x005224C1`).
+///
+/// Both arms also test the no-move argument (`0x00522411`, `0x0052243C`),
+/// which every Approach caller passes as 0. Not ported: the
+/// `Get_MissionControl` call at `0x005224A8` only supplies a pointer the
+/// arm discards. What the undeploy, the deploy request or the stop leave
+/// waits for Approach, which applies it right after the arm; the stop's
+/// rest waits behind what it left ([`approach_deploy_tail`]).
+fn approach_infantry_deploy_arm(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    active_wave_links: &ActiveWaveLinks,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    power_states: &PowerStates,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(actor) = substrate.entities.get(id) else {
+        return;
+    };
+    if owner_is_human(session, houses, actor.owner()) {
+        return;
+    }
+    let Some(object) = interner.object_type(actor.type_ref(), rules) else {
+        return;
+    };
+    if !object.deployer || !object.deploy_fire {
+        return;
+    }
+    let slot = object.deploy_fire_weapon;
+    // CanFireAt answers true for a null Target (`0x006F77BB..0x006F77C6`),
+    // which only the Phobos re-entry after a Foot body that cleared it
+    // can bring here.
+    let in_reach = actor.attack_target.target().is_none_or(|target| {
+        crate::sim::world::can_fire_at(
+            &substrate.occupancy,
+            &substrate.entities,
+            &substrate.voxel_anims,
+            &*interner,
+            terrain_objects,
+            session,
+            fog,
+            alliances,
+            active_wave_links,
+            houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            power_states,
             rules,
             id,
+            target,
             slot,
         )
+    });
+    if crate::sim::world::weapon_at_index(&substrate.entities, &*interner, rules, id, slot)
         .is_none_or(|weapon| weapon.area_fire)
-        {
-            return;
-        }
-        if actor.infantry_deploy_doing() {
-            if !in_reach {
-                let answer = infantry_do_action(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &mut self.scenario_rng,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &self.team_script_vm,
-                    &self.houses,
-                    self.map.zone_grid.as_ref(),
-                    &self.map.path_grid,
-                    &self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    self.map.overlay_grid.as_ref(),
-                    &self.ares_firestorm,
-                    &self.trigger_runtime,
-                    id,
-                    super::infantry_action::DO_UNDEPLOY,
-                    false,
-                    rules,
-                );
-                self.apply_call_follow_ups(rules, frame_effects);
-                if let Err(cause) = answer {
-                    log::debug!("infantry {id} Approach undeploy: {cause}");
-                }
-            }
-            return;
-        }
+    {
+        return;
+    }
+    if actor.infantry_deploy_doing() {
         if !in_reach {
-            return;
-        }
-        if !crate::sim::movement::motion_query::is_moving(actor).unwrap_or(false) {
-            // A deploy the Wasm module `DeployAllowed` refuses leaves him
-            // standing; the next Approach asks again.
-            let deploy = self.infantry_request_deploy(id, false, rules);
-            self.apply_call_follow_ups(rules, frame_effects);
-            if let Err(cause) = deploy {
-                log::debug!("infantry {id} Approach deploy: {cause}");
+            let answer = infantry_do_action(
+                playfield_bounds,
+                playfield_size_height,
+                object_placement_scope.depth(),
+                &mut *substrate,
+                &mut *interner,
+                terrain_objects,
+                session,
+                debug_tools,
+                &mut *rng,
+                fog,
+                alliances,
+                &mut *lifecycle_test_events,
+                &mut *sounds,
+                teams,
+                houses,
+                map.zone_grid.as_ref(),
+                &map.path_grid,
+                &map.resolved_terrain,
+                &map.shared_cell_dummy,
+                map.overlay_grid.as_ref(),
+                ares_firestorm,
+                triggers,
+                id,
+                super::infantry_action::DO_UNDEPLOY,
+                false,
+                rules,
+            );
+            if let Err(cause) = answer {
+                log::debug!("infantry {id} Approach undeploy: {cause}");
             }
-            return;
         }
-        let answer = locomotor_stop_moving(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &self.team_script_vm,
-            &self.houses,
-            self.map.zone_grid.as_ref(),
-            &self.map.path_grid,
-            &self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            &self.trigger_runtime,
+        return;
+    }
+    if !in_reach {
+        return;
+    }
+    if !crate::sim::movement::motion_query::is_moving(actor).unwrap_or(false) {
+        // A deploy the Wasm module `DeployAllowed` refuses leaves him
+        // standing; the next Approach asks again.
+        let deploy = crate::sim::deploy::infantry_request_deploy(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope.depth(),
+            &mut *substrate,
+            &mut *interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            &mut *rng,
+            fog,
+            alliances,
+            &mut *lifecycle_test_events,
+            &mut *sounds,
+            teams,
+            houses,
+            map.zone_grid.as_ref(),
+            &map.path_grid,
+            &map.resolved_terrain,
+            &map.shared_cell_dummy,
+            map.overlay_grid.as_ref(),
+            ares_firestorm,
+            triggers,
             id,
             rules,
         );
-        self.apply_call_follow_ups(rules, frame_effects);
-        if let Err(cause) = answer {
-            log::debug!("infantry {id} Approach deploy stop: {cause}");
+        if let Err(cause) = deploy {
+            log::debug!("infantry {id} Approach deploy: {cause}");
         }
-        // 0x005224A1 writes the pending-deploy byte after Stop_Moving
-        // returns, so the Stop callback that just ran could not consume it.
-        if let Some(actor) = self.substrate.entities.get_mut(id) {
-            actor.mission_leaf.set_infantry_pending_deploy(1);
-        }
-        let _ = self.scenario_rng.next_range_u32_inclusive(0, 2);
+        return;
     }
+    let left = substrate.call_follow_ups.len();
+    let answer = locomotor_stop_moving(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope.depth(),
+        &mut *substrate,
+        &mut *interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        &mut *rng,
+        fog,
+        alliances,
+        &mut *lifecycle_test_events,
+        &mut *sounds,
+        teams,
+        houses,
+        map.zone_grid.as_ref(),
+        &map.path_grid,
+        &map.resolved_terrain,
+        &map.shared_cell_dummy,
+        map.overlay_grid.as_ref(),
+        ares_firestorm,
+        triggers,
+        id,
+        rules,
+    );
+    if let Err(cause) = answer {
+        log::debug!("infantry {id} Approach deploy stop: {cause}");
+    }
+    if substrate.call_follow_ups.len() > left {
+        substrate
+            .call_follow_ups
+            .push(crate::sim::world::CallFollowUp::ApproachDeployTail { id });
+        return;
+    }
+    approach_deploy_tail(&mut substrate.entities, &mut *rng, id);
 }
 
-/// Whether the Foot body ([`Self::approach_foot_target`]) represents
+/// The rest of the Approach deploy arm after its stop
+/// ([`Simulation::approach_target`]'s deploy arm): `0x005224A1` writes the
+/// pending-deploy byte (Infantry `+0x6E4`) after Stop_Moving returns, so the
+/// Stop callback that just ran could not consume it, and the arm draws one
+/// Scenario RandomRanged(0, 2) it discards (`..0x005224C1`). When the stop
+/// left notes, it waits behind them as
+/// [`CallFollowUp::ApproachDeployTail`](crate::sim::world::CallFollowUp::ApproachDeployTail):
+/// gamemd makes them inside the stop.
+pub(crate) fn approach_deploy_tail(entities: &mut EntityStore, rng: &mut SimRng, id: u64) {
+    if let Some(actor) = entities.get_mut(id) {
+        actor.mission_leaf.set_infantry_pending_deploy(1);
+    }
+    let _ = rng.next_range_u32_inclusive(0, 2);
+}
+
+/// Whether the Foot body ([`Simulation::approach_foot_target`]) represents
 /// `id`'s Approach: a Unit or an infantryman out of a deploy action (the
-/// deploy arm is [`Self::approach_infantry_deploy_arm`]) with a locomotor,
+/// deploy arm is [`approach_infantry_deploy_arm`]) with a locomotor,
 /// a type and a live target, on a map with zones. Unit7414E0 ends in
 /// Foot4D5690(false) at 741689, and Infantry522340 calls it at 52236E,
 /// whatever the locomotor: the body tells a Jumpjet apart itself. A
