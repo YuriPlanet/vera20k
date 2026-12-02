@@ -1444,13 +1444,11 @@ impl App {
                             crate::ui::main_menu_shell::MainMenuShellState::default(),
                         single_player_shell_state:
                             crate::ui::single_player_shell::SinglePlayerShellState::default(),
-                        shell_controller: crate::ui::shell::controller::DialogController::default(),
                         main_menu_shell_chrome,
                         main_menu_movie: None,
                         main_menu_movie_identity: None,
                         main_menu_movie_clock: Default::default(),
                         main_menu_shell_error,
-                        wide_menus: false,
                         in_game_pictures: Default::default(),
                         shell_first_paint_slide: None,
                         shell_slide_active_shell: None,
@@ -1476,7 +1474,6 @@ impl App {
                         online_cleanup: Default::default(),
                         wol_account: Default::default(),
                         wol_test_credentials: Vec::new(),
-                        native_shell_ui: false,
                         wol_capture_provider: None,
                         lan: None,
                         multiplayer_setup: None,
@@ -1551,6 +1548,8 @@ impl App {
                     maps: crate::app::maps::Maps::new(scenario_catalog, skirmish_modes),
                     movie_player: Default::default(),
                     movies: Default::default(),
+                    dialogs: crate::ui::shell::controller::DialogController::default(),
+                    shell_layout: Default::default(),
                 };
 
                 // The saved cursor-lock choice; the first focus applies it.

@@ -1081,6 +1081,7 @@ pub(crate) fn render_game(
         &state.platform,
         &mut state.renderer,
         &state.frontend,
+        &state.dialogs,
         &mut state.match_state,
         &state.process_assets,
         &state.strings,

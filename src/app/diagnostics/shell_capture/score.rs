@@ -247,6 +247,8 @@ impl CampaignScoreCapture {
                     App::open_campaign_end_page(
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &state.process_assets,
                         &state.strings,
                         synthetic_campaign_end_model(self.fixture.side),
@@ -255,6 +257,8 @@ impl CampaignScoreCapture {
                     App::open_campaign_score_page(
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &state.process_assets,
                         &state.strings,
                         &mut state.audio,
@@ -351,6 +355,8 @@ impl CampaignScoreCapture {
                     App::open_campaign_score_page(
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &state.process_assets,
                         &state.strings,
                         &mut state.audio,
@@ -435,6 +441,8 @@ impl CampaignScoreCapture {
                     App::open_campaign_score_page(
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &state.process_assets,
                         &state.strings,
                         &mut state.audio,
@@ -477,6 +485,7 @@ impl CampaignScoreCapture {
         &mut self,
         gpu: &GpuContext,
         frontend: &FrontendState,
+        shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
         rendered: PresentedShell,
         frame: u32,
     ) -> Result<bool> {
@@ -536,7 +545,7 @@ impl CampaignScoreCapture {
         }
         let epoch = epoch.context("campaign animation sample has no page epoch")?;
         let elapsed_ms = Instant::now().saturating_duration_since(epoch).as_millis();
-        let layout = campaign_score_layout(gpu, frontend);
+        let layout = campaign_score_layout(gpu, frontend, shell_layout);
         let roi = layout
             .control_rect(SCORE_ART_REGION_STATIC)
             .context("campaign score layout has no SCRA control ROI")?;
@@ -710,8 +719,12 @@ impl CampaignScoreCapture {
     /// The steady still is selected after the production renderer has polled
     /// and drawn its SCRA frame, so the frame read back is the one checked:
     /// settled, on [`STEADY_SCRA_FRAME`].
-    pub(super) fn should_capture_steady_frame(&self, frontend: &FrontendState) -> Result<bool> {
-        if !self.ready(frontend)? {
+    pub(super) fn should_capture_steady_frame(
+        &self,
+        frontend: &FrontendState,
+        dialogs: &crate::ui::shell::controller::DialogController,
+    ) -> Result<bool> {
+        if !self.ready(frontend, dialogs)? {
             return Ok(false);
         }
         let steady = self.fixture.emblem_frame;
@@ -725,7 +738,11 @@ impl CampaignScoreCapture {
         )
     }
 
-    pub(super) fn ready(&self, frontend: &FrontendState) -> Result<bool> {
+    pub(super) fn ready(
+        &self,
+        frontend: &FrontendState,
+        dialogs: &crate::ui::shell::controller::DialogController,
+    ) -> Result<bool> {
         if self.phase != CampaignScorePhase::Settling(0) {
             return Ok(false);
         }
@@ -734,7 +751,7 @@ impl CampaignScoreCapture {
             "campaign score capture left its page"
         );
         ensure!(
-            (frontend.shell_controller.top_id()).is_some_and(|id| id.0 == self.dialog_id()),
+            (dialogs.top_id()).is_some_and(|id| id.0 == self.dialog_id()),
             "campaign score capture lost its dialog"
         );
         if self.fixture.hold_tick.is_some() {
@@ -784,17 +801,18 @@ impl CampaignScoreCapture {
 fn campaign_score_layout(
     gpu: &GpuContext,
     frontend: &FrontendState,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
 ) -> CampaignScoreLayout {
     let (width, height) = crate::app::frontend::shell_layout::shell_screen_size(gpu);
     let fills_window = crate::app::frontend::shell_layout::fills_window(gpu);
     frontend.campaign_score_page.as_ref().map_or_else(
         || CampaignScoreLayout::compute(Default::default(), width, height, 0),
-        |page| page.layout(width, height, fills_window, frontend.wide_menus),
+        |page| page.layout(width, height, fills_window, shell_layout.wide()),
     )
 }
 
 pub(super) fn click_campaign_continue(state: &mut AppState) -> Result<()> {
-    let layout = campaign_score_layout(&state.renderer.gpu, &state.frontend);
+    let layout = campaign_score_layout(&state.renderer.gpu, &state.frontend, &state.shell_layout);
     let button = layout
         .page
         .buttons
@@ -807,7 +825,7 @@ pub(super) fn click_campaign_continue(state: &mut AppState) -> Result<()> {
     App::handle_campaign_score_mouse(state, Some(true));
     ensure!(
         crate::ui::shell::menu_page::pressed_id(
-            &state.frontend.shell_controller,
+            &state.dialogs,
             crate::ui::campaign_score_shell::CAMPAIGN_SCORE_DIALOG
         ) == Some(CONTINUE_BUTTON),
         "campaign Continue probe did not press control 0x423"
@@ -932,9 +950,12 @@ impl ScoreCapture {
 
     /// Continue's centre on the page as the window shows it.
     fn continue_point(state: &AppState) -> Result<(i32, i32)> {
-        let rect = crate::app::frontend::shell_layout::score_layout(&state.renderer.gpu, state.frontend.wide_menus)
-            .control_rect(crate::ui::score_shell::CONTINUE_BUTTON, false)
-            .context("0x108 has no Continue")?;
+        let rect = crate::app::frontend::shell_layout::score_layout(
+            &state.renderer.gpu,
+            state.shell_layout.wide(),
+        )
+        .control_rect(crate::ui::score_shell::CONTINUE_BUTTON, false)
+        .context("0x108 has no Continue")?;
         Ok((rect.x + rect.w / 2, rect.y + rect.h / 2))
     }
 
@@ -972,6 +993,8 @@ impl ScoreCapture {
                 App::open_score_page(
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &state.process_assets,
                     &state.strings,
                     model,

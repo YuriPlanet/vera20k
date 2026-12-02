@@ -4,6 +4,7 @@ use super::dialog_page::InGameDialog;
 use crate::app::App;
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
@@ -16,6 +17,7 @@ use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::audio::theme::ThemeRuntime;
 use crate::ui::pause_menu::InGameMenuState;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::page::PageEvent;
 use crate::ui::shell::sound::{
     self, SoundButton, SoundControl, SoundLayout, SoundSlider, SoundState, SoundTrackRow,
@@ -53,6 +55,8 @@ pub(crate) fn open(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -72,6 +76,8 @@ pub(crate) fn open(
         config,
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         match_state,
         process_assets,
         strings,
@@ -156,6 +162,8 @@ fn back(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -176,6 +184,8 @@ fn back(
         config,
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         match_state,
         process_assets,
         strings,
@@ -191,6 +201,8 @@ fn activate(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -207,6 +219,8 @@ fn activate(
             config,
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             match_state,
             process_assets,
             strings,
@@ -317,6 +331,8 @@ pub(super) fn pointer(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -381,6 +397,8 @@ pub(super) fn pointer(
                 config,
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
                 match_state,
                 process_assets,
                 strings,

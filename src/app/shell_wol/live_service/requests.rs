@@ -567,6 +567,8 @@ pub(super) fn restore_accepted_options(state: &mut AppState, service: &LiveServi
     if result.is_err() {
         notice(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.platform.window,
             &state.match_state,
@@ -803,6 +805,8 @@ pub(super) fn request_setup(
                 }
                 notice(
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &state.platform.window,
                     &state.match_state,
@@ -849,6 +853,8 @@ pub(super) fn request_setup(
         NetworkSetupRequest::RequestAcceptance | NetworkSetupRequest::ObserverSlot { .. } => {}
         _ => notice(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.platform.window,
             &state.match_state,

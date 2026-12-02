@@ -3,6 +3,7 @@
 use crate::app::App;
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
@@ -14,6 +15,7 @@ use crate::sim::control_authority::ControlScope;
 use crate::sim::intern::InternedId;
 use crate::sim::world::Simulation;
 use crate::ui::pause_menu::InGameMenuState;
+use crate::ui::shell::controller::DialogController;
 
 #[derive(Debug, Eq, PartialEq)]
 struct RoleRow {
@@ -90,6 +92,8 @@ pub(crate) fn open(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -153,6 +157,8 @@ pub(crate) fn open(
         config,
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         match_state,
         process_assets,
         strings,

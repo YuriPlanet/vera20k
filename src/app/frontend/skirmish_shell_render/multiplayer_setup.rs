@@ -20,6 +20,7 @@ use super::{
 };
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
@@ -36,6 +37,7 @@ use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_text;
 use crate::render::skirmish_shell_chrome::{SkirmishShellChromeAtlas, SkirmishShellChromeEntry};
 use crate::ui::multiplayer_setup::*;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::{RectPx, ShellAlign};
 use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::time::Instant;
@@ -46,6 +48,8 @@ pub(crate) fn render_multiplayer_setup<R>(
     config: &crate::app::config::Config,
     renderer: &mut RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &mut Maps,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -60,26 +64,36 @@ pub(crate) fn render_multiplayer_setup<R>(
     let Some(view) = crate::app::shell_network_setup::view(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
         strings,
     ) else {
-        crate::app::frontend::preview_zoom::close(&platform.window, frontend);
+        crate::app::frontend::preview_zoom::close(&platform.window, frontend, dialogs);
         return Ok(());
     };
     crate::app::input::multiplayer_setup::update_geometry(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
         strings,
     );
-    crate::app::shell_network_setup::verify_sync(&renderer.gpu, frontend, match_state);
+    crate::app::shell_network_setup::verify_sync(
+        &renderer.gpu,
+        frontend,
+        shell_layout,
+        match_state,
+    );
     let layout = crate::app::input::multiplayer_setup::layout_of(
         &renderer.gpu,
         frontend,
+        shell_layout,
         match_state,
         &view,
     )
@@ -99,7 +113,7 @@ pub(crate) fn render_multiplayer_setup<R>(
             .as_ref()
             .and_then(|ui| ui.notice.as_ref());
         if let (Some(notice), Some(parts)) = (notice, notice_parts.as_ref()) {
-            let controller = &mut frontend.shell_controller;
+            let controller = &mut *dialogs;
             if let Some(root) = controller.root_in(notice.dialog) {
                 notice.sync(controller.gui_mut(), root, parts);
             }
@@ -136,6 +150,7 @@ pub(crate) fn render_multiplayer_setup<R>(
         config,
         renderer,
         frontend,
+        dialogs,
         maps,
         &match_state.input,
         process_assets,
@@ -149,7 +164,7 @@ pub(crate) fn render_multiplayer_setup<R>(
         .as_mut()
         .expect("active setup")
         .accept_highlight(!view.dialog.host && view.start_requested, now);
-    let controller = &mut frontend.shell_controller;
+    let controller = &mut *dialogs;
     if let Some(node) = controller.control(view.page().dialog, ACCEPT) {
         let lit = vera20k_gui::Value::Bool(accept_highlight);
         let _ = controller
@@ -191,14 +206,19 @@ pub(crate) fn render_multiplayer_setup<R>(
         ))
         .collect::<Vec<_>>()
     };
-    let look = crate::app::input::multiplayer_setup::room_look(frontend, &match_state.input, &view);
+    let look = crate::app::input::multiplayer_setup::room_look(
+        frontend,
+        dialogs,
+        &match_state.input,
+        &view,
+    );
     let ui = frontend.multiplayer_setup.as_ref().expect("active setup");
     let atlas = frontend.skirmish_shell_chrome.as_ref().expect("setup art");
     let font = &renderer.bit_font;
     let chrome_layout = crate::ui::skirmish_shell::compute_layout_on(scale, width, height);
     // VERA's room with the other wide menus shows the player's picture in
     // place of its stretched background.
-    let pictured = frontend.wide_menus
+    let pictured = shell_layout.wide()
         && layout.roster
         && scale.dialog_rect().x > 0
         && (atlas.wide_pictures)
@@ -274,7 +294,7 @@ pub(crate) fn render_multiplayer_setup<R>(
     let mut controls = Vec::new();
     let mut texts = Vec::new();
     let mut overlay = ShellFrameOverlay {
-        smooth_art: settings.draws_smooth_online_menus(frontend.native_shell_ui),
+        smooth_art: settings.draws_smooth_online_menus(shell_layout.native_controls()),
         wide_background: pictured
             .then(|| super::launcher_options::wide_background(WidePage::Skirmish, &chrome_layout)),
         ..Default::default()
@@ -305,7 +325,7 @@ pub(crate) fn render_multiplayer_setup<R>(
         SHELL_LABEL_TEXT_RGB
     };
     // The room's widgets paint from its trees, in the order the room drew.
-    let controller = &frontend.shell_controller;
+    let controller = &*dialogs;
     let page_root = controller.root_in(view.page().dialog);
     let text_of =
         |id: i32| widget_text(&frontend.skirmish_shell_state, strings, &view, &layout, id);
@@ -330,6 +350,7 @@ pub(crate) fn render_multiplayer_setup<R>(
                 &platform.ime,
                 &renderer.bit_font,
                 frontend,
+                dialogs,
                 match_state,
                 strings,
                 controller.gui(),
@@ -351,6 +372,7 @@ pub(crate) fn render_multiplayer_setup<R>(
                 &platform.ime,
                 &renderer.bit_font,
                 frontend,
+                dialogs,
                 match_state,
                 strings,
                 controller.gui(),
@@ -752,6 +774,7 @@ pub(crate) fn render_multiplayer_setup<R>(
                         &platform.ime,
                         &renderer.bit_font,
                         frontend,
+                        dialogs,
                         match_state,
                         strings,
                         controller.gui(),
@@ -782,11 +805,12 @@ pub(crate) fn render_multiplayer_setup<R>(
         let pressed = |id| ok && id == crate::ui::shell::modal::control::OK;
         let box_look = super::BoxLook::skirmish(atlas.mode_two_dialog_background(None));
         let (sprites, texts) = (&mut overlay.controls, (&mut overlay.texts, false));
-        let tree = super::controller_tree(&frontend.shell_controller, notice.dialog);
+        let tree = super::controller_tree(dialogs, notice.dialog);
         super::shell_box::push_skirmish_box(
             &platform.ime,
             &renderer.bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             Some(atlas),
@@ -804,6 +828,7 @@ pub(crate) fn render_multiplayer_setup<R>(
         &platform.ime,
         renderer,
         frontend,
+        dialogs,
         match_state,
         strings,
     ) {
@@ -821,10 +846,16 @@ pub(crate) fn render_multiplayer_setup<R>(
             &platform.ime,
             renderer,
             frontend,
+            dialogs,
             match_state,
             strings,
             verify,
-            &crate::app::shell_network_setup::verify_layout(&renderer.gpu, frontend, match_state),
+            &crate::app::shell_network_setup::verify_layout(
+                &renderer.gpu,
+                frontend,
+                shell_layout,
+                match_state,
+            ),
         );
         overlay.controls.extend(paint.controls);
         overlay.texts.extend(paint.texts);
@@ -842,6 +873,7 @@ pub(crate) fn render_multiplayer_setup<R>(
         frontend,
         movie_player,
         movies,
+        shell_layout,
         match_state,
         settings,
         saved_games,

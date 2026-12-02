@@ -29,6 +29,49 @@ use crate::ui::skirmish_shell::{
     SkirmishShellLayout,
 };
 
+/// The shell's layout switches as this frame and the input up to the next
+/// one have them: `[VERA] WideMainMenu=`, which the frame loop latches once
+/// per frame ([`Self::latch`]), and the retail controls a native capture
+/// asks for.
+#[derive(Debug, Default)]
+pub(crate) struct ShellLayout {
+    /// `[VERA] WideMainMenu=` as this frame and the input up to the next one
+    /// have it, which the pages that take no profile paint and hit-test with
+    /// (Campaign, Load Saved Game, Keyboard, Mods, the LAN lobby).
+    wide: bool,
+    /// Explicit native diagnostics only: WOL visits keep the retail welcome
+    /// `0x10E` and full controls instead of opening at the online sign-in,
+    /// and a LAN guest's BD keeps Accept (`SetupDialog::modern`).
+    native_controls: bool,
+}
+
+impl ShellLayout {
+    /// Take `[VERA] WideMainMenu=` for this frame and the input up to the
+    /// next one. The frame loop latches it once per frame, after a finished
+    /// teardown slide has run its result, so a slide-out ends at the width
+    /// it started at.
+    pub(crate) fn latch(&mut self, settings: &RetailOptionsProfile) {
+        self.wide = settings.wide_main_menu();
+    }
+
+    /// Whether the pages that take no profile lay out wide.
+    pub(crate) fn wide(&self) -> bool {
+        self.wide
+    }
+
+    /// Whether the shell keeps the retail controls where VERA has its own
+    /// (native diagnostics only).
+    pub(crate) fn native_controls(&self) -> bool {
+        self.native_controls
+    }
+
+    /// A shell capture's choice of the retail controls, made as it prepares
+    /// the client (`ShellCaptureSession::prepare_state`).
+    pub(crate) fn use_native_controls(&mut self, native: bool) {
+        self.native_controls = native;
+    }
+}
+
 /// The window pixel space the shell paints and hit-tests in. The GPU surface
 /// size, not the monitor's: a resized window repaints at the new size.
 pub(crate) fn shell_screen_size(gpu: &GpuContext) -> (u32, u32) {
@@ -57,6 +100,7 @@ pub(crate) fn menu_cursor_scale<R>(
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    shell_layout: &ShellLayout,
     match_state: &MatchState,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
@@ -95,7 +139,7 @@ pub(crate) fn menu_cursor_scale<R>(
         return wol_lobby_cursor_scale(fitted, &visit.page, visible, dialog);
     }
     if route == ShellRoute::NetworkSetup {
-        let dialog = crate::app::shell_network_setup::dialog(frontend, match_state);
+        let dialog = crate::app::shell_network_setup::dialog(frontend, shell_layout, match_state);
         if dialog.wol() && dialog.modern {
             return fitted * 0.5;
         }
@@ -366,7 +410,7 @@ pub(crate) fn setups_layout(
 
 /// Campaign selection `0x94`, the page behind Single Player's New Campaign,
 /// for painting and for the pointer alike. `wide` is
-/// [`FrontendState::wide_menus`].
+/// [`ShellLayout::wide`].
 pub(crate) fn campaign_layout(
     gpu: &GpuContext,
     wide: bool,
@@ -399,26 +443,26 @@ fn pick_wide<L: ScaledRects>(
 }
 
 /// Single Player's Load Saved Game `0xB7`, for painting and for the pointer
-/// alike; wide as [`FrontendState::wide_menus`] has it.
+/// alike; wide as [`ShellLayout::wide`] has it.
 pub(crate) fn load_saved_game_layout(
     gpu: &GpuContext,
-    frontend: &FrontendState,
     saved_games: &SavedGamesPage,
+    shell_layout: &ShellLayout,
 ) -> saved_games::MainMenuSavedGameLayout {
     let mode = saved_games
         .browser()
         .map_or(SavedSeedMode::Load, |browser| browser.mode);
-    load_saved_game_layout_for_mode(gpu, frontend, mode)
+    load_saved_game_layout_for_mode(gpu, shell_layout, mode)
 }
 
 pub(crate) fn load_saved_game_layout_for_mode(
     gpu: &GpuContext,
-    frontend: &FrontendState,
+    shell_layout: &ShellLayout,
     mode: SavedSeedMode,
 ) -> saved_games::MainMenuSavedGameLayout {
     pick_wide(
         gpu,
-        frontend.wide_menus,
+        shell_layout.wide(),
         |w, h| saved_games::wide_main_menu_saved_game_layout(mode, w, h),
         |w, h| saved_games::main_menu_saved_game_layout(mode, w, h),
     )
@@ -440,7 +484,7 @@ pub(crate) fn movie_list_layout(
 }
 
 /// VERA's Mods page, behind the Mods button of Options, for painting and for
-/// the pointer alike. `wide` is [`FrontendState::wide_menus`]; the page goes
+/// the pointer alike. `wide` is [`ShellLayout::wide`]; the page goes
 /// wide with Options.
 pub(crate) fn mods_layout(gpu: &GpuContext, wide: bool) -> crate::ui::mods_shell::ModsLayout {
     use crate::ui::mods_shell::{compute_layout, compute_wide_layout};
@@ -457,7 +501,7 @@ fn options_go_wide((width, height): (u32, u32)) -> bool {
 }
 
 /// End-of-match score screen `0x108`, for painting and for the pointer
-/// alike; `wide` is [`FrontendState::wide_menus`].
+/// alike; `wide` is [`ShellLayout::wide`].
 pub(crate) fn score_layout(gpu: &GpuContext, wide: bool) -> crate::ui::score_shell::ScoreLayout {
     use crate::ui::score_shell::{compute_layout, compute_wide_layout};
     pick_wide(gpu, wide, compute_wide_layout, compute_layout)
@@ -520,7 +564,7 @@ pub(crate) fn wol_welcome_layout(gpu: &GpuContext) -> crate::ui::wol_shell::WolW
 /// Keyboard `0xA3`. Only the front-end family page stretches: the same dialog
 /// opened from the in-game menu sits inside the tactical shell's own frame, so it
 /// keeps the centered layout and the pixel space its frame was measured in.
-/// `wide` is [`FrontendState::wide_menus`]; the front-end page goes wide
+/// `wide` is [`ShellLayout::wide`]; the front-end page goes wide
 /// with Options.
 pub(crate) fn keyboard_layout(
     gpu: &GpuContext,

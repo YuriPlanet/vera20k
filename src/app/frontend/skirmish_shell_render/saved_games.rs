@@ -10,6 +10,7 @@ use super::shell_box::{BoxLook, push_skirmish_box, skirmish_parts};
 use super::{SHELL_LABEL_TEXT_RGB, SHELL_MODAL_PANEL_RGB};
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
@@ -23,6 +24,7 @@ use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, Material};
 use crate::render::shell_text::ShellTextDraw;
 use crate::render::skirmish_shell_chrome::SkirmishShellChromeAtlas;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::ShellAlign;
 use crate::ui::shell::saved_games::saved_game_layout;
 use crate::ui::sidebar::SidebarTheme;
@@ -86,6 +88,7 @@ pub(crate) fn paint_saved_browser<I>(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
@@ -125,6 +128,7 @@ pub(crate) fn paint_saved_browser<I>(
         ime,
         bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         atlas,
@@ -143,6 +147,7 @@ pub(crate) fn push_saved_browser_box<I>(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
@@ -166,6 +171,7 @@ pub(crate) fn push_saved_browser_box<I>(
         ime,
         bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         atlas,
@@ -185,6 +191,7 @@ pub(super) fn seed_browser_paint<I>(
     ime: &ImeState,
     renderer: &RendererState,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     atlas: &SkirmishShellChromeAtlas,
@@ -196,6 +203,7 @@ pub(super) fn seed_browser_paint<I>(
         ime,
         &renderer.bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         Some(atlas),
@@ -224,6 +232,7 @@ pub(super) fn seed_browser_paint<I>(
             ime,
             &renderer.bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             Some(atlas),
@@ -244,6 +253,8 @@ pub(crate) fn render_saved_game_shell<R>(
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    dialogs: &DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -252,7 +263,14 @@ pub(crate) fn render_saved_game_shell<R>(
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
     let frame = {
-        let mut paint = InGamePaint::new(platform, renderer, frontend, match_state, settings);
+        let mut paint = InGamePaint::new(
+            platform,
+            renderer,
+            frontend,
+            shell_layout,
+            match_state,
+            settings,
+        );
         let (ime, bit_font) = (&platform.ime, &renderer.bit_font);
         let presentation = &match_state.match_presentation;
         let crate::ui::pause_menu::InGameMenuState::SavedGame(_) = presentation.in_game_menu else {
@@ -271,6 +289,7 @@ pub(crate) fn render_saved_game_shell<R>(
             ime,
             bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             frontend.skirmish_shell_chrome.as_ref(),
@@ -343,6 +362,7 @@ pub(crate) fn render_saved_game_shell<R>(
                 ime,
                 bit_font,
                 frontend,
+                dialogs,
                 match_state,
                 strings,
                 browser.ui.gui(),
@@ -363,6 +383,7 @@ pub(crate) fn render_saved_game_shell<R>(
             ime,
             bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             frontend.skirmish_shell_chrome.as_ref(),
@@ -380,6 +401,7 @@ pub(crate) fn render_saved_game_shell<R>(
         frontend,
         movie_player,
         movies,
+        shell_layout,
         match_state,
         settings,
         saved_games,

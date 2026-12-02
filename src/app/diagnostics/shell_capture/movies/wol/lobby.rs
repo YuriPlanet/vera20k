@@ -11,6 +11,8 @@ impl WolCapture {
         crate::app::shell_lan::append_chat(
             &state.renderer,
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.match_state,
             &state.process_assets,
@@ -318,6 +320,8 @@ impl WolCapture {
                 let view = setup_view(
                     &state.renderer,
                     &state.frontend,
+                    &state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &state.match_state,
                     &state.process_assets,
@@ -339,6 +343,8 @@ impl WolCapture {
                         && !setup_view(
                             &state.renderer,
                             &state.frontend,
+                            &state.dialogs,
+                            &state.shell_layout,
                             &state.maps,
                             &state.match_state,
                             &state.process_assets,
@@ -356,6 +362,8 @@ impl WolCapture {
                 crate::app::shell_lan::append_chat(
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &state.match_state,
                     &state.process_assets,
@@ -610,6 +618,8 @@ impl WolCapture {
         let layout = crate::app::input::multiplayer_setup::layout(
             &state.renderer,
             &state.frontend,
+            &state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.match_state,
             &state.process_assets,
@@ -657,6 +667,8 @@ impl WolCapture {
                 && state.frontend.multiplayer_setup.is_some()
                 && crate::app::input::multiplayer_setup::chat_text(
                     &state.frontend,
+                    &state.dialogs,
+                    &state.shell_layout,
                     &state.match_state
                 )
                 .is_empty(),
@@ -703,6 +715,8 @@ impl WolCapture {
         let layout = crate::app::input::multiplayer_setup::layout(
             &state.renderer,
             &state.frontend,
+            &state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.match_state,
             &state.process_assets,
@@ -827,7 +841,12 @@ impl WolCapture {
         setup::service_event(state, NetworkSetupEvent::VerifyStarted { pairs: true })?;
         setup::service_event(state, NetworkSetupEvent::PeerConnected { node: 1 })?;
         // A click holds node 0's box and clears a peer's (0x7932D7).
-        let layout = setup::verify_layout(&state.renderer.gpu, &state.frontend, &state.match_state);
+        let layout = setup::verify_layout(
+            &state.renderer.gpu,
+            &state.frontend,
+            &state.shell_layout,
+            &state.match_state,
+        );
         for node in [0, 1] {
             setup_click(
                 state,

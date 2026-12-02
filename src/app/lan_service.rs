@@ -1223,6 +1223,8 @@ pub(crate) fn restart_lobby_visit(
 fn reject_setup_compatibility(
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     maps: &Maps,
     match_state: &crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -1232,6 +1234,8 @@ fn reject_setup_compatibility(
     super::shell_lan::append_chat(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -1263,6 +1267,8 @@ pub(super) fn verify_setup_agreement(state: &mut AppState) -> anyhow::Result<()>
             let step = reject_setup_compatibility(
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.match_state,
                 &state.process_assets,
@@ -1283,6 +1289,8 @@ pub(super) fn verify_setup_agreement(state: &mut AppState) -> anyhow::Result<()>
         let step = reject_setup_compatibility(
             &state.renderer,
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.match_state,
             &state.process_assets,
@@ -1371,6 +1379,8 @@ fn reopen_lobby_on_new_network(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     maps: &Maps,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -1382,6 +1392,8 @@ fn reopen_lobby_on_new_network(
         platform,
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -1392,6 +1404,8 @@ fn reopen_lobby_on_new_network(
         project_games(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -1401,6 +1415,8 @@ fn reopen_lobby_on_new_network(
         project_players(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -1415,6 +1431,8 @@ pub(crate) fn open(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     maps: &Maps,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -1430,6 +1448,8 @@ pub(crate) fn open(
         super::shell_lan::report_error(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -1452,6 +1472,8 @@ pub(crate) fn open(
             report_ports_unavailable(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 match_state,
                 process_assets,
@@ -1475,13 +1497,15 @@ pub(crate) fn unavailable(
 pub(crate) fn report_ports_unavailable(
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     maps: &Maps,
     match_state: &crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
     sounds: &mut UiSounds,
 ) {
-    let key = if frontend.native_shell_ui {
+    let key = if shell_layout.native_controls() {
         "TXT_UNABLE_TO_CONNECT"
     } else {
         "VERA:LanPortsUnavailable"
@@ -1489,6 +1513,8 @@ pub(crate) fn report_ports_unavailable(
     super::shell_lan::report_error(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -1524,6 +1550,8 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
             &state.platform,
             &state.renderer,
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &mut state.match_state,
             &state.process_assets,
@@ -1594,6 +1622,8 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
     drain_requests(
         &state.renderer,
         &mut state.frontend,
+        &mut state.dialogs,
+        &state.shell_layout,
         &state.maps,
         &mut state.match_state,
         &state.process_assets,
@@ -1615,6 +1645,8 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
         let steps = advance_departure(
             &state.renderer,
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &mut state.match_state,
             &state.process_assets,
@@ -1691,6 +1723,7 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
     }
     let step = poll_direct_start(
         &mut state.frontend,
+        &state.shell_layout,
         state.external_launch.error().is_some(),
         &mut state.match_state,
     );
@@ -1804,6 +1837,8 @@ struct SetupTransportObservation {
 fn advance_departure(
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     maps: &Maps,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -1827,6 +1862,8 @@ fn advance_departure(
             super::shell_lan::service_event(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 match_state,
                 process_assets,
@@ -1837,7 +1874,7 @@ fn advance_departure(
             None
         }
         DepartureReason::Back => {
-            let dialog = super::shell_network_setup::dialog(frontend, match_state);
+            let dialog = super::shell_network_setup::dialog(frontend, shell_layout, match_state);
             Some(ServiceStep::Client(ClientStep::Leave(
                 crate::app::frontend::shell_transition::ShellSlideKind::NetworkSetup(dialog),
                 Box::new(crate::app::shell_network_setup::commit_back),
@@ -1852,6 +1889,7 @@ fn advance_departure(
 
 pub(crate) fn request_setup_back(
     frontend: &mut crate::app::frontend::state::FrontendState,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     maps: &Maps,
     match_state: &mut crate::app::match_runtime::state::MatchState,
 ) -> anyhow::Result<()> {
@@ -1871,7 +1909,7 @@ pub(crate) fn request_setup_back(
         .as_ref()
         .is_some_and(|protocol| protocol.editable())
     {
-        super::shell_network_setup::remember_setup(frontend, maps, match_state);
+        super::shell_network_setup::remember_setup(frontend, shell_layout, maps, match_state);
     }
     super::shell_network_setup::lock_lan_departure(&mut frontend.network_setup_protocol);
     Ok(())
@@ -2154,6 +2192,8 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
             super::shell_lan::append_chat(
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.match_state,
                 &state.process_assets,
@@ -2426,6 +2466,8 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
             project_games(
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &mut state.match_state,
                 &state.process_assets,
@@ -2514,6 +2556,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
             // A VERA room's observer may sit on any row.
             let several_observers = super::shell_network_setup::setup_dialog(
                 &state.frontend,
+                &state.shell_layout,
                 false,
                 crate::ui::multiplayer_setup::SetupFlavor::Lan,
             )
@@ -2585,6 +2628,8 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
                 observe_participant(
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &mut state.match_state,
                     &state.process_assets,
@@ -2608,6 +2653,8 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
             observe_participant(
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &mut state.match_state,
                 &state.process_assets,
@@ -2730,6 +2777,8 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
                 super::shell_lan::service_event(
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &mut state.match_state,
                     &state.process_assets,

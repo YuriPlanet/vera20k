@@ -20,6 +20,7 @@ use super::{
 };
 use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
@@ -29,6 +30,7 @@ use crate::app::renderer_state::RendererState;
 use crate::app::shell_wol::WolVisit;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
+use crate::ui::shell::controller::DialogController;
 use crate::util::config::GameConfig;
 
 /// Lobby events of the service. Events nothing waits for are stale.
@@ -54,6 +56,7 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
                 // The channel-list sink rebuilds an open 0x116's rows.
                 super::buddy::buddies_changed(
                     &mut state.frontend,
+                    &mut state.dialogs,
                     &state.platform.window,
                     &state.strings,
                     &state.renderer,
@@ -63,9 +66,11 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
                 if let Step::FindingGame { name, .. } = &lobby.step {
                     let name = name.clone();
                     lobby.step = Step::Ready;
-                    close_wait(&mut state.frontend);
+                    close_wait(&mut state.frontend, &mut state.dialogs);
                     let step = super::buddy::game_listed(
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &state.maps,
                         &state.platform.window,
                         &mut state.match_state,
@@ -89,14 +94,16 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
             let lobby = lobby_mut(state.frontend.wol.as_mut()).expect("checked");
             if let (Step::ListingLobbies { .. }, Runner::QuickMatch) = (&lobby.step, lobby.runner) {
                 lobby.step = Step::Ready;
-                close_wait(&mut state.frontend);
+                close_wait(&mut state.frontend, &mut state.dialogs);
                 super::quick_match::lobbies_listed(state);
             } else if let (Step::ListingLobbies { .. }, Runner::Buddy) = (&lobby.step, lobby.runner)
             {
                 lobby.step = Step::Ready;
-                close_wait(&mut state.frontend);
+                close_wait(&mut state.frontend, &mut state.dialogs);
                 super::buddy::lobbies_listed(
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &state.platform.window,
                     &state.process_assets,
                     &state.strings,
@@ -104,7 +111,12 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
                     &state.settings,
                 );
             } else if let Step::ListingLobbies { .. } = lobby.step {
-                show_wait(&mut state.frontend, &state.strings, "TXT_JOINLOB");
+                show_wait(
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.strings,
+                    "TXT_JOINLOB",
+                );
                 let skip_full = state
                     .frontend
                     .wol
@@ -122,6 +134,8 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
         }
         WolServiceEvent::VisitJoined(joined) => visit_joined(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.match_state,
             &state.process_assets,
@@ -198,6 +212,8 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
         WolServiceEvent::ChannelLeft if awaiting_room(&state.match_state.session) => {
             room_not_returned(
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &mut state.match_state,
                 &state.process_assets,
@@ -249,6 +265,8 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
                 .matches = matches;
             check_next_room(
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.match_state,
                 &state.process_assets,
@@ -257,9 +275,12 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
             );
             refill_games(&mut state.frontend, &state.maps, &state.strings);
         }
-        WolServiceEvent::WatchRefused(code) => {
-            watch_refused(&mut state.frontend, &state.strings, code)
-        }
+        WolServiceEvent::WatchRefused(code) => watch_refused(
+            &mut state.frontend,
+            &mut state.dialogs,
+            &state.strings,
+            code,
+        ),
         other => log::debug!("WOL event not for the lobby: {other:?}"),
     }
 }
@@ -353,6 +374,8 @@ pub(in crate::app::shell_wol) struct ReceivedMessage {
 /// the UTF-16 and action sinks have no mode test.
 pub(in crate::app::shell_wol) fn message_received(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
@@ -386,6 +409,8 @@ pub(in crate::app::shell_wol) fn message_received(
         let text = String::from_utf16_lossy(&text);
         super::quick_match::ansi_message(
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             game_config,
             match_state,
@@ -419,6 +444,8 @@ pub(in crate::app::shell_wol) fn message_received(
         crate::app::shell_lan::append_wol_lobby_chat(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -430,6 +457,8 @@ pub(in crate::app::shell_wol) fn message_received(
         crate::app::shell_lan::append_room_chat_sent_at(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -462,6 +491,8 @@ pub(in crate::app::shell_wol) fn message_received(
 /// RESIDUAL: in a match the line is a MessageList row (WOL in-match chain).
 pub(in crate::app::shell_wol) fn located(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     platform: &PlatformState,
     match_state: &mut MatchState,
@@ -474,7 +505,14 @@ pub(in crate::app::shell_wol) fn located(
     result: Result<WolChannel, u32>,
 ) {
     // 0x007A9986: a pending buddy locate takes any answer first.
-    if super::buddies::located(frontend, &platform.window, strings, renderer, &result) {
+    if super::buddies::located(
+        frontend,
+        dialogs,
+        &platform.window,
+        strings,
+        renderer,
+        &result,
+    ) {
         return;
     }
     // 0x007A997A: with 0xCF in the stack its status takes the answer.
@@ -516,6 +554,8 @@ pub(in crate::app::shell_wol) fn located(
     };
     if !super::page::current_window_line(
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         platform,
         match_state,
@@ -541,6 +581,8 @@ pub(in crate::app::shell_wol) fn located(
 /// RESIDUAL: with neither, a match posts a MessageList row (in-match chain).
 pub(in crate::app::shell_wol) fn page_result(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     platform: &PlatformState,
     match_state: &mut MatchState,
@@ -563,10 +605,12 @@ pub(in crate::app::shell_wol) fn page_result(
         color: u32::MAX,
     };
     if result.is_ok() {
-        super::page::append_page_line(frontend, renderer, line);
+        super::page::append_page_line(frontend, dialogs, renderer, line);
     } else {
         super::page::current_window_line(
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             platform,
             match_state,
@@ -660,13 +704,15 @@ pub(in crate::app::shell_wol) fn net_status(state: &mut AppState, status: u32) {
         if state.frontend.shell_route == ShellRoute::NetworkSetup {
             crate::app::shell_network_setup::abandon_for_wol_runner(
                 &mut state.frontend,
+                &state.shell_layout,
                 &state.maps,
                 &mut state.match_state,
             );
         }
-        super::buddy::dialog_ended(&mut state.frontend);
+        super::buddy::dialog_ended(&mut state.frontend, &mut state.dialogs);
         show_box(
             &mut state.frontend,
+            &mut state.dialogs,
             &state.strings,
             "TXT_YOURE_DISCON",
             false,
@@ -677,6 +723,7 @@ pub(in crate::app::shell_wol) fn net_status(state: &mut AppState, status: u32) {
     if state.frontend.shell_route == ShellRoute::NetworkSetup {
         crate::app::shell_network_setup::abandon_for_wol_runner(
             &mut state.frontend,
+            &state.shell_layout,
             &state.maps,
             &mut state.match_state,
         );
@@ -687,6 +734,7 @@ pub(in crate::app::shell_wol) fn net_status(state: &mut AppState, status: u32) {
         }
         super::leaf::open_art(
             &mut state.frontend,
+            &state.shell_layout,
             &state.process_assets,
             &state.renderer,
             DIALOG,
@@ -696,6 +744,7 @@ pub(in crate::app::shell_wol) fn net_status(state: &mut AppState, status: u32) {
     // lists as they were, and the runner then closes.
     show_box(
         &mut state.frontend,
+        &mut state.dialogs,
         &state.strings,
         "TXT_YOURE_DISCON",
         false,
@@ -748,6 +797,8 @@ pub(in crate::app::shell_wol) fn kicked(
             );
             visit_settles(
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &mut state.match_state,
                 &state.process_assets,
@@ -771,6 +822,8 @@ pub(in crate::app::shell_wol) fn kicked(
             crate::app::shell_lan::append_wol_lobby_chat(
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.match_state,
                 &state.process_assets,
@@ -806,7 +859,12 @@ pub(in crate::app::shell_wol) fn kicked(
             &[CsfArg::Str(&channel.name), CsfArg::Str(&by.name)],
         );
         let message = service::message_box(&state.strings, text, false);
-        put_box(&mut state.frontend, message, BoxThen::Kicked);
+        put_box(
+            &mut state.frontend,
+            &mut state.dialogs,
+            message,
+            BoxThen::Kicked,
+        );
     } else {
         let text = format_csf(
             &state.strings.text("TXT_USER_KICKED"),
@@ -818,6 +876,8 @@ pub(in crate::app::shell_wol) fn kicked(
         );
         message_line(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.match_state,
             &state.process_assets,
@@ -836,6 +896,8 @@ pub(in crate::app::shell_wol) fn kicked(
 /// `TXT_CHAN_UNBAN` with the name in the transcript.
 pub(in crate::app::shell_wol) fn channel_ban(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -858,6 +920,8 @@ pub(in crate::app::shell_wol) fn channel_ban(
     );
     message_line(
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -879,6 +943,8 @@ pub(in crate::app::shell_wol) fn channel_ban(
 /// RESIDUAL: the auto-reply `[0xB77E40]`/`[0xB76230]` has no writer here.
 pub(in crate::app::shell_wol) fn page_received(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     platform: &PlatformState,
     match_state: &mut MatchState,
@@ -927,7 +993,7 @@ pub(in crate::app::shell_wol) fn page_received(
             &row,
         );
     } else {
-        super::page::append_page_line(frontend, renderer, line.clone());
+        super::page::append_page_line(frontend, dialogs, renderer, line.clone());
         // The walk down the stack stops at the first `0x53F`: the lobby's
         // (also while Options `0x2BC` hides it), C2/C9's, or `0x11E`'s.
         let route = frontend.shell_route;
@@ -939,6 +1005,8 @@ pub(in crate::app::shell_wol) fn page_received(
             crate::app::shell_lan::append_chat(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 match_state,
                 process_assets,
@@ -946,7 +1014,7 @@ pub(in crate::app::shell_wol) fn page_received(
                 line,
             );
         } else {
-            super::page::page_received_line(frontend, &platform.window, renderer, line);
+            super::page::page_received_line(frontend, dialogs, &platform.window, renderer, line);
         }
     }
     // 0x7A94ED..0x7A9510: with [0xB77E40] the pager gets the Quick Match

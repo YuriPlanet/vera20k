@@ -5,6 +5,7 @@ use super::*;
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
@@ -15,6 +16,7 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, play_ui_sounds};
+use crate::ui::shell::controller::DialogController;
 
 /// Where the command bar's twelve buttons take the pointer, in frame pixels
 /// (none: no button), and the thumb's id.
@@ -168,6 +170,8 @@ pub(super) fn apply(
     renderer: &mut RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &mut Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -225,6 +229,8 @@ pub(super) fn apply(
         renderer,
         diag,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,

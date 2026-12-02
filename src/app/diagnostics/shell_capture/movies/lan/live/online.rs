@@ -171,9 +171,9 @@ impl LiveRoundFlow {
             return Ok(true);
         }
         let settled = if self.config.is_some() {
-            online_setup_settled(&state.frontend, true)
+            online_setup_settled(&state.frontend, &state.shell_layout, true)
         } else {
-            setup_settled(&state.frontend, true)
+            setup_settled(&state.frontend, &state.shell_layout, true)
         };
         if rendered != PresentedShell::NetworkSetup || !settled {
             return Ok(false);
@@ -316,6 +316,8 @@ impl LiveRoundFlow {
         &mut self,
         renderer: &RendererState,
         frontend: &FrontendState,
+        dialogs: &crate::ui::shell::controller::DialogController,
+        shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
         maps: &Maps,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
@@ -373,6 +375,8 @@ impl LiveRoundFlow {
         let accept_enabled = setup::view(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -451,8 +455,8 @@ impl LiveRoundFlow {
                     .iter()
                     .position(|row| row.locale != 0)
                     .unwrap_or(0);
-                let (geometry, top) = persona::list_view(&state.frontend.shell_controller)
-                    .context("online location list")?;
+                let (geometry, top) =
+                    persona::list_view(&state.dialogs).context("online location list")?;
                 ensure!(
                     row >= top && row < top + geometry.visible_rows,
                     "online location choice is outside the visible list"
@@ -506,6 +510,8 @@ impl LiveRoundFlow {
         self.heartbeat(
             &state.renderer,
             &state.frontend,
+            &state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.match_state,
             &state.process_assets,
@@ -601,7 +607,7 @@ impl LiveRoundFlow {
         };
         let online_room = online
             && rendered == PresentedShell::NetworkSetup
-            && online_setup_settled(&state.frontend, host);
+            && online_setup_settled(&state.frontend, &state.shell_layout, host);
         // On LAN the guest rejoins the host after the room reopens. Note
         // the visit even while the room still slides in.
         if !online
@@ -787,7 +793,7 @@ impl LiveRoundFlow {
             }
             RoundPhase::HostAi
                 if rendered == PresentedShell::NetworkSetup
-                    && online_setup_settled(&state.frontend, true) =>
+                    && online_setup_settled(&state.frontend, &state.shell_layout, true) =>
             {
                 let difficulty = self.online_config().ai.context("explicit AI difficulty")?;
                 let launch = state
@@ -804,6 +810,8 @@ impl LiveRoundFlow {
                 let view = setup::view(
                     &state.renderer,
                     &state.frontend,
+                    &state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &state.match_state,
                     &state.process_assets,
@@ -852,7 +860,9 @@ impl LiveRoundFlow {
                     self.phase = RoundPhase::HostReady;
                 }
             }
-            RoundPhase::HostReady if online_setup_settled(&state.frontend, true) => {
+            RoundPhase::HostReady
+                if online_setup_settled(&state.frontend, &state.shell_layout, true) =>
+            {
                 if core.select_start(state, self.online_config().start)? {
                     self.record(
                         frame,
@@ -886,7 +896,9 @@ impl LiveRoundFlow {
                     );
                 }
             }
-            RoundPhase::GuestSetup if online_setup_settled(&state.frontend, false) => {
+            RoundPhase::GuestSetup
+                if online_setup_settled(&state.frontend, &state.shell_layout, false) =>
+            {
                 if self.online_config().start.is_some()
                     && !core.start_selection_admitted(&state.match_state.session)
                 {
@@ -967,6 +979,7 @@ impl LiveRoundFlow {
                 if rendered == PresentedShell::NetworkSetup
                     && run.room_returned(
                         &state.frontend,
+                        &state.shell_layout,
                         &state.maps,
                         &state.match_state.session,
                         &state.strings,
@@ -1168,10 +1181,12 @@ impl LiveRoundFlow {
                 );
                 self.result_rows.extend(visible);
                 if page.page_index() + 1 < page.page_count() {
-                    let rect =
-                        crate::app::frontend::shell_layout::score_layout(&state.renderer.gpu, state.frontend.wide_menus)
-                            .paging_button(crate::ui::score_shell::NEXT_PAGE)
-                            .context("score Next")?;
+                    let rect = crate::app::frontend::shell_layout::score_layout(
+                        &state.renderer.gpu,
+                        state.shell_layout.wide(),
+                    )
+                    .paging_button(crate::ui::score_shell::NEXT_PAGE)
+                    .context("score Next")?;
                     set_window_pointer_to_rect_center(
                         &state.renderer,
                         &state.frontend.screen,
@@ -1206,10 +1221,13 @@ impl LiveRoundFlow {
                     json!(self.result_rows);
                 self.current_round.as_mut().context("completed round")?["terminal_simulation"] =
                     terminal_simulation_receipt(&state.match_state)?;
-                let rect = crate::app::frontend::shell_layout::score_layout(&state.renderer.gpu, state.frontend.wide_menus)
-                    .page
-                    .button_rect(crate::ui::score_shell::CONTINUE_BUTTON)
-                    .context("score Continue")?;
+                let rect = crate::app::frontend::shell_layout::score_layout(
+                    &state.renderer.gpu,
+                    state.shell_layout.wide(),
+                )
+                .page
+                .button_rect(crate::ui::score_shell::CONTINUE_BUTTON)
+                .context("score Continue")?;
                 set_window_pointer_to_rect_center(
                     &state.renderer,
                     &state.frontend.screen,
@@ -1261,8 +1279,14 @@ impl LiveRoundFlow {
                 if if online {
                     lobby_ready(&state.frontend, rendered)
                         || (core.failure.is_none() && online_room)
-                } else if returns_to_room(core, &state.frontend) {
-                    room_returned(core, &state.frontend, &state.match_state.session, rendered)
+                } else if returns_to_room(core, &state.shell_layout) {
+                    room_returned(
+                        core,
+                        &state.frontend,
+                        &state.shell_layout,
+                        &state.match_state.session,
+                        rendered,
+                    )
                 } else {
                     rendered == PresentedShell::LanLobby && lobby_settled(&state.frontend)
                 } =>
@@ -1341,7 +1365,7 @@ impl LiveRoundFlow {
                 }
             }
             RoundPhase::LeaveRoom
-                if (online_room || (!online && rendered == PresentedShell::NetworkSetup && setup_settled(&state.frontend, host)))
+                if (online_room || (!online && rendered == PresentedShell::NetworkSetup && setup_settled(&state.frontend, &state.shell_layout, host)))
                     // Online the service reopens with everyone seated. A guest
                     // can leave before the host draws that first roster.
                     && (!host
@@ -1564,18 +1588,22 @@ fn reset_round(core: &mut LiveLanCapture) {
 /// opens it again at once and the guest joins it again once it is open. The
 /// original-style room returns to BB, and the desync route keeps its own
 /// return check.
-fn returns_to_room(core: &LiveLanCapture, frontend: &FrontendState) -> bool {
-    core.failure.is_none() && !frontend.native_shell_ui
+fn returns_to_room(
+    core: &LiveLanCapture,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+) -> bool {
+    core.failure.is_none() && !shell_layout.native_controls()
 }
 
 fn room_returned(
     core: &LiveLanCapture,
     frontend: &FrontendState,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     session: &MatchSession,
     rendered: PresentedShell,
 ) -> bool {
     rendered == PresentedShell::NetworkSetup
-        && setup_settled(frontend, core.host())
+        && setup_settled(frontend, shell_layout, core.host())
         && session
             .network_setup()
             .is_some_and(|launch| core.host() || launch.humans.len() == 2)
@@ -1594,11 +1622,16 @@ pub(super) fn online_lobby_settled(frontend: &FrontendState) -> bool {
             .is_some_and(|lobby| lobby.interactive())
 }
 
-pub(super) fn online_setup_settled(frontend: &FrontendState, host: bool) -> bool {
+pub(super) fn online_setup_settled(
+    frontend: &FrontendState,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+    host: bool,
+) -> bool {
     MoviesCapture::slide_settled(
         frontend,
         ShellSlideKind::NetworkSetup(crate::app::shell_network_setup::setup_dialog(
             frontend,
+            shell_layout,
             host,
             crate::ui::multiplayer_setup::SetupFlavor::Wol,
         )),

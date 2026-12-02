@@ -6,6 +6,7 @@
 //! and roster drags do.
 
 use super::*;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::session::{NetworkRowKind, PeerChoicesChange};
@@ -24,6 +25,7 @@ use anyhow::Context;
 /// (`grouped`), Bulk Seat Actions wherever the team bar shows.
 pub(super) fn combos(
     frontend: &FrontendState,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
     grouped: bool,
@@ -34,7 +36,7 @@ pub(super) fn combos(
     let Some(launch) = session.network_setup() else {
         return Vec::new();
     };
-    if !super::dialog(frontend, match_state).modern || !session.host() {
+    if !super::dialog(frontend, shell_layout, match_state).modern || !session.host() {
         return Vec::new();
     }
     let menu = |id, key, items: Vec<SetupChoice>| SetupCombo {
@@ -54,7 +56,7 @@ pub(super) fn combos(
         combos.push(menu(
             TEAM_MENU,
             TEAM_MENU_KEY,
-            team_items(frontend, maps, match_state, launch),
+            team_items(frontend, shell_layout, maps, match_state, launch),
         ));
     }
     if grouped
@@ -92,6 +94,7 @@ fn choice(value: i32, text: String, greyed: bool) -> SetupChoice {
 /// quick teams under their heading.
 fn team_items(
     frontend: &FrontendState,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
     launch: &SkirmishLaunchSession,
@@ -107,7 +110,7 @@ fn team_items(
             .then_some(ToolRefusal::Unavailable)
     });
     let mut tools = vec![(TeamTool::Starts, starts), (TeamTool::Colors, set)];
-    if super::dialog(frontend, match_state).wol() {
+    if super::dialog(frontend, shell_layout, match_state).wol() {
         tools.push((TeamTool::Balance, None));
     }
     let item = |(tool, refusal): (TeamTool, Option<ToolRefusal>)| {
@@ -246,6 +249,7 @@ fn plan_preset(
 pub(super) fn select(
     game_config: Option<&GameConfig>,
     frontend: &mut FrontendState,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &mut ProcessAssets,
@@ -263,13 +267,13 @@ pub(super) fn select(
                     process_assets,
                     false,
                 )? {
-                    options_edited(frontend, match_state)?;
+                    options_edited(frontend, shell_layout, match_state)?;
                 }
                 Ok(())
             }
             TeamTool::Colors => {
                 if super::teams::team_colors(frontend, match_state)? {
-                    options_edited(frontend, match_state)?;
+                    options_edited(frontend, shell_layout, match_state)?;
                 }
                 Ok(())
             }
@@ -277,10 +281,11 @@ pub(super) fn select(
                 super::teams::balance(&mut frontend.network_setup_protocol);
                 Ok(())
             }
-            TeamTool::Preset(preset) => apply_preset(frontend, match_state, preset),
+            TeamTool::Preset(preset) => apply_preset(frontend, shell_layout, match_state, preset),
         },
         SEAT_MENU => apply_seat_action(
             frontend,
+            shell_layout,
             match_state,
             SeatAction::from_code(value).context("unknown Bulk Seat Actions item")?,
         ),
@@ -290,9 +295,10 @@ pub(super) fn select(
 
 fn options_edited(
     frontend: &mut FrontendState,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
 ) -> anyhow::Result<()> {
-    actions::host_option_edited(frontend, match_state)?;
+    actions::host_option_edited(frontend, shell_layout, match_state)?;
     actions::queue(
         &mut frontend.network_setup_protocol,
         NetworkSetupRequest::PublishOptions,
@@ -304,6 +310,7 @@ fn options_edited(
 /// its team as the host's roster drag would move it.
 fn apply_preset(
     frontend: &mut FrontendState,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     preset: TeamPreset,
 ) -> anyhow::Result<()> {
@@ -327,7 +334,7 @@ fn apply_preset(
         if on.is_none_or(|on| on == team) {
             continue;
         }
-        match actions::put_on_team(frontend, match_state, row, team, false) {
+        match actions::put_on_team(frontend, shell_layout, match_state, row, team, false) {
             Ok(moved) => {
                 change.roster |= moved.roster;
                 change.options |= moved.options;
@@ -339,8 +346,8 @@ fn apply_preset(
         }
     }
     // Rows moved before a refused one are published too.
-    actions::host_option_edited(frontend, match_state)?;
-    super::service::publish_choices(frontend, match_state, change);
+    actions::host_option_edited(frontend, shell_layout, match_state)?;
+    super::service::publish_choices(frontend, shell_layout, match_state, change);
     refused
 }
 
@@ -349,6 +356,7 @@ fn apply_preset(
 /// drawn for each seat. Close all keeps two seats.
 fn apply_seat_action(
     frontend: &mut FrontendState,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     action: SeatAction,
 ) -> anyhow::Result<()> {
@@ -390,7 +398,7 @@ fn apply_seat_action(
         // Open seats, closed seats and AI rows hold no guest to kick.
         match_state.session.choose_network_row_kind(row, kind)?;
     }
-    if super::dialog(frontend, match_state).wol() {
+    if super::dialog(frontend, shell_layout, match_state).wol() {
         actions::queue(
             &mut frontend.network_setup_protocol,
             NetworkSetupRequest::Advertise,

@@ -2,6 +2,7 @@
 //! Existing source, staging, generation and UI owners decide what those bytes mean.
 use super::{LiveService, http};
 use crate::app::PlatformState;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::session::MatchSession;
@@ -13,6 +14,7 @@ use crate::app::shell_network_setup::{accept_network_map_source, set_network_map
 use crate::app::shell_wol::WolVisit;
 use crate::app::strings::Strings;
 use crate::map::source::{LoadedTransferAsset, TransferResource};
+use crate::ui::shell::controller::DialogController;
 use crate::util::time::{Duration, Instant};
 use anyhow::{Result, anyhow, ensure};
 use std::path::PathBuf;
@@ -173,6 +175,8 @@ pub(super) fn cancel(
 }
 pub(super) fn poll(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     platform: &PlatformState,
     config: &crate::app::config::Config,
@@ -186,6 +190,8 @@ pub(super) fn poll(
     if transfers
         .poll(
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             platform,
             config,
@@ -199,6 +205,8 @@ pub(super) fn poll(
     {
         transfers.fail(
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             &platform.window,
             match_state,
@@ -240,6 +248,8 @@ impl Transfers {
     fn fail(
         &mut self,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
         maps: &Maps,
         window: &crate::app::state::PlatformWindow,
         match_state: &MatchState,
@@ -265,6 +275,8 @@ impl Transfers {
                 crate::app::shell_network_setup::offer_missing_map(
                     window,
                     frontend,
+                    dialogs,
+                    shell_layout,
                     match_state,
                     name,
                     message,
@@ -278,6 +290,8 @@ impl Transfers {
                 );
                 super::notice(
                     frontend,
+                    dialogs,
+                    shell_layout,
                     maps,
                     window,
                     match_state,
@@ -324,6 +338,8 @@ impl Transfers {
     fn poll(
         &mut self,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
         maps: &Maps,
         platform: &PlatformState,
         config: &crate::app::config::Config,
@@ -376,6 +392,8 @@ impl Transfers {
         if let Some(resource) = self.next_resource.take() {
             self.begin_resource(
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 platform,
                 config,
@@ -460,6 +478,8 @@ impl Transfers {
     fn begin_resource(
         &mut self,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
         maps: &Maps,
         platform: &PlatformState,
         config: &crate::app::config::Config,
@@ -518,6 +538,8 @@ impl Transfers {
             if !host || self.lobby_holds(resource) {
                 return self.finish_resource(
                     frontend,
+                    dialogs,
+                    shell_layout,
                     maps,
                     &platform.window,
                     match_state,
@@ -622,6 +644,8 @@ impl Transfers {
     fn heard_available(
         &mut self,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
         maps: &Maps,
         window: &crate::app::state::PlatformWindow,
         match_state: &mut MatchState,
@@ -647,6 +671,8 @@ impl Transfers {
                 );
                 self.finish_resource(
                     frontend,
+                    dialogs,
+                    shell_layout,
                     maps,
                     window,
                     match_state,
@@ -662,6 +688,8 @@ impl Transfers {
     fn finish_resource(
         &mut self,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
         maps: &Maps,
         window: &crate::app::state::PlatformWindow,
         match_state: &mut MatchState,
@@ -690,6 +718,8 @@ impl Transfers {
         accept_network_map_source(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -708,6 +738,8 @@ impl Transfers {
     fn accept_download(
         &mut self,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
         maps: &mut Maps,
         platform: &PlatformState,
         config: &crate::app::config::Config,
@@ -732,6 +764,8 @@ impl Transfers {
         )?;
         self.finish_resource(
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             &platform.window,
             match_state,
@@ -751,6 +785,8 @@ impl Transfers {
     fn response(
         &mut self,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
         maps: &mut Maps,
         platform: &PlatformState,
         config: &crate::app::config::Config,
@@ -792,6 +828,8 @@ impl Transfers {
             }
             | http::Response::MapInstalled { loaded, .. } => self.accept_download(
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 platform,
                 config,
@@ -843,6 +881,8 @@ impl Transfers {
                     crate::app::shell_network_setup::offer_missing_map(
                         &platform.window,
                         frontend,
+                        dialogs,
+                        shell_layout,
                         match_state,
                         name,
                         message,
@@ -882,6 +922,8 @@ impl Transfers {
                     }
                     self.finish_resource(
                         frontend,
+                        dialogs,
+                        shell_layout,
                         maps,
                         &platform.window,
                         match_state,
@@ -940,6 +982,8 @@ impl Transfers {
 }
 pub(super) fn response(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &mut Maps,
     platform: &PlatformState,
     config: &crate::app::config::Config,
@@ -954,6 +998,8 @@ pub(super) fn response(
     if transfers
         .response(
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             platform,
             config,
@@ -968,6 +1014,8 @@ pub(super) fn response(
     {
         transfers.fail(
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             &platform.window,
             match_state,
@@ -980,6 +1028,8 @@ pub(super) fn response(
 }
 pub(super) fn available(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
@@ -996,6 +1046,8 @@ pub(super) fn available(
     if transfers
         .heard_available(
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             window,
             match_state,
@@ -1010,6 +1062,8 @@ pub(super) fn available(
     {
         transfers.fail(
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             window,
             match_state,

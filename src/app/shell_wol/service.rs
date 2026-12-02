@@ -17,6 +17,7 @@ use crate::app::persistence::wol_profile::{WolInfoFile, WolPersona};
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::app::{App, AppState};
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::modal::ShellBox;
 use crate::ui::wol_chat::WolChatLine;
 use crate::ui::wol_lobby::{WolChannel, WolMember, WolRoomSummary};
@@ -909,6 +910,8 @@ fn after_server_list(state: &mut AppState) {
     {
         super::login::open(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             state.config.game_config(),
             &state.process_assets,
             &state.renderer,
@@ -965,6 +968,8 @@ fn after_server_list(state: &mut AppState) {
     prepare_login_dialog(&mut state.frontend, state.config.game_config());
     super::login::open(
         &mut state.frontend,
+        &mut state.dialogs,
+        &state.shell_layout,
         state.config.game_config(),
         &state.process_assets,
         &state.renderer,
@@ -1050,6 +1055,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
         WolServiceEvent::Account(result) => {
             let step = super::login::account_answered(
                 &mut state.frontend,
+                &mut state.dialogs,
                 &state.renderer,
                 state.config.game_config(),
                 result,
@@ -1063,6 +1069,8 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
             let mut sounds = UiSounds::default();
             super::lobby::page_received(
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.platform,
                 &mut state.match_state,
@@ -1089,6 +1097,8 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
             let mut sounds = UiSounds::default();
             super::lobby::page_result(
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.platform,
                 &mut state.match_state,
@@ -1122,6 +1132,8 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
         } => {
             super::lobby::message_received(
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 state.config.game_config(),
                 &state.match_state,
@@ -1154,6 +1166,8 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
         } => {
             super::lobby::message_received(
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 state.config.game_config(),
                 &state.match_state,
@@ -1180,6 +1194,8 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
             let mut sounds = UiSounds::default();
             super::lobby::located(
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.platform,
                 &mut state.match_state,
@@ -1216,6 +1232,8 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
         WolServiceEvent::ChannelBan { name, banned } => {
             super::lobby::channel_ban(
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.match_state,
                 &state.process_assets,
@@ -1233,6 +1251,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
         WolServiceEvent::Ladder(records) => {
             super::buddies::ladder_received(
                 &mut state.frontend,
+                &mut state.dialogs,
                 &state.platform.window,
                 &state.strings,
                 &state.renderer,
@@ -1247,6 +1266,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
         WolServiceEvent::Buddies(result) => {
             super::buddies::buddy_list_received(
                 &mut state.frontend,
+                &mut state.dialogs,
                 &state.platform.window,
                 &state.strings,
                 &state.renderer,
@@ -1275,6 +1295,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
             if super::my_info::page_open(state.frontend.wol.as_ref()) {
                 super::my_info::locale_count(
                     &mut state.frontend,
+                    &mut state.dialogs,
                     state.config.game_config(),
                     &state.strings,
                     &state.renderer,
@@ -1283,6 +1304,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
             } else {
                 super::persona::locale_count(
                     &mut state.frontend,
+                    &mut state.dialogs,
                     &state.strings,
                     &state.renderer,
                     count,
@@ -1343,6 +1365,7 @@ pub(super) fn message_box(strings: &Strings, body: String, yes_no: bool) -> Shel
 /// welcome (the online visit's sign-in). False outside WOL.
 pub(super) fn show_text_box(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     window: &crate::app::state::PlatformWindow,
     strings: &Strings,
     body: &str,
@@ -1359,7 +1382,7 @@ pub(super) fn show_text_box(
         message,
         then: WolBoxThen::Welcome,
     };
-    frontend.shell_controller.reset_to(dialog);
+    dialogs.reset_to(dialog);
     window.request_redraw();
     true
 }
@@ -1392,17 +1415,14 @@ fn apply(state: &mut AppState, step: WolStep) {
                 WolPage::Backdrop { wait: Some(open) } => open.shell_box.body = wait.shell_box.body,
                 page => *page = WolPage::Backdrop { wait: Some(wait) },
             }
-            state
-                .frontend
-                .shell_controller
-                .reset_to(crate::ui::wol_shell::WAIT_DIALOG);
+            state.dialogs.reset_to(crate::ui::wol_shell::WAIT_DIALOG);
         }
         WolStep::Message { key, yes_no, then } => {
             let message = message_box(&state.strings, state.strings.text(key), yes_no);
             let dialog = message.dialog;
             let visit = state.frontend.wol.as_mut().expect("WOL visit");
             visit.page = WolPage::Message { message, then };
-            state.frontend.shell_controller.reset_to(dialog);
+            state.dialogs.reset_to(dialog);
         }
         WolStep::Leave(result) => {
             // -1 (the patch download) takes PrepareSession's 0x0052E817
@@ -1420,6 +1440,8 @@ fn apply(state: &mut AppState, step: WolStep) {
                 visit.page = WolPage::Backdrop { wait: None };
                 super::my_info::open(
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     state.config.game_config(),
                     &state.match_state,
                     &state.process_assets,
@@ -1433,6 +1455,8 @@ fn apply(state: &mut AppState, step: WolStep) {
         }
         WolStep::OpenLogin => super::login::open(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             state.config.game_config(),
             &state.process_assets,
             &state.renderer,
@@ -1584,7 +1608,11 @@ fn locale_decided(state: &mut AppState) {
         None if persona.locale != 0 => send_locale(&mut state.frontend, persona.locale),
         None => {
             flow.persona = Some(persona);
-            super::persona::open_locale_page(&mut state.frontend, &state.renderer);
+            super::persona::open_locale_page(
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.renderer,
+            );
             return;
         }
     }
@@ -1670,6 +1698,8 @@ fn connect_returned(state: &mut AppState) {
         {
             super::persona::open_auto_login_query(
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.process_assets,
                 &state.renderer,
             );

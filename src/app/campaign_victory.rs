@@ -362,7 +362,7 @@ impl App {
         }
         match victory.then {
             VictoryEnd::Shell => {
-                Self::destroy_current_shell_dialog(&mut state.frontend);
+                Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
                 state.frontend.shell_route = crate::app::shell_route::ShellRoute::MainMenu;
                 Self::resume_shell_after_match(state);
             }
@@ -379,12 +379,13 @@ impl App {
                     crate::ui::main_menu_dialogs::map_select_failure(&|key, fallback| {
                         state.strings.label(key, fallback)
                     });
-                Self::destroy_current_shell_dialog(&mut state.frontend);
+                Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
                 state.frontend.shell_route = crate::app::shell_route::ShellRoute::MainMenu;
                 Self::open_shell_message_box(
                     &state.platform.window,
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
                     &state.process_assets,
                     &state.settings,
                     shell_box,

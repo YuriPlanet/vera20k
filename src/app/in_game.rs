@@ -5,6 +5,7 @@ use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::session::SessionMode;
@@ -18,6 +19,7 @@ use crate::app::renderer_state::RendererState;
 use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
+use crate::ui::shell::controller::DialogController;
 
 impl App {
     /// Return the live Scenario cursor and header to the multiplayer shell.
@@ -157,6 +159,8 @@ impl App {
             &state.config,
             &state.renderer,
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &mut state.match_state,
             &state.process_assets,
             &state.strings,
@@ -440,6 +444,8 @@ impl App {
         renderer: &mut RendererState,
         diag: &DiagnosticsState,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
         maps: &mut Maps,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
@@ -459,6 +465,8 @@ impl App {
                 renderer,
                 diag,
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 match_state,
                 process_assets,
@@ -478,6 +486,8 @@ impl App {
             config,
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             match_state,
             process_assets,
             strings,
@@ -503,6 +513,8 @@ impl App {
         config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -527,6 +539,8 @@ impl App {
                 config,
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
                 match_state,
                 process_assets,
                 strings,
@@ -698,6 +712,8 @@ impl App {
         renderer: &RendererState,
         diag: &DiagnosticsState,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -715,6 +731,8 @@ impl App {
                 config,
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
                 match_state,
                 process_assets,
                 strings,
@@ -734,6 +752,8 @@ impl App {
                     renderer,
                     diag,
                     frontend,
+                    dialogs,
+                    shell_layout,
                     match_state,
                     process_assets,
                     strings,
@@ -754,6 +774,8 @@ impl App {
                     config,
                     renderer,
                     frontend,
+                    dialogs,
+                    shell_layout,
                     match_state,
                     process_assets,
                     strings,
@@ -773,6 +795,8 @@ impl App {
                     config,
                     renderer,
                     frontend,
+                    dialogs,
+                    shell_layout,
                     match_state,
                     process_assets,
                     strings,
@@ -820,6 +844,8 @@ impl App {
         renderer: &RendererState,
         diag: &DiagnosticsState,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -855,6 +881,8 @@ impl App {
                 config,
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
                 match_state,
                 process_assets,
                 strings,
@@ -898,6 +926,8 @@ impl App {
             config,
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             match_state,
             process_assets,
             strings,
@@ -1289,6 +1319,8 @@ impl App {
                 Self::open_score_page(
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &state.process_assets,
                     &state.strings,
                     model,
@@ -1304,6 +1336,8 @@ impl App {
                 Self::open_campaign_score_page(
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &state.process_assets,
                     &state.strings,
                     &mut state.audio,

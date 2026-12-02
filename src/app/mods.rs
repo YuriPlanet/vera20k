@@ -42,6 +42,7 @@ use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::strings::Strings;
 use crate::assets::asset_manager::MediaArchiveMode;
+use crate::ui::shell::controller::DialogController;
 use crate::util::ares_launch::AresSetting;
 use crate::util::config::PathsConfig;
 use crate::util::file_system;
@@ -838,6 +839,7 @@ pub(crate) fn poll<R>(
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    dialogs: &mut DialogController,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -881,6 +883,7 @@ pub(crate) fn poll<R>(
             &platform.window,
             renderer,
             frontend,
+            dialogs,
             process_assets,
             strings,
             settings,

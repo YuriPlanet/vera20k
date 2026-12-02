@@ -45,6 +45,7 @@ use crate::app::strings::Strings;
 use crate::app::types::{CursorFeedbackKind, CursorId};
 use crate::app::ui_sound::UiSounds;
 use crate::render::radar::NativeRadarInputTarget;
+use crate::ui::shell::controller::DialogController;
 use winit::event::MouseButton;
 
 /// An action `RadarClass::Action` keeps. Its keep table (`0x00653F04`,
@@ -558,6 +559,7 @@ pub(crate) fn finish_order_press(
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -594,6 +596,7 @@ pub(crate) fn finish_order_press(
         renderer,
         diag,
         frontend,
+        dialogs,
         match_state,
         strings,
         sounds,

@@ -14,6 +14,7 @@ use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, Material};
 use crate::render::shell_paint;
 use crate::ui::lan_shell::LanChatLine;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::geom::{RectPx, ShellScale};
 use crate::ui::shell::modal::{WolPageLayout, WolPageReceivedLayout};
@@ -74,6 +75,7 @@ fn paint_widget_box(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     dialog: DialogResourceId,
@@ -82,7 +84,7 @@ fn paint_widget_box(
     rows_of: &dyn Fn(i32) -> Option<HostRows>,
 ) -> WolLobbyPaint {
     let mut paint = paint_box(frontend, match_state, rect);
-    let c = &frontend.shell_controller;
+    let c = dialogs;
     let Some(root) = c.root_in(dialog) else {
         return paint;
     };
@@ -97,6 +99,7 @@ fn paint_widget_box(
             ime,
             bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             c.gui(),
@@ -122,6 +125,7 @@ fn paint_surrender_box(
     ime: &ImeState,
     renderer: &RendererState,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
 ) -> WolLobbyPaint {
@@ -164,6 +168,7 @@ fn paint_surrender_box(
             ime,
             &renderer.bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             gui,
@@ -181,6 +186,7 @@ pub(crate) fn paint_wol_page_dialog(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     page: &WolPageDialog,
@@ -192,6 +198,7 @@ pub(crate) fn paint_wol_page_dialog(
         ime,
         bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         PAGE_DIALOG,
@@ -207,6 +214,7 @@ pub(crate) fn paint_wol_page_received(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     received: &WolPageReceived,
@@ -218,6 +226,7 @@ pub(crate) fn paint_wol_page_received(
         ime,
         bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         RECEIVED_DIALOG,
@@ -234,6 +243,7 @@ pub(crate) fn paint_wol_add_buddy(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     layout: &crate::ui::shell::modal::WolAddBuddyLayout,
@@ -243,6 +253,7 @@ pub(crate) fn paint_wol_add_buddy(
         ime,
         bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         dialog,
@@ -260,6 +271,7 @@ pub(crate) fn paint_wol_verify(
     ime: &ImeState,
     renderer: &RendererState,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     verify: &crate::ui::wol_verify::WolVerifyDialog,
@@ -284,6 +296,7 @@ pub(crate) fn paint_wol_verify(
             ime,
             &renderer.bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             Some(atlas),
@@ -339,6 +352,7 @@ pub(crate) fn paint_wol_verify(
                         ime,
                         &renderer.bit_font,
                         frontend,
+                        dialogs,
                         match_state,
                         strings,
                         gui,
@@ -374,6 +388,7 @@ pub(crate) fn surrender_draw(
     ime: &ImeState,
     renderer: &RendererState,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
 ) -> (
@@ -393,7 +408,7 @@ pub(crate) fn surrender_draw(
     let frame_raster = renderer
         .bit_font
         .set_raster(raster.unwrap_or(crate::render::bit_font::TextRaster::NATIVE));
-    let paint = paint_surrender_box(ime, renderer, frontend, match_state, strings);
+    let paint = paint_surrender_box(ime, renderer, frontend, dialogs, match_state, strings);
     renderer.bit_font.set_raster(frame_raster);
     let batch = &renderer.batch_renderer;
     let gpu = &renderer.gpu;

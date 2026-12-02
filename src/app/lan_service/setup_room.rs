@@ -1,6 +1,7 @@
 //! The setup room's liveness and requests: setup leases, presence announcements,
 //! queued setup requests, host timing and the player-row projection.
 
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
@@ -11,6 +12,7 @@ use crate::net::global::GlobalDestination;
 use crate::net::lan_messages::LanMessage;
 use crate::net::lan_messages::LanNamedMessage;
 use crate::net::lan_messages::LanPayload;
+use crate::ui::shell::controller::DialogController;
 use std::net::SocketAddrV4;
 
 use super::{
@@ -558,6 +560,8 @@ pub(crate) fn prepare_host_timing(
 pub(super) fn observe_participant(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -580,6 +584,8 @@ pub(super) fn observe_participant(
     project_players(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -591,6 +597,8 @@ pub(super) fn observe_participant(
 pub(super) fn project_players(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -632,6 +640,8 @@ pub(super) fn project_players(
     super::shell_lan::service_event(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,

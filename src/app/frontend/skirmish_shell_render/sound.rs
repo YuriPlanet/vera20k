@@ -7,6 +7,7 @@
 use super::gui_paint::{ButtonArt, GuiStyle};
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::sound::DIALOG;
 use crate::app::match_runtime::state::MatchState;
@@ -15,6 +16,7 @@ use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::sound;
 
 pub(crate) fn render_sound_shell<R>(
@@ -23,6 +25,8 @@ pub(crate) fn render_sound_shell<R>(
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    dialogs: &DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -36,6 +40,8 @@ pub(crate) fn render_sound_shell<R>(
         platform,
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         match_state,
         strings,
         settings,
@@ -57,6 +63,7 @@ pub(crate) fn render_sound_shell<R>(
                 ime,
                 bit_font,
                 frontend,
+                dialogs,
                 match_state,
                 strings,
                 ui,
@@ -71,6 +78,7 @@ pub(crate) fn render_sound_shell<R>(
         frontend,
         movie_player,
         movies,
+        shell_layout,
         match_state,
         settings,
         saved_games,

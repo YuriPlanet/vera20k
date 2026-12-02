@@ -13,6 +13,7 @@ use super::in_game_shell::{
 use super::preview::{build_preview_surface_instance, ensure_map_preview_texture};
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
@@ -26,6 +27,7 @@ use crate::render::hud_paint::Material;
 use crate::render::movie_backdrop::WidePage;
 use crate::ui::campaign_score_shell::campaign_score_background_rect;
 use crate::ui::coop_score_shell::*;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::RectPx;
 
 /// SCRBK's place on the 800x600 page.
@@ -36,6 +38,8 @@ pub(crate) fn render_coop_score<R>(
     config: &crate::app::config::Config,
     renderer: &mut RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &mut Maps,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -56,8 +60,15 @@ pub(crate) fn render_coop_score<R>(
     let Some(view) = crate::app::cooperative_round::view(frontend, match_state, strings) else {
         return Ok(false);
     };
-    crate::app::input::coop_score::update_geometry(renderer, frontend, match_state, strings);
-    let layout = crate::app::input::coop_score::layout(&renderer.gpu, frontend.wide_menus);
+    crate::app::input::coop_score::update_geometry(
+        renderer,
+        frontend,
+        dialogs,
+        shell_layout,
+        match_state,
+        strings,
+    );
+    let layout = crate::app::input::coop_score::layout(&renderer.gpu, shell_layout.wide());
     let scale = layout.page.scale;
     let (width, height) = (
         renderer.render_width(&frontend.screen),
@@ -86,7 +97,7 @@ pub(crate) fn render_coop_score<R>(
         None => frontend.skirmish_preview_texture = None,
     }
     let shown = |id: u16| can_continue || !hidden_on_final_mission(id);
-    let controller = &frontend.shell_controller;
+    let controller = &*dialogs;
     let hovered = crate::ui::shell::menu_page::hovered_id(controller, COOP_SCORE_PAGE.dialog);
     let status = hovered
         .and_then(help_key)
@@ -254,6 +265,7 @@ pub(crate) fn render_coop_score<R>(
             &platform.ime,
             &renderer.bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             atlas,
@@ -296,6 +308,7 @@ pub(crate) fn render_coop_score<R>(
             &platform.ime,
             &renderer.bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             controller.gui(),
@@ -313,6 +326,7 @@ pub(crate) fn render_coop_score<R>(
         frontend,
         movie_player,
         movies,
+        shell_layout,
         match_state,
         settings,
         saved_games,

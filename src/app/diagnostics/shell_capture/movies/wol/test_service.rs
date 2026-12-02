@@ -23,6 +23,8 @@ impl WolCapture {
         let view = setup_view(
             &state.renderer,
             &state.frontend,
+            &state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.match_state,
             &state.process_assets,
@@ -126,6 +128,8 @@ impl WolCapture {
                     setup_view(
                         &state.renderer,
                         &state.frontend,
+                        &state.dialogs,
+                        &state.shell_layout,
                         &state.maps,
                         &state.match_state,
                         &state.process_assets,
@@ -192,6 +196,8 @@ impl WolCapture {
                 let listed: Vec<_> = setup_view(
                     &state.renderer,
                     &state.frontend,
+                    &state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &state.match_state,
                     &state.process_assets,
@@ -224,6 +230,8 @@ impl WolCapture {
                     &setup_view(
                         &state.renderer,
                         &state.frontend,
+                        &state.dialogs,
+                        &state.shell_layout,
                         &state.maps,
                         &state.match_state,
                         &state.process_assets,
@@ -268,6 +276,8 @@ impl WolCapture {
                     &setup_view(
                         &state.renderer,
                         &state.frontend,
+                        &state.dialogs,
+                        &state.shell_layout,
                         &state.maps,
                         &state.match_state,
                         &state.process_assets,
@@ -301,6 +311,8 @@ impl WolCapture {
                     &state.config,
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &mut state.match_state,
                     &state.process_assets,
@@ -343,6 +355,8 @@ impl WolCapture {
                 let view = setup_view(
                     &state.renderer,
                     &state.frontend,
+                    &state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &state.match_state,
                     &state.process_assets,
@@ -358,6 +372,8 @@ impl WolCapture {
                 let rect = crate::app::input::multiplayer_setup::layout(
                     &state.renderer,
                     &state.frontend,
+                    &state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &state.match_state,
                     &state.process_assets,
@@ -468,6 +484,8 @@ impl WolCapture {
         let view = setup_view(
             &state.renderer,
             &state.frontend,
+            &state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.match_state,
             &state.process_assets,
@@ -495,6 +513,8 @@ impl WolCapture {
         let view = setup_view(
             &state.renderer,
             &state.frontend,
+            &state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.match_state,
             &state.process_assets,
@@ -559,6 +579,7 @@ impl WolCapture {
                     &state.config,
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
                     &mut state.maps,
                     &state.match_state,
                     &mut state.process_assets,
@@ -612,6 +633,8 @@ impl WolCapture {
         let view = setup_view(
             &state.renderer,
             &state.frontend,
+            &state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.match_state,
             &state.process_assets,

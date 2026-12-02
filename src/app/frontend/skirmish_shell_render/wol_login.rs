@@ -15,6 +15,7 @@ use crate::app::strings::Strings;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, Material};
 use crate::render::shell_paint;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::ShellScale;
 use crate::ui::shell::modal::WolAccountFormLayout;
 use crate::ui::wol_account::{
@@ -31,12 +32,13 @@ pub(crate) fn paint_wol_login_children(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     login: &WolLoginState,
     layout: &WolLoginLayout,
 ) -> HudPaint {
-    let ui = &frontend.shell_controller;
+    let ui = dialogs;
     let (gui, Some(root), Some(atlas)) = (
         ui.gui(),
         ui.root_in(DIALOG),
@@ -87,6 +89,7 @@ pub(crate) fn paint_wol_login_children(
             ime,
             bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             gui,
@@ -106,6 +109,7 @@ pub(crate) fn paint_wol_login_children(
             ime,
             bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             gui,
@@ -129,6 +133,7 @@ pub(crate) fn paint_wol_login_children(
             ime,
             bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             Some(atlas),
@@ -148,6 +153,7 @@ pub(crate) fn paint_wol_account_form(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     form: &WolAccountForm,
@@ -155,7 +161,7 @@ pub(crate) fn paint_wol_account_form(
     scale: ShellScale,
 ) -> WolLobbyPaint {
     let mut paint = WolLobbyPaint::default();
-    let ui = &frontend.shell_controller;
+    let ui = dialogs;
     let (Some(atlas), Some(root)) = (frontend.skirmish_shell_chrome.as_ref(), ui.root_in(POPUP))
     else {
         return paint;
@@ -198,6 +204,7 @@ pub(crate) fn paint_wol_account_form(
         ime,
         bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         ui.gui(),

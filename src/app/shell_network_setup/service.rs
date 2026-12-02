@@ -2,6 +2,7 @@
 //! share these shell boundaries; this owner applies admission and UI effects.
 
 use super::*;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::session::MatchSession;
@@ -15,6 +16,7 @@ use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::skirmish_launch::{LaunchTeam, SkirmishLaunchSession, SkirmishLocalSlot};
 use crate::ui::lan_shell::LanChatLine;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::modal::ShellBox;
 use crate::util::config::GameConfig;
 use crate::util::time::Instant;
@@ -118,7 +120,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             && state.frontend.network_setup_protocol.is_some(),
         "no network setup is active"
     );
-    let dialog = super::dialog(&state.frontend, &state.match_state);
+    let dialog = super::dialog(&state.frontend, &state.shell_layout, &state.match_state);
     if super::external(state.frontend.network_setup_protocol.as_ref())
         && !dialog.wol()
         && matches!(
@@ -173,6 +175,8 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             tell_joined(
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.match_state,
                 &state.process_assets,
@@ -216,6 +220,8 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 super::cooperative::guest_joined(
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &mut state.match_state,
                     &state.process_assets,
@@ -261,6 +267,8 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             tell_joined(
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.match_state,
                 &state.process_assets,
@@ -292,6 +300,8 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 super::cooperative::guest_joined(
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &mut state.match_state,
                     &state.process_assets,
@@ -318,6 +328,8 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 tell_room(
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &state.match_state,
                     &state.process_assets,
@@ -382,20 +394,32 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                     .admit_network_team(index, &mut choices, &mut observer);
             let mut change = accept_peer_choices(
                 &state.frontend,
+                &state.shell_layout,
                 &mut state.match_state,
                 index,
                 choices,
                 observer,
             )?;
             change.options |= refused;
-            publish_choices(&mut state.frontend, &state.match_state, change);
+            publish_choices(
+                &mut state.frontend,
+                &state.shell_layout,
+                &state.match_state,
+                change,
+            );
         }
         NetworkSetupEvent::Teams(moves) => {
             // Moves made before one fails still publish.
             let mut change = PeerChoicesChange::default();
             let mut result = Ok(());
             for (index, team) in moves {
-                match move_team(&state.frontend, &mut state.match_state, index, team) {
+                match move_team(
+                    &state.frontend,
+                    &state.shell_layout,
+                    &mut state.match_state,
+                    index,
+                    team,
+                ) {
                     Ok(moved) => {
                         change.roster |= moved.roster;
                         change.options |= moved.options;
@@ -406,7 +430,12 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                     }
                 }
             }
-            publish_choices(&mut state.frontend, &state.match_state, change);
+            publish_choices(
+                &mut state.frontend,
+                &state.shell_layout,
+                &state.match_state,
+                change,
+            );
             result?;
         }
         NetworkSetupEvent::PlayerReady { index, accepted } => {
@@ -457,6 +486,8 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 super::chat_notice(
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &state.match_state,
                     &state.process_assets,
@@ -508,6 +539,8 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             campaign_room::report_local_files(
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &mut state.match_state,
                 &state.process_assets,
@@ -633,6 +666,8 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 tell_moved(
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &state.match_state,
                     &state.process_assets,
@@ -654,6 +689,8 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 apply_local_map_admission(
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &mut state.match_state,
                     &state.process_assets,
@@ -757,6 +794,8 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 crate::app::shell_lan::append_room_chat(
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &state.match_state,
                     &state.process_assets,
@@ -889,7 +928,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                     .clear_network_cooperative_partners();
             }
             // LAN Type 10 (0x005E10F2..0x005E1114) keeps its silent native exit.
-            let notice = !state.frontend.native_shell_ui;
+            let notice = !state.shell_layout.native_controls();
             App::leave_shell_dialog(
                 state,
                 shell_transition::ShellSlideKind::NetworkSetup(dialog),
@@ -901,6 +940,8 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                         crate::app::shell_lan::report_error(
                             &state.renderer,
                             &mut state.frontend,
+                            &mut state.dialogs,
+                            &state.shell_layout,
                             &state.maps,
                             &state.match_state,
                             &state.process_assets,
@@ -924,6 +965,8 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             crate::app::shell_lan::report_error(
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.match_state,
                 &state.process_assets,
@@ -945,7 +988,13 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             );
         }
         NetworkSetupEvent::GameStarted { users, pings } => {
-            super::wol::game_started(&mut state.frontend, &mut state.match_state, users, pings)?;
+            super::wol::game_started(
+                &mut state.frontend,
+                &mut state.dialogs,
+                &mut state.match_state,
+                users,
+                pings,
+            )?;
         }
         NetworkSetupEvent::VerifyStarted { pairs } => {
             if pairs {
@@ -967,13 +1016,14 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
 /// such check.
 fn accept_peer_choices(
     frontend: &FrontendState,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     index: usize,
     mut choices: SkirmishLocalSlot,
     observer: bool,
 ) -> anyhow::Result<PeerChoicesChange> {
     super::bans::admit_slot(frontend, match_state, &mut choices);
-    if !super::dialog(frontend, match_state).wol() {
+    if !super::dialog(frontend, shell_layout, match_state).wol() {
         return match_state
             .session
             .accept_lan_peer_choices(index, choices, observer);
@@ -993,11 +1043,19 @@ fn accept_peer_choices(
 /// `/balance`'s move of participant `index` to `team`.
 fn move_team(
     frontend: &FrontendState,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     index: usize,
     team: u8,
 ) -> anyhow::Result<PeerChoicesChange> {
-    move_player(frontend, match_state, index, LaunchTeam::Team(team), false)
+    move_player(
+        frontend,
+        shell_layout,
+        match_state,
+        index,
+        LaunchTeam::Team(team),
+        false,
+    )
 }
 
 /// The host moves participant `index` to `team`, and to the spectators or
@@ -1007,6 +1065,7 @@ fn move_team(
 /// and row lists move players through it.
 pub(super) fn move_player(
     frontend: &FrontendState,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     index: usize,
     team: LaunchTeam,
@@ -1022,7 +1081,14 @@ pub(super) fn move_player(
         .ok_or_else(|| anyhow::anyhow!("unknown participant"))?;
     let mut choices = human.slot.clone();
     choices.team = team;
-    place_player(frontend, match_state, index, choices, observer)
+    place_player(
+        frontend,
+        shell_layout,
+        match_state,
+        index,
+        choices,
+        observer,
+    )
 }
 
 /// VERA's host sets a player's whole row: a guest's as the guest's own
@@ -1030,6 +1096,7 @@ pub(super) fn move_player(
 /// its own, watching or playing again as a guest would.
 pub(super) fn place_player(
     frontend: &FrontendState,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     index: usize,
     choices: SkirmishLocalSlot,
@@ -1044,7 +1111,14 @@ pub(super) fn place_player(
         .get(index)
         .ok_or_else(|| anyhow::anyhow!("unknown participant"))?;
     if index != launch.local_player_index {
-        return accept_peer_choices(frontend, match_state, index, choices, observer);
+        return accept_peer_choices(
+            frontend,
+            shell_layout,
+            match_state,
+            index,
+            choices,
+            observer,
+        );
     }
     if observer != human.is_observer() {
         return match_state.session.move_network_host(choices, observer);
@@ -1064,10 +1138,11 @@ pub(super) fn place_player(
 /// LAN room has no advertisement.
 pub(super) fn publish_choices(
     frontend: &mut FrontendState,
+    shell_layout: &ShellLayout,
     match_state: &MatchState,
     change: PeerChoicesChange,
 ) {
-    let wol = super::dialog(frontend, match_state).wol();
+    let wol = super::dialog(frontend, shell_layout, match_state).wol();
     let protocol = frontend
         .network_setup_protocol
         .as_mut()
@@ -1092,6 +1167,8 @@ pub(super) fn publish_choices(
 fn tell_moved(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -1160,6 +1237,8 @@ fn tell_moved(
     crate::app::shell_lan::append_room_chat(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -1177,6 +1256,8 @@ fn tell_moved(
 pub(super) fn tell_room(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -1192,6 +1273,8 @@ pub(super) fn tell_room(
     crate::app::shell_lan::append_room_chat(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -1207,6 +1290,8 @@ pub(super) fn tell_room(
 fn tell_joined(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -1223,6 +1308,8 @@ fn tell_joined(
         tell_room(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -1317,8 +1404,7 @@ fn fail_go_handoff_with_notice(state: &mut AppState, label: &str, fallback: &str
     protocol.return_after_notice = true;
     protocol.lan_go = Some(LanGoWait::Failed);
     state
-        .frontend
-        .shell_controller
+        .dialogs
         .push(crate::ui::shell::descriptor::DialogResourceId(0xCE));
 }
 
@@ -1423,6 +1509,8 @@ pub(super) fn install_received_preview_image(
 fn apply_local_map_admission(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -1460,6 +1548,8 @@ fn apply_local_map_admission(
         crate::app::shell_lan::append_room_chat(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -1491,6 +1581,8 @@ pub(crate) fn set_network_map_progress(
 pub(crate) fn accept_network_map_source(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -1509,6 +1601,8 @@ pub(crate) fn accept_network_map_source(
     apply_local_map_admission(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -1558,7 +1652,7 @@ fn finish_go(state: &mut AppState) -> anyhow::Result<()> {
     }
     App::leave_shell_dialog_for_network_start(
         state,
-        super::dialog(&state.frontend, &state.match_state),
+        super::dialog(&state.frontend, &state.shell_layout, &state.match_state),
         seed,
     );
     Ok(())
@@ -1649,6 +1743,8 @@ pub(crate) fn poll(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -1657,16 +1753,20 @@ pub(crate) fn poll(
     auto_accept(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
         strings,
     );
-    seat_queue(frontend, match_state);
+    seat_queue(frontend, shell_layout, match_state);
     point_out_briefing(
         config,
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -1676,7 +1776,7 @@ pub(crate) fn poll(
     // A direct spawn's LAN service renews setup leases and waits for its
     // peers before GO; keep the frame loop servicing it.
     let direct = (super::external(frontend.network_setup_protocol.as_ref())
-        && !super::dialog(frontend, match_state).wol())
+        && !super::dialog(frontend, shell_layout, match_state).wol())
     .then(|| Instant::now() + std::time::Duration::from_millis(16));
     go.into_iter().chain(direct).min()
 }
@@ -1688,12 +1788,14 @@ pub(crate) fn poll(
 fn auto_accept(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
 ) {
-    let dialog = super::dialog(frontend, match_state);
+    let dialog = super::dialog(frontend, shell_layout, match_state);
     if !dialog.modern
         || dialog.host
         || super::quick_match(frontend.network_setup_protocol.as_ref())
@@ -1709,6 +1811,8 @@ fn auto_accept(
     if let Err(error) = super::actions::accept(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -1724,7 +1828,11 @@ fn auto_accept(
 /// set. A seat frees when a
 /// player leaves or starts watching, or the host adds a seat or takes an AI
 /// out.
-fn seat_queue(frontend: &mut FrontendState, match_state: &mut MatchState) {
+fn seat_queue(
+    frontend: &mut FrontendState,
+    shell_layout: &ShellLayout,
+    match_state: &mut MatchState,
+) {
     if super::start_phase(frontend.network_setup_protocol.as_ref()).in_progress()
         || frontend
             .network_setup_protocol
@@ -1741,7 +1849,14 @@ fn seat_queue(frontend: &mut FrontendState, match_state: &mut MatchState) {
             break;
         }
         seated.push(index);
-        match move_player(frontend, match_state, index, LaunchTeam::None, false) {
+        match move_player(
+            frontend,
+            shell_layout,
+            match_state,
+            index,
+            LaunchTeam::None,
+            false,
+        ) {
             Ok(moved) => {
                 change.roster |= moved.roster;
                 change.options |= moved.options;
@@ -1753,7 +1868,7 @@ fn seat_queue(frontend: &mut FrontendState, match_state: &mut MatchState) {
         }
     }
     if change != PeerChoicesChange::default() {
-        publish_choices(frontend, match_state, change);
+        publish_choices(frontend, shell_layout, match_state, change);
     }
 }
 
@@ -1769,13 +1884,15 @@ fn point_out_briefing(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
 ) {
     if frontend.shell_route != ShellRoute::NetworkSetup
-        || !super::dialog(frontend, match_state).modern
+        || !super::dialog(frontend, shell_layout, match_state).modern
         || super::quick_match(frontend.network_setup_protocol.as_ref())
         || super::external(frontend.network_setup_protocol.as_ref())
         || frontend.network_setup_protocol.is_none()
@@ -1799,6 +1916,8 @@ fn point_out_briefing(
     crate::app::shell_lan::append_room_chat(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,

@@ -828,6 +828,8 @@ impl LanCapture {
         &mut self,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        dialogs: &crate::ui::shell::controller::DialogController,
+        shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
         maps: &Maps,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
@@ -861,6 +863,8 @@ impl LanCapture {
         let view = setup::view(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -931,6 +935,8 @@ impl LanCapture {
         let view = setup::view(
             &state.renderer,
             &state.frontend,
+            &state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.match_state,
             &state.process_assets,
@@ -1177,7 +1183,7 @@ impl LanCapture {
                     "BB acquired a competing setup"
                 );
                 let name = self.human(!self.target.guest())?.name;
-                let rect = lobby::layout(&state.renderer.gpu, state.frontend.wide_menus)
+                let rect = lobby::layout(&state.renderer.gpu, state.shell_layout.wide())
                     .rect(crate::ui::lan_shell::NAME)
                     .unwrap_or_default();
                 lobby_click(state, rect);
@@ -1198,7 +1204,7 @@ impl LanCapture {
                             .multiplayer_shell_runtime
                             .lan_create_observer())
                 {
-                    let rect = lobby::layout(&state.renderer.gpu, state.frontend.wide_menus)
+                    let rect = lobby::layout(&state.renderer.gpu, state.shell_layout.wide())
                         .rect(crate::ui::lan_shell::OBSERVER_TOGGLE)
                         .unwrap_or_default();
                     lobby_click(state, rect);
@@ -1208,7 +1214,7 @@ impl LanCapture {
                             .multiplayer_shell_runtime
                             .lan_create_observer()
                     {
-                        let rect = lobby::layout(&state.renderer.gpu, state.frontend.wide_menus)
+                        let rect = lobby::layout(&state.renderer.gpu, state.shell_layout.wide())
                             .rect(crate::ui::lan_shell::OBSERVER_TOGGLE)
                             .unwrap_or_default();
                         lobby_click(state, rect);
@@ -1228,7 +1234,7 @@ impl LanCapture {
                         self.phase = LanPhase::MainReturn;
                     }
                     LanTarget::Chat => {
-                        let rect = lobby::layout(&state.renderer.gpu, state.frontend.wide_menus)
+                        let rect = lobby::layout(&state.renderer.gpu, state.shell_layout.wide())
                             .rect(crate::ui::lan_shell::CHAT)
                             .unwrap_or_default();
                         lobby_click(state, rect);
@@ -1247,6 +1253,8 @@ impl LanCapture {
                         lobby::append_chat(
                             &state.renderer,
                             &mut state.frontend,
+                            &mut state.dialogs,
+                            &state.shell_layout,
                             &state.maps,
                             &state.match_state,
                             &state.process_assets,
@@ -1276,6 +1284,8 @@ impl LanCapture {
                         lobby::service_event(
                             &state.renderer,
                             &mut state.frontend,
+                            &mut state.dialogs,
+                            &state.shell_layout,
                             &state.maps,
                             &mut state.match_state,
                             &state.process_assets,
@@ -1295,8 +1305,7 @@ impl LanCapture {
                             sounds,
                         );
                         // The second row: 26 pixels down at 800x600.
-                        let layout =
-                            lobby::layout(&state.renderer.gpu, state.frontend.wide_menus);
+                        let layout = lobby::layout(&state.renderer.gpu, state.shell_layout.wide());
                         let rect = layout.rect(crate::ui::lan_shell::GAMES).unwrap_or_default();
                         let down = (26.0 * layout.page.scale.factor()).round() as i32;
                         lobby_click(state, RectPx::new(rect.x + 8, rect.y + down, 4, 4));
@@ -1304,6 +1313,8 @@ impl LanCapture {
                         lobby::service_event(
                             &state.renderer,
                             &mut state.frontend,
+                            &mut state.dialogs,
+                            &state.shell_layout,
                             &state.maps,
                             &mut state.match_state,
                             &state.process_assets,
@@ -1389,6 +1400,8 @@ impl LanCapture {
                     lobby::service_event(
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &state.maps,
                         &mut state.match_state,
                         &state.process_assets,
@@ -1499,7 +1512,7 @@ impl LanCapture {
             }
             LanPhase::Host
                 if rendered == PresentedShell::NetworkSetup
-                    && setup_settled(&state.frontend, true) =>
+                    && setup_settled(&state.frontend, &state.shell_layout, true) =>
             {
                 self.event(frame, "BC steady");
                 if self.target.host_observer() {
@@ -1559,6 +1572,8 @@ impl LanCapture {
                         let layout = setup_input::layout(
                             &state.renderer,
                             &state.frontend,
+                            &state.dialogs,
+                            &state.shell_layout,
                             &state.maps,
                             &state.match_state,
                             &state.process_assets,
@@ -1635,6 +1650,7 @@ impl LanCapture {
                             crate::app::shell_network_setup::commit_map_selection(
                                 state.config.game_config(),
                                 &mut state.frontend,
+                                &state.shell_layout,
                                 &state.maps,
                                 &mut state.match_state,
                                 &state.process_assets,
@@ -1759,6 +1775,8 @@ impl LanCapture {
                             let view = setup::view(
                                 &state.renderer,
                                 &state.frontend,
+                                &state.dialogs,
+                                &state.shell_layout,
                                 &state.maps,
                                 &state.match_state,
                                 &state.process_assets,
@@ -1896,12 +1914,14 @@ impl LanCapture {
             }
             LanPhase::SettingsControl(step)
                 if rendered == PresentedShell::NetworkSetup
-                    && setup_settled(&state.frontend, true) =>
+                    && setup_settled(&state.frontend, &state.shell_layout, true) =>
             {
                 use crate::ui::multiplayer_setup::{CREDITS, SPEED, SetupColumn, UNITS};
                 let view = setup::view(
                     &state.renderer,
                     &state.frontend,
+                    &state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &state.match_state,
                     &state.process_assets,
@@ -1911,6 +1931,8 @@ impl LanCapture {
                 let layout = setup_input::layout(
                     &state.renderer,
                     &state.frontend,
+                    &state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &state.match_state,
                     &state.process_assets,
@@ -1993,8 +2015,13 @@ impl LanCapture {
                         );
                         setup_click(state, arrow);
                         ensure!(
-                            setup_input::open_list(&state.frontend, &state.match_state)
-                                .map(|(id, _)| id)
+                            setup_input::open_list(
+                                &state.frontend,
+                                &state.dialogs,
+                                &state.shell_layout,
+                                &state.match_state
+                            )
+                            .map(|(id, _)| id)
                                 == Some(control),
                             "actual combo arrow did not open its popup"
                         );
@@ -2057,7 +2084,7 @@ impl LanCapture {
                         "trackbar did not change canonical options"
                     );
                     ensure!(
-                        !setup_input::slider_held(&state.frontend.shell_controller),
+                        !setup_input::slider_held(&state.dialogs),
                         "trackbar capture survived mouse release"
                     );
                     ensure!(
@@ -2089,6 +2116,8 @@ impl LanCapture {
                     ensure!(
                         crate::app::input::multiplayer_setup::chat_text(
                             &state.frontend,
+                            &state.dialogs,
+                            &state.shell_layout,
                             &state.match_state
                         )
                         .is_empty(),
@@ -2114,13 +2143,20 @@ impl LanCapture {
                 let view = setup::view(
                     &state.renderer,
                     &state.frontend,
+                    &state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &state.match_state,
                     &state.process_assets,
                     &state.strings,
                 )
                 .context("presented settings popup")?;
-                let open = setup_input::open_list(&state.frontend, &state.match_state);
+                let open = setup_input::open_list(
+                    &state.frontend,
+                    &state.dialogs,
+                    &state.shell_layout,
+                    &state.match_state,
+                );
                 ensure!(
                     open.map(|(id, _)| id) == Some(control),
                     "settings popup changed before presentation"
@@ -2136,7 +2172,13 @@ impl LanCapture {
                 let row_rect = popup.row_rect(index).context("visible popup choice")?;
                 setup_click(state, row_rect);
                 ensure!(
-                    setup_input::open_list(&state.frontend, &state.match_state).is_none(),
+                    setup_input::open_list(
+                        &state.frontend,
+                        &state.dialogs,
+                        &state.shell_layout,
+                        &state.match_state
+                    )
+                    .is_none(),
                     "choice click did not close popup"
                 );
                 let (column, row) =
@@ -2201,7 +2243,7 @@ impl LanCapture {
             }
             LanPhase::Guest
                 if rendered == PresentedShell::NetworkSetup
-                    && setup_settled(&state.frontend, false) =>
+                    && setup_settled(&state.frontend, &state.shell_layout, false) =>
             {
                 self.assert_guest_order(&state.match_state.session, false)?;
                 ensure!(
@@ -2251,6 +2293,8 @@ impl LanCapture {
                         setup::view(
                             &state.renderer,
                             &state.frontend,
+                            &state.dialogs,
+                            &state.shell_layout,
                             &state.maps,
                             &state.match_state,
                             &state.process_assets,
@@ -2268,7 +2312,7 @@ impl LanCapture {
                     self.phase = LanPhase::Configured;
                 }
             }
-            LanPhase::Configured if setup_settled(&state.frontend, false) => match self.target {
+            LanPhase::Configured if setup_settled(&state.frontend, &state.shell_layout, false) => match self.target {
                 LanTarget::Guest
                 | LanTarget::CoopGuest
                 | LanTarget::NoMap
@@ -2279,6 +2323,8 @@ impl LanCapture {
                     let view = setup::view(
                         &state.renderer,
                         &state.frontend,
+                        &state.dialogs,
+                        &state.shell_layout,
                         &state.maps,
                         &state.match_state,
                         &state.process_assets,
@@ -2348,7 +2394,7 @@ impl LanCapture {
             },
             LanPhase::Prompt(started)
                 if rendered == PresentedShell::NetworkSetup
-                    && setup_settled(&state.frontend, false)
+                    && setup_settled(&state.frontend, &state.shell_layout, false)
                     && started.elapsed() >= Duration::from_millis(1100) =>
             {
                 // Let the production renderer advance its own one-second
@@ -2356,6 +2402,8 @@ impl LanCapture {
                 let view = setup::view(
                     &state.renderer,
                     &state.frontend,
+                    &state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &state.match_state,
                     &state.process_assets,
@@ -2379,6 +2427,8 @@ impl LanCapture {
                     let view = setup::view(
                         &state.renderer,
                         &state.frontend,
+                        &state.dialogs,
+                        &state.shell_layout,
                         &state.maps,
                         &state.match_state,
                         &state.process_assets,
@@ -2551,6 +2601,7 @@ impl LanCapture {
                         &state.config,
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.dialogs,
                         &mut state.maps,
                         &state.match_state,
                         &state.strings,
@@ -2573,6 +2624,7 @@ impl LanCapture {
                         &state.config,
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.dialogs,
                         &mut state.maps,
                         &state.match_state,
                         &state.strings,
@@ -2593,7 +2645,7 @@ impl LanCapture {
             }
             LanPhase::ChooserReturn
                 if rendered == PresentedShell::NetworkSetup
-                    && setup_settled(&state.frontend, true) =>
+                    && setup_settled(&state.frontend, &state.shell_layout, true) =>
             {
                 ensure!(
                     state
@@ -2612,6 +2664,8 @@ impl LanCapture {
                     self.assert_cooperative_campaign_used(
                         &state.renderer,
                         &mut state.frontend,
+                        &state.dialogs,
+                        &state.shell_layout,
                         &state.maps,
                         &state.match_state,
                         &state.process_assets,
@@ -3197,7 +3251,7 @@ impl LanCapture {
                     0 => {
                         let layout = crate::app::input::coop_score::layout(
                             &state.renderer.gpu,
-                            state.frontend.wide_menus,
+                            state.shell_layout.wide(),
                         );
                         let rect = layout
                             .control_rect(crate::ui::coop_score_shell::CONTINUE)
@@ -3211,7 +3265,9 @@ impl LanCapture {
                         let mut sounds = UiSounds::default();
                         crate::app::input::coop_score::cursor_moved(
                             &state.renderer,
-                            &mut state.frontend,
+                            &state.frontend,
+                            &mut state.dialogs,
+                            &state.shell_layout,
                             &state.match_state,
                             &state.strings,
                             &mut sounds,
@@ -4316,6 +4372,7 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
             &state.config,
             &state.renderer,
             &mut state.frontend,
+            &mut state.dialogs,
             &mut state.maps,
             &state.match_state,
             &state.strings,
@@ -4337,6 +4394,7 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
             &state.config,
             &state.renderer,
             &mut state.frontend,
+            &mut state.dialogs,
             &mut state.maps,
             &state.match_state,
             &state.strings,
@@ -4358,6 +4416,7 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
             &state.platform.window,
             &state.renderer,
             &mut state.frontend,
+            &mut state.dialogs,
             &state.match_state,
             &mut sounds,
         );
@@ -4366,6 +4425,7 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
             &state.config,
             &state.renderer,
             &mut state.frontend,
+            &mut state.dialogs,
             &mut state.maps,
             &mut state.match_state,
             &mut state.process_assets,
@@ -4386,11 +4446,16 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
     }
 }
 
-fn setup_settled(frontend: &FrontendState, host: bool) -> bool {
+fn setup_settled(
+    frontend: &FrontendState,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+    host: bool,
+) -> bool {
     MoviesCapture::slide_settled(
         frontend,
         ShellSlideKind::NetworkSetup(crate::app::shell_network_setup::setup_dialog(
             frontend,
+            shell_layout,
             host,
             crate::ui::multiplayer_setup::SetupFlavor::Lan,
         )),
@@ -4425,7 +4490,7 @@ fn create_lan_game(state: &mut AppState) -> Result<()> {
     Ok(())
 }
 fn lobby_button(state: &mut AppState, id: u16) -> Result<()> {
-    let rect = lobby::layout(&state.renderer.gpu, state.frontend.wide_menus)
+    let rect = lobby::layout(&state.renderer.gpu, state.shell_layout.wide())
         .page
         .buttons
         .into_iter()
@@ -4439,6 +4504,8 @@ fn setup_button(state: &mut AppState, id: u16) -> Result<()> {
     let rect = setup_input::layout(
         &state.renderer,
         &state.frontend,
+        &state.dialogs,
+        &state.shell_layout,
         &state.maps,
         &state.match_state,
         &state.process_assets,

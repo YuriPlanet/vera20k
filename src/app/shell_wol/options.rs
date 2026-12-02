@@ -10,6 +10,7 @@
 use super::{WolPage, apply_wol_preferences};
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::frontend::shell_layout;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::persistence::{options_profile::RetailOptionsProfile, profile_file};
 use crate::app::process_assets::ProcessAssets;
@@ -21,6 +22,7 @@ use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::app::{App, AppState};
 use crate::render::gpu::GpuContext;
 use crate::ui::chat_translation::ChatTranslation;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::page::{self, PageCue, PageEvent};
 use crate::ui::shell::sound::{self, SHELL_SOUND_PAGE, ShellSoundLayout};
 use crate::ui::wol_options::{
@@ -86,6 +88,8 @@ fn page_mut(wol: Option<&mut WolVisit>) -> Option<&mut WolOptionsPage> {
 /// then `UI__BeginDialog(0x2BC)` and its init `0x497`.
 pub(crate) fn commit_open(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -103,12 +107,20 @@ pub(crate) fn commit_open(
     visit.page = WolPage::Options(Box::new(WolOptionsPage { shown, sound: None }));
     super::leaf::open_art(
         frontend,
+        shell_layout,
         process_assets,
         renderer,
         crate::ui::wol_options::DIALOG,
     );
-    frontend.shell_controller.reset_to(DIALOG);
-    sync_gui(frontend, strings, &renderer.gpu, options_profile, audio);
+    dialogs.reset_to(DIALOG);
+    sync_gui(
+        frontend,
+        dialogs,
+        strings,
+        &renderer.gpu,
+        options_profile,
+        audio,
+    );
 }
 
 /// `0x2BC`'s teardown has run (`CloseAndPop`). The caller re-shows the
@@ -118,6 +130,7 @@ pub(crate) fn commit_open(
 /// Changed translation settings are saved too.
 pub(crate) fn commit_close(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     game_config: Option<&GameConfig>,
     settings: &mut RetailOptionsProfile,
     audio: &mut AppAudioRuntime,
@@ -133,7 +146,7 @@ pub(crate) fn commit_close(
         lobby.shown = true;
         lobby.ui.refocus_chat();
     }
-    frontend.shell_controller.reset_to(super::WOL_LOBBY_DIALOG);
+    dialogs.reset_to(super::WOL_LOBBY_DIALOG);
     if let Some((staged, translate)) = staged {
         frontend.wol_preferences = staged;
         let translate_changed = settings.accept_wol_options(staged, translate);
@@ -157,6 +170,8 @@ pub(crate) fn commit_close(
 /// `0xD6` because the handler cleared `g_GameActive` (`0x0078EEAD`).
 pub(crate) fn commit_open_sound(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -170,15 +185,29 @@ pub(crate) fn commit_open_sound(
     };
     // GameActive 0 skips the track list init (0x006B6485).
     page.sound = Some((positions, sliders_enabled));
-    super::leaf::open_art(frontend, process_assets, renderer, SHELL_SOUND_PAGE.dialog);
-    frontend.shell_controller.reset_to(SHELL_SOUND_PAGE.dialog);
-    sync_gui(frontend, strings, &renderer.gpu, options_profile, audio);
+    super::leaf::open_art(
+        frontend,
+        shell_layout,
+        process_assets,
+        renderer,
+        SHELL_SOUND_PAGE.dialog,
+    );
+    dialogs.reset_to(SHELL_SOUND_PAGE.dialog);
+    sync_gui(
+        frontend,
+        dialogs,
+        strings,
+        &renderer.gpu,
+        options_profile,
+        audio,
+    );
 }
 
 /// `0xD6`'s teardown has run: `ShowWindow(0x2BC, 5)` (it slides in again)
 /// and `0x0072B930` frees the Sound Options art.
 pub(crate) fn commit_sound_back(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     strings: &Strings,
     gpu: &GpuContext,
     options_profile: &RetailOptionsProfile,
@@ -188,8 +217,8 @@ pub(crate) fn commit_sound_back(
     if let Some(page) = page_mut(frontend.wol.as_mut()) {
         page.sound = None;
     }
-    frontend.shell_controller.reset_to(DIALOG);
-    sync_gui(frontend, strings, gpu, options_profile, audio);
+    dialogs.reset_to(DIALOG);
+    sync_gui(frontend, dialogs, strings, gpu, options_profile, audio);
 }
 
 /// A control's action; a close or Sound Options' slide is the returned
@@ -197,6 +226,7 @@ pub(crate) fn commit_sound_back(
 #[must_use]
 fn dispatch(
     frontend: &mut FrontendState,
+    dialogs: &DialogController,
     game_config: Option<&GameConfig>,
     settings: &mut RetailOptionsProfile,
     audio: &mut AppAudioRuntime,
@@ -209,6 +239,7 @@ fn dispatch(
                 Box::new(move |state: &mut AppState| {
                     crate::app::shell_wol::options::commit_close(
                         &mut state.frontend,
+                        &mut state.dialogs,
                         state.config.game_config(),
                         &mut state.settings,
                         &mut state.audio,
@@ -223,6 +254,7 @@ fn dispatch(
                 Box::new(move |state: &mut AppState| {
                     crate::app::shell_wol::options::commit_close(
                         &mut state.frontend,
+                        &mut state.dialogs,
                         state.config.game_config(),
                         &mut state.settings,
                         &mut state.audio,
@@ -233,7 +265,7 @@ fn dispatch(
         }
         WolOptionsAction::SoundOptions => {
             // 0x2BC only hides under 0xD6: it shows the same states again.
-            if let Some(shown) = shown(frontend)
+            if let Some(shown) = shown(frontend, dialogs)
                 && let Some(page) = page_mut(frontend.wol.as_mut())
             {
                 page.shown = shown;
@@ -243,6 +275,8 @@ fn dispatch(
                 Box::new(|state: &mut AppState| {
                     crate::app::shell_wol::options::commit_open_sound(
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &state.process_assets,
                         &state.strings,
                         &state.renderer,
@@ -282,7 +316,7 @@ fn apply_lobby_music(audio: &mut AppAudioRuntime, enabled: bool) {
 }
 
 /// The shown page's dialog root, and whether it is `0xD6`'s.
-fn shown_root(frontend: &FrontendState) -> Option<(NodeId, bool)> {
+fn shown_root(frontend: &FrontendState, dialogs: &DialogController) -> Option<(NodeId, bool)> {
     let WolPage::Options(page) = &frontend.wol.as_ref()?.page else {
         return None;
     };
@@ -290,30 +324,38 @@ fn shown_root(frontend: &FrontendState) -> Option<(NodeId, bool)> {
         Some(_) => SHELL_SOUND_PAGE.dialog,
         None => DIALOG,
     };
-    let controller = &frontend.shell_controller;
+    let controller = dialogs;
     let root = controller.root_in(dialog)?;
     Some((root, page.sound.is_some())).filter(|_| controller.top_id() == Some(dialog))
 }
 
 /// `read` of the shown page's tree, when that is `0xD6` (`sound`) or `0x2BC`.
 fn read<'a, T>(
-    frontend: &'a FrontendState,
+    frontend: &FrontendState,
+    dialogs: &'a DialogController,
     sound: bool,
     read: impl FnOnce(&'a Gui, NodeId) -> T,
 ) -> Option<T> {
-    let (root, on_sound) = shown_root(frontend)?;
-    (on_sound == sound).then(|| read(frontend.shell_controller.gui(), root))
+    let (root, on_sound) = shown_root(frontend, dialogs)?;
+    (on_sound == sound).then(|| read(dialogs.gui(), root))
 }
 
 /// What the shown `0x2BC`'s boxes and list hold.
-pub(crate) fn shown(frontend: &FrontendState) -> Option<(WolPreferences, ChatTranslation)> {
-    read(frontend, false, wol_options::shown)
+pub(crate) fn shown(
+    frontend: &FrontendState,
+    dialogs: &DialogController,
+) -> Option<(WolPreferences, ChatTranslation)> {
+    read(frontend, dialogs, false, wol_options::shown)
 }
 
 /// The visible volume controls' positions.
-pub(crate) fn sound_positions(frontend: &FrontendState) -> Option<[u8; 3]> {
+pub(crate) fn sound_positions(
+    frontend: &FrontendState,
+    dialogs: &DialogController,
+) -> Option<[u8; 3]> {
     read(
         frontend,
+        dialogs,
         !modern(frontend.wol.as_ref()),
         sound::shell_sound_positions,
     )
@@ -322,7 +364,8 @@ pub(crate) fn sound_positions(frontend: &FrontendState) -> Option<[u8; 3]> {
 /// Builds the shown page's widgets (`0x2BC`'s or `0xD6`'s) under its dialog
 /// once, and puts them on the current layout.
 pub(crate) fn sync_gui(
-    frontend: &mut FrontendState,
+    frontend: &FrontendState,
+    dialogs: &mut DialogController,
     strings: &Strings,
     gpu: &GpuContext,
     options_profile: &RetailOptionsProfile,
@@ -334,7 +377,7 @@ pub(crate) fn sync_gui(
         || TRANSLATE_OFF_KEY.to_owned(),
         |csf| csf.text(TRANSLATE_OFF_KEY).into_owned(),
     );
-    let Some((root, _)) = shown_root(frontend) else {
+    let Some((root, _)) = shown_root(frontend, dialogs) else {
         return;
     };
     let audio = modern(frontend.wol.as_ref()).then(|| {
@@ -346,7 +389,7 @@ pub(crate) fn sync_gui(
     let Some(WolPage::Options(page)) = frontend.wol.as_ref().map(|visit| &visit.page) else {
         return;
     };
-    let controller = &mut frontend.shell_controller;
+    let controller = dialogs;
     match page.sound {
         Some((positions, enabled)) => {
             controller.set_scale(sound.page.scale);
@@ -380,13 +423,13 @@ fn transform_lobby_volumes(input: &[u8], profile: &RetailOptionsProfile) -> Vec<
 /// re-applies all three (shared with B8). The rail press plays nothing
 /// (`0x006B6382`/`0x006B63EA`/`0x006B6444`).
 fn handle_events(state: &mut AppState) {
-    let raw = state.frontend.shell_controller.drain_events();
-    let Some((root, on_sound)) = shown_root(&state.frontend) else {
+    let raw = state.dialogs.drain_events();
+    let Some((root, on_sound)) = shown_root(&state.frontend, &state.dialogs) else {
         return;
     };
     let modern = modern(state.frontend.wol.as_ref());
-    for event in page::page_events(state.frontend.shell_controller.gui(), raw) {
-        let gui = state.frontend.shell_controller.gui();
+    for event in page::page_events(state.dialogs.gui(), raw) {
+        let gui = state.dialogs.gui();
         match event {
             PageEvent::Cue(cue) => {
                 play_ui_sounds(
@@ -413,6 +456,7 @@ fn handle_events(state: &mut AppState) {
                     |state| {
                         crate::app::shell_wol::options::commit_sound_back(
                             &mut state.frontend,
+                            &mut state.dialogs,
                             &state.strings,
                             &state.renderer.gpu,
                             &state.settings,
@@ -447,11 +491,11 @@ fn handle_events(state: &mut AppState) {
                 ) {
                     state.frontend.shell_status_line.repaint();
                 }
-                if let Some(action) =
-                    wol_options::action(state.frontend.shell_controller.gui(), root, &event, modern)
+                if let Some(action) = wol_options::action(state.dialogs.gui(), root, &event, modern)
                 {
                     let step = dispatch(
                         &mut state.frontend,
+                        &state.dialogs,
                         state.config.game_config(),
                         &mut state.settings,
                         &mut state.audio,
@@ -493,13 +537,14 @@ fn handle_events(state: &mut AppState) {
 pub(super) fn cursor_moved(state: &mut AppState) {
     let (x, y) = state.match_state.input.cursor_px();
     sync_gui(
-        &mut state.frontend,
+        &state.frontend,
+        &mut state.dialogs,
         &state.strings,
         &state.renderer.gpu,
         &state.settings,
         &state.audio,
     );
-    state.frontend.shell_controller.on_pointer_move(x, y);
+    state.dialogs.on_pointer_move(x, y);
     handle_events(state);
     state.frontend.shell_status_line.repaint();
 }
@@ -507,13 +552,14 @@ pub(super) fn cursor_moved(state: &mut AppState) {
 pub(super) fn mouse(state: &mut AppState, pressed: bool) {
     let (x, y) = state.match_state.input.cursor_px();
     sync_gui(
-        &mut state.frontend,
+        &state.frontend,
+        &mut state.dialogs,
         &state.strings,
         &state.renderer.gpu,
         &state.settings,
         &state.audio,
     );
-    let controller = &mut state.frontend.shell_controller;
+    let controller = &mut state.dialogs;
     if pressed {
         controller.on_pointer_down(x, y);
     } else {
@@ -528,10 +574,11 @@ pub(super) fn key_press(
     code: Option<winit::keyboard::KeyCode>,
     _: Option<&str>,
 ) {
-    if code == Some(winit::keyboard::KeyCode::Escape) && translate_popup(&state.frontend).is_some()
+    if code == Some(winit::keyboard::KeyCode::Escape)
+        && translate_popup(&state.frontend, &state.dialogs).is_some()
     {
         let event = vera20k_gui::InputEvent::Key(vera20k_gui::Key::Escape);
-        state.frontend.shell_controller.on_input(event);
+        state.dialogs.on_input(event);
         handle_events(state);
         state.frontend.shell_status_line.repaint();
         state.platform.window.request_redraw();
@@ -539,8 +586,11 @@ pub(super) fn key_press(
 }
 
 /// The open translation list, where it hits.
-pub(crate) fn translate_popup(frontend: &FrontendState) -> Option<ComboPopup> {
-    read(frontend, false, |gui, root| {
+pub(crate) fn translate_popup(
+    frontend: &FrontendState,
+    dialogs: &DialogController,
+) -> Option<ComboPopup> {
+    read(frontend, dialogs, false, |gui, root| {
         Some(
             gui.combo_drop_down(gui.find_id(root, TRANSLATE.into())?)?
                 .popup,
@@ -550,8 +600,11 @@ pub(crate) fn translate_popup(frontend: &FrontendState) -> Option<ComboPopup> {
 
 /// The status help under the pointer: the hovered `0x2BC` control's
 /// `0x006040B0` row; `0xD6` has none.
-pub(crate) fn status_key(frontend: &FrontendState) -> Option<&str> {
-    read(frontend, false, |gui, _| page::hovered_key(gui))?
+pub(crate) fn status_key<'a>(
+    frontend: &FrontendState,
+    dialogs: &'a DialogController,
+) -> Option<&'a str> {
+    read(frontend, dialogs, false, |gui, _| page::hovered_key(gui))?
 }
 
 #[cfg(all(test, tests_app))]

@@ -775,6 +775,7 @@ const CLIENT_OWNERS: &[(&str, &str)] = &[
     ("app/external_launch.rs", "ExternalLaunch"),
     ("app/frontend/fullscreen_movie.rs", "MoviePlayer"),
     ("app/frontend/movies_page.rs", "MoviesPage"),
+    ("app/frontend/shell_layout.rs", "ShellLayout"),
     ("app/frontend/state.rs", "FrontendState"),
     ("app/input/state.rs", "MatchInputState"),
     ("app/map_library.rs", "MapLibrary"),
@@ -796,6 +797,7 @@ const CLIENT_OWNERS: &[(&str, &str)] = &[
     ("app/startup.rs", "Startup"),
     ("app/state/platform.rs", "PlatformState"),
     ("app/strings.rs", "Strings"),
+    ("ui/shell/controller.rs", "DialogController"),
     ("ui/skirmish_shell/state/player_name.rs", "SkirmishShellState"),
 ];
 
@@ -897,7 +899,6 @@ const OPEN_SLOTS: &[(&str, &str)] = &[
     ("FrontendState", "main_menu_shell_state"),
     ("FrontendState", "mods"),
     ("FrontendState", "multiplayer_setup"),
-    ("FrontendState", "native_shell_ui"),
     ("FrontendState", "options_reopen_at"),
     ("FrontendState", "panel_statics"),
     ("FrontendState", "room_limits"),
@@ -912,7 +913,6 @@ const OPEN_SLOTS: &[(&str, &str)] = &[
     ("FrontendState", "skirmish_preview_texture"),
     ("FrontendState", "skirmish_shell_chrome"),
     ("FrontendState", "skirmish_shell_state"),
-    ("FrontendState", "wide_menus"),
     ("FrontendState", "wol"),
     ("FrontendState", "wol_account"),
     ("FrontendState", "wol_art"),

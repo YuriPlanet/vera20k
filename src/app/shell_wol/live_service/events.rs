@@ -93,6 +93,8 @@ pub(super) fn apply_event(
             if let Err(error) = service.receive_watch_start(&id, awaited, || {
                 let start = prepare_watch(
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     state.config.game_config(),
                     &mut state.match_state,
@@ -114,6 +116,8 @@ pub(super) fn apply_event(
                 log::warn!("Could not watch the match: {error:#}");
                 fail_watch(
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &state.platform.window,
                     &mut state.match_state,
@@ -386,6 +390,8 @@ pub(super) fn apply_event(
                 if !state.match_state.session.host() {
                     poll_maps(
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &state.maps,
                         &state.platform,
                         &state.config,
@@ -493,6 +499,8 @@ pub(super) fn apply_event(
                 .ok_or_else(|| anyhow!("missing map length"))?;
             maps::available(
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.platform.window,
                 &mut state.match_state,
@@ -618,6 +626,8 @@ pub(super) fn apply_event(
                 // The lobby ended a visit to the public lobby for the match.
                 super::lobby::visit_ends(
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &state.platform.window,
                     &state.match_state,
@@ -646,6 +656,8 @@ pub(super) fn apply_event(
                     // only its match. Never leave the player's current room.
                     notice(
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &state.maps,
                         &state.platform.window,
                         &state.match_state,
@@ -739,6 +751,8 @@ pub(super) fn apply_event(
         }
         "error" => notice(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.platform.window,
             &state.match_state,

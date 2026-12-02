@@ -9,6 +9,7 @@ use super::{chrome::*, *};
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::menu_page_render::{PanelStatic, paint_panel_statics};
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
@@ -18,11 +19,12 @@ use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
-use crate::render::movie_backdrop::{WidePage, beside_panel};
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, Material};
+use crate::render::movie_backdrop::{WidePage, beside_panel};
 use crate::ui::main_menu_dialogs::options::OptionsDialogState;
 use crate::ui::main_menu_dialogs::options::shell::{Control, LauncherOptionsLayout};
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::{RectPx, ShellAlign, ShellScale};
 use crate::util::time::Instant;
 
@@ -49,6 +51,7 @@ pub(crate) fn paint_page(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     dialog: &OptionsDialogState,
@@ -79,6 +82,7 @@ pub(crate) fn paint_page(
             ime,
             bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             gui,
@@ -108,6 +112,7 @@ pub(crate) fn paint_page(
                 ime,
                 bit_font,
                 frontend,
+                dialogs,
                 match_state,
                 strings,
                 None,
@@ -129,6 +134,7 @@ pub(crate) fn paint_options_settings(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     layout: &LauncherOptionsLayout,
@@ -139,6 +145,7 @@ pub(crate) fn paint_options_settings(
         ime,
         bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         settings,
@@ -226,6 +233,8 @@ pub(crate) fn render_launcher_options<R>(
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    dialogs: &DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -342,6 +351,7 @@ pub(crate) fn render_launcher_options<R>(
         &platform.ime,
         &renderer.bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         [heading, status],
@@ -359,6 +369,7 @@ pub(crate) fn render_launcher_options<R>(
             &platform.ime,
             &renderer.bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             dialog,
@@ -378,6 +389,7 @@ pub(crate) fn render_launcher_options<R>(
         frontend,
         movie_player,
         movies,
+        shell_layout,
         match_state,
         settings,
         saved_games,

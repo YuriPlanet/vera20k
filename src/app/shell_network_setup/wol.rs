@@ -238,10 +238,12 @@ fn departed(state: &mut AppState, name: &str, operator: bool, tell: bool) -> any
     };
     service::service_event(state, service::NetworkSetupEvent::ParticipantLeft { index })?;
     if tell {
-        let dialog = super::dialog(&state.frontend, &state.match_state);
+        let dialog = super::dialog(&state.frontend, &state.shell_layout, &state.match_state);
         service::tell_room(
             &state.renderer,
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.match_state,
             &state.process_assets,
@@ -537,6 +539,8 @@ pub(crate) fn user_kicked(state: &mut AppState, name: &str, line: String) -> any
         crate::app::shell_lan::append_room_chat(
             &state.renderer,
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.match_state,
             &state.process_assets,
@@ -574,10 +578,15 @@ pub(crate) fn local_left(state: &mut AppState) {
     if super::quick_match(state.frontend.network_setup_protocol.as_ref()) {
         // No dialog: the nodes go with the setup; the runner's stage
         // timeout moves on.
-        super::abandon_for_wol_runner(&mut state.frontend, &state.maps, &mut state.match_state);
+        super::abandon_for_wol_runner(
+            &mut state.frontend,
+            &state.shell_layout,
+            &state.maps,
+            &mut state.match_state,
+        );
         return;
     }
-    let dialog = super::dialog(&state.frontend, &state.match_state);
+    let dialog = super::dialog(&state.frontend, &state.shell_layout, &state.match_state);
     App::leave_shell_dialog(
         state,
         crate::app::frontend::shell_transition::ShellSlideKind::NetworkSetup(dialog),
@@ -606,6 +615,7 @@ pub(super) fn clear_guest_acceptance(
 /// (`0x794BA0`), whose timing block decides MaxAhead.
 pub(super) fn game_started(
     frontend: &mut FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
     match_state: &mut MatchState,
     users: Vec<WolStartUser>,
     pings: Vec<i32>,
@@ -636,7 +646,7 @@ pub(super) fn game_started(
     // 0x7A7CC3..0x7A7CE9: modes 1-3 close 0x117; 0x7A7CEE..0x7A7CFC: an
     // open 0xCF closes.
     crate::app::shell_wol::quick_match::game_started(frontend);
-    crate::app::shell_wol::page::close_page_dialog(frontend);
+    crate::app::shell_wol::page::close_page_dialog(frontend, dialogs);
     // 0x794F6F..: the first user row with flag bit0 is the channel owner.
     let channel_owner = users
         .iter()
@@ -749,7 +759,8 @@ pub(super) fn negotiated(state: &mut AppState, result: u8) -> anyhow::Result<()>
             }
             let quick_match = super::quick_match(state.frontend.network_setup_protocol.as_ref());
             let back_to_room =
-                super::dialog(&state.frontend, &state.match_state).modern && !quick_match;
+                super::dialog(&state.frontend, &state.shell_layout, &state.match_state).modern
+                    && !quick_match;
             let protocol = state
                 .frontend
                 .network_setup_protocol
@@ -767,7 +778,7 @@ pub(super) fn negotiated(state: &mut AppState, result: u8) -> anyhow::Result<()>
             }
             App::leave_shell_dialog_for_network_start(
                 state,
-                super::dialog(&state.frontend, &state.match_state),
+                super::dialog(&state.frontend, &state.shell_layout, &state.match_state),
                 seed,
             );
         }
@@ -800,19 +811,20 @@ fn screen(gpu: &GpuContext) -> (i32, i32) {
 pub(crate) fn verify_layout(
     gpu: &GpuContext,
     frontend: &FrontendState,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     match_state: &MatchState,
 ) -> crate::ui::shell::modal::WolVerifyLayout {
     use crate::app::frontend::shell_layout;
     use crate::ui::shell::geom::RETAIL_SCALE;
 
     let (width, height) = screen(gpu);
-    let scale = if !setup_dialog(frontend, false, SetupFlavor::Wol).modern {
+    let scale = if !setup_dialog(frontend, shell_layout, false, SetupFlavor::Wol).modern {
         RETAIL_SCALE
     } else if super::quick_match(frontend.network_setup_protocol.as_ref()) {
         // Quick Match has no C2/C9 room; its backdrop uses the fitted WOL shell.
         shell_layout::shell_scale_for_screen((width as u32, height as u32))
     } else {
-        crate::app::input::multiplayer_setup::page_layout(gpu, frontend, match_state)
+        crate::app::input::multiplayer_setup::page_layout(gpu, frontend, shell_layout, match_state)
             .page
             .scale
     };
@@ -838,7 +850,12 @@ pub(crate) fn verify_pointer(state: &mut AppState, down: Option<bool>) {
         .and_then(|verify| verify.mismatch.as_ref())
         .map(|message| verify_mismatch_parts(&state.renderer.gpu, message).button(0))
         .unwrap_or_default();
-    let layout = verify_layout(&state.renderer.gpu, &state.frontend, &state.match_state);
+    let layout = verify_layout(
+        &state.renderer.gpu,
+        &state.frontend,
+        &state.shell_layout,
+        &state.match_state,
+    );
     let Ok(verify) = verify_mut(&mut state.frontend.network_setup_protocol) else {
         return;
     };
@@ -862,6 +879,7 @@ pub(crate) fn verify_pointer(state: &mut AppState, down: Option<bool>) {
 pub(crate) fn verify_sync(
     gpu: &GpuContext,
     frontend: &mut FrontendState,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     match_state: &MatchState,
 ) {
     let Some(shown) = verify(frontend.network_setup_protocol.as_ref()) else {
@@ -874,7 +892,7 @@ pub(crate) fn verify_sync(
         .as_ref()
         .map(|parts| parts.button(0))
         .unwrap_or_default();
-    let layout = verify_layout(gpu, frontend, match_state);
+    let layout = verify_layout(gpu, frontend, shell_layout, match_state);
     if let Ok(verify) = verify_mut(&mut frontend.network_setup_protocol) {
         verify.sync_widgets(&layout, ok);
         verify.sync_mismatch(parts.as_ref());
@@ -889,6 +907,8 @@ pub(crate) fn verify_poll_scroll(protocol: &mut Option<NetworkSetupProtocol>) ->
 pub(super) fn chat(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -914,6 +934,8 @@ pub(super) fn chat(
             message(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 match_state,
                 process_assets,
@@ -947,6 +969,8 @@ pub(super) fn chat(
         crate::app::shell_lan::append_room_chat(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -961,6 +985,8 @@ pub(super) fn chat(
 pub(super) fn emote(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -969,17 +995,26 @@ pub(super) fn emote(
     if frontend.multiplayer_setup.is_none() {
         return;
     }
-    let units: Vec<u16> = crate::app::input::multiplayer_setup::chat_text(frontend, match_state)
-        .encode_utf16()
-        .collect();
+    let units: Vec<u16> = crate::app::input::multiplayer_setup::chat_text(
+        frontend,
+        dialogs,
+        shell_layout,
+        match_state,
+    )
+    .encode_utf16()
+    .collect();
     let text = wol_chat::trim_line_end(&units).to_vec();
-    let page = super::dialog(frontend, match_state).page().dialog;
+    let page = super::dialog(frontend, shell_layout, match_state)
+        .page()
+        .dialog;
     let chat = crate::ui::multiplayer_setup::CHAT;
-    frontend.shell_controller.set_text(page, chat, "");
+    dialogs.set_text(page, chat, "");
     if text.is_empty() {
         message(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -993,6 +1028,8 @@ pub(super) fn emote(
     crate::app::shell_lan::append_room_chat(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,

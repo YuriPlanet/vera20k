@@ -6,6 +6,7 @@
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
 use crate::app::maps::Maps;
+use crate::ui::shell::controller::DialogController;
 
 mod chrome;
 mod controls;
@@ -167,7 +168,8 @@ fn flag_name_for_country_choice<'a>(
 /// Each shown row's flag on `0x102`'s widgets: the player's, and each
 /// active computer row's in view of `shown` row slots.
 fn show_skirmish_flags(
-    frontend: &mut FrontendState,
+    frontend: &FrontendState,
+    dialogs: &mut DialogController,
     maps: &Maps,
     root: vera20k_gui::NodeId,
     shown: usize,
@@ -186,7 +188,7 @@ fn show_skirmish_flags(
         let (random, country) = (opponent.country_random, opponent.country);
         flag_name_for_country_choice(&shell.country_catalog, random, country)
     };
-    let gui = frontend.shell_controller.gui_mut();
+    let gui = dialogs.gui_mut();
     crate::ui::skirmish_shell::page::show_flags(gui, root, flag);
 }
 
@@ -532,7 +534,7 @@ fn render_skirmish_shell_with_atlas(
         .as_ref()
         .map(|b| shell_box::skirmish_parts(b, size));
     {
-        let controller = &mut state.frontend.shell_controller;
+        let controller = &mut state.dialogs;
         if let Some(prompt_box) = prompt_box.as_ref() {
             crate::app::App::raise_choose_map_prompt(controller, prompt_box.dialog);
         }
@@ -594,6 +596,7 @@ fn render_skirmish_shell_with_atlas(
         &state.config,
         &state.renderer,
         &mut state.frontend,
+        &mut state.dialogs,
         &state.maps,
         &state.match_state.input,
         &state.process_assets,
@@ -719,7 +722,8 @@ fn render_skirmish_shell_with_atlas(
         .then(|| {
             crate::app::App::sync_skirmish_page(
                 &state.renderer,
-                &mut state.frontend,
+                &state.frontend,
+                &mut state.dialogs,
                 &state.maps,
                 &state.match_state,
                 &state.strings,
@@ -727,10 +731,16 @@ fn render_skirmish_shell_with_atlas(
         })
         .flatten();
     if let Some(root) = page_root {
-        show_skirmish_flags(&mut state.frontend, &state.maps, root, layout.shown_rows);
+        show_skirmish_flags(
+            &state.frontend,
+            &mut state.dialogs,
+            &state.maps,
+            root,
+            layout.shown_rows,
+        );
     }
     let mut page_paint = page_root.map_or_else(Default::default, |root| {
-        let gui = state.frontend.shell_controller.gui();
+        let gui = state.dialogs.gui();
         // While a slide runs the column's art covers the buttons.
         let buttons = match sliding {
             true => gui_paint::ButtonArt::Host,
@@ -782,6 +792,7 @@ fn render_skirmish_shell_with_atlas(
             &state.platform.ime,
             &state.renderer.bit_font,
             &state.frontend,
+            &state.dialogs,
             &state.match_state,
             &state.strings,
             atlas,
@@ -803,6 +814,7 @@ fn render_skirmish_shell_with_atlas(
                 &state.platform.ime,
                 &state.renderer,
                 &state.frontend,
+                &state.dialogs,
                 &state.match_state,
                 &state.strings,
                 atlas,
@@ -817,6 +829,7 @@ fn render_skirmish_shell_with_atlas(
                 &state.platform.ime,
                 &state.renderer.bit_font,
                 &mut state.frontend,
+                &mut state.dialogs,
                 &state.match_state,
                 &state.strings,
                 atlas,
@@ -827,6 +840,7 @@ fn render_skirmish_shell_with_atlas(
                 &state.platform.ime,
                 &state.renderer.bit_font,
                 &mut state.frontend,
+                &mut state.dialogs,
                 &state.maps,
                 &state.match_state,
                 &state.strings,
@@ -844,6 +858,7 @@ fn render_skirmish_shell_with_atlas(
                     &state.platform.ime,
                     &state.renderer,
                     &state.frontend,
+                    &state.dialogs,
                     &state.match_state,
                     &state.strings,
                     atlas,
@@ -853,10 +868,10 @@ fn render_skirmish_shell_with_atlas(
                 )
             }),
     };
-    let validation_ok_pressed = state.frontend.shell_controller.top_id()
+    let validation_ok_pressed = state.dialogs.top_id()
         == Some(crate::ui::shell::descriptor::DialogResourceId(0x00CE))
         && crate::ui::shell::menu_page::pressed_id(
-            &state.frontend.shell_controller,
+            &state.dialogs,
             crate::ui::shell::descriptor::DialogResourceId(0x00CE),
         ) == Some(crate::ui::shell::modal::control::OK);
     let validation_pressed =
@@ -869,11 +884,12 @@ fn render_skirmish_shell_with_atlas(
             .as_ref()
             .zip(validation_parts.as_ref())
             .map(|(validation, parts)| {
-                let tree = controller_tree(&state.frontend.shell_controller, validation.dialog);
+                let tree = controller_tree(&state.dialogs, validation.dialog);
                 shell_box::skirmish_box(
                     &state.platform.ime,
                     &state.renderer.bit_font,
                     &state.frontend,
+                    &state.dialogs,
                     &state.match_state,
                     &state.strings,
                     Some(atlas),
@@ -893,6 +909,7 @@ fn render_skirmish_shell_with_atlas(
                 &state.platform.ime,
                 &state.renderer.bit_font,
                 &state.frontend,
+                &state.dialogs,
                 &state.maps,
                 &state.match_state,
                 &state.strings,
@@ -964,7 +981,7 @@ fn render_skirmish_shell_with_atlas(
             &mut instances,
             atlas,
             &state.renderer.bit_font,
-            &state.frontend.shell_controller,
+            &state.dialogs,
             chooser,
         );
     }
@@ -1003,7 +1020,8 @@ fn render_skirmish_shell_with_atlas(
             &mut dropdown_text_draws,
             &state.platform.ime,
             &state.renderer.bit_font,
-            &mut state.frontend,
+            &state.frontend,
+            &mut state.dialogs,
             &state.match_state,
             &state.strings,
             atlas,
@@ -1100,6 +1118,7 @@ fn render_skirmish_shell_with_atlas(
         &state.frontend,
         &state.movie_player,
         &state.movies,
+        &state.shell_layout,
         &mut state.match_state,
         &state.settings,
         &state.saved_games,
@@ -1152,7 +1171,7 @@ fn render_skirmish_shell_with_atlas(
     // A game room's Choose Map is one of the online client's screens.
     let smooth_art = state
         .settings
-        .draws_smooth_online_menus(state.frontend.native_shell_ui)
+        .draws_smooth_online_menus(state.shell_layout.native_controls())
         && state.frontend.shell_route == crate::app::shell_route::ShellRoute::NetworkSetup;
     let mut pass = begin_shell_pass(encoder, target, "Skirmish Shell");
     if let Some((background, (buffer, count))) = wide_background.as_ref() {

@@ -81,7 +81,7 @@ impl WolCapture {
                     && Self::page_settled(&state.frontend, ShellSlideKind::WolWelcome) =>
             {
                 if self.target == WolTarget::WelcomeProfile {
-                    let texts = &App::wol_welcome_texts(&state.frontend.shell_controller);
+                    let texts = &App::wol_welcome_texts(&state.dialogs);
                     let text = |id: u16| {
                         texts
                             .iter()
@@ -330,7 +330,10 @@ impl WolCapture {
                             },
                         ));
                         ensure!(
-                            login_mut(&mut state.frontend)?.0.form.is_some(),
+                            login_mut(&mut state.frontend, &mut state.dialogs)?
+                                .0
+                                .form
+                                .is_some(),
                             "the sign-in form did not open"
                         );
                         self.event(frame, "the online sign-in form");
@@ -375,7 +378,7 @@ impl WolCapture {
                             let then = WolBoxThen::Login;
                             (state.frontend.wol.as_mut()).context("visit")?.page =
                                 WolPage::Message { message, then };
-                            state.frontend.shell_controller.reset_to(dialog);
+                            state.dialogs.reset_to(dialog);
                             self.event(frame, "a box over the online backdrop");
                             MoviesCapture::restore_neutral_pointer(
                                 &state.renderer.gpu,
@@ -403,7 +406,7 @@ impl WolCapture {
                                     ),
                                 );
                             }
-                            let (login, ui) = login_mut(&mut state.frontend)?;
+                            let (login, ui) = login_mut(&mut state.frontend, &mut state.dialogs)?;
                             ensure!(
                                 login.online_name(ui) == "Player"
                                     && login.button_enabled(ui, crate::ui::wol_login::PLAY)
@@ -443,8 +446,8 @@ impl WolCapture {
                         return Ok(());
                     }
                     WolTarget::LoginLastValid | WolTarget::AutoLoginFailed => {
-                        login_mut(&mut state.frontend)?;
-                        let ui = &state.frontend.shell_controller;
+                        login_mut(&mut state.frontend, &mut state.dialogs)?;
+                        let ui = &state.dialogs;
                         ensure!(
                             ui.text(LOGIN_DIALOG, crate::ui::wol_login::NICKNAME) == NICKNAME
                                 && info_file(state.config.game_config())?
@@ -483,13 +486,8 @@ impl WolCapture {
                         .unwrap_or_default(),
                 );
                 App::handle_wol_key(state, None, true, Some(PASSWORD));
-                login_mut(&mut state.frontend)?;
-                let enabled = |id| {
-                    state
-                        .frontend
-                        .shell_controller
-                        .flag(LOGIN_DIALOG, id, Prop::Enabled, true)
-                };
+                login_mut(&mut state.frontend, &mut state.dialogs)?;
+                let enabled = |id| state.dialogs.flag(LOGIN_DIALOG, id, Prop::Enabled, true);
                 ensure!(
                     enabled(LOGIN)
                         && enabled(crate::ui::wol_login::REMEMBER)
@@ -857,7 +855,7 @@ impl WolCapture {
             WolPhase::Setup => {
                 let host = !self.target.guest();
                 if !(rendered == PresentedShell::NetworkSetup
-                    && wol_setup_settled(&state.frontend, host))
+                    && wol_setup_settled(&state.frontend, &state.shell_layout, host))
                 {
                     return Ok(());
                 }
@@ -1165,13 +1163,8 @@ impl WolCapture {
                     &state.renderer.gpu,
                 );
                 // A stored account selected by LastValid is ready as it is.
-                let ready = login_mut(&mut state.frontend).is_ok()
-                    && state.frontend.shell_controller.flag(
-                        LOGIN_DIALOG,
-                        LOGIN,
-                        Prop::Enabled,
-                        true,
-                    );
+                let ready = login_mut(&mut state.frontend, &mut state.dialogs).is_ok()
+                    && state.dialogs.flag(LOGIN_DIALOG, LOGIN, Prop::Enabled, true);
                 if !ready {
                     login_click(
                         state,
@@ -1589,6 +1582,7 @@ impl WolCapture {
                 if rendered == PresentedShell::NetworkSetup
                     && wol_setup_settled(
                         &state.frontend,
+                        &state.shell_layout,
                         self.target != WolTarget::TestServiceJoin && !self.target.guest_service(),
                     ) =>
             {
@@ -1632,6 +1626,8 @@ impl WolCapture {
                     let crates = setup_view(
                         &state.renderer,
                         &state.frontend,
+                        &state.dialogs,
+                        &state.shell_layout,
                         &state.maps,
                         &state.match_state,
                         &state.process_assets,
@@ -1649,6 +1645,8 @@ impl WolCapture {
                     let layout = crate::app::input::multiplayer_setup::layout(
                         &state.renderer,
                         &state.frontend,
+                        &state.dialogs,
+                        &state.shell_layout,
                         &state.maps,
                         &state.match_state,
                         &state.process_assets,
@@ -1665,6 +1663,8 @@ impl WolCapture {
                         setup_view(
                             &state.renderer,
                             &state.frontend,
+                            &state.dialogs,
+                            &state.shell_layout,
                             &state.maps,
                             &state.match_state,
                             &state.process_assets,
@@ -1705,6 +1705,8 @@ impl WolCapture {
                         setup_view(
                             &state.renderer,
                             &state.frontend,
+                            &state.dialogs,
+                            &state.shell_layout,
                             &state.maps,
                             &state.match_state,
                             &state.process_assets,
@@ -1720,6 +1722,8 @@ impl WolCapture {
                     let view = setup_view(
                         &state.renderer,
                         &state.frontend,
+                        &state.dialogs,
+                        &state.shell_layout,
                         &state.maps,
                         &state.match_state,
                         &state.process_assets,
@@ -1808,6 +1812,8 @@ impl WolCapture {
                     let view = setup_view(
                         &state.renderer,
                         &state.frontend,
+                        &state.dialogs,
+                        &state.shell_layout,
                         &state.maps,
                         &state.match_state,
                         &state.process_assets,
@@ -1880,6 +1886,8 @@ impl WolCapture {
                     let view = setup_view(
                         &state.renderer,
                         &state.frontend,
+                        &state.dialogs,
+                        &state.shell_layout,
                         &state.maps,
                         &state.match_state,
                         &state.process_assets,
@@ -1921,6 +1929,8 @@ impl WolCapture {
                     let view = setup_view(
                         &state.renderer,
                         &state.frontend,
+                        &state.dialogs,
+                        &state.shell_layout,
                         &state.maps,
                         &state.match_state,
                         &state.process_assets,
@@ -1929,6 +1939,8 @@ impl WolCapture {
                     let layout = crate::app::input::multiplayer_setup::layout(
                         &state.renderer,
                         &state.frontend,
+                        &state.dialogs,
+                        &state.shell_layout,
                         &state.maps,
                         &state.match_state,
                         &state.process_assets,
@@ -1983,11 +1995,13 @@ impl WolCapture {
                             && moved.slot.team == crate::skirmish_launch::LaunchTeam::Team(0)
                             && crate::app::input::multiplayer_setup::open_list(
                                 &state.frontend,
+                                &state.dialogs,
+                                &state.shell_layout,
                                 &state.match_state
                             )
                             .is_none()
                             && state.frontend.multiplayer_setup.is_some()
-                            && state.frontend.shell_controller.gui().drag().is_none(),
+                            && state.dialogs.gui().drag().is_none(),
                         "dragging Natasha onto Team A gave {:?}",
                         moved.slot.team
                     );
@@ -2021,6 +2035,8 @@ impl WolCapture {
                     let wide = setup_view(
                         &state.renderer,
                         &state.frontend,
+                        &state.dialogs,
+                        &state.shell_layout,
                         &state.maps,
                         &state.match_state,
                         &state.process_assets,
@@ -2038,6 +2054,8 @@ impl WolCapture {
                     let layout = crate::app::input::multiplayer_setup::layout(
                         &state.renderer,
                         &state.frontend,
+                        &state.dialogs,
+                        &state.shell_layout,
                         &state.maps,
                         &state.match_state,
                         &state.process_assets,
@@ -2050,10 +2068,15 @@ impl WolCapture {
                         row_combo(&wide, SetupColumn::Color, 0).context("host colour")?;
                     let face = layout.control_rect(color.id).context("colour cell")?;
                     setup_click(state, face);
-                    let popup = room_input::open_list(&state.frontend, &state.match_state)
-                        .context("open colour list after releasing the roster thumb")?
-                        .1
-                        .popup;
+                    let popup = room_input::open_list(
+                        &state.frontend,
+                        &state.dialogs,
+                        &state.shell_layout,
+                        &state.match_state,
+                    )
+                    .context("open colour list after releasing the roster thumb")?
+                    .1
+                    .popup;
                     let thumb = popup.thumb().context("colour list thumb")?;
                     set_window_pointer_to_rect_center(
                         &state.renderer,
@@ -2072,11 +2095,18 @@ impl WolCapture {
                     room_input::cursor_moved(state);
                     room_input::mouse(state, winit::event::MouseButton::Left, false);
                     ensure!(
-                        room_input::open_list(&state.frontend, &state.match_state)
-                            .is_some_and(|(id, list)| id == color.id && list.popup.first > 0)
+                        room_input::open_list(
+                            &state.frontend,
+                            &state.dialogs,
+                            &state.shell_layout,
+                            &state.match_state
+                        )
+                        .is_some_and(|(id, list)| id == color.id && list.popup.first > 0)
                             && setup_view(
                                 &state.renderer,
                                 &state.frontend,
+                                &state.dialogs,
+                                &state.shell_layout,
                                 &state.maps,
                                 &state.match_state,
                                 &state.process_assets,
@@ -2092,14 +2122,19 @@ impl WolCapture {
                         "the colour list did not take the wheel at its limit"
                     );
                     ensure!(
-                        room_input::open_list(&state.frontend, &state.match_state).is_some_and(
-                            |(id, list)| {
-                                id == color.id
-                                    && list.popup.first == popup.total - popup.visible_rows
-                            }
-                        ) && setup_view(
+                        room_input::open_list(
+                            &state.frontend,
+                            &state.dialogs,
+                            &state.shell_layout,
+                            &state.match_state
+                        )
+                        .is_some_and(|(id, list)| {
+                            id == color.id && list.popup.first == popup.total - popup.visible_rows
+                        }) && setup_view(
                             &state.renderer,
                             &state.frontend,
+                            &state.dialogs,
+                            &state.shell_layout,
                             &state.maps,
                             &state.match_state,
                             &state.process_assets,
@@ -2117,6 +2152,8 @@ impl WolCapture {
                     let foot = setup_view(
                         &state.renderer,
                         &state.frontend,
+                        &state.dialogs,
+                        &state.shell_layout,
                         &state.maps,
                         &state.match_state,
                         &state.process_assets,
@@ -2183,6 +2220,7 @@ impl WolCapture {
                     crate::app::shell_network_setup::commit_map_selection(
                         state.config.game_config(),
                         &mut state.frontend,
+                        &state.shell_layout,
                         &state.maps,
                         &mut state.match_state,
                         &state.process_assets,
@@ -2280,6 +2318,8 @@ impl WolCapture {
                     let view = setup_view(
                         &state.renderer,
                         &state.frontend,
+                        &state.dialogs,
+                        &state.shell_layout,
                         &state.maps,
                         &state.match_state,
                         &state.process_assets,
@@ -2307,6 +2347,8 @@ impl WolCapture {
                     let watched = setup_view(
                         &state.renderer,
                         &state.frontend,
+                        &state.dialogs,
+                        &state.shell_layout,
                         &state.maps,
                         &state.match_state,
                         &state.process_assets,
@@ -2381,6 +2423,8 @@ impl WolCapture {
                     let view = setup_view(
                         &state.renderer,
                         &state.frontend,
+                        &state.dialogs,
+                        &state.shell_layout,
                         &state.maps,
                         &state.match_state,
                         &state.process_assets,
@@ -2430,8 +2474,9 @@ impl WolCapture {
                 if rendered == PresentedShell::WolOptions
                     && Self::page_settled(&state.frontend, ShellSlideKind::WolOptions) =>
             {
-                let checked = crate::app::shell_wol::options::shown(&state.frontend)
-                    .map(|(preferences, _)| preferences.checks());
+                let checked =
+                    crate::app::shell_wol::options::shown(&state.frontend, &state.dialogs)
+                        .map(|(preferences, _)| preferences.checks());
                 ensure!(
                     checked == Some([false, true, true, true, true, true, true, true, false]),
                     "the reopened 0x2BC does not show the saved values: {checked:?}"
@@ -2619,7 +2664,11 @@ impl WolCapture {
             }
             WolPhase::BuddySetup
                 if rendered == PresentedShell::NetworkSetup
-                    && wol_setup_settled(&state.frontend, self.buddy_hosts()) =>
+                    && wol_setup_settled(
+                        &state.frontend,
+                        &state.shell_layout,
+                        self.buddy_hosts(),
+                    ) =>
             {
                 self.buddy_setup(state, frame)?;
             }
@@ -2639,7 +2688,7 @@ impl WolCapture {
                 if rendered == PresentedShell::WolWelcome
                     && Self::page_settled(&state.frontend, ShellSlideKind::WolWelcome) =>
             {
-                let texts = &App::wol_welcome_texts(&state.frontend.shell_controller);
+                let texts = &App::wol_welcome_texts(&state.dialogs);
                 ensure!(
                     texts
                         .iter()

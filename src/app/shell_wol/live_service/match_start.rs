@@ -9,6 +9,7 @@ use super::{
 };
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
@@ -22,6 +23,7 @@ use crate::app::strings::Strings;
 use crate::app::{AppState, PlatformState};
 use crate::net::reliable::{LanConnectionConfig, LanConnections, RetryTiming};
 use crate::net::udp::{LanUdpTransport, UdpBindConfig};
+use crate::ui::shell::controller::DialogController;
 use crate::util::config::GameConfig;
 use crate::util::time::Instant;
 use anyhow::{Result, anyhow, ensure};
@@ -196,6 +198,8 @@ pub(super) fn begin_start(
 /// and [`poll_watch`] asks the relay to let this game in.
 pub(super) fn prepare_watch(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &mut MatchState,
@@ -230,6 +234,7 @@ pub(super) fn prepare_watch(
     let speed = options.launch.options.game_speed;
     crate::app::shell_network_setup::install_watch_setup(
         frontend,
+        shell_layout,
         match_state,
         options,
         crate::app::match_runtime::session::NetworkRoom {
@@ -245,6 +250,8 @@ pub(super) fn prepare_watch(
         campaign_room::report_local_files(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -353,6 +360,8 @@ pub(super) fn poll_watch(state: &mut AppState, service: &mut LiveService) -> Res
 /// any relay route close, and the lobby says why.
 pub(super) fn fail_watch(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
@@ -360,12 +369,13 @@ pub(super) fn fail_watch(
     service: &mut LiveService,
     key: &str,
 ) {
-    cancel_watch_start(frontend, maps, window, match_state, service);
-    super::lobby::watch_failed(frontend, strings, key);
+    cancel_watch_start(frontend, shell_layout, maps, window, match_state, service);
+    super::lobby::watch_failed(frontend, dialogs, strings, key);
 }
 
 pub(super) fn cancel_watch_start(
     frontend: &mut FrontendState,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
@@ -374,7 +384,12 @@ pub(super) fn cancel_watch_start(
     service.stop_watching();
     end_room(frontend, window, match_state, service);
     if match_state.session.network_setup().is_some() || frontend.network_setup_protocol.is_some() {
-        crate::app::shell_network_setup::abandon_for_wol_runner(frontend, maps, match_state);
+        crate::app::shell_network_setup::abandon_for_wol_runner(
+            frontend,
+            shell_layout,
+            maps,
+            match_state,
+        );
     }
 }
 
@@ -533,6 +548,7 @@ pub(crate) fn begin_spawned_match(
     crate::app::shell_network_setup::install_external_setup(
         state.config.game_config(),
         &mut state.frontend,
+        &state.shell_layout,
         &mut state.match_state,
         &state.process_assets,
         launch,
@@ -664,12 +680,18 @@ fn enter_restored_start(
     }
     match start {
         Ok(()) => {
-            super::lobby::watch_admitted(&mut state.frontend, &mut state.match_state.session);
+            super::lobby::watch_admitted(
+                &mut state.frontend,
+                &mut state.dialogs,
+                &mut state.match_state.session,
+            );
         }
         Err(error) => {
             log::warn!("Could not start the watched match: {error:#}");
             fail_watch(
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.platform.window,
                 &mut state.match_state,

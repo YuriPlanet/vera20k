@@ -19,6 +19,7 @@ use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_layout;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_transition;
 use crate::app::frontend::state::FrontendState;
 use crate::app::frontend::state::{ShellMessageBox, ShellMessageBoxPurpose};
@@ -31,6 +32,7 @@ use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::strings::Strings;
 use crate::ui::main_menu_dialogs::{OptionsDialogState, shell_menu};
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::controller::gui_input;
 use crate::ui::shell::keyboard::KeyboardParent;
 
@@ -42,6 +44,8 @@ impl App {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
         maps: &Maps,
         movie_player: &MoviePlayer<R>,
         movies: &MoviesPage,
@@ -62,12 +66,15 @@ impl App {
                 frontend,
                 movie_player,
                 movies,
+                shell_layout,
                 match_state,
             )
             .is_none()
             || !Self::page_leaves_escape(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 saved_games,
                 match_state,
@@ -87,7 +94,7 @@ impl App {
             );
         let escape =
             gui_input(Some(KeyCode::Escape), false, event.text.as_deref()).filter(|_| !my_info);
-        let controller = &mut frontend.shell_controller;
+        let controller = &mut *dialogs;
         if escape.is_some_and(|escape| controller.on_input(escape)) {
             return true;
         }
@@ -97,6 +104,7 @@ impl App {
             platform,
             renderer,
             frontend,
+            dialogs,
             process_assets,
             strings,
             launcher_audio_available,
@@ -110,6 +118,8 @@ impl App {
     fn page_leaves_escape(
         renderer: &RendererState,
         frontend: &FrontendState,
+        dialogs: &DialogController,
+        shell_layout: &ShellLayout,
         maps: &Maps,
         saved_games: &SavedGamesPage,
         match_state: &MatchState,
@@ -131,6 +141,8 @@ impl App {
                 crate::app::input::multiplayer_setup::leaves_escape(
                     renderer,
                     frontend,
+                    dialogs,
+                    shell_layout,
                     maps,
                     match_state,
                     process_assets,
@@ -149,6 +161,7 @@ impl App {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
         strings: &Strings,
         launcher_audio_available: bool,
@@ -173,6 +186,7 @@ impl App {
             &platform.window,
             renderer,
             frontend,
+            dialogs,
             process_assets,
             options_profile,
             shell_box,
@@ -351,6 +365,7 @@ impl App {
                 &state.frontend,
                 &state.movie_player,
                 &state.movies,
+                &state.shell_layout,
                 &state.match_state,
             ) {
                 Some(kind) => {
@@ -359,6 +374,7 @@ impl App {
                             &state.platform,
                             &state.renderer,
                             &mut state.frontend,
+                            &mut state.dialogs,
                             &state.process_assets,
                             &state.strings,
                             &state.audio,
@@ -370,6 +386,7 @@ impl App {
                     &state.platform,
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
                     &state.process_assets,
                     &state.strings,
                     &state.audio,
@@ -384,6 +401,7 @@ impl App {
                     &state.renderer,
                     &state.diag,
                     &mut state.frontend,
+                    &mut state.dialogs,
                     &mut state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -412,6 +430,8 @@ impl App {
             &state.config,
             &state.renderer,
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &mut state.match_state,
             &state.process_assets,
             &state.strings,
@@ -426,7 +446,7 @@ impl App {
             .as_ref()
             .is_some_and(ShellMessageBox::keeps_page)
         {
-            Self::close_shell_message_box_from_controller(&mut state.frontend);
+            Self::close_shell_message_box_from_controller(&mut state.frontend, &mut state.dialogs);
         }
     }
 }

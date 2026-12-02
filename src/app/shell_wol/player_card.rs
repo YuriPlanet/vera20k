@@ -19,6 +19,7 @@ use crate::app::shell_wol::buddies::WolBuddies;
 use crate::app::strings::Strings;
 use crate::app::web_link;
 use crate::render::gpu::GpuContext;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::RectPx;
 use crate::ui::shell::modal::{WolPlayerCardLayout, wol_player_card_layout_on};
 use crate::ui::wol_lobby::{
@@ -297,6 +298,7 @@ pub(super) fn dismissed(frontend: &mut FrontendState, window: &crate::app::state
 /// Card button `id` released.
 pub(super) fn button(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     platform: &mut PlatformState,
     match_state: &mut MatchState,
     strings: &Strings,
@@ -309,6 +311,7 @@ pub(super) fn button(
     ) {
         act(
             frontend,
+            dialogs,
             platform,
             match_state,
             strings,
@@ -321,6 +324,7 @@ pub(super) fn button(
 
 fn act(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     platform: &mut PlatformState,
     match_state: &mut MatchState,
     strings: &Strings,
@@ -333,6 +337,7 @@ fn act(
             close(frontend, &platform.window);
             super::page::open_page_dialog(
                 frontend,
+                dialogs,
                 platform,
                 match_state,
                 strings,

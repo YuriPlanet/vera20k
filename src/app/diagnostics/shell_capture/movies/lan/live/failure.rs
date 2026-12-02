@@ -159,7 +159,8 @@ impl FailureCapture {
             let observed = self.observe_checksum(
                 &state.platform,
                 &state.renderer,
-                &mut state.frontend,
+                &state.frontend,
+                &mut state.dialogs,
                 &mut state.match_state,
                 &mut sounds,
                 render,
@@ -176,7 +177,13 @@ impl FailureCapture {
         }
         let now = (crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32) >> 4;
         if self.quit.is_some() {
-            return self.observe_return(&state.frontend, &state.match_state, render, route);
+            return self.observe_return(
+                &state.frontend,
+                &state.shell_layout,
+                &state.match_state,
+                render,
+                route,
+            );
         }
         self.observe_commands(&mut state.match_state)?;
         let sim = &state
@@ -517,7 +524,8 @@ impl FailureCapture {
         &mut self,
         platform: &PlatformState,
         renderer: &RendererState,
-        frontend: &mut FrontendState,
+        frontend: &FrontendState,
+        dialogs: &mut crate::ui::shell::controller::DialogController,
         match_state: &mut MatchState,
         sounds: &mut UiSounds,
         render: u32,
@@ -550,7 +558,7 @@ impl FailureCapture {
             );
             ensure!(
                 match_state.network_failure.is_some()
-                    && frontend.shell_controller.top_id() == Some(network_failure::DIALOG),
+                    && dialogs.top_id() == Some(network_failure::DIALOG),
                 "real checksum CE dialog is absent"
             );
             let labels = network_failure::labels(&match_state.sim_runtime);
@@ -589,12 +597,20 @@ impl FailureCapture {
                 &mut match_state.input,
                 rect,
             );
-            network_failure::cursor_moved(platform, renderer, frontend, match_state, sounds);
+            network_failure::cursor_moved(
+                platform,
+                renderer,
+                frontend,
+                dialogs,
+                match_state,
+                sounds,
+            );
             if held.pressed_render.is_none() {
                 network_failure::mouse(
                     platform,
                     renderer,
                     frontend,
+                    dialogs,
                     match_state,
                     sounds,
                     MouseButton::Left,
@@ -607,6 +623,7 @@ impl FailureCapture {
                     platform,
                     renderer,
                     frontend,
+                    dialogs,
                     match_state,
                     sounds,
                     MouseButton::Left,
@@ -637,7 +654,7 @@ impl FailureCapture {
                 && match_state.lan_service.is_some()
                 && !match_state.network_wait.waiting()
                 && match_state.network_failure.is_none()
-                && frontend.shell_controller.top_id() != Some(network_failure::DIALOG)
+                && dialogs.top_id() != Some(network_failure::DIALOG)
                 && match_state.session.network_setup().is_none()
                 && frontend.loading_session.is_none()
                 && match_state.scenario_exit.is_none()
@@ -661,6 +678,7 @@ impl FailureCapture {
     fn observe_return(
         &mut self,
         frontend: &FrontendState,
+        shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
         match_state: &MatchState,
         render: u32,
         route: &mut Vec<Value>,
@@ -677,11 +695,11 @@ impl FailureCapture {
             == crate::net::live_commands::LiveCommandMode::Wol;
         // This host's VERA room comes back right after the match
         // (`return_after_match`), alone; the original-style room returns to BB.
-        let room = !online && !frontend.native_shell_ui;
+        let room = !online && !shell_layout.native_controls();
         let settled = if online {
             super::online::online_lobby_settled(frontend)
         } else if room {
-            setup_settled(frontend, true)
+            setup_settled(frontend, shell_layout, true)
                 && match_state
                     .session
                     .network_setup()

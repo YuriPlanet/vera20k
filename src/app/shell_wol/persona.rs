@@ -9,6 +9,7 @@ use super::leaf::{self, Pointer};
 use super::service::{self, WolServiceRequest};
 use super::{WolPage, WolProvider};
 use crate::app::frontend::shell_layout;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
@@ -223,16 +224,20 @@ pub(super) fn user_locales(
 
 /// `0x00786BE6..0x00786C07`: `0xFE` runs over the backdrop; its init asks
 /// the service how many locales there are.
-pub(super) fn open_locale_page(frontend: &mut FrontendState, renderer: &RendererState) {
+pub(super) fn open_locale_page(
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    renderer: &RendererState,
+) {
     let Some(visit) = frontend.wol.as_mut() else {
         return;
     };
     visit.page = WolPage::Locale(Box::default());
     visit.requests.push(WolServiceRequest::LocaleCount);
-    frontend.shell_controller.reset_to(LOCALE_DIALOG);
+    dialogs.reset_to(LOCALE_DIALOG);
     // OK is created disabled (0x5800000B).
-    if let Some(root) = sync(frontend, renderer) {
-        let gui = frontend.shell_controller.gui_mut();
+    if let Some(root) = sync(frontend, dialogs, renderer) {
+        let gui = dialogs.gui_mut();
         page::set(gui, root, ACCEPT, Prop::Enabled, Value::Bool(false));
     }
 }
@@ -241,6 +246,7 @@ pub(super) fn open_locale_page(frontend: &mut FrontendState, renderer: &Renderer
 /// format `0x0084A684`).
 pub(super) fn locale_count(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     strings: &Strings,
     renderer: &RendererState,
     count: i32,
@@ -253,8 +259,8 @@ pub(super) fn locale_count(
     };
     page.fill(texts);
     let items = page.rows.iter().map(|row| row.text.clone()).collect();
-    if let Some(root) = sync(frontend, renderer) {
-        let gui = frontend.shell_controller.gui_mut();
+    if let Some(root) = sync(frontend, dialogs, renderer) {
+        let gui = dialogs.gui_mut();
         page::set(gui, root, LOCALE_LIST, Prop::Items, Value::Items(items));
     }
 }
@@ -263,6 +269,8 @@ pub(super) fn locale_count(
 /// `0x112`.
 pub(super) fn open_auto_login_query(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
 ) {
@@ -270,8 +278,14 @@ pub(super) fn open_auto_login_query(
         return;
     };
     visit.page = WolPage::AutoLoginQuery;
-    super::leaf::open_art(frontend, process_assets, renderer, AUTO_LOGIN_DIALOG);
-    frontend.shell_controller.reset_to(AUTO_LOGIN_DIALOG);
+    super::leaf::open_art(
+        frontend,
+        shell_layout,
+        process_assets,
+        renderer,
+        AUTO_LOGIN_DIALOG,
+    );
+    dialogs.reset_to(AUTO_LOGIN_DIALOG);
 }
 
 /// `0x112`'s teardown has run: Yes stores the nickname as AutoLogin, No the
@@ -299,6 +313,7 @@ pub(crate) fn commit_auto_login(
 /// its init formats `WOL:AddBuddyQuery` with the opponent (`0x007A2ABC`).
 pub(super) fn open_add_buddy_query(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -313,10 +328,10 @@ pub(super) fn open_add_buddy_query(
     }));
     frontend.shell_route = crate::app::shell_route::ShellRoute::Wol;
     let _ = App::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, options_profile);
-    frontend.shell_controller.reset_to(ADD_BUDDY_DIALOG);
+    dialogs.reset_to(ADD_BUDDY_DIALOG);
     let question = add_buddy_text(frontend.wol.as_ref(), strings).unwrap_or_default();
-    if let Some(root) = sync(frontend, renderer) {
-        let gui = frontend.shell_controller.gui_mut();
+    if let Some(root) = sync(frontend, dialogs, renderer) {
+        let gui = dialogs.gui_mut();
         page::set(gui, root, TEXT, Prop::Text, Value::Text(question));
     }
 }
@@ -380,11 +395,15 @@ pub(crate) fn layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> Option<WolPers
 }
 
 /// Builds and places the open page's widgets; the root.
-pub(crate) fn sync(frontend: &mut FrontendState, renderer: &RendererState) -> Option<NodeId> {
+pub(crate) fn sync(
+    frontend: &FrontendState,
+    dialogs: &mut DialogController,
+    renderer: &RendererState,
+) -> Option<NodeId> {
     let layout = layout(frontend.wol.as_ref(), &renderer.gpu)?;
     let dialog = layout.dialog;
     leaf::sync(
-        &mut frontend.shell_controller,
+        dialogs,
         &renderer.bit_font,
         dialog,
         layout.page.scale,
@@ -402,22 +421,31 @@ pub(crate) fn list_view(controller: &DialogController) -> Option<(ShellListGeome
 
 pub(super) fn cursor_moved(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
     renderer: &RendererState,
     sounds: &mut UiSounds,
 ) {
-    sync(frontend, renderer);
-    leaf::pointer(frontend, window, match_state, sounds, Pointer::Move);
+    sync(frontend, dialogs, renderer);
+    leaf::pointer(
+        frontend,
+        dialogs,
+        window,
+        match_state,
+        sounds,
+        Pointer::Move,
+    );
 }
 
 pub(super) fn mouse(state: &mut AppState, pressed: bool) {
-    let Some(root) = sync(&mut state.frontend, &state.renderer) else {
+    let Some(root) = sync(&state.frontend, &mut state.dialogs, &state.renderer) else {
         return;
     };
     let mut sounds = UiSounds::default();
     let events = leaf::pointer(
         &mut state.frontend,
+        &mut state.dialogs,
         &state.platform.window,
         &state.match_state,
         &mut sounds,
@@ -431,7 +459,7 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
         sounds,
     );
     for event in events {
-        let gui = state.frontend.shell_controller.gui_mut();
+        let gui = state.dialogs.gui_mut();
         let close: Option<ClientStep> =
             match (event, &state.frontend.wol.as_ref().map(|visit| &visit.page)) {
                 // LBN_SELCHANGE (0x00796C3C): OK follows the selection.

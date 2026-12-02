@@ -6,6 +6,7 @@ use super::in_game_shell::{
 };
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::network_failure::{labels, vera_body};
 use crate::app::match_runtime::state::MatchState;
@@ -15,13 +16,16 @@ use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
+use crate::ui::shell::controller::DialogController;
 
 pub(crate) fn render_network_failure<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
-    frontend: &mut FrontendState,
+    frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -43,13 +47,8 @@ pub(crate) fn render_network_failure<R>(
     )
     .on_screen();
     let parts = super::shell_box::skirmish_parts(&shell_box, (width as i32, height as i32));
-    crate::app::match_runtime::network_failure::sync_box(
-        &mut frontend.shell_controller,
-        &shell_box,
-        &parts,
-    );
-    let pressed =
-        crate::app::match_runtime::network_failure::ok_pressed(&frontend.shell_controller);
+    crate::app::match_runtime::network_failure::sync_box(dialogs, &shell_box, &parts);
+    let pressed = crate::app::match_runtime::network_failure::ok_pressed(dialogs);
     let pressed = |id| pressed && id == crate::ui::shell::modal::control::OK;
     let mut art = Vec::new();
     let mut controls = Vec::new();
@@ -78,11 +77,12 @@ pub(crate) fn render_network_failure<R>(
     let look =
         super::BoxLook::skirmish(atlas.and_then(|atlas| atlas.mode_two_dialog_background(None)));
     let (controls_out, texts_out) = (&mut controls, (&mut texts, false));
-    let tree = super::controller_tree(&frontend.shell_controller, shell_box.dialog);
+    let tree = super::controller_tree(dialogs, shell_box.dialog);
     super::shell_box::push_skirmish_box(
         &platform.ime,
         &renderer.bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         atlas,
@@ -100,6 +100,7 @@ pub(crate) fn render_network_failure<R>(
         frontend,
         movie_player,
         movies,
+        shell_layout,
         match_state,
         settings,
         saved_games,

@@ -546,7 +546,7 @@ impl App {
         }
         state.external_launch.begin(progress);
         state.settings.choose_game_speed(request.game_speed);
-        Self::destroy_current_shell_dialog(&mut state.frontend);
+        Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
         state.frontend.shell_first_paint_slide = None;
         let mut clock = SpawnSeedClock { seed: request.seed };
         match request.game {
@@ -603,6 +603,7 @@ impl App {
                         return crate::app::lan_service::begin_direct_spawn(
                             state.config.game_config(),
                             &mut state.frontend,
+                            &state.shell_layout,
                             &mut state.match_state,
                             &mut state.process_assets,
                             network.session,
@@ -782,7 +783,7 @@ impl App {
             state.match_state.session.leave_network();
         }
         state.frontend.network_setup_protocol = None;
-        Self::destroy_current_shell_dialog(&mut state.frontend);
+        Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
         state.exit.begin_browser_exit();
     }
 
@@ -886,6 +887,8 @@ impl App {
                     &state.config,
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &mut state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -907,6 +910,8 @@ impl App {
                             &state.renderer,
                             &state.diag,
                             &mut state.frontend,
+                            &mut state.dialogs,
+                            &state.shell_layout,
                             &mut state.match_state,
                             &state.process_assets,
                             &state.strings,
@@ -925,6 +930,8 @@ impl App {
                             &state.renderer,
                             &state.diag,
                             &mut state.frontend,
+                            &mut state.dialogs,
+                            &state.shell_layout,
                             &mut state.match_state,
                             &state.process_assets,
                             &state.strings,
@@ -944,6 +951,8 @@ impl App {
                             &state.config,
                             &state.renderer,
                             &mut state.frontend,
+                            &mut state.dialogs,
+                            &state.shell_layout,
                             &mut state.match_state,
                             &state.process_assets,
                             &state.strings,

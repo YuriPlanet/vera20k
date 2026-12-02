@@ -1304,10 +1304,12 @@ pub(crate) fn cancel_network_loading(state: &mut AppState, text: &str) -> bool {
     );
     // The failure has reopened the lobby. Native returns without a word;
     // VERA's lobbies say why the load stopped.
-    if !state.frontend.native_shell_ui && !state.external_launch.is_external() {
+    if !state.shell_layout.native_controls() && !state.external_launch.is_external() {
         crate::app::shell_lan::append_chat(
             &state.renderer,
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.match_state,
             &state.process_assets,
@@ -2984,6 +2986,7 @@ pub(crate) fn ensure_native_loading_atlas(
     config: &crate::app::config::Config,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &mut crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
@@ -3262,7 +3265,8 @@ pub(crate) fn ensure_native_loading_atlas(
         variant,
         background,
     };
-    let wide_picture = (frontend.wide_menus)
+    let wide_picture = shell_layout
+        .wide()
         .then(|| art.background_name(width))
         .flatten()
         .and_then(|name| wide_loading_picture(renderer, assets, &name));
@@ -3313,6 +3317,7 @@ pub(crate) fn render_loading_screen(
         &state.config,
         &state.renderer,
         &mut state.frontend,
+        &state.shell_layout,
         &mut state.match_state,
         &mut state.process_assets,
         &state.strings,
@@ -3332,6 +3337,7 @@ fn encode_loading_screen(
     config: &crate::app::config::Config,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &mut crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
@@ -3354,6 +3360,7 @@ fn encode_loading_screen(
         config,
         renderer,
         frontend,
+        shell_layout,
         match_state,
         process_assets,
         strings,
@@ -3420,6 +3427,7 @@ pub(crate) fn advance_hidden_network_loading(state: &mut AppState) {
         &state.config,
         &state.renderer,
         &mut state.frontend,
+        &state.shell_layout,
         &mut state.match_state,
         &mut state.process_assets,
         &state.strings,
@@ -3592,6 +3600,7 @@ fn fail_loading_with(
                 &state.platform.window,
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
                 &state.process_assets,
                 &state.strings,
                 &state.settings,
@@ -3642,6 +3651,8 @@ pub(crate) fn present_saved_game_loading(
     frontend: &mut crate::app::frontend::state::FrontendState,
     movie_player: &MoviePlayer<MovieReturn>,
     movies: &MoviesPage,
+    dialogs: &crate::ui::shell::controller::DialogController,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
@@ -3673,6 +3684,8 @@ pub(crate) fn present_saved_game_loading(
         frontend,
         movie_player,
         movies,
+        dialogs,
+        shell_layout,
         match_state,
         strings,
         settings,
