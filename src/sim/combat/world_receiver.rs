@@ -116,6 +116,48 @@ pub(crate) use receiver_radiation::apply_foot_radiation;
 #[cfg(not(feature = "phobos"))]
 pub(crate) use receiver_radiation::radiation_reaches_foot;
 
+impl Simulation {
+    /// `commit_entity`'s call of [`respond_to_base_attack`] (the Building
+    /// prelude's and the protected Techno's sites), out of line: its owners
+    /// would widen `commit_entity`'s frame, which the 2 MB Tag chain test
+    /// bounds in unoptimized builds.
+    #[inline(never)]
+    fn respond_to_base_attack(
+        &mut self,
+        rules: &RuleSet,
+        site: BaseDefenseResponseCallSite,
+        victim_id: u64,
+        attacker_id: u64,
+    ) {
+        respond_to_base_attack(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.receiver_fixture,
+            &self.active_wave_links,
+            &mut self.team_script_vm,
+            &self.houses,
+            &self.map,
+            &self.power_states,
+            &mut self.trigger_runtime,
+            rules,
+            site,
+            victim_id,
+            attacker_id,
+        );
+    }
+}
+
 fn respond_to_base_attack(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -1271,27 +1313,7 @@ fn commit_entity(
                     }
                 }
                 {
-                    respond_to_base_attack(
-                        world.playfield_bounds(),
-                        world.playfield_size_height(),
-                        &world.substrate.occupancy,
-                        &mut world.substrate.entities,
-                        &mut world.substrate.call_follow_ups,
-                        &world.substrate.voxel_anims,
-                        &world.interner,
-                        &world.terrain_objects,
-                        &world.session,
-                        &world.object_placement_scope,
-                        &mut world.scenario_rng,
-                        &world.fog,
-                        &world.house_alliances,
-                        &mut world.receiver_fixture,
-                        &world.active_wave_links,
-                        &mut world.team_script_vm,
-                        &world.houses,
-                        &world.map,
-                        &world.power_states,
-                        &mut world.trigger_runtime,
+                    world.respond_to_base_attack(
                         rules,
                         BaseDefenseResponseCallSite::BuildingPrelude,
                         event.target_id,
@@ -1951,27 +1973,7 @@ fn commit_entity(
                         && !owner_is_human(&world.session, &world.houses, target.owner())
                 });
         if protected_techno_response {
-            respond_to_base_attack(
-                world.playfield_bounds(),
-                world.playfield_size_height(),
-                &world.substrate.occupancy,
-                &mut world.substrate.entities,
-                &mut world.substrate.call_follow_ups,
-                &world.substrate.voxel_anims,
-                &world.interner,
-                &world.terrain_objects,
-                &world.session,
-                &world.object_placement_scope,
-                &mut world.scenario_rng,
-                &world.fog,
-                &world.house_alliances,
-                &mut world.receiver_fixture,
-                &world.active_wave_links,
-                &mut world.team_script_vm,
-                &world.houses,
-                &world.map,
-                &world.power_states,
-                &mut world.trigger_runtime,
+            world.respond_to_base_attack(
                 rules,
                 BaseDefenseResponseCallSite::ProtectedTechno,
                 target_id,
