@@ -2497,10 +2497,16 @@ impl Simulation {
 /// its team (`0x004723E4..0x0047263C`): run by
 /// [`decide_unit_fate`], or behind the leave's idle entry as
 /// [`CallFollowUp::FateTail`](crate::sim::world::CallFollowUp::FateTail).
-/// Its notes are left for the caller: the riders' target clears
-/// (`0x00472405`) and the released Temporal target's refresh change
-/// nothing the roll (`0x004724E3`, the only draw) or a fate reads, and
-/// each fate's notes are its last act.
+/// Its notes are left for the caller; each fate's notes are its last act.
+///
+/// Sim-scale deviation (notes wait for the world caller): an OpenTopped
+/// unit's riders drop their targets (`0x00472405`, each passenger's
+/// `Assign_Target(NULL)` through `0x00710550`) after the roll
+/// (`0x004724E3`) and the fate's own writes, not before them. The clears
+/// draw nothing (Infantry `0x0051B1F0` asks `Do_Action` for no draw;
+/// `0x006FCDB0` has none) and write only the riders, which the rest
+/// (`0x00472414..0x0047263C`) never reads. A Wasm module's target hook
+/// runs after the roll too.
 pub(crate) fn decide_unit_fate_tail(
     playfield_bounds: Option<PlayfieldBounds>,
     substrate: &mut ObjectSubstrate,
