@@ -3717,6 +3717,7 @@ dependencies = [
  "bytemuck",
  "console_error_panic_hook",
  "console_log",
+ "flate2",
  "getrandom 0.3.4",
  "glam",
  "icu_locale_core",
