@@ -1074,7 +1074,7 @@ Wie v2 §14 und in Schritt 0 hinzugefügt: Schreiben Sie zuerst die Testvorricht
 | `Gui` Thread | Wird nur im UI-Thread verwendet; simuliert Thread über Host-Kanal (§2.1) |
 | `Edit.Text` legt fest, ob Code `TextChanged` auslöst | Nicht gesendet; nur Benutzereingaben werden gesendet (§8.3) |
 | Position des Eingabeaufforderungsfelds am Cursor | Zeiger unten rechts 12×16, umdrehen und festklemmen (§4.4) |
-| Dem Layout fehlen die Endbearbeitungsoberfläche und die Grundlinie | `end_edit(side, save)`; `load_layout` Modulbasislinie aufzeichnen (§2.1, §11.6) |
+| Dem Layout fehlen die Endbearbeitungsoberfläche und die Basislinie | `end_edit(side, save)`; `load_layout` Modulbasislinie aufzeichnen (§2.1, §11.6) |
 | `Tabs`, `Radar`, `Panel` Zuordnung | `Panel`→`Panel`; `Radar`→`External`; `Tabs`→`Row` Vier Schaltflächen hinzufügen (§11.1) |
 | Verhalten, wenn `[Layouts]` fehlt; Kodierung | Alle `RetailLayout`, kein Problem; UTF-8 und BOM (§11.1) |
 | Anordnung der oberen und unteren Kanten der Seitenleiste | Links und rechts vertikal, oben und unten horizontal (§11.2) |

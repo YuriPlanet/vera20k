@@ -55,7 +55,7 @@ Buffer hooks 通过 ParseList（`1005B340` 及其实例）读取规则类型列�
 | `0x50928C` | `1005CC30` | 空工厂未删除（破坏的析构函数） | 不适用：Ares泄露工厂； VERA 不断删除它（没有明显差异） |
 | `0x51DF27` | `1005CD50` | 传送器的 Limbo 清除其传送机的标记坐标 | ported: `lifecycle::techno_limbo_with_context` |
 | `0x51F716` | `1005CD20` | 部署人员的卸载在守卫之后返回 1，而不是 450 | ported: `deploy::infantry_mission_unload` |
-| `0x52070F` | `1005CDD0` | 一名斗篷步兵浮出水面，仅在射程内开火 | 移植：`world_fire`步兵案例9（无测试：火路装置） |
+| `0x52070F` | `1005CDD0` | 一名隐身步兵浮出水面，仅在射程内开火 | 移植：`world_fire`步兵案例9（无测试：火路装置） |
 | `0x52BA78` | `1005D7F0` | 动画 ParaDrop、Chronosphere、IronCurtain、Detonate、BlueMove 和 IvanBomb 光标 | 演示文稿（光标计时） |
 | `0x52BB64`, `0x53029E`, `0x6BD7E3` | `1005C940`, `1005CE30`, `1005C950` | 基础 MIX 文件安装在 LANGMD.MIX 之前，`ares.mix` 安装在扩展存档之后，位于母版之前 | ported: `AssetManager::mount_base_mix_files` |
 | `0x6BE9BD` | `1005D840` | Ares资源 | 不适用：DLL/资源管道 |

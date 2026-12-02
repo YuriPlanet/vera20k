@@ -49,7 +49,7 @@ Gemessen an einem Apple M4 Mac mini (4 Leistungs- und 6 Effizienzkerne, 16 GB).
 
 Die Basislinie ist die Engine vor der Arbeit, für die dieser Benchmark erstellt wurde (24.11.2026, `main` bei c8f724622 mit dem Benchmark selbst). Drei Durchläufe jeder Figur; die Tabelle gibt ihren Median und in Klammern die Läufe an.
 
-| Abbildung | Grundlinie | Ziel |
+| Abbildung | Basislinie | Ziel |
 |---|---|---|
 | Mittlerer Tick, jeder CPU-Thread | 85,5 ms (87,0, 85,3, 85,5) | 15 ms |
 | 99. Perzentil-Tick, jeder CPU-Thread | 138,6 ms (138,6, 138,9, 137,0) | 69,3 ms |
@@ -60,7 +60,7 @@ Der mittlere Tick betrug 84,2 ms und der größte 222 ms; die 99. Perzentile der
 
 `target/scale/runs.jsonl` speichert jeden zeitgesteuerten Lauf, den eine Arbeitskopie durchführt.
 
-Das Ziel: ein mittlerer Tick von höchstens 15 ms und der 99. Perzentil-Tick, der Vier-Thread-Tick und der Client-Frame jeweils höchstens die Hälfte ihrer Grundlinie.
+Das Ziel: ein mittlerer Tick von höchstens 15 ms und der 99. Perzentil-Tick, der Vier-Thread-Tick und der Client-Frame jeweils höchstens die Hälfte ihrer Basislinie.
 
 ## Abweichungen vom Sim-Maßstab
 

@@ -50,9 +50,9 @@ lang: zh-CN
 
 ## 证据和限制
 
-[Native controls](../../tools/rules_oracle/ares_attach_effect.json) 和它们的 [reproducible harness](../../tools/rules_oracle/ares_attach_effect.py) 执行六个历史记录：使用另一个源重复命中、外部动画指针到期、删除/unlimbo/析构函数、DiscardOnEntry、取消隐藏之前的新命中以及跨斗篷过渡的动画重置。最后两个作为一个增量批次执行，无需回放原始四个批次。 [metadata](../../tools/rules_oracle/ares_attach_effect.meta.json) 固定Ares身份、执行入口点和明确的世界服务边界。动画内部 RNG、渲染、构造函数和 Detach 级联在此不是本机模拟的； Rust 集成分别锻炼了生产所有者。这些控制不支持整体模式或像素奇偶校验。
+[Native controls](../../tools/rules_oracle/ares_attach_effect.json) 和它们的 [reproducible harness](../../tools/rules_oracle/ares_attach_effect.py) 执行六个历史记录：使用另一个源重复命中、外部动画指针到期、删除/unlimbo/析构函数、DiscardOnEntry、取消隐藏之前的新命中以及跨隐身过渡的动画重置。最后两个作为一个增量批次执行，无需回放原始四个批次。 [metadata](../../tools/rules_oracle/ares_attach_effect.meta.json) 固定Ares身份、执行入口点和明确的世界服务边界。动画内部 RNG、渲染、构造函数和 Detach 级联在此不是本机模拟的； Rust 集成分别锻炼了生产所有者。这些控制不支持整体模式或像素奇偶校验。
 
-`ForceDecloak` 在新条目动画/聚合工作或非累积刷新后调用现有的 `CloakRuntime::start_uncloaking` 所有者。安装的 Ares `AttachEffectTypeClass::Attach` (`0x100586A4..0x100586C0`) 使用声音抑制参数集调用 Stock `StartUncloaking` (`0x007036C0`)。状态1/2进入解锁状态；状态 0/3 保留其时钟和进度。效果到期不会逆转该转变。没有引入额外的斗篷计时器或状态，并且没有Ares的游戏保留原版读取器/调度。
+`ForceDecloak` 在新条目动画/聚合工作或非累积刷新后调用现有的 `CloakRuntime::start_uncloaking` 所有者。安装的 Ares `AttachEffectTypeClass::Attach` (`0x100586A4..0x100586C0`) 使用声音抑制参数集调用 Stock `StartUncloaking` (`0x007036C0`)。状态1/2进入解锁状态；状态 0/3 保留其时钟和进度。效果到期不会逆转该转变。没有引入额外的隐身计时器或状态，并且没有Ares的游戏保留原版读取器/调度。
 
 地面弹头装甲效果使用现有的木箱倍增器所有者作为永久木箱基准和有效装甲。 Ares `RecalculateStats`（`0x100460A0`，装甲环`0x10046192..0x10046199`）从Ext+88开始，乘以有序效果并发布Techno+158。现有原版 ReceiveDamage 和 EstimateDamage 消费者会读取该有效值。 Armor1/Armor2 木箱钩子 (`0x1005F840`/`0x1005F870`、[Ares Crates.cpp](https://github.com/Ares-Developers/Ares/blob/master/src/Misc/Crates.cpp)) 测试/写入基准，然后在下一个接收者之前重新计算。 Expiry 和 DiscardOnEntry 通过共享附件生命周期恢复基准。基准和有效装甲都会在恢复时保存、散列和验证；添加的保存字段仅限Ares。 Ares 不玩的游戏会保留其状态和哈希值。
 
@@ -68,7 +68,7 @@ RecalculateStats (`0x100460A0`, cloak OR at `0x1004617D`) 将来自规范效应�
 
 现有的 Foot 隐身生成器消耗了这种能力。安装的ShouldNotCloak（`0x10043A40`）检查实际持有的降落伞动画、允许、停用、EMP、麻痹和计时状态。 CloakStop使用现有的Is_Moving查询（`0x10048250`）；正常计时器、战斗范围查询和隐身转换保留其现有所有者。固有的自隐身不适用原版地面高度限制（`0x10043990`）。
 
-这涵盖了非武装地面自我隐形路径。依赖于功率和仅部署的斗篷、自定义斗篷阶段/高度和声音覆盖、驱动程序丢失和 CloakSkipTimer 生成器、无源发电机高度准入以及构建斗篷 AI 仍然需要自己的链。使用这些机制的配置不会通过此更改建立为等效的。不增加新的RNG抽签；效果动画保留现有的构造函数并分离生命周期。
+这涵盖了非武装地面自我隐形路径。依赖于功率和仅部署的隐身、自定义隐身阶段/高度和声音覆盖、驱动程序丢失和 CloakSkipTimer 生成器、无源发电机高度准入以及构建隐身 AI 仍然需要自己的链。使用这些机制的配置不会通过此更改建立为等效的。不增加新的RNG抽签；效果动画保留现有的构造函数并分离生命周期。
 
 ## 附上重装时间
 

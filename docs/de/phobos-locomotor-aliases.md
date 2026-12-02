@@ -19,7 +19,7 @@ Der Alias ist ein Wert ohne führendes `{`, abgeglichen mit ASCII ohne Berücksi
 
 | Alias | Bewegungsklasse |
 | --- | --- |
-| `Drive` | Standard-Bodenfahrzeuge (die Grundlinie der Bodenbewegungsfahrzeuge) |
+| `Drive` | Standard-Bodenfahrzeuge (die Basislinie der Bodenbewegungsfahrzeuge) |
 | `Mech` | Bodenbewegung mit allmählicher Drehung und Schritten in der Zellmitte |
 | `Walk` | Infanterie-Bodenbewegung |
 | `Hover` | schwebende Fahrzeuge (Robot Tank, Hover MLRS) |

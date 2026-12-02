@@ -152,7 +152,7 @@ LightningRod.Modifier=0.5
 
 ### 第 3 部分之后仍未包含在内
 
-- 建筑 chronoshift 的灯光和斗篷发生器 `AboutToChronoshift` 和 Ares 的 CanWarpTarget（参见第 2 部分的列表）； EMPulse 和 DropPod 是第 4 部分。
+- 建筑 chronoshift 的灯光和隐身发生器 `AboutToChronoshift` 和 Ares 的 CanWarpTarget（参见第 2 部分的列表）； EMPulse 和 DropPod 是第 4 部分。
 - 在风暴、核武器闪光或统治者处于活动状态时构建的调色板采用原版颜色，而不是类型的`Light.*`（钩子`0x555E50`）。
 
 ## 第 4 部分：EMPulse 和 DropPod 读取器

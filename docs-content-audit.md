@@ -35,6 +35,7 @@
 - 术语表统一：德语 399 处（`Staffel`→`Relay-Server`、`Bewegungsapparat`→`Locomotor`、`Häkchen`→`Tick`、`Veranstaltung`→`Ereignis`、`Unterschrift`→`Signatur`、`Repräsentantenhaus`→`Haus` 等），中文 742 处（零售／库存／股票→原版、客串／浮雕→图标、接力→中继、刻度→tick、播放器／球员→玩家、计算机房→电脑阵营 等）；代码跨度内不动。
 - 德文分号大小写：119 篇 652 处句中小写。
 - 第三轮术语与分号：德语 9 篇（`Staaten`→`Zustände`、`pro Rahmen`→`pro Frame`、5 处分号后非名词小写），中文 9 篇（`技术类型`→`TechnoType`）。
+- 第二十轮：中文 13 处 `cloak` 误译 `斗篷`→`隐身`（7 篇）；德文 10 处 `baseline` 的 `Grundlinie`/`Kistengrundlinie` 统一为 `Basislinie`/`Kistenbasislinie`。
 - 第十九轮：中文 54 处 `Foot` 类/对象误译 `脚`→`Foot`（23 篇）；`脚斗篷`→`Foot 隐身生成器`、`脚挑`→`Foot 抽取`、`脚类_毁坏`→`FootClass_Destroyed`，并补齐中拉丁边界空格。
 - 第十八轮：中文 22 处 `cell` 误译 `牢房`→`格子`；7 处 `foot` 误译 `英尺`→`Foot`（`sim-thread` 内连带 `脚部/每脚` 等）。
 - 第十七轮：中文 13 处 `plant` 误译 `植物/种植`→`发电厂`或`安放/安放者`；4 处 `body` 误译 `尸体/身体`→`实现体`、`机体`、`主体`。
