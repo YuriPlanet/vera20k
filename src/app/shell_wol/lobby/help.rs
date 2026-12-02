@@ -8,6 +8,7 @@ use super::{cooperative_campaign, lobby};
 use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::state::MatchInputState;
+use crate::app::maps::Maps;
 use crate::app::scenario_catalog::ScenarioCatalog;
 use crate::app::shell_wol::WolVisit;
 use crate::app::shell_wol::lobby::WolLobbyGlobals;
@@ -17,6 +18,7 @@ use crate::app::strings::Strings;
 /// list's `0x4E9` answer (`0x00780E30` for a game, `0x00781090` for a user).
 pub(crate) fn status_help(
     frontend: &FrontendState,
+    maps: &Maps,
     input: &MatchInputState,
     strings: &Strings,
 ) -> String {
@@ -43,7 +45,7 @@ pub(crate) fn status_help(
                 modern_game_help(&frontend.multiplayer_shell_runtime, strings, lobby, row)
                     .unwrap_or_default()
             }
-            Some(row) => game_help(frontend, strings, row),
+            Some(row) => game_help(frontend, maps, strings, row),
             _ => strings.text("STT:LobbyListGames"),
         },
         Some(VIEW) if ui.is_modern() => strings.text(ui.view_help_key()),
@@ -275,7 +277,7 @@ pub(super) fn scenario_description(
 /// `0x00780E30`: the host (the name up to `'`, at most 10 characters), the
 /// ping, then `", "` and the map when exInfo names a scenario `0x00780D90`
 /// knows. Used by the classic lobby.
-fn game_help(frontend: &FrontendState, strings: &Strings, row: &WolGameRow) -> String {
+fn game_help(frontend: &FrontendState, maps: &Maps, strings: &Strings, row: &WolGameRow) -> String {
     let host: String = row
         .name
         .split('\'')
@@ -298,7 +300,7 @@ fn game_help(frontend: &FrontendState, strings: &Strings, row: &WolGameRow) -> S
         .map(|channel| channel.ex_info().scenario)
         .unwrap_or_default();
     if !scenario.is_empty() {
-        let name = scenario_description(&frontend.scenario_catalog, strings, &scenario);
+        let name = scenario_description(maps.catalog(), strings, &scenario);
         if !name.is_empty() {
             help.push_str(", ");
             help.push_str(&name);

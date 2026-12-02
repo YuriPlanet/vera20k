@@ -8,6 +8,7 @@ use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::performance_overlay::PerformanceOverlay;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::session::{PauseEventLimiters, SessionMode, WallBucketTimer};
 use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::match_runtime::state::MatchState;
@@ -242,6 +243,7 @@ fn run_options_page(
     renderer: &mut RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
+    maps: &mut Maps,
     match_state: &mut MatchState,
     process_assets: &mut ProcessAssets,
     strings: &mut Strings,
@@ -287,6 +289,7 @@ fn run_options_page(
         platform,
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -390,6 +393,7 @@ fn options_page_pointer(
     renderer: &mut RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
+    maps: &mut Maps,
     match_state: &mut MatchState,
     process_assets: &mut ProcessAssets,
     strings: &mut Strings,
@@ -424,6 +428,7 @@ fn options_page_pointer(
         renderer,
         diag,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -454,6 +459,7 @@ pub(crate) fn close_options_list(
     renderer: &mut RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
+    maps: &mut Maps,
     match_state: &mut MatchState,
     process_assets: &mut ProcessAssets,
     strings: &mut Strings,
@@ -473,6 +479,7 @@ pub(crate) fn close_options_list(
             renderer,
             diag,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -931,6 +938,7 @@ pub(super) fn pointer(
     renderer: &mut RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
+    maps: &mut Maps,
     match_state: &mut MatchState,
     process_assets: &mut ProcessAssets,
     strings: &mut Strings,
@@ -948,6 +956,7 @@ pub(super) fn pointer(
         renderer,
         diag,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,

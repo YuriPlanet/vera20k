@@ -24,6 +24,7 @@ use crate::app::frontend::shell_transition::ShellFrameWave;
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::state::MatchInputState;
+use crate::app::maps::Maps;
 use crate::app::match_audio::MatchAudioState;
 use crate::app::match_diagnostics::MatchDiagnosticsState;
 use crate::app::match_runtime::session::MatchSession;
@@ -2726,6 +2727,7 @@ impl ShellCaptureSession {
     pub(crate) fn prepare_state(
         &mut self,
         frontend: &mut FrontendState,
+        maps: &mut Maps,
         match_state: &mut MatchState,
         strings: &mut Strings,
         settings: &mut RetailOptionsProfile,
@@ -2742,7 +2744,13 @@ impl ShellCaptureSession {
             .language
             .clone()
             .unwrap_or_else(|| crate::i18n::DEFAULT_LANGUAGE.to_owned());
-        if !crate::app::shell_main_menu::use_language(frontend, match_state, strings, &language) {
+        if !crate::app::shell_main_menu::use_language(
+            frontend,
+            maps,
+            match_state,
+            strings,
+            &language,
+        ) {
             self.fail(format!(
                 "--language {language}: no language file provides it"
             ));
@@ -2821,6 +2829,7 @@ impl ShellCaptureSession {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &FrontendState,
+        maps: &Maps,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -2846,7 +2855,9 @@ impl ShellCaptureSession {
             return capture.ready(frontend);
         }
         match &self.skirmish {
-            Some(capture) => capture.ready(platform, renderer, frontend, match_state, settings),
+            Some(capture) => {
+                capture.ready(platform, renderer, frontend, maps, match_state, settings)
+            }
             None => {
                 let mut snapshot = MainMenuCaptureSnapshot::from_state(
                     platform,
@@ -2898,6 +2909,7 @@ impl ShellCaptureSession {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &FrontendState,
+        maps: &Maps,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -2931,6 +2943,7 @@ impl ShellCaptureSession {
             platform,
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -3101,6 +3114,7 @@ impl ShellCaptureSession {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &FrontendState,
+        maps: &Maps,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -3203,6 +3217,7 @@ impl ShellCaptureSession {
                 platform,
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,

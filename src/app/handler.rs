@@ -23,6 +23,7 @@ use super::{
     Instant, KeyCode, KeyEventExtModifierSupplement, MouseButton, MouseScrollDelta, PhysicalKey,
     PhysicalSize, PlatformState, SfxPlayer, WindowEvent, WindowId,
 };
+use crate::app::maps::Maps;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::ui::pause_menu::InGameMenuState;
 use winit::event::{ElementState, KeyEvent};
@@ -101,6 +102,7 @@ impl App {
                 &mut state.platform,
                 &mut state.renderer,
                 &mut state.frontend,
+                &mut state.maps,
                 &mut state.match_state,
                 &mut state.process_assets,
                 &mut state.strings,
@@ -638,6 +640,7 @@ impl App {
                     &mut state.renderer,
                     &state.diag,
                     &mut state.frontend,
+                    &mut state.maps,
                     &mut state.match_state,
                     &mut state.strings,
                     &state.settings,
@@ -752,6 +755,7 @@ impl App {
                             &mut state.platform,
                             &mut state.renderer,
                             &mut state.frontend,
+                            &mut state.maps,
                             &mut state.match_state,
                             &mut state.process_assets,
                             &mut state.strings,
@@ -824,6 +828,7 @@ impl App {
         renderer: &mut RendererState,
         diag: &DiagnosticsState,
         frontend: &mut FrontendState,
+        maps: &mut Maps,
         match_state: &mut MatchState,
         strings: &mut Strings,
         settings: &RetailOptionsProfile,
@@ -904,6 +909,7 @@ impl App {
                 platform,
                 &mut renderer.performance_overlay,
                 frontend,
+                maps,
                 match_state,
                 strings,
                 settings,
@@ -961,6 +967,7 @@ impl App {
                 &state.platform.window,
                 &state.renderer,
                 &mut state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.strings,
                 &mut sounds,
@@ -1228,7 +1235,7 @@ impl App {
                 }
             }
             ScreenPage::Skirmish => {
-                let step = Self::handle_skirmish_back(&mut state.frontend);
+                let step = Self::handle_skirmish_back(&mut state.frontend, &state.maps);
                 Self::apply_step(state, step);
             }
             ScreenPage::NetworkSetup => crate::app::shell_network_setup::apply_action(
@@ -1252,6 +1259,7 @@ impl App {
                     &state.platform,
                     &state.renderer,
                     &mut state.frontend,
+                    &state.maps,
                     &mut state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -1332,6 +1340,7 @@ impl App {
                 &mut state.renderer,
                 &state.diag,
                 &mut state.frontend,
+                &mut state.maps,
                 &mut state.match_state,
                 &mut state.process_assets,
                 &mut state.strings,
@@ -1377,6 +1386,7 @@ impl App {
                 &state.platform,
                 &state.renderer,
                 &mut state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -1413,6 +1423,7 @@ impl App {
                     &state.platform,
                     &state.renderer,
                     &mut state.frontend,
+                    &state.maps,
                     &state.match_state,
                     &state.settings,
                     &state.exit,
@@ -1469,6 +1480,7 @@ impl App {
                             state.platform.game_config(),
                             &state.renderer,
                             &mut state.frontend,
+                            &state.maps,
                             &mut state.match_state,
                             &mut state.process_assets,
                             &state.strings,
@@ -1492,6 +1504,7 @@ impl App {
                             &state.platform.window,
                             &state.renderer,
                             &mut state.frontend,
+                            &state.maps,
                             &state.match_state,
                             &state.strings,
                             &mut sounds,
@@ -1534,6 +1547,7 @@ impl App {
                         &state.platform,
                         &state.renderer,
                         &mut state.frontend,
+                        &state.maps,
                         &mut state.process_assets,
                         &mut state.settings,
                         key,
@@ -1739,6 +1753,7 @@ impl App {
                 &mut state.renderer,
                 &state.diag,
                 &mut state.frontend,
+                &mut state.maps,
                 &mut state.match_state,
                 &mut state.process_assets,
                 &mut state.strings,
@@ -1798,6 +1813,7 @@ impl App {
                 Self::handle_skirmish_shell_mouse_wheel(
                     &state.renderer,
                     &mut state.frontend,
+                    &state.maps,
                     &state.match_state,
                     &state.strings,
                     lines,
@@ -2005,6 +2021,7 @@ impl App {
                 if let Some(session) = self.shell_capture.as_mut() {
                     session.prepare_state(
                         &mut state.frontend,
+                        &mut state.maps,
                         &mut state.match_state,
                         &mut state.strings,
                         &mut state.settings,
@@ -3322,6 +3339,7 @@ impl ApplicationHandler for App {
                 state.platform.game_config(),
                 &state.renderer,
                 &mut state.frontend,
+                &state.maps,
                 &mut state.match_state,
                 &mut state.process_assets,
                 &state.strings,
@@ -3333,6 +3351,7 @@ impl ApplicationHandler for App {
                 &state.platform.window,
                 &state.renderer,
                 &mut state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.strings,
                 &mut sounds,
@@ -3376,6 +3395,7 @@ impl ApplicationHandler for App {
                         &state.platform,
                         &state.renderer,
                         &mut state.frontend,
+                        &state.maps,
                         &mut state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -3459,6 +3479,7 @@ impl ApplicationHandler for App {
                     Self::poll_language_files(
                         &state.platform,
                         &mut state.frontend,
+                        &mut state.maps,
                         &mut state.match_state,
                         &mut state.strings,
                     )
@@ -3470,31 +3491,22 @@ impl ApplicationHandler for App {
             // box tells them of a mod, and they never check for an update.
             let live_polls: &[Poll] = &[
                 |state| {
-                    crate::app::map_library::poll(
+                    crate::app::shell_maps::poll(
                         &state.platform,
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.maps,
                         &state.process_assets,
                     )
                 },
                 |state| crate::app::shell_wol::login_info::poll(&mut state.frontend),
                 |state| {
-                    #[cfg(target_os = "android")]
-                    {
-                        crate::app::map_picture::poll_helper(
-                            &state.platform,
-                            &mut state.frontend,
-                            &state.settings,
-                        )
-                    }
-                    #[cfg(not(target_os = "android"))]
-                    {
-                        crate::app::map_picture::poll(
-                            &state.platform,
-                            &mut state.frontend,
-                            &state.settings,
-                        )
-                    }
+                    crate::app::shell_maps::poll_pictures(
+                        &state.platform,
+                        &mut state.frontend,
+                        &mut state.maps,
+                        &state.settings,
+                    )
                 },
                 |state| {
                     crate::app::mods::poll(
@@ -3788,7 +3800,7 @@ impl ApplicationHandler for App {
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         if let Some(state) = self.state.as_mut() {
             crate::app::match_runtime::sim_tick::flush_replay_log(state);
-            crate::app::map_picture::stop_for_exit(&mut state.frontend.map_pictures);
+            state.maps.stop_pictures_for_exit();
             crate::app::mods::left(&mut state.frontend);
         }
         log::logger().flush();

@@ -86,6 +86,7 @@ pub(crate) fn poll(state: &mut AppState) -> Option<crate::util::time::Instant> {
         {
             let (at, step) = lobby::poll(
                 &mut state.frontend,
+                &state.maps,
                 &state.platform.window,
                 &mut state.match_state,
                 &state.process_assets,
@@ -530,6 +531,7 @@ pub(crate) fn message_box(strings: &Strings, key: &str) -> crate::ui::shell::mod
 pub(crate) fn start_aborted(state: &mut AppState) {
     crate::app::shell_network_setup::abandon_for_wol_runner(
         &mut state.frontend,
+        &state.maps,
         &mut state.match_state,
     );
     if let Some(visit) = state.frontend.wol.as_mut() {
@@ -612,6 +614,7 @@ pub(crate) fn open_lobby(state: &mut AppState, postmatch: bool) {
     match (buddy_mode, postmatch, buddy_runner) {
         (true, false, true) => buddy::stopped(
             &mut state.frontend,
+            &state.maps,
             &state.platform.window,
             &mut state.match_state,
             &state.process_assets,
@@ -1074,6 +1077,7 @@ impl App {
                     let mut sounds = UiSounds::default();
                     let step = quick_match::mouse(
                         &mut state.frontend,
+                        &state.maps,
                         &state.platform.window,
                         state.platform.game_config(),
                         &state.match_state,
@@ -1211,6 +1215,7 @@ impl App {
             2 => {
                 let step = quick_match::cancel(
                     &mut state.frontend,
+                    &state.maps,
                     state.platform.game_config(),
                     &state.match_state,
                     &state.process_assets,

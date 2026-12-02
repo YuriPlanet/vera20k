@@ -4,6 +4,7 @@
 mod start;
 use super::*;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::match_runtime::session::{NetworkRowKind, PeerChoicesChange};
 use crate::app::match_runtime::state::MatchState;
@@ -46,6 +47,7 @@ fn held_while_starting(phase: StartPhase, action: &SetupAction, kick: bool) -> b
 fn kicks_guest(
     renderer: &RendererState,
     frontend: &FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -57,9 +59,16 @@ fn kicks_guest(
     // 0 keeps the guest; the other two move it.
     !matches!(value, 0 | MOVE_TO_SPECTATORS | GIVE_SEAT)
         && matches!(SetupColumn::decode(control), Some((SetupColumn::Player, _)))
-        && super::view(renderer, frontend, match_state, process_assets, strings)
-            .and_then(|view| view.combo(control).map(|combo| combo.row))
-            .is_some_and(|row| guest_on_row(&match_state.session, row).is_some())
+        && super::view(
+            renderer,
+            frontend,
+            maps,
+            match_state,
+            process_assets,
+            strings,
+        )
+        .and_then(|view| view.combo(control).map(|combo| combo.row))
+        .is_some_and(|row| guest_on_row(&match_state.session, row).is_some())
 }
 
 /// The guest, not the host itself, on a host's row, with its team.
@@ -82,6 +91,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         && kicks_guest(
             &state.renderer,
             &state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -95,6 +105,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             state.platform.game_config(),
             &state.renderer,
             &mut state.frontend,
+            &state.maps,
             &mut state.match_state,
             &mut state.process_assets,
             &state.strings,
@@ -102,6 +113,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         SetupAction::Accept => accept(
             &state.renderer,
             &mut state.frontend,
+            &state.maps,
             &mut state.match_state,
             &state.process_assets,
             &state.strings,
@@ -119,6 +131,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
                     // its completion resumes this ordinary Back transition.
                     if let Err(error) = crate::app::lan_service::request_setup_back(
                         &mut state.frontend,
+                        &state.maps,
                         &mut state.match_state,
                     ) {
                         log::error!("LAN setup departure failed: {error:#}");
@@ -164,6 +177,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
                             &state.platform,
                             &state.renderer,
                             &mut state.frontend,
+                            &mut state.maps,
                             &state.match_state,
                             &mut state.process_assets,
                             &state.strings,
@@ -176,6 +190,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         SetupAction::Toggle { control } => toggle(
             &state.renderer,
             &mut state.frontend,
+            &state.maps,
             &mut state.match_state,
             &state.process_assets,
             &state.strings,
@@ -184,6 +199,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         SetupAction::Trackbar { control, value } => trackbar(
             &state.renderer,
             &mut state.frontend,
+            &state.maps,
             &mut state.match_state,
             &state.process_assets,
             &state.strings,
@@ -194,6 +210,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             state.platform.game_config(),
             &state.renderer,
             &mut state.frontend,
+            &state.maps,
             &mut state.match_state,
             &mut state.process_assets,
             &state.strings,
@@ -203,6 +220,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         SetupAction::Join { control } => join(
             &state.renderer,
             &mut state.frontend,
+            &state.maps,
             &mut state.match_state,
             &state.process_assets,
             &state.strings,
@@ -211,6 +229,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         SetupAction::DropRow { row, group } => drop_row(
             &state.renderer,
             &mut state.frontend,
+            &state.maps,
             &mut state.match_state,
             &state.process_assets,
             &state.strings,
@@ -221,6 +240,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             super::wol::chat(
                 &state.renderer,
                 &mut state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -232,6 +252,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             super::wol::emote(
                 &state.renderer,
                 &mut state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -243,6 +264,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             if let Some(view) = super::view(
                 &state.renderer,
                 &state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -316,6 +338,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             crate::app::shell_lan::append_room_chat(
                 &state.renderer,
                 &mut state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -345,13 +368,21 @@ pub(super) fn queue(protocol: &mut Option<NetworkSetupProtocol>, request: Networ
 fn toggle(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
     control: u16,
 ) -> anyhow::Result<()> {
-    let current = super::view(renderer, frontend, match_state, process_assets, strings)
-        .ok_or_else(|| anyhow::anyhow!("no setup"))?;
+    let current = super::view(
+        renderer,
+        frontend,
+        maps,
+        match_state,
+        process_assets,
+        strings,
+    )
+    .ok_or_else(|| anyhow::anyhow!("no setup"))?;
     anyhow::ensure!(current.enabled(control), "disabled checkbox");
     let mut options = match_state
         .session
@@ -422,14 +453,22 @@ pub(super) fn host_option_edited(
 fn trackbar(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
     control: u16,
     value: i32,
 ) -> anyhow::Result<()> {
-    let current = super::view(renderer, frontend, match_state, process_assets, strings)
-        .ok_or_else(|| anyhow::anyhow!("no setup"))?;
+    let current = super::view(
+        renderer,
+        frontend,
+        maps,
+        match_state,
+        process_assets,
+        strings,
+    )
+    .ok_or_else(|| anyhow::anyhow!("no setup"))?;
     anyhow::ensure!(current.enabled(control), "disabled slider");
     let range = current
         .trackbars
@@ -442,6 +481,7 @@ fn trackbar(
         return super::campaign_room::set_difficulty(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -538,14 +578,22 @@ fn select(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &mut ProcessAssets,
     strings: &Strings,
     control: u16,
     value: i32,
 ) -> anyhow::Result<()> {
-    let current = super::view(renderer, frontend, match_state, process_assets, strings)
-        .ok_or_else(|| anyhow::anyhow!("no setup"))?;
+    let current = super::view(
+        renderer,
+        frontend,
+        maps,
+        match_state,
+        process_assets,
+        strings,
+    )
+    .ok_or_else(|| anyhow::anyhow!("no setup"))?;
     let combo = current
         .combo(control)
         .filter(|combo| combo.visible && combo.enabled && !current.locked)
@@ -564,6 +612,7 @@ fn select(
             game_config,
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -582,6 +631,7 @@ fn select(
             return super::team_menus::select(
                 game_config,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 control,
@@ -765,13 +815,21 @@ fn commit_row(
 fn join(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
     control: u16,
 ) -> anyhow::Result<()> {
-    let current = super::view(renderer, frontend, match_state, process_assets, strings)
-        .ok_or_else(|| anyhow::anyhow!("no setup"))?;
+    let current = super::view(
+        renderer,
+        frontend,
+        maps,
+        match_state,
+        process_assets,
+        strings,
+    )
+    .ok_or_else(|| anyhow::anyhow!("no setup"))?;
     anyhow::ensure!(current.enabled(control), "Join is not offered");
     let group = current
         .header_button(control)
@@ -806,14 +864,22 @@ fn join(
 fn drop_row(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
     row: u8,
     group: SetupGroup,
 ) -> anyhow::Result<()> {
-    let current = super::view(renderer, frontend, match_state, process_assets, strings)
-        .ok_or_else(|| anyhow::anyhow!("no setup"))?;
+    let current = super::view(
+        renderer,
+        frontend,
+        maps,
+        match_state,
+        process_assets,
+        strings,
+    )
+    .ok_or_else(|| anyhow::anyhow!("no setup"))?;
     let page_row = current
         .headers
         .iter()
@@ -927,12 +993,20 @@ fn add_ai(
 pub(super) fn accept(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
 ) -> anyhow::Result<()> {
-    let current = super::view(renderer, frontend, match_state, process_assets, strings)
-        .ok_or_else(|| anyhow::anyhow!("no setup"))?;
+    let current = super::view(
+        renderer,
+        frontend,
+        maps,
+        match_state,
+        process_assets,
+        strings,
+    )
+    .ok_or_else(|| anyhow::anyhow!("no setup"))?;
     anyhow::ensure!(current.enabled(ACCEPT), "Accept is not eligible");
     let index = match_state
         .session
@@ -1088,6 +1162,7 @@ pub(crate) fn open_choose_map(
     platform: &PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &mut Maps,
     match_state: &MatchState,
     process_assets: &mut ProcessAssets,
     strings: &Strings,
@@ -1100,8 +1175,7 @@ pub(crate) fn open_choose_map(
     };
     let mode_id = launch.mode.id;
     let record_index = launch.selected_map_file.as_deref().and_then(|file| {
-        frontend
-            .scenario_catalog
+        maps.catalog()
             .records()
             .iter()
             .position(|record| record.file_name.eq_ignore_ascii_case(file))
@@ -1110,6 +1184,7 @@ pub(crate) fn open_choose_map(
         platform,
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -1123,6 +1198,7 @@ pub(crate) fn open_choose_map(
 pub(crate) fn commit_map_selection(
     game_config: Option<&GameConfig>,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     mode_id: i32,
@@ -1136,20 +1212,15 @@ pub(crate) fn commit_map_selection(
             .is_some_and(|p| !p.locked),
         "setup is locked"
     );
-    let mode = crate::skirmish_modes::mode_by_id(&frontend.skirmish_modes, mode_id)
+    let mode = crate::skirmish_modes::mode_by_id(maps.modes(), mode_id)
         .ok_or_else(|| anyhow::anyhow!("unknown chosen game mode"))?;
-    let map = frontend
-        .scenario_catalog
+    let map = maps
+        .catalog()
         .shell_maps()
         .get(map_index)
         .ok_or_else(|| anyhow::anyhow!("unknown chosen map"))?;
     let file = map.file_name.clone();
-    let metadata = super::local_map_metadata(
-        game_config,
-        &frontend.scenario_catalog,
-        process_assets,
-        &file,
-    )?;
+    let metadata = super::local_map_metadata(game_config, maps.catalog(), process_assets, &file)?;
     let mode_changed = match_state
         .session
         .network_setup()
@@ -1216,9 +1287,10 @@ pub(crate) fn commit_map_selection(
     }
     // Use Map (`0x005E7160`) writes `[0xA8B254]` (0x005E7370), then runs
     // the mode's slots on LAN and WOL alike.
-    super::note_scenario(frontend, &match_state.session);
+    super::note_scenario(frontend, maps, &match_state.session);
     super::cooperative::map_used(
         frontend,
+        maps,
         &mut match_state.session,
         mode_changed,
         row.unwrap_or(0),

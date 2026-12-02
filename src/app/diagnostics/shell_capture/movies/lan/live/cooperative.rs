@@ -18,6 +18,7 @@
 
 use super::*;
 use crate::app::diagnostics::shell_capture::movies::abort_return::{AbortGoal, AbortReturnInput};
+use crate::app::maps::Maps;
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
@@ -169,7 +170,7 @@ impl CooperativeRun {
             {
                 let launch = state.match_state.session.network_setup().context("BC")?;
                 ensure!(
-                    launch.mode.id == cooperative_mode(&state.frontend.skirmish_modes)?.id,
+                    launch.mode.id == cooperative_mode(state.maps.modes())?.id,
                     "Use Map left Cooperative"
                 );
                 self.first_map = launch.selected_map_file.clone();
@@ -211,6 +212,7 @@ impl CooperativeRun {
     pub(super) fn room_returned(
         &mut self,
         frontend: &FrontendState,
+        maps: &Maps,
         session: &MatchSession,
         strings: &Strings,
         host: bool,
@@ -223,7 +225,7 @@ impl CooperativeRun {
         let launch = session.network_setup().context("kept room")?;
         let next = launch.selected_map_file.clone();
         if launch.humans.len() == 2
-            && launch.mode.id == cooperative_mode(&frontend.skirmish_modes)?.id
+            && launch.mode.id == cooperative_mode(maps.modes())?.id
             && next.is_some()
             && next != self.first_map
         {

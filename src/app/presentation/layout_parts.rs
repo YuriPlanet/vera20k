@@ -521,6 +521,7 @@ pub(crate) fn run(state: &mut AppState, command: ButtonCommand, right: bool) {
             &mut state.renderer,
             &state.diag,
             &mut state.frontend,
+            &mut state.maps,
             &mut state.match_state,
             &state.process_assets,
             &mut state.strings,

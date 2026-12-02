@@ -21,6 +21,7 @@ use crate::app::frontend::shell_transition;
 use crate::app::frontend::state::FrontendState;
 use crate::app::frontend::state::{ShellMessageBox, ShellMessageBoxPurpose};
 use crate::app::input::precedence::ScreenPage;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
@@ -38,6 +39,7 @@ impl App {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &Maps,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -54,6 +56,7 @@ impl App {
             || !Self::page_leaves_escape(
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -94,6 +97,7 @@ impl App {
     fn page_leaves_escape(
         renderer: &RendererState,
         frontend: &FrontendState,
+        maps: &Maps,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -115,6 +119,7 @@ impl App {
                 crate::app::input::multiplayer_setup::leaves_escape(
                     renderer,
                     frontend,
+                    maps,
                     match_state,
                     process_assets,
                     strings,
@@ -170,6 +175,7 @@ impl App {
         platform: &mut PlatformState,
         renderer: &mut RendererState,
         frontend: &mut FrontendState,
+        maps: &mut Maps,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
         strings: &mut Strings,
@@ -197,6 +203,7 @@ impl App {
             platform,
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -211,6 +218,7 @@ impl App {
         platform: &mut PlatformState,
         renderer: &mut RendererState,
         frontend: &mut FrontendState,
+        maps: &mut Maps,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
         strings: &mut Strings,
@@ -226,6 +234,7 @@ impl App {
             platform,
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -250,6 +259,7 @@ impl App {
         platform: &mut PlatformState,
         renderer: &mut RendererState,
         frontend: &mut FrontendState,
+        maps: &mut Maps,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
         strings: &mut Strings,
@@ -264,6 +274,7 @@ impl App {
             platform,
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,

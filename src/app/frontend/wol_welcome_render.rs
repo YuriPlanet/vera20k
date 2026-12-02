@@ -26,6 +26,7 @@ use crate::app::frontend::skirmish_shell_render::gui_paint::{
 use crate::app::frontend::skirmish_shell_render::{BoxLook, controller_tree, paint_shell_box};
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
@@ -348,6 +349,7 @@ pub(crate) fn render_wol_page(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -437,9 +439,12 @@ pub(crate) fn render_wol_page(
             None => None,
         };
         let status_text = match body {
-            Some(Body::Lobby(_)) => {
-                crate::app::shell_wol::lobby::status_help(frontend, &match_state.input, strings)
-            }
+            Some(Body::Lobby(_)) => crate::app::shell_wol::lobby::status_help(
+                frontend,
+                maps,
+                &match_state.input,
+                strings,
+            ),
             _ => status_key.map(|key| strings.text(key)).unwrap_or_default(),
         };
         let status_label = crate::app::frontend::menu_page_render::paint_shell_status_line(
@@ -740,7 +745,7 @@ pub(crate) fn render_wol_page(
     let lobby_popup = lobby.and_then(|lobby| {
         lobby.ui.popup.as_ref()?;
         let status = if page_statics || painted.is_none() {
-            crate::app::shell_wol::lobby::status_help(frontend, &match_state.input, strings)
+            crate::app::shell_wol::lobby::status_help(frontend, maps, &match_state.input, strings)
         } else {
             String::new()
         };

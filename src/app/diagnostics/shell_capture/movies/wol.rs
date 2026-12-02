@@ -6,6 +6,7 @@
 //! use an isolated RA2_DIR.
 
 use super::*;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::session::SessionMode;
 use crate::app::persistence::wol_profile::{WOLINFO_INI, WolInfoFile};
 use crate::app::shell_network_setup::{
@@ -1622,11 +1623,20 @@ fn login_click(state: &mut AppState, rect: RectPx) {
 fn setup_view(
     renderer: &RendererState,
     frontend: &FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
 ) -> Result<crate::ui::multiplayer_setup::SetupView> {
-    setup::view(renderer, frontend, match_state, process_assets, strings).context("C2/C9 view")
+    setup::view(
+        renderer,
+        frontend,
+        maps,
+        match_state,
+        process_assets,
+        strings,
+    )
+    .context("C2/C9 view")
 }
 
 /// Row `row`'s combo in `column` and the page row it stands on: VERA's room
@@ -1700,6 +1710,7 @@ fn press_header(
     let view = setup_view(
         &state.renderer,
         &state.frontend,
+        &state.maps,
         &state.match_state,
         &state.process_assets,
         &state.strings,
@@ -1712,6 +1723,7 @@ fn press_header(
     let rect = crate::app::input::multiplayer_setup::layout(
         &state.renderer,
         &state.frontend,
+        &state.maps,
         &state.match_state,
         &state.process_assets,
         &state.strings,
@@ -1726,6 +1738,7 @@ fn setup_button(state: &mut AppState, id: u16) -> Result<()> {
     let rect = crate::app::input::multiplayer_setup::layout(
         &state.renderer,
         &state.frontend,
+        &state.maps,
         &state.match_state,
         &state.process_assets,
         &state.strings,

@@ -13,6 +13,7 @@ use super::{
     retext_wait, show_wait,
 };
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -28,6 +29,7 @@ pub(crate) fn commit_create(state: &mut AppState, observe: bool) {
     if App::open_host_setup(state, observe) && modern_lobby(state.frontend.wol.as_ref()) {
         message_line(
             &mut state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -120,12 +122,13 @@ pub(super) fn created_channel(
 /// native's Create publishes instead.
 pub(super) fn ex_info(
     frontend: &FrontendState,
+    maps: &Maps,
     session: &MatchSession,
     process_assets: &ProcessAssets,
 ) -> String {
     let index = frontend.multiplayer_shell_runtime.scenario_index();
-    let scenario = frontend
-        .scenario_catalog
+    let scenario = maps
+        .catalog()
         .records()
         .get(index)
         .map(|record| record.file_name.clone())
@@ -210,6 +213,7 @@ pub(super) fn republished_limit(
 /// native room's list adds its AI to the count but not to the capacity.
 pub(crate) fn republish_channel(
     frontend: &mut FrontendState,
+    maps: &Maps,
     session: &MatchSession,
     process_assets: &ProcessAssets,
 ) -> Option<WolChannel> {
@@ -217,7 +221,7 @@ pub(crate) fn republish_channel(
     let max_users = session
         .network_people_capacity()
         .or_else(|| republished_limit(session, observer))?;
-    let ex_info = ex_info(frontend, session, process_assets);
+    let ex_info = ex_info(frontend, maps, session, process_assets);
     let current = lobby_mut(frontend.wol.as_mut())?.current.as_mut()?;
     current.max_users = max_users;
     current.ex_info = ex_info;
@@ -227,6 +231,7 @@ pub(crate) fn republish_channel(
 /// `0x00789B60` after `0xC3` OK.
 pub(super) fn create_confirmed(
     frontend: &mut FrontendState,
+    maps: &Maps,
     game_config: Option<&GameConfig>,
     session: &MatchSession,
     process_assets: &ProcessAssets,
@@ -245,7 +250,7 @@ pub(super) fn create_confirmed(
     let globals = &mut frontend.wol_lobby_globals;
     globals.limit_resolution = limit;
     let lobby_number = globals.lobby_number;
-    let ex_info = ex_info(frontend, session, process_assets);
+    let ex_info = ex_info(frontend, maps, session, process_assets);
     let mut channel = created_channel(&nickname, clan, limit, width, lobby_number, ex_info);
     // VERA's online lobby names the room as its host typed.
     if let Some(name) = name {
@@ -321,6 +326,7 @@ pub(super) fn leave_then_create(
 /// runner takes its stop path back to `0x116`.
 pub(super) fn create_ended(
     frontend: &mut FrontendState,
+    maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -331,6 +337,7 @@ pub(super) fn create_ended(
     if buddy_runner(frontend.wol.as_ref()) {
         super::buddy::stopped(
             frontend,
+            maps,
             window,
             match_state,
             process_assets,

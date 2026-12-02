@@ -3,6 +3,7 @@
 use super::{LiveService, http};
 use crate::app::PlatformState;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
@@ -172,6 +173,7 @@ pub(super) fn cancel(
 }
 pub(super) fn poll(
     frontend: &mut FrontendState,
+    maps: &Maps,
     platform: &PlatformState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -179,10 +181,11 @@ pub(super) fn poll(
     renderer: &RendererState,
     service: &mut LiveService,
 ) {
-    let mut maps = std::mem::take(&mut service.maps);
-    if maps
+    let mut transfers = std::mem::take(&mut service.maps);
+    if transfers
         .poll(
             frontend,
+            maps,
             platform,
             match_state,
             process_assets,
@@ -192,8 +195,9 @@ pub(super) fn poll(
         )
         .is_err()
     {
-        maps.fail(
+        transfers.fail(
             frontend,
+            maps,
             &platform.window,
             match_state,
             process_assets,
@@ -201,7 +205,7 @@ pub(super) fn poll(
             renderer,
         );
     }
-    service.maps = maps;
+    service.maps = transfers;
 }
 impl Transfers {
     pub(super) fn current_verified(&self, session: &MatchSession, wol: Option<&WolVisit>) -> bool {
@@ -234,6 +238,7 @@ impl Transfers {
     fn fail(
         &mut self,
         frontend: &mut FrontendState,
+        maps: &Maps,
         window: &crate::app::state::PlatformWindow,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
@@ -271,6 +276,7 @@ impl Transfers {
                 );
                 super::notice(
                     frontend,
+                    maps,
                     window,
                     match_state,
                     process_assets,
@@ -316,6 +322,7 @@ impl Transfers {
     fn poll(
         &mut self,
         frontend: &mut FrontendState,
+        maps: &Maps,
         platform: &PlatformState,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
@@ -366,6 +373,7 @@ impl Transfers {
         if let Some(resource) = self.next_resource.take() {
             self.begin_resource(
                 frontend,
+                maps,
                 platform,
                 match_state,
                 process_assets,
@@ -448,6 +456,7 @@ impl Transfers {
     fn begin_resource(
         &mut self,
         frontend: &mut FrontendState,
+        maps: &Maps,
         platform: &PlatformState,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
@@ -466,6 +475,7 @@ impl Transfers {
         let local = shared_maps::local_transfer_source(
             platform.game_config(),
             frontend,
+            maps,
             &match_state.session,
             process_assets,
             resource,
@@ -503,6 +513,7 @@ impl Transfers {
             if !host || self.lobby_holds(resource) {
                 return self.finish_resource(
                     frontend,
+                    maps,
                     &platform.window,
                     match_state,
                     process_assets,
@@ -606,6 +617,7 @@ impl Transfers {
     fn heard_available(
         &mut self,
         frontend: &mut FrontendState,
+        maps: &Maps,
         window: &crate::app::state::PlatformWindow,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
@@ -630,6 +642,7 @@ impl Transfers {
                 );
                 self.finish_resource(
                     frontend,
+                    maps,
                     window,
                     match_state,
                     process_assets,
@@ -644,6 +657,7 @@ impl Transfers {
     fn finish_resource(
         &mut self,
         frontend: &mut FrontendState,
+        maps: &Maps,
         window: &crate::app::state::PlatformWindow,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
@@ -671,6 +685,7 @@ impl Transfers {
         accept_network_map_source(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -688,6 +703,7 @@ impl Transfers {
     fn accept_download(
         &mut self,
         frontend: &mut FrontendState,
+        maps: &mut Maps,
         platform: &PlatformState,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
@@ -700,6 +716,7 @@ impl Transfers {
             platform,
             renderer,
             frontend,
+            maps,
             &mut match_state.session,
             process_assets,
             loaded,
@@ -708,6 +725,7 @@ impl Transfers {
         )?;
         self.finish_resource(
             frontend,
+            maps,
             &platform.window,
             match_state,
             process_assets,
@@ -726,6 +744,7 @@ impl Transfers {
     fn response(
         &mut self,
         frontend: &mut FrontendState,
+        maps: &mut Maps,
         platform: &PlatformState,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
@@ -765,6 +784,7 @@ impl Transfers {
             }
             | http::Response::MapInstalled { loaded, .. } => self.accept_download(
                 frontend,
+                maps,
                 platform,
                 match_state,
                 process_assets,
@@ -853,6 +873,7 @@ impl Transfers {
                     }
                     self.finish_resource(
                         frontend,
+                        maps,
                         &platform.window,
                         match_state,
                         process_assets,
@@ -910,6 +931,7 @@ impl Transfers {
 }
 pub(super) fn response(
     frontend: &mut FrontendState,
+    maps: &mut Maps,
     platform: &PlatformState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -918,10 +940,11 @@ pub(super) fn response(
     service: &mut LiveService,
     response: http::Response,
 ) {
-    let mut maps = std::mem::take(&mut service.maps);
-    if maps
+    let mut transfers = std::mem::take(&mut service.maps);
+    if transfers
         .response(
             frontend,
+            maps,
             platform,
             match_state,
             process_assets,
@@ -932,8 +955,9 @@ pub(super) fn response(
         )
         .is_err()
     {
-        maps.fail(
+        transfers.fail(
             frontend,
+            maps,
             &platform.window,
             match_state,
             process_assets,
@@ -941,10 +965,11 @@ pub(super) fn response(
             renderer,
         );
     }
-    service.maps = maps;
+    service.maps = transfers;
 }
 pub(super) fn available(
     frontend: &mut FrontendState,
+    maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -956,10 +981,11 @@ pub(super) fn available(
 ) {
     let room = super::super::lobby::current_channel(frontend.wol.as_ref())
         .map(|channel| channel.name.clone());
-    let mut maps = std::mem::take(&mut service.maps);
-    if maps
+    let mut transfers = std::mem::take(&mut service.maps);
+    if transfers
         .heard_available(
             frontend,
+            maps,
             window,
             match_state,
             process_assets,
@@ -971,8 +997,9 @@ pub(super) fn available(
         )
         .is_err()
     {
-        maps.fail(
+        transfers.fail(
             frontend,
+            maps,
             window,
             match_state,
             process_assets,
@@ -980,7 +1007,7 @@ pub(super) fn available(
             renderer,
         );
     }
-    service.maps = maps;
+    service.maps = transfers;
     if service.maps.key.as_ref().is_some_and(|key| {
         key.digest == digest && key.total == total
             || key.random.as_ref().is_some_and(|r| {

@@ -9,6 +9,7 @@ use crate::app::frontend::shell_transition::{ShellExitThen, ShellSlideKind};
 use crate::app::frontend::state::FrontendState;
 use crate::app::frontend::state::ShellMessageBoxPurpose as Purpose;
 use crate::app::input::state::MatchInputState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
@@ -35,6 +36,7 @@ use crate::util::time::{Duration, Instant};
 /// provides `tag`.
 pub(crate) fn use_language(
     frontend: &mut FrontendState,
+    maps: &mut Maps,
     match_state: &mut MatchState,
     strings: &mut Strings,
     tag: &str,
@@ -42,7 +44,7 @@ pub(crate) fn use_language(
     if !crate::i18n::select(tag) {
         return false;
     }
-    refresh_string_key_labels(frontend, match_state, strings);
+    refresh_string_key_labels(frontend, maps, match_state, strings);
     true
 }
 
@@ -50,14 +52,12 @@ pub(crate) fn use_language(
 /// language, the String Keys box or its hotkey changed what labels answer.
 pub(crate) fn refresh_string_key_labels(
     frontend: &mut FrontendState,
+    maps: &mut Maps,
     match_state: &mut MatchState,
     strings: &mut Strings,
 ) {
     if let Some(csf) = strings.apply_language() {
-        crate::map::scenario_sources::relabel_records(
-            &mut frontend.scenario_catalog.records_mut(),
-            csf,
-        );
+        maps.relabel(csf);
     }
     crate::app::loading::transitions::resolve_status_texts(frontend, match_state, strings);
     crate::app::input::keyboard::refresh_title(frontend, strings);
@@ -77,6 +77,7 @@ pub(crate) fn refresh_string_key_labels(
 pub(crate) fn toggle_string_keys_view(
     window: &crate::app::state::PlatformWindow,
     frontend: &mut FrontendState,
+    maps: &mut Maps,
     match_state: &mut MatchState,
     strings: &mut Strings,
 ) {
@@ -84,7 +85,7 @@ pub(crate) fn toggle_string_keys_view(
         return;
     }
     let keys = crate::i18n::toggle_string_keys();
-    refresh_string_key_labels(frontend, match_state, strings);
+    refresh_string_key_labels(frontend, maps, match_state, strings);
     log::info!("String keys: {}", if keys { "keys" } else { "values" });
     window.request_redraw();
 }
@@ -751,6 +752,7 @@ impl App {
                 &state.platform.window,
                 &state.renderer,
                 &mut state.frontend,
+                &state.maps,
                 &mut state.match_state,
                 &mut state.process_assets,
                 &state.strings,
@@ -804,6 +806,7 @@ impl App {
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &Maps,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
         strings: &Strings,
@@ -811,8 +814,7 @@ impl App {
         random: &crate::app::process_random::ProcessRandom,
     ) {
         if process_assets.uses_client_catalog()
-            && (frontend.skirmish_modes.is_empty()
-                || frontend.scenario_catalog.shell_maps().is_empty())
+            && (maps.modes().is_empty() || maps.catalog().shell_maps().is_empty())
         {
             Self::open_shell_notice(
                 window, renderer, frontend, process_assets, strings, options_profile,
@@ -854,8 +856,8 @@ impl App {
         // last visit reaches the page instead of the page keeping its old face.
         frontend.multiplayer_shell_runtime.open_skirmish_page(
             &mut frontend.skirmish_shell_state,
-            &frontend.scenario_catalog,
-            &frontend.skirmish_modes,
+            maps.catalog(),
+            maps.modes(),
         );
         // The skirmish dialog (0x102) slides its controls in on first paint like
         // every shell dialog; the per-frame slide trigger starts that wave once
@@ -932,6 +934,7 @@ impl App {
     pub(super) fn poll_language_files(
         platform: &PlatformState,
         frontend: &mut FrontendState,
+        maps: &mut Maps,
         match_state: &mut MatchState,
         strings: &mut Strings,
     ) -> Option<Instant> {
@@ -942,7 +945,7 @@ impl App {
             .game_config()
             .map(|config| config.paths.settings_dir().to_path_buf());
         if strings.poll_language_files(settings_dir.as_deref()) {
-            refresh_string_key_labels(frontend, match_state, strings);
+            refresh_string_key_labels(frontend, maps, match_state, strings);
             platform.window.request_redraw();
         }
         Some(Instant::now() + Duration::from_secs(1))
@@ -1051,6 +1054,7 @@ impl App {
         platform: &mut PlatformState,
         renderer: &mut RendererState,
         frontend: &mut FrontendState,
+        maps: &mut Maps,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
         strings: &mut Strings,
@@ -1077,6 +1081,7 @@ impl App {
                 platform,
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -1143,6 +1148,7 @@ impl App {
             &mut state.platform,
             &mut state.renderer,
             &mut state.frontend,
+            &mut state.maps,
             &mut state.match_state,
             &mut state.process_assets,
             &mut state.strings,
@@ -1648,6 +1654,7 @@ impl App {
             &mut state.platform,
             &mut state.renderer,
             &mut state.frontend,
+            &mut state.maps,
             &mut state.match_state,
             &mut state.process_assets,
             &mut state.strings,
@@ -1980,8 +1987,8 @@ impl App {
             // value already cached behind them.
             state.frontend.multiplayer_shell_runtime.pack_durable_state(
                 &state.frontend.skirmish_shell_state,
-                state.frontend.scenario_catalog.shell_maps(),
-                &state.frontend.skirmish_modes,
+                state.maps.catalog().shell_maps(),
+                state.maps.modes(),
             );
             Self::teardown_skirmish_shell(&mut state.frontend);
             state.frontend.multiplayer_shell_runtime.persist_snapshot();
@@ -2235,6 +2242,7 @@ impl App {
                 &state.platform.window,
                 &state.renderer,
                 &mut state.frontend,
+                &state.maps,
                 &mut state.match_state,
                 &mut state.process_assets,
                 &state.strings,
@@ -2320,6 +2328,7 @@ impl App {
                         &state.platform,
                         &state.renderer,
                         &mut state.frontend,
+                        &state.maps,
                         &mut state.match_state,
                         &mut state.process_assets,
                         &state.strings,

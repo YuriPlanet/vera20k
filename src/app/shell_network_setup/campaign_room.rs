@@ -9,6 +9,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_bootstrap::PreparedCampaignStart;
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::match_runtime::state::MatchState;
@@ -587,6 +588,7 @@ pub(crate) fn local_map_verified(
 pub(crate) fn report_local_files(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -614,6 +616,7 @@ pub(crate) fn report_local_files(
         super::chat_notice(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -668,6 +671,7 @@ pub(super) fn speed_and_options(session: &MatchSession) -> Result<i32> {
 fn committed_room(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -684,6 +688,7 @@ fn committed_room(
         report_local_files(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -700,6 +705,7 @@ fn committed_room(
 pub(super) fn set_difficulty(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -715,6 +721,7 @@ pub(super) fn set_difficulty(
         committed_room(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -728,6 +735,7 @@ pub(crate) fn resume_after_wol_result<'a>(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -744,6 +752,7 @@ pub(crate) fn resume_after_wol_result<'a>(
     committed_room(
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -754,6 +763,7 @@ pub(crate) fn resume_after_wol_result<'a>(
             game_config,
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -960,6 +970,7 @@ pub(super) fn select(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -977,6 +988,7 @@ pub(super) fn select(
         return committed_room(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -989,6 +1001,7 @@ pub(super) fn select(
         super::chat_notice(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -1077,6 +1090,7 @@ pub(super) fn select(
         Ok(room) => committed_room(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -1087,6 +1101,7 @@ pub(super) fn select(
             super::chat_notice(
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,

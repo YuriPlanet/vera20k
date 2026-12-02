@@ -23,6 +23,7 @@ impl WolCapture {
         let view = setup_view(
             &state.renderer,
             &state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -125,6 +126,7 @@ impl WolCapture {
                     setup_view(
                         &state.renderer,
                         &state.frontend,
+                        &state.maps,
                         &state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -190,6 +192,7 @@ impl WolCapture {
                 let listed: Vec<_> = setup_view(
                     &state.renderer,
                     &state.frontend,
+                    &state.maps,
                     &state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -221,6 +224,7 @@ impl WolCapture {
                     &setup_view(
                         &state.renderer,
                         &state.frontend,
+                        &state.maps,
                         &state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -264,6 +268,7 @@ impl WolCapture {
                     &setup_view(
                         &state.renderer,
                         &state.frontend,
+                        &state.maps,
                         &state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -296,6 +301,7 @@ impl WolCapture {
                     &state.platform,
                     &state.renderer,
                     &mut state.frontend,
+                    &state.maps,
                     &mut state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -337,6 +343,7 @@ impl WolCapture {
                 let view = setup_view(
                     &state.renderer,
                     &state.frontend,
+                    &state.maps,
                     &state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -351,6 +358,7 @@ impl WolCapture {
                 let rect = crate::app::input::multiplayer_setup::layout(
                     &state.renderer,
                     &state.frontend,
+                    &state.maps,
                     &state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -451,7 +459,7 @@ impl WolCapture {
         );
         let options = unverified_host_options(
             state.platform.game_config(),
-            &state.frontend.scenario_catalog,
+            state.maps.catalog(),
             &state.match_state.session,
             &state.process_assets,
         )?;
@@ -460,6 +468,7 @@ impl WolCapture {
         let view = setup_view(
             &state.renderer,
             &state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -486,6 +495,7 @@ impl WolCapture {
         let view = setup_view(
             &state.renderer,
             &state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -549,6 +559,7 @@ impl WolCapture {
                     &state.platform,
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.maps,
                     &state.match_state,
                     &mut state.process_assets,
                     &state.strings,
@@ -559,14 +570,14 @@ impl WolCapture {
                     .choose_map_modal
                     .as_ref()
                     .context("the chooser")?;
-                let modes = &state.frontend.skirmish_modes;
+                let modes = state.maps.modes();
                 let listed: Vec<_> = modal
                     .mode_rows()
                     .iter()
                     .filter_map(|row| row.resolve(modes))
                     .map(|mode| mode.class)
                     .collect();
-                let records = state.frontend.scenario_catalog.records();
+                let records = state.maps.catalog().records();
                 ensure!(
                     !listed.contains(&crate::skirmish_modes::MpModeClass::FreeForAll)
                         && listed.contains(&crate::skirmish_modes::MpModeClass::Battle)
@@ -601,6 +612,7 @@ impl WolCapture {
         let view = setup_view(
             &state.renderer,
             &state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,

@@ -11,6 +11,7 @@ use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -219,6 +220,7 @@ pub(crate) fn in_game_pointer(
     renderer: &mut RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
+    maps: &mut Maps,
     match_state: &mut MatchState,
     process_assets: &mut ProcessAssets,
     strings: &mut Strings,
@@ -236,6 +238,7 @@ pub(crate) fn in_game_pointer(
             renderer,
             diag,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -290,6 +293,7 @@ pub(crate) fn in_game_pointer(
             platform,
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,

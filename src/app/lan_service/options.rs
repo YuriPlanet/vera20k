@@ -145,6 +145,7 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
                 campaign_room::report_local_files(
                     &state.renderer,
                     &mut state.frontend,
+                    &state.maps,
                     &mut state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -327,7 +328,7 @@ pub(super) fn reapply_received_options(state: &mut AppState) -> Result<()> {
         TaggedOptionsBody::Stock { room, .. } => {
             let setup = host_options(
                 &state.match_state.session,
-                &state.frontend.skirmish_modes,
+                state.maps.modes(),
                 room,
                 envelope.game_speed,
             )?;
@@ -423,6 +424,7 @@ fn apply_host_room(
             campaign_room::report_local_files(
                 &state.renderer,
                 &mut state.frontend,
+                &state.maps,
                 &mut state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -525,6 +527,7 @@ pub(super) fn receive_extended(
                 let step = super::reject_setup_compatibility(
                     &state.renderer,
                     &mut state.frontend,
+                    &state.maps,
                     &state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -564,7 +567,7 @@ fn receive_host_options(
             .as_mut()
             .ok_or_else(super::closed_visit)?,
         &state.match_state.session,
-        &state.frontend.skirmish_modes,
+        state.maps.modes(),
         scope,
         &options,
         &host,

@@ -5,6 +5,7 @@ use crate::app::frontend::skirmish_shell_render::{
     combo_item_label, flag_pcx_for_side_item_data, side_item_data_for_country,
 };
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::session::{MatchSession, NetworkVacancy};
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
@@ -125,14 +126,17 @@ pub(super) fn accept_enabled(frontend: &FrontendState, session: &MatchSession) -
 /// copy of it. A guest shows its own copy only when it verified the map, and
 /// on WOL only from a mixfile (0x005E74E0); otherwise its preview is the
 /// host's Preview.bin.
-pub(super) fn local_map_index(frontend: &FrontendState, session: &MatchSession) -> Option<usize> {
+pub(super) fn local_map_index(
+    frontend: &FrontendState,
+    maps: &Maps,
+    session: &MatchSession,
+) -> Option<usize> {
     let protocol = frontend.network_setup_protocol.as_ref()?;
     if !session.host() && !protocol.local_preview() {
         return None;
     }
     let file = session.network_setup()?.selected_map_file.as_deref()?;
-    frontend
-        .scenario_catalog
+    maps.catalog()
         .shell_maps()
         .iter()
         .position(|map| map.file_name.eq_ignore_ascii_case(file))
@@ -198,11 +202,12 @@ fn visible_rows(session: &MatchSession) -> usize {
 pub(crate) fn room_listing(
     gpu: &GpuContext,
     frontend: &FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
 ) -> Option<RoomListing> {
     let session = &match_state.session;
     let launch = session.network_setup()?;
-    mode_by_id(&frontend.skirmish_modes, launch.mode.id)?;
+    mode_by_id(maps.modes(), launch.mode.id)?;
     let capacity = session
         .network_setup_capacity()?
         .clamp(0, crate::skirmish_launch::NETWORK_PLAYER_SLOT_COUNT as i32)
@@ -305,6 +310,7 @@ pub(crate) fn room_listing(
 pub(crate) fn view(
     renderer: &RendererState,
     frontend: &FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -312,7 +318,7 @@ pub(crate) fn view(
     let session = &match_state.session;
     let launch = session.network_setup()?;
     let protocol = frontend.network_setup_protocol.as_ref()?;
-    let mode = mode_by_id(&frontend.skirmish_modes, launch.mode.id)?;
+    let mode = mode_by_id(maps.modes(), launch.mode.id)?;
     let host = session.host();
     let host_name = protocol.wol_host.as_deref();
     let local = launch.humans.get(launch.local_player_index)?;
@@ -323,9 +329,9 @@ pub(crate) fn view(
     // team combo and the team header 0x794.
     let clan_room = dialog.wol() && room.clan;
     let map_index = (!campaign)
-        .then(|| local_map_index(frontend, &match_state.session))
+        .then(|| local_map_index(frontend, maps, &match_state.session))
         .flatten();
-    let listing = room_listing(&renderer.gpu, frontend, match_state)?;
+    let listing = room_listing(&renderer.gpu, frontend, maps, match_state)?;
     let RoomListing {
         capacity,
         observer_row,
@@ -986,6 +992,7 @@ pub(crate) fn view(
         .collect();
     combos.extend(super::team_menus::combos(
         frontend,
+        maps,
         match_state,
         grouped,
         ai_allowed,
@@ -1055,7 +1062,7 @@ pub(crate) fn view(
             &match_state.session,
         )
         .unwrap_or_else(|| {
-            super::map_display_name(&frontend.scenario_catalog, &match_state.session)
+            super::map_display_name(maps.catalog(), &match_state.session)
                 .map_or_else(|| label(strings, "GUI:None"), str::to_owned)
         }),
         selected_map_index: map_index,

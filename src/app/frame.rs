@@ -18,6 +18,7 @@ use super::{
     ActiveEventLoop, App, AppState, GameScreen, Instant, PlatformState, Result,
     frontend::startup_splash, render, sim_tick,
 };
+use crate::app::maps::Maps;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 
 fn match_screen_runs_while_hidden(
@@ -1016,6 +1017,7 @@ impl App {
         platform: &mut PlatformState,
         renderer: &mut RendererState,
         frontend: &FrontendState,
+        maps: &Maps,
         match_state: &mut MatchState,
         strings: &Strings,
         settings: &RetailOptionsProfile,
@@ -1064,6 +1066,7 @@ impl App {
                 platform,
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 strings,
                 settings,
@@ -1506,12 +1509,14 @@ impl App {
             crate::app::frontend::shell_layout::sync_skirmish_wide(
                 &state.renderer,
                 &mut state.frontend,
+                &state.maps,
                 &state.settings,
             );
         }
         let entry_completed = crate::app::frontend::shell_transition::drive_shell_entry(
             &state.renderer,
             &mut state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -1584,6 +1589,7 @@ impl App {
                 &state.platform,
                 &state.renderer,
                 &state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -1820,6 +1826,7 @@ impl App {
                                 &mut state.platform,
                                 &mut state.renderer,
                                 &mut state.frontend,
+                                &mut state.maps,
                                 &mut state.match_state,
                                 &state.process_assets,
                                 &state.strings,
@@ -1834,6 +1841,7 @@ impl App {
                         &mut state.platform,
                         &state.renderer,
                         &mut state.frontend,
+                        &state.maps,
                         &mut state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -1995,6 +2003,7 @@ impl App {
                     &mut state.platform,
                     &mut state.renderer,
                     &state.frontend,
+                    &state.maps,
                     &mut state.match_state,
                     &state.strings,
                     &state.settings,
@@ -2164,6 +2173,7 @@ impl App {
                             &mut state.platform,
                             &mut state.renderer,
                             &mut state.frontend,
+                            &mut state.maps,
                             &mut state.match_state,
                             &state.process_assets,
                             &state.strings,
@@ -2646,6 +2656,7 @@ impl App {
                     &state.platform,
                     &state.renderer,
                     &state.frontend,
+                    &state.maps,
                     &state.match_state,
                     &state.process_assets,
                     &state.strings,

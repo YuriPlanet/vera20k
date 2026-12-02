@@ -3,6 +3,7 @@
 //! server's OnGameStart complete later, never the Start click.
 
 use super::*;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::strings::Strings;
 use crate::assets::csf_file::CsfArg;
@@ -14,6 +15,7 @@ pub(super) fn request_start(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &mut ProcessAssets,
     strings: &Strings,
@@ -40,12 +42,13 @@ pub(super) fn request_start(
             game_config,
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
         );
     }
-    super::super::remember_setup(frontend, match_state);
+    super::super::remember_setup(frontend, maps, match_state);
     let launch = match_state
         .session
         .network_setup()
@@ -61,6 +64,7 @@ pub(super) fn request_start(
         message(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -79,6 +83,7 @@ pub(super) fn request_start(
         message(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -92,13 +97,13 @@ pub(super) fn request_start(
         if index != launch.local_player_index
             && match_state.session.network_map_status(index).unwrap_or(0) == 0
         {
-            let map_name =
-                super::super::map_display_name(&frontend.scenario_catalog, &match_state.session)
-                    .unwrap_or_default()
-                    .to_owned();
+            let map_name = super::super::map_display_name(maps.catalog(), &match_state.session)
+                .unwrap_or_default()
+                .to_owned();
             message(
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -114,7 +119,7 @@ pub(super) fn request_start(
     if missing_map {
         return Ok(());
     }
-    let mode = crate::skirmish_modes::mode_by_id(&frontend.skirmish_modes, launch.mode.id)
+    let mode = crate::skirmish_modes::mode_by_id(maps.modes(), launch.mode.id)
         .ok_or_else(|| anyhow::anyhow!("unknown mode"))?
         .clone();
     let capacity = match_state.session.network_setup_capacity().unwrap_or(0);
@@ -128,6 +133,7 @@ pub(super) fn request_start(
             message(
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -136,13 +142,21 @@ pub(super) fn request_start(
             );
             return Ok(());
         }
-        if !all_ready(renderer, frontend, match_state, process_assets, strings) {
+        if !all_ready(
+            renderer,
+            frontend,
+            maps,
+            match_state,
+            process_assets,
+            strings,
+        ) {
             return Ok(());
         }
         if capacity < needed {
             message(
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -157,6 +171,7 @@ pub(super) fn request_start(
             message(
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -168,6 +183,7 @@ pub(super) fn request_start(
         if !mode_start(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -195,6 +211,7 @@ pub(super) fn request_start(
                 message(
                     renderer,
                     frontend,
+                    maps,
                     match_state,
                     process_assets,
                     strings,
@@ -210,6 +227,7 @@ pub(super) fn request_start(
             message(
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -222,6 +240,7 @@ pub(super) fn request_start(
         let mode_ok = mode_start(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -234,6 +253,7 @@ pub(super) fn request_start(
             message(
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -242,7 +262,14 @@ pub(super) fn request_start(
             );
             return Ok(());
         }
-        if !all_ready(renderer, frontend, match_state, process_assets, strings) {
+        if !all_ready(
+            renderer,
+            frontend,
+            maps,
+            match_state,
+            process_assets,
+            strings,
+        ) {
             return Ok(());
         }
     }
@@ -269,8 +296,8 @@ pub(super) fn request_start(
     // 0x790B38). The callback's declared-count write can survive a false
     // result while existing AI rows remain, so commit its two effects
     // independently.
-    let map = frontend
-        .scenario_catalog
+    let map = maps
+        .catalog()
         .shell_maps()
         .iter()
         .find(|map| {
@@ -291,6 +318,7 @@ pub(super) fn request_start(
     super::super::teams::team_starts(
         game_config,
         frontend,
+        maps,
         &mut match_state.session,
         process_assets,
         true,
@@ -369,6 +397,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -379,6 +408,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
         message(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -395,6 +425,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
             message(
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -413,6 +444,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
         message(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -425,6 +457,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
         super::super::room_notice(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -439,6 +472,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
         message(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -460,7 +494,14 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
             protocol.submit_start(users);
         }
     } else {
-        if !all_ready(renderer, frontend, match_state, process_assets, strings) {
+        if !all_ready(
+            renderer,
+            frontend,
+            maps,
+            match_state,
+            process_assets,
+            strings,
+        ) {
             return Ok(());
         }
         crate::app::lan_service::prepare_host_timing(match_state)?;
@@ -584,6 +625,7 @@ fn all_allied(session: &MatchSession) -> bool {
 fn all_ready(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -604,6 +646,7 @@ fn all_ready(
     message(
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -617,6 +660,7 @@ fn all_ready(
 fn mode_start(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -652,6 +696,7 @@ fn mode_start(
                 message(
                     renderer,
                     frontend,
+                    maps,
                     match_state,
                     process_assets,
                     strings,

@@ -6,6 +6,7 @@ use super::{App, AppState};
 use crate::app::PlatformState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::frontend::{shell_layout, shell_transition};
+use crate::app::maps::Maps;
 use crate::app::match_runtime::session::{
     LanRoomRejoin, MatchSession, NetworkReturnContext, NetworkRoomReturn,
 };
@@ -239,6 +240,7 @@ impl App {
         platform: &crate::app::PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &Maps,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
         strings: &Strings,
@@ -285,6 +287,7 @@ impl App {
             platform,
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -319,6 +322,7 @@ impl App {
             &state.platform,
             &state.renderer,
             &mut state.frontend,
+            &state.maps,
             &mut state.match_state,
             &mut state.process_assets,
             &state.strings,
@@ -348,6 +352,7 @@ impl App {
                 append_chat(
                     &state.renderer,
                     &mut state.frontend,
+                    &state.maps,
                     &state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -510,6 +515,7 @@ fn push_box(renderer: &RendererState, frontend: &mut FrontendState, spec: NodeSp
 pub(crate) fn append_chat(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -518,6 +524,7 @@ pub(crate) fn append_chat(
     append_chat_sent_at(
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -531,6 +538,7 @@ pub(crate) fn append_chat(
 pub(crate) fn append_chat_sent_at(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -549,6 +557,7 @@ pub(crate) fn append_chat_sent_at(
     append_chat_to(
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -565,6 +574,7 @@ pub(crate) fn append_chat_sent_at(
 pub(crate) fn append_room_chat(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -573,6 +583,7 @@ pub(crate) fn append_room_chat(
     append_room_chat_sent_at(
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -585,6 +596,7 @@ pub(crate) fn append_room_chat(
 pub(crate) fn append_room_chat_sent_at(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -595,6 +607,7 @@ pub(crate) fn append_room_chat_sent_at(
         append_chat_to(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -607,6 +620,7 @@ pub(crate) fn append_room_chat_sent_at(
         append_chat_sent_at(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -622,6 +636,7 @@ pub(crate) fn append_room_chat_sent_at(
 pub(crate) fn append_wol_lobby_chat(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -631,6 +646,7 @@ pub(crate) fn append_wol_lobby_chat(
     append_chat_to(
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -644,6 +660,7 @@ pub(crate) fn append_wol_lobby_chat(
 fn append_chat_to(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -665,6 +682,7 @@ fn append_chat_to(
         let layout = crate::app::input::multiplayer_setup::layout(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -734,6 +752,7 @@ fn append_chat_to(
 pub(crate) fn report_error(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -745,6 +764,7 @@ pub(crate) fn report_error(
     append_chat(
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -763,6 +783,7 @@ pub(crate) fn dispatch(
     platform: &PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -781,6 +802,7 @@ pub(crate) fn dispatch(
             platform,
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -835,6 +857,7 @@ pub(crate) fn dispatch(
                 report_error(
                     renderer,
                     frontend,
+                    maps,
                     match_state,
                     process_assets,
                     strings,
@@ -892,6 +915,7 @@ pub(crate) fn dispatch(
             append_chat(
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -926,6 +950,7 @@ pub(crate) fn dispatch(
 pub(crate) fn service_event(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -946,6 +971,7 @@ pub(crate) fn service_event(
                 discovery_notice(
                     renderer,
                     frontend,
+                    maps,
                     match_state,
                     process_assets,
                     strings,
@@ -968,6 +994,7 @@ pub(crate) fn service_event(
             rejoin_host(
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -992,6 +1019,7 @@ pub(crate) fn service_event(
             report_error(
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -1065,6 +1093,7 @@ pub(crate) fn join_accepted(
 fn rejoin_host(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -1089,6 +1118,7 @@ fn rejoin_host(
             return report_error(
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -1101,6 +1131,7 @@ fn rejoin_host(
     append_chat(
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -1127,6 +1158,7 @@ fn discovery_notices(old: &[LanGameRow], incoming: &[LanGameRow]) -> Vec<(String
 fn discovery_notice(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -1157,6 +1189,7 @@ fn discovery_notice(
     append_chat(
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -1307,6 +1340,7 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
             &state.platform,
             &state.renderer,
             &mut state.frontend,
+            &state.maps,
             &mut state.match_state,
             &state.process_assets,
             &state.strings,
@@ -1484,6 +1518,7 @@ fn lobby_command(
     platform: &PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -1499,6 +1534,7 @@ fn lobby_command(
         platform,
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -1549,6 +1585,7 @@ fn handle_events(state: &mut AppState) {
                     &state.platform,
                     &state.renderer,
                     &mut state.frontend,
+                    &state.maps,
                     &mut state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -1582,6 +1619,7 @@ fn handle_events(state: &mut AppState) {
                         &state.platform,
                         &state.renderer,
                         &mut state.frontend,
+                        &state.maps,
                         &mut state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -1661,6 +1699,7 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
         report_error(
             &state.renderer,
             &mut state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,

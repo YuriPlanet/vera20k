@@ -153,6 +153,7 @@ impl SetupComboInput {
             let view = setup::view(
                 &state.renderer,
                 &state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -213,6 +214,7 @@ impl SetupComboInput {
         let view = setup::view(
             &state.renderer,
             &state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -231,6 +233,7 @@ impl SetupComboInput {
         let layout = setup_input::layout(
             &state.renderer,
             &state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,

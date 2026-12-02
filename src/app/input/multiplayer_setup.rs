@@ -4,6 +4,7 @@
 use crate::app::frontend::state::FrontendState;
 use crate::app::frontend::{shell_layout, shell_transition};
 use crate::app::input::state::MatchInputState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -55,6 +56,7 @@ pub(crate) fn roster_frame(
 pub(crate) fn layout(
     renderer: &RendererState,
     frontend: &FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -62,6 +64,7 @@ pub(crate) fn layout(
     match crate::app::shell_network_setup::view(
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -94,6 +97,7 @@ pub(crate) fn layout_of(
 pub(crate) fn update_geometry(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -136,6 +140,7 @@ pub(crate) fn update_geometry(
     synced(
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -179,6 +184,7 @@ pub(crate) fn park_chat(frontend: &mut FrontendState, match_state: &MatchState) 
 pub(crate) fn unpark_chat(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -193,6 +199,7 @@ pub(crate) fn unpark_chat(
     let Some((view, _)) = synced(
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -209,6 +216,7 @@ pub(crate) fn unpark_chat(
         synced(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -277,6 +285,7 @@ pub(crate) fn key(state: &mut AppState, event: &KeyEvent) {
 fn room_takes_keys(
     renderer: &RendererState,
     frontend: &FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -287,6 +296,7 @@ fn room_takes_keys(
         && crate::app::shell_network_setup::view(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -299,19 +309,27 @@ fn room_takes_keys(
 pub(crate) fn leaves_escape(
     renderer: &RendererState,
     frontend: &FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
 ) -> bool {
-    room_takes_keys(renderer, frontend, match_state, process_assets, strings)
-        && crate::app::shell_network_setup::view(
-            renderer,
-            frontend,
-            match_state,
-            process_assets,
-            strings,
-        )
-        .is_some_and(|view| !view.locked)
+    room_takes_keys(
+        renderer,
+        frontend,
+        maps,
+        match_state,
+        process_assets,
+        strings,
+    ) && crate::app::shell_network_setup::view(
+        renderer,
+        frontend,
+        maps,
+        match_state,
+        process_assets,
+        strings,
+    )
+    .is_some_and(|view| !view.locked)
         && frontend
             .multiplayer_setup
             .as_ref()
@@ -326,6 +344,7 @@ pub(crate) fn leaves_escape(
 pub(crate) fn ime_chat_rect(
     renderer: &RendererState,
     frontend: &FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -335,7 +354,14 @@ pub(crate) fn ime_chat_rect(
         && frontend.shell_route == crate::app::shell_route::ShellRoute::NetworkSetup
         && frontend.skirmish_shell_state.choose_map_modal.is_none()
         && !shell_transition::blocks_shell_input(frontend, exit)
-        && room_takes_keys(renderer, frontend, match_state, process_assets, strings);
+        && room_takes_keys(
+            renderer,
+            frontend,
+            maps,
+            match_state,
+            process_assets,
+            strings,
+        );
     frontend
         .multiplayer_setup
         .as_ref()
@@ -382,6 +408,7 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
             && let Some((view, _)) = synced(
                 &state.renderer,
                 &mut state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -399,6 +426,7 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
     let Some((view, _)) = synced(
         &state.renderer,
         &mut state.frontend,
+        &state.maps,
         &state.match_state,
         &state.process_assets,
         &state.strings,
@@ -422,6 +450,7 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
 fn synced(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -430,6 +459,7 @@ fn synced(
     let view = crate::app::shell_network_setup::view(
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -692,6 +722,7 @@ pub(crate) fn cursor_moved(state: &mut AppState) {
     let Some((view, layout)) = synced(
         &state.renderer,
         &mut state.frontend,
+        &state.maps,
         &state.match_state,
         &state.process_assets,
         &state.strings,
@@ -757,6 +788,7 @@ pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
     let Some((view, layout)) = synced(
         &state.renderer,
         &mut state.frontend,
+        &state.maps,
         &state.match_state,
         &state.process_assets,
         &state.strings,
@@ -831,6 +863,7 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
     let (view, _) = synced(
         &state.renderer,
         &mut state.frontend,
+        &state.maps,
         &state.match_state,
         &state.process_assets,
         &state.strings,
@@ -862,6 +895,7 @@ pub(crate) fn wheel(state: &mut AppState, lines: f32) -> bool {
     let Some((view, layout)) = synced(
         &state.renderer,
         &mut state.frontend,
+        &state.maps,
         &state.match_state,
         &state.process_assets,
         &state.strings,

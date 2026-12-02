@@ -1428,8 +1428,6 @@ impl App {
                         match_winners: None,
                         external_progress: Default::default(),
                         screen: GameScreen::default(),
-                        scenario_catalog,
-                        skirmish_modes,
                         loading_session: None,
                         random_map_generation: None,
                         random_map_retention: RandomMapGenerationRetention::default(),
@@ -1439,9 +1437,7 @@ impl App {
                             crate::app::loading::pump::LoadingProgressState::standard_skirmish(),
                         frontend_rules: startup_rules,
                         shell_preview_overlay_registry: None,
-                        map_library: Default::default(),
                         login_info: Default::default(),
-                        map_pictures: Default::default(),
                         mods,
                         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                         updater: Default::default(),
@@ -1561,6 +1557,7 @@ impl App {
                     ),
                     exit: Default::default(),
                     device_loss: Default::default(),
+                    maps: crate::app::maps::Maps::new(scenario_catalog, skirmish_modes),
                 };
 
                 // The saved cursor-lock choice; the first focus applies it.
@@ -1596,8 +1593,7 @@ impl App {
                 // opponent or starting forces; this is not campaign admission.
                 if quickplay_allowed
                     && let Ok(quickplay) = std::env::var("RA2_QUICKPLAY")
-                    && let Some(session) =
-                        quickplay_launch_session(quickplay, &state.frontend.skirmish_modes)
+                    && let Some(session) = quickplay_launch_session(quickplay, state.maps.modes())
                 {
                     crate::app::frontend::skirmish_session::prepare_external_skirmish_countries(
                         &mut state.process_assets,

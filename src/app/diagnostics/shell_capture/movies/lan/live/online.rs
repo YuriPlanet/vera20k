@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::app::diagnostics::shell_capture::LiveOnlineConfig;
+use crate::app::maps::Maps;
 use crate::app::strings::Strings;
 use crate::ui::wol_lobby;
 
@@ -315,6 +316,7 @@ impl LiveRoundFlow {
         &mut self,
         renderer: &RendererState,
         frontend: &FrontendState,
+        maps: &Maps,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -368,8 +370,15 @@ impl LiveRoundFlow {
         let local = setup.and_then(|launch| launch.humans.get(launch.local_player_index));
         let local_row = local.and_then(|human| human.raw_slot_index);
         let local_start = local.map(|human| human.slot.start_position);
-        let accept_enabled = setup::view(renderer, frontend, match_state, process_assets, strings)
-            .map(|view| view.accept_enabled);
+        let accept_enabled = setup::view(
+            renderer,
+            frontend,
+            maps,
+            match_state,
+            process_assets,
+            strings,
+        )
+        .map(|view| view.accept_enabled);
         let desired_start = self.config.as_ref().and_then(|config| config.start);
         let sim = match_state
             .sim_runtime
@@ -497,6 +506,7 @@ impl LiveRoundFlow {
         self.heartbeat(
             &state.renderer,
             &state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -794,6 +804,7 @@ impl LiveRoundFlow {
                 let view = setup::view(
                     &state.renderer,
                     &state.frontend,
+                    &state.maps,
                     &state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -956,6 +967,7 @@ impl LiveRoundFlow {
                 if rendered == PresentedShell::NetworkSetup
                     && run.room_returned(
                         &state.frontend,
+                        &state.maps,
                         &state.match_state.session,
                         &state.strings,
                         host,

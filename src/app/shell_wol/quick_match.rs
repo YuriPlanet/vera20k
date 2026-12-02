@@ -31,6 +31,7 @@ use super::lobby;
 use super::service::{self, WolServiceRequest};
 use crate::app::frontend::state::FrontendState;
 use crate::app::frontend::{shell_layout, shell_transition};
+use crate::app::maps::Maps;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::shell_wol::WolVisit;
 use crate::app::strings::Strings;
@@ -322,6 +323,7 @@ pub(crate) fn sync(frontend: &mut FrontendState, renderer: &RendererState) -> Op
 /// `0x005E2700` into the current dialog's transcript.
 fn line(
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -332,6 +334,7 @@ fn line(
     crate::app::shell_lan::append_chat(
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -344,6 +347,7 @@ fn line(
 
 fn csf_line(
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -354,6 +358,7 @@ fn csf_line(
     let text = strings.text(key);
     line(
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -365,6 +370,7 @@ fn csf_line(
 
 fn csf_name_line(
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -379,6 +385,7 @@ fn csf_name_line(
     );
     line(
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -588,6 +595,7 @@ pub(super) fn advance(state: &mut AppState) {
     };
     let step = lobby::quick_match_join(
         &mut state.frontend,
+        &state.maps,
         &state.platform.window,
         &mut state.match_state,
         &state.process_assets,
@@ -603,6 +611,7 @@ pub(super) fn advance(state: &mut AppState) {
     set_stage(state.frontend.wol.as_mut(), stage::IN_LOBBY, Some(20));
     runner_request(
         &mut state.frontend,
+        &state.maps,
         state.platform.game_config(),
         &state.match_state,
         &state.process_assets,
@@ -621,6 +630,7 @@ pub(super) fn advance(state: &mut AppState) {
 /// ([`lobby::leaving`]): a timeout there finds the lobby already left.
 fn runner_request(
     frontend: &mut FrontendState,
+    maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -637,6 +647,7 @@ fn runner_request(
     {
         request(
             frontend,
+            maps,
             game_config,
             match_state,
             process_assets,
@@ -651,6 +662,7 @@ fn runner_request(
 /// no stage test): the request; a refused one sets event 5.
 pub(super) fn lobby_users_listed(
     frontend: &mut FrontendState,
+    maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -660,6 +672,7 @@ pub(super) fn lobby_users_listed(
 ) {
     if !request(
         frontend,
+        maps,
         game_config,
         match_state,
         process_assets,
@@ -742,6 +755,7 @@ impl MatchRequest {
 /// `Pings` report to the matchbot belong to the transport.
 fn request(
     frontend: &mut FrontendState,
+    maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -795,6 +809,7 @@ fn request(
     };
     csf_line(
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -824,6 +839,7 @@ fn request(
 /// public text is dropped and its private text only logged.
 pub(super) fn ansi_message(
     frontend: &mut FrontendState,
+    maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -843,6 +859,7 @@ pub(super) fn ansi_message(
     }
     matchbot_text(
         frontend,
+        maps,
         game_config,
         match_state,
         process_assets,
@@ -864,6 +881,7 @@ fn starts_with(text: &str, prefix: &str) -> bool {
 /// `0x007A16B0`: the matchbot's commands.
 fn matchbot_text(
     frontend: &mut FrontendState,
+    maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -890,6 +908,7 @@ fn matchbot_text(
             // Event 0x11 re-pings (transport); the stage stays.
             csf_line(
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -903,6 +922,7 @@ fn matchbot_text(
     if starts_with(text, "Exit") {
         csf_line(
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -925,6 +945,7 @@ fn matchbot_text(
         }
         csf_line(
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -937,6 +958,7 @@ fn matchbot_text(
     if starts_with(text, "Info ") {
         line(
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -949,6 +971,7 @@ fn matchbot_text(
     if starts_with(text, "Pool ") {
         csf_name_line(
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -966,6 +989,7 @@ fn matchbot_text(
         }
         start(
             frontend,
+            maps,
             game_config,
             match_state,
             process_assets,
@@ -985,6 +1009,7 @@ fn matchbot_text(
     if private {
         csf_line(
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -1037,6 +1062,7 @@ fn start_role<'a>(payload: &'a str, local: &str) -> Option<StartRole<'a>> {
 /// RESIDUAL: each path's `0x0052F3F0` UDP re-init is the transport's.
 fn start(
     frontend: &mut FrontendState,
+    maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -1051,6 +1077,7 @@ fn start(
             let guest = guest.to_owned();
             found_with(
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -1059,6 +1086,7 @@ fn start(
             );
             csf_line(
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -1069,6 +1097,7 @@ fn start(
             set_stage(frontend.wol.as_mut(), stage::CREATING, Some(30));
             lobby::quick_match_create(
                 frontend,
+                maps,
                 game_config,
                 &match_state.session,
                 process_assets,
@@ -1081,6 +1110,7 @@ fn start(
             let host = host.to_owned();
             found_with(
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -1090,6 +1120,7 @@ fn start(
             let name = format!("{host}'s_game");
             csf_name_line(
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -1111,6 +1142,7 @@ fn start(
         None => {
             csf_line(
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -1121,6 +1153,7 @@ fn start(
             set_stage(frontend.wol.as_mut(), stage::IN_LOBBY, Some(20));
             runner_request(
                 frontend,
+                maps,
                 game_config,
                 match_state,
                 process_assets,
@@ -1182,6 +1215,7 @@ pub(super) fn hosted_pairing(
 /// `None` for a pairing that cannot be built (logged).
 pub(super) fn online_start_options(
     frontend: &FrontendState,
+    maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -1189,6 +1223,7 @@ pub(super) fn online_start_options(
 ) -> Option<Box<crate::app::shell_network_setup::HostOptions>> {
     match host_options(
         frontend,
+        maps,
         game_config,
         match_state,
         process_assets,
@@ -1211,6 +1246,7 @@ pub(super) fn online_start_options(
 /// Online's both build them here.
 pub(crate) fn host_options(
     frontend: &FrontendState,
+    maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -1218,7 +1254,7 @@ pub(crate) fn host_options(
     map: MatchMap<'_>,
 ) -> anyhow::Result<crate::app::shell_network_setup::HostOptions> {
     use crate::ui::skirmish_shell::{SkirmishComboItem, SkirmishCountryChoice};
-    let modes = &frontend.skirmish_modes;
+    let modes = maps.modes();
     let mode = if quick_coop(frontend.wol.as_ref()) {
         modes
             .iter()
@@ -1239,7 +1275,7 @@ pub(crate) fn host_options(
         .collect();
     build_host_options(
         mode,
-        frontend.scenario_catalog.records(),
+        maps.catalog().records(),
         &countries,
         pairing,
         map,
@@ -1247,7 +1283,7 @@ pub(crate) fn host_options(
         |file| {
             crate::app::shell_network_setup::local_map_metadata(
                 game_config,
-                &frontend.scenario_catalog,
+                maps.catalog(),
                 process_assets,
                 file,
             )
@@ -1431,6 +1467,7 @@ fn official_duel<'a>(
 /// the transport's; it is always unknown here.
 fn found_with(
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -1442,6 +1479,7 @@ fn found_with(
     }
     csf_name_line(
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -1452,6 +1490,7 @@ fn found_with(
     );
     csf_line(
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -1470,6 +1509,7 @@ pub(super) fn created(state: &mut AppState, ok: bool) {
             .unwrap_or_default();
         csf_name_line(
             &mut state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -1481,6 +1521,7 @@ pub(super) fn created(state: &mut AppState, ok: bool) {
     } else {
         csf_line(
             &mut state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -1537,6 +1578,7 @@ pub(super) fn games_listed(state: &mut AppState, games: &[WolChannel]) -> Option
         }
         return lobby::quick_match_join_game(
             &mut state.frontend,
+            &state.maps,
             &state.platform.window,
             &mut state.match_state,
             &state.process_assets,
@@ -1560,6 +1602,7 @@ pub(super) fn games_listed(state: &mut AppState, games: &[WolChannel]) -> Option
     let host = search.name.trim_end_matches("'s_game").to_owned();
     csf_name_line(
         &mut state.frontend,
+        &state.maps,
         &state.match_state,
         &state.process_assets,
         &state.strings,
@@ -1578,6 +1621,7 @@ pub(super) fn games_listed(state: &mut AppState, games: &[WolChannel]) -> Option
 /// timeout later goes back to stage 2.
 pub(super) fn game_joined(
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -1587,6 +1631,7 @@ pub(super) fn game_joined(
     if ok {
         csf_line(
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -1598,6 +1643,7 @@ pub(super) fn game_joined(
     } else {
         csf_line(
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -1615,6 +1661,7 @@ pub(super) fn game_joined(
 /// `TXT_MISMATCH` sends players to Westwood's site for a newer version.
 pub(super) fn game_refused(
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -1623,6 +1670,7 @@ pub(super) fn game_refused(
 ) {
     game_joined(
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -1632,6 +1680,7 @@ pub(super) fn game_refused(
     if let Some(key) = refusal_line(reason) {
         csf_line(
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -1783,6 +1832,7 @@ pub(super) fn exit(state: &mut AppState) {
     if state.frontend.network_setup_protocol.is_some() {
         crate::app::shell_network_setup::abandon_for_wol_runner(
             &mut state.frontend,
+            &state.maps,
             &mut state.match_state,
         );
     }
@@ -1795,6 +1845,7 @@ pub(super) fn exit(state: &mut AppState) {
 #[must_use]
 pub(super) fn cancel(
     frontend: &mut FrontendState,
+    maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -1810,6 +1861,7 @@ pub(super) fn cancel(
         Some(Some(host)) => {
             csf_name_line(
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -1821,6 +1873,7 @@ pub(super) fn cancel(
             // 0x007A1BB0 returned: the runner's stage-3 test asks again.
             runner_request(
                 frontend,
+                maps,
                 game_config,
                 match_state,
                 process_assets,
@@ -1856,6 +1909,7 @@ fn pump(state: &mut AppState) {
         _ => {
             csf_line(
                 &mut state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -1883,6 +1937,7 @@ fn pump(state: &mut AppState) {
             if state.frontend.network_setup_protocol.is_some() {
                 crate::app::shell_network_setup::abandon_for_wol_runner(
                     &mut state.frontend,
+                    &state.maps,
                     &mut state.match_state,
                 );
             }
@@ -1962,6 +2017,7 @@ pub(super) fn cursor_moved(
 #[must_use]
 pub(super) fn mouse(
     frontend: &mut FrontendState,
+    maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
@@ -1986,6 +2042,7 @@ pub(super) fn mouse(
     if events.contains(&PageEvent::Activated(CANCEL)) {
         return cancel(
             frontend,
+            maps,
             game_config,
             match_state,
             process_assets,

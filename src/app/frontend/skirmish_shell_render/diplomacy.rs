@@ -11,6 +11,7 @@
 use super::gui_paint::{ButtonArt, GuiStyle};
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::diplomacy::DIALOG;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
@@ -25,6 +26,7 @@ pub(crate) fn render_diplomacy_shell(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     frontend: &FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -35,6 +37,7 @@ pub(crate) fn render_diplomacy_shell(
         platform,
         renderer,
         frontend,
+        maps,
         match_state,
         strings,
         settings,

@@ -374,6 +374,7 @@ fn apply(state: &mut AppState, command: Command) {
                     &mut state.renderer,
                     &state.diag,
                     &mut state.frontend,
+                    &mut state.maps,
                     &mut state.match_state,
                     &state.process_assets,
                     &mut state.strings,

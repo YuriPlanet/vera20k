@@ -15,6 +15,7 @@ use crate::ui::skirmish_shell::{
 use vera20k_gui::shell::list::{ListMetrics, ShellListGeometry};
 
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -253,6 +254,7 @@ impl App {
     pub(super) fn load_random_map_seed(
         game_config: Option<&GameConfig>,
         frontend: &mut FrontendState,
+        maps: &Maps,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
         strings: &Strings,
@@ -322,6 +324,7 @@ impl App {
         }
         if !Self::start_random_map_generation(
             frontend,
+            maps,
             match_state,
             process_assets,
             random,
@@ -340,6 +343,7 @@ impl App {
         game_config: Option<&GameConfig>,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &Maps,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
         strings: &Strings,
@@ -354,6 +358,7 @@ impl App {
             SavedSeedOutcome::Load(file_name) => Self::load_random_map_seed(
                 game_config,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -446,6 +451,7 @@ impl App {
         game_config: Option<&GameConfig>,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &Maps,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
         strings: &Strings,
@@ -459,6 +465,7 @@ impl App {
                     game_config,
                     renderer,
                     frontend,
+                    maps,
                     match_state,
                     process_assets,
                     strings,
@@ -481,6 +488,7 @@ impl App {
         game_config: Option<&GameConfig>,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &Maps,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
         strings: &Strings,
@@ -495,6 +503,7 @@ impl App {
                 game_config,
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -511,6 +520,7 @@ impl App {
         game_config: Option<&GameConfig>,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &Maps,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
         strings: &Strings,
@@ -532,6 +542,7 @@ impl App {
                 game_config,
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -549,6 +560,7 @@ impl App {
         game_config: Option<&GameConfig>,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &Maps,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
         strings: &Strings,
@@ -561,6 +573,7 @@ impl App {
                 game_config,
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,

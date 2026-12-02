@@ -93,6 +93,7 @@ pub(super) fn apply_event(
             if let Err(error) = service.receive_watch_start(&id, awaited, || {
                 let start = prepare_watch(
                     &mut state.frontend,
+                    &state.maps,
                     state.platform.game_config(),
                     &mut state.match_state,
                     &state.process_assets,
@@ -113,6 +114,7 @@ pub(super) fn apply_event(
                 log::warn!("Could not watch the match: {error:#}");
                 fail_watch(
                     &mut state.frontend,
+                    &state.maps,
                     &state.platform.window,
                     &mut state.match_state,
                     &state.strings,
@@ -384,6 +386,7 @@ pub(super) fn apply_event(
                 if !state.match_state.session.host() {
                     poll_maps(
                         &mut state.frontend,
+                        &state.maps,
                         &state.platform,
                         &mut state.match_state,
                         &state.process_assets,
@@ -489,6 +492,7 @@ pub(super) fn apply_event(
                 .ok_or_else(|| anyhow!("missing map length"))?;
             maps::available(
                 &mut state.frontend,
+                &state.maps,
                 &state.platform.window,
                 &mut state.match_state,
                 &state.process_assets,
@@ -519,6 +523,7 @@ pub(super) fn apply_event(
             let options = p.hosted_pairing(&local).and_then(|pairing| {
                 super::quick_match::online_start_options(
                     &state.frontend,
+                    &state.maps,
                     state.platform.game_config(),
                     &state.match_state,
                     &state.process_assets,
@@ -612,6 +617,7 @@ pub(super) fn apply_event(
                 // The lobby ended a visit to the public lobby for the match.
                 super::lobby::visit_ends(
                     &mut state.frontend,
+                    &state.maps,
                     &state.platform.window,
                     &state.match_state,
                     &state.process_assets,
@@ -639,6 +645,7 @@ pub(super) fn apply_event(
                     // only its match. Never leave the player's current room.
                     notice(
                         &mut state.frontend,
+                        &state.maps,
                         &state.platform.window,
                         &state.match_state,
                         &state.process_assets,
@@ -731,6 +738,7 @@ pub(super) fn apply_event(
         }
         "error" => notice(
             &mut state.frontend,
+            &state.maps,
             &state.platform.window,
             &state.match_state,
             &state.process_assets,

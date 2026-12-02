@@ -427,6 +427,7 @@ impl WolCapture {
         }
         let help = crate::app::shell_wol::lobby::status_help(
             &state.frontend,
+            &state.maps,
             &state.match_state.input,
             &state.strings,
         );

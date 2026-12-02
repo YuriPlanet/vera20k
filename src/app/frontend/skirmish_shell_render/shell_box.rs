@@ -17,6 +17,7 @@ use super::{
 };
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
@@ -382,11 +383,11 @@ pub(crate) fn render_size(renderer: &RendererState, screen: &GameScreen) -> (i32
 /// Use Map's two-button box over the chooser as it shows: its body and
 /// captions in the current language.
 pub(crate) fn choose_map_prompt_shell_box(
-    frontend: &FrontendState,
+    maps: &Maps,
     strings: &Strings,
     prompt: &crate::ui::skirmish_shell::ChooseMapPrompt,
 ) -> ShellBox {
-    let (body, ok) = super::text::choose_map_prompt_labels(frontend, strings, prompt);
+    let (body, ok) = super::text::choose_map_prompt_labels(maps, strings, prompt);
     let cancel = strings.label("GUI:Cancel", "Cancel");
     prompt.shell_box(body, ok, cancel)
 }
@@ -400,6 +401,7 @@ pub(crate) fn choose_map_prompt_box(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
@@ -417,7 +419,7 @@ pub(crate) fn choose_map_prompt_box(
     });
     let mut paint = HudPaint::default();
     if let (Some(atlas), Kind::Downloading) = (atlas, prompt.kind)
-        && let Some(progress) = crate::app::map_library::download_progress(frontend)
+        && let Some(progress) = maps.library().download_progress()
     {
         let track = parts.progress_track();
         let depth = BoxLook::skirmish(None).depths.button;

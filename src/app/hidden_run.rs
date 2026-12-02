@@ -101,7 +101,14 @@ impl HiddenRun {
     pub(crate) fn prepare_state(&mut self, state: &mut AppState) -> Result<()> {
         match self {
             Self::Capture(session) => session.prepare_state(state),
-            Self::Picture(session) => session.prepare_state(state),
+            Self::Picture(session) => {
+                let request =
+                    session.prepare(&mut state.platform, &state.maps, &mut state.process_assets)?;
+                crate::app::loading::pump::begin_loading(state, request);
+                state.match_state.input.zoom_level = 1.0;
+                state.match_state.input.zoom_target = 1.0;
+                Ok(())
+            }
             #[cfg(feature = "video")]
             Self::ReplayVideo(session) => session.prepare_state(state),
         }

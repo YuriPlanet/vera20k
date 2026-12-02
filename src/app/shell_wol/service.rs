@@ -1063,6 +1063,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
             let mut sounds = UiSounds::default();
             super::lobby::page_received(
                 &mut state.frontend,
+                &state.maps,
                 &state.platform,
                 &mut state.match_state,
                 &state.process_assets,
@@ -1088,6 +1089,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
             let mut sounds = UiSounds::default();
             super::lobby::page_result(
                 &mut state.frontend,
+                &state.maps,
                 &state.platform,
                 &mut state.match_state,
                 &state.process_assets,
@@ -1120,6 +1122,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
         } => {
             super::lobby::message_received(
                 &mut state.frontend,
+                &state.maps,
                 state.platform.game_config(),
                 &state.match_state,
                 &state.process_assets,
@@ -1151,6 +1154,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
         } => {
             super::lobby::message_received(
                 &mut state.frontend,
+                &state.maps,
                 state.platform.game_config(),
                 &state.match_state,
                 &state.process_assets,
@@ -1176,6 +1180,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
             let mut sounds = UiSounds::default();
             super::lobby::located(
                 &mut state.frontend,
+                &state.maps,
                 &state.platform,
                 &mut state.match_state,
                 &state.process_assets,
@@ -1211,6 +1216,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
         WolServiceEvent::ChannelBan { name, banned } => {
             super::lobby::channel_ban(
                 &mut state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,
