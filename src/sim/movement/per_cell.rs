@@ -54,6 +54,7 @@ use crate::sim::powered_unit::powered_unit_arrival;
 use crate::sim::radio::{self, RadioMessage, RadioPayload};
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::sensor_lifecycle::refresh_unit_sensor_at_per_cell;
 use crate::sim::slave_manager::begin_slave_hunt;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::team_script_vm::TeamScriptVm;
@@ -740,7 +741,9 @@ impl Simulation {
             }
             // Wasm module `CrushAllowed` (veto): a refused victim stays, as
             // one `crushes` refuses does (`ext_modules::control`).
-            if !self.module_allows_crush(rules, id, victim) {
+            if crate::sim::ext_modules::crush_allowed_ask(&self.trigger_runtime, id, victim)
+                .is_some_and(|ask| self.decide(rules, ask).refuses())
+            {
                 continue;
             }
             if ares {
@@ -2360,7 +2363,20 @@ impl Simulation {
         if ares && self.ares_foot_tiberium_damage(id, rules, registry, effects) {
             return;
         }
-        self.refresh_unit_sensor_at_per_cell(id, rules, registry);
+        refresh_unit_sensor_at_per_cell(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &mut self.lifecycle_outputs,
+            &self.houses,
+            id,
+            rules,
+            registry,
+        );
+        self.apply_call_follow_ups(rules, &mut FrameEffects::default());
         //4D8657..4D868D compares the two coarse threat buckets and migrates
         //the cached contribution BEFORE4D870E replaces retained Foot+55C.
         spatial_threat_at_per_cell(

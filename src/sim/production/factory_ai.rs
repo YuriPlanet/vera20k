@@ -364,7 +364,15 @@ fn start_factory(
     // VERA: a Wasm module `ProductionQueued` decision may refuse the start
     // before the FactoryClass constructor (RFC 0001 6f,
     // `sim::ext_modules::decide`).
-    if !sim.module_allows_production(rules, owner, object) {
+    if crate::sim::ext_modules::production_queued_ask(
+        &sim.trigger_runtime,
+        &sim.houses,
+        rules,
+        owner,
+        object,
+    )
+    .is_some_and(|ask| sim.decide(rules, ask).refuses())
+    {
         return;
     }
     let type_id = sim.interner.intern(&object.id);

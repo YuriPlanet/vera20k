@@ -440,13 +440,17 @@ fn admit_attacker_fire<'r>(
     // Wasm module `FireAllowed` (veto) on a shot the class would fire: a
     // refusal answers Rearm, as `DisableWeapons` does (`ext_modules::control`).
     let code = if code == fire_error::FireError::Ok
-        && !world.module_allows_fire(
+        && crate::sim::ext_modules::fire_allowed_ask(
+            &world.trigger_runtime,
+            &world.substrate.entities,
             rules,
             snap.stable_id,
             snap.target,
             weapon_index,
             selected.as_ref().map(|weapon| weapon.weapon_id),
-        ) {
+        )
+        .is_some_and(|ask| world.decide(rules, ask).refuses())
+    {
         fire_error::FireError::Rearm
     } else {
         code
@@ -2632,7 +2636,14 @@ pub(super) fn emit_admitted_fire(
             };
             // Wasm module `Fire` decision (RFC 0001 section 9): a plan
             // launches its bullets in place of this one.
-            match super::fire_plan::decide_fire_plan(world, rules, &shot) {
+            let plan = super::fire_plan::fire_plan_ask(
+                &world.trigger_runtime,
+                &world.interner,
+                rules,
+                &shot,
+            )
+            .and_then(|ask| super::fire_plan::fire_plan(world.decide(rules, ask)));
+            match plan {
                 None => super::admit_techno_fired_bullet(world, rules, weapon, bullet_id, bullet)
                     .then_some(weapon_id),
                 Some(plan) => {
@@ -3599,12 +3610,27 @@ impl FireCommitBoundary {
             .explosion_effects
             .extend(outer_explosion_effects);
         commit_smudges(
-            world,
+            &mut world.substrate.next_stable_object_id,
+            &world.substrate.occupancy,
+            &world.substrate.raw_cell_occupation,
+            &world.substrate.entities,
+            &mut world.substrate.call_follow_ups,
+            &world.terrain_objects,
+            &world.ore_growth_config,
+            &mut world.ore_growth_state,
+            &world.object_placement_scope,
+            &mut world.scenario_rng,
+            &mut world.native_unique_ids,
+            &world.receiver_fixture,
+            &mut world.map,
+            &mut world.dirty_cells,
+            world.session.binary_frame(),
             rules,
             overlay_registry,
             outer_anim_requests,
             &mut emit.effects.smudge_spawn_requests,
         );
+        world.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
         commit_fire_bookkeeping(world, rules, emit, overlay_registry, run.effects());
         #[cfg(any(test, feature = "test-support"))]
         for event in &emit.fire_events[fire_event_start..] {

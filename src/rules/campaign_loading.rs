@@ -89,13 +89,15 @@ impl CampaignScenarioNames {
 /// is absent (`FindEntryByNames 0x00526B10`). A missing MISSIONMD opens
 /// nothing; that is the caller's.
 pub fn restate_briefing_key(ini: &IniFile, filename: &str) -> String {
-    match ini
-        .section(filename)
+    briefing_key(ini, filename).unwrap_or_else(|| "Brief:Error".to_owned())
+}
+
+/// The scenario's own `Briefing` key, as the restate reads it; `None` when the
+/// section or key is absent.
+pub fn briefing_key(ini: &IniFile, filename: &str) -> Option<String> {
+    ini.section(filename)
         .filter(|section| section.is_present("Briefing"))
-    {
-        Some(section) => section.read_string("Briefing", "", 0x100),
-        None => "Brief:Error".to_owned(),
-    }
+        .map(|section| section.read_string("Briefing", "", 0x100))
 }
 
 /// One scenario's retained MISSION loading fields. Source selection and pass
@@ -233,7 +235,9 @@ impl CampaignLoadingMetadata {
 
 #[cfg(all(test, tests_rules_a_n))]
 mod tests {
-    use super::{CampaignLoadingMetadata, CampaignScenarioNames, restate_briefing_key};
+    use super::{
+        CampaignLoadingMetadata, CampaignScenarioNames, briefing_key, restate_briefing_key,
+    };
     use crate::rules::ini_parser::IniFile;
     use serde_json::Value;
 
@@ -397,6 +401,7 @@ mod tests {
         );
         // A map with no section, such as any skirmish map, shows the error key.
         assert_eq!(restate_briefing_key(&mission, "XMP29U2.MAP"), "Brief:Error");
+        assert_eq!(briefing_key(&mission, "XMP29U2.MAP"), None);
     }
 
     #[test]

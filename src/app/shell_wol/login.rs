@@ -26,8 +26,6 @@ use crate::util::config::GameConfig;
 use winit::keyboard::{KeyCode, ModifiersState};
 
 pub(crate) fn login_layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolLoginLayout {
-    // The page's own step: the legacy WOL page, or VERA online's entry
-    // chooser or account page.
     let policy = wol
         .and_then(WolVisit::login)
         .map_or(LoginPolicy::Legacy, |login| login.policy);
@@ -307,8 +305,6 @@ pub(super) fn cursor_moved(
         sfx_player,
         Pointer::Move,
     );
-    // VERA online's chooser: the button under the pointer takes the focus.
-    with_login(frontend, |login, cx| login.pointer_moved(cx.ui));
 }
 
 /// A button on `0x10F` or its popup; the page's close is the returned step.

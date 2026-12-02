@@ -36,6 +36,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::{SuperWeaponKind, SuperWeaponType};
+use crate::sim::ext_modules::raise_module_super_weapon_launched;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::rng::SimRng;
@@ -366,6 +367,7 @@ impl Simulation {
                 sw_type_id,
                 sw,
                 ares,
+                rules.general.lightning_storm_max_concurrent,
             ) || !super::money::admit(
                 &mut self.sound_events,
                 &self.houses,
@@ -548,13 +550,17 @@ fn click_fire(
             );
             // Wasm module `SuperWeaponLaunched` (RFC 0001 appendix 4.3).
             if launched_by.is_some() {
-                sim.raise_module_super_weapon_launched(
+                raise_module_super_weapon_launched(
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.interner,
+                    &sim.houses,
+                    &sim.trigger_runtime,
                     rules,
-                    frame_effects,
                     owner,
                     sw_type_id,
                     cell,
                 );
+                sim.apply_call_follow_ups(rules, frame_effects);
             }
             // Launch reaches the common SWTypeExt::Launch10032ED0 for a new
             // type here too. Its money step never settles: Fire_SW refuses a
@@ -611,6 +617,7 @@ fn click_fire(
             sw_type_id,
             sw,
             ares,
+            rules.general.lightning_storm_max_concurrent,
         )
     {
         return false;
@@ -650,7 +657,17 @@ fn click_fire(
     // Wasm module `SuperWeaponLaunched` (RFC 0001 appendix 4.3), after
     // SuperClass::Launch (`0x006CC390`).
     if launched_by.is_some() {
-        sim.raise_module_super_weapon_launched(rules, frame_effects, owner, sw_type_id, cell);
+        raise_module_super_weapon_launched(
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            &sim.houses,
+            &sim.trigger_runtime,
+            rules,
+            owner,
+            sw_type_id,
+            cell,
+        );
+        sim.apply_call_follow_ups(rules, frame_effects);
     }
     // Installed Ares SWTypeExt::Launch10032ED0 calls Activate first and only
     // reaches money10032FDF after success. In particular a HunterSeeker with
@@ -747,6 +764,7 @@ fn click_fire_admission(
     sw_type_id: InternedId,
     sw: &SuperWeaponType,
     ares: bool,
+    lightning_capacity: i32,
 ) -> bool {
     if sw.use_charge_drain {
         return false;
@@ -764,10 +782,14 @@ fn click_fire_admission(
             lightning_storm,
             owner,
             sw_type_id,
+            lightning_capacity,
         );
     }
+    // `LightningStorm::HasDeferment @ 0x0053A0E0`: refused while a storm
+    // rages or counts down; under VERA's `LightningStormMaxConcurrent=`, once
+    // that many do.
     if sw.kind == SuperWeaponKind::LightningStorm
-        && super::lightning_storm::has_deferment(lightning_storm)
+        && lightning_storm.count_occupied() >= lightning_capacity
     {
         sounds.emit(SimSoundEvent::LightningStormRefused { owner });
         return false;
@@ -868,7 +890,7 @@ fn launch(
                 frame_effects,
             ),
             SuperWeaponKind::MultiMissile => {
-                super::nuke::ares_launch(sim, rules, owner, sw_type_id, sw, (rx, ry))
+                super::nuke::ares_launch(sim, rules, owner, sw_type_id, sw, (rx, ry), frame_effects)
             }
             SuperWeaponKind::PsychicReveal => {
                 super::psychic_reveal::ares_launch(
@@ -1100,8 +1122,34 @@ fn launch(
         }
         SuperWeaponKind::MultiMissile => {
             // 6CDD44 reaches local cleanup without launching a missile.
-            return super::nuke::launch(sim, rules, owner, sw_type_id, sw, (rx, ry))
-                .then_some(LaunchRoute::Engine);
+            let launched = super::nuke::launch(
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &sim.object_placement_scope,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.houses,
+                &mut sim.map,
+                &mut sim.dirty_cells,
+                &sim.super_weapons,
+                &mut sim.alpha_shapes,
+                rules,
+                owner,
+                sw_type_id,
+                sw,
+                (rx, ry),
+            );
+            // The one-time payload's Fire (`0x006CDA72..0x006CDC85`).
+            sim.apply_call_follow_ups(rules, &mut FrameEffects::empty());
+            return launched.then_some(LaunchRoute::Engine);
         }
         SuperWeaponKind::LightningStorm => {
             super::lightning_storm::launch(

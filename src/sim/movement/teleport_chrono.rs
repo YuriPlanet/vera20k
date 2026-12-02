@@ -11,15 +11,15 @@
 //!   advances the state.
 //! - 2: `[General] WarpOut=` at the Location, Mark(UP), ChronoOut, WarpingIn
 //!   (`+0x271`) up, the latch, BeingWarpedOut and OnBridge (`+0x8C`) down,
-//!   then [Update_Position](Simulation::chrono_update_position) on the
+//!   then [Update_Position](chrono_update_position) on the
 //!   destination: -> 4 when it lands, -> 3 when the cell is blocked
 //!   (`0x00719827..0x00719936`).
 //! - 3: Update_Position again, on the nearby cell the blocked search chose
 //!   (-> 4 when it lands), and `+0x284` takes `[General] ChronoDelay=`
 //!   (`0x00719948..0x00719983`).
-//! - 4: Update_Position moves the occupation and the Marked coordinate, then
-//!   SetLocation there, SetHeight(0) and Mark(DOWN); -> 5
-//!   (`0x00719998..0x007199E9`).
+//! - 4: [Update_Position](chrono_place) moves the occupation and
+//!   the Marked coordinate, then SetLocation there, SetHeight(0) and
+//!   Mark(DOWN); -> 5 (`0x00719998..0x007199E9`).
 //! - 5: SetLocation, SetHeight(0) and Mark(DOWN) again, ChronoIn, the
 //!   playfield byte (`+0x3D5`), [PostWarpValidation](
 //!   Simulation::chrono_post_warp_validation); a survivor then takes
@@ -101,6 +101,7 @@ use crate::sim::movement::track_host::force_track;
 use crate::sim::movement::track_path::assign_null_destination;
 use crate::sim::movement::walk_head::foot_force_immediate_destination;
 use crate::sim::occupancy::CellObjectMember;
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
@@ -114,6 +115,7 @@ use crate::sim::vision::FogState;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::DamageNote;
 use crate::sim::world::StructureNavigationCells;
+use crate::sim::world::WorldMap;
 use crate::sim::world::begin_living_ship_sinking;
 use crate::sim::world::cell_objects;
 use crate::sim::world::gated::LifecycleTestEvents;
@@ -467,37 +469,45 @@ impl Simulation {
                         locomotor.store_ground_layer(false);
                     }
                 }
-                let landed = self.chrono_update_position(
+                chrono_update_position(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.map,
+                    self.session.binary_frame(),
                     id,
                     warp.destination(),
-                    false,
+                    ChronoAnswer::WarpOut,
                     rules,
-                    &mut ctx.effects,
                 );
-                if let Some(warp) = self.substrate.chrono_warp_mut(id) {
-                    warp.set_state(if landed { 4 } else { 3 });
-                }
+                self.apply_call_follow_ups(rules, &mut ctx.effects);
             }
             3 => {
-                let landed = self.chrono_update_position(
+                chrono_update_position(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.map,
+                    self.session.binary_frame(),
                     id,
                     warp.destination(),
-                    false,
+                    ChronoAnswer::Retry,
                     rules,
-                    &mut ctx.effects,
                 );
-                if landed && let Some(warp) = self.substrate.chrono_warp_mut(id) {
-                    warp.set_state(4);
-                }
-                if let Some(entity) = self.substrate.entities.get_mut(id) {
-                    entity
-                        .seldom
-                        .chrono_warp_delay
-                        .store(rules.general.chrono_delay);
-                }
+                self.apply_call_follow_ups(rules, &mut ctx.effects);
             }
             4 => {
-                self.chrono_update_position(id, warp.destination(), true, rules, &mut ctx.effects);
+                chrono_place(
+                    &mut self.substrate,
+                    &self.map,
+                    id,
+                    warp.destination(),
+                    rules,
+                );
                 chrono_settle(
                     self.playfield_bounds(),
                     self.object_placement_scope_depth(),
@@ -831,214 +841,470 @@ fn chrono_playfield_check(
     }
 }
 
+/// What the Chronosphere state that called Update_Position does with its
+/// answer ([`chrono_answer`]), in `TeleportLocomotionClass::Process @
+/// 0x007192F0`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChronoAnswer {
+    /// State 2's call (`0x0071991D`): -> 4 when the owner landed, else -> 3.
+    WarpOut,
+    /// State 3's call (`0x00719967`): -> 4 when the owner landed; then
+    /// `+0x284` takes `[General] ChronoDelay=`, landed or not.
+    Retry,
+}
+
+/// Update_Position's walk of the destination cell
+/// ([`chrono_update_position`]) while a kill's notes apply
+/// ([`CallFollowUp::ChronoWalk`](crate::sim::world::CallFollowUp::ChronoWalk)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ChronoWalk {
+    /// The owner.
+    pub(crate) id: u64,
+    /// The destination, Update_Position's own copy of `+0x288`.
+    coord: DriveCoord,
+    /// The object the walk goes on at.
+    member: Option<CellObjectMember>,
+    /// Whether `member` is the object last tested, whose live successor
+    /// (`+0x30`, read after its kill at `0x0071842F`) comes next, rather
+    /// than the next object to test (Ares read its link before the kill).
+    after: bool,
+    /// The owner is an infantryman.
+    owner_infantry: bool,
+    /// An object so far blocks the cell.
+    blocked: bool,
+    answer: ChronoAnswer,
+}
+
+/// The calling state's use of Update_Position's answer `landed`
+/// ([`ChronoAnswer`]): states 2 and 3 of `TeleportLocomotionClass::Process`
+/// after their calls (`0x0071991D`, `0x00719967`).
+fn chrono_answer(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    id: u64,
+    answer: ChronoAnswer,
+    landed: bool,
+    rules: &RuleSet,
+) {
+    match answer {
+        ChronoAnswer::WarpOut => {
+            if let Some(warp) = substrate.chrono_warp_mut(id) {
+                warp.set_state(if landed { 4 } else { 3 });
+            }
+        }
+        ChronoAnswer::Retry => {
+            if landed && let Some(warp) = substrate.chrono_warp_mut(id) {
+                warp.set_state(4);
+            }
+            if let Some(entity) = substrate.entities.get_mut(id) {
+                entity
+                    .seldom
+                    .chrono_warp_delay
+                    .store(rules.general.chrono_delay);
+            }
+        }
+    }
+}
+
+/// The owner's Location and its Teleport's Marked coordinate (`+0x28`, the
+/// Location while Marked is the null coordinate).
+fn chrono_location_and_marked(
+    entity: &crate::sim::game_entity::GameEntity,
+    terrain: Option<&ResolvedTerrainGrid>,
+) -> (DriveCoord, DriveCoord) {
+    let location = super::ground_pose::object_location(entity, terrain);
+    let marked = entity
+        .locomotor
+        .as_ref()
+        .and_then(|locomotor| locomotor.teleport_runtime())
+        .and_then(|runtime| runtime.resolved_destination())
+        .unwrap_or(location);
+    (location, marked)
+}
+
+/// `TeleportLocomotionClass::Update_Position @ 0x00718260` with its
+/// placing flag, state 4's call (`0x007199B8`; `0x0071865B..0x00718792`):
+/// the owner's raw occupation leaves the Marked coordinate (Teleport
+/// `+0x28`, the Location while it is the null coordinate; vt+0xF4),
+/// Marked becomes `coord` (`+0x288`) with the ground height there
+/// (`0x00578080`), raised by the bridge height with OnBridge set when the
+/// cell has a bridge and the owner was not on one, otherwise OnBridge
+/// cleared; then two raw PUTs there (vt+0xF0). It answers true, which
+/// state 4 does not read.
+pub(crate) fn chrono_place(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    map: &WorldMap,
+    id: u64,
+    coord: DriveCoord,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    let (_, marked) = chrono_location_and_marked(entity, map.resolved_terrain.as_ref());
+    Simulation::object_raw_receiver_at(
+        &mut *substrate,
+        &map.path_grid,
+        &map.resolved_terrain,
+        id,
+        marked,
+        false,
+        rules.ares_form(),
+    );
+    let (ground, deck) = map.resolved_terrain.as_ref().map_or((0, None), |terrain| {
+        let cells = NativeCellQuery::canonical(terrain);
+        let ground = super::ground_pose::query_ground_height(&cells, coord).unwrap_or(0);
+        let cell = cells.lookup_world(coord.x, coord.y);
+        let deck = (cells.flags(cell) & CELL_FLAG_BRIDGE != 0)
+            .then(|| super::ground_pose::deck_surface_z(&cells, cell, ground));
+        (ground, deck)
+    });
+    let Some(entity) = substrate.entities.get_mut(id) else {
+        return;
+    };
+    let deck = if entity.on_bridge() { None } else { deck };
+    let on_bridge = deck.is_some();
+    entity.on_bridge.store(on_bridge);
+    let z = deck.unwrap_or(ground);
+    let marked = DriveCoord {
+        x: coord.x,
+        y: coord.y,
+        z,
+    };
+    if let Some(locomotor) = entity.locomotor.as_mut() {
+        locomotor.store_ground_layer(on_bridge);
+        if let Some(runtime) = locomotor.teleport_runtime_mut() {
+            runtime.set_resolved_destination(marked);
+        }
+    }
+    Simulation::object_raw_receiver_at(
+        &mut *substrate,
+        &map.path_grid,
+        &map.resolved_terrain,
+        id,
+        marked,
+        true,
+        rules.ares_form(),
+    );
+    Simulation::object_raw_receiver_at(
+        &mut *substrate,
+        &map.path_grid,
+        &map.resolved_terrain,
+        id,
+        marked,
+        true,
+        rules.ares_form(),
+    );
+}
+
+/// `TeleportLocomotionClass::Update_Position @ 0x00718260` on `coord`
+/// (the owner's `+0x288`) without its placing flag
+/// (`0x00718275..0x00718658`; placing is [`chrono_place`]): each
+/// object on the coordinate's cell list (the bridge list where the cell
+/// has a bridge) is tested:
+/// - an infantryman, not under the Iron Curtain, when the owner is one
+///   too: killed when his coordinate is exactly `coord`, otherwise left;
+/// - any other Foot not under the Iron Curtain: killed;
+/// - anything under the Iron Curtain: the owner is killed;
+/// - anything else (a building, a tree): the cell is blocked.
+///
+/// The kills take the victim's authored Strength as `C4Warhead=` damage
+/// with no attacker or house, ignoring defenses. Vanilla reads each
+/// object's successor after its test (`0x0071842F`); a killed Foot's
+/// UnInit has cleared it, which ends the walk. Ares's walk (`1004B980`,
+/// [`ares_chrono_make_room`]) reads it before. Then the tail
+/// ([`chrono_walk_tail`]) answers whether the owner landed.
+///
+/// Then the calling state does what `answer` names with the answer
+/// ([`chrono_answer`]). A kill's notes, which gamemd makes inside the
+/// call, make the rest of the walk, the tail and that answer wait behind
+/// them as
+/// [`CallFollowUp::ChronoWalk`](crate::sim::world::CallFollowUp::ChronoWalk).
+/// The caller applies the notes right after the call either way.
+pub(crate) fn chrono_update_position(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    map: &WorldMap,
+    binary_frame: u32,
+    id: u64,
+    coord: DriveCoord,
+    answer: ChronoAnswer,
+    rules: &RuleSet,
+) {
+    let Some(owner) = substrate.entities.get(id) else {
+        return;
+    };
+    let owner_infantry = owner.category() == EntityCategory::Infantry;
+    let target = (coord.x / 256, coord.y / 256);
+    let member = crate::sim::superweapon::cell_grid::selected_cell_list(
+        map.resolved_terrain.as_ref(),
+        &map.shared_cell_dummy,
+        target.0 as i16,
+        target.1 as i16,
+    )
+    .and_then(|(cell, layer)| {
+        cell_objects(&substrate.occupancy, terrain_objects, cell, layer).next()
+    });
+    chrono_walk_resume(
+        playfield_bounds,
+        playfield_size_height,
+        substrate,
+        interner,
+        terrain_objects,
+        map,
+        binary_frame,
+        ChronoWalk {
+            id,
+            coord,
+            member,
+            after: false,
+            owner_infantry,
+            blocked: false,
+            answer,
+        },
+        rules,
+    )
+}
+
 impl Simulation {
-    /// `TeleportLocomotionClass::Update_Position @ 0x00718260` on `coord`
-    /// (the owner's `+0x288`).
-    ///
-    /// Placing (`0x0071865B..0x00718792`): the owner's raw occupation leaves
-    /// the Marked coordinate (Teleport `+0x28`, the Location while it is the
-    /// null coordinate; vt+0xF4), Marked becomes `+0x288` with the ground
-    /// height there (`0x00578080`), raised by the bridge height with OnBridge
-    /// set when the cell has a bridge and the owner was not on one, otherwise
-    /// OnBridge cleared; then two raw PUTs there (vt+0xF0). Answers true.
-    ///
-    /// Testing (`0x00718275..0x00718658`), on the coordinate's cell list (the
-    /// bridge list where the cell has a bridge), reading each successor after
-    /// the call:
-    /// - an infantryman, not under the Iron Curtain, when the owner is one
-    ///   too: killed when his coordinate is exactly `coord`, otherwise left;
-    /// - any other Foot not under the Iron Curtain: killed;
-    /// - anything under the Iron Curtain: the owner is killed;
-    /// - anything else (a building, a tree): the cell is blocked.
-    ///
-    /// The kills take the victim's authored Strength as `C4Warhead=` damage
-    /// with no attacker or house, ignoring defenses. A bridge cell without
-    /// `+0x140 & 0x200` is blocked too. A blocked cell moves `+0x288` to the
-    /// nearby passable cell (Track, the MovementZone with Fly and Destroyer
-    /// read as Normal and AmphibiousDestroyer as Amphibious, the zone of the
-    /// owner's own cell with the bridge test on, the target cell's bridge
-    /// bit), keeping its offset from the cell's coordinate, and answers
-    /// false. Otherwise one raw PUT at the Marked coordinate, and true. (The
-    /// cell `+0x44` table test at `0x007184CE` cannot block: its other operand
-    /// is a function address, always nonzero.)
-    pub(crate) fn chrono_update_position(
-        &mut self,
-        id: u64,
-        coord: DriveCoord,
-        place: bool,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        let location =
-            super::ground_pose::object_location(entity, self.map.resolved_terrain.as_ref());
-        let marked = entity
-            .locomotor
-            .as_ref()
-            .and_then(|locomotor| locomotor.teleport_runtime())
-            .and_then(|runtime| runtime.resolved_destination())
-            .unwrap_or(location);
-        if place {
-            Self::object_raw_receiver_at(
-                &mut self.substrate,
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                id,
-                marked,
-                false,
-                rules.ares_form(),
+    /// The applier's call of [`chrono_walk_resume`]
+    /// ([`CallFollowUp::ChronoWalk`](crate::sim::world::CallFollowUp::ChronoWalk)),
+    /// out of line: its owners would widen the applier's frame, which the
+    /// 2 MB Tag chain test bounds in unoptimized builds.
+    #[inline(never)]
+    pub(crate) fn chrono_walk_resume(&mut self, walk: ChronoWalk, rules: &RuleSet) {
+        chrono_walk_resume(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.map,
+            self.session.binary_frame(),
+            walk,
+            rules,
+        )
+    }
+}
+
+/// Update_Position's walk from `walk.member` and the calling state's use
+/// of the answer: from the first object for [`chrono_update_position`],
+/// after a kill's notes for
+/// [`CallFollowUp::ChronoWalk`](crate::sim::world::CallFollowUp::ChronoWalk).
+pub(crate) fn chrono_walk_resume(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    map: &WorldMap,
+    binary_frame: u32,
+    walk: ChronoWalk,
+    rules: &RuleSet,
+) {
+    if let Some(landed) = chrono_walk(
+        playfield_bounds,
+        playfield_size_height,
+        substrate,
+        interner,
+        terrain_objects,
+        map,
+        binary_frame,
+        walk,
+        rules,
+    ) {
+        chrono_answer(&mut *substrate, walk.id, walk.answer, landed, rules);
+    }
+}
+
+/// Update_Position's walk from `walk.member`, then its tail: `None` when
+/// an object's kill left notes, after which the walk waits behind them.
+fn chrono_walk(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    map: &WorldMap,
+    binary_frame: u32,
+    mut walk: ChronoWalk,
+    rules: &RuleSet,
+) -> Option<bool> {
+    let mut next = chrono_walk_next(
+        playfield_bounds,
+        playfield_size_height,
+        &substrate.occupancy,
+        &substrate.entities,
+        terrain_objects,
+        map,
+        &walk,
+    );
+    while let Some(member) = next {
+        let left = substrate.call_follow_ups.len();
+        if rules.ares() {
+            // Ares 3.0 1004B980 (hook 0x718275) replaces the walk: it
+            // reads each object's link before the object's kill.
+            walk.member = next_cell_object(
+                playfield_bounds,
+                playfield_size_height,
+                &substrate.occupancy,
+                &substrate.entities,
+                terrain_objects,
+                map.resolved_terrain.as_ref(),
+                member,
             );
-            let (ground, deck) = self
-                .map
-                .resolved_terrain
-                .as_ref()
-                .map_or((0, None), |terrain| {
-                    let cells = NativeCellQuery::canonical(terrain);
-                    let ground =
-                        super::ground_pose::query_ground_height(&cells, coord).unwrap_or(0);
-                    let cell = cells.lookup_world(coord.x, coord.y);
-                    let deck = (cells.flags(cell) & CELL_FLAG_BRIDGE != 0)
-                        .then(|| super::ground_pose::deck_surface_z(&cells, cell, ground));
-                    (ground, deck)
-                });
-            let Some(entity) = self.substrate.entities.get_mut(id) else {
-                return false;
-            };
-            let deck = if entity.on_bridge() { None } else { deck };
-            let on_bridge = deck.is_some();
-            entity.on_bridge.store(on_bridge);
-            let z = deck.unwrap_or(ground);
-            let marked = DriveCoord {
-                x: coord.x,
-                y: coord.y,
-                z,
-            };
-            if let Some(locomotor) = entity.locomotor.as_mut() {
-                locomotor.store_ground_layer(on_bridge);
-                if let Some(runtime) = locomotor.teleport_runtime_mut() {
-                    runtime.set_resolved_destination(marked);
-                }
-            }
-            Self::object_raw_receiver_at(
-                &mut self.substrate,
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                id,
-                marked,
-                true,
-                rules.ares_form(),
-            );
-            Self::object_raw_receiver_at(
-                &mut self.substrate,
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                id,
-                marked,
-                true,
-                rules.ares_form(),
-            );
-            return true;
-        }
-        let owner_infantry = entity.category() == EntityCategory::Infantry;
-        let target = (coord.x / 256, coord.y / 256);
-        let mut blocked = false;
-        if let Some((cell, layer)) = crate::sim::superweapon::cell_grid::selected_cell_list(
-            self.map.resolved_terrain.as_ref(),
-            &self.map.shared_cell_dummy,
-            target.0 as i16,
-            target.1 as i16,
-        ) {
-            let mut next = cell_objects(
-                &self.substrate.occupancy,
-                &self.terrain_objects,
-                cell,
-                layer,
-            )
-            .next();
-            while let Some(member) = next {
-                // Ares 3.0 1004B980 (hook 0x718275) replaces the walk; it reads
-                // each successor before the kill, as the vanilla loop does.
-                if rules.ares() {
-                    ares_chrono_make_room(
-                        &self.substrate.entities,
-                        &mut self.substrate.call_follow_ups,
-                        &mut self.interner,
-                        self.map.resolved_terrain.as_ref(),
-                        self.session.binary_frame(),
-                        id,
-                        owner_infantry,
-                        member,
-                        coord,
-                        &mut blocked,
-                        rules,
-                    );
-                } else {
-                    chrono_telefrag(
-                        &self.substrate.entities,
-                        &mut self.substrate.call_follow_ups,
-                        &mut self.interner,
-                        self.map.resolved_terrain.as_ref(),
-                        self.session.binary_frame(),
-                        id,
-                        owner_infantry,
-                        member,
-                        coord,
-                        &mut blocked,
-                        rules,
-                    );
-                }
-                // The kill lands before the walk reads on.
-                self.apply_call_follow_ups(rules, effects);
-                next = next_cell_object(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &self.substrate.occupancy,
-                    &self.substrate.entities,
-                    &self.terrain_objects,
-                    self.map.resolved_terrain.as_ref(),
-                    member,
-                );
-            }
-        }
-        if let Some(terrain) = self.map.resolved_terrain.as_ref() {
-            let cells = NativeCellQuery::canonical(terrain);
-            let flags = cells.flags(cells.lookup_world(coord.x, coord.y));
-            if flags & CELL_FLAG_BRIDGE != 0 && flags & CELL_FLAG_BRIDGE_DECK == 0 {
-                blocked = true;
-            }
-        }
-        if blocked {
-            chrono_retarget_blocked(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                &mut self.substrate,
-                &self.interner,
-                &self.terrain_objects,
-                self.map.zone_grid.as_ref(),
-                self.map.path_grid.as_deref(),
-                self.map.resolved_terrain.as_ref(),
-                self.map.overlay_grid.as_ref(),
-                self.session.binary_frame(),
-                id,
-                coord,
-                location,
+            walk.after = false;
+            ares_chrono_make_room(
+                &substrate.entities,
+                &mut substrate.call_follow_ups,
+                &mut *interner,
+                map.resolved_terrain.as_ref(),
+                binary_frame,
+                walk.id,
+                walk.owner_infantry,
+                member,
+                walk.coord,
+                &mut walk.blocked,
                 rules,
             );
-            return false;
+        } else {
+            walk.member = Some(member);
+            walk.after = true;
+            chrono_telefrag(
+                &substrate.entities,
+                &mut substrate.call_follow_ups,
+                &mut *interner,
+                map.resolved_terrain.as_ref(),
+                binary_frame,
+                walk.id,
+                walk.owner_infantry,
+                member,
+                walk.coord,
+                &mut walk.blocked,
+                rules,
+            );
         }
-        Self::object_raw_receiver_at(
-            &mut self.substrate,
-            &self.map.path_grid,
-            &self.map.resolved_terrain,
-            id,
-            marked,
-            true,
-            rules.ares_form(),
+        if substrate.call_follow_ups.len() > left {
+            substrate
+                .call_follow_ups
+                .push(crate::sim::world::CallFollowUp::ChronoWalk(walk));
+            return None;
+        }
+        next = chrono_walk_next(
+            playfield_bounds,
+            playfield_size_height,
+            &substrate.occupancy,
+            &substrate.entities,
+            terrain_objects,
+            map,
+            &walk,
         );
-        true
     }
+    Some(chrono_walk_tail(
+        playfield_bounds,
+        playfield_size_height,
+        substrate,
+        &*interner,
+        terrain_objects,
+        map,
+        binary_frame,
+        &walk,
+        rules,
+    ))
+}
+
+/// The object `walk` tests next: `walk.member`'s live successor when
+/// it was the last one tested, otherwise `walk.member`.
+fn chrono_walk_next(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    map: &WorldMap,
+    walk: &ChronoWalk,
+) -> Option<CellObjectMember> {
+    let member = walk.member?;
+    if !walk.after {
+        return Some(member);
+    }
+    next_cell_object(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        entities,
+        terrain_objects,
+        map.resolved_terrain.as_ref(),
+        member,
+    )
+}
+
+/// Update_Position's tail after the walk (`0x0071843A..0x00718658`,
+/// Ares's own bridge test at `1004BB28`): a bridge cell without
+/// `+0x140 & 0x200` is blocked too. A blocked cell moves `+0x288` to the
+/// nearby passable cell (Track, the MovementZone with Fly and Destroyer
+/// read as Normal and AmphibiousDestroyer as Amphibious, the zone of the
+/// owner's own cell, read now (`0x00718473`), with the bridge test on, the
+/// target cell's bridge bit), keeping its offset from the cell's
+/// coordinate, and answers false. Otherwise one raw PUT at the Marked
+/// coordinate, read now (`0x0071872C`), and true. (The cell `+0x44` table
+/// test at `0x007184CE` cannot block: its other operand is a function
+/// address, always nonzero.)
+fn chrono_walk_tail(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    map: &WorldMap,
+    binary_frame: u32,
+    walk: &ChronoWalk,
+    rules: &RuleSet,
+) -> bool {
+    let (id, coord) = (walk.id, walk.coord);
+    let mut blocked = walk.blocked;
+    if let Some(terrain) = map.resolved_terrain.as_ref() {
+        let cells = NativeCellQuery::canonical(terrain);
+        let flags = cells.flags(cells.lookup_world(coord.x, coord.y));
+        if flags & CELL_FLAG_BRIDGE != 0 && flags & CELL_FLAG_BRIDGE_DECK == 0 {
+            blocked = true;
+        }
+    }
+    let Some(entity) = substrate.entities.get(id) else {
+        return !blocked;
+    };
+    let (location, marked) = chrono_location_and_marked(entity, map.resolved_terrain.as_ref());
+    if blocked {
+        chrono_retarget_blocked(
+            playfield_bounds,
+            playfield_size_height,
+            &mut *substrate,
+            interner,
+            terrain_objects,
+            map.zone_grid.as_ref(),
+            map.path_grid.as_deref(),
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            binary_frame,
+            id,
+            coord,
+            location,
+            rules,
+        );
+        return false;
+    }
+    Simulation::object_raw_receiver_at(
+        &mut *substrate,
+        &map.path_grid,
+        &map.resolved_terrain,
+        id,
+        marked,
+        true,
+        rules.ares_form(),
+    );
+    true
 }
 
 /// TeleportLocomotionClass_MakeRoom (Ares 3.0 `1004B980`, hook

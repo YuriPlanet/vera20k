@@ -37,10 +37,14 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
-use crate::sim::world::FrameEffects;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
+#[cfg(all(test, tests_sim_h_o))]
 use crate::sim::world::Simulation;
+use crate::sim::world::WorldMap;
 use crate::sim::world::foot_can_enter;
 use crate::sim::world::gated::DebugTools;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 
 /// A `[General]` harvester value one of Ares' `Hooks.Harvester.cpp` hooks
 /// replaces with a TechnoTypeExt `Harvester.*` key of the type it names
@@ -133,48 +137,203 @@ fn tiberium_value(
     }
 }
 
-/// `FootClass::Search_For_Tiberium_And_Move @ 0x004DCFE0`. A mover holding a
-/// NavCom answers false at once (`0x004DCFE7`). Otherwise it scans; a hit on
-/// its own cell answers true, any other hit becomes the destination through
-/// the class setter `vt+0x480(cell, 1)` (`0x004DD086`) and answers false, as
-/// does a miss.
-pub(crate) fn search_for_tiberium_and_move(
-    sim: &mut Simulation,
+/// What `FootClass::Search_For_Tiberium_And_Move @ 0x004DCFE0` found up to
+/// its scan ([`search_for_tiberium`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SearchScan {
+    /// A mover holding a NavCom answers false without scanning
+    /// (`0x004DCFE7`); so does an object that is gone.
+    Skipped,
+    /// The scan's answer (`vt+0x338` at `0x004DD008`); `None` is the `(0,0)`
+    /// no-cell answer.
+    Scanned(Option<(u16, u16)>),
+}
+
+/// `FootClass::Search_For_Tiberium_And_Move @ 0x004DCFE0` up to its scan.
+/// The caller holding the world asks a Wasm module deciding `HarvestCell`
+/// about the scan's answer right after it
+/// ([`harvest_cell_ask`](crate::sim::ext_modules::harvest_cell_ask)) and goes
+/// on with [`search_for_tiberium_move`].
+pub(crate) fn search_for_tiberium(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_firestorm: &FirestormHouses,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
     id: u64,
     range: i32,
-    frame_effects: &mut FrameEffects<'_>,
-) -> Result<bool, TiberiumImageError> {
-    let Some(entity) = sim.substrate.entities.get(id) else {
-        return Ok(false);
+) -> Result<SearchScan, TiberiumImageError> {
+    let Some(entity) = entities.get(id) else {
+        return Ok(SearchScan::Skipped);
     };
     if entity.navigation.nav_com().is_some() {
-        return Ok(false);
+        return Ok(SearchScan::Skipped);
     }
-    let own = (entity.position.rx(), entity.position.ry());
-    let Some(cell) = scan_for_tiberium(sim, rules, overlay_registry, id, range)? else {
-        return Ok(false);
+    let native = scan_for_tiberium(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        object_placement_scope,
+        fog,
+        alliances,
+        teams,
+        houses,
+        map,
+        ares_firestorm,
+        rules,
+        overlay_registry,
+        id,
+        range,
+    )?;
+    Ok(SearchScan::Scanned(native))
+}
+
+/// What the rest of `Search_For_Tiberium_And_Move` did with the cell
+/// ([`search_for_tiberium_move`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SearchMove {
+    /// The mover's own cell: it answers true.
+    Here,
+    /// No cell: false.
+    Missed,
+    /// Another cell became the destination through the class setter, left
+    /// for the world caller to apply right after: false.
+    Sent,
+}
+
+/// The rest of `FootClass::Search_For_Tiberium_And_Move`
+/// (`0x004DD00E..0x004DD08C`) on `cell`, the scan's answer a Wasm module
+/// deciding `HarvestCell` let stand: no cell answers false; the mover's own
+/// (GetCoords, `vt+0x48` at `0x004DD034`) true; any other becomes the
+/// destination through the class setter `vt+0x480(cell, 1)` (`0x004DD086`),
+/// which leaves its notes for the world caller, and answers false.
+pub(crate) fn search_for_tiberium_move(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    rules: &RuleSet,
+    id: u64,
+    cell: Option<(u16, u16)>,
+) -> SearchMove {
+    let Some(cell) = cell else {
+        return SearchMove::Missed;
     };
-    if cell == own {
-        return Ok(true);
+    let Some(entity) = entities.get(id) else {
+        return SearchMove::Missed;
+    };
+    if cell == (entity.position.rx(), entity.position.ry()) {
+        return SearchMove::Here;
     }
     super::miner_system::assign_miner_cell_destination(
-        &sim.substrate.entities,
-        &mut sim.substrate.call_follow_ups,
-        &sim.substrate.voxel_anims,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.house_alliances,
-        &sim.houses,
-        &sim.map,
+        entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map,
         rules,
         id,
         cell,
     );
-    sim.apply_call_follow_ups(rules, frame_effects);
-    Ok(false)
+    SearchMove::Sent
+}
+
+/// `Search_For_Tiberium_And_Move` whole, as Mission_Harvest's world caller
+/// runs it: [`search_for_tiberium`], the `HarvestCell` ask, then
+/// [`search_for_tiberium_move`] and the notes its setter left.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn search_for_tiberium_and_move_for_test(
+    sim: &mut crate::sim::world::Simulation,
+    rules: &RuleSet,
+    overlay_registry: Option<&OverlayTypeRegistry>,
+    id: u64,
+    range: i32,
+    frame_effects: &mut crate::sim::world::FrameEffects<'_>,
+) -> Result<bool, TiberiumImageError> {
+    let SearchScan::Scanned(native) = search_for_tiberium(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.object_placement_scope,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        &sim.map,
+        &sim.ares_firestorm,
+        rules,
+        overlay_registry,
+        id,
+        range,
+    )?
+    else {
+        return Ok(false);
+    };
+    let answer = crate::sim::ext_modules::harvest_cell_ask(&sim.trigger_runtime, id, native)
+        .and_then(|ask| sim.decide(rules, ask).answer);
+    let cell = crate::sim::ext_modules::harvest_cell_answer(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        native,
+        answer,
+    );
+    Ok(
+        match search_for_tiberium_move(
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.map,
+            rules,
+            id,
+            cell,
+        ) {
+            SearchMove::Here => true,
+            SearchMove::Missed => false,
+            SearchMove::Sent => {
+                sim.apply_call_follow_ups(rules, frame_effects);
+                false
+            }
+        },
+    )
 }
 
 /// `Scan_For_Tiberium(range)`, the `vt+0x338` virtual: FootClass's body for
@@ -182,23 +341,40 @@ pub(crate) fn search_for_tiberium_and_move(
 /// Building ([`techno_scan_for_tiberium`]). Its third argument (0 for
 /// `SlaveMinerShortScan`, 1 for `SlaveMinerLongScan` at `0x006B006B` and
 /// `0x006B00BB`) is read by neither body. `None` is the `(0,0)` no-cell
-/// answer.
+/// answer. A Wasm module deciding `HarvestCell` has the last word on it: each
+/// caller holding the world asks right after the scan
+/// ([`harvest_cell_ask`](crate::sim::ext_modules::harvest_cell_ask)).
 pub(crate) fn scan_for_tiberium(
-    sim: &mut Simulation,
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_firestorm: &FirestormHouses,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
     id: u64,
     range: i32,
 ) -> Result<Option<(u16, u16)>, TiberiumImageError> {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some(entity) = entities.get(id) else {
         return Ok(None);
     };
     let native = if entity.category() == crate::map::entities::EntityCategory::Structure {
         techno_scan_for_tiberium(
-            &sim.substrate.entities,
-            &sim.terrain_objects,
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
+            entities,
+            terrain_objects,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
             rules,
             overlay_registry,
             id,
@@ -206,32 +382,31 @@ pub(crate) fn scan_for_tiberium(
         )?
     } else {
         foot_scan_for_tiberium(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            sim.object_placement_scope_depth(),
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.fog,
-            &sim.house_alliances,
-            &sim.team_script_vm,
-            &sim.houses,
-            sim.map.zone_grid.as_ref(),
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            &sim.ares_firestorm,
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope.depth(),
+            occupancy,
+            raw_occupation,
+            entities,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            fog,
+            alliances,
+            teams,
+            houses,
+            map.zone_grid.as_ref(),
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            ares_firestorm,
             rules,
             overlay_registry,
             id,
             range,
         )?
     };
-    // Wasm module `HarvestCell` on the scan's answer (`ext_modules::control`).
-    Ok(sim.module_harvest_cell(rules, id, native))
+    Ok(native)
 }
 
 /// `FootClass::Scan_For_Tiberium @ 0x004DD0A0`: the mover's own cell when
@@ -498,7 +673,7 @@ pub(crate) fn harvest_reach(
 /// playfield (`0x00578460(cell, 1)`); the mover can reach its zone
 /// ([`HarvestReach`]); it is Tiberium land; and the class's own
 /// Can_Enter_Cell answers MOVE_OK (`vt+0x1AC(cell, -1, -1, 0, 1)`,
-/// [`Simulation::foot_can_enter`]). Answers the cell.
+/// [`Simulation::foot_can_enter`](crate::sim::world::Simulation::foot_can_enter)). Answers the cell.
 ///
 /// The zone and ground queries may stamp shared Dummy. Preserve native
 /// order: candidate playfield, campaign/current-player ground/shroud gate,

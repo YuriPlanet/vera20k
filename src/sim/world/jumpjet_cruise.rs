@@ -52,6 +52,7 @@ use crate::sim::occupancy::RawCellKey;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::lifecycle::discover_techno;
 use crate::sim::world::lifecycle::techno_discovered_by_viewer;
 use crate::sim::world::object_entry::mover_can_enter;
 use crate::sim::world::planning::planning_start_actor;
@@ -201,7 +202,22 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             let context =
                 super::UninitContext::new(self.rules).with_effects(&mut self.frame_effects);
             publish_owner_runtime(&mut self.sim.substrate.entities, id, runtime);
-            self.sim.discover_techno(id, player, context);
+            discover_techno(
+                &mut self.sim.substrate.entities,
+                &mut self.sim.substrate.call_follow_ups,
+                &self.sim.interner,
+                &self.sim.session,
+                &self.sim.object_placement_scope,
+                &mut self.sim.houses,
+                &mut self.sim.power_states,
+                &self.sim.trigger_runtime,
+                id,
+                player,
+                context,
+            );
+            // What the discovery left reads the published runtime.
+            self.sim
+                .apply_call_follow_ups(self.rules, &mut self.frame_effects);
             reclaim_owner_runtime(&self.sim.substrate.entities, id, runtime);
             if !self.has_installed_jumpjet() {
                 break;
@@ -1028,9 +1044,10 @@ fn jumpjet_locomotor(entity: &crate::sim::game_entity::GameEntity) -> bool {
 }
 
 /// Process's discovery probe (`0x0054B112..0x0054B166`): the player
-/// (`0x00A83D4C`) discovers (vt+0x198, [`Simulation::discover_techno`]) another
-/// house's object it has not discovered (`+0x41B`) whose Location is not
-/// shrouded on its map (`MapClass::IsShrouded @ 0x00586360`). So an enemy
+/// (`0x00A83D4C`) discovers (vt+0x198,
+/// [`super::lifecycle::discover_techno`]) another house's object it has
+/// not discovered (`+0x41B`) whose Location is not shrouded on its map
+/// (`MapClass::IsShrouded @ 0x00586360`). So an enemy
 /// jumpjet flying into ground the player has mapped is discovered there;
 /// a Jumpjet's PerCell runs only at touchdown. Outside a campaign a Cell
 /// put (`0x0047E953..0x0047E9DC`, [`super::lifecycle::leave_player_discovery`]) has

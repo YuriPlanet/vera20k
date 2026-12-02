@@ -41,6 +41,7 @@ use crate::sim::house_threat::spatial_threat_before_owner_change;
 use crate::sim::house_tracking::phobos_tracking_change_owner;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::assign_null_destination;
+use crate::sim::powered_unit::powered_center_removed;
 use crate::sim::production::production_spawn::is_weapons_factory;
 use crate::sim::radar_jammer::clear_registered_jammers;
 use crate::sim::radar_jammer::unjam_all;
@@ -231,7 +232,7 @@ impl Simulation {
     /// owner's house, priced like [`Self::house_added_to_game`]. Between its
     /// sidebar update and its class switch, a counted `PowersUnit=` building
     /// stops counting (`0x0050263B..0x00502776`,
-    /// [`Self::powered_center_removed`]). The prefix counters precede that
+    /// [`crate::sim::powered_unit::powered_center_removed`]). The prefix counters precede that
     /// callback; class/type/capacity reads follow it on the same receiving House.
     /// A Building invalidates its house's power regardless of
     /// DontScore (`0x005027FA`).
@@ -249,7 +250,16 @@ impl Simulation {
         if let Some(house) = self.houses.get_mut(&owner) {
             house.remove_from_game_tracking_prefix(entity);
         }
-        self.powered_center_removed(stable_id, rules, effects);
+        powered_center_removed(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &mut self.houses,
+            stable_id,
+            rules,
+        );
+        // LostPoweredCenter's Deactivates and line, before the rest.
+        self.apply_call_follow_ups(rules, effects);
         //50277B resumes after the callback prelude. Pin the original House
         // receiver, but reborrow the live object/type at this actual phase.
         if let Some(entity) = self.substrate.entities.get(stable_id)

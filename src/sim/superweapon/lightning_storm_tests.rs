@@ -80,13 +80,27 @@ fn fixture_rules() -> RuleSet {
 
 /// [`fixture_rules`] with `extra` sections in place of its empty type lists.
 fn fixture_rules_with(extra: &str) -> RuleSet {
+    fixture_rules_with_general("", extra)
+}
+
+/// [`fixture_rules_with`], with `general_extra`'s `Key=Value` lines in
+/// `[General]`, each replacing the fixture's line of that key (the reader
+/// keeps a duplicate key's first value).
+fn fixture_rules_with_general(general_extra: &str, extra: &str) -> RuleSet {
+    const GENERAL: &str = "LightningDeferment=250\nLightningDamage=250\n\
+         LightningStormDuration=180\nLightningHitDelay=10\nLightningScatterDelay=5\n\
+         LightningCellSpread=10\nLightningSeparation=3\nLightningWarhead=IonWH\n\
+         WeatherConBoltExplosion=WCBOLTX\nWeatherConClouds=WCCLOUD1,WCCLOUD2\n\
+         WeatherConBolts=WCLBOLT1,WCLBOLT2,WCLBOLT3\nMetallicDebris=DBRIS1SM,DBRIS2SM,DBRIS3SM\n";
+    let key = |line: &str| line.split('=').next().unwrap_or_default().to_owned();
+    let general: String = GENERAL
+        .lines()
+        .filter(|line| !general_extra.lines().any(|extra| key(extra) == key(line)))
+        .chain(general_extra.lines())
+        .map(|line| format!("{line}\n"))
+        .collect();
     let rules_ini = IniFile::from_str(&format!(
-        "[General]\n\
-         LightningDeferment=250\nLightningDamage=250\nLightningStormDuration=180\n\
-         LightningHitDelay=10\nLightningScatterDelay=5\nLightningCellSpread=10\n\
-         LightningSeparation=3\nLightningWarhead=IonWH\nWeatherConBoltExplosion=WCBOLTX\n\
-         WeatherConClouds=WCCLOUD1,WCCLOUD2\nWeatherConBolts=WCLBOLT1,WCLBOLT2,WCLBOLT3\n\
-         MetallicDebris=DBRIS1SM,DBRIS2SM,DBRIS3SM\n\
+        "[General]\n{general}\
          [AudioVisual]\nLightningSounds=Sound17\nStormSound=WeatherIntro\n\
          [Warheads]\n0=IonWH\n\
          [IonWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n{extra}"
@@ -402,6 +416,7 @@ fn strike(
     let _ = lightning_storm::ground_strike(
         sim,
         rules,
+        0,
         registry,
         [i32::from(x) * 256 + 128, i32::from(y) * 256 + 128, 0],
         &mut crate::sim::world::FrameEffects::default(),
@@ -694,4 +709,126 @@ fn ares_storm_reads_its_handler_keys_over_layers() {
         (rod.lightning_rod, rod.lightning_rod_modifier.bits()),
         (true, 0.5_f64.to_bits())
     );
+}
+
+/// A world for VERA's `LightningStormMaxConcurrent=` set to `cap`: storms
+/// that start at once and rage the fixture's 180 frames, a cloud over the
+/// cell every frame and no scatter, and two allied live houses.
+fn concurrency_world(cap: i32) -> (RuleSet, Simulation, Vec<InternedId>) {
+    let rules = fixture_rules_with_general(
+        &format!(
+            "LightningStormMaxConcurrent={cap}\nLightningDeferment=0\n\
+             LightningHitDelay=1\nLightningScatterDelay=1000\n"
+        ),
+        "[SuperWeaponTypes]\n0=LightningStormSpecial\n\
+         [LightningStormSpecial]\nType=LightningStorm\n",
+    );
+    let houses = [serde_json::json!([3, false]), serde_json::json!([3, false])];
+    let (sim, ids) = fixture_world(&rules, 7, 1000, (60, 60), &[], &houses, Some(0));
+    (rules, sim, ids)
+}
+
+/// Launches `house`'s charged storm at `cell` through Fire_SW.
+fn fire_storm(sim: &mut Simulation, rules: &RuleSet, house: InternedId, cell: (u16, u16)) -> bool {
+    let sw_type = charge_super(sim, house, STORM);
+    sim.fire_super_weapon(
+        rules,
+        house,
+        sw_type,
+        cell,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+        false,
+    )
+}
+
+fn process_frame(sim: &mut Simulation, rules: &RuleSet, frame: u32) {
+    sim.session.set_binary_frame_for_test(frame);
+    let _ = lightning_storm::process(
+        sim,
+        rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+}
+
+/// With `LightningStormMaxConcurrent=2` two launches start two storms, each
+/// gathering its cloud over its own cell; a third is refused with the retail
+/// cue and changes nothing.
+#[test]
+fn lightning_storm_max_concurrent_runs_two_storms() {
+    let (rules, mut sim, ids) = concurrency_world(2);
+    assert!(fire_storm(&mut sim, &rules, ids[0], (10, 10)));
+    assert!(fire_storm(&mut sim, &rules, ids[1], (30, 30)));
+    let before = (*sim.lightning_storm).clone();
+    let _ = sim.take_sound_events_for_test();
+    assert!(!fire_storm(&mut sim, &rules, ids[0], (50, 50)));
+    assert_eq!(*sim.lightning_storm, before, "over the cap nothing changes");
+    assert!(
+        sim.take_sound_events_for_test()
+            .iter()
+            .any(|event| matches!(
+                event,
+                SimSoundEvent::LightningStormRefused { owner } if *owner == ids[0]
+            ))
+    );
+
+    process_frame(&mut sim, &rules, 1001);
+    let cloud_cells = |storm: &LightningStorm| -> Vec<(i16, i16)> {
+        storm
+            .clouds_for_test()
+            .0
+            .iter()
+            .filter_map(|&anim| {
+                let at = crate::sim::anim_class::anim_world_coords(
+                    sim.substrate.anims.get(anim)?,
+                    &sim.substrate.entities,
+                    sim.map.resolved_terrain.as_ref(),
+                );
+                Some(((at.x / 256) as i16, (at.y / 256) as i16))
+            })
+            .collect()
+    };
+    let more = sim.lightning_storm.more_for_test();
+    assert_eq!(more.len(), 1);
+    assert_eq!(more[0].globals_for_test().6, Some(ids[1]));
+    assert_eq!(cloud_cells(&sim.lightning_storm), [(10, 10)]);
+    assert_eq!(cloud_cells(&more[0]), [(30, 30)]);
+}
+
+/// Each storm ends on its own once its duration has passed and no cloud
+/// remains; the finished extra instance is dropped and the freed capacity
+/// starts the next storm on the retail globals.
+#[test]
+fn lightning_storm_instances_end_on_their_own() {
+    let (rules, mut sim, ids) = concurrency_world(2);
+    assert!(fire_storm(&mut sim, &rules, ids[0], (10, 10)));
+    assert!(fire_storm(&mut sim, &rules, ids[1], (30, 30)));
+
+    process_frame(&mut sim, &rules, 1181);
+    assert!(sim.lightning_storm.globals_for_test().1, "the first's end");
+    assert!(sim.lightning_storm.more_for_test()[0].globals_for_test().1);
+    assert_eq!(sim.lightning_storm.count_occupied(), 2);
+
+    process_frame(&mut sim, &rules, 1182);
+    assert!(!lightning_storm::raging(&sim.lightning_storm));
+    assert!(sim.lightning_storm.more_for_test().is_empty());
+
+    assert!(fire_storm(&mut sim, &rules, ids[0], (50, 50)));
+    assert_eq!(sim.lightning_storm.globals_for_test().5, (50, 50));
+    assert!(sim.lightning_storm.more_for_test().is_empty());
+}
+
+/// `LightningStormMaxConcurrent=` through the production reader: absent it
+/// is 1, the retail game, and a value is clamped to `1..=20`.
+#[test]
+fn lightning_storm_max_concurrent_reads_and_clamps() {
+    assert_eq!(fixture_rules().general.lightning_storm_max_concurrent, 1);
+    for (raw, expected) in [("0", 1), ("20", 20), ("21", 20)] {
+        let rules = fixture_rules_with_general(&format!("LightningStormMaxConcurrent={raw}\n"), "");
+        assert_eq!(
+            rules.general.lightning_storm_max_concurrent, expected,
+            "{raw}"
+        );
+    }
 }

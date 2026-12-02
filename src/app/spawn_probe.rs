@@ -103,6 +103,10 @@ pub(crate) struct ProbeMission {
     pub scenario: String,
     /// As [`ProbeCampaign::name`].
     pub name: String,
+    /// The text the in-game briefing shows: the mission's `Briefing` in the
+    /// same MISSIONMD file, through the string table; empty when the mission
+    /// has no `Briefing` or its label names no string.
+    pub briefing: String,
 }
 
 /// More than any campaign chain; bounds a malformed MAPSELMD loop.
@@ -472,6 +476,23 @@ fn campaign_catalog(
     sides: &[String],
     csf: &CsfFile,
 ) -> Result<Vec<ProbeCampaign>> {
+    let select = |name| {
+        let assets = process.manager()?;
+        crate::rules::retail_sources::select_ini(assets, name).ok()
+    };
+    let missions = process
+        .manager()
+        .and_then(|assets| select(assets.ini_roots().mission()));
+    // The restate's own lookup; the probe leaves out its error text.
+    let briefing = |scenario: &str| {
+        missions
+            .as_ref()
+            .and_then(|missions| {
+                crate::rules::campaign_loading::briefing_key(&missions.ini, scenario)
+            })
+            .and_then(|key| csf.get(&key).map(str::to_owned))
+            .unwrap_or_default()
+    };
     // These are individual launcher choices; following an unrelated retail
     // MAPSEL chain would advertise missions the author did not list here.
     if let Some(rows) = process.client_campaigns() {
@@ -492,6 +513,7 @@ fn campaign_catalog(
                     missions: vec![ProbeMission {
                         scenario: row.scenario.clone(),
                         name: title,
+                        briefing: briefing(&row.scenario),
                     }],
                 }
             })
@@ -501,10 +523,8 @@ fn campaign_catalog(
         return Ok(Vec::new());
     };
     let assets = process.manager().context("retail sources missing")?;
-    let select = |name| crate::rules::retail_sources::select_ini(assets, name).ok();
     let roots = assets.ini_roots();
     let battles = select(roots.battle());
-    let missions = select(roots.mission());
     let mapsel = select(roots.mapsel());
     Ok(registry
         .iter()
@@ -531,6 +551,7 @@ fn campaign_catalog(
             .into_iter()
             .map(|scenario| ProbeMission {
                 name: mission_name(&scenario),
+                briefing: briefing(&scenario),
                 scenario,
             })
             .collect();
@@ -868,6 +889,7 @@ mod tests {
                 missions: vec![ProbeMission {
                     scenario: "ALL01UMD.MAP".into(),
                     name: "Allied 01".into(),
+                    briefing: "Commander, ...".into(),
                 }],
             }],
             generate_map: true,
@@ -911,7 +933,8 @@ mod tests {
             value["campaigns"][0],
             serde_json::json!({"id":"ALL1","scenario":"ALL01UMD.MAP","name":"Allied 01",
                 "description":"Allied campaign","debug_only":false,
-                "missions":[{"scenario":"ALL01UMD.MAP","name":"Allied 01"}]})
+                "missions":[{"scenario":"ALL01UMD.MAP","name":"Allied 01",
+                    "briefing":"Commander, ..."}]})
         );
         assert_eq!(
             value["build_identity"]["package_version"],

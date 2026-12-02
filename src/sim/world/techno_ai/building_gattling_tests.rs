@@ -658,13 +658,47 @@ fn gattling_guard_matches_the_original() {
             .unwrap()
             .gattling
             .stage();
+        // The whole handler, as the dispatch runs it: its notes apply
+        // before the Rate tail.
         let returns = with_draws(&mut sim, row, |sim| {
-            mission_guard(
-                sim,
+            let mut ctx = crate::sim::world::ObjectAiCtx::default();
+            let visit = mission_guard(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.main_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &sim.houses,
+                &sim.map,
+                &sim.super_weapons,
+                &sim.ares_tunnels,
                 building,
                 &rules,
-                &mut crate::sim::world::ObjectAiCtx::default(),
-            )
+                &mut ctx,
+            );
+            sim.apply_call_follow_ups(&rules, &mut ctx.effects);
+            match visit {
+                GuardVisit::Done(delay) => delay,
+                GuardVisit::RateTail => mission_guard_rate_tail(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &sim.house_alliances,
+                    &mut sim.lifecycle_test_events,
+                    &sim.houses,
+                    &sim.map,
+                    &sim.ares_tunnels,
+                    building,
+                    &rules,
+                ),
+            }
         });
         assert_eq!(
             i64::from(returns),

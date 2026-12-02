@@ -1067,7 +1067,24 @@ impl Simulation {
                 }
                 Err(_) => None,
             };
-            match native.and_then(|native| self.module_path_found(rules, id, goal, native)) {
+            let module_route = native.and_then(|native| {
+                let ask = crate::sim::ext_modules::path_found_ask(
+                    &self.trigger_runtime,
+                    &self.substrate.entities,
+                    id,
+                    goal,
+                    native,
+                )?;
+                let decided = self.decide(rules, ask);
+                crate::sim::ext_modules::path_found_answer(
+                    &self.substrate.entities,
+                    self.map.resolved_terrain.as_ref(),
+                    id,
+                    native,
+                    decided,
+                )
+            });
+            match module_route {
                 Some(Some(directions)) => Ok(directions),
                 Some(None) => Err(Failure::Search(Search::CellSearchExhausted)),
                 None => searched,

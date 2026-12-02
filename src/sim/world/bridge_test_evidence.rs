@@ -472,11 +472,10 @@ fn damage_bridge(
         impact_z_leptons: z,
         is_ion_cannon: false,
     };
-    super::bridge_orchestrator::apply_bridge_damage_events_with_overlay_registry(
+    super::bridge_orchestrator::apply_bridge_damage_events(
         &mut runtime.simulation,
         &runtime.resources.rules,
         &[event],
-        &mut crate::sim::world::FrameEffects::default(),
     )
 }
 

@@ -25,6 +25,7 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::LifecycleOutput;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::WorldMap;
 use crate::sim::world::particle_rng;
 use crate::sim::world::unlimbo_particle_alpha_shape;
 use crate::util::native_random::RANDOM_RANGED_UNIT_SCALE;
@@ -54,17 +55,29 @@ pub(crate) enum RailgunParticleError {
 }
 
 /// `ParticleSystemClass::AI_Railgun @ 0x0062F230`: while the system is not
-/// done and holds no particles, lay the spiral and the laser and mark it done;
-/// then dispatch every particle and run the backward destroy walk.
-pub(super) fn tick_system(sys: &mut ParticleSystem, sim: &mut Simulation, rules: &RuleSet) {
+/// done and holds no particles, lay the spiral and the laser and mark it done.
+/// Its per-particle half, every particle's dispatch and the backward destroy
+/// walk, reaches the world: its caller runs it next
+/// ([`super::system_ai::tick_particle_system`]).
+pub(super) fn tick_railgun_system(
+    sys: &mut ParticleSystem,
+    substrate: &mut ObjectSubstrate,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_outputs: &mut FrameChannel<crate::sim::world::lifecycle::LifecycleOutput>,
+    map: &WorldMap,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+) {
     if !sys.done_spawning && sys.particles.is_empty() {
         if let Err(error) = lay_spiral(
             sys,
-            &mut sim.substrate,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            sim.map.resolved_terrain.as_ref(),
-            &mut sim.alpha_shapes,
+            &mut *substrate,
+            &mut *rng,
+            &mut *native_unique_ids_slot,
+            map.resolved_terrain.as_ref(),
+            &mut *alpha_shapes,
             rules,
         ) {
             log::warn!(
@@ -75,20 +88,14 @@ pub(super) fn tick_system(sys: &mut ParticleSystem, sim: &mut Simulation, rules:
         let pst = rules.particle_system_type(sys.type_id);
         if pst.laser {
             draw_laser(
-                &sim.session,
-                &mut sim.lifecycle_outputs,
+                session,
+                &mut *lifecycle_outputs,
                 pst,
                 sys.coords,
                 sys.target_coords,
             );
         }
         sys.mark_done_spawning();
-    }
-    if let Err(error) = super::system_ai::tick_spark_system_compat(sys, sim, rules) {
-        log::warn!(
-            "particles: Railgun system {} particle pass failed: {error}",
-            sys.stable_id
-        );
     }
 }
 

@@ -1014,15 +1014,14 @@ name. Every game the lobby admits shows it and, as for any `no_account`, forgets
 remembered sign-in. A guest under that name gets 409 `name_unavailable`. A lobby without
 accounts set up refuses a password with 503 `accounts_unavailable`.
 
-Opening VERA Online offers **Play as Guest** and **Sign In and Play**. Guest entry
+Internet opens the Vera Online sign-in form with **Play as Guest** and **Sign In and Play**. Guest entry
 immediately requests a session under a temporary name such as `Guest04219`, with no
 credentials. If the lobby says the name is in use or registered, the game tries up to
 three more names. It keeps the last account username for the next sign-in. The account
 path takes a username and password or the remembered sign-in for that username.
-The welcome dialog shows the current online player count from `GET /v1/stats` on
-entry and refreshes it once a minute while the chooser is open. It shows zero for an
-empty lobby and a dash while the count is unavailable. The account form also shows the last 24 hours'
-games, omits zero counts, and offers registration, recovery and deletion.
+The sign-in form reads the online player count and the last 24 hours' games from
+`GET /v1/stats` on entry and once a minute while open. It omits unavailable and zero counts,
+and offers registration, recovery and deletion.
 Create Account asks for the name, email and password,
 then the mailed code, and signs in. Forgot Password asks for the name and mails its
 code, then asks for it and a new password, and signs in. Delete Account accepts the

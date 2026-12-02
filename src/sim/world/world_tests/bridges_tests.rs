@@ -710,16 +710,20 @@ fn test_bridge_collapse_is_deterministic_under_replay() {
         let main_before = sim.main_rng.logical_state();
         let mapgen_before = sim.mapgen_rng.logical_state();
         let (rx, ry) = concrete_damage_fixture_coord(&native["input"]["start"]);
-        assert!(crate::sim::world::bridge_orchestrator::apply_bridge_damage_events_with_overlay_registry(
-            &mut sim,
-            &rules,
-            &[BridgeDamageEvent {
-                rx, ry, damage: 2000,
-                warhead_ref: crate::sim::intern::InternedId::default(),
-                is_ion_cannon: false, impact_z_leptons: 0,
-            }],
-            &mut crate::sim::world::FrameEffects::default(),
-        ));
+        assert!(
+            crate::sim::world::bridge_orchestrator::apply_bridge_damage_events(
+                &mut sim,
+                &rules,
+                &[BridgeDamageEvent {
+                    rx,
+                    ry,
+                    damage: 2000,
+                    warhead_ref: crate::sim::intern::InternedId::default(),
+                    is_ion_cannon: false,
+                    impact_z_leptons: 0,
+                }]
+            )
+        );
         assert_concrete_damage_result(&sim, &native);
         assert_ne!(sim.state_hash(), before_hash);
         assert_ne!(sim.scenario_rng.logical_state(), scenario_before);
@@ -765,20 +769,18 @@ fn test_bridge_dispatcher_consumes_one_path_gate_draw_per_non_ion_event() {
     let main_before = sim.main_rng.logical_state();
     let mapgen_before = sim.mapgen_rng.logical_state();
     let (rx, ry) = concrete_damage_fixture_coord(&native["input"]["start"]);
-    let collapsed =
-        crate::sim::world::bridge_orchestrator::apply_bridge_damage_events_with_overlay_registry(
-            &mut sim,
-            &rules,
-            &[BridgeDamageEvent {
-                rx,
-                ry,
-                damage: 2000,
-                warhead_ref: crate::sim::intern::InternedId::default(),
-                is_ion_cannon: false,
-                impact_z_leptons: 0,
-            }],
-            &mut crate::sim::world::FrameEffects::default(),
-        );
+    let collapsed = crate::sim::world::bridge_orchestrator::apply_bridge_damage_events(
+        &mut sim,
+        &rules,
+        &[BridgeDamageEvent {
+            rx,
+            ry,
+            damage: 2000,
+            warhead_ref: crate::sim::intern::InternedId::default(),
+            is_ion_cannon: false,
+            impact_z_leptons: 0,
+        }],
+    );
     assert!(!collapsed);
     assert_concrete_damage_result(&sim, &native);
     assert_ne!(sim.state_hash(), before_hash);

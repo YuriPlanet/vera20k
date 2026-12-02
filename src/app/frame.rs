@@ -1161,8 +1161,8 @@ impl App {
         pass: FramePass,
     ) -> Result<FrameRenderOutcome> {
         // A lost device draws nothing more; the frame loop closes the game
-        // (`App::close_after_graphics_loss`).
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        // (`App::close_after_graphics_loss`), or in the browser builds the
+        // graphics again (`App::recover_graphics`).
         if state.renderer.gpu.device_lost().is_some() {
             return Ok(FrameRenderOutcome::Unavailable);
         }
@@ -1556,8 +1556,8 @@ impl App {
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("Frame"),
                 });
-        // DirectX 12 can find the device gone while making the encoder.
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        // DirectX 12 can find the device gone while making the encoder, and
+        // the browser can lose the WebGL context at any call.
         if state.renderer.gpu.device_lost().is_some() {
             return Ok(FrameRenderOutcome::Unavailable);
         }

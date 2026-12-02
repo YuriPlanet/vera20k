@@ -16,6 +16,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::events::EventCondition;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::raise_module_global_stock_event;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
@@ -344,7 +345,15 @@ impl Simulation {
             ares_source: Some(source),
             ..super::StockInput::NONE
         };
-        self.raise_module_global_stock_event(rules, frame_effects, kind, Some(owner), stock);
+        raise_module_global_stock_event(
+            &mut self.substrate.call_follow_ups,
+            &self.houses,
+            &self.trigger_runtime,
+            kind,
+            Some(owner),
+            stock,
+        );
+        self.apply_call_follow_ups(rules, frame_effects);
     }
 
     /// TActionExt::Execute (Ares.dll 100396C0, hook 0x6DD8D7) for Ares' own

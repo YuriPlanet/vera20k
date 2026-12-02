@@ -251,7 +251,7 @@ pub(crate) fn ares_refresh_temporal_factories(
 /// `Factory=` type and `Naval=`, BuildCat DontCare; a building with no
 /// `Factory=` or no longer stored does nothing. Callers: the temporal
 /// refresh above, and Ares Activate `1004CCB0` / Deactivate `1004CDC0`
-/// on a Building's transition (`Simulation::techno_reactivate`,
+/// on a Building's transition (`powered_unit::techno_reactivate_tail`,
 /// `Simulation::techno_deactivate`). The refresh is left for the world
 /// caller ([`CallFollowUp::FactoryQueues`](crate::sim::world::CallFollowUp::FactoryQueues)).
 pub(crate) fn ares_update_factory_queues(

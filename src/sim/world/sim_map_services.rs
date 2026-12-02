@@ -133,9 +133,11 @@ pub(crate) fn commit_smudge_request_inline(
         overlay_registry,
         request,
     ) {
-        // Full SmudgeCtor6B4A50 retires after its Mark/Place, before the
-        // producer can make another RNG draw or construct the next object:
-        // its world caller applies the UnInit when this returns.
+        // Full SmudgeCtor6B4A50 retires after its Mark/Place. The UnInit
+        // is left for the world caller: a single request's caller applies
+        // it when this returns, before its next draw or object, and
+        // `commit_smudges` after a batch's last request (a sim-scale
+        // deviation recorded there).
         call_follow_ups.push(super::CallFollowUp::Teardown(super::Teardown::UnInit {
             id,
             effects: false,

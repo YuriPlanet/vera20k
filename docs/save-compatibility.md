@@ -117,6 +117,11 @@ The `384dc4046` writer's layout `0xB3B99F82` nests the world's MapClass
 fields, the zone grid through the smudges, in one `WorldMap` at the same
 positional bytes, so every older writer's saves convert with no field edits.
 
+The `272bc4f52` writer's layout `0xD7451610` adds the extra concurrent
+Lightning Storms (`LightningStorm::more`,
+[concurrent storms](lightning-storm-concurrency.md)). Every older save converts
+with none, as those games played one storm.
+
 Run the menu and compatibility tests with this command.
 
 ```sh

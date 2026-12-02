@@ -479,15 +479,16 @@ Items 1 and 2 of the control-point plan:
   `Cloaked`, `Decloaked`. No new saved state: every decision completes at its commit
   point and every event is raised there.
 - `DeployAllowed` is asked before every deploy: an MCV's (after its placement test), a
-  simple deployer's start, and every infantryman's Do_Action(Deploy) through the one
-  gate `deploy::infantry_request_deploy` (pending deploy, Mission_Unload, the
-  computer's automatic deploy, the Approach arm). The pending deploy is asked once
-  the stop that runs its callback has returned to the frame (a stop follow-up), so
-  the unit's stop never calls a module. A refusal leaves a DeploysInto unit
-  queueing Guard, a simple deployer's or infantryman's Unload ending in Guard without
-  deploying, the others standing. Undeploys are not asked (RFC 4.5). Tests: a standing
-  GI's refusal (`ext_modules_control_tests.rs`); the Control Bench's
-  `movement.DeployInfantry`, `movement.DeployMcv`, `movement.DeployAllowed` (chopper).
+  simple deployer's start, and every infantryman's Do_Action(Deploy). Mission_Unload
+  asks before its forced Do_Action; the unforced requests
+  (`deploy::infantry_request_deploy`: the pending deploy, the computer's automatic
+  deploy, the Approach arm) wait as a note that the first caller holding the world
+  asks about right after the call (the pending deploy once the stop that runs its
+  callback has returned), so a unit's stop never calls a module. A refusal leaves a
+  DeploysInto unit queueing Guard, a simple deployer's or infantryman's Unload ending
+  in Guard without deploying, the others standing. Undeploys are not asked (RFC 4.5).
+  Tests: the Control Bench's `movement.DeployInfantry`, `movement.DeployMcv`,
+  `movement.DeployAllowed` (chopper).
 - Deferred by the maintainer: `MissionChanged` (1048, tier `later`; no raise
   point: mission transitions are written from many callers without rules or frame
   effects). `has_kind` answers 0 for it (`ext_modules_control_tests.rs`).
@@ -616,7 +617,7 @@ modules, external modders, freeze), and the later items (peer calls,
   SDK `MoveFrameDecision`, `PathFoundDecision`, `Action::push`,
   `Action::set_facing`. Tests `ext_modules_movement_tests.rs`.
 - `ApproachPoint` (MOV-S18, preview, a cell reference): in
-  `src/sim/ext_modules/paths.rs` (`module_approach_point`), asked in
+  `src/sim/ext_modules/paths.rs` (`approach_point_ask`), asked in
   `movement/foot_approach.rs` `approach_foot_target` (FootClass::Approach_Target
   `0x004D5690`) once the ring search, a CloseRange= spot or a Jumpjet's first
   candidate chose the cell (`0x004D689A`), before the destination is set. The

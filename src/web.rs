@@ -1,5 +1,7 @@
 //! Browser host boundary. App remains the owner of the frontend and match lifecycle.
+pub(crate) mod graphics_loss;
 pub(crate) mod ime;
+pub(crate) mod loop_wake;
 pub(crate) mod mobile_hud;
 pub(crate) mod retail_reader;
 #[cfg(feature = "wasm-threads")]
@@ -88,6 +90,13 @@ fn emit_lifecycle(event: Option<serde_json::Value>) {
             log::error!("Host lifecycle callback failed: {error:?}");
         }
     }
+}
+
+/// The graphics could not be built again after the browser lost the WebGL
+/// context (`App::recover_graphics`): the host reloads the page and returns
+/// to the match. The engine keeps its match, undrawn, until then.
+pub(crate) fn graphics_lost(reason: &str) {
+    emit_lifecycle(Some(serde_json::json!({ "type": "graphics-lost", "error": reason })));
 }
 
 pub(crate) fn match_started() {
@@ -791,6 +800,6 @@ fn run(
     CANVAS.with(|slot| *slot.borrow_mut() = Some(canvas));
     STATUS.with(|slot| *slot.borrow_mut() = Some(on_status));
     status(&crate::i18n::tr("VERA:StartingEngine"));
-    event_loop.spawn_app(app);
+    event_loop.spawn_app(loop_wake::PacedApp::new(app));
     Ok(())
 }

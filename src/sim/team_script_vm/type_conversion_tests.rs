@@ -498,7 +498,8 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         )
         .is_none()
     );
-    restored.techno_reactivate(foot_id, &rules, &mut FrameEffects::empty());
+    restored.techno_reactivate(foot_id, &rules);
+    restored.apply_call_follow_ups(&rules, &mut FrameEffects::empty());
     let recreated = restored
         .entities()
         .get(foot_id)
