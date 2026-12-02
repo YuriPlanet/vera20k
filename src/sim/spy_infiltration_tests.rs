@@ -191,9 +191,9 @@ pub fn replay(row: &Value) -> Replay {
         &mut sim.sound_events,
         &mut sim.houses,
         &sim.reveal_viewers,
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &mut sim.native_allocated_cell_cursor,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &mut sim.map.native_allocated_cell_cursor,
         &mut sim.dirty_cells,
         &mut sim.power_states,
         &mut sim.super_weapons,
@@ -386,7 +386,7 @@ fn arena(rules: &RuleSet) -> (Simulation, crate::sim::pathfinding::PathGrid) {
     sim.session.game_options_mut_for_test().short_game = false;
     sim.session
         .set_current_house_for_test(sim.interner.get("Americans"));
-    let grid = path_grid_snapshot(&sim.path_grid)
+    let grid = path_grid_snapshot(&sim.map.path_grid)
         .map(|grid| (*grid).clone())
         .unwrap();
     (sim, grid)

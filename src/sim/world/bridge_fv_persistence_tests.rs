@@ -49,7 +49,7 @@ fn authority(sim: &Simulation, source: u64, expected_load: bool) -> Value {
         "next_stable_id":sim.next_stable_object_id(),
         "clock":[sim.session.tick(), u64::from(sim.session.binary_frame())],
         "bridge_authority":crate::util::sha256::sha256_hex(
-            &save_codec::serialize(&sim.bridge_state).unwrap()),
+            &save_codec::serialize(&sim.map.bridge_state).unwrap()),
         "cell_memberships":crate::util::sha256::sha256_hex(
             &save_codec::serialize(&sim.substrate.occupancy).unwrap()),
     })
@@ -114,7 +114,14 @@ fn checkpoint(
             (48..=59).flat_map(|y| (84..=90).map(move |x| (x, y))),
         ),
         transients: transient_ids(sim, ambient),
-        collapsed: sim.overlay_grid.as_ref().unwrap().cell(87, 54).overlay_id == Some(232),
+        collapsed: sim
+            .map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(87, 54)
+            .overlay_id
+            == Some(232),
     }
 }
 
@@ -143,7 +150,7 @@ fn retail_fv_pursuit_missiles_collapse_and_guard_survive_restore_with_map_streng
     let map_path = directory.path().join("XMP03T4.MAP");
     let pristine = {
         let (healthy, _) = prepared_paid_scene("healthy", Some(&map_path));
-        healthy.sim().resolved_terrain.as_ref().unwrap().clone()
+        healthy.sim().map.resolved_terrain.as_ref().unwrap().clone()
     };
     let (mut scene, ambient) = prepared_paid_scene("damaged", Some(&map_path));
     assert_eq!(
@@ -193,7 +200,14 @@ fn retail_fv_pursuit_missiles_collapse_and_guard_survive_restore_with_map_streng
             }
             2 if output.tick.bridge_state_changed
                 && actor.attack_target.target().is_none()
-                && sim.overlay_grid.as_ref().unwrap().cell(87, 54).overlay_id == Some(232) =>
+                && sim
+                    .map
+                    .overlay_grid
+                    .as_ref()
+                    .unwrap()
+                    .cell(87, 54)
+                    .overlay_id
+                    == Some(232) =>
             {
                 Some("collapsed")
             }

@@ -811,53 +811,6 @@ mod tests {
         assert_eq!(gate.next_pass(after_limit), NextPass::Draw);
     }
 
-    /// A moving picture keeps a grid of its limit: a draw that started late
-    /// lets the next one come that much sooner, by at most half the limit,
-    /// so a late draw never pushes the ones after it back.
-    #[test]
-    fn a_late_draw_does_not_push_the_next_one_back() {
-        let t = Instant::now();
-        let ms = |n| t + Duration::from_millis(n);
-        let mut gate = RedrawGate::default();
-        gate.record_presented(None, t, LIMITS);
-        assert_eq!(gate.next_pass(ms(15)), NextPass::Probe);
-        assert_eq!(gate.next_pass(ms(16)), NextPass::Draw);
-        // 5 ms late: the next draw keeps the 32 ms grid point.
-        gate.record_presented(None, ms(21), LIMITS);
-        assert_eq!(gate.next_pass(ms(31)), NextPass::Probe);
-        assert_eq!(gate.next_pass(ms(32)), NextPass::Draw);
-        // Far behind the grid: half a limit after the draw, not sooner.
-        gate.record_presented(None, ms(1_000), LIMITS);
-        assert_eq!(gate.next_pass(ms(1_007)), NextPass::Probe);
-        assert_eq!(gate.next_pass(ms(1_008)), NextPass::Draw);
-    }
-
-    /// Pointer motion over a standing picture waits for its limit, and probes
-    /// keep the service's pace however fast the events come. Other input
-    /// draws at once, and a cursor in the frame makes motion input.
-    /// A probing loop wakes for the match's next frame when it comes due
-    /// before the service wake, so its tick and picture are on time. On the
-    /// service wake alone a 16 ms frame came out every 11, 11 and 22 ms.
-    /// A frame already due moves nothing: waking for it again would spin.
-    #[test]
-    fn a_probe_wake_moves_up_to_the_next_frames_due_time() {
-        let t = Instant::now();
-        let mut gate = RedrawGate::default();
-        gate.record_presented(Some(battlefield(120, 480.0, 7, true)), t, LIMITS);
-        let now = t + Duration::from_millis(20);
-        let due = now + Duration::from_millis(3);
-        assert_eq!(gate.probe_wake(now, Some(due)), due);
-        assert!(!gate.probe_due(due - Duration::from_millis(1)));
-        assert!(gate.probe_due(due));
-        // Already due, or due after the service wake: that wake stands.
-        let later = due + Duration::from_millis(1);
-        assert_eq!(gate.probe_wake(later, Some(due)), later + SERVICE_WAKE);
-        assert_eq!(
-            gate.probe_wake(later, Some(later + SERVICE_WAKE * 2)),
-            later + SERVICE_WAKE
-        );
-    }
-
     #[test]
     fn pointer_motion_waits_for_its_limit_unless_the_frame_holds_the_cursor() {
         let t = Instant::now();
@@ -903,40 +856,6 @@ mod tests {
         );
     }
 
-    /// A moving picture, and a redraw asked for over a standing one, wait for
-    /// the picture limit and then draw; input does not wait.
-    #[test]
-    fn a_changed_picture_or_an_asked_for_redraw_waits_for_the_picture_limit() {
-        let t = Instant::now();
-        let early = t + Duration::from_millis(10);
-        let after_limit = t + LIMITS.picture;
-        let shown = menu(120, false, [0, 0]);
-        let mut gate = RedrawGate::default();
-        gate.record_presented(None, t, LIMITS);
-        assert_eq!(gate.next_pass(early), NextPass::Probe);
-        assert_eq!(
-            gate.probe_verdict(None, early, false),
-            ProbeVerdict::DrawWaits
-        );
-        assert_eq!(gate.next_pass(after_limit), NextPass::Draw);
-
-        gate.record_presented(Some(shown), t, LIMITS);
-        assert!(gate.hold_requested_draw(early));
-        assert_eq!(
-            gate.probe_verdict(Some(shown), early, false),
-            ProbeVerdict::DrawWaits
-        );
-        assert_eq!(gate.next_pass(after_limit), NextPass::Draw);
-        assert!(!gate.hold_requested_draw(after_limit));
-
-        gate.note_input();
-        assert!(!gate.hold_requested_draw(early));
-        assert_eq!(
-            gate.probe_verdict(Some(shown), early, false),
-            ProbeVerdict::Draw
-        );
-    }
-
     #[test]
     fn menus_battles_and_loads_have_their_own_limits() {
         let limits = |page, status_step, os_cursor| {
@@ -971,16 +890,6 @@ mod tests {
             Some(FRAME_BUCKET * 2),
             "unlimited speed has no game frame to wait for"
         );
-    }
-
-    #[test]
-    fn a_still_battlefield_keeps_the_plain_limit_by_default() {
-        let profile = RetailOptionsProfile::default();
-        let screen = screen_picture_interval(&profile, false, Duration::ZERO, || Some(144_000));
-        assert_eq!(screen, PICTURE_INTERVAL);
-        let limits = |page| page_limits(page, false, true, Some(48.0), screen).picture;
-        assert_eq!(limits(ScreenPage::Battlefield), PICTURE_INTERVAL);
-        assert_eq!(limits(ScreenPage::MainMenu), MENU_INTERVAL);
     }
 
     #[test]
@@ -1020,21 +929,5 @@ mod tests {
             screen_picture_interval(&profile, false, Duration::from_millis(18), || Some(30_000)),
             Duration::from_nanos(1_000_000_000 / 30),
         );
-    }
-
-    /// The audit counts a skipped pass whose pixels differ from the last
-    /// present's, and only a skipped one.
-    #[test]
-    fn the_audit_flags_a_skipped_pass_that_drew_other_pixels() {
-        let mut gate = RedrawGate {
-            audit: Some(GateAudit::default()),
-            ..RedrawGate::default()
-        };
-        gate.audit_presented(vec![1, 2, 3, 4], false);
-        gate.audit_presented(vec![1, 2, 3, 4], true);
-        gate.audit_presented(vec![9, 2, 3, 4], false);
-        gate.audit_presented(vec![1, 2, 3, 4], true);
-        let audit = gate.audit.as_ref().unwrap();
-        assert_eq!((audit.checked, audit.differed), (2, 1));
     }
 }

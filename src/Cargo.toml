@@ -81,10 +81,10 @@ wasm-net = ["wasm", "dep:wasm-bindgen"]
 wasm-lan = ["wasm-net"]
 wasm-threads = ["wasm", "dep:rayon", "dep:wasm_sync"]
 # Ares and NPatch need no feature: they switch on from a game's data in every
-# build (`rules::ares_switch`, `rules::npatch_switch`).
-phobos = []
-# VERA20K's own first-party extension capability.
-verax = []
+# build (`rules::ares_switch`, `rules::npatch_switch`), as does the ported part
+# of Phobos (`rules::phobos_switch`). `phobos` and `verax` are not features:
+# code still behind `cfg(feature = "phobos")` or `cfg(feature = "verax")` is
+# unported and no build compiles it (docs/phobos.md, docs/verax.md).
 # The client's Ctrl+Shift dev chord reaches simulation and utility hooks.
 dev-overlays = []
 # Read-only snapshots and opt-in frame timing for the browser dashboard.

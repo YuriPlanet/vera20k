@@ -190,6 +190,7 @@ fn continuation_world(state: u32) -> (Simulation, RuleSet, u64, u64) {
         .spawn_object("MOVER", "Russians", 12, 10, 0, &rules)
         .unwrap();
     let post = sim
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -221,7 +222,7 @@ fn patrol_saved_pursuit_and_return_continue_in_independent_worlds() {
         // Native Load689470 resets Scenario RNG to Seed(0). The reference
         // side starts at that same post-load cursor, not its saved Seed(1).
         *live.scenario_rng = crate::sim::rng::SimRng::new(0);
-        let terrain = live.resolved_terrain.as_ref().unwrap().clone();
+        let terrain = live.map.resolved_terrain.as_ref().unwrap().clone();
         let bytes = crate::sim::snapshot::GameSnapshot::save(&live, 0, 0, "patrol.map", 0);
         let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
             .unwrap()
@@ -230,8 +231,8 @@ fn patrol_saved_pursuit_and_return_continue_in_independent_worlds() {
         rebuild_caches_after_load(
             &mut restored.interner,
             &restored.terrain_objects,
-            &mut restored.resolved_terrain,
-            &restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &restored.map.shared_cell_dummy,
             &mut restored.bridge_explosions,
             &mut restored.metallic_debris,
             &mut restored.terrain_speed_config,
@@ -243,12 +244,12 @@ fn patrol_saved_pursuit_and_return_continue_in_independent_worlds() {
             restored.playfield_bounds(),
             &restored.substrate.entities,
             &restored.interner,
-            &mut restored.zone_grid,
-            &mut restored.path_grid,
-            &mut restored.structure_navigation_cells,
-            restored.resolved_terrain.as_ref(),
-            restored.bridge_state.as_ref(),
-            restored.overlay_grid.as_ref(),
+            &mut restored.map.zone_grid,
+            &mut restored.map.path_grid,
+            &mut restored.map.structure_navigation_cells,
+            restored.map.resolved_terrain.as_ref(),
+            restored.map.bridge_state.as_ref(),
+            restored.map.overlay_grid.as_ref(),
             &rules
         ));
         assert_eq!(
@@ -263,8 +264,9 @@ fn patrol_saved_pursuit_and_return_continue_in_independent_worlds() {
         );
         assert!(
             !live
+                .map
                 .shared_cell_dummy
-                .same_identity(&restored.shared_cell_dummy)
+                .same_identity(&restored.map.shared_cell_dummy)
         );
         // State1 uses actual Approach on the retained quarry; state2 scans
         // an unarmed actor, then hands back the archive. No query seam.

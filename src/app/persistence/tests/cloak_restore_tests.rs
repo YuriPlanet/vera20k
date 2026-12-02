@@ -99,6 +99,7 @@ fn player_load_restarts_mid_cloak_without_reentering_cloak() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn player_load_finishes_mid_uncloak_on_first_update() {
     let Some((saved, rules, terrain, id)) = transition_fixture(3) else {
         return;

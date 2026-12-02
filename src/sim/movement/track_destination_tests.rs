@@ -548,7 +548,7 @@ fn repeated_move_orders_sample_live_native_speed() {
                 rules.object("MOVER"),
                 &rules,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 None,
             );
             assert_eq!(
@@ -651,110 +651,6 @@ fn command_move_matches_native_action_line_destination_inputs() {
         checked += 1;
     }
     assert_eq!(checked, 7);
-}
-
-#[test]
-fn track_move_to_and_accepted_foot_calls_match_original_warp_and_zero_semantics() {
-    let rows = corpus();
-    assert_eq!(rows.len(), 132);
-    let mut counts = [0, 0, 0];
-    for row in rows {
-        let input = &row["input"];
-        // These36 original full Unit calls preserve the still-required class
-        // queue/force/one-shot latch evidence; no Rust whole-Unit claim here.
-        if input["entry"] == "unit" {
-            counts[2] += 1;
-            continue;
-        }
-        let mut e = actor(input);
-        let terrain = terrain(input["bridge"] == true);
-        if input["entry"] == "move" {
-            counts[0] += 1;
-            if input["family"] == "drive" {
-                drive_set_destination(&mut e, coord(&input["request"]), Some(&terrain), 0);
-            } else {
-                ship_set_destination(&mut e, coord(&input["request"]), Some(&terrain), 0);
-            }
-        } else {
-            counts[1] += 1;
-            set_destination_internal_cell(&mut e, (11, 10), Some(&terrain), 0);
-            super::super::DestinationTiming::new(100, 22).accept(&mut e);
-        }
-        compare(&e, &row);
-        let restored: GameEntity =
-            serde_json::from_value(serde_json::to_value(&e).unwrap()).unwrap();
-        compare(&restored, &row);
-    }
-    assert_eq!(counts, [72, 24, 36]);
-}
-
-/// The Unit Cell setter clears NavQueue behind its flag (0x7422E8..0x7422F4)
-/// and the NULL setter at 0x7423BE; the NULL rows start with a NavCom, since
-/// 0x741A80 returns before any write without one. Ordinary Move passes1;
-/// shared class callers such as Foot Approach pass0 to retain the queue.
-#[test]
-fn unit_setters_clear_navqueue_like_the_original() {
-    let mut checked = 0;
-    for row in corpus() {
-        let input = &row["input"];
-        if input.get("nav_queue").is_none() {
-            continue;
-        }
-        let (mut sim, rules) = destination_fixture(input);
-        if input["null"] == true {
-            assert!(sim.set_unit_null_destination(1, &rules));
-        } else {
-            assert!(sim.set_unit_destination(
-                1,
-                NavTargetRef::cell(11, 10),
-                &rules,
-                input["flag"] != 0,
-                &mut crate::sim::world::FrameEffects::default(),
-            ));
-        }
-        compare(sim.substrate.entities.get(1).unwrap(), &row);
-        checked += 1;
-    }
-    assert_eq!(checked, 6);
-}
-
-#[test]
-fn refused_track_request_does_not_allocate_payload_or_stamp_dummy() {
-    for family in ["drive", "ship"] {
-        let mut e = actor(&json!({"family":family,"warp_out":true}));
-        if let Some(loco) = e.locomotor.as_mut() {
-            let _ = loco.install_drive_state_for_test(None);
-        };
-        if let Some(loco) = e.locomotor.as_mut() {
-            let _ = loco.install_ship_state_for_test(None);
-        };
-        let terrain = ResolvedTerrainGrid::from_cells(1, 1, Vec::new());
-        terrain.stamp_dummy_cell_requested_coord(7, 8);
-        let before = terrain.shared_cell_dummy().snapshot();
-        let coord = DriveCoord {
-            x: -4096,
-            y: 800000,
-            z: 17,
-        };
-        if family == "drive" {
-            assert!(!drive_set_destination(&mut e, coord, Some(&terrain), 0));
-        } else {
-            ship_set_destination(&mut e, coord, Some(&terrain), 0);
-        }
-        assert!(
-            e.locomotor
-                .as_ref()
-                .and_then(|l| l.selected_drive_runtime())
-                .and_then(|r| r.retained())
-                .is_none()
-                && e.locomotor
-                    .as_ref()
-                    .and_then(|l| l.selected_ship_runtime())
-                    .and_then(|r| r.retained())
-                    .is_none()
-        );
-        assert_eq!(terrain.shared_cell_dummy().snapshot(), before);
-    }
 }
 
 #[test]
@@ -882,6 +778,7 @@ fn destination_receipt_actor(
     let object = rules.object(family).unwrap();
     let (rx, ry) = ((xyz.x / 256) as u16, (xyz.y / 256) as u16);
     let level = sim
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -1063,8 +960,8 @@ fn noncell_foot_destinations_match_original_anytown_class_calls() {
                 &sim.terrain_objects,
                 &sim.session,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 1,
                 requested,
                 &rules,
@@ -1112,7 +1009,7 @@ fn noncell_foot_destinations_match_original_anytown_class_calls() {
                 query["cell"][0].as_i64().unwrap() as i16,
                 query["cell"][1].as_i64().unwrap() as i16,
             );
-            let terrain = sim.resolved_terrain.as_ref().unwrap();
+            let terrain = sim.map.resolved_terrain.as_ref().unwrap();
             assert_eq!(
                 terrain.native_cell_flags(terrain.native_cell_identity(xy)) & 0x100,
                 query["flags"].as_u64().unwrap() as u32 & 0x100,

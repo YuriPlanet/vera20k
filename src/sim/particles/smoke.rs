@@ -17,6 +17,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::rng::SimRng;
 use crate::sim::world::Simulation;
+use crate::sim::world::lifecycle::logic_objects::retire_particle;
 use crate::sim::world::particle_rng;
 use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF32Bits};
 use glam::IVec3;
@@ -35,6 +36,7 @@ pub(super) fn tick_system(sim: &mut Simulation, rules: &RuleSet, id: u64) {
     // including when done spawning. Publish the new coordinates to the same
     // store first.
     let cells = sim
+        .map
         .resolved_terrain
         .as_ref()
         .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
@@ -104,8 +106,8 @@ pub(super) fn tick_system(sim: &mut Simulation, rules: &RuleSet, id: u64) {
     let mut index = count;
     while let Some(p) = super::system_ai::next_marked_child(
         &mut sim.substrate.particle_systems,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
         sim.session.binary_frame(),
         rules,
         id,
@@ -133,7 +135,7 @@ pub(super) fn tick_system(sim: &mut Simulation, rules: &RuleSet, id: u64) {
                     &mut sim.substrate,
                     &mut sim.scenario_rng,
                     &mut sim.native_unique_ids,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     &mut sim.alpha_shapes,
                 );
                 //62EF3B/62EFA0..62F003: constructor draw then one fade draw.
@@ -158,7 +160,12 @@ pub(super) fn tick_system(sim: &mut Simulation, rules: &RuleSet, id: u64) {
             .get_mut(id)
             .and_then(|sys| sys.remove_expired_child(p.stable_id()))
         {
-            sim.retire_particle(particle, rules);
+            retire_particle(
+                &mut sim.substrate.call_follow_ups,
+                &mut sim.substrate.particle_systems,
+                particle,
+            );
+            sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
         }
     }
 
@@ -211,7 +218,7 @@ pub(super) fn tick_system(sim: &mut Simulation, rules: &RuleSet, id: u64) {
                 &mut sim.substrate,
                 &mut sim.scenario_rng,
                 &mut sim.native_unique_ids,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &mut sim.alpha_shapes,
             );
             if X87::compare(

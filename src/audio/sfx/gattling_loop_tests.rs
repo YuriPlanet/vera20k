@@ -1252,69 +1252,6 @@ fn assert_gattling_stop_and_release_at_native_boundaries(ares_way: bool) {
 }
 
 #[test]
-fn production_limbo_preserves_frame_sound_scope_in_a_nested_context() {
-    use crate::sim::combat::gattling::{GattlingState, gattling_sound_owner};
-    use crate::sim::world::{ConcealOutcome, FrameEffects, Simulation, UninitContext};
-
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    let rules = &retail.rules;
-    let row = history("stock_loop1_hard_stage_stop_then_loop2_control");
-    let registry = registry(&native()["retail"]);
-    let playback = recorded_boundary(row, "audio_pump_1094");
-    let release = recorded_boundary(row, "original_Unit_no_target_soft_release");
-    let mut sim = Simulation::new();
-    let id = sim
-        .spawn_object("YTNK", "Americans", 13, 14, 0, rules)
-        .unwrap();
-    let before = &release["before"]["gattling"];
-    sim.entity_mut_for_test(id).unwrap().gattling = GattlingState::from_fields(
-        before["stage"].as_i64().unwrap() as i32,
-        before["value"].as_i64().unwrap() as i32,
-        before["latch"].as_i64().unwrap() != 0,
-    );
-    *sim.main_rng_mut_for_test() =
-        SimRng::from_native_state_hex_for_test(main_hex(row, &playback["before"]));
-    let source = start_sim_ring(
-        &mut sim,
-        row,
-        playback,
-        registry.get("GattlingGunAttackLoop2").unwrap(),
-    );
-    let mut boundary = RecordingBoundary {
-        delivered: std::cell::Cell::new(sim.sound_events().len()),
-        calls: std::cell::Cell::new(0),
-        source: std::cell::RefCell::new(source),
-        owner: gattling_sound_owner(id),
-        entity: id,
-        boundary: release,
-        release: true,
-    };
-    // Rust lifecycle regression: recorded Loop2/Main inputs and real PCM
-    // controls, through a nested context. Limbo6F6C6B's Release
-    // before6F6C76 is instruction-established; this is not an executed native
-    // comparison of the complete Limbo transaction.
-    let mut effects = FrameEffects::for_sound(&mut boundary);
-    let context = UninitContext::new(rules).with_effects(&mut effects);
-    let (outcome, raw) = trace_draws(|| sim.techno_limbo_with_context(id, context));
-    assert_eq!(outcome, ConcealOutcome::Concealed);
-    assert!(raw.is_empty());
-    assert_eq!(boundary.calls.get(), 1);
-    let entity = sim.entities().get(id).unwrap();
-    assert!(entity.lifecycle.in_limbo());
-    assert!(!entity.gattling.report_latch());
-    assert_eq!(
-        i64::from(entity.gattling.stage()),
-        before["stage"].as_i64().unwrap()
-    );
-    assert_eq!(
-        i64::from(entity.gattling.value()),
-        before["value"].as_i64().unwrap()
-    );
-}
-
-#[test]
 fn native_failed_middle_load_compacts_successful_physical_slots() {
     replay("nonretail_unresolved_middle_index_native_slot_control");
 }

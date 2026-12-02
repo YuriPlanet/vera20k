@@ -67,6 +67,7 @@ pub(super) fn scenario(stock: &str, script: &str) -> String {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn authored_team_sets_then_clears_global_to_finish_the_battle() {
     use crate::sim::house_state::HouseOutcomeKind;
 

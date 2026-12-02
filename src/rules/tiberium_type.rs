@@ -342,6 +342,7 @@ mod tests {
     // Selected original constructor/ReadINI instructions and physical RULESMD
     // inputs; fixture bounds: ore_queue.md.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn timer_and_percentage_readers_match_original_constructor_and_read_ini() {
         let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
             "tools/spatial_oracle/ore_queue.json",
@@ -477,6 +478,7 @@ SpreadPercentage=.06
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn image_reader_retains_pointer_and_counts_across_physical_layers() {
         use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
 
@@ -589,6 +591,7 @@ SpreadPercentage=.06
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn scenario_reset_and_save_keep_tiberium_objects_but_detach_image() {
         use crate::rules::native_processing::{
             ProcessedRulesLayers, RulesLayerKind, RulesLayerStack, RulesProcessContext,

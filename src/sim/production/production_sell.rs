@@ -559,7 +559,7 @@ pub(crate) fn sell_back(
             &sim.interner,
             &mut sim.sound_events,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             rules,
             id,
@@ -799,8 +799,8 @@ pub fn sell_stage_zero(
             &sim.interner,
             &sim.session,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             rules,
             id,
             true,
@@ -822,7 +822,7 @@ pub fn sell_stage_zero(
                 sound,
                 crate::sim::movement::ground_pose::object_location(
                     entity,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                 ),
             ))
         });
@@ -844,7 +844,7 @@ pub fn sell_stage_zero(
             };
             let own = crate::sim::slave_manager::owner_cell(building);
             (x as i16, y as i16) != own
-                && sim.resolved_terrain.as_ref().is_some_and(|terrain| {
+                && sim.map.resolved_terrain.as_ref().is_some_and(|terrain| {
                     let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(terrain);
                     cells.land_type(cells.lookup((x as i16, y as i16))) == 5
                 })
@@ -869,10 +869,10 @@ pub fn sell_stage_zero(
             &sim.house_alliances,
             &mut sim.lifecycle_test_events,
             &sim.houses,
-            &sim.path_grid,
-            &sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            sim.overlay_grid.as_ref(),
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_tunnels,
             sim.session.binary_frame(),
             id,
@@ -973,10 +973,10 @@ pub fn sell_stage_zero(
         &mut sim.projectiles,
         &mut sim.waves,
         &mut sim.expiry_listeners,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &sim.power_states,
         &mut sim.alpha_shapes,
@@ -1006,7 +1006,7 @@ pub(crate) fn sell_stage_one(
         &sim.houses,
         &sim.ares_tunnels,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         &mut sim.lifecycle_test_events,
         id,

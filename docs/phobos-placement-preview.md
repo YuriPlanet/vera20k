@@ -1,8 +1,9 @@
 # Optional Phobos placement preview
 
-Build with `--features phobos` to draw a building's artwork on the placement
-grid. The feature follows Phobos `BuildingTypeExt` placement fields and their
-two hooks: `TacticalClass_DrawPlacement_PlacementPreview @ 0x6D528A`
+This Phobos feature is not ported yet, so no build has it. Once ported, it will
+draw a building's artwork on the placement grid. The feature follows Phobos
+`BuildingTypeExt` placement fields and their two hooks:
+`TacticalClass_DrawPlacement_PlacementPreview @ 0x6D528A`
 (`src/Ext/BuildingType/Hooks.cpp`) and
 `CellClass_Draw_It_SetPlacementGridTranslucency @ 0x47EFAE`.
 

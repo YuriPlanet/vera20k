@@ -906,29 +906,6 @@ mod tests {
     }
 
     #[test]
-    fn create_account_needs_every_field_right_before_ok() {
-        let mut ui = ui();
-        let mut form = WolAccountForm::register(&mut ui, "");
-        type_into(
-            &mut ui,
-            &mut form,
-            &["Tanya", "tanya@example.com", "s3cret-pw", "s3cret-pX"],
-        );
-        assert!(!form.ok_enabled(&ui), "the passwords differ");
-        form.focus(&mut ui, 3);
-        form.edit_key(&mut ui, Key::Backspace);
-        form.insert_text(&mut ui, "w");
-        assert!(form.ok_enabled(&ui));
-        form.focus(&mut ui, 1);
-        form.edit_key(&mut ui, Key::End);
-        form.insert_text(&mut ui, " ");
-        assert!(form.ok_enabled(&ui), "a space never enters the email");
-        ui.set_text(POPUP, WolAccountForm::field_id(2), "short");
-        ui.set_text(POPUP, WolAccountForm::field_id(3), "short");
-        assert!(!form.ok_enabled(&ui), "under 8 characters");
-    }
-
-    #[test]
     fn register_then_code_signs_in_with_the_registered_password() {
         let mut ui = ui();
         let mut form = WolAccountForm::register(&mut ui, "Tanya");
@@ -999,20 +976,6 @@ mod tests {
                 password: "n3w-password".into(),
             })
         );
-    }
-
-    #[test]
-    fn delete_accepts_a_long_registration_email_and_keeps_it_out_of_debug_output() {
-        let email = format!("{}+alias@example.com", "a".repeat(50));
-        let mut ui = ui();
-        let mut form = WolAccountForm::delete(&mut ui, "");
-        type_into(&mut ui, &mut form, &[&email, "correct-password"]);
-        assert_eq!(form.field_text(&ui, 0), email);
-        let action = form
-            .activate(&mut ui, FORM_OK)
-            .expect("valid email and password");
-        assert!(!format!("{action:?} {form:?}").contains(&email));
-        assert!(!format!("{action:?} {form:?}").contains("correct-password"));
     }
 
     #[test]

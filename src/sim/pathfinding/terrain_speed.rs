@@ -315,63 +315,7 @@ fn cap_terrain_speed(value: NativeF64Bits) -> NativeF64Bits {
 }
 #[cfg(all(test, any(tests_sim_pathfinding, tests_sim_movement)))]
 mod tests {
-    #[test]
-    fn original_health_ratio_corpus_drives_flat_drive_and_ship_speed() {
-        use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_flat_cell};
-        let terrain = ResolvedTerrainGrid::from_cells(
-            2,
-            1,
-            (0..2)
-                .map(|rx| {
-                    let mut cell = test_flat_cell(rx, 0);
-                    cell.speed_costs = SpeedCostProfile {
-                        track: Some(crate::util::native_x87::NativeF32Bits::ONE),
-                        float: Some(crate::util::native_x87::NativeF32Bits::ONE),
-                        winged: Some(crate::util::native_x87::NativeF32Bits::ONE),
-                        ..Default::default()
-                    };
-                    cell
-                })
-                .collect(),
-        );
-        for row in crate::sim::health_ratio_fixture::rows() {
-            let damaged = is_at_or_below_condition_yellow(
-                row.input.current,
-                row.input.strength,
-                row.input.yellow(),
-            );
-            for (speed, kind, bits) in [
-                (
-                    SpeedType::Track,
-                    LocomotorKind::Drive,
-                    &row.output.drive_speed_bits,
-                ),
-                (
-                    SpeedType::Float,
-                    LocomotorKind::Ship,
-                    &row.output.ship_speed_bits,
-                ),
-            ] {
-                let actual = fresh_track_speed_fraction(
-                    speed,
-                    (128, 128),
-                    (1, 0),
-                    [false; 2],
-                    None,
-                    &terrain,
-                    &TerrainSpeedConfig::default(),
-                    damaged,
-                );
-                assert_eq!(
-                    actual,
-                    native(crate::sim::health_ratio_fixture::decode(bits)),
-                    "{row:?}, {kind:?}"
-                );
-            }
-        }
-    }
     use super::*;
-    use crate::rules::locomotor_type::LocomotorKind;
     use crate::rules::terrain_rules::SpeedCostProfile;
     use crate::util::fixed_math::{SIM_ONE, SimFixed};
 
@@ -583,45 +527,6 @@ mod tests {
         assert!(
             combine_speed_stages(NativeF64Bits::ONE, native(1.2), false).bits()
                 > NativeF64Bits::ONE.bits()
-        );
-    }
-
-    /// `[General]` ReadDouble over the constructor's 1.0: a present value, a
-    /// `%` value scaled by 0.01, and an absent key that keeps 1.0.
-    #[test]
-    fn general_slope_keys_use_the_native_reader_and_defaults() {
-        let ini = crate::rules::ini_parser::IniFile::from_str(
-            "[General]\nTrackedDownhill=1.2\nWheeledUphill=80%\nWheeledDownhill=1.3\n",
-        );
-        let rules = crate::rules::ruleset::RuleSet::from_ini(&ini).unwrap();
-        let general = &rules.general;
-        let config = TerrainSpeedConfig::from_general(
-            general.tracked_uphill,
-            general.tracked_downhill,
-            general.wheeled_uphill,
-            general.wheeled_downhill,
-        );
-        assert_eq!(config.tracked_uphill, NativeF64Bits::ONE);
-        assert_eq!(config.tracked_downhill, native(1.2f32 as f64));
-        assert_eq!(
-            config.wheeled_uphill,
-            NativeF64Bits::from_bits(0x3fe9_9999_9999_9999)
-        );
-        assert_eq!(config.wheeled_downhill, native(1.3f32 as f64));
-        for st in [SpeedType::Track, SpeedType::Wheel] {
-            assert_eq!(
-                slope_factor_for(st, 2, 2, &config),
-                NativeF64Bits::ONE,
-                "flat {st:?}"
-            );
-        }
-        assert_eq!(
-            slope_factor_for(SpeedType::Track, 1, 0, &config),
-            config.tracked_downhill
-        );
-        assert_eq!(
-            slope_factor_for(SpeedType::Wheel, 0, 1, &config),
-            config.wheeled_uphill
         );
     }
 

@@ -314,7 +314,7 @@ fn receive_damage_scatter_admitted(
 /// `Override_Mission`: when [`receive_damage_scatter_admitted`] passes,
 /// `Scatter(null, RECEIVE_DAMAGE_SCATTER_FLAGS)`, the tail's last act: left
 /// for the world caller ([`crate::sim::world::CallFollowUp::Scatter`]),
-/// which makes it right after this returns.
+/// which makes it when its call returns.
 ///
 /// Evidence: tools/spatial_oracle/receive_damage_scatter.{py,json,meta.json}
 /// executes the original gates on both arms and records the call's
@@ -414,10 +414,10 @@ impl Simulation {
                     &mut self.substrate.call_follow_ups,
                     &self.interner,
                     &self.terrain_objects,
-                    self.zone_grid.as_ref(),
-                    self.path_grid.as_deref(),
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    self.map.path_grid.as_deref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     self.session.binary_frame(),
                     id,
                     flags,
@@ -443,8 +443,8 @@ impl Simulation {
                     &self.house_alliances,
                     &self.team_script_vm,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     &self.ares_firestorm,
                     id,
                     source,
@@ -528,8 +528,8 @@ fn unit_scatter_null(
         rules,
     ) {
         // The setter is this scatter's last act: left for the world
-        // caller ([`CallFollowUp::UnitDestination`]), which makes it right
-        // after this returns.
+        // caller ([`CallFollowUp::UnitDestination`]), which makes it when its
+        // call returns.
         call_follow_ups.push(CallFollowUp::UnitDestination {
             id,
             target: NavTargetRef::cell(cell.0, cell.1),

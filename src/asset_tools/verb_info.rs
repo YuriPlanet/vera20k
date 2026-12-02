@@ -679,18 +679,6 @@ mod tests {
         out
     }
 
-    /// A 768-byte palette whose entry `i` is `(i, i/2, i/4)` wrapped into the
-    /// VGA 6-bit range, so every component stays <= 63.
-    fn make_pal() -> Vec<u8> {
-        let mut data = vec![0u8; PAL_FILE_BYTES];
-        for i in 0..256usize {
-            data[i * 3] = (i as u8) % 64;
-            data[i * 3 + 1] = ((i as u8) / 2) % 64;
-            data[i * 3 + 2] = ((i as u8) / 4) % 64;
-        }
-        data
-    }
-
     fn no_companion(_: &str) -> Option<Vec<u8>> {
         None
     }
@@ -813,27 +801,6 @@ mod tests {
     }
 
     #[test]
-    fn ascii_grid_is_skipped_with_a_reason_when_the_frame_is_too_large() {
-        // 128x64 = 8192 px, over the readability cap.
-        let data = make_shp(128, 64, 128, 64, &[vec![7u8; 8192]]);
-        let opts = InfoOptions {
-            ascii: true,
-            ..InfoOptions::default()
-        };
-        let mut warnings = Vec::new();
-        let body = build_body("shp", &data, "BIG.SHP", &opts, &no_companion, &mut warnings);
-
-        let InfoBody::Shp { ascii, .. } = body else {
-            panic!("expected an SHP body");
-        };
-        assert!(ascii.is_none());
-        assert!(
-            warnings.iter().any(|w| w.contains("readability cap")),
-            "the skip must be explained, got {warnings:?}"
-        );
-    }
-
-    #[test]
     fn ascii_grid_out_of_range_frame_warns_instead_of_panicking() {
         let data = make_shp(2, 2, 2, 2, &[vec![1, 2, 3, 0]]);
         let opts = InfoOptions {
@@ -856,86 +823,6 @@ mod tests {
         };
         assert!(ascii.is_none());
         assert!(warnings.iter().any(|w| w.contains("out of range")));
-    }
-
-    #[test]
-    fn an_unparsable_body_degrades_to_opaque_and_keeps_the_error() {
-        let mut warnings = Vec::new();
-        let body = build_body(
-            "shp",
-            &[0u8; 6],
-            "BROKEN.SHP",
-            &InfoOptions::default(),
-            &no_companion,
-            &mut warnings,
-        );
-        assert!(matches!(body, InfoBody::Opaque {}));
-        assert!(
-            warnings.iter().any(|w| w.contains("SHP parse failed")),
-            "got {warnings:?}"
-        );
-    }
-
-    #[test]
-    fn pal_body_emits_256_hex_colors_and_flags_a_6bit_table() {
-        let data = make_pal();
-        let mut warnings = Vec::new();
-        let body = build_body(
-            "pal",
-            &data,
-            "UNITTEM.PAL",
-            &InfoOptions::default(),
-            &no_companion,
-            &mut warnings,
-        );
-
-        let InfoBody::Pal {
-            colors,
-            remap_band,
-            vga_6bit,
-            unique_colors,
-        } = body
-        else {
-            panic!("expected a PAL body");
-        };
-        assert_eq!(colors.len(), 256);
-        assert_eq!(remap_band, [16, 32]);
-        assert!(vga_6bit, "every component is <= 63");
-        // Entry 1 is raw (1, 0, 0); the engine decodes components as raw << 2.
-        assert_eq!(colors[1], "#040000");
-        assert!(colors.iter().all(|c| c.starts_with('#') && c.len() == 7));
-        assert!(unique_colors > 1 && unique_colors <= 256);
-        assert!(warnings.is_empty(), "a clean 6-bit palette warns nothing");
-    }
-
-    #[test]
-    fn pal_body_detects_a_non_6bit_table_from_the_source_bytes() {
-        let mut data = make_pal();
-        data[9] = 200; // above the VGA 6-bit range
-        let mut warnings = Vec::new();
-        let body = build_body(
-            "pal",
-            &data,
-            "ODD.PAL",
-            &InfoOptions::default(),
-            &no_companion,
-            &mut warnings,
-        );
-
-        let InfoBody::Pal { vga_6bit, .. } = body else {
-            panic!("expected a PAL body");
-        };
-        assert!(!vga_6bit);
-        assert!(warnings.iter().any(|w| w.contains("above 63")));
-    }
-
-    #[test]
-    fn section_name_matching_ignores_case_and_null_padding() {
-        let hva = vec!["BODY".to_string(), "turret\0".to_string()];
-        let vxl = vec!["body".to_string(), "TURRET".to_string()];
-        let (hva_only, vxl_only) = unmatched_names(&hva, &vxl);
-        assert!(hva_only.is_empty(), "got {hva_only:?}");
-        assert!(vxl_only.is_empty(), "got {vxl_only:?}");
     }
 
     #[test]

@@ -214,7 +214,10 @@ impl DamageConsequences {
         // dirt pending, writes nothing (VERA-only, results unchanged); most
         // fire visits fire nothing.
         if self.carries_nothing()
-            && !commit_work_pending(world.overlay_grid.as_ref(), world.smudge_grid.as_ref())
+            && !commit_work_pending(
+                world.map.overlay_grid.as_ref(),
+                world.map.smudge_grid.as_ref(),
+            )
         {
             return DamageCommitReceipt::default();
         }
@@ -243,7 +246,7 @@ impl DamageConsequences {
                 world.session.binary_frame(),
                 &world.session.theater(),
                 rules,
-                world.resolved_terrain.as_ref(),
+                world.map.resolved_terrain.as_ref(),
                 &mut world.lighting_sources,
             );
         }
@@ -252,13 +255,13 @@ impl DamageConsequences {
             world.playfield_bounds(),
             &world.substrate.entities,
             &world.interner,
-            *world.object_placement_scope_depth,
-            &mut world.zone_grid,
-            &mut world.path_grid,
-            &mut world.structure_navigation_cells,
-            world.resolved_terrain.as_ref(),
-            world.bridge_state.as_ref(),
-            &mut world.overlay_grid,
+            world.object_placement_scope.depth(),
+            &mut world.map.zone_grid,
+            &mut world.map.path_grid,
+            &mut world.map.structure_navigation_cells,
+            world.map.resolved_terrain.as_ref(),
+            world.map.bridge_state.as_ref(),
+            &mut world.map.overlay_grid,
             &mut world.dirty_cells,
             rules,
             &terrain_navigation_changed_cells,
@@ -272,8 +275,8 @@ impl DamageConsequences {
             &mut world.lifecycle_test_events,
             &mut world.projectiles,
             &mut world.waves,
-            &world.resolved_terrain,
-            world.smudge_grid.as_ref(),
+            &world.map.resolved_terrain,
+            world.map.smudge_grid.as_ref(),
             &mut world.alpha_shapes,
             std::mem::take(&mut effects.voxel_debris),
             rules,
@@ -301,10 +304,10 @@ impl DamageConsequences {
                 &mut world.waves,
                 &mut world.houses,
                 &world.effect_anims,
-                &mut world.resolved_terrain,
-                &world.shared_cell_dummy,
-                &mut world.overlay_grid,
-                &mut world.smudge_grid,
+                &mut world.map.resolved_terrain,
+                &world.map.shared_cell_dummy,
+                &mut world.map.overlay_grid,
+                &mut world.map.smudge_grid,
                 &mut world.dirty_cells,
                 &mut world.alpha_shapes,
                 rules,
@@ -352,7 +355,7 @@ impl DamageConsequences {
         );
         debug_assert!(effects.smudge_spawn_requests.is_empty());
         if ordinary {
-            Simulation::flush_smudge_dirty(&mut world.smudge_grid, &mut world.dirty_cells);
+            Simulation::flush_smudge_dirty(&mut world.map.smudge_grid, &mut world.dirty_cells);
         }
         // Every commit tells the frame's end what it changed, as the receipt
         // tells a caller that threads it: a note's commit has no caller to
@@ -671,10 +674,10 @@ mod muzzle_anim_tests {
             &mut sim.projectiles,
             &mut sim.waves,
             &sim.effect_anims,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             &rules,
@@ -696,7 +699,7 @@ mod muzzle_anim_tests {
             crate::sim::anim_class::anim_absolute_coord(
                 &sim.substrate.entities,
                 &sim.substrate.anims,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 id
             ),
             Some(relative),
@@ -732,10 +735,10 @@ mod muzzle_anim_tests {
             &mut sim.projectiles,
             &mut sim.waves,
             &sim.effect_anims,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             &rules,

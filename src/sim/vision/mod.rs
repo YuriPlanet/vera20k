@@ -1430,14 +1430,6 @@ impl FogState {
         &self.sight_admissions
     }
 
-    /// Every source cache, for fixtures that edit one.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn sight_admissions_mut_for_test(
-        &mut self,
-    ) -> &mut BTreeMap<(u64, InternedId), SightAdmission> {
-        &mut self.sight_admissions
-    }
-
     /// Every alternate (`RevealToAll=`) admission, for fixtures that inspect
     /// them.
     #[cfg(any(test, feature = "test-support"))]
@@ -2735,34 +2727,6 @@ fn resolve_bounds(entities: &EntityStore, path_grid: Option<&PathGrid>) -> (u16,
         (max_x.saturating_add(1), max_y.saturating_add(1))
     } else {
         (0, 0)
-    }
-}
-
-// Geometry-only adapter for existing kernel fixtures; production owns mapping
-// events in the source/fire/Psychic writers above, never in this test adapter.
-#[cfg(any(test, feature = "test-support"))]
-fn reveal_radius_into(
-    vis: &mut OwnerVisibility,
-    rx: u16,
-    ry: u16,
-    range: u16,
-    height: i32,
-    by_height: bool,
-    height_grid: Option<CellLevels<'_>>,
-    width: u16,
-    grid_height: u16,
-) {
-    for (x, y) in collect_reveal_cells(
-        rx,
-        ry,
-        range,
-        height,
-        by_height,
-        height_grid,
-        (width, grid_height),
-        None,
-    ) {
-        vis.mark_sight(x, y);
     }
 }
 

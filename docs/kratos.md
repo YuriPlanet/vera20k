@@ -64,6 +64,29 @@ VERA resolves the offset for each shooter when calculating its projectile, muzzl
 animation and positioned report sound. Infantry sharing a type can stand and crawl
 independently. [Upstream stance and rank selection](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/TechnoType/CrawlingFLH.cpp#L17-L90)
 
+## Warhead payout
+
+`ShowMeTheMoney` on a `[WarheadType]` credits the attacking house every time that warhead's
+area damage runs, before any victim is chosen:
+
+```ini
+[MONEY]
+CellSpread=2
+ShowMeTheMoney=250
+```
+
+A negative value charges the house instead. The payout happens once per area damage, so a
+CellSpread explosion does not pay per victim. It needs an attacking house: an area damage
+without one pays nothing.
+
+Kratos runs it from its `MapClass::DamageArea` hook (`0x489280`, the payout at `0x489286`,
+[source](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Hooks/MapExtHook.cpp)): `VERA`
+reads the key into `WarheadType::show_me_the_money` and pays at the start of
+`world_receiver::collect_area_at`, the shared `0x489280` entry, so direct callers, damage
+transactions and a bullet's detonation all pay. The floating `+$` text is not ported: VERA
+has no damage-text owner, so `ShowMeTheMoneyDisplay` is not read and does not turn the
+switch on.
+
 ## Anti-air-only projectile
 
 `AAOnly=yes` on a `[ProjectileType]` section (the bullet) refuses every shot at a target that
@@ -155,6 +178,8 @@ The features ported here originate with:
 
 - Infantry firing offsets (`CrawlingFLH`) -
   **双杀步枪 (ChrisLv_CN)**, `src/Ext/TechnoType/CrawlingFLH.cpp` and `CrawlingFLHData.h`.
+- Warhead payout (`ShowMeTheMoney`) -
+  **双杀步枪 (ChrisLv_CN)**, `src/Hooks/MapExtHook.cpp`.
 - Anti-air-only projectiles (`AAOnly`) -
   **双杀步枪 (ChrisLv_CN)**, `src/Ext/TechnoType/Status/CanFireCheck.cpp`.
 - Weapon money gate (`NoMoneyNoTalk`) -
@@ -168,9 +193,9 @@ The features ported here originate with:
 The Rust ports are individual VERA20K contributions; GitHub usernames name the merged pull
 requests that carried each chain:
 
-- **1372704087** — the Kratos switch, the prone firing offset (`CrawlingFLH`), the
-  anti-air-only projectile (`AAOnly`), the weapon money gate (`NoMoneyNoTalk`) and frozen types
-  (`Wreck`).
+- **1372704087** — the Kratos switch, the prone firing offset (`CrawlingFLH`), the warhead
+  payout (`ShowMeTheMoney`), the anti-air-only projectile (`AAOnly`), the weapon money gate
+  (`NoMoneyNoTalk`) and frozen types (`Wreck`).
 
 简体中文：[Kratos 扩展支持](zh-CN/kratos.md) · [扩展支持与原作者](zh-CN/credits.md).
 

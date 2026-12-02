@@ -39,6 +39,7 @@ pub(super) fn prepare_powered_mover(
         );
         let owner = simulation.interner.get(owner_name).unwrap();
         let sites: Vec<_> = simulation
+            .map
             .resolved_terrain
             .as_ref()
             .expect("retail terrain")
@@ -64,8 +65,8 @@ pub(super) fn prepare_powered_mover(
                         &simulation.session,
                         &simulation.debug_tools,
                         &simulation.houses,
-                        simulation.resolved_terrain.as_ref(),
-                        simulation.overlay_grid.as_ref(),
+                        simulation.map.resolved_terrain.as_ref(),
+                        simulation.map.overlay_grid.as_ref(),
                         rules,
                         Some(resources.rules.overlay_registry()),
                         object,

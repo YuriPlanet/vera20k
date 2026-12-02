@@ -27,11 +27,13 @@ use crate::sim::radio::transmit;
 use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse};
 use crate::util::native_x87::{X87Chop53, distance_3d_leptons, sqrt_approx_f32};
 
-use super::{FrameEffects, Simulation};
+#[cfg(all(test, tests_sim_world_t_z))]
+use super::Simulation;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ExtModules;
 use crate::sim::ext_modules::module_claims;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
@@ -42,6 +44,7 @@ use crate::sim::production::ProductionState;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::house_base::house_unit_repair_stations;
 use std::ops::ControlFlow;
@@ -182,97 +185,127 @@ pub(crate) fn unit_mission_repair(
     ControlFlow::Continue(())
 }
 
-impl Simulation {
-    /// `UnitClass::AI`'s repair seek (`0x0073671F..0x00736817`), right after
-    /// its second Ready/Commence. On a frame whose counter is a multiple of
-    /// 16, a Unit on Guard (5) or AreaGuard (0xB) with nothing queued, whose
-    /// House no human controls (`0x0050B730`), below its type's Strength,
-    /// with no ArchiveTarget unless on AreaGuard, and neither `Harvester=`
-    /// (`+0xE0E`) nor `Weeder=` (`+0xE0F`), looks for a station
-    /// ([`Self::nearest_unit_repair_station`]). With one, it archives its
-    /// own Cell when it has no ArchiveTarget (`0x0070C610`), queues Enter
-    /// without commencing (vt+0x1E8(7, 0)), drops its Target (vt+0x3C8) and
-    /// takes the station as its destination (vt+0x480(station, 1)).
-    pub(crate) fn unit_ai_seek_repair(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        if self.session.binary_frame() & 0xF != 0 {
-            return;
-        }
-        let Some(unit) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let current = unit.mission.current();
-        let area_guard = current == MissionId::from_known(MissionType::AreaGuard);
-        if unit.category() != EntityCategory::Unit
-            || !(area_guard || current == MissionId::from_known(MissionType::Guard))
-            || self
-                .houses
-                .get(&unit.owner())
-                .is_none_or(|house| house.is_controlled_by_human(self.session.rule_policy()))
-            // A house whose `Forces` a Wasm module claims (RFC 0001 6i).
-            || module_claims(&self.houses, &self.ext_modules, unit.owner(), vera20k_wasm_ext::DOMAIN_FORCES)
-            || unit.mission.queued() != MissionId::NONE
-        {
-            return;
-        }
-        let Some(object) = self.object_type(unit.type_ref(), rules) else {
-            return;
-        };
-        if unit.health.current() >= object.strength
-            || (unit.archive_target().is_some() && !area_guard)
-            || object.harvester
-            || object.weeder
-        {
-            return;
-        }
-        let Some(station) = nearest_unit_repair_station(
-            &mut self.substrate,
-            &self.interner,
-            &self.terrain_objects,
-            &self.house_alliances,
-            &mut self.lifecycle_test_events,
-            &self.houses,
-            self.resolved_terrain.as_ref(),
-            &self.ares_tunnels,
-            self.session.binary_frame(),
-            id,
-            rules,
-        ) else {
-            return;
-        };
-        let Some(unit) = self.substrate.entities.get_mut(id) else {
-            return;
-        };
-        if unit.archive_target().is_none() {
-            let post = TargetKind::Cell(unit.position.rx(), unit.position.ry());
-            unit.set_archive_target(Some(post));
-        }
-        let now = self.session.binary_frame();
-        let _ = mission_queue_exact(
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &self.interner,
-            &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
-            id,
-            MissionId::from_known(MissionType::Enter),
-            0,
-            now,
-            &LiveReadyInputProvider { rules },
-        );
-        let _ = self.assign_target_represented(id, None, rules, effects);
-        let _ = self.assign_destination_represented(
-            id,
-            Some(NavTargetRef::object(station)),
-            rules,
-            effects,
-        );
+/// `UnitClass::AI`'s repair seek (`0x0073671F..0x00736817`), right after
+/// its second Ready/Commence. On a frame whose counter is a multiple of
+/// 16, a Unit on Guard (5) or AreaGuard (0xB) with nothing queued, whose
+/// House no human controls (`0x0050B730`), below its type's Strength,
+/// with no ArchiveTarget unless on AreaGuard, and neither `Harvester=`
+/// (`+0xE0E`) nor `Weeder=` (`+0xE0F`), looks for a station
+/// ([`Self::nearest_unit_repair_station`]). With one, it archives its
+/// own Cell when it has no ArchiveTarget (`0x0070C610`), queues Enter
+/// without commencing (vt+0x1E8(7, 0)), drops its Target (vt+0x3C8) and
+/// takes the station as its destination (vt+0x480(station, 1)).
+pub(crate) fn unit_ai_seek_repair(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_tunnels: &AresTunnels,
+    ext_modules: &ExtModules,
+    id: u64,
+    rules: &RuleSet,
+) {
+    if session.binary_frame() & 0xF != 0 {
+        return;
     }
+    let Some(unit) = substrate.entities.get(id) else {
+        return;
+    };
+    let current = unit.mission.current();
+    let area_guard = current == MissionId::from_known(MissionType::AreaGuard);
+    if unit.category() != EntityCategory::Unit
+        || !(area_guard || current == MissionId::from_known(MissionType::Guard))
+        || houses
+            .get(&unit.owner())
+            .is_none_or(|house| house.is_controlled_by_human(session.rule_policy()))
+        // A house whose `Forces` a Wasm module claims (RFC 0001 6i).
+        || module_claims(houses, ext_modules, unit.owner(), vera20k_wasm_ext::DOMAIN_FORCES)
+        || unit.mission.queued() != MissionId::NONE
+    {
+        return;
+    }
+    let Some(object) = interner.object_type(unit.type_ref(), rules) else {
+        return;
+    };
+    if unit.health.current() >= object.strength
+        || (unit.archive_target().is_some() && !area_guard)
+        || object.harvester
+        || object.weeder
+    {
+        return;
+    }
+    let Some(station) = nearest_unit_repair_station(
+        &mut *substrate,
+        interner,
+        terrain_objects,
+        alliances,
+        &mut *lifecycle_test_events,
+        houses,
+        map.resolved_terrain.as_ref(),
+        ares_tunnels,
+        session.binary_frame(),
+        id,
+        rules,
+    ) else {
+        return;
+    };
+    let Some(unit) = substrate.entities.get_mut(id) else {
+        return;
+    };
+    if unit.archive_target().is_none() {
+        let post = TargetKind::Cell(unit.position.rx(), unit.position.ry());
+        unit.set_archive_target(Some(post));
+    }
+    let now = session.binary_frame();
+    let _ = mission_queue_exact(
+        &substrate.occupancy,
+        &mut substrate.entities,
+        interner,
+        houses,
+        map.resolved_terrain.as_ref(),
+        session.binary_frame(),
+        id,
+        MissionId::from_known(MissionType::Enter),
+        0,
+        now,
+        &LiveReadyInputProvider { rules },
+    );
+    let _ = crate::sim::mission::authority::leave_target_represented(
+        &substrate.entities,
+        &mut substrate.call_follow_ups,
+        &substrate.voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        id,
+        None,
+        rules,
+        false,
+    );
+    let _ = crate::sim::mission::authority::leave_destination_represented(
+        &substrate.entities,
+        &mut substrate.call_follow_ups,
+        &substrate.voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        id,
+        Some(NavTargetRef::object(station)),
+        rules,
+        false,
+    );
 }
 
 /// `0x00455DD0`: of the House's UnitRepair stations

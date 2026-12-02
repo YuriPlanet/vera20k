@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 fn export_scene(scene: &HeadlessScenario, phase: &str) {
     let sim = scene.sim();
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     let cells: Vec<Value> = (51..=67)
         .flat_map(|y| (111..=120).map(move |x| (x, y)))
         .filter_map(|(x, y)| {
@@ -45,7 +45,7 @@ fn export_scene(scene: &HeadlessScenario, phase: &str) {
         "native_size":[scene.map.header.width,scene.map.header.height],
         "local_size":[scene.map.header.local_left,scene.map.header.local_top,scene.map.header.local_width,scene.map.header.local_height],
         "navigation":super::bridge_test_evidence::navigation_snapshot(
-            sim.zone_grid.as_ref(), sim.resolved_terrain.as_ref(), sim.bridge_state.as_ref(), sim.overlay_grid.as_ref(), sim.session.binary_frame(), sim.session.tick(), phase, (51..=67).flat_map(|y| (111..=120).map(move |x| (x,y))),
+            sim.map.zone_grid.as_ref(), sim.map.resolved_terrain.as_ref(), sim.map.bridge_state.as_ref(), sim.map.overlay_grid.as_ref(), sim.session.binary_frame(), sim.session.tick(), phase, (51..=67).flat_map(|y| (111..=120).map(move |x| (x,y))),
         ),
         "cells":cells,"entities":entities,
         "rng":{"main":sim.main_rng,"scenario":sim.scenario_rng,"mapgen":sim.mapgen_rng},
@@ -64,11 +64,12 @@ fn export_scene(scene: &HeadlessScenario, phase: &str) {
 #[ignore = "requires the physical Shrapnel map and retail SNOW theater assets"]
 fn retail_shrapnel_engineer_repairs_authored_water_gap() {
     let mut scene = loaded_shrapnel();
-    let pristine = scene.sim().resolved_terrain.as_ref().unwrap().clone();
+    let pristine = scene.sim().map.resolved_terrain.as_ref().unwrap().clone();
     export_scene(&scene, "loaded");
     for x in 114..=116 {
         let cell = scene
             .sim()
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -77,6 +78,7 @@ fn retail_shrapnel_engineer_repairs_authored_water_gap() {
         assert_eq!(
             scene
                 .sim()
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -152,6 +154,7 @@ fn retail_shrapnel_engineer_repairs_authored_water_gap() {
     for x in 114..=116 {
         let cell = scene
             .sim()
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -160,6 +163,7 @@ fn retail_shrapnel_engineer_repairs_authored_water_gap() {
         assert!(
             scene
                 .sim()
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -201,6 +205,7 @@ fn retail_shrapnel_engineer_repairs_authored_water_gap() {
         for x in 114..=116 {
             let cell = scene
                 .sim()
+                .map
                 .resolved_terrain
                 .as_ref()
                 .unwrap()
@@ -327,7 +332,7 @@ fn retail_shrapnel_repair_reaches_moving_water_neighbor() {
         .unwrap() as i32;
 
     let mut scene = loaded_shrapnel();
-    let pristine = scene.sim().resolved_terrain.as_ref().unwrap().clone();
+    let pristine = scene.sim().map.resolved_terrain.as_ref().unwrap().clone();
     let runtime = &mut scene.runtime;
     let owner = runtime.simulation.session.current_house().unwrap();
     let owner_name = runtime.simulation.resolve(owner).to_owned();
@@ -814,7 +819,8 @@ fn assert_retained_naval_ship(
         native["owner_losses"].as_u64().unwrap() as u32
     );
     assert_eq!(
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_ref()
             .unwrap()
             .cell(113, 59)

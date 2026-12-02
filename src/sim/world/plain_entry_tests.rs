@@ -57,7 +57,8 @@ fn fixture() -> (Simulation, RuleSet) {
 }
 
 fn cell(sim: &Simulation, coord: (i16, i16)) -> NativeCellIdentity {
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_ref()
         .unwrap()
         .native_cell_identity(coord)
@@ -67,7 +68,8 @@ fn terrain_cell(
     sim: &mut Simulation,
     (x, y): (i16, i16),
 ) -> &mut crate::map::resolved_terrain::ResolvedTerrainCell {
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .cell_mut_for_test(x as u16, y as u16)
@@ -77,7 +79,7 @@ fn terrain_cell(
 /// A tube at `at`, rebuilding the terrain with it.
 fn tube_at(sim: &mut Simulation, at: (i16, i16)) {
     use crate::map::tube_facts::{TubeFact, TubeId, TubeSource};
-    let mut cells = sim.resolved_terrain.take().unwrap().cells().to_vec();
+    let mut cells = sim.map.resolved_terrain.take().unwrap().cells().to_vec();
     let at = (at.0 as u16, at.1 as u16);
     cells
         .iter_mut()
@@ -91,7 +93,7 @@ fn tube_at(sim: &mut Simulation, at: (i16, i16)) {
         path_steps: Vec::new(),
         source: TubeSource::ExplicitMap,
     };
-    *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells_with_tubes(
+    *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells_with_tubes(
         33,
         33,
         cells,
@@ -108,7 +110,7 @@ fn step_to(
     target: (i16, i16),
     args: InfantryEntryArgs,
 ) -> (Option<u8>, Result<u8, String>) {
-    let kept = EntryFacts::fitted(&sim.substrate.entities, sim.resolved_terrain.as_ref());
+    let kept = EntryFacts::fitted(&sim.substrate.entities, sim.map.resolved_terrain.as_ref());
     let batched = foot_entry_receiver(
         sim.playfield_bounds(),
         sim.object_placement_scope_depth(),
@@ -123,8 +125,8 @@ fn step_to(
         &sim.house_alliances,
         &sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_firestorm,
         id,
         rules,
@@ -145,8 +147,8 @@ fn step_to(
         &sim.house_alliances,
         &sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_firestorm,
         id,
         rules,
@@ -185,7 +187,7 @@ fn east(sim: &Simulation, height: i32) -> InfantryEntryArgs {
 fn a_plain_step_answers_as_the_full_body() {
     let (mut sim, rules) = fixture();
     // An interior target, whose backstep is found by its index.
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     assert!(
         terrain
             .interior_cells()
@@ -200,7 +202,8 @@ fn a_plain_step_answers_as_the_full_body() {
         assert_eq!(answered(&sim, id, 0), 0);
     }
     // An overlay that is neither wall nor crate (O5 is plain Clear land).
-    sim.overlay_grid
+    sim.map
+        .overlay_grid
         .as_mut()
         .unwrap()
         .place_overlay(16, 15, 5, 0);
@@ -267,7 +270,8 @@ fn a_step_needing_more_than_the_land_row_takes_the_full_body() {
     );
     skipped(
         &|sim| {
-            sim.overlay_grid
+            sim.map
+                .overlay_grid
                 .as_mut()
                 .unwrap()
                 .place_overlay(16, 15, 2, 0);
@@ -277,7 +281,8 @@ fn a_step_needing_more_than_the_land_row_takes_the_full_body() {
     // A crate.
     skipped(
         &|sim| {
-            sim.overlay_grid
+            sim.map
+                .overlay_grid
                 .as_mut()
                 .unwrap()
                 .place_overlay(16, 15, 4, 0);
@@ -324,7 +329,7 @@ fn a_step_needing_more_than_the_land_row_takes_the_full_body() {
 #[test]
 fn a_boundary_a_restricted_unit_or_an_unknown_speed_takes_the_full_body() {
     let (sim, rules) = fixture();
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     let query = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
     let outside = (0..33)
         .flat_map(|y| (1..33).map(move |x| (x, y)))

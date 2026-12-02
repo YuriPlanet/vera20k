@@ -116,22 +116,27 @@ fn stock_world(rules: &RuleSet, input: &Value) -> Simulation {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         terrain,
     );
-    *sim.bridge_state = Some(state);
-    *sim.overlay_grid = Some(grid);
+    *sim.map.bridge_state = Some(state);
+    *sim.map.overlay_grid = Some(grid);
     sim
 }
 
 fn snapshot(sim: &Simulation, coord: (u16, u16)) -> Value {
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     let cell = terrain.cell(coord.0, coord.1).unwrap();
-    let live = sim.overlay_grid.as_ref().unwrap().cell(coord.0, coord.1);
+    let live = sim
+        .map
+        .overlay_grid
+        .as_ref()
+        .unwrap()
+        .cell(coord.0, coord.1);
     json!({"coord": coord, "flags": cell.bridge_facts.raw_flags,
         "state": live.overlay_data,
         "overlay": live.overlay_id.map_or(-1, i32::from),
@@ -165,7 +170,8 @@ fn bridge_rim_stock_damage_events_match_original_body_perpendicular_and_cleanup(
             damage.impact_z_leptons = 416
                 + 104
                     * i32::from(
-                        sim.resolved_terrain
+                        sim.map
+                            .resolved_terrain
                             .as_ref()
                             .unwrap()
                             .cell(coord.0, coord.1)
@@ -218,13 +224,14 @@ fn bridge_rim_stock_damage_events_match_original_body_perpendicular_and_cleanup(
                 let coord: (u16, u16) =
                     serde_json::from_value(change["after"]["coord"].clone()).unwrap();
                 let terrain = sim
+                    .map
                     .resolved_terrain
                     .as_ref()
                     .unwrap()
                     .cell(coord.0, coord.1)
                     .unwrap();
                 assert_eq!(
-                    *sim.dynamic_terrain_cells.get(&coord).unwrap(),
+                    *sim.map.dynamic_terrain_cells.get(&coord).unwrap(),
                     DynamicTerrainCellState::capture(terrain)
                 );
                 if change["before"]["flags"].as_u64().unwrap() & 0x100 != 0
@@ -239,7 +246,8 @@ fn bridge_rim_stock_damage_events_match_original_body_perpendicular_and_cleanup(
                             .bridge_walkable
                     );
                     assert!(
-                        !sim.resolved_terrain
+                        !sim.map
+                            .resolved_terrain
                             .as_ref()
                             .unwrap()
                             .cell(coord.0, coord.1)
@@ -261,7 +269,7 @@ fn bridge_rim_middle_section_fallout_and_restored_navigation() {
     .unwrap();
     let rules = rules();
     let mut sim = stock_world(&rules, &input);
-    let pristine = sim.resolved_terrain.as_ref().unwrap().clone();
+    let pristine = sim.map.resolved_terrain.as_ref().unwrap().clone();
     let victim = sim
         .construct_object_limbo_at_height(
             "MTNK",
@@ -294,7 +302,8 @@ fn bridge_rim_middle_section_fallout_and_restored_navigation() {
         damage.impact_z_leptons = 416
             + 104
                 * i32::from(
-                    sim.resolved_terrain
+                    sim.map
+                        .resolved_terrain
                         .as_ref()
                         .unwrap()
                         .cell(coord.0, coord.1)
@@ -326,8 +335,8 @@ fn bridge_rim_middle_section_fallout_and_restored_navigation() {
     rebuild_caches_after_load(
         &mut restored.interner,
         &restored.terrain_objects,
-        &mut restored.resolved_terrain,
-        &restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &restored.map.shared_cell_dummy,
         &mut restored.bridge_explosions,
         &mut restored.metallic_debris,
         &mut restored.terrain_speed_config,
@@ -355,6 +364,7 @@ fn bridge_rim_middle_section_fallout_and_restored_navigation() {
             );
             assert!(
                 !restored
+                    .map
                     .resolved_terrain
                     .as_ref()
                     .unwrap()
@@ -365,9 +375,13 @@ fn bridge_rim_middle_section_fallout_and_restored_navigation() {
             );
         }
     }
-    assert_eq!(*sim.dynamic_terrain_cells, *restored.dynamic_terrain_cells);
+    assert_eq!(
+        *sim.map.dynamic_terrain_cells,
+        *restored.map.dynamic_terrain_cells
+    );
     assert!(
         restored
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -422,7 +436,7 @@ fn install_event31_cell_tags(sim: &mut Simulation, rules: &RuleSet, tags: &[(u16
     install_authored_cell_trigger_tags(
         &sim.session,
         &mut sim.scenario_rng,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         &mut sim.trigger_runtime,
         &map,
     );
@@ -442,7 +456,8 @@ fn rim_hit_raises(sim: &mut Simulation, rules: &RuleSet, coord: (u16, u16)) -> V
     damage.impact_z_leptons = 416
         + 104
             * i32::from(
-                sim.resolved_terrain
+                sim.map
+                    .resolved_terrain
                     .as_ref()
                     .unwrap()
                     .cell(coord.0, coord.1)
@@ -510,6 +525,7 @@ fn bridge_rim_collapse_raises_event31_on_each_tagged_span_cell() {
     );
     let tag_at = |sim: &Simulation, cell| {
         let identity = sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()

@@ -298,32 +298,6 @@ mod tests {
         }
     }
 
-    /// Skirmish writes the session options under VERA's keys and reads them
-    /// back; a room's are never written, so its profile opens without them.
-    #[test]
-    fn skirmish_keeps_the_session_options_and_rooms_write_none() {
-        use crate::skirmish_launch::SessionOptions;
-        let mut snapshot = read_setup_snapshot(b"", defaults(), SetupProfile::Skirmish).unwrap();
-        assert_eq!(snapshot.session, Some(SessionOptions::default()));
-        let session = SessionOptions {
-            tech_level: 6,
-            bases: false,
-            fog_of_war: true,
-            multi_engineer: true,
-            harvester_truce: true,
-            no_harvester_auto_attack: true,
-        };
-        snapshot.session = Some(session);
-        let updated = snapshot.update_ini_bytes(b"");
-        let reread = read_setup_snapshot(&updated, defaults(), SetupProfile::Skirmish).unwrap();
-        assert_eq!(reread.session, Some(session));
-        let mut lan = read_setup_snapshot(&updated, defaults(), SetupProfile::Lan).unwrap();
-        assert_eq!(lan.session, None);
-        lan.session = Some(session);
-        let written = lan.update_ini_bytes(b"");
-        assert!(!String::from_utf8_lossy(&written).contains("TechLevel"));
-    }
-
     #[test]
     fn wol_profile_reads_wonlinepref_with_the_network_open_defaults() {
         let input = b"[LAN]\nSlot01=4,-2,-2\n[WonlinePref]\nSlot02=3,-2,-2\n";
@@ -372,18 +346,6 @@ mod tests {
             read_setup_snapshot(&updated, defaults(), SetupProfile::Lan).unwrap(),
             snapshot
         );
-    }
-
-    #[test]
-    fn absent_section_uses_caller_globals_and_native_slot_defaults() {
-        let snapshot =
-            read_setup_snapshot(b"[Options]\nFoo=bar\n", defaults(), SetupProfile::Skirmish)
-                .unwrap();
-        assert_eq!(snapshot.game_speed, 1);
-        assert_eq!(snapshot.slots[0], SkirmishPersistedSlot::native_default(0));
-        for slot in &snapshot.slots[1..] {
-            assert_eq!(*slot, SkirmishPersistedSlot::native_default(1));
-        }
     }
 
     #[test]

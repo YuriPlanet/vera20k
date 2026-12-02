@@ -448,12 +448,12 @@ mod tests {
         ));
         let target = TargetKind::Cell(40, 41);
         assert_eq!(
-            target.projectile_target(&sim.terrain_objects, sim.resolved_terrain.as_ref()),
+            target.projectile_target(&sim.terrain_objects, sim.map.resolved_terrain.as_ref()),
             ProjectileTarget::DummyCell
         );
         assert_eq!(
             TargetKind::Cell(3, 4)
-                .projectile_target(&sim.terrain_objects, sim.resolved_terrain.as_ref()),
+                .projectile_target(&sim.terrain_objects, sim.map.resolved_terrain.as_ref()),
             ProjectileTarget::Cell { rx: 3, ry: 4 }
         );
 
@@ -463,12 +463,12 @@ mod tests {
             crate::sim::world::resolve_event_token(
                 &sim.substrate.entities,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 Some(target)
             ),
             Some(target)
         );
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         assert_eq!(terrain.shared_cell_dummy().snapshot().coord, (40, 41));
         // Another lookup restamps it; every TarCom read follows, as native's
         // pointer reads do.
@@ -480,7 +480,7 @@ mod tests {
                 &target,
                 &sim.substrate.entities,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref()
+                sim.map.resolved_terrain.as_ref()
             )
             .map(|(rx, ry, ..)| (rx, ry)),
             Some((45, 46))

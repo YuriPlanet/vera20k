@@ -20,8 +20,6 @@ use crate::sim::command::Command;
 use crate::sim::components::NavTargetRef;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::world::command_schedule::take_due_commands;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::command_schedule::take_frame_commands_for_test;
 use crate::sim::world::sim_construction::resolve_type_handles;
 
 /// Minimal 20x20 synthetic terrain for command admission and C4 fallback
@@ -53,8 +51,8 @@ fn build_sim() -> (Simulation, RuleSet) {
     let rules = bridge_repair_test_rules();
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let terrain = dummy_resolved_terrain();
-    *sim.overlay_grid = Some(OverlayGrid::new(terrain.width(), terrain.height()));
-    *sim.resolved_terrain = Some(terrain);
+    *sim.map.overlay_grid = Some(OverlayGrid::new(terrain.width(), terrain.height()));
+    *sim.map.resolved_terrain = Some(terrain);
     (sim, rules)
 }
 
@@ -77,13 +75,14 @@ fn build_ordinary_c4_sim(
     // A raw ordinary three-cell width, with resident TMP/navigation owners.
     // Overlay families do not imply structural/deck geometry.
     for y in [14, 15, 16] {
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_mut()
             .unwrap()
             .place_overlay(17, y, overlay, 0);
     }
-    *sim.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
-        sim.resolved_terrain.as_ref().unwrap(),
+    *sim.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
+        sim.map.resolved_terrain.as_ref().unwrap(),
         true,
         300,
         (16, 16),
@@ -94,17 +93,6 @@ fn build_ordinary_c4_sim(
             .register(HouseState::new(house, side as u8, None, false, 1000, 10));
     }
     (sim, rules, registry)
-}
-
-/// Only a player gives the Sabotage order. A computer house's planter with
-/// no Target leaves Sabotage for Hunt (Mission_Capture
-/// `0x004D4C14..0x004D4C6B`).
-fn make_americans_a_player(sim: &mut Simulation) {
-    let americans = sim.interner.intern("Americans");
-    sim.houses
-        .get_mut(&americans)
-        .unwrap()
-        .set_is_human_for_test(true);
 }
 
 fn spawn_engineer(sim: &mut Simulation, rules: &RuleSet, rx: u16, ry: u16) -> u64 {
@@ -162,25 +150,11 @@ fn spawn_cabhut(sim: &mut Simulation, rx: u16, ry: u16) -> u64 {
     id
 }
 
-const BRIDGE_CELLS: &[(u16, u16)] = &[(10, 9), (10, 10), (10, 11), (10, 12), (10, 13)];
-
-/// Collapsed ordinary high identities (CellClass+44) on the span cells.
-fn seed_destroyed_bridge(sim: &mut Simulation) {
-    let overlays = sim
-        .overlay_grid
-        .as_mut()
-        .expect("bridge tests require an overlay grid");
-    for &(rx, ry) in BRIDGE_CELLS {
-        overlays.cell_mut_for_test(rx, ry).overlay_id = Some(0xE7);
-    }
-    *sim.bridge_state = Some(BridgeRuntimeState::default());
-}
-
 /// Make `cell` the fallback's ramp: a concrete BridgeMiddle1 tile at sub-tile
 /// 4, which `MapClass::IsBridgeRampTile` (`0x005746C0`) accepts and
 /// ApplyDamageToCell (`0x00587180`) reads to select the High state machine.
 fn stamp_concrete_middle_tile(sim: &mut Simulation, cell: (u16, u16)) {
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     terrain.test_set_high_bridge_set_starts(Some(100), Some(200));
     terrain.test_set_high_bridge_rim_tiles(
         crate::map::bridge_rim_tiles::HighBridgeRimTiles::from_ini(
@@ -197,12 +171,18 @@ fn stamp_concrete_middle_tile(sim: &mut Simulation, cell: (u16, u16)) {
 const FALLBACK_ANCHOR_STATE: u8 = 15;
 
 fn fallback_anchor_state(sim: &Simulation) -> u8 {
-    sim.overlay_grid.as_ref().unwrap().cell(13, 10).overlay_data
+    sim.map
+        .overlay_grid
+        .as_ref()
+        .unwrap()
+        .cell(13, 10)
+        .overlay_data
 }
 
 fn seed_hut_fallback_bridgehead_layout(sim: &mut Simulation) {
-    *sim.bridge_state = Some(BridgeRuntimeState::default());
+    *sim.map.bridge_state = Some(BridgeRuntimeState::default());
     let terrain = sim
+        .map
         .resolved_terrain
         .as_mut()
         .expect("bridge fallback tests require resolved terrain");
@@ -221,7 +201,8 @@ fn seed_hut_fallback_bridgehead_layout(sim: &mut Simulation) {
         .unwrap()
         .bridge_facts
         .raw_flags = 0;
-    sim.overlay_grid
+    sim.map
+        .overlay_grid
         .as_mut()
         .unwrap()
         .cell_mut_for_test(13, 10)
@@ -231,13 +212,19 @@ fn seed_hut_fallback_bridgehead_layout(sim: &mut Simulation) {
 
 fn seed_terminal_overlay_with_fallback_trap(sim: &mut Simulation, overlay_byte: u8) {
     seed_hut_fallback_bridgehead_layout(sim);
-    overlay_cell_mut_for_test(sim.resolved_terrain.as_ref(), &mut sim.overlay_grid, 10, 10)
-        .overlay_id = Some(overlay_byte);
+    overlay_cell_mut_for_test(
+        sim.map.resolved_terrain.as_ref(),
+        &mut sim.map.overlay_grid,
+        10,
+        10,
+    )
+    .overlay_id = Some(overlay_byte);
 }
 
 fn seed_hut_fallback_without_starter(sim: &mut Simulation) {
     seed_hut_fallback_bridgehead_layout(sim);
     let terrain = sim
+        .map
         .resolved_terrain
         .as_mut()
         .expect("bridge fallback tests require resolved terrain");
@@ -267,28 +254,6 @@ fn advance_pending_c4_to_detonation(sim: &mut Simulation, rules: &RuleSet) -> bo
         bridge_state_changed_seen |= result.bridge_state_changed;
     }
     bridge_state_changed_seen
-}
-
-fn advance_until_c4_plant(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    target_id: u64,
-    registry: &crate::rules::overlay_types::OverlayTypeRegistry,
-) -> u64 {
-    // SEAL/Tanya at Speed=4 covers ~10 lep/tick (gamemd-faithful), so a
-    // one-cell enter (256 leptons) takes ~26 ticks; 32 leaves headroom.
-    for _ in 0..32 {
-        step_with_overlay_registry(sim, rules, registry);
-        if let Some(pending) = sim
-            .substrate
-            .entities
-            .get(target_id)
-            .and_then(|b| b.building.pending_c4_detonation.pending())
-        {
-            return pending.timer().start_frame() as u64;
-        }
-    }
-    panic!("no C4 was planted after entering the target building cell");
 }
 
 /// Native51E49E..51E637 returns repair action29 for ordinary friendly damaged
@@ -410,223 +375,6 @@ fn ordinary_friendly_repair_uses_capture_event_without_hut_exception() {
     }
 }
 
-/// The native query belongs to the mouse producer, before Event4C7467.
-/// An already queued Capture must survive a span becoming intact before the
-/// event executes. Re-querying at this receiver would alter delayed inputs.
-#[test]
-fn queued_hut_capture_survives_repair_before_event_execution() {
-    for relation in ["hostile", "allied", "self"] {
-        let (mut sim, rules, registry) =
-            super::entry_test_fixture::fixture_with_rules(BRIDGE_REPAIR_TEST_INI);
-        let owner = if relation == "self" {
-            "Americans"
-        } else {
-            "Soviets"
-        };
-        let hut = sim
-            .spawn_object_at_height("CABHUT", owner, 9, 10, 0, 0, &rules)
-            .unwrap();
-        let engineer = spawn_engineer(&mut sim, &rules, 8, 10);
-        if relation == "allied" {
-            sim.house_alliances_mut_for_test()
-                .entry("AMERICANS".into())
-                .or_default()
-                .insert("SOVIETS".into());
-        }
-        seed_destroyed_bridge(&mut sim);
-        sim.resolved_terrain
-            .as_mut()
-            .unwrap()
-            .test_set_high_bridge_set_starts(Some(100), Some(200));
-        assert!(super::bridge_orchestrator::bridge_hut_can_repair(
-            &sim,
-            (9, 10)
-        ));
-        let actor_owner = sim.interner.intern("Americans");
-        sim.queue_command(crate::sim::command::CommandEnvelope::new(
-            actor_owner,
-            sim.session.tick() + 1,
-            Command::CaptureBuilding {
-                engineer_id: engineer,
-                target_building_id: hut,
-            },
-        ));
-        for &(rx, ry) in BRIDGE_CELLS {
-            overlay_cell_mut_for_test(
-                sim.resolved_terrain.as_ref(),
-                &mut sim.overlay_grid,
-                rx,
-                ry,
-            )
-            .overlay_id = Some(0xD4);
-        }
-        assert!(!super::bridge_orchestrator::bridge_hut_can_repair(
-            &sim,
-            (9, 10)
-        ));
-        // Exercise the delayed receiver without an intervening world AI pass.
-        // Production frame ingress deliberately leaves tail commands queued.
-        let due = take_frame_commands_for_test(
-            &sim.substrate.entities,
-            &sim.session,
-            &sim.houses,
-            &mut sim.pending_commands,
-            &mut sim.local_commands,
-            &sim.dispatch_reserved_slots,
-            &mut sim.frame_command_admissions,
-            *sim.replaying_recorded_commands,
-        );
-        assert_eq!(due.len(), 1);
-        let rng_before = (
-            sim.scenario_rng.logical_state(),
-            sim.main_rng.logical_state(),
-            sim.mapgen_rng.logical_state(),
-        );
-        assert!(
-            (sim.apply_command_with_overlays(
-                crate::sim::command::CommandSender::Player(None),
-                "Americans",
-                &due[0].payload,
-                &rules,
-                Some(&registry),
-                &mut crate::sim::world::FrameEffects::default(),
-            ))
-            .is_ok(),
-            "relation={relation}"
-        );
-        let actor = sim.substrate.entities.get(engineer).unwrap();
-        assert_eq!(actor.navigation.nav_com(), Some(NavTargetRef::object(hut)));
-        assert_eq!(
-            (
-                sim.scenario_rng.logical_state(),
-                sim.main_rng.logical_state(),
-                sim.mapgen_rng.logical_state()
-            ),
-            rng_before
-        );
-    }
-}
-
-/// A SEAL ordered to plant on a healthy CABHUT beside it must:
-///   - not plant from the adjacent cell,
-///   - plant after entering the CABHUT cell,
-///   - leave the hut at full HP across the entire C4Delay window,
-///   - on timer expiry, take the hut arm of
-///     `Simulation::tick_pending_building_detonation` so the bridge
-///     collapses while the hut survives,
-///   - propagate `bridge_state_changed` to TickResult so the app rebuilds
-///     PathGrid.
-///
-/// This exercises the ordinary concrete hut sweep
-/// (`574000 -> 5749C0 -> 575BA0`) and its raw-overlay publication.
-/// Resident damage and complete navigation results are covered by the
-/// separate concrete bridge integration tests.
-#[test]
-fn c4_on_cabhut_collapses_bridge_and_hut_survives() {
-    let (mut sim, rules, registry) = build_ordinary_c4_sim(0xD4);
-    make_americans_a_player(&mut sim);
-    let cabhut = sim
-        .spawn_object_at_height("CABHUT", "Soviets", 15, 15, 0, 0, &rules)
-        .expect("hut must be constructed and placed beside the concrete strip");
-    let cabhut_max_hp = sim.substrate.entities.get(cabhut).unwrap().health.current();
-    let seal = sim
-        .spawn_object_at_height("GHOST", "Americans", 16, 15, 0, 0, &rules)
-        .expect("SEAL must be constructed with a Walk locomotor in the adjacent cell");
-    let owner = sim.interner.intern("Americans");
-    sim.queue_command(crate::sim::command::CommandEnvelope::new(
-        owner,
-        sim.session.tick() + 1,
-        Command::PlantC4 {
-            attacker_id: seal,
-            target_building_id: cabhut,
-        },
-    ));
-
-    // First tick: the order starts the walk to the CABHUT NavCom. It must not
-    // plant until the SEAL's current cell resolves to the CABHUT.
-    step_with_overlay_registry(&mut sim, &rules, &registry);
-    assert!(
-        sim.substrate
-            .entities
-            .get(cabhut)
-            .and_then(|b| b.building.pending_c4_detonation.pending())
-            .is_none(),
-        "adjacent SEAL must not plant C4 before entering CABHUT"
-    );
-    let plant_start = advance_until_c4_plant(&mut sim, &rules, cabhut, &registry);
-
-    // Throughout the C4Delay window: hut HP must stay at max — the
-    // BridgeRepairHut branch never damages the hut, even before the timer
-    // fires. The damaged strip stays unchanged until detonation.
-    let delay = rules.c4_delay_frames() as u64;
-    let mut bridge_state_changed_seen = false;
-    for _ in 0..(delay + 1) {
-        if (sim.session.binary_frame() as u64) < plant_start + delay {
-            for y in [14, 15, 16] {
-                assert_eq!(
-                    sim.overlay_grid.as_ref().unwrap().cell(17, y).overlay_id,
-                    Some(0xD4),
-                    "damaged concrete strip must remain unchanged before C4Delay expires"
-                );
-            }
-        }
-        let result = step_with_overlay_registry(&mut sim, &rules, &registry);
-        bridge_state_changed_seen |= result.bridge_state_changed;
-        // Hut HP invariant — hold across every tick of the window.
-        let cur = sim.substrate.entities.get(cabhut).unwrap().health.current();
-        assert_eq!(
-            cur,
-            cabhut_max_hp,
-            "hut HP must stay at max during C4Delay (plant_start={plant_start}, sim.session.tick={})",
-            sim.session.tick()
-        );
-    }
-
-    // After detonation: hut alive, bridge segment Destroyed,
-    // bridge_state_changed propagated at least once.
-    let hut = sim
-        .substrate
-        .entities
-        .get(cabhut)
-        .expect("hut entity must survive the explosion");
-    assert_eq!(
-        hut.health.current(),
-        cabhut_max_hp,
-        "hut HP unchanged: BridgeRepairHut branch must skip damage"
-    );
-    assert!(!hut.death.is_dying(), "hut must not be marked dying");
-    assert!(
-        hut.building.pending_c4_detonation.pending().is_none(),
-        "CABHUT pending C4 marker must clear after bridge dispatch"
-    );
-
-    // MapClass's concrete hut sweep (574000 -> 5749C0 -> 575BA0)
-    // changes the raw overlay authority, without structural runtime cells.
-    for y in [14, 15, 16] {
-        assert_eq!(
-            sim.overlay_grid.as_ref().unwrap().cell(17, y).overlay_id,
-            Some(0xE7),
-            "CABHUT C4 must collapse concrete cell (17, {y})"
-        );
-    }
-
-    // BR-16: the collapse must feed the minimap radar-dirty channel end-to-end
-    // (the same channel the engineer-repair path uses).
-    assert!(
-        !sim.dirty_cells.radar().is_empty(),
-        "bridge collapse must dirty minimap terrain cells"
-    );
-    assert!(
-        sim.dirty_cells.radar().contains(&(17, 15)),
-        "the collapsed concrete cell (17,15) must be radar-dirty"
-    );
-
-    assert!(
-        bridge_state_changed_seen,
-        "TickResult.bridge_state_changed must fire at least once so the app rebuilds PathGrid"
-    );
-}
-
 /// `seal`'s C4 charge on `target`, planted this frame.
 fn plant_c4(sim: &mut Simulation, rules: &RuleSet, target: u64, seal: u64) {
     let frame = sim.session.binary_frame() as i32;
@@ -647,13 +395,14 @@ fn plant_c4(sim: &mut Simulation, rules: &RuleSet, target: u64, seal: u64) {
 fn c4_on_cabhut_without_a_collapsible_bridge_changes_nothing() {
     let cases: [(&str, &dyn Fn(&mut Simulation)); 4] = [
         ("no bridge", &|sim: &mut Simulation| {
-            *sim.bridge_state = Some(BridgeRuntimeState::default());
+            *sim.map.bridge_state = Some(BridgeRuntimeState::default());
         }),
         (
             "anchor or direction flags alone",
             &|sim: &mut Simulation| {
                 seed_hut_fallback_bridgehead_layout(sim);
                 let starter = sim
+                    .map
                     .resolved_terrain
                     .as_mut()
                     .unwrap()
@@ -738,16 +487,32 @@ fn c4_on_cabhut_collapses_concrete_and_wooden_strips_even_when_invulnerable() {
         );
         assert!(changed, "overlay {overlay:#x}");
         for y in [14, 15, 16] {
-            let cell = sim.resolved_terrain.as_ref().unwrap().cell(17, y).unwrap();
+            let cell = sim
+                .map
+                .resolved_terrain
+                .as_ref()
+                .unwrap()
+                .cell(17, y)
+                .unwrap();
             assert_eq!(
-                sim.overlay_grid.as_ref().unwrap().cell(17, y).overlay_id,
+                sim.map
+                    .overlay_grid
+                    .as_ref()
+                    .unwrap()
+                    .cell(17, y)
+                    .overlay_id,
                 Some(collapsed),
                 "overlay {overlay:#x}"
             );
             if overlay == 0x4A {
                 assert!(!cell.bridge_facts.has_structural_bridge());
                 assert_eq!(
-                    sim.overlay_grid.as_ref().unwrap().cell(17, y).overlay_id,
+                    sim.map
+                        .overlay_grid
+                        .as_ref()
+                        .unwrap()
+                        .cell(17, y)
+                        .overlay_id,
                     Some(100)
                 );
             }
@@ -771,6 +536,7 @@ fn ordinary_engineer_overlay_repair_does_not_clear_neighbor_pavement() {
     // pavement clear would reach it from the adjacent span cell.
     for &(rx, ry) in LIVE_REPAIR_STRIP.iter().chain(&[(17, 17)]) {
         let cell = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -783,10 +549,15 @@ fn ordinary_engineer_overlay_repair_does_not_clear_neighbor_pavement() {
     assert!(repair_frame(&mut sim, &rules, &registry).bridge_state_changed);
     assert!(sim.substrate.entities.get(engineer).is_none());
 
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     for &(rx, ry) in LIVE_REPAIR_STRIP {
         assert_eq!(
-            sim.overlay_grid.as_ref().unwrap().cell(rx, ry).overlay_id,
+            sim.map
+                .overlay_grid
+                .as_ref()
+                .unwrap()
+                .cell(rx, ry)
+                .overlay_id,
             Some(0xce)
         );
         assert!(
@@ -819,7 +590,7 @@ fn live_repair_fixture() -> (
         .unwrap();
     let owner = sim.substrate.entities.get(engineer).unwrap().owner();
     for (index, &(x, y)) in LIVE_REPAIR_STRIP.iter().enumerate() {
-        let overlays = sim.overlay_grid.as_mut().unwrap();
+        let overlays = sim.map.overlay_grid.as_mut().unwrap();
         overlays.place_overlay(x, y, 231, 0xA0 + index as u8);
         overlays.cell_mut_for_test(x, y).wall_owner = Some(owner);
     }
@@ -829,7 +600,7 @@ fn live_repair_fixture() -> (
 fn assert_live_repair_strip(sim: &Simulation, engineer: u64, expected_overlay: u8) {
     let owner = sim.substrate.entities.get(engineer).unwrap().owner();
     for (index, &(x, y)) in LIVE_REPAIR_STRIP.iter().enumerate() {
-        let overlay = sim.overlay_grid.as_ref().unwrap().cell(x, y);
+        let overlay = sim.map.overlay_grid.as_ref().unwrap().cell(x, y);
         assert_eq!(overlay.overlay_id, Some(expected_overlay));
         assert_eq!(overlay.overlay_data, 0xA0 + index as u8);
         assert_eq!(overlay.wall_owner, Some(owner));

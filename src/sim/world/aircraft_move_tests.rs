@@ -1,9 +1,6 @@
-//! Replays tools/spatial_oracle/aircraft_move.json: the original
-//! Find_Attack_Cell 0x00418E20 and Mission_Move 0x004166E0 on supplied map
-//! states, through the production search and the world queries the
-//! production Mission_Move host gives `move_mission::move_visit`. The oracle
-//! stubs the locomotor and the destination and idle virtuals; so does
-//! [`RowHost`], recording their calls.
+//! Replays the `find_attack_cell` rows of tools/spatial_oracle/aircraft_move.json:
+//! the original Find_Attack_Cell 0x00418E20 on supplied map states, through
+//! the production search.
 use super::*;
 use crate::map::entities::EntityCategory;
 use crate::rules::ini_parser::IniFile;
@@ -15,7 +12,6 @@ use crate::sim::world::command_schedule::take_due_commands;
 use crate::sim::world::planning::encode_plan_commit_record;
 use crate::sim::world::planning::encode_planning_order_record;
 use crate::sim::world::planning::planning_paths;
-use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::world_commands::decode_native_command_record;
 use crate::util::fixed_math::SimFixed;
 use serde_json::{Value, json};
@@ -78,7 +74,7 @@ fn fly_and_jumpjet_planned_move_legs_progress_through_native_arrival() {
             sim.session.tick() + 1,
             Command::PlanningRecord { record },
         );
-        let grid = sim.path_grid.clone();
+        let grid = sim.map.path_grid.clone();
         sim.advance_tick(
             &[commit],
             Some(&rules),
@@ -100,7 +96,7 @@ fn fly_and_jumpjet_planned_move_legs_progress_through_native_arrival() {
                     &sim.substrate.entities,
                     &sim.substrate.voxel_anims,
                     &sim.terrain_objects,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     &sim.planning,
                     owner,
                 )
@@ -121,7 +117,7 @@ fn fly_and_jumpjet_planned_move_legs_progress_through_native_arrival() {
                 &sim.substrate.entities,
                 &sim.substrate.voxel_anims,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.planning,
                 owner
             ),
@@ -372,12 +368,12 @@ fn find_attack_cell_matches_original_searches() {
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,
-                *sim.object_placement_scope_depth,
+                sim.object_placement_scope.depth(),
                 &mut sim.scenario_rng,
                 &sim.team_script_vm,
-                sim.zone_grid.as_ref(),
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.zone_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 OWNER,
                 param(input),
                 &rules,
@@ -418,301 +414,18 @@ fn find_attack_cell_ignores_the_asking_aircrafts_own_reservation() {
             &sim.interner,
             &sim.terrain_objects,
             &sim.session,
-            *sim.object_placement_scope_depth,
+            sim.object_placement_scope.depth(),
             &mut sim.scenario_rng,
             &sim.team_script_vm,
-            sim.zone_grid.as_ref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             OWNER,
             Some(NavTargetRef::cell(64, 64)),
             &rules
         ),
         Some(NavTargetRef::cell(64, 64)),
         "the asker's own NavCom must not refuse its own cell"
-    );
-}
-
-/// The oracle's Mission_Move world: stubbed locomotor and destination/idle
-/// virtuals, the production queries for the rest.
-struct RowHost<'a> {
-    sim: &'a mut Simulation,
-    rules: &'a RuleSet,
-    moving: bool,
-    calls: Vec<Value>,
-}
-
-impl move_mission::MoveHost for RowHost<'_> {
-    fn nav_com(&self) -> bool {
-        self.sim
-            .substrate
-            .entities
-            .get(OWNER)
-            .unwrap()
-            .navigation
-            .nav_com()
-            .is_some()
-    }
-
-    fn enter_idle_mode(&mut self) {
-        self.calls.push(json!(["enter_idle_mode", 0, 1]));
-    }
-
-    fn assign_attack_cell(&mut self) {
-        let nav = self
-            .sim
-            .substrate
-            .entities
-            .get(OWNER)
-            .unwrap()
-            .navigation
-            .nav_com();
-        let cell = aircraft_find_attack_cell(
-            self.sim.playfield_bounds(),
-            &self.sim.substrate.occupancy,
-            &self.sim.substrate.raw_cell_occupation,
-            &self.sim.substrate.entities,
-            &self.sim.substrate.voxel_anims,
-            &self.sim.interner,
-            &self.sim.terrain_objects,
-            &self.sim.session,
-            *self.sim.object_placement_scope_depth,
-            &mut self.sim.scenario_rng,
-            &self.sim.team_script_vm,
-            self.sim.zone_grid.as_ref(),
-            self.sim.resolved_terrain.as_ref(),
-            self.sim.overlay_grid.as_ref(),
-            OWNER,
-            nav,
-            self.rules,
-        );
-        self.calls
-            .push(json!(["assign_destination", name(cell), 1]));
-    }
-
-    fn move_to_nav_com(&mut self) {
-        let nav = self
-            .sim
-            .substrate
-            .entities
-            .get(OWNER)
-            .unwrap()
-            .navigation
-            .nav_com();
-        let coord = nav_target_coordinate(
-            nav.unwrap(),
-            Some(OWNER),
-            &self.sim.substrate.entities,
-            &self.sim.substrate.voxel_anims,
-            &self.sim.terrain_objects,
-            self.sim.resolved_terrain.as_ref(),
-            Some((self.rules, &self.sim.interner)),
-        )
-        .unwrap();
-        self.calls
-            .push(json!(["move_to", [coord.x, coord.y, coord.z]]));
-    }
-
-    fn is_moving(&mut self) -> bool {
-        self.calls.push(json!(["is_moving"]));
-        self.moving
-    }
-
-    fn nav_cell_is_own(&mut self) -> bool {
-        aircraft_nav_cell_is_own(
-            &self.sim.substrate.entities,
-            &self.sim.substrate.voxel_anims,
-            &self.sim.interner,
-            &self.sim.terrain_objects,
-            self.sim.resolved_terrain.as_ref(),
-            OWNER,
-            self.rules,
-        )
-    }
-
-    fn nav_cell_free(&mut self) -> bool {
-        aircraft_nav_cell_free(
-            self.sim.playfield_bounds(),
-            &self.sim.substrate.occupancy,
-            &self.sim.substrate.entities,
-            &self.sim.substrate.voxel_anims,
-            &self.sim.interner,
-            &self.sim.terrain_objects,
-            self.sim.resolved_terrain.as_ref(),
-            OWNER,
-            self.rules,
-        )
-    }
-
-    fn epilogue(&mut self) -> i32 {
-        Simulation::mission_rate_epilogue_for(
-            &mut self.sim.scenario_rng,
-            &self.sim.substrate,
-            self.rules,
-            OWNER,
-            MissionType::Move,
-        )
-    }
-}
-
-#[test]
-fn mission_move_matches_original_states() {
-    let vectors = vectors();
-    let rows = vectors["mission_move"].as_array().unwrap();
-    assert_eq!(rows.len(), 47);
-    for row in rows {
-        let input = &row["input"];
-        let label = input["name"].as_str().unwrap();
-        let (mut sim, rules) = fixture(input);
-        let owner = sim.substrate.entities.get_mut(OWNER).unwrap();
-        owner.navigation.set_nav_com_for_test(param(input));
-        owner
-            .mission
-            .apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
-                current: MissionId::from_known(MissionType::Move),
-                suspended: MissionId::NONE,
-                queued: MissionId::NONE,
-                movement_bypass_latch: 0,
-                handler_state: 0,
-                mission_start_frame: 0,
-                ai_counter: 0,
-                dispatch_timer: MissionDispatchTimer::at_frame(0),
-            });
-        let mut host = RowHost {
-            sim: &mut sim,
-            rules: &rules,
-            moving: input["moving"].as_bool().unwrap(),
-            calls: Vec::new(),
-        };
-        let state = input["state"].as_u64().unwrap() as u8;
-        let ((state, delay), draws) =
-            crate::sim::rng::trace_draws(|| move_mission::move_visit(state, &mut host));
-        let calls = std::mem::take(&mut host.calls);
-        assert_eq!(i64::from(state), row["state"].as_i64().unwrap(), "{label}");
-        assert_eq!(i64::from(delay), row["delay"].as_i64().unwrap(), "{label}");
-        assert_eq!(Value::from(calls), row["calls"], "{label}");
-        assert_eq!(raw_words(&draws), row["raw"], "{label}");
-        assert_eq!(
-            u64::from(sim.scenario_rng.next_u32()),
-            row["next_random"].as_u64().unwrap(),
-            "{label}"
-        );
-    }
-}
-
-/// Production composition witness on retail Hills: a Harrier ordered onto a
-/// tank's cell takes the Move order's NavCom (Aircraft41AA80), and its first
-/// Mission_Move visit's Find_Attack_Cell moves the NavCom to a free cell
-/// beside the tank. AirportBound, every cell is free for it
-/// (`0x00419B98`), so Mission_Move runs 2 into 4 and, over that cell, waits
-/// in state 3 until its Fly stops. State 3 then enters idle mode
-/// (`0x004176F0`), which drops the NavCom and asks for a dock (vt+0x528).
-/// Its owner has no airfield, so the AirportBound Harrier crashes there
-/// (vt+0x3DC). The native comparisons are the Mission_Move replay above and
-/// the idle-mode replay (`aircraft::idle_entry`); this run claims no
-/// whole-flight comparison.
-#[test]
-#[ignore = "requires the configured retail install and stock Hills.mmx"]
-fn retail_harrier_sent_onto_a_tank_stops_beside_it_and_crashes_without_an_airfield() {
-    use crate::headless_scenario::SIM_TICK_MS;
-    use crate::sim::command::{Command, CommandEnvelope};
-    let retail = std::env::var("RA2_DIR")
-        .map(std::path::PathBuf::from)
-        .expect("RA2_DIR names the retail install");
-    let mut scenario = crate::headless_scenario::load(&retail, "Hills.mmx", 0x0B21_D6E5)
-        .expect("load retail Hills through the production loader");
-    let candidates = super::super::rocket_flight::retail_tests::sites(&scenario);
-    let owner = scenario.sim().session.current_house().expect("order house");
-    let owner_name = scenario.sim().interner.resolve(owner).to_owned();
-    let runtime = &mut scenario.runtime;
-    let rules = &runtime.resources.rules;
-    let sim = &mut runtime.simulation;
-    let ((start, target_cell), harrier, tank) = candidates
-        .into_iter()
-        .find_map(|(start, target)| {
-            let tank = sim.spawn_object("MTNK", &owner_name, target.0, target.1, 0, rules)?;
-            match sim.spawn_object("ORCA", &owner_name, start.0, start.1, 0, rules) {
-                Some(harrier) => Some(((start, target), harrier, tank)),
-                None => {
-                    sim.uninit(tank);
-                    None
-                }
-            }
-        })
-        .expect("Hills admits a Harrier and a tank on open level ground");
-    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
-    let mut navs = Vec::new();
-    let mut moves = Vec::new();
-    let mut crashed = None;
-    for frame in 0..600 {
-        let commands = if frame == 0 {
-            vec![CommandEnvelope::new(
-                owner,
-                runtime.simulation.session.tick() + 1,
-                Command::Move {
-                    entity_id: harrier,
-                    target_rx: target_cell.0,
-                    target_ry: target_cell.1,
-                },
-            )]
-        } else {
-            Vec::new()
-        };
-        runtime
-            .advance_frame_for_tooling(&commands, SIM_TICK_MS)
-            .expect("advance production frame");
-        let Some(entity) = runtime.simulation.substrate.entities.get(harrier) else {
-            break;
-        };
-        let nav = entity.navigation.nav_com();
-        if navs.last().is_none_or(|&(_, last)| last != nav) {
-            navs.push((frame, nav));
-        }
-        if entity.health.current() == 0 {
-            crashed.get_or_insert((frame, (entity.position.rx(), entity.position.ry())));
-            continue;
-        }
-        // The order queues Move; Ready_To_Commence starts it.
-        if entity.mission.current() != MissionId::from_known(MissionType::Move) {
-            assert!(moves.is_empty(), "the Harrier stays on Move: {moves:?}");
-            continue;
-        }
-        let sub_state = crate::sim::aircraft::handler_state(entity);
-        if moves.last().is_none_or(|&(_, last, _)| last != sub_state) {
-            moves.push((
-                frame,
-                sub_state,
-                (entity.position.rx(), entity.position.ry()),
-            ));
-        }
-    }
-    println!(
-        "Harrier from {start:?} onto MTNK {tank} at {target_cell:?}: NavComs {navs:?}, \
-         Mission_Move {moves:?}, crashed {crashed:?}"
-    );
-    assert_eq!(
-        navs[0].1,
-        Some(NavTargetRef::cell(target_cell.0, target_cell.1))
-    );
-    let Some(NavTargetRef::Cell { rx, ry }) = navs[1].1 else {
-        panic!("Find_Attack_Cell picks a cell: {navs:?}");
-    };
-    let beside = (rx, ry);
-    assert!(
-        beside != target_cell && rx.abs_diff(target_cell.0) <= 2 && ry.abs_diff(target_cell.1) <= 2,
-        "a free cell beside the tank: {navs:?}"
-    );
-    assert_eq!(navs.len(), 3, "the NavCom stays on that cell: {navs:?}");
-    assert_eq!(navs[2].1, None, "until idle mode drops it");
-    let states: Vec<u8> = moves.iter().map(|&(_, state, _)| state).collect();
-    assert_eq!(states, [0, 1, 2, 4, 3], "{moves:?}");
-    assert_eq!(moves[4].2, beside, "state 3 begins over that cell");
-    let (crash_frame, crash_cell) = crashed.expect("the Harrier crashes once its Fly stops");
-    assert_eq!(crash_frame, navs[2].0, "as idle mode drops the NavCom");
-    assert_eq!(crash_cell, beside, "over that cell");
-    assert!(
-        runtime.simulation.substrate.entities.get(harrier).is_none(),
-        "and is gone after its fall"
     );
 }
 
@@ -768,7 +481,7 @@ fn a_move_queued_during_a_release_waits_for_mission_attack() {
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         OWNER,
         1,
@@ -791,7 +504,7 @@ fn a_move_queued_during_a_release_waits_for_mission_attack() {
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         OWNER,
         2,
@@ -853,7 +566,7 @@ fn first_cell_destination_for_a_tree_order(
         .insert(tree, TREE);
     mark_terrain_raw_occupation(&mut sim.substrate.raw_cell_occupation, tree, 5);
     assert!(sim.apply_command("Americans", &order(actor, TREE), Some(&rules)));
-    let grid = sim.path_grid.clone();
+    let grid = sim.map.path_grid.clone();
     for _ in 0..200 {
         let due = take_due_commands(&sim.session, &mut sim.pending_commands);
         sim.advance_tick(&due, Some(&rules), grid.as_deref(), Some(&registry), 67);

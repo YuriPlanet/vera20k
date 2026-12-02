@@ -62,6 +62,26 @@ SecondaryCrawlingFLH=0,0,20
 VERA 按射手自身的姿态计算枪口位置，弹丸起点、枪口动画和开火音效都使用这一坐标。
 同类型步兵可以独立站立或卧倒。[上游姿态和等级判定](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/TechnoType/CrawlingFLH.cpp#L17-L90)
 
+## 弹头给钱
+
+在 `[WarheadType]` 写 `ShowMeTheMoney`，该弹头的范围伤害每次结算时给攻击方所属加钱，
+发生在选择受害者之前：
+
+```ini
+[MONEY]
+CellSpread=2
+ShowMeTheMoney=250
+```
+
+写负数则扣钱。给钱按「每次范围伤害」结算一次，所以 CellSpread 爆炸不会按受害者数量重复给；
+而且必须有攻击方所属——没有攻击方所属的范围伤害不给钱。
+
+Kratos 在 `MapClass::DamageArea` 钩子（`0x489280`，给钱分支 `0x489286`，
+[源码](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Hooks/MapExtHook.cpp)）里做这件事：
+VERA 把键读进 `WarheadType::show_me_the_money`，在 `world_receiver::collect_area_at` 开头
+结算——这是 `0x489280` 的共享入口，直接调用、伤害事务和弹丸引爆都经过它。漂浮的 `+$` 文字
+没有移植：VERA 没有伤害文字这一所有者，所以 `ShowMeTheMoneyDisplay` 不读取，也不会点亮开关。
+
 ## 只打空中的抛射体
 
 在 `[ProjectileType]`（抛射体类型）段写 `AAOnly=yes`，该抛射体就拒绝朝不在空中的目标开火：
@@ -148,6 +168,7 @@ VERA20K 的 GPLv3 组合作品保留该许可证。
 
 - 卧倒射击点（`CrawlingFLH`）— **双杀步枪（ChrisLv_CN）**，
   `src/Ext/TechnoType/CrawlingFLH.cpp` 与 `CrawlingFLHData.h`。
+- 弹头给钱（`ShowMeTheMoney`）— **双杀步枪（ChrisLv_CN）**，`src/Hooks/MapExtHook.cpp`。
 - 只打空中的抛射体（`AAOnly`）— **双杀步枪（ChrisLv_CN）**，
   `src/Ext/TechnoType/Status/CanFireCheck.cpp`。
 - 武器要钱（`NoMoneyNoTalk`）— **双杀步枪（ChrisLv_CN）**，
@@ -160,8 +181,9 @@ VERA20K 的 GPLv3 组合作品保留该许可证。
 各扩展功能的 Rust 移植由 VERA20K 贡献者以合并的 pull request 完成；下面用 GitHub 用户名
 标注每个链条对应的合并 PR 作者：
 
-- **1372704087** — Kratos 的逐局开关、卧倒射击点（`CrawlingFLH`）、只打空中的抛射体
-  （`AAOnly`）、武器要钱（`NoMoneyNoTalk`）与冻结类型（`Wreck`）。
+- **1372704087** — Kratos 的逐局开关、卧倒射击点（`CrawlingFLH`）、弹头给钱
+  （`ShowMeTheMoney`）、只打空中的抛射体（`AAOnly`）、武器要钱（`NoMoneyNoTalk`）与冻结类型
+  （`Wreck`）。
 
 ## 添加一个功能
 

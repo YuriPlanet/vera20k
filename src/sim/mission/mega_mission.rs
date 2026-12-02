@@ -39,8 +39,9 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::ActiveWaveLinks;
+use crate::sim::world::WorldMap;
 use crate::sim::world::resolve_event_token;
-use crate::sim::world::{FrameEffects, ObjectAiCtx, Simulation};
+use crate::sim::world::{ObjectAiCtx, Simulation};
 
 /// `FootClass +0x5C4` MegaMission, `+0x5C8` MegaDestination, `+0x5CC`
 /// MegaTarget and `+0x5D1` HaveAttackMoveTarget.
@@ -255,94 +256,142 @@ pub(crate) fn foot_assign_target_command(
     MissionType::AttackMove
 }
 
-impl Simulation {
-    /// `FootClass::ContinueMegaMission @ 0x004DF320` (vt+0x4C8):
-    /// HaveAttackMoveTarget = 0, then `Queue_Mission(Move, 1)` and
-    /// `Set_Destination(MegaDestination, 1)`, or `Queue_Mission(Attack, 1)`
-    /// and `Assign_Target(MegaTarget)`; with neither, Clear_All_TarCom and
-    /// false.
-    pub(crate) fn foot_continue_mega_mission(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
-            return false;
-        };
+/// `FootClass::ContinueMegaMission @ 0x004DF320` (vt+0x4C8):
+/// HaveAttackMoveTarget = 0, then `Queue_Mission(Move, 1)` and
+/// `Set_Destination(MegaDestination, 1)`, or `Queue_Mission(Attack, 1)`
+/// and `Assign_Target(MegaTarget)`; with neither, Clear_All_TarCom and
+/// false.
+pub(crate) fn foot_continue_mega_mission(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(entity) = substrate.entities.get_mut(id) else {
+        return false;
+    };
+    entity.seldom.mega_mission.have_attack_move_target = false;
+    let MegaMission {
+        destination,
+        target,
+        ..
+    } = entity.seldom.mega_mission;
+    if let Some(destination) = destination {
+        foot_queue_mission_now(
+            &substrate.occupancy,
+            &mut substrate.entities,
+            interner,
+            houses,
+            map.resolved_terrain.as_ref(),
+            session.binary_frame(),
+            id,
+            MissionType::Move,
+            rules,
+        );
+        if let Err(cause) = crate::sim::mission::authority::leave_destination_represented(
+            &substrate.entities,
+            &mut substrate.call_follow_ups,
+            &substrate.voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            id,
+            Some(destination.into()),
+            rules,
+            false,
+        ) {
+            log::debug!("attack-move {id} resumes to {destination:?}: {cause}");
+        }
+        return true;
+    }
+    if let Some(target) = target {
+        foot_queue_mission_now(
+            &substrate.occupancy,
+            &mut substrate.entities,
+            interner,
+            houses,
+            map.resolved_terrain.as_ref(),
+            session.binary_frame(),
+            id,
+            MissionType::Attack,
+            rules,
+        );
+        if let Err(cause) = crate::sim::mission::authority::leave_target_represented(
+            &substrate.entities,
+            &mut substrate.call_follow_ups,
+            &substrate.voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            id,
+            Some(target),
+            rules,
+            false,
+        ) {
+            log::debug!("attack-move {id} resumes on {target:?}: {cause}");
+        }
+        return true;
+    }
+    substrate.foot_clear_all_tarcom(id);
+    false
+}
+
+/// `FootClass::RefreshMegaMission @ 0x004DF4B0` (vt+0x4D0), the first
+/// question of `TechnoClass::Enter_Idle_Mode @ 0x00709A40`. On an
+/// attack-move: a target found on the way is let go and the order resumes
+/// ([`Self::foot_continue_mega_mission`]); without one the order ends
+/// (Clear_All_TarCom, false) unless Get_Mission (vt+0x184) is Guard, when
+/// it resumes too. Answers false with no attack-move.
+pub(crate) fn foot_refresh_mega_mission(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(entity) = substrate.entities.get_mut(id) else {
+        return false;
+    };
+    if !entity.seldom.mega_mission.attack_move {
+        return false;
+    }
+    if entity.seldom.mega_mission.have_attack_move_target {
         entity.seldom.mega_mission.have_attack_move_target = false;
-        let MegaMission {
-            destination,
-            target,
-            ..
-        } = entity.seldom.mega_mission;
-        if let Some(destination) = destination {
-            foot_queue_mission_now(
-                &self.substrate.occupancy,
-                &mut self.substrate.entities,
-                &self.interner,
-                &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                id,
-                MissionType::Move,
-                rules,
-            );
-            if let Err(cause) =
-                self.assign_destination_represented(id, Some(destination.into()), rules, effects)
-            {
-                log::debug!("attack-move {id} resumes to {destination:?}: {cause}");
-            }
-            return true;
-        }
-        if let Some(target) = target {
-            foot_queue_mission_now(
-                &self.substrate.occupancy,
-                &mut self.substrate.entities,
-                &self.interner,
-                &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                id,
-                MissionType::Attack,
-                rules,
-            );
-            if let Err(cause) = self.assign_target_represented(id, Some(target), rules, effects) {
-                log::debug!("attack-move {id} resumes on {target:?}: {cause}");
-            }
-            return true;
-        }
-        self.substrate.foot_clear_all_tarcom(id);
-        false
+    } else if entity.mission.effective().known() != Some(MissionType::Guard) {
+        substrate.foot_clear_all_tarcom(id);
+        return false;
     }
+    foot_continue_mega_mission(
+        substrate,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map,
+        id,
+        rules,
+    )
+}
 
-    /// `FootClass::RefreshMegaMission @ 0x004DF4B0` (vt+0x4D0), the first
-    /// question of `TechnoClass::Enter_Idle_Mode @ 0x00709A40`. On an
-    /// attack-move: a target found on the way is let go and the order resumes
-    /// ([`Self::foot_continue_mega_mission`]); without one the order ends
-    /// (Clear_All_TarCom, false) unless Get_Mission (vt+0x184) is Guard, when
-    /// it resumes too. Answers false with no attack-move.
-    pub(crate) fn foot_refresh_mega_mission(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
-            return false;
-        };
-        if !entity.seldom.mega_mission.attack_move {
-            return false;
-        }
-        if entity.seldom.mega_mission.have_attack_move_target {
-            entity.seldom.mega_mission.have_attack_move_target = false;
-        } else if entity.mission.effective().known() != Some(MissionType::Guard) {
-            self.substrate.foot_clear_all_tarcom(id);
-            return false;
-        }
-        self.foot_continue_mega_mission(id, rules, effects)
-    }
-
+impl Simulation {
     /// `FootClass::Arrival_Target_Handler @ 0x004DF3A0` (vt+0x4CC), which the
     /// targeting slot of `TechnoClass::AI` runs for an attack-mover in place
     /// of the passive block (`0x006FA681..0x006FA695`).
@@ -375,8 +424,8 @@ impl Simulation {
             &self.house_alliances,
             &self.active_wave_links,
             &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             &self.power_states,
             id,
             rules,
@@ -419,7 +468,7 @@ impl Simulation {
             &mut self.substrate.entities,
             &self.interner,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             id,
             MissionType::Attack,

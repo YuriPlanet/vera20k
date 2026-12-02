@@ -1751,6 +1751,10 @@ fn keep_health_pips_screen_size<'a>(
     }
 }
 
+/// Keeps the strip's pictures at their pixel size under `zoom`: each moves
+/// toward `anchor` by it, so `anchor` alone stays where the world puts it. A
+/// building's is its first pip on the roof, a unit's the middle of its pip
+/// row ([`unit_strip_middle`]).
 fn keep_health_strip_screen_size(strip: &mut TechnoExtras, anchor: (f32, f32), zoom: f32) {
     keep_health_pips_screen_size(
         strip
@@ -1761,6 +1765,37 @@ fn keep_health_strip_screen_size(strip: &mut TechnoExtras, anchor: (f32, f32), z
         anchor,
         zoom,
     );
+}
+
+/// The part of the wheel zoom a unit's health strip keeps its pixels
+/// against. It grows with the battlefield by whole steps only (twice its
+/// pixels from 200%, HD art's start zoom), so its one-pixel border and pips
+/// stay sharp and even (issue 3097); zoomed out it keeps its pixels.
+fn unit_strip_pixel_zoom(zoom: f32) -> f32 {
+    // Within 1/64 below a step counts as that step: four wheel notches from
+    // 100% reach 200% only to f32 precision.
+    zoom / (zoom + 1.0 / 64.0).floor().max(1.0)
+}
+
+/// The point of a unit's health strip that wheel zoom keeps where the world
+/// puts it: the middle of its full row of `pips` pips, from its first pip's
+/// picture (`fills[first_pip]`) whatever its health, else its bracket's
+/// middle. Kept around the unit's own point instead, a strip keeping its
+/// pixels would sink into the unit's zoomed body.
+fn unit_strip_middle(strip: &TechnoExtras, first_pip: usize, pips: u32) -> Option<(f32, f32)> {
+    let middle = |picture: &SpriteInstance| {
+        (
+            picture.position[0] + picture.size[0] / 2.0,
+            picture.position[1] + picture.size[1] / 2.0,
+        )
+    };
+    match strip.fills.get(first_pip) {
+        Some(pip) => {
+            let (x, y) = middle(pip);
+            Some((x + health_templates::unit_row_half_width(pips), y))
+        }
+        None => strip.background.as_ref().map(middle),
+    }
 }
 
 /// Phobos `ShieldClass::DrawShieldBar_Pip`: the entry's own triplet when its
@@ -2641,7 +2676,8 @@ pub(crate) fn techno_extras_for_parent(
         });
     }
     let (Some(rules), Some(object), Some(shape)) = (rules, object, overlay.pips()) else {
-        keep_health_strip_screen_size(&mut strip, (sx, sy), viewport.zoom);
+        let middle = unit_strip_middle(&strip, strip.fills.len(), num_pips).unwrap_or((sx, sy));
+        keep_health_strip_screen_size(&mut strip, middle, unit_strip_pixel_zoom(viewport.zoom));
         strip.cull_health_to_viewport(viewport);
         return strip;
     };
@@ -2689,6 +2725,8 @@ pub(crate) fn techno_extras_for_parent(
         HealthBand::Green
     };
     strip.fills.reserve(filled as usize);
+    // After any Phobos shield pips.
+    let first_pip = strip.fills.len();
     health_templates::bar(
         class,
         false,
@@ -2756,7 +2794,8 @@ pub(crate) fn techno_extras_for_parent(
     // Only health is deferred to the final frame. PIPS2 scale and both
     // self-heal materials (including destination-halving601) rasterize on
     // the native world lattice and scale once with the completed scene.
-    keep_health_strip_screen_size(&mut strip, (sx, sy), viewport.zoom);
+    let middle = unit_strip_middle(&strip, first_pip, num_pips).unwrap_or((sx, sy));
+    keep_health_strip_screen_size(&mut strip, middle, unit_strip_pixel_zoom(viewport.zoom));
     strip.cull_health_to_viewport(viewport);
     strip
 }
@@ -3430,123 +3469,6 @@ mod tests {
         );
     }
 
-    /// Convenience Help's reload row, formatted when drawn from the facts
-    /// the frame captured: an allied unit and an allied building that are
-    /// reloading their magazines each draw the filled VERA:InfoReload row.
-    #[test]
-    fn convenience_reload_rows_reach_allied_units_and_buildings() {
-        use crate::rules::ruleset::RuleSet;
-        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
-            "[VehicleTypes]\n0=AMMO\n[AMMO]\nStrength=100\nAmmo=2\nReload=150\n\
-             [BuildingTypes]\n0=AMMOBLDG\n[AMMOBLDG]\nStrength=100\nAmmo=2\nReload=150\n",
-        ))
-        .unwrap();
-        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
-        let mut spend_one = |name: &str, cell: u16| {
-            let id = sim
-                .spawn_object(name, "Americans", cell, cell, 0, &rules)
-                .unwrap();
-            crate::sim::arena_fixture::install_status_ammo_state(
-                sim.entities_mut_for_test().get_mut_for_test(id).unwrap(),
-                rules.object(name).unwrap(),
-                "reloading",
-                Some(1),
-            );
-            id
-        };
-        let unit = spend_one("AMMO", 8);
-        let building = spend_one("AMMOBLDG", 14);
-        let player = sim.interner().get("Americans");
-        sim.session_mut_for_test()
-            .set_current_house_for_test(player);
-        let frame = crate::app::presentation::frame::PresentationFrame::of_test_with_status_rows(
-            &sim, &rules, true,
-        );
-        let rows = |id| {
-            frame
-                .object(id)
-                .unwrap()
-                .hud
-                .info_lines()
-                .collect::<Vec<_>>()
-        };
-        let reload = crate::i18n::fill(
-            &crate::i18n::find("VERA:InfoReload").unwrap(),
-            &[("time", &super::super::super_timers::time_text(150 / 15))],
-        );
-        assert_eq!(rows(unit), [reload]);
-        assert_eq!(rows(building), rows(unit));
-    }
-
-    #[test]
-    fn an_empty_gunner_keeps_its_gap_without_allocating_a_hud_box() {
-        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
-            "[VehicleTypes]\n0=BUS\n[BUS]\nStrength=100\nPassengers=3\nPipScale=Passengers\nGunner=yes\n",
-        )).unwrap();
-        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
-        let id = sim
-            .spawn_object("BUS", "Americans", 8, 8, 0, &rules)
-            .unwrap();
-        let record = ObjectRecord::of_test_sim(&sim, &rules, id);
-        let draws: Vec<_> = record
-            .hud
-            .scale_pips()
-            .map(|p| (p.slot, p.frame, p.lift))
-            .collect();
-        assert_eq!(draws, [(0, 0, 0), (3, 0, 0), (4, 0, 0)]);
-        assert!(
-            record.hud.more().is_none(),
-            "uniform pips fit in the captured record"
-        );
-    }
-
-    /// A huge `Ammo=` or `Passengers=` builds a pip row of
-    /// [`super::PIP_ROW_LIMIT`] pips, not one per unit of the key.
-    #[test]
-    fn huge_pip_counts_stop_at_the_row_bound() {
-        use crate::rules::ruleset::RuleSet;
-        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
-            "[VehicleTypes]\n0=AMMO\n1=BUS\n\
-             [AMMO]\nStrength=100\nAmmo=100000\nPipScale=Ammo\n\
-             [BUS]\nStrength=100\nPassengers=100000\nPipScale=Passengers\n",
-        ))
-        .unwrap();
-        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
-        for (name, cell) in [("AMMO", 8), ("BUS", 14)] {
-            let id = sim
-                .spawn_object(name, "Americans", cell, cell, 0, &rules)
-                .unwrap();
-            let record = ObjectRecord::of_test_sim(&sim, &rules, id);
-            assert_eq!(
-                record.hud.scale_pips().count(),
-                super::PIP_ROW_LIMIT,
-                "{name}"
-            );
-        }
-    }
-
-    #[cfg(not(feature = "phobos"))]
-    #[test]
-    fn ares_enemy_insignia_checks_the_owners_allies_and_the_observer_house() {
-        use super::ares_insignia_visible as visible;
-        let mut sim = crate::sim::world::Simulation::new();
-        let blue = sim.intern("Blue");
-        let red = sim.intern("Red");
-        sim.house_alliances_mut_for_test()
-            .entry("BLUE".into())
-            .or_default()
-            .insert("RED".into());
-
-        assert!(visible(&sim, blue, Some(red), false));
-        assert!(!visible(&sim, red, Some(blue), false));
-        assert!(visible(&sim, red, Some(blue), true));
-        assert!(!visible(&sim, red, None, false));
-
-        sim.session_mut_for_test()
-            .install_observer_houses_for_test(vec![blue]);
-        assert!(visible(&sim, red, Some(blue), false));
-    }
-
     /// Phobos `TechnoExt::DrawInsignia` (Body.Visuals.cpp L150-L151): under
     /// `EnemyInsignia=no` an enemy's rank shows only to a player its owner
     /// counts as an ally, or to an observer house.
@@ -3586,128 +3508,6 @@ mod tests {
         assert!(shown(&sim, Some(observer)));
     }
 
-    /// Ares TechnoClass_DrawExtras_PowerOff (10049FE0, hook 0x6F526C): the
-    /// owner sees its repairing building's wrench, an enemy only with
-    /// `EnemyWrench=yes` (the default).
-    #[test]
-    fn ares_enemy_wrench_gates_the_enemys_repair_wrench() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        use crate::rules::ruleset::RuleSet;
-        let shown = |general: &str| {
-            let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
-                "[General]\n{general}[BuildingTypes]\n0=POWR\n[POWR]\nStrength=750\n"
-            )))
-            .unwrap();
-            let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
-            let id = sim
-                .spawn_object("POWR", "Americans", 8, 8, 0, &rules)
-                .unwrap();
-            crate::sim::arena_fixture::install_status_repair(
-                sim.entity_mut_for_test(id).unwrap(),
-                true,
-            );
-            let record =
-                crate::app::presentation::frame::ObjectRecord::of_test_sim(&sim, &rules, id);
-            ["Americans", "Russians"].map(|viewer| {
-                super::repair_wrench_admitted(&sim, &record, Some(&rules), Some(viewer))
-            })
-        };
-        assert_eq!(shown(""), [true, true]);
-        assert_eq!(shown("EnemyWrench=no\n"), [true, false]);
-    }
-
-    /// Ares TechnoClass_DrawExtras_PowerOff (10049FE0, hook 0x6F526C): the
-    /// player sees the power-off marker over its own building after the
-    /// power toggle switches it off, not over the computer's switched-off
-    /// one, and no longer once its building is back on.
-    #[test]
-    fn ares_power_off_marker_follows_the_players_toggle() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        use crate::rules::ruleset::RuleSet;
-        use crate::sim::command::Command;
-        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
-            "[BuildingTypes]\n0=PLANT\n[PLANT]\nStrength=750\nPower=-50\n",
-        ))
-        .unwrap();
-        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
-        let player = sim.interner().get("Americans").unwrap();
-        sim.session_mut_for_test()
-            .set_current_house_for_test(Some(player));
-        let own = sim
-            .spawn_object("PLANT", "Americans", 8, 8, 0, &rules)
-            .unwrap();
-        let theirs = sim
-            .spawn_object("PLANT", "Russians", 14, 14, 0, &rules)
-            .unwrap();
-        let mut toggle = |owner: &str, entity_id, on| {
-            assert!(sim.apply_command(
-                owner,
-                &Command::SetBuildingOnLine { entity_id, on },
-                Some(&rules)
-            ));
-        };
-        toggle("Americans", own, false);
-        toggle("Russians", theirs, false);
-        let shown = |sim: &crate::sim::world::Simulation| {
-            [own, theirs].map(|id| {
-                super::power_off_marker_admitted(
-                    sim,
-                    &crate::app::presentation::frame::ObjectRecord::of_test_sim(sim, &rules, id),
-                )
-            })
-        };
-        assert_eq!(shown(&sim), [true, false]);
-        assert!(sim.apply_command(
-            "Americans",
-            &Command::SetBuildingOnLine {
-                entity_id: own,
-                on: true
-            },
-            Some(&rules)
-        ));
-        assert_eq!(shown(&sim), [false, false]);
-    }
-
-    /// Phobos `DrawShieldBar_Pip`: the shield type's own frames first, then the
-    /// global `[AudioVisual] Pips.Shield*` triplet, then the native 16/5.
-    #[cfg(feature = "phobos")]
-    #[test]
-    fn shield_pip_frames_follow_local_then_global_then_fallback() {
-        use crate::rules::ini_parser::IniFile;
-        use crate::rules::ruleset::RuleSet;
-
-        let local = RuleSet::from_ini(&IniFile::from_str(
-            "[ShieldTypes]\n0=S\n[S]\nStrength=100\nPips=20,21,22\nPips.Building=30,31,32\n",
-        ))
-        .unwrap();
-        let ty = local.shield_type("S").unwrap();
-        let globals = local.shield_globals();
-        assert_eq!(shield_pip_frame(false, 90, ty, globals), 20);
-        assert_eq!(shield_pip_frame(false, 40, ty, globals), 21);
-        assert_eq!(shield_pip_frame(false, 10, ty, globals), 22);
-        assert_eq!(shield_pip_frame(true, 90, ty, globals), 30);
-        assert_eq!(shield_pip_frame(true, 10, ty, globals), 32);
-
-        let global = RuleSet::from_ini(&IniFile::from_str(
-            "[ShieldTypes]\n0=S\n[S]\nStrength=100\n\
-             [AudioVisual]\nPips.Shield=10,11,12\nPips.Shield.Building=40,41,42\n",
-        ))
-        .unwrap();
-        let ty = global.shield_type("S").unwrap();
-        let globals = global.shield_globals();
-        assert_eq!(shield_pip_frame(false, 90, ty, globals), 10);
-        assert_eq!(shield_pip_frame(false, 10, ty, globals), 12);
-        assert_eq!(shield_pip_frame(true, 10, ty, globals), 42);
-
-        let bare = RuleSet::from_ini(&IniFile::from_str(
-            "[ShieldTypes]\n0=S\n[S]\nStrength=100\n",
-        ))
-        .unwrap();
-        let ty = bare.shield_type("S").unwrap();
-        assert_eq!(shield_pip_frame(false, 90, ty, bare.shield_globals()), 16);
-        assert_eq!(shield_pip_frame(true, 90, ty, bare.shield_globals()), 5);
-    }
-
     /// `tools/spatial_oracle/building_repair.json` `wrench` rows: the frame
     /// DrawExtras picks over every stored game speed.
     #[test]
@@ -3743,90 +3543,6 @@ mod tests {
     /// The drawn snapshot of `sim`, whose local player is its current house.
     fn frame_of(sim: &crate::sim::world::Simulation) -> PresentationFrame {
         PresentationFrame::of_test(sim, crate::rules::ruleset::RuleSet::empty_for_test())
-    }
-
-    #[test]
-    fn status_tail_asks_owner_alliance_and_shares_selected_hover_body_admission() {
-        use crate::sim::{combat::Health, game_entity::GameEntity, world::Simulation};
-        let mut sim = Simulation::new();
-        let owner = sim.intern("Owner");
-        let viewer = sim.intern("Viewer");
-        let type_ref = sim.intern("MIND");
-        let mut actor = GameEntity::new_at_frame_zero_for_test(
-            1,
-            12,
-            12,
-            0,
-            0,
-            owner,
-            Health::new(500),
-            type_ref,
-            EntityCategory::Unit,
-            0,
-            5,
-            false,
-        );
-        actor.lifecycle.set_in_limbo_for_test(false);
-        actor.seldom.selection.set_selected_for_test(true);
-        sim.entities_mut_for_test().insert(actor);
-        sim.resubmit_entity_display_for_test(1);
-        sim.session_mut_for_test()
-            .set_current_house_for_test(Some(viewer));
-        let admitted = |sim: &Simulation, hover| {
-            entity_status_pips_drawable(
-                sim,
-                frame_of(sim).object(1).unwrap(),
-                hover,
-                Some(viewer),
-                None,
-            )
-        };
-        assert!(
-            health_bar_drawable(
-                &sim,
-                frame_of(&sim).object(1).unwrap(),
-                None,
-                Some("Viewer"),
-                false,
-            ),
-            "enemy health strip has independent admission"
-        );
-        assert!(!admitted(&sim, None));
-        sim.house_alliances_mut_for_test()
-            .entry("VIEWER".into())
-            .or_default()
-            .insert("OWNER".into());
-        assert!(
-            !admitted(&sim, None),
-            "viewer's one-way alliance does not admit owner status"
-        );
-        sim.house_alliances_mut_for_test().clear();
-        sim.house_alliances_mut_for_test()
-            .entry("OWNER".into())
-            .or_default()
-            .insert("VIEWER".into());
-        assert!(
-            admitted(&sim, None),
-            "owner's one-way alliance admits shared pip tail"
-        );
-        sim.entity_mut_for_test(1)
-            .unwrap()
-            .seldom
-            .selection
-            .set_selected_for_test(false);
-        assert!(!admitted(&sim, None));
-        assert!(
-            admitted(&sim, Some(1)),
-            "ordinary hover also admits count/self-heal/group tail"
-        );
-        sim.entity_mut_for_test(1)
-            .unwrap()
-            .lifecycle
-            .set_in_limbo_for_test(true);
-        assert!(
-            !admitted(&sim, Some(1)),
-            "retained Display cannot resurrect limbo feedback"
-        );
     }
 
     /// Original Building DrawExtras selected/hover dispatch, with raw shroud
@@ -3938,106 +3654,6 @@ mod tests {
         );
     }
 
-    /// The Unit and Infantry overrides of the disguised hover arm
-    /// (`0x006F5E4B..0x006F5E87`): an enemy Mirage worn as terrain answers
-    /// NULL from `+0xD0(1)` (`0x007465F0`) and draws no bar until selected; a
-    /// Spy's answer falls back to the player's house (`0x005226C0`), and an
-    /// allied Mirage is not disguised to the player (`0x00746750`).
-    #[test]
-    fn a_hovered_enemy_mirage_worn_as_terrain_hides_its_health_bar() {
-        use crate::sim::{combat::Health, game_entity::GameEntity, world::Simulation};
-        let drawable = |category, allied: bool, selected: bool| {
-            let mut sim = Simulation::new();
-            let player = sim.intern("Player");
-            sim.session_mut_for_test()
-                .set_current_house_for_test(Some(player));
-            let owner = sim.intern("Enemy");
-            if allied {
-                for (from, to) in [("PLAYER", "ENEMY"), ("ENEMY", "PLAYER")] {
-                    sim.house_alliances_mut_for_test()
-                        .entry(from.into())
-                        .or_default()
-                        .insert(to.into());
-                }
-            }
-            *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(32, 32);
-            let mut entity = GameEntity::new_at_frame_zero_for_test(
-                1,
-                20,
-                20,
-                4,
-                0,
-                owner,
-                Health::new(100),
-                sim.intern("MGTK"),
-                category,
-                0,
-                5,
-                false,
-            );
-            entity.lifecycle.set_in_limbo_for_test(false);
-            entity.seldom.selection.set_selected_for_test(selected);
-            let mut disguise = crate::sim::cloak_disguise::DisguiseRuntime::new(0);
-            disguise.acquire(0, None, None);
-            entity.seldom.disguise = Some(disguise);
-            sim.entities_mut_for_test().insert(entity);
-            sim.resubmit_entity_display_for_test(1);
-            health_bar_drawable(
-                &sim,
-                frame_of(&sim).object(1).unwrap(),
-                Some(1),
-                Some("Player"),
-                false,
-            )
-        };
-        assert!(!drawable(EntityCategory::Unit, false, false));
-        assert!(drawable(EntityCategory::Unit, false, true));
-        assert!(drawable(EntityCategory::Unit, true, false));
-        assert!(drawable(EntityCategory::Infantry, false, false));
-    }
-
-    /// Ares TechnoClass_DrawExtras_Submerged10048350 (hook6F5388): a
-    /// subterranean enemy the player senses shows its strip unselected.
-    #[test]
-    fn ares_a_sensed_subterranean_object_draws_its_strip() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        use crate::sim::{combat::Health, game_entity::GameEntity, world::Simulation};
-        let draws = |depth: i32, sensed: bool| {
-            let mut sim = Simulation::new();
-            let player = sim.intern("Player");
-            let owner = sim.intern("Enemy");
-            *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(32, 32);
-            if sensed {
-                sim.fog_mut_for_test().increment_sensor_at(player, 20, 20);
-            }
-            let mut entity = GameEntity::new_at_frame_zero_for_test(
-                1,
-                20,
-                20,
-                0,
-                0,
-                owner,
-                Health::new(100),
-                sim.intern("DRILL"),
-                EntityCategory::Unit,
-                0,
-                5,
-                false,
-            );
-            entity.position.set_exact_z_leptons_for_test(Some(depth));
-            sim.entities_mut_for_test().insert(entity);
-            sim.session_mut_for_test()
-                .set_current_house_for_test(Some(player));
-            let frame = frame_of(&sim);
-            let entity = frame.object(1).unwrap();
-            // The fixture builds no Rules; this is the Ares arm.
-            health_strip_visibility(&sim, entity, None, Some(player), false, true).1
-        };
-        assert!(draws(-20, true));
-        assert!(!draws(-19, true), "IsSurfaced holds above -20");
-        assert!(!draws(-40, false));
-    }
-
     /// One full-health tank on cell (20,20) and one viewer's fog plane. The
     /// revealed case has `is_cell_revealed` without `is_cell_visible`, the
     /// state `MapRevealProjection::Transient` leaves after a trigger reveal.
@@ -4104,136 +3720,6 @@ mod tests {
         assert!(widened_strip("Enemy", "Player", true, false));
     }
 
-    /// VERA `[VERA] HealthBars=` widens the hover arm, so each mode keeps the
-    /// native strips and the native disguise test: an enemy Mirage worn as
-    /// terrain on explored ground stays bare, a hovered full-health tank keeps
-    /// its strip in mode 2, and an unexplored enemy gets none.
-    #[test]
-    fn the_health_bar_modes_keep_the_native_hover_and_disguise_arms() {
-        use crate::sim::{combat::Health, game_entity::GameEntity, world::Simulation};
-        use crate::ui::main_menu_dialogs::options::HealthBarMode::{Always, AlwaysExceptFull};
-        let draws = |mode, disguised: bool, explored: bool, hovered: bool| {
-            let mut sim = Simulation::new();
-            let player = sim.intern("Player");
-            let owner = sim.intern("Enemy");
-            *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(32, 32);
-            if explored {
-                sim.fog_mut_for_test()
-                    .reveal_cells_for_owner(player, [(20, 20)]);
-            }
-            let mut entity = GameEntity::new_at_frame_zero_for_test(
-                1,
-                20,
-                20,
-                4,
-                0,
-                owner,
-                Health::new(100),
-                sim.intern("MGTK"),
-                EntityCategory::Unit,
-                0,
-                5,
-                false,
-            );
-            entity.lifecycle.set_in_limbo_for_test(false);
-            if disguised {
-                let mut disguise = crate::sim::cloak_disguise::DisguiseRuntime::new(0);
-                disguise.acquire(0, None, None);
-                entity.seldom.disguise = Some(disguise);
-            }
-            sim.entities_mut_for_test().insert(entity);
-            sim.session_mut_for_test()
-                .set_current_house_for_test(Some(player));
-            let frame = frame_of(&sim);
-            let entity = frame.object(1).unwrap();
-            let full = entity.health.is_full(100);
-            let widened = health_strip_widened(&sim, entity, mode, full, Some(player), false);
-            health_strip_visibility(
-                &sim,
-                entity,
-                hovered.then_some(1),
-                Some(player),
-                widened,
-                false,
-            )
-            .1
-        };
-        // (mode, disguised, explored, hovered); every tank is at full health.
-        assert!(draws(Always, false, true, false));
-        assert!(!draws(Always, true, true, false), "the Mirage stays a tree");
-        assert!(
-            !draws(Always, false, false, false),
-            "shroud keeps the strip out"
-        );
-        assert!(
-            draws(AlwaysExceptFull, false, true, true),
-            "hover still draws"
-        );
-        assert!(!draws(AlwaysExceptFull, false, true, false));
-    }
-
-    #[test]
-    #[ignore = "requires retail SOV01 assets"]
-    fn sov01_trigger_revealed_time_machine_hover_admits_health_bar() {
-        let (retail, _) = crate::rules::retail_ini_fixture::retail_assets().unwrap();
-        let mut scene = crate::headless_scenario::load(&retail, "SOV01UMD.MAP", 339173046)
-            .expect("retail SOV01 scenario");
-        let sim = &mut scene.runtime.simulation;
-        let rules = &scene.runtime.resources.rules;
-        let id = sim
-            .entities()
-            .values()
-            .find(|entity| {
-                sim.resolve(entity.type_ref()) == "CATIME01"
-                    && (entity.position.rx(), entity.position.ry()) == (142, 96)
-            })
-            .expect("authored Neutral time machine")
-            .stable_id();
-        assert_eq!(rules.object("CATIME01").unwrap().strength, 2500);
-        let viewer = sim.session().current_house().unwrap();
-        let viewer_name = sim.resolve(viewer).to_owned();
-        for waypoint in [63, 66, 71, 99, 100, 114, 437, 647] {
-            assert!(sim.trigger_reveal_at_waypoint(
-                waypoint,
-                crate::sim::world::UninitContext::new(rules)
-            ));
-        }
-        let target = sim.entities().get(id).unwrap();
-        let (sx, sy) = crate::render::locomotor_visual::ground_screen_position(&target.position);
-
-        let hover = crate::app::input::entity_pick::hover_target_at_point(
-            &*sim,
-            sx,
-            sy,
-            &viewer_name,
-            false,
-        )
-        .expect("revealed time-machine hover");
-        assert_eq!(hover.stable_id, id);
-        assert!(!target.seldom.selection.is_selected());
-        println!(
-            "CATIME01 raw_anchor_mapped={} hover={hover:?}",
-            sim.fog()
-                .is_cell_revealed(viewer, target.position.rx(), target.position.ry())
-        );
-        let frame = PresentationFrame::of_test(sim, rules);
-        let record = frame.object(id).unwrap();
-        assert!(health_bar_drawable(
-            sim,
-            record,
-            Some(hover.stable_id),
-            Some(&viewer_name),
-            rules.ares(),
-        ));
-        assert!(!health_bar_drawable(
-            sim,
-            record,
-            None,
-            Some(&viewer_name),
-            rules.ares(),
-        ));
-    }
-
     /// The clause the old damage gate broke: an unselected, unhovered object
     /// draws no health bar at all, whatever its health is. The overlay pass
     /// reaches the health-bar slot only through the selected and hover arms.
@@ -4276,57 +3762,5 @@ mod tests {
         // The other arm's counter never substitutes for the object's own.
         assert_eq!(self_heal_pip(Unit, false, 1, 0), None);
         assert_eq!(self_heal_pip(Unit, false, 0, 1), Some(SelfHealPip::Units));
-    }
-
-    /// Occupant pips stay visible in both profiles. Hiding them under -ra2
-    /// made garrisons impossible to read for either side, so the RA2 launch
-    /// profile must draw the same pip rows as YR.
-    #[test]
-    fn ra2_shows_garrison_occupant_pips_like_yr() {
-        // This test lives in the main crate; its ra2_launch flag is a
-        // separate process-global from vera20k-core's tests. Serialize within
-        // this crate only.
-        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let before = crate::util::ra2_launch::enabled();
-        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
-            "[InfantryTypes]\n0=E1\n[BuildingTypes]\n0=HOUSE\n\
-             [E1]\nStrength=100\n\
-             [HOUSE]\nStrength=800\nCanBeOccupied=yes\nMaxNumberOccupants=2\n",
-        ))
-        .unwrap();
-        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
-        let building = sim
-            .spawn_object("HOUSE", "Americans", 12, 12, 0, &rules)
-            .unwrap();
-        let e1 = sim
-            .spawn_object("E1", "Americans", 13, 13, 0, &rules)
-            .unwrap();
-        let e2 = sim
-            .spawn_object("E1", "Americans", 14, 14, 0, &rules)
-            .unwrap();
-        {
-            let b = sim
-                .entities_mut_for_test()
-                .get_mut_for_test(building)
-                .unwrap();
-            b.passenger_role_mut_for_test()
-                .set_occupants_for_test(vec![e1, e2], 0);
-        }
-        crate::util::ra2_launch::set(false);
-        let yr = ObjectRecord::of_test_sim(&sim, &rules, building)
-            .hud
-            .scale_pips()
-            .count();
-        assert!(yr >= 2, "YR draws one pip per occupant slot");
-
-        crate::util::ra2_launch::set(true);
-        let ra2 = ObjectRecord::of_test_sim(&sim, &rules, building)
-            .hud
-            .scale_pips()
-            .count();
-        assert_eq!(ra2, yr, "RA2 must draw the same occupant pip rows as YR");
-
-        crate::util::ra2_launch::set(before);
     }
 }

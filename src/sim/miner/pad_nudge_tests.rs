@@ -36,7 +36,7 @@ pub(super) fn scene_with_size(size: u16) -> Option<(Simulation, RuleSet, PathGri
         .unwrap()
         .set_multiplay_passive_for_test(true);
     sim.session.set_binary_frame_for_test(100);
-    let grid = path_grid_snapshot(&sim.path_grid)
+    let grid = path_grid_snapshot(&sim.map.path_grid)
         .map(|grid| (*grid).clone())
         .unwrap();
     Some((sim, rules, grid))
@@ -80,7 +80,22 @@ fn miner_at(
 }
 
 fn nudge(sim: &mut Simulation, rules: &RuleSet, id: u64) {
-    unit_ai_nudge_off_refinery_pad(sim, id, rules, &mut FrameEffects::default());
+    unit_ai_nudge_off_refinery_pad(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &sim.houses,
+        &sim.map,
+        &sim.ares_tunnels,
+        id,
+        rules,
+    );
+    sim.apply_call_follow_ups_for_test(rules);
 }
 
 fn moving(sim: &Simulation, id: u64) -> bool {
@@ -128,10 +143,10 @@ fn a_stuck_computer_miner_drives_off_its_refinery_pad() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         sim.session.binary_frame(),
         miner,
         Some(refinery),

@@ -3,6 +3,7 @@
 use crate::map::entities::EntityCategory;
 use crate::sim::combat::TargetKind;
 use crate::sim::mission::authority::mission_ready_to_commence;
+use crate::sim::mission::authority::override_mission_on_damage_response;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::world::{FrameEffects, ObjectAiCtx};
 
@@ -56,12 +57,21 @@ fn a_latch_left_by_a_restore_clears_at_the_next_ai_head() {
         .unwrap();
     sim.substrate.mission_commence_exact(plane, 0).unwrap();
 
-    assert!(sim.override_mission_on_damage_response(
+    assert!(override_mission_on_damage_response(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
         plane,
         attacker,
         &rules,
-        &mut FrameEffects::default(),
     ));
+    sim.apply_call_follow_ups_for_test(&rules);
     // Mission_Attack's strike latches it (`0x004184DC`).
     let entity = sim.substrate.entities.get_mut(plane).unwrap();
     assert_eq!(
@@ -82,7 +92,7 @@ fn a_latch_left_by_a_restore_clears_at_the_next_ai_head() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         plane,
         &rules
@@ -99,7 +109,7 @@ fn a_latch_left_by_a_restore_clears_at_the_next_ai_head() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         plane,
         &rules

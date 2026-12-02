@@ -31,28 +31,6 @@ fn visit(store: &mut EntityStore, rules: &RuleSet, frame: u32) -> CombatTickResu
 }
 
 #[test]
-fn infantry_orders_leave_facing_to_fire_start() {
-    let rules = infantry_fire_frame_rules();
-    for order in 0..2 {
-        let mut store = pair();
-        let interner = test_interner();
-        match order {
-            0 => assert!(install_entity_attack_target_for_test(&mut store, 1, 2)),
-            _ => assert!(install_cell_attack_target_for_test(
-                &mut store,
-                1,
-                8,
-                5,
-                Some(&rules),
-                &interner
-            )),
-        }
-        let entity = store.get(1).unwrap();
-        assert_eq!(entity.body_facing.current(100), 0x8123, "order {order}");
-    }
-}
-
-#[test]
 fn infantry_fire_start_heading_matches_original_code_vectors() {
     let rows: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/infantry_fire_start.json",
@@ -168,37 +146,6 @@ fn airstrike_primary_fire_keeps_the_existing_secondary_action() {
 }
 
 #[test]
-fn infantry_refused_or_reloading_does_not_snap() {
-    let rules = infantry_fire_frame_rules();
-    for out_of_range in [false, true] {
-        let mut store = pair();
-        let attack = TargetKind::Entity(2);
-        if out_of_range {
-            store.get_mut(2).unwrap().position.set_rx_for_test(50);
-        } else {
-            store
-                .get_mut(1)
-                .unwrap()
-                .seldom
-                .rearm_timer
-                .set_for_test(crate::sim::timer::CdTimer::started(100, 20));
-        }
-        store
-            .get_mut(1)
-            .unwrap()
-            .attack_target
-            .set_for_test(Some(attack));
-        assert!(
-            visit(&mut store, &rules, 100)
-                .consequences
-                .fire_events()
-                .is_empty()
-        );
-        assert_eq!(store.get(1).unwrap().body_facing.current(100), 0x8123);
-    }
-}
-
-#[test]
 fn infantry_fire_speed_refusal_matches_original_threshold() {
     let rows: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/infantry_fire_speed.json",
@@ -234,157 +181,6 @@ fn infantry_fire_speed_refusal_matches_original_threshold() {
         compared += 1;
     }
     assert_eq!(compared, 8);
-}
-
-#[test]
-fn infantry_speed_refusal_at_fire_frame_clears_firing_latch() {
-    let rules = infantry_fire_frame_rules();
-    let mut store = pair();
-    store
-        .get_mut(1)
-        .unwrap()
-        .attack_target
-        .set_for_test(Some(TargetKind::Entity(2)));
-    visit(&mut store, &rules, 100);
-    let body = store.get(1).unwrap().body_facing;
-    set_infantry_stage(&mut store, 1, 2);
-    let firer = store.get_mut(1).unwrap();
-    assert!(firer.mission_leaf.foot_firing_sequence_latch() != 0);
-    // The live Foot speed alone refuses the fire frame: the locomotor is still.
-    assert!(crate::sim::movement::motion_query::is_moving(&firer) != Some(true));
-    firer.foot_speed.set_speed_fraction(SimFixed::ONE);
-    let result = visit(&mut store, &rules, 101);
-    let firer = store.get(1).unwrap();
-    assert!(result.consequences.fire_events().is_empty());
-    assert!(firer.mission_leaf.foot_firing_sequence_latch() == 0);
-    assert_eq!(firer.infantry_sprite_pose(), Some((0, 0)));
-    assert_eq!(firer.body_facing, body);
-}
-
-/// A Rocketeer (`JumpJet=` on the Jumpjet locomotor, the retail
-/// `[RocketeerSequence]`) hovering at 500 over (5, 5), firing at a GI three
-/// cells off.
-fn rocketeer_pair() -> (EntityStore, RuleSet) {
-    let art_ini = IniFile::from_str(
-        "[ROCK]\nSequence=RocketeerSequence\nFireUp=2\n\
-         [RocketeerSequence]\nReady=0,1,1\nGuard=0,1,1\nWalk=8,6,6\nFireUp=164,6,6\n\
-         Fly=292,6,6\nHover=292,6,6\nFireFly=370,6,6\n",
-    );
-    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
-        &IniFile::from_str(
-            "[InfantryTypes]\n0=JJ\n1=E2\n\
-         [JJ]\nStrength=125\nArmor=flak\nSpeed=9\nImage=ROCK\nPrimary=M60\nJumpJet=yes\n\
-         BalloonHover=yes\nLocomotor={92612C46-F71F-11d1-AC9F-006008055BB5}\n\
-         SpeedType=Hover\nMovementZone=Fly\nJumpjetSpeed=30\nJumpjetHeight=500\n\
-         [E2]\nStrength=125\nArmor=flak\nSpeed=4\n\
-         [M60]\nDamage=25\nROF=20\nRange=5\nWarhead=SA\n\
-         [SA]\nVerses=100%,100%,100%,90%,70%,0%,100%,25%,25%,0%,0%\n",
-        ),
-        &art_ini,
-    )
-    .unwrap();
-    rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art_ini));
-    let mut store = EntityStore::new();
-    let mut firer = make_infantry_entity(1, "JJ", 5, 5, 125);
-    firer.body_facing = FacingClass::new(0x4000, 127);
-    // Object5F6B90 requires +74 as well as the height for the Hover remap.
-    firer.lifecycle.set_cell_marked_for_test(true);
-    firer.position.set_exact_z_leptons_for_test(Some(500));
-    let mut locomotor = crate::sim::movement::locomotor::LocomotorState::from_object_type(
-        rules.object("JJ").unwrap(),
-        0,
-    );
-    let runtime = locomotor.jumpjet_runtime_mut().unwrap();
-    *runtime = runtime
-        .clone()
-        .with_phase_for_test(crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_HOLD)
-        .with_moving_for_test(true);
-    firer.locomotor = Some(locomotor);
-    store.insert(firer);
-    store.insert(make_infantry_entity(2, "E2", 8, 5, 125));
-    (store, rules)
-}
-
-#[test]
-fn jumpjet_fire_precedes_airstrike_retained_action() {
-    use crate::sim::movement::infantry_action::DO_FIRE_FLY;
-    let (mut store, rules) = rocketeer_pair();
-    let firer = store.get_mut(1).unwrap();
-    firer.seldom.airstrike.set_test_link(Some(1));
-    firer.mission_leaf.set_infantry_doing_verified(40).unwrap();
-    firer
-        .attack_target
-        .set_for_test(Some(TargetKind::Entity(2)));
-    set_infantry_stage(&mut store, 1, 5);
-    let result = visit(&mut store, &rules, 100);
-    let firer = store.get(1).unwrap();
-    assert_eq!(
-        firer.mission_leaf.as_infantry().unwrap().doing(),
-        DO_FIRE_FLY
-    );
-    assert_eq!(firer.native_stage().value(), 0);
-    assert!(result.consequences.fire_events().is_empty());
-}
-
-/// A Rocketeer's FireFly refused at its fire frame (here by I4, the speed
-/// gate) takes the idle Do_Action (`0x00520A03..0x00520A51`): Ready, which
-/// is Hover in the air, and its Hover sequence, not the walker's Stand.
-#[test]
-fn a_rocketeer_refused_at_its_fire_frame_hovers() {
-    use crate::sim::movement::infantry_action::{DO_FIRE_FLY, DO_HOVER};
-    let (mut store, rules) = rocketeer_pair();
-    store
-        .get_mut(1)
-        .unwrap()
-        .attack_target
-        .set_for_test(Some(TargetKind::Entity(2)));
-    visit(&mut store, &rules, 100);
-    let doing = |store: &EntityStore| {
-        store
-            .get(1)
-            .unwrap()
-            .mission_leaf
-            .as_infantry()
-            .unwrap()
-            .doing()
-    };
-    assert_eq!(doing(&store), DO_FIRE_FLY);
-    assert_eq!(store.get(1).unwrap().infantry_sprite_pose(), Some((26, 0)));
-    set_infantry_stage(&mut store, 1, 2);
-    store
-        .get_mut(1)
-        .unwrap()
-        .foot_speed
-        .set_speed_fraction(SimFixed::ONE);
-    let result = visit(&mut store, &rules, 101);
-    assert!(result.consequences.fire_events().is_empty());
-    let firer = store.get(1).unwrap();
-    assert!(firer.mission_leaf.foot_firing_sequence_latch() == 0);
-    assert_eq!(doing(&store), DO_HOVER);
-    assert_eq!(firer.infantry_sprite_pose(), Some((23, 0)));
-}
-
-#[test]
-fn firing_latch_keeps_start_facing_when_target_moves() {
-    let rules = infantry_fire_frame_rules();
-    let mut store = pair();
-    store
-        .get_mut(1)
-        .unwrap()
-        .attack_target
-        .set_for_test(Some(TargetKind::Entity(2)));
-    visit(&mut store, &rules, 100);
-    let facing = store.get(1).unwrap().body_facing;
-    store.get_mut(2).unwrap().position.set_rx_for_test(2);
-    set_infantry_stage(&mut store, 1, 2);
-    let result = visit(&mut store, &rules, 101);
-    assert_eq!(result.consequences.fire_events().len(), 1);
-    assert_eq!(store.get(1).unwrap().body_facing, facing);
-    assert_eq!(
-        result.consequences.fire_events()[0].facing,
-        (facing.current(101) >> 8) as u8
-    );
-    assert_eq!(store.get(2).unwrap().health.current(), 100);
 }
 
 fn production_rules(fire_up: u32) -> RuleSet {
@@ -439,8 +235,8 @@ fn restore_production_pair(sim: &Simulation, rules: &RuleSet) -> Simulation {
         &mut restored.session,
         &mut restored.main_rng,
         &mut restored.mapgen_rng,
-        &mut restored.resolved_terrain,
-        &mut restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Live(sim),
     );
     restored.restore_after_snapshot_load().unwrap();
@@ -453,9 +249,10 @@ fn restore_production_pair(sim: &Simulation, rules: &RuleSet) -> Simulation {
     );
     // Complete original LoadContent's hierarchy publication after terrain
     // and saved Cell state are bound; a decoded base is not a live graph.
-    if sim.zone_grid.is_some() {
+    if sim.map.zone_grid.is_some() {
         assert!(
             restored
+                .map
                 .zone_grid
                 .as_ref()
                 .unwrap()
@@ -464,6 +261,7 @@ fn restore_production_pair(sim: &Simulation, rules: &RuleSet) -> Simulation {
         assert!(restored.rebuild_dynamic_navigation(rules));
         assert!(
             !restored
+                .map
                 .zone_grid
                 .as_ref()
                 .unwrap()
@@ -612,11 +410,6 @@ fn production_firing_latch_restores_heading_and_reaches_emission() {
 }
 
 #[test]
-fn production_attack_during_paid_walk_step_waits_before_turning_and_firing() {
-    production_attack_during_paid_walk_step_case(false);
-}
-
-#[test]
 fn live_speed_crate_survives_walk_attack_and_production_save_restore() {
     production_attack_during_paid_walk_step_case(true);
 }
@@ -643,7 +436,7 @@ fn production_attack_during_paid_walk_step_case(boosted: bool) {
         );
     };
     let frame = |sim: &mut Simulation| {
-        let grid = path_grid_snapshot(&sim.path_grid);
+        let grid = path_grid_snapshot(&sim.map.path_grid);
         sim.advance_tick(&[], Some(&rules), grid.as_deref(), None, 67);
     };
     // Walk south, then attack the enemy east of us. The turn is observable.

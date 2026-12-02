@@ -18,10 +18,10 @@ use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::rng::SimRng;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::Simulation;
 use crate::sim::world::intern_rule_type_ids;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::set_logic_order_for_test;
-use crate::sim::world::{Simulation, UninitContext};
 use glam::IVec3;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -126,7 +126,7 @@ fn fire_system_matches_native_sweep_spawns_particles_and_damage_to_retirement() 
                 .unwrap();
             let location = crate::sim::movement::ground_pose::object_location(
                 sim.substrate.entities.get(id).unwrap(),
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             );
             assert_eq!([location.x, location.y, location.z], at.to_array());
             id
@@ -149,7 +149,7 @@ fn fire_system_matches_native_sweep_spawns_particles_and_damage_to_retirement() 
             &mut sim.terrain_objects,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             Vec::new(),
         );
         *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1000));
@@ -164,8 +164,8 @@ fn fire_system_matches_native_sweep_spawns_particles_and_damage_to_retirement() 
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.resolved_terrain.as_ref(),
-            sim.smudge_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             type_id,
             xyz(&case["flh"]),
@@ -197,7 +197,8 @@ fn fire_system_matches_native_sweep_spawns_particles_and_damage_to_retirement() 
                 .is_some_and(|system| system.in_logic_vector())
             {
                 super::fire::tick_system_with(&mut sim, rules, id, &mut world);
-                super::system_ai::finish_system_visit(&mut sim, id, UninitContext::new(rules));
+                super::system_ai::finish_system_visit(&mut sim.substrate, id);
+                sim.apply_call_follow_ups_for_test(rules);
             }
             assert_eq!(
                 world.swept,

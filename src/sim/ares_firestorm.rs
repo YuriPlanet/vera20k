@@ -302,7 +302,7 @@ impl Simulation {
                     &self.substrate.entities,
                     &self.substrate.voxel_anims,
                     &self.terrain_objects,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     id,
                 ));
             }
@@ -312,12 +312,12 @@ impl Simulation {
             &self.substrate.occupancy,
             &self.substrate.entities,
             &self.interner,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &mut self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            self.bridge_state.as_ref(),
-            self.overlay_grid.as_ref(),
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &mut self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            self.map.bridge_state.as_ref(),
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             &cells,
             rules,
@@ -507,7 +507,7 @@ impl Simulation {
         let globals = rules.ares_firestorm_globals();
         let centre = crate::sim::movement::ground_pose::object_get_coords(
             entity,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         );
         if !changed_state {
             if !active {
@@ -539,10 +539,10 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     rules,
@@ -565,7 +565,7 @@ impl Simulation {
                 &self.substrate.occupancy,
                 &self.substrate.entities,
                 &self.interner,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 id,
                 owner,
                 rules,
@@ -598,10 +598,10 @@ impl Simulation {
                         &mut self.sound_events,
                         &mut self.projectiles,
                         &mut self.waves,
-                        &mut self.resolved_terrain,
-                        &self.shared_cell_dummy,
-                        &mut self.overlay_grid,
-                        &mut self.smudge_grid,
+                        &mut self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        &mut self.map.overlay_grid,
+                        &mut self.map.smudge_grid,
                         &mut self.dirty_cells,
                         &mut self.alpha_shapes,
                         rules,
@@ -629,7 +629,7 @@ impl Simulation {
                     &mut self.projectiles,
                     &mut self.waves,
                     &mut self.expiry_listeners,
-                    self.smudge_grid.as_ref(),
+                    self.map.smudge_grid.as_ref(),
                     &mut self.alpha_shapes,
                     id,
                     ACTIVE_ANIM_SLOT,
@@ -708,7 +708,7 @@ impl Simulation {
             let (dx, dy) = crate::util::direction::DIRECTION_DELTAS[direction];
             if let Some(neighbour) = ares_cell_building(
                 &self.substrate.occupancy,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 x + dx,
                 y + dy,
             ) && ares_is_firewall(&self.substrate.entities, &self.interner, neighbour, rules)
@@ -750,7 +750,7 @@ impl Simulation {
                 &self.substrate.occupancy,
                 &self.substrate.entities,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 member,
             );
             let CellObjectMember::Entity(victim) = member else {
@@ -812,7 +812,7 @@ impl Simulation {
         if health <= 0 {
             return false;
         }
-        let terrain = self.resolved_terrain.as_ref();
+        let terrain = self.map.resolved_terrain.as_ref();
         let coords = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
         let height = crate::sim::movement::air_movement::current_fly_height(entity, terrain);
         let globals = rules.ares_firestorm_globals();
@@ -849,10 +849,10 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 rules,
@@ -971,7 +971,7 @@ impl Simulation {
         }
         let Some(wall) = ares_cell_building(
             &self.substrate.occupancy,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             i32::from(entity.position.rx()),
             i32::from(entity.position.ry()),
         ) else {
@@ -1198,7 +1198,7 @@ impl Simulation {
             &self.substrate.occupancy,
             &self.substrate.entities,
             &self.interner,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             &self.ares_firestorm,
             origin,
             placement,
@@ -1211,8 +1211,11 @@ impl Simulation {
         // (`0x00578080`); the UnInit follows, so only the burn reads it.
         let centre = ProjectileCoord::new(x * 256 + 128, y * 256 + 128, 0);
         let floor = crate::sim::projectile::projectile_ground_z(
-            self.resolved_terrain.as_ref(),
-            &effective_shared_cell_dummy(self.resolved_terrain.as_ref(), &self.shared_cell_dummy),
+            self.map.resolved_terrain.as_ref(),
+            &effective_shared_cell_dummy(
+                self.map.resolved_terrain.as_ref(),
+                &self.map.shared_cell_dummy,
+            ),
             centre,
         );
         let at = ProjectileCoord::new(centre.x, centre.y, floor);
@@ -1230,10 +1233,10 @@ impl Simulation {
             &mut self.sound_events,
             &mut self.projectiles,
             &mut self.waves,
-            &mut self.resolved_terrain,
-            &self.shared_cell_dummy,
-            &mut self.overlay_grid,
-            &mut self.smudge_grid,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
             &mut self.dirty_cells,
             &mut self.alpha_shapes,
             bullet,
@@ -1356,8 +1359,8 @@ impl Simulation {
                 &self.debug_tools,
                 &self.house_alliances,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 object,
                 building_owner,
                 owner,
@@ -1375,21 +1378,21 @@ impl Simulation {
                 ) else {
                     continue;
                 };
-                let _ = self.with_object_placement_scope(|sim| {
-                    sim.reveal_constructed_object_at_coord_with_overlay_context(
-                        section,
-                        crate::sim::components::DriveCoord {
-                            x: i32::from(rx).wrapping_mul(256).wrapping_add(128),
-                            y: i32::from(ry).wrapping_mul(256).wrapping_add(128),
-                            z: 0,
-                        },
-                        0,
-                        crate::sim::world::PlacementEvidence::EvaluateMark,
-                        rules,
-                        registry,
-                        effects,
-                    )
-                });
+                let bracket = self.object_placement_scope.open();
+                let _ = self.reveal_constructed_object_at_coord_with_overlay_context(
+                    section,
+                    crate::sim::components::DriveCoord {
+                        x: i32::from(rx).wrapping_mul(256).wrapping_add(128),
+                        y: i32::from(ry).wrapping_mul(256).wrapping_add(128),
+                        z: 0,
+                    },
+                    0,
+                    crate::sim::world::PlacementEvidence::EvaluateMark,
+                    rules,
+                    registry,
+                    effects,
+                );
+                self.object_placement_scope.close(bracket);
                 if let Some(entity) = self.substrate.entities.get_mut(section) {
                     crate::sim::mission::authority::queue_entity_mission_deferred(
                         entity,

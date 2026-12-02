@@ -55,6 +55,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::aircraft_move::aircraft_find_attack_cell;
@@ -179,7 +180,7 @@ impl Simulation {
     ///   (`0x004CCBE9..0x004CCC49`);
     /// - the phase transitions while it lives (`0x004CD2A0`,
     ///   [`Self::complete_fly_phase`]);
-    /// - the playfield latch ([`Self::fly_playfield_latch`]).
+    /// - the playfield latch ([`fly_playfield_latch`]).
     ///
     /// Native answers Is_Moving; no caller reads it.
     pub(super) fn fly_process(
@@ -227,7 +228,7 @@ impl Simulation {
                 &self.substrate.entities,
                 &self.interner,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 self.session.binary_frame(),
                 id,
                 rules,
@@ -264,7 +265,7 @@ impl Simulation {
         if entity.health.current() > 0
             && destination != NULL_COORD
             && !state.has_phase_callback()
-            && air_movement::current_fly_height(entity, self.resolved_terrain.as_ref()) > 0
+            && air_movement::current_fly_height(entity, self.map.resolved_terrain.as_ref()) > 0
         {
             self.fly_horizontal_step(id, destination, true, rules, frame_effects);
             // A Hunter Seeker's detonation lands before its Health is read.
@@ -278,7 +279,14 @@ impl Simulation {
         {
             self.complete_fly_phase(id, rules, registry, frame_effects);
         }
-        self.fly_playfield_latch(id, rules, frame_effects);
+        fly_playfield_latch(
+            self.playfield_bounds(),
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            self.map.resolved_terrain.as_ref(),
+            id,
+        );
+        self.apply_call_follow_ups(rules, frame_effects);
         stats
     }
 }
@@ -336,7 +344,7 @@ impl Simulation {
         };
         let cell = coord_cell(ground_pose::object_location(
             entity,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         ));
         let moving_now = entity
             .locomotor
@@ -366,8 +374,8 @@ impl Simulation {
                 &self.substrate.voxel_anims,
                 &self.interner,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
-                &self.shared_cell_dummy,
+                self.map.resolved_terrain.as_ref(),
+                &self.map.shared_cell_dummy,
                 self.session.binary_frame(),
                 id,
                 rules,
@@ -412,11 +420,11 @@ impl Simulation {
             &mut self.substrate,
             &self.interner,
             &mut self.lifecycle_test_events,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            &mut self.overlay_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            &mut self.map.overlay_grid,
             id,
             rules,
             registry,
@@ -426,7 +434,7 @@ impl Simulation {
         };
         let object = self.interner.object_type(entity.type_ref(), rules);
         let dropship = object.is_some_and(|object| object.is_dropship);
-        let location = ground_pose::object_location(entity, self.resolved_terrain.as_ref());
+        let location = ground_pose::object_location(entity, self.map.resolved_terrain.as_ref());
         let speed = air_movement::current_fly_speed(
             object.map_or(0, |object| {
                 crate::util::fixed_math::ra2_speed_to_leptons_per_frame(object.speed)
@@ -457,7 +465,7 @@ impl Simulation {
             &self.session,
             &mut self.scenario_rng,
             &self.team_script_vm,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             id,
             candidate,
             object,
@@ -470,7 +478,7 @@ impl Simulation {
                 &self.interner,
             );
         }
-        let terrain = self.resolved_terrain.as_ref();
+        let terrain = self.map.resolved_terrain.as_ref();
         let entity = self.substrate.entities.get_mut(id).unwrap();
         let placed = ground_pose::object_location(entity, terrain);
         let destination = entity
@@ -488,12 +496,12 @@ impl Simulation {
             Self::fly_landing_drift(
                 &self.interner,
                 &mut self.substrate,
-                &self.resolved_terrain,
+                &self.map.resolved_terrain,
                 id,
                 rules,
             );
         }
-        let terrain = self.resolved_terrain.as_ref();
+        let terrain = self.map.resolved_terrain.as_ref();
         let rules_context = Some((rules, &*self.interner));
         let entity = self.substrate.entities.get_mut(id).unwrap();
         let facts = air_movement::fly_speed_facts(entity, distance, terrain, rules_context);
@@ -516,7 +524,11 @@ impl Simulation {
                 .flight_attitude
                 .approach(distance, object.slowdown_distance, object.pitch_angle);
         }
-        if fly_landing_trigger(&self.substrate.entities, self.resolved_terrain.as_ref(), id) {
+        if fly_landing_trigger(
+            &self.substrate.entities,
+            self.map.resolved_terrain.as_ref(),
+            id,
+        ) {
             self.begin_fly_landing(id, rules, frame_effects);
         }
         if let Some(entity) = self.substrate.entities.get_mut(id)
@@ -544,11 +556,11 @@ impl Simulation {
                 &self.fog,
                 &mut self.lifecycle_test_events,
                 &mut self.houses,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                &mut self.overlay_grid,
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &self.map.structure_navigation_cells,
+                &mut self.map.resolved_terrain,
+                &mut self.map.overlay_grid,
                 &mut self.power_states,
                 &self.trigger_runtime,
                 id,
@@ -778,7 +790,7 @@ impl Simulation {
         if !hunter_seeker
             && let Some(building) = fly_building_at(
                 &self.substrate.occupancy,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 coord,
             )
         {
@@ -787,7 +799,7 @@ impl Simulation {
                     &self.substrate.entities,
                     building,
                     Some(id),
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     rules,
                     &self.interner,
                 ) {
@@ -803,18 +815,19 @@ impl Simulation {
                     &self.interner,
                     &self.terrain_objects,
                     &self.session,
-                    *self.object_placement_scope_depth,
+                    self.object_placement_scope.depth(),
                     &mut self.scenario_rng,
                     &self.team_script_vm,
-                    self.zone_grid.as_ref(),
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     id,
                     Some(NavTargetRef::object(building)),
                     rules,
                 )
                 .and_then(|cell| {
                     let cells = self
+                        .map
                         .resolved_terrain
                         .as_ref()
                         .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
@@ -830,7 +843,7 @@ impl Simulation {
             }
         }
         let entity = self.substrate.entities.get(id).unwrap();
-        let terrain = self.resolved_terrain.as_ref();
+        let terrain = self.map.resolved_terrain.as_ref();
         let owner = ground_pose::object_get_coords(entity, terrain);
         let distance = crate::sim::cell_kernel::native_xy_distance(
             owner.x.wrapping_sub(aim.x),
@@ -898,8 +911,8 @@ impl Simulation {
                 &self.substrate.voxel_anims,
                 &self.interner,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
-                &self.shared_cell_dummy,
+                self.map.resolved_terrain.as_ref(),
+                &self.map.shared_cell_dummy,
                 self.session.binary_frame(),
                 id,
                 rules,
@@ -921,7 +934,7 @@ impl Simulation {
                         &self.substrate.entities,
                         &mut self.substrate.call_follow_ups,
                         &mut self.interner,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         id,
                         rules,
                     );
@@ -945,7 +958,7 @@ impl Simulation {
             let ground = ground_pose::ground_surface_z_at(
                 [destination.x, destination.y],
                 false,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 None,
             )
             .unwrap_or(0);
@@ -964,7 +977,7 @@ impl Simulation {
         let slow = air_movement::fly_speed_facts(
             entity,
             distance,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             Some((rules, &self.interner)),
         )
         .slow;
@@ -1002,21 +1015,59 @@ impl Simulation {
             &self.session,
             &self.fog,
             &mut self.lifecycle_outputs,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             id,
             |_, session, _, _, _, owner| house_is_human_player(session, &self.houses, owner),
         );
         distance
     }
+}
 
-    /// `0x004CD510`, after the phase transitions: a Location in the playfield
-    /// (`MapClass::IsCoordInPlayfield @ 0x005785F0`) sets `+0x3D5`. Outside
-    /// it, a retreating owner (vt+0x184 Retreat) leaves the map: each
-    /// passenger, taken from the head (`CargoClass::RemoveFirstPassenger @
-    /// 0x00473430`), marks its team leaving the map (`+0x82`) and is deleted
-    /// (vt+0x20); the owner's team is marked too, then Stun (vt+0x3A0,
-    /// `FootClass::Stun @ 0x004D5660`) and UnInit (vt+0xF8). Without MapClass
-    /// authority (headless fixtures) nothing happens.
+/// `0x004CD510`, after the phase transitions: a Location in the playfield
+/// (`MapClass::IsCoordInPlayfield @ 0x005785F0`) sets `+0x3D5`. Outside
+/// it, a retreating owner (vt+0x184 Retreat) leaves the map
+/// ([`Simulation::fly_retreat_teardown`]), which is left for the world caller
+/// ([`Teardown::FlyRetreat`](crate::sim::world::Teardown::FlyRetreat)); Process
+/// returns right after this. Without MapClass authority (headless
+/// fixtures) nothing happens.
+fn fly_playfield_latch(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+) {
+    let Some(bounds) = playfield_bounds else {
+        return;
+    };
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    let location = ground_pose::object_location(entity, terrain);
+    let retreat = entity.mission.effective() == MissionId::from_known(MissionType::Retreat);
+    if crate::sim::cell_rect::cell_is_in_playfield_leptons(
+        (location.x, location.y, location.z),
+        Some(bounds),
+        terrain,
+    ) {
+        // `0x004CD5F0`.
+        entities.get_mut(id).unwrap().in_playfield.enter();
+        return;
+    }
+    if retreat {
+        call_follow_ups.push(super::CallFollowUp::Teardown(super::Teardown::FlyRetreat {
+            id,
+        }));
+    }
+}
+
+impl Simulation {
+    /// A retreating Fly object past the playfield's edge leaves the map
+    /// (`0x004CD580..0x004CD5E8`): each passenger, taken from the head
+    /// (`CargoClass::RemoveFirstPassenger @ 0x00473430`), marks its team
+    /// leaving the map (`+0x82`) and is deleted (vt+0x20); the owner's team
+    /// is marked too, then Stun (vt+0x3A0, `FootClass::Stun @ 0x004D5660`)
+    /// and UnInit (vt+0xF8).
     ///
     /// Before Team/teardown, a qualifying Civilian passenger sets its own
     /// House's CiviliansEvacuated byte (4CD580..4CD58F), later read by
@@ -1026,37 +1077,12 @@ impl Simulation {
     /// UnInits it, which announces the same expiry but removes the object at
     /// the frame's end. Trigger: the same retreat with passengers. Effect:
     /// none observed, as nothing reads a cargo passenger in between.
-    fn fly_playfield_latch(
+    pub(crate) fn fly_retreat_teardown(
         &mut self,
         id: u64,
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        let Some(bounds) = *self.playfield_bounds else {
-            return;
-        };
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let location = ground_pose::object_location(entity, self.resolved_terrain.as_ref());
-        let retreat = entity.mission.effective() == MissionId::from_known(MissionType::Retreat);
-        if crate::sim::cell_rect::cell_is_in_playfield_leptons(
-            (location.x, location.y, location.z),
-            Some(bounds),
-            self.resolved_terrain.as_ref(),
-        ) {
-            // `0x004CD5F0`.
-            self.substrate
-                .entities
-                .get_mut(id)
-                .unwrap()
-                .in_playfield
-                .enter();
-            return;
-        }
-        if !retreat {
-            return;
-        }
         let mut context = super::UninitContext::new(rules).with_effects(frame_effects);
         while let Some((passenger, _)) = self
             .substrate

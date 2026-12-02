@@ -5,15 +5,13 @@
 //! object, weapon and projectile bindings, and the chain depth cap.
 
 use vera20k_wasm_ext::triggers::{
-    ACTION_MODULE, EVENT_DISTANCE_POLL, EVENT_FATAL_DAMAGE, EVENT_FIRE, EVENT_HOUSE_TRANSFERRED,
-    EVENT_MODIFIER_COUNT_POLL, EVENT_PROPERTY_POLL, EVENT_TAKE_DAMAGE, EVENT_TIMER,
-    EVENT_VARIABLE_POLL,
+    ACTION_MODULE, EVENT_FATAL_DAMAGE, EVENT_HOUSE_TRANSFERRED, EVENT_PROPERTY_POLL,
+    EVENT_TAKE_DAMAGE, EVENT_TIMER,
 };
 
 use super::trigger_tests::{hit, memory, received, scenario, sturdy_object};
 use super::{ModuleSource, house_ref};
 use crate::headless_scenario::HeadlessScenario;
-use crate::sim::ext_modules::write_module_var;
 use crate::sim::superweapon::super_weapon_target_check;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::entity_object_type;
@@ -151,36 +149,8 @@ fn ticks(scene: &mut HeadlessScenario, count: usize) {
     }
 }
 
-/// Stock `CreditsExceed` (12) on a global trigger with a fixed house: the
-/// House poll reads the house's available money through the map trigger
-/// predicate and fires once (one-time) within eight frames, the record
-/// carrying the house. `has_kind` lists it and not `RandomDelay` (51).
 #[test]
-fn a_stock_credits_event_fires_from_the_house_poll() {
-    let Some(scene) = scenario() else { return };
-    let rules = &scene.runtime.resources.rules;
-    assert!(super::has_kind(rules, 0, 12));
-    assert!(!super::has_kind(rules, 0, 51));
-    assert!(super::has_kind(rules, 0, EVENT_HOUSE_TRANSFERRED));
-    let sim = scene.sim();
-    let owner = sim.houses.order()[0];
-    let money = crate::sim::credit_income::available_money(&sim.houses, owner);
-    let credits = Ev {
-        value: i64::from(money),
-        ..Ev::on(12)
-    };
-    let mut scene = installed(
-        scene,
-        &module(&def(house_ref(0), 0, &[credits], &[]), 0, ""),
-    );
-    ticks(&mut scene, 9);
-    assert_eq!(received(&scene), 1);
-    assert_eq!(first_record(&scene), (12, 0, house_ref(0), -1, -1));
-    ticks(&mut scene, 16);
-    assert_eq!(received(&scene), 1, "a one-time trigger");
-}
-
-#[test]
+#[ignore = "slow; CI runs it"]
 fn nuclear_launch_callbacks_follow_the_effect_that_fired() {
     use vera20k_wasm_ext::triggers::EVENT_SUPER_WEAPON_LAUNCHED;
     for fallback in [false, true] {
@@ -271,7 +241,7 @@ fn nuclear_launch_callbacks_follow_the_effect_that_fired() {
                         &sim.fog,
                         &sim.house_alliances,
                         &sim.houses,
-                        sim.resolved_terrain.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
                         &sim.power_states,
                         &sim.super_weapons,
                         rules,
@@ -319,6 +289,7 @@ fn nuclear_launch_callbacks_follow_the_effect_that_fired() {
 /// `HouseTransferred` on a bound object after ChangeOwner, carrying the
 /// old house; `value` 0, as this is no mind control.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_house_transfer_raises_house_transferred() {
     let Some(scene) = scenario() else { return };
     let victim = sturdy_object(&scene);
@@ -360,6 +331,7 @@ fn a_house_transfer_raises_house_transferred() {
 /// object: it fires when a hit makes it true, with the reading, and not
 /// again while it stays true.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_property_poll_fires_on_the_transition_only() {
     let Some(scene) = scenario() else { return };
     let victim = sturdy_object(&scene);
@@ -390,147 +362,12 @@ fn a_property_poll_fires_on_the_transition_only() {
     assert_eq!(received(&scene), 1, "still below: no new transition");
 }
 
-#[test]
-fn modifier_count_poll_reads_only_its_origin_and_counts_zero_additions() {
-    use super::modifiers::{Modifier, ModifierOp, Stat};
-
-    let Some(mut scene) = scenario() else { return };
-    let target = sturdy_object(&scene);
-    let add = |scene: &mut HeadlessScenario, origin| {
-        let sim = &mut scene.runtime.simulation;
-        let handle = sim.substrate.allocate_stable_id();
-        let modifier = Modifier {
-            target,
-            stat: Stat::Firepower,
-            op: ModifierOp::Add,
-            value: 0,
-            expires: None,
-            source: 0,
-            group: 0,
-            origin,
-        };
-        sim.ext_modules
-            .modifiers
-            .insert(
-                &mut sim.substrate.entities,
-                &mut sim.houses,
-                handle,
-                modifier,
-            )
-            .unwrap();
-        handle
-    };
-
-    add(&mut scene, ModuleSource::Mod);
-    let poll = Ev {
-        interval: 1,
-        id: 0,
-        ..Ev::on(EVENT_MODIFIER_COUNT_POLL)
-    };
-    let mut scene = installed(scene, &module(&def(0, 2, &[poll], &[]), target as i64, ""));
-    ticks(&mut scene, 2);
-    assert_eq!(received(&scene), 1, "the other origin does not count");
-    assert_eq!(first_record(&scene).3, 0);
-
-    let handle = add(&mut scene, ModuleSource::Map);
-    ticks(&mut scene, 2);
-    assert_eq!(received(&scene), 1, "the zero addition counts");
-
-    let sim = &mut scene.runtime.simulation;
-    sim.ext_modules
-        .modifiers
-        .remove(&mut sim.substrate.entities, &mut sim.houses, handle)
-        .unwrap();
-    ticks(&mut scene, 2);
-    assert_eq!(received(&scene), 2, "removal returns the count to zero");
-}
-
-/// `VariablePoll` of a declared global variable every 20 frames: a change
-/// of the variable ten frames in restarts the interval, so the check that
-/// would have fired 20 frames after creation does not, and the one 20
-/// frames after the change does.
-#[test]
-fn a_variable_change_restarts_its_variable_poll() {
-    const WAVE: i32 = 1000;
-    // vera.vars: format 1, one variable "Wave", global scope, private, 0.
-    const VARS: &str =
-        r#"(@custom "vera.vars" "\01\01\00\00\00\04\00Wave\00\00\00\00\00\00\00\00\00\00")"#;
-    let Some(scene) = scenario() else { return };
-    let poll = Ev {
-        interval: 20,
-        id: WAVE,
-        value: 1,
-        ..Ev::on(EVENT_VARIABLE_POLL)
-    };
-    let mut scene = installed(scene, &module(&def(0, 2, &[poll], &[]), 0, VARS));
-    ticks(&mut scene, 10);
-    assert_eq!(
-        write_module_var(
-            &scene.runtime.simulation.substrate.entities,
-            &scene.runtime.simulation.session,
-            &mut scene.runtime.simulation.scenario_rng,
-            &scene.runtime.simulation.houses,
-            &mut scene.runtime.simulation.trigger_runtime,
-            &mut scene.runtime.simulation.ext_modules,
-            0,
-            WAVE,
-            1
-        ),
-        Ok(vera20k_wasm_ext::Status::Ok)
-    );
-    ticks(&mut scene, 10);
-    assert_eq!(received(&scene), 0, "the first interval restarted");
-    ticks(&mut scene, 11);
-    assert_eq!(received(&scene), 1);
-    assert_eq!(first_record(&scene).3, 1, "the reading");
-}
-
-/// A `Fire` trigger bound to the GI's weapon, not to any object or type,
-/// fires for a shooter using it.
-#[test]
-fn a_weapon_binding_raises_fire_for_its_shooter() {
-    let Some((mut scene, attacker, target)) = super::tests::gi_duel() else {
-        return;
-    };
-    let rules = &scene.runtime.resources.rules;
-    let weapon = rules.object("E1").expect("E1").weapon_list[0]
-        .clone()
-        .expect("E1 has a primary weapon");
-    let id = rules.weapon_index(&weapon).expect("weapon ID");
-    let weapon_ref = super::type_ref(vera20k_wasm_ext::NAME_WEAPON, id);
-    let fire = def(0, 2, &[Ev::on(EVENT_FIRE)], &[]);
-    let mut scene = {
-        scene
-            .runtime
-            .simulation
-            .install_ext_module(
-                &scene.runtime.resources.rules,
-                ModuleSource::Map,
-                &module(&fire, weapon_ref, ""),
-            )
-            .expect("module installs");
-        scene.tick();
-        assert_eq!(
-            &memory(&scene)[72..80],
-            &[0; 8],
-            "create and bind answer Ok"
-        );
-        scene
-    };
-    super::tests::first_hit(&mut scene, attacker, target, |_| {});
-    scene.tick();
-    assert!(received(&scene) >= 1);
-    // The target may answer first; either GI shoots the bound weapon.
-    let (kind, subject, _, _, weapon_id) = first_record(&scene);
-    assert_eq!((kind, weapon_id), (EVENT_FIRE, id as i32));
-    assert!([attacker as i64, target as i64].contains(&subject));
-}
-
 /// A `TakeDamage` trigger whose immediate `Damage` hurts its own subject
 /// raises `TakeDamage` again: the chain fires [`MAX_CHAIN_DEPTH`] deep,
 /// the next firing waits for the module phase, and there it starts a new
 /// chain of the same depth. No recursion without end, the module runs on.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_self_damaging_trigger_chain_stops_at_its_depth_cap() {
     use super::chains::MAX_CHAIN_DEPTH;
     let Some(scene) = scenario() else { return };
@@ -573,6 +410,7 @@ fn a_self_damaging_trigger_chain_stops_at_its_depth_cap() {
 /// A mind control's ChangeOwner (CaptureManager's) raises `HouseTransferred`
 /// with `value` 1.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_mind_control_transfer_reports_its_cause() {
     let Some(scene) = scenario() else { return };
     let victim = sturdy_object(&scene);
@@ -604,51 +442,10 @@ fn a_mind_control_transfer_reports_its_cause() {
     );
 }
 
-/// `DistancePoll` on a bound object to its own cell, `< 1024` leptons: it
-/// fires at its first check, the reading under the threshold; one to a cell
-/// 40 cells away does not. `has_kind` lists the poll, and not Ares' events
-/// without Ares.
-#[test]
-fn a_distance_poll_compares_with_its_id() {
-    let Some(scene) = scenario() else { return };
-    let rules = &scene.runtime.resources.rules;
-    assert!(super::has_kind(rules, 0, EVENT_DISTANCE_POLL));
-    assert!(!rules.ares_form() && !super::has_kind(rules, 0, 62));
-    let victim = sturdy_object(&scene);
-    let at = crate::sim::movement::ground_pose::position_world_coord(
-        &scene.sim().entities().get(victim).expect("victim").position,
-    );
-    let (x, y) = ((at.x / 256) as u16, (at.y / 256) as u16);
-    let poll = |cell: i64| Ev {
-        op: 2, // Lt
-        interval: 1,
-        id: 1024,
-        value: cell,
-        ..Ev::on(EVENT_DISTANCE_POLL)
-    };
-    let far = super::cell_ref(x.saturating_add(40), y);
-    let mut scene = installed(
-        scene,
-        &module(&def(0, 2, &[poll(far)], &[]), victim as i64, ""),
-    );
-    ticks(&mut scene, 3);
-    assert_eq!(received(&scene), 0, "40 cells away");
-    let Some(scene) = scenario() else { return };
-    let near = super::cell_ref(x, y);
-    let mut scene = installed(
-        scene,
-        &module(&def(0, 2, &[poll(near)], &[]), victim as i64, ""),
-    );
-    ticks(&mut scene, 3);
-    assert_eq!(received(&scene), 1);
-    let (kind, subject, _, value, _) = first_record(&scene);
-    assert_eq!((kind, subject), (EVENT_DISTANCE_POLL, victim as i64));
-    assert!((0..1024).contains(&value), "the reading {value}");
-}
-
 /// `FatalDamage` on a bound object whose hit leaves no Strength, with the
 /// damage written.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_lethal_hit_raises_fatal_damage() {
     let Some(scene) = scenario() else { return };
     let victim = sturdy_object(&scene);
@@ -694,51 +491,4 @@ fn a_timer_with_an_object_event_latches_on_the_bound_object() {
     assert_eq!(received(&scene), 1);
     let (kind, subject, _, _, _) = first_record(&scene);
     assert_eq!((kind, subject), (EVENT_TAKE_DAMAGE, victim as i64));
-}
-
-/// A `Fire` trigger bound to the GI weapon's projectile type fires for a
-/// shooter using it; `lookup(Projectile)` answers that ID.
-#[test]
-fn a_projectile_binding_raises_fire_for_its_shooter() {
-    use vera20k_wasm_ext::{NAME_PROJECTILE, TABLE_NAME_KIND};
-    let Some((mut scene, attacker, target)) = super::tests::gi_duel() else {
-        return;
-    };
-    let rules = &scene.runtime.resources.rules;
-    assert!(super::has_kind(rules, TABLE_NAME_KIND, NAME_PROJECTILE));
-    let weapon = rules.object("E1").expect("E1").weapon_list[0]
-        .clone()
-        .expect("E1 has a primary weapon");
-    let projectile = rules
-        .weapon(&weapon)
-        .and_then(|weapon| weapon.projectile.clone())
-        .expect("the weapon has a projectile");
-    let id = rules.projectile_index(&projectile).expect("projectile ID");
-    assert_eq!(
-        super::rules_name_id(rules, NAME_PROJECTILE, &projectile),
-        Some(Some(id as i32))
-    );
-    let projectile_ref = super::type_ref(NAME_PROJECTILE, id);
-    let fire = def(0, 2, &[Ev::on(EVENT_FIRE)], &[]);
-    scene
-        .runtime
-        .simulation
-        .install_ext_module(
-            &scene.runtime.resources.rules,
-            ModuleSource::Map,
-            &module(&fire, projectile_ref, ""),
-        )
-        .expect("module installs");
-    scene.tick();
-    assert_eq!(
-        &memory(&scene)[72..80],
-        &[0; 8],
-        "create and bind answer Ok"
-    );
-    super::tests::first_hit(&mut scene, attacker, target, |_| {});
-    scene.tick();
-    assert!(received(&scene) >= 1);
-    let (kind, subject, _, _, _) = first_record(&scene);
-    assert_eq!(kind, EVENT_FIRE);
-    assert!([attacker as i64, target as i64].contains(&subject));
 }

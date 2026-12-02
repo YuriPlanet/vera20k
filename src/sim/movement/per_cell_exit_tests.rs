@@ -91,7 +91,7 @@ fn a_promoted_grizzly_leaving_the_playfield_uninitializes_and_expires_targets() 
     assert!(!crate::sim::cell_rect::cell_is_in_playfield_height_aware(
         (20, 20),
         sim.playfield_bounds(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     ));
     let health = sim.substrate.entities.get(id).unwrap().health.current();
     // Native PointerExpired7079D1..707A0D shortens a targeter's still-long
@@ -252,6 +252,7 @@ fn a_partial_world_without_a_playfield_does_not_admit_exit() {
 /// scenario override exercises Foot4DC7BF..4DC7FD through the same reader
 /// and destination owner, without giving the ordinary tank another policy.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_train_heading_back_to_the_playfield_stays_but_an_exiting_train_leaves() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
         "XMP03T4.MAP",
@@ -324,7 +325,7 @@ fn a_retail_grizzly_team_walks_out_and_retires_through_the_production_tick() {
         },
     );
     sim.team_script_vm.seek_line_for_test(team, 0);
-    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+    let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     let mut moved = false;
     let mut last = None;
     for _ in 0..600 {

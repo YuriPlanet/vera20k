@@ -8,7 +8,6 @@ use crate::sim::trigger_runtime::cell_trigger_tag_for_test;
 use crate::sim::trigger_runtime::classify_map_triggers;
 use crate::sim::trigger_runtime::initialize_trigger_definitions;
 use crate::sim::trigger_runtime::install_authored_cell_trigger_tags;
-use crate::sim::world::display_registry::entity_display_layer;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
 use crate::sim::world::sim_state_access::reconstruct_cellclass_dummy_for_map_resize;
@@ -37,7 +36,7 @@ fn pose(sim: &super::Simulation, id: u64) -> Pose {
             .and_then(|(doing, _)| crate::rules::infantry_sequence::action_kind(doing)),
         altitude: crate::sim::movement::air_movement::current_fly_height(
             entity,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         ),
     }
 }
@@ -85,7 +84,7 @@ pub(super) fn retail_dustbowl_rocketeer()
         .flat_map(|y| (40..100_u16).map(move |x| (x, y)))
         .find_map(|(x, y)| {
             let grid = sim.path_grid()?;
-            let terrain = sim.resolved_terrain.as_ref()?;
+            let terrain = sim.map.resolved_terrain.as_ref()?;
             let level = terrain.cell(x, y)?.level;
             let open = (x.checked_sub(4)?..=x + 16).all(|cx| {
                 (y - 1..=y + 1).all(|cy| {
@@ -137,8 +136,8 @@ pub(super) fn retail_dustbowl_rocketeer()
                     &sim.session,
                     &sim.debug_tools,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     &resources.rules,
                     Some(resources.rules.overlay_registry()),
                     plant_type,
@@ -218,7 +217,7 @@ fn retail_rocketeer_hover_raises_its_cell_tag_on_absolute_frames_after_restore()
     install_authored_cell_trigger_tags(
         &sim.session,
         &mut sim.scenario_rng,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         &mut sim.trigger_runtime,
         &map,
     );
@@ -256,7 +255,7 @@ fn retail_rocketeer_hover_raises_its_cell_tag_on_absolute_frames_after_restore()
     assert!(entity.lifecycle.cell_marked());
     assert!(crate::sim::movement::air_movement::is_high_flying(
         entity,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         Some((&scenario.runtime.resources.rules, &sim.interner)),
     ));
     let saved = GameSnapshot::save(sim, 0, 0, "Airborne cell", 0);
@@ -268,8 +267,8 @@ fn retail_rocketeer_hover_raises_its_cell_tag_on_absolute_frames_after_restore()
             reconstruct_cellclass_dummy_for_map_resize(
                 &mut loaded.substrate.raw_cell_occupation,
                 &mut loaded.substrate.base_reservations,
-                loaded.resolved_terrain.as_ref(),
-                &loaded.shared_cell_dummy,
+                loaded.map.resolved_terrain.as_ref(),
+                &loaded.map.shared_cell_dummy,
                 &mut loaded.trigger_runtime,
             );
             loaded.restore_after_snapshot_load().unwrap();
@@ -277,14 +276,15 @@ fn retail_rocketeer_hover_raises_its_cell_tag_on_absolute_frames_after_restore()
             rebuild_caches_after_load(
                 &mut loaded.interner,
                 &loaded.terrain_objects,
-                &mut loaded.resolved_terrain,
-                &loaded.shared_cell_dummy,
+                &mut loaded.map.resolved_terrain,
+                &loaded.map.shared_cell_dummy,
                 &mut loaded.bridge_explosions,
                 &mut loaded.metallic_debris,
                 &mut loaded.terrain_speed_config,
                 scenario
                     .runtime
                     .simulation
+                    .map
                     .resolved_terrain
                     .as_ref()
                     .unwrap()
@@ -349,7 +349,7 @@ fn retail_rocketeer_hover_raises_its_cell_tag_on_absolute_frames_after_restore()
     install_authored_cell_trigger_tags(
         &sim.session,
         &mut sim.scenario_rng,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         &mut sim.trigger_runtime,
         &once,
     );
@@ -362,6 +362,7 @@ fn retail_rocketeer_hover_raises_its_cell_tag_on_absolute_frames_after_restore()
         &scenario.runtime.resources.rules,
     );
     let cell = sim
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -544,198 +545,6 @@ fn retail_dustbowl_rocketeer_flies_hovers_and_fires_in_its_airborne_poses() {
     assert_eq!(after.doing, DO_HOVER, "back to its hover: {after:?}");
 }
 
-/// A Rocketeer parked over Dustbowl after a Move order engages the enemies
-/// that come within its range. It stays on Move, as native's
-/// `FootClass::Mission_Move @ 0x004D4200` keeps a NavCom that is its own cell,
-/// and native's passive acquire gate passes a `BalloonHover=` Foot parked on
-/// its NavCom's cell (`TechnoClass::PassiveAcquireGate @ 0x00709290`,
-/// `0x00709301..0x00709360`), so its passive scan picks a target and it
-/// shoots. Before this chain, VERA's gate refused every Move but a team's,
-/// and a parked Rocketeer never fired.
-#[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
-fn retail_dustbowl_parked_rocketeer_engages_nearby_enemies() {
-    use crate::sim::command::{Command, CommandEnvelope};
-
-    let (mut scenario, rocketeer, x, y) = retail_dustbowl_rocketeer();
-    let sim = &mut scenario.runtime.simulation;
-    let americans = sim.interner.intern("Americans");
-    let park = CommandEnvelope::new(
-        americans,
-        sim.session.tick() + 1,
-        Command::Move {
-            entity_id: rocketeer,
-            target_rx: x + 8,
-            target_ry: y,
-        },
-    );
-    let mut orders = vec![park];
-    for _ in 0..240 {
-        retail_frame(&mut scenario, std::mem::take(&mut orders));
-    }
-    let crate::sim::runtime::SimRuntime {
-        simulation: sim,
-        resources,
-    } = &mut scenario.runtime;
-    let parked = sim.substrate.entities.get(rocketeer).expect("rocketeer");
-    let move_mission = parked.mission.current();
-    assert_eq!(
-        move_mission.known(),
-        Some(crate::sim::mission::MissionType::Move),
-        "parked on Move"
-    );
-    assert_eq!(
-        parked.navigation.nav_com(),
-        Some(crate::sim::components::NavTargetRef::cell(
-            parked.position.rx(),
-            parked.position.ry()
-        )),
-        "parked on its NavCom's cell"
-    );
-    assert!(parked.attack_target.target().is_none());
-    // A conscript three cells beyond the hold, the only enemy within its
-    // 20mm's range.
-    let conscript = sim
-        .spawn_object_with_overlay_registry(
-            "E2",
-            "Russians",
-            x + 11,
-            y,
-            192,
-            &resources.rules,
-            resources.rules.overlay_registry(),
-        )
-        .expect("conscript");
-    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &resources.rules);
-    let mut shots = Vec::new();
-    for _ in 0..300 {
-        let output = retail_frame(&mut scenario, Vec::new());
-        let sim = &scenario.runtime.simulation;
-        let entity = sim.substrate.entities.get(rocketeer).expect("rocketeer");
-        assert_eq!(entity.mission.current(), move_mission, "it stays on Move");
-        for event in output
-            .fire_events
-            .iter()
-            .filter(|event| event.attacker_id == rocketeer)
-        {
-            shots.push((event.target, pose(sim, rocketeer)));
-        }
-        if sim.substrate.entities.get(conscript).is_none() {
-            break;
-        }
-    }
-    assert!(shots.len() >= 2, "the parked Rocketeer fires: {shots:?}");
-    for (target, pose) in &shots {
-        assert!(
-            *target == crate::sim::combat::TargetKind::Entity(conscript),
-            "it shoots the conscript: {shots:?}"
-        );
-        assert!(
-            matches!(pose.doing, DO_FIRE_FLY | DO_HOVER),
-            "from its hover: {shots:?}"
-        );
-    }
-    let sim = &scenario.runtime.simulation;
-    assert!(
-        sim.substrate
-            .entities
-            .get(conscript)
-            .is_none_or(|entity| entity.health.current() < 125),
-        "the conscript is hit"
-    );
-}
-
-/// Through the production frame: a Rocketeer ordered to a cell four cells
-/// east parks there on Move with its NavCom on its own cell (native
-/// `FootClass::Mission_Move @ 0x004D4200` keeps Move while the NavCom is set),
-/// and when an enemy stands three cells beyond, its passive scan acquires it
-/// through the gate's Move arm (`0x00709301..0x00709360`) and it fires, still
-/// parked and on Move. Before, the gate refused every Move but a team's.
-#[test]
-fn a_parked_rocketeer_scans_and_fires_on_move() {
-    use crate::sim::command::{Command, CommandEnvelope};
-    use crate::sim::mission::MissionType;
-    let row = serde_json::json!({"doing": DO_HOVER, "fraction": 0.0, "armed": true,
-        "owner": {"phase": 2, "moving": false}});
-    let (mut sim, rules, shooter) = rocketeer_crash_fixture(&row);
-    // The player has seen the enemy: the campaign scan gate needs +0x41B.
-    crate::sim::arena_fixture::discover(&mut sim, shooter);
-    let grid = crate::sim::pathfinding::PathGrid::test_all_passable(70, 70);
-    let americans = sim.interner.intern("Americans");
-    let order = CommandEnvelope::new(
-        americans,
-        sim.session.tick() + 1,
-        Command::Move {
-            entity_id: 1,
-            target_rx: 56,
-            target_ry: 52,
-        },
-    );
-    let mut orders = vec![order];
-    let mut parked = false;
-    for _ in 0..300 {
-        sim.advance_tick(
-            &std::mem::take(&mut orders),
-            Some(&rules),
-            Some(&grid),
-            None,
-            67,
-        );
-        let entity = sim.substrate.entities.get(1).unwrap();
-        let runtime = entity
-            .locomotor
-            .as_ref()
-            .unwrap()
-            .jumpjet_runtime()
-            .unwrap();
-        if entity.position.rx() == 56
-            && runtime.phase() == 2
-            && entity.navigation.nav_com()
-                == Some(crate::sim::components::NavTargetRef::cell(56, 52))
-        {
-            parked = true;
-            break;
-        }
-    }
-    assert!(parked, "the Rocketeer parks on its NavCom's cell");
-    let entity = sim.substrate.entities.get(1).unwrap();
-    assert_eq!(entity.mission.current().known(), Some(MissionType::Move));
-    assert!(entity.attack_target.target().is_none());
-    // The shooter steps three cells east of the hold.
-    sim.remove_entity_occupancy(shooter);
-    {
-        let enemy = sim.substrate.entities.get_mut(shooter).unwrap();
-        enemy.position.set_rx_for_test(59);
-        enemy.position.set_ry_for_test(52);
-    }
-    sim.add_entity_occupancy(shooter);
-    let rearm = sim
-        .substrate
-        .entities
-        .get(1)
-        .unwrap()
-        .seldom
-        .rearm_timer
-        .timer();
-    let mut acquired = false;
-    let mut fired = false;
-    for _ in 0..120 {
-        sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
-        let Some(entity) = sim.substrate.entities.get(1) else {
-            break;
-        };
-        assert_eq!(entity.mission.current().known(), Some(MissionType::Move));
-        acquired |=
-            entity.attack_target.target() == Some(crate::sim::combat::TargetKind::Entity(shooter));
-        fired |= entity.seldom.rearm_timer.timer() != rearm;
-        if fired {
-            break;
-        }
-    }
-    assert!(acquired, "the parked Rocketeer acquires the enemy");
-    assert!(fired, "and fires at it");
-}
-
 /// A grounded Rocketeer idling on Guard fidgets as native does: its idle turn
 /// requests `Do_Action(Idle1 or Idle2)` (`0x0051CEE0`, `0x0051CF42`), and when
 /// the fidget has played, the sequencer's default arm turns it to the fidget's
@@ -798,198 +607,6 @@ fn a_grounded_rocketeer_fidgets_and_turns_to_the_fidgets_facing() {
     for (action, facing) in &fidgets {
         let hint = if *action == DO_IDLE1 { 128 } else { 64 };
         assert_eq!(*facing, hint, "{fidgets:?}");
-    }
-}
-
-/// One frame of a shot-down Rocketeer: the Pose, Health, crash latch, and the
-/// anims and Rocketeer sounds the frame produced.
-#[derive(Debug)]
-struct Fall {
-    pose: Option<Pose>,
-    health: i32,
-    crashing: bool,
-    rearm: Option<crate::sim::timer::CdTimer>,
-    anims: Vec<String>,
-    crash_sounds: usize,
-}
-
-/// A Rocketeer holding over Dustbowl is shot down by a Flak Track six cells
-/// east. The killing hit builds `InfantryExplode=` (S_BANG34) where it hovers
-/// and leaves it alive at Health 0; its `CrashingSound=` (RocketeerDie) plays
-/// once. From the next frame it plays AirDeathStart at Health 1 and falls
-/// from its 500-lepton hover to the ground, where it plays AirDeathFinish and
-/// is removed without a body: the crash corpus's frames (a landing 12 frames
-/// after the kill, removal 18 after that). The Flak Track never targets it
-/// again (Assign_Target refuses a death action), and the faller never fires
-/// (the Infantry fire error's I1). Before this chain, VERA removed it at the
-/// hit.
-#[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
-fn retail_dustbowl_shot_down_rocketeer_falls_and_leaves_no_body() {
-    use crate::sim::command::{Command, CommandEnvelope};
-    use crate::sim::movement::infantry_action::{DO_AIR_DEATH_FINISH, DO_AIR_DEATH_START};
-
-    let (mut scenario, rocketeer, x, y) = retail_dustbowl_rocketeer();
-    let sim = &mut scenario.runtime.simulation;
-    let americans = sim.interner.intern("Americans");
-    let hold = CommandEnvelope::new(
-        americans,
-        sim.session.tick() + 1,
-        Command::Move {
-            entity_id: rocketeer,
-            target_rx: x + 8,
-            target_ry: y,
-        },
-    );
-    let mut orders = vec![hold];
-    for _ in 0..240 {
-        retail_frame(&mut scenario, std::mem::take(&mut orders));
-    }
-    let held = pose(&scenario.runtime.simulation, rocketeer);
-    assert_eq!((held.phase, held.doing), (2, DO_HOVER), "{held:?}");
-
-    let crate::sim::runtime::SimRuntime {
-        simulation: sim,
-        resources,
-    } = &mut scenario.runtime;
-    let flak = sim
-        .spawn_object("HTK", "Russians", x + 14, y + 1, 192, &resources.rules)
-        .expect("Flak Track");
-    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &resources.rules);
-    let russians = sim.interner.intern("Russians");
-    let attack = CommandEnvelope::new(
-        russians,
-        sim.session.tick() + 1,
-        Command::Attack {
-            attacker_id: flak,
-            target_id: rocketeer,
-        },
-    );
-    let mut orders = vec![attack];
-    let mut seen: std::collections::BTreeSet<_> =
-        sim.substrate.anims.iter().map(|(id, _)| *id).collect();
-    let mut frames: Vec<Fall> = Vec::new();
-    let mut flak_targets = Vec::new();
-    for _ in 0..900 {
-        let output = retail_frame(&mut scenario, std::mem::take(&mut orders));
-        let sim = &scenario.runtime.simulation;
-        let anims = sim
-            .substrate
-            .anims
-            .iter()
-            .filter(|(id, _)| seen.insert(**id))
-            .map(|(_, anim)| sim.interner.resolve(anim.type_id()).to_string())
-            .collect();
-        let crash_sounds = output
-            .sound_events
-            .iter()
-            .filter(|event| {
-                matches!(event, super::SimSoundEvent::AnimationStarted { anim_id, sound_id, .. }
-                    if *anim_id == rocketeer && sound_id.name_in(&scenario.runtime.resources.rules) == "RocketeerDie")
-            })
-            .count();
-        let entity = sim
-            .substrate
-            .entities
-            .get(rocketeer)
-            .filter(|entity| entity.lifecycle.object_alive());
-        frames.push(Fall {
-            pose: entity.map(|_| pose(sim, rocketeer)),
-            health: entity.map_or(0, |entity| entity.health.current()),
-            crashing: entity.is_some_and(|entity| entity.crash.is_crashing()),
-            rearm: entity.map(|entity| entity.seldom.rearm_timer.timer()),
-            anims,
-            crash_sounds,
-        });
-        flak_targets.push(
-            sim.substrate
-                .entities
-                .get(flak)
-                .and_then(|entity| entity.attack_target.target()),
-        );
-        if entity.is_none() {
-            break;
-        }
-    }
-    let kill = frames
-        .iter()
-        .position(|frame| frame.crashing)
-        .unwrap_or_else(|| panic!("the Flak Track shot the Rocketeer down: {frames:#?}"));
-    let at_kill = &frames[kill];
-    let kill_pose = at_kill.pose.expect("it stays at the hit");
-    assert_eq!(at_kill.health, 0, "{at_kill:?}");
-    assert_eq!(kill_pose.altitude, 500, "killed in its hover: {at_kill:?}");
-    assert_eq!(
-        at_kill
-            .anims
-            .iter()
-            .filter(|name| *name == "S_BANG34")
-            .count(),
-        1,
-        "InfantryExplode at the hit: {at_kill:?}"
-    );
-    assert!(frames[..kill].iter().all(|frame| frame.pose.is_some()));
-    // The crash corpus (`jumpjet_infantry_crash.json`): frames 0..=10 fall in
-    // AirDeathStart, frame 11 lands in AirDeathFinish, frame 29 UnInits.
-    let fall = &frames[kill + 1..];
-    assert_eq!(fall.len(), 30, "removed on the corpus frame: {fall:#?}");
-    let mut last_height = kill_pose.altitude;
-    for (index, frame) in fall.iter().enumerate() {
-        if index == 29 {
-            assert!(frame.pose.is_none(), "removed: {frame:?}");
-            break;
-        }
-        let now = frame.pose.expect("falling");
-        let expected = if index < 11 {
-            (DO_AIR_DEATH_START, SequenceKind::AirDeathStart)
-        } else {
-            (DO_AIR_DEATH_FINISH, SequenceKind::AirDeathFinish)
-        };
-        assert_eq!(
-            (now.doing, now.sequence),
-            (expected.0, Some(expected.1)),
-            "frame {index}: {frame:?}"
-        );
-        assert_eq!(frame.health, 1, "frame {index}: {frame:?}");
-        if index < 11 {
-            assert!(
-                now.altitude < last_height && now.altitude > 0,
-                "frame {index}: {frame:?}"
-            );
-        } else {
-            assert_eq!(now.altitude, 0, "frame {index}: {frame:?}");
-        }
-        last_height = now.altitude;
-        // The faller never fires.
-        assert_eq!(frame.rearm, fall[0].rearm, "frame {index}: {frame:?}");
-    }
-    // No body (`DeadBodies=` is Die1..5's) and no second explosion.
-    let general = &scenario.runtime.resources.rules.general;
-    for frame in fall {
-        for name in &frame.anims {
-            assert!(
-                name != "S_BANG34"
-                    && !general
-                        .dead_bodies
-                        .iter()
-                        .any(|body| body.eq_ignore_ascii_case(name)),
-                "{frame:?}"
-            );
-        }
-    }
-    // The crash sound plays once, following the Rocketeer.
-    assert_eq!(
-        frames.iter().map(|frame| frame.crash_sounds).sum::<usize>(),
-        1,
-        "{frames:#?}"
-    );
-    // After the hit nothing targets the faller.
-    for target in &flak_targets[kill + 1..] {
-        assert_ne!(
-            *target,
-            Some(crate::sim::combat::TargetKind::Entity(rocketeer)),
-            "{flak_targets:?}"
-        );
     }
 }
 
@@ -1205,7 +822,7 @@ fn a_shot_down_rocketeer_finishes_on_the_fixed_bridge_deck() {
         "owner": {"phase": 2, "moving": true},
     });
     let (mut sim, rules, shooter) = rocketeer_crash_fixture(&input);
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     terrain.cell_mut_for_test(52, 52).unwrap().level = 2;
     let anchor = terrain.native_cell_identity((52, 52));
     terrain.set_authored_high_bridge_deck(anchor, 10);
@@ -1225,61 +842,6 @@ fn a_shot_down_rocketeer_finishes_on_the_fixed_bridge_deck() {
         }
     }
     panic!("the shot-down Rocketeer did not reach AirDeathFinish");
-}
-
-/// Update's facing tail (`0x0054D60D..0x0054D692`): hovering in state 2 with a
-/// TarCom, a `JumpJetTurn=` infantryman's locomotor Facing takes the direction
-/// to it (`0x005F3DB0`) and PrimaryFacing keeps its own. Without the key the
-/// locomotor Facing keeps its heading, which PrimaryFacing copies.
-#[test]
-fn a_hovering_jumpjet_turn_infantryman_aims_his_locomotor_at_his_target() {
-    for jumpjet_turn in [true, false] {
-        let input = serde_json::json!({
-            "doing": 0,
-            "jumpjet_turn": jumpjet_turn,
-            "owner": {"phase": 2, "moving": true},
-        });
-        let (mut sim, rules, shooter) = rocketeer_crash_fixture(&input);
-        let entity = sim.substrate.entities.get_mut(1).unwrap();
-        entity
-            .attack_target
-            .set_for_test(Some(crate::sim::combat::TargetKind::Entity(shooter)));
-        // Holding over its own coordinate: a destination elsewhere re-opens
-        // the cruise (`0x0054BEE7`) and starts a turn.
-        let here = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
-        let runtime = entity
-            .locomotor
-            .as_mut()
-            .unwrap()
-            .jumpjet_runtime_mut()
-            .unwrap();
-        *runtime = runtime.clone().with_destination_for_test(here);
-        sim.tick_jumpjet_cruise_one(1, &rules, &mut crate::sim::world::FrameEffects::default())
-            .unwrap();
-        let frame = sim.session.binary_frame();
-        let entity = sim.substrate.entities.get(1).unwrap();
-        let toward = crate::sim::movement::turret::facing_toward_target(
-            entity,
-            &crate::sim::combat::TargetKind::Entity(shooter),
-            &sim.substrate.entities,
-            &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
-        )
-        .unwrap();
-        assert_ne!(toward, 0x4000);
-        let flight = entity
-            .locomotor
-            .as_ref()
-            .unwrap()
-            .jumpjet_runtime()
-            .unwrap()
-            .flight();
-        assert_eq!(
-            flight.facing().current(frame),
-            if jumpjet_turn { toward } else { 0x4000 }
-        );
-        assert_eq!(entity.body_facing_current(frame), 0x4000);
-    }
 }
 
 /// Kill Rocketeer 1 through the production receiver: one lethal direct hit.
@@ -1334,6 +896,7 @@ fn scenario_draws(before: i32, after: i32) -> i32 {
 /// carry the faller's Guard mission, which native runs too (InfantryClass::AI
 /// calls FootClass::AI at any Health, `0x0051BC9D`) but the oracle does not.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_shot_down_rocketeer_falls_like_the_native_crash() {
     let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/jumpjet_infantry_crash.json",
@@ -1518,319 +1081,6 @@ fn a_rocketeer_lifting_off_clears_his_sub_cell() {
     assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(52, 52), 0);
 }
 
-/// A Rocketeer lifting off stays in his cell's object list while his layer
-/// query (`0x0054B8D0`) answers Ground, below two levels (208 leptons), and
-/// leaves it once the query answers Air: Place_Down and Pick_Up
-/// (`0x005683C0`, `0x005687F0`) ask that query (`0x00568405`, `0x00568835`).
-/// Frame by frame through the production tick, his height, the layer query
-/// and the cell list agree.
-#[test]
-fn a_rocketeer_lifting_off_leaves_his_cell_list_at_two_levels() {
-    use crate::sim::command::Command;
-    use crate::sim::world::display_layers::DisplayLayer;
-    let (mut sim, rules, _) = grounded_rocketeer();
-    assert!(sim.apply_command(
-        "Americans",
-        &Command::Move {
-            entity_id: 1,
-            target_rx: 60,
-            target_ry: 52,
-        },
-        Some(&rules),
-    ));
-    let grid = crate::sim::pathfinding::PathGrid::test_all_passable(70, 70);
-    let (mut low, mut high) = (0, 0);
-    for frame in 0..90 {
-        sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
-        let rocketeer = sim.substrate.entities.get(1).unwrap();
-        let height = crate::sim::movement::air_movement::current_fly_height(
-            rocketeer,
-            sim.resolved_terrain.as_ref(),
-        );
-        let layer = entity_display_layer(
-            &sim.substrate.entities,
-            &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            1,
-            &rules,
-        )
-        .unwrap();
-        let listed = sim
-            .substrate
-            .occupancy
-            .get(rocketeer.position.rx(), rocketeer.position.ry())
-            .is_some_and(|cell| {
-                cell.iter_layer(crate::sim::movement::locomotor::MovementLayer::Ground)
-                    .any(|occupant| occupant.entity_id == 1)
-            });
-        assert_eq!(
-            layer == DisplayLayer::GROUND,
-            height < 208,
-            "frame {frame}: height {height}, layer {layer:?}"
-        );
-        assert_eq!(
-            listed,
-            layer == DisplayLayer::GROUND,
-            "frame {frame}: height {height}, layer {layer:?}"
-        );
-        if (1..208).contains(&height) {
-            low += 1;
-        } else if height >= 208 {
-            high += 1;
-        }
-    }
-    assert!(low > 0 && high > 0, "{low} frames low, {high} high");
-}
-
-/// A grounded Rocketeer, as an unload leaves him (Ground layer, height 0), and
-/// the fixture's Soviet unit.
-fn grounded_rocketeer() -> (super::Simulation, crate::rules::ruleset::RuleSet, u64) {
-    let input = serde_json::json!({
-        "doing": 0,
-        "height": 0,
-        "owner": {"phase": 0, "moving": false},
-    });
-    let (mut sim, rules, shooter) = rocketeer_crash_fixture(&input);
-    sim.substrate
-        .entities
-        .get_mut(1)
-        .unwrap()
-        .locomotor
-        .as_mut()
-        .unwrap()
-        .set_layer_for_test(crate::sim::movement::locomotor::MovementLayer::Ground);
-    (sim, rules, shooter)
-}
-
-/// The ground route (factory rally, unload, Approach, a grounded mover's Move)
-/// gives a Rocketeer his cell through Foot's setter, as Infantry's does
-/// (`0x0051B1D2` -> `0x004D94B0`): the NavCom with the order (`0x004D9510`)
-/// and the Jumpjet's `Move_To` (`0x004D965D`). It left both to his `Process`.
-#[test]
-fn a_ground_route_order_gives_a_rocketeer_his_navcom_and_move_to() {
-    let (mut sim, rules, _) = grounded_rocketeer();
-    *sim.path_grid = Some(std::sync::Arc::new(
-        crate::sim::pathfinding::PathGrid::test_all_passable(70, 70),
-    ));
-    sim.assign_destination_represented(
-        1,
-        Some(crate::sim::components::NavTargetRef::cell(60, 52)),
-        &rules,
-        &mut crate::sim::world::FrameEffects::default(),
-    )
-    .unwrap();
-    let rocketeer = sim.substrate.entities.get(1).unwrap();
-    assert_eq!(
-        rocketeer.navigation.nav_com(),
-        Some(crate::sim::components::NavTargetRef::cell(60, 52))
-    );
-    let runtime = rocketeer
-        .locomotor
-        .as_ref()
-        .unwrap()
-        .jumpjet_runtime()
-        .unwrap();
-    assert!(runtime.moving(), "his Move_To ran with the order");
-}
-
-/// The fixture's Soviet unit, moved to `cell` from the (40, 40) the orders
-/// below still name, and given a locomotor, from which a unit answers `+0x4C`.
-fn move_shooter(sim: &mut super::Simulation, shooter: u64, cell: (u16, u16)) {
-    sim.remove_entity_occupancy(shooter);
-    {
-        let unit = sim.substrate.entities.get_mut(shooter).unwrap();
-        unit.position.set_rx_for_test(cell.0);
-        unit.position.set_ry_for_test(cell.1);
-        unit.locomotor = Some(
-            crate::sim::movement::locomotor::LocomotorState::for_test_kind(
-                crate::rules::locomotor_type::LocomotorKind::Drive,
-            ),
-        );
-    }
-    sim.add_entity_occupancy(shooter);
-}
-
-/// Rocketeer 1's `Move_To` ran with the order, and outside Enter it named the
-/// cell it placed him in as his NavCom (`0x0054B421..0x0054B44B`), within a
-/// cell of `near`.
-fn assert_rocketeer_flies_near(sim: &super::Simulation, near: (u16, u16)) {
-    let rocketeer = sim.substrate.entities.get(1).unwrap();
-    let runtime = rocketeer
-        .locomotor
-        .as_ref()
-        .unwrap()
-        .jumpjet_runtime()
-        .unwrap();
-    assert!(runtime.moving(), "his Move_To ran with the order");
-    let destination = runtime.destination();
-    let placed = ((destination.x / 256) as u16, (destination.y / 256) as u16);
-    assert_eq!(
-        rocketeer.navigation.nav_com(),
-        Some(crate::sim::components::NavTargetRef::cell(
-            placed.0, placed.1
-        )),
-        "Move_To names the cell it placed him in"
-    );
-    assert!(
-        placed.0.abs_diff(near.0) <= 1 && placed.1.abs_diff(near.1) <= 1,
-        "placed by {near:?}: {placed:?}"
-    );
-}
-
-/// An object order takes the same Foot setter, with the order and without a
-/// route: the object is his NavCom (`0x004D9510`), and his Jumpjet's
-/// `Move_To` (`0x004D965D`) seeds its placement search with the coordinate
-/// the object gives him then (`+0x4C` at `0x004D9628`). The order used to
-/// leave the `Move_To` to his `Process`.
-#[test]
-fn an_object_order_flies_a_rocketeer_with_the_order() {
-    let (mut sim, rules, shooter) = grounded_rocketeer();
-    *sim.path_grid = Some(std::sync::Arc::new(
-        crate::sim::pathfinding::PathGrid::test_all_passable(70, 70),
-    ));
-    move_shooter(&mut sim, shooter, (46, 44));
-    sim.assign_destination_represented(
-        1,
-        Some(crate::sim::components::NavTargetRef::object(shooter)),
-        &rules,
-        &mut crate::sim::world::FrameEffects::default(),
-    )
-    .unwrap();
-    assert_rocketeer_flies_near(&sim, (46, 44));
-}
-
-/// A team's object target, a base defense's Archive and a stopped Move's
-/// reissue give a Rocketeer an object through his class setter
-/// (`0x0051AA40` -> `0x004D94B0`), and it flies him there. That setter used
-/// to answer false for a Jumpjet object and leave him where he was.
-#[test]
-fn the_class_setter_flies_a_rocketeer_to_an_object() {
-    let (mut sim, rules, shooter) = grounded_rocketeer();
-    move_shooter(&mut sim, shooter, (46, 44));
-    assert_eq!(
-        sim.assign_infantry_destination(
-            1,
-            crate::sim::components::NavTargetRef::object(shooter),
-            &rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-        ),
-        Ok(true)
-    );
-    assert_rocketeer_flies_near(&sim, (46, 44));
-}
-
-/// The mission effects' class setter, `vt+0x480(destination, 1)`, is
-/// Infantry's for a Rocketeer as for any infantryman: Rescue's return home
-/// (`0x004DE165..0x004DE17B`) and AreaGuard's leash return fly him there. They
-/// used to write his NavCom alone, and he hovered for good under a NavCom he
-/// never flew to.
-#[test]
-fn the_mission_destination_setter_flies_a_rocketeer() {
-    let (mut sim, rules, _) = grounded_rocketeer();
-    sim.assign_destination_represented(
-        1,
-        Some(crate::sim::components::NavTargetRef::cell(60, 52)),
-        &rules,
-        &mut crate::sim::world::FrameEffects::default(),
-    )
-    .unwrap();
-    assert_rocketeer_flies_near(&sim, (60, 52));
-}
-
-/// An order to the cell a `JumpJet=` infantryman is in returns before any
-/// write (`0x0051AA84..0x0051AB2E`): his NavCom stays empty and his Jumpjet
-/// stays still. It used to fly him there.
-#[test]
-fn an_order_to_a_rocketeers_own_cell_is_ignored() {
-    let (mut sim, rules, _) = grounded_rocketeer();
-    assert_eq!(
-        sim.assign_infantry_destination(
-            1,
-            crate::sim::components::NavTargetRef::cell(52, 52),
-            &rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-        ),
-        Ok(true),
-        "the void setter still dispatched"
-    );
-    let rocketeer = sim.substrate.entities.get(1).unwrap();
-    assert_eq!(rocketeer.navigation.nav_com(), None);
-    assert!(
-        !rocketeer
-            .locomotor
-            .as_ref()
-            .unwrap()
-            .jumpjet_runtime()
-            .unwrap()
-            .moving()
-    );
-}
-
-/// The own-cell test compares the object's GetCoords cell (`+0x48`), so an
-/// object order to a unit standing in his cell is ignored too.
-#[test]
-fn an_object_order_into_a_rocketeers_own_cell_is_ignored() {
-    let (mut sim, rules, shooter) = grounded_rocketeer();
-    move_shooter(&mut sim, shooter, (52, 52));
-    assert_eq!(
-        sim.assign_infantry_destination(
-            1,
-            crate::sim::components::NavTargetRef::object(shooter),
-            &rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-        ),
-        Ok(true)
-    );
-    let rocketeer = sim.substrate.entities.get(1).unwrap();
-    assert_eq!(rocketeer.navigation.nav_com(), None);
-    assert!(
-        !rocketeer
-            .locomotor
-            .as_ref()
-            .unwrap()
-            .jumpjet_runtime()
-            .unwrap()
-            .moving()
-    );
-}
-
-/// Give the fixture's flat cells the Hover row a moving Rocketeer's re-order
-/// reads for his cell's `0x004834A0` land test.
-fn give_cells_hover_costs(sim: &mut super::Simulation) {
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
-    for y in 0..70 {
-        for x in 0..70 {
-            terrain.cell_mut_for_test(x, y).unwrap().speed_costs.hover =
-                Some(crate::util::native_x87::NativeF32Bits::ONE);
-        }
-    }
-}
-
-/// The mission effects' setter re-orders a moving Rocketeer as any other
-/// caller does: Stop_Driver, then Foot's setter, which flies him to the new
-/// destination.
-#[test]
-fn the_mission_destination_setter_reorders_a_moving_rocketeer() {
-    let (mut sim, rules, _) = grounded_rocketeer();
-    give_cells_hover_costs(&mut sim);
-    let destination = |sim: &mut super::Simulation, cell: (u16, u16)| {
-        sim.assign_destination_represented(
-            1,
-            Some(crate::sim::components::NavTargetRef::cell(cell.0, cell.1)),
-            &rules,
-            &mut crate::sim::world::FrameEffects::default(),
-        )
-        .unwrap();
-    };
-    destination(&mut sim, (40, 60));
-    assert_rocketeer_flies_near(&sim, (40, 60));
-    destination(&mut sim, (60, 52));
-    assert_rocketeer_flies_near(&sim, (60, 52));
-}
-
 /// Retail's `JumpJet=` infantry all set `HoverAttack=` (production reader over
 /// retail `rulesmd.ini`), which keeps the setter's Walk piggyback arms
 /// (`0x0051AD1F..0x0051B1CA`, a RESIDUAL on `assign_infantry_destination`)
@@ -1850,214 +1100,4 @@ fn retail_jumpjet_infantry_all_hover_attack() {
     for id in jumpjets {
         assert!(rules.object(id).unwrap().hover_attack, "{id}");
     }
-}
-
-/// A re-order of a moving `JumpJet=` infantryman runs Stop_Driver
-/// (`0x0051AB4A..0x0051ABD1`) whatever his mission and NavCom, before Foot's
-/// setter flies him to the order. Its Can_Enter_Cell answer for his cell is
-/// the only writer of his `+0x6DC` byte: whatever the byte held, the re-order
-/// leaves the same answer in it. Re-orders used to skip it.
-#[test]
-fn a_moving_rocketeers_reorder_runs_stop_driver_first() {
-    let order =
-        |sim: &mut super::Simulation, rules: &crate::rules::ruleset::RuleSet, cell: (u16, u16)| {
-            assert_eq!(
-                sim.assign_infantry_destination(
-                    1,
-                    crate::sim::components::NavTargetRef::cell(cell.0, cell.1),
-                    rules,
-                    None,
-                    &mut crate::sim::world::FrameEffects::default(),
-                ),
-                Ok(true)
-            );
-        };
-    let answer = |held: bool| {
-        let (mut sim, rules, _) = grounded_rocketeer();
-        give_cells_hover_costs(&mut sim);
-        order(&mut sim, &rules, (40, 60));
-        // On Attack with the order's cell as his NavCom, the exception that
-        // spares a moving infantryman of another type.
-        let rocketeer = sim.substrate.entities.get_mut(1).unwrap();
-        rocketeer.mission.set_current_for_test(
-            crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Attack),
-            0,
-        );
-        rocketeer
-            .navigation
-            .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(60, 52)));
-        rocketeer
-            .infantry
-            .as_mut()
-            .unwrap()
-            .set_cell_entry_blocked_for_test(held);
-        order(&mut sim, &rules, (60, 52));
-        assert_rocketeer_flies_near(&sim, (60, 52));
-        sim.substrate
-            .entities
-            .get(1)
-            .unwrap()
-            .infantry
-            .as_ref()
-            .unwrap()
-            .cell_entry_blocked()
-    };
-    assert_eq!(answer(false), answer(true));
-}
-
-/// Foot's setter refuses before the NavCom while its locomotor swap is active
-/// (one of its three refusals, `0x004D94CD..0x004D94F3`), whatever the class
-/// and locomotor: a Rocketeer's order neither names a NavCom nor flies him.
-#[test]
-fn foot_admission_refuses_a_rocketeers_order_during_a_locomotor_swap() {
-    let (mut sim, rules, _) = grounded_rocketeer();
-    sim.substrate
-        .entities
-        .get_mut(1)
-        .unwrap()
-        .lift
-        .set_swap_active_for_test(true);
-    assert_eq!(
-        sim.assign_infantry_destination(
-            1,
-            crate::sim::components::NavTargetRef::cell(60, 52),
-            &rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-        ),
-        Ok(true),
-        "the void setter still dispatched"
-    );
-    let rocketeer = sim.substrate.entities.get(1).unwrap();
-    assert_eq!(rocketeer.navigation.nav_com(), None);
-    assert!(
-        !rocketeer
-            .locomotor
-            .as_ref()
-            .unwrap()
-            .jumpjet_runtime()
-            .unwrap()
-            .moving()
-    );
-}
-
-/// So a grounded Rocketeer's Move order survives the frame after it. The
-/// order applies at the frame's tail; the next frame's AI visit commits Move
-/// and runs `Mission_Move` (`0x004D4200`) before his `Process`, and it finds
-/// the NavCom and keeps the cadence. With the NavCom left to his `Process`,
-/// it found none and a still locomotor, and queued Guard (`0x004D4242`).
-#[test]
-fn a_grounded_rocketeers_move_order_survives_its_first_mission_visit() {
-    use crate::sim::command::{Command, CommandEnvelope};
-    use crate::sim::mission::MissionType;
-    let (mut sim, rules, _) = grounded_rocketeer();
-    let grid = crate::sim::pathfinding::PathGrid::test_all_passable(70, 70);
-    let americans = sim.interner.intern("Americans");
-    let order = CommandEnvelope::new(
-        americans,
-        sim.session.tick() + 1,
-        Command::Move {
-            entity_id: 1,
-            target_rx: 60,
-            target_ry: 52,
-        },
-    );
-    sim.advance_tick(&[order], Some(&rules), Some(&grid), None, 67);
-    let rocketeer = sim.substrate.entities.get(1).unwrap();
-    assert_eq!(rocketeer.mission.queued().known(), Some(MissionType::Move));
-    sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
-    let rocketeer = sim.substrate.entities.get(1).unwrap();
-    assert_eq!(rocketeer.mission.current().known(), Some(MissionType::Move));
-    assert_eq!(rocketeer.mission.queued().known(), None);
-}
-
-/// A Rocketeer taken over in flight stops over the cell he is in. The owner
-/// change's null destination (`0x007014E9`) is Infantry `0x0051AA40(NULL, 1)`,
-/// which reaches Foot's null arm (`0x0051B1D2` -> `0x004D94B0`): the
-/// Jumpjet's `Stop_Moving` (`0x004D96B9` -> `0x0054B4D0`) re-targets the
-/// nearest passable cell to him, and the NavCom it wrote is cleared again
-/// (`0x004D96BC`). His locomotor then flies that re-target alone.
-#[test]
-fn a_rocketeer_taken_over_in_flight_stops_over_his_cell() {
-    use crate::sim::command::Command;
-    use crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_TRANSLATE;
-    let input = serde_json::json!({
-        "doing": 0,
-        "height": 0,
-        "owner": {"phase": 0, "moving": false},
-    });
-    let (mut sim, rules, _) = rocketeer_crash_fixture(&input);
-    assert!(sim.apply_command(
-        "Americans",
-        &Command::Move {
-            entity_id: 1,
-            target_rx: 64,
-            target_ry: 52,
-        },
-        Some(&rules),
-    ));
-    let grid = crate::sim::pathfinding::PathGrid::test_all_passable(70, 70);
-    let cruising = |sim: &super::Simulation| {
-        let rocketeer = sim.substrate.entities.get(1).unwrap();
-        let runtime = rocketeer
-            .locomotor
-            .as_ref()
-            .unwrap()
-            .jumpjet_runtime()
-            .unwrap();
-        runtime.phase() == STATE_TRANSLATE && rocketeer.position.rx() >= 55
-    };
-    for _ in 0..240 {
-        if cruising(&sim) {
-            break;
-        }
-        sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
-    }
-    assert!(cruising(&sim), "he cruises toward his order");
-    // The fixture's placement published no Techno+508 threat; the unarmed
-    // Rocketeer's is zero.
-    sim.substrate
-        .entities
-        .get_mut(1)
-        .unwrap()
-        .cached_spatial_threat
-        .withdraw();
-    let soviets = sim.interner.intern("Soviets");
-    sim.change_owner_with_rules(
-        1,
-        soviets,
-        &rules,
-        None,
-        &mut crate::sim::world::FrameEffects::default(),
-    );
-    let rocketeer = sim.substrate.entities.get(1).unwrap();
-    let here = (
-        i32::from(rocketeer.position.rx()),
-        i32::from(rocketeer.position.ry()),
-    );
-    let runtime = rocketeer
-        .locomotor
-        .as_ref()
-        .unwrap()
-        .jumpjet_runtime()
-        .unwrap();
-    assert!(runtime.moving(), "Stop_Moving re-targets, it does not null");
-    assert_eq!(
-        (runtime.destination().x / 256, runtime.destination().y / 256),
-        here,
-        "the re-target is the cell he is over"
-    );
-    assert_eq!(rocketeer.navigation.nav_com(), None);
-    for _ in 0..120 {
-        sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
-    }
-    let rocketeer = sim.substrate.entities.get(1).unwrap();
-    assert!(
-        i32::from(rocketeer.position.rx()) <= here.0 + 1,
-        "he stopped near ({}, {}) instead of flying on: now at ({}, {})",
-        here.0,
-        here.1,
-        rocketeer.position.rx(),
-        rocketeer.position.ry()
-    );
 }

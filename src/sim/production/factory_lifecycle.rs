@@ -574,7 +574,8 @@ pub(crate) fn settle_abandoned(
     //4CA0E3..4CA109 brackets the scalar destructor AND final held=NULL.
     // The authoritative Factory remains registered/held through the nested
     // CanBuild/expiry callbacks; no constructor or RNG rewind occurs here.
-    sim.with_object_placement_scope(|sim| {
+    let bracket = sim.object_placement_scope.open();
+    {
         if let Some(entity_id) = abandoned.entity_id {
             let discarded = sim.discard_constructed_limbo(entity_id, rules, effects);
             debug_assert!(
@@ -583,7 +584,8 @@ pub(crate) fn settle_abandoned(
             );
         }
         sim.production.edit_factories().finish_abandon(holder);
-    });
+    }
+    sim.object_placement_scope.close(bracket);
 }
 
 /// `HouseClass::AI_Manage_Build_Queue`'s factory loop (`0x004FE04F..
@@ -591,7 +593,11 @@ pub(crate) fn settle_abandoned(
 /// each that house `owner` owns (`+0x6C`) is held (`Suspend(1) @
 /// 0x004C9E60`, whose writes the delete drops), abandoned and deleted
 /// ([`abandon_production`]; the destructor's own AbandonProduction finds no
-/// object left).
+/// object left). Each pass settles and deletes before the next reads its
+/// factory: discarding a product that is itself a factory building runs its
+/// Limbo's queue callback (`0x00445DF4..0x00445E14`, also on the
+/// already-limbo branch `0x004458CE`), which can abandon a later factory's
+/// object.
 pub(crate) fn abandon_house_factories(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -615,7 +621,7 @@ pub(crate) fn abandon_house_factories(
 /// the caller's last acts: left for it
 /// ([`crate::sim::world::CallFollowUp::SettleAbandoned`],
 /// [`crate::sim::world::CallFollowUp::DeleteFactory`]), which makes them
-/// right after this returns.
+/// when its call returns.
 pub(super) fn abandon_production(
     call_follow_ups: &mut CallFollowUps,
     production: &ProductionState,
@@ -1216,7 +1222,7 @@ pub(in crate::sim) fn construct_active_factory_fixture(
 /// A retained head with only offline factories enters Suspend(0); a later
 /// callback with an online factory resumes only a system hold (+70 && !+71).
 /// Temporal start/stop has no native509140 callback; Ares adds one (hooks
-/// `0x004521C8`, `0x00452218`: `Simulation::ares_refresh_temporal_factories`).
+/// `0x004521C8`, `0x00452218`: `building_power::ares_refresh_temporal_factories`).
 /// The independent GoOnline/GoOffline owner calls here at452337/452403.
 pub(in crate::sim) fn update_factory_queue(
     sim: &mut Simulation,
@@ -1392,20 +1398,21 @@ pub(in crate::sim) fn update_factory_queue(
 /// The Building destructor's scalar delete of its Factory (`+0x524`,
 /// `0x0043BF40..0x0043BF51`). `FactoryClass::~FactoryClass @ 0x004C9A10`
 /// leaves the factory vector and, while the game is active, abandons what it
-/// holds first (`0x004C9A7F..0x004C9A8A` -> `0x004C9FF0`).
+/// holds first (`0x004C9A7F..0x004C9A8A` -> `0x004C9FF0`). The delete is left
+/// for the world caller after what the abandon leaves, so the settlement
+/// still finds the factory it refunds from.
 pub(in crate::sim) fn delete_building_factory(
-    sim: &mut Simulation,
-    rules: &RuleSet,
+    call_follow_ups: &mut CallFollowUps,
+    production: &ProductionState,
     building: u64,
-    effects: &mut FrameEffects<'_>,
     game_active: bool,
 ) {
     if game_active {
-        super::factory_ai::detach_all(sim, rules, building, effects);
+        super::factory_ai::detach_all(call_follow_ups, production, building);
     }
-    sim.production
-        .edit_factories()
-        .remove_building_factory(building);
+    call_follow_ups.push(crate::sim::world::CallFollowUp::DeleteFactory {
+        holder: FactoryHolder::Building(building),
+    });
 }
 
 /// BuildingDetach44EBF0's production prelude, shared by Conceal and the
@@ -1419,7 +1426,12 @@ pub(in crate::sim) fn detach_building_production(
     building: u64,
     effects: &mut FrameEffects<'_>,
 ) {
-    super::factory_ai::detach_all(sim, rules, building, effects);
+    super::factory_ai::detach_all(
+        &mut sim.substrate.call_follow_ups,
+        &sim.production,
+        building,
+    );
+    sim.apply_call_follow_ups(rules, effects);
     let Some((owner, category, factory_rtti)) =
         sim.substrate.entities.get(building).and_then(|entity| {
             let object = entity_object_type(&sim.interner, entity, rules)?;

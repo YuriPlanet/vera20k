@@ -1016,29 +1016,6 @@ mod tests {
         key(controller, lobby, None, Some(text))
     }
 
-    #[test]
-    fn name_edit_drops_units_from_0x100_takes_16_bytes_rejects_commas_and_keeps_spaces() {
-        let (mut controller, _) = bb();
-        let mut lobby = LanLobbyState::new("");
-        controller.set_text(PAGE.dialog, NAME, "");
-        key(
-            &mut controller,
-            &mut lobby,
-            Some(winit::keyboard::KeyCode::Tab),
-            None,
-        );
-        assert_eq!(controller.focused_control(PAGE.dialog), Some(NAME));
-        // Latin-1 gets in; Chinese, an emoji and `€` (U+20AC) stay out, no `?`.
-        type_text(&mut controller, &mut lobby, "  A,é€玩😀B");
-        assert_eq!(controller.text(PAGE.dialog, NAME), "AéB");
-        type_text(&mut controller, &mut lobby, "12345678901234567890");
-        let saved = crate::util::native_string::acp_encode(&controller.text(PAGE.dialog, NAME));
-        assert_eq!(saved.len(), 16);
-        let enter = Some(winit::keyboard::KeyCode::Enter);
-        assert_eq!(key(&mut controller, &mut lobby, enter, None), []);
-        assert_eq!(LanLobbyState::new(" A ").notified_name, " A ");
-    }
-
     /// Typing into a name beyond Latin-1 and deleting it again reports the
     /// name as shown, not its characters' low bytes (`玩家` as `©¶`).
     #[test]

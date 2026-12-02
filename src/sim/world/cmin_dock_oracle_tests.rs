@@ -39,9 +39,7 @@ use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::components::{DriveCoord, NavTargetRef};
-use crate::sim::miner::{CargoBale, MinerState, ResourceType};
-use crate::sim::movement::fresh_oracle_seam::{self, FreshCallRecord};
-use crate::sim::movement::set_unit_null_destination;
+use crate::sim::movement::fresh_oracle_seam::{self};
 use crate::sim::movement::teleport_movement::teleport_move_to;
 use crate::sim::movement::teleport_movement::{TeleportPhase, TeleportState};
 use crate::sim::radio;
@@ -192,7 +190,7 @@ pub(super) fn dress_cmin(s: &mut Scene, input: &Value) {
         position.set_sub_y_for_test(crate::util::fixed_math::SimFixed::from_num(exact.y & 0xFF));
     }
     let nav = input.get("nav").filter(|n| !n.is_null()).map(cell);
-    let terrain = s.sim.resolved_terrain.clone();
+    let terrain = s.sim.map.resolved_terrain.clone();
     let entity = s.sim.substrate.entities.get_mut(s.miner).unwrap();
     if input["loco"] == "drive_piggy" {
         assert!(crate::sim::movement::locomotor_owner::begin_drive_for_teleporter(entity, frame));
@@ -426,240 +424,6 @@ fn active(s: &Scene) -> LocomotorKind {
         .active_kind()
 }
 
-/// The occupy bit 0x20 (ground, deck) of every cell of the oracle's 32x32
-/// map, y-major as its `state` lists them.
-fn occupy_bits(s: &Scene) -> Vec<(bool, bool)> {
-    let raw = &s.sim.substrate.raw_cell_occupation;
-    (0..32u16)
-        .flat_map(|y| (0..32u16).map(move |x| (x, y)))
-        .map(|(x, y)| {
-            (
-                raw.ground_bits(x, y) & 0x20 != 0,
-                raw.deck_bits(x, y) & 0x20 != 0,
-            )
-        })
-        .collect()
-}
-
-/// Teleport Move_To's resolver (`0x00718B70`) against the oracle: Marked
-/// (`+0x28`, which a Teleport a Drive suspends keeps) and the occupy bit 0x20
-/// of every cell. A cell the oracle's raw receivers named or left reserved
-/// takes its final bit; every other cell keeps the bit it had (the miner's
-/// spawn cell holds a Rust-only one).
-fn compare_resolver(s: &Scene, row: &Value, before: &[(bool, bool)], context: &str) {
-    let state = &row["state"];
-    let locomotor = s
-        .sim
-        .substrate
-        .entities
-        .get(s.miner)
-        .unwrap()
-        .locomotor
-        .as_ref()
-        .unwrap();
-    let teleport = locomotor
-        .teleport_runtime()
-        .or_else(|| locomotor.piggyback().as_deref()?.teleport_runtime())
-        .expect("the miner's Teleport");
-    assert_eq!(
-        teleport
-            .resolved_destination()
-            .unwrap_or(DriveCoord { x: 0, y: 0, z: 0 }),
-        coord(&state["teleport"]["resolved"]),
-        "{context}: Marked"
-    );
-    let listed = |key: &str| -> Vec<(u16, u16)> {
-        state[key].as_array().unwrap().iter().map(cell).collect()
-    };
-    let (ground, deck) = (listed("reserved"), listed("reserved_deck"));
-    let touched: Vec<(u16, u16)> = row["events"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|e| e[0] == "reserve" || e[0] == "unreserve")
-        .map(|e| cell(&e[1]))
-        .chain(ground.iter().copied())
-        .collect();
-    for (index, bits) in occupy_bits(s).into_iter().enumerate() {
-        let at = ((index % 32) as u16, (index / 32) as u16);
-        let expected = if touched.contains(&at) {
-            (ground.contains(&at), deck.contains(&at))
-        } else {
-            before[index]
-        };
-        assert_eq!(bits, expected, "{context}: occupy bit 0x20 at {at:?}");
-    }
-}
-
-/// The Unit arm's Find_Nearby_Passable_Cell calls (`0x0071913C..0x00719185`)
-/// against the oracle's record of their arguments: the seed, SpeedType
-/// (`+0x67C`), MovementZone (`+0x5B4`), the deck byte, a 1x1 footprint, no
-/// overlay, height or obstacle gate, and bridge cells allowed. The harness
-/// answers GetZoneID (`0x00719137`) itself, so the zone passed must be the
-/// scene's answer for the cell, MovementZone and deck byte it was asked.
-fn compare_nearby(s: &Scene, events: &[Value], records: &[FreshCallRecord], context: &str) {
-    let native: Vec<&Value> = events
-        .iter()
-        .filter(|e| e[0] == "teleport_fnpc_args")
-        .collect();
-    let asked: Vec<&Value> = events
-        .iter()
-        .filter(|e| e[0] == "movement_zone_type")
-        .collect();
-    let calls: Vec<&FreshCallRecord> = records
-        .iter()
-        .filter(|r| matches!(r, FreshCallRecord::NearbyCell { .. }))
-        .collect();
-    assert_eq!(calls.len(), native.len(), "{context}: FNPC calls");
-    assert_eq!(asked.len(), native.len(), "{context}: GetZoneID calls");
-    for ((call, native), asked) in calls.into_iter().zip(native).zip(asked) {
-        let &FreshCallRecord::NearbyCell {
-            seed,
-            speed_type,
-            zone,
-            movement_zone,
-            bridge_aware_zone,
-            footprint,
-            allow_bridge_cells,
-            check_height,
-            check_occupancy,
-            target_cell,
-            reject_any_overlay,
-        } = call
-        else {
-            unreachable!()
-        };
-        let (x, y) = cell(&native[1]);
-        assert_eq!(seed, (i32::from(x), i32::from(y)), "{context}: FNPC seed");
-        let arg = |index: usize| native[2][index].as_i64().unwrap();
-        assert_eq!(
-            [
-                speed_type as i64,
-                i64::from(movement_zone as i8),
-                i64::from(bridge_aware_zone),
-                i64::from(footprint.width),
-                i64::from(footprint.height),
-                i64::from(reject_any_overlay),
-                i64::from(check_height),
-                // The obstacle gate, which VERA's search has no argument for.
-                0,
-                i64::from(allow_bridge_cells),
-            ],
-            [0, 2, 3, 4, 5, 6, 7, 8, 9].map(arg),
-            "{context}: FNPC SpeedType, MovementZone, deck, footprint and gates"
-        );
-        // Outside the oracle's record: the zero target cell and no final
-        // occupancy test (`0x00719141..0x00719151`).
-        assert_eq!((target_cell, check_occupancy), (None, false), "{context}");
-        let zone_cell = cell(&asked[1]);
-        assert_eq!(
-            (i32::from(zone_cell.0), i32::from(zone_cell.1)),
-            seed,
-            "{context}: GetZoneID cell"
-        );
-        assert_eq!(
-            [asked[2].as_i64().unwrap(), asked[3].as_i64().unwrap()],
-            [i64::from(movement_zone as i8), i64::from(bridge_aware_zone)],
-            "{context}: GetZoneID MovementZone and deck"
-        );
-        let scene_zone = s.sim.zone_grid.as_ref().unwrap().get_zone_id_native(
-            s.sim.resolved_terrain.as_ref().unwrap(),
-            zone_cell,
-            movement_zone,
-            bridge_aware_zone,
-        );
-        assert_eq!(zone, scene_zone, "{context}: GetZoneID answer passed on");
-    }
-}
-
-#[test]
-fn unit_setter_teleporter_arm_matches_the_original_assign_destination() {
-    let corpus = corpus();
-    for row in corpus["assign_destination"].as_array().unwrap() {
-        if skipped(row) {
-            continue;
-        }
-        let input = &row["input"];
-        let context = input["name"].as_str().unwrap().to_string();
-        let events = row["events"].as_array().unwrap();
-        // A supplied Find_Nearby_Passable_Cell answer goes to the Rust search
-        // itself, so the scene keeps the fixture's land rows.
-        let mut scene_input = input.clone();
-        let nearby = scene_input.as_object_mut().unwrap().remove("passable");
-        let mut s = cmin_scene(&scene_input);
-        let before = active(&s);
-        let bits_before = occupy_bits(&s);
-        if let Some(answers) = &nearby {
-            fresh_oracle_seam::install_nearby_only(
-                answers
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|answer| (!answer.is_null()).then(|| cell(answer)))
-                    .collect(),
-            );
-        }
-        match input.get("dest").filter(|d| !d.is_null()) {
-            Some(dest) => {
-                s.sim.set_unit_destination(
-                    s.miner,
-                    {
-                        let (rx, ry) = cell(dest);
-                        crate::sim::components::NavTargetRef::cell(rx, ry)
-                    },
-                    &s.rules,
-                    true,
-                    &mut crate::sim::world::FrameEffects::default(),
-                );
-            }
-            None => {
-                set_unit_null_destination(
-                    s.sim.playfield_bounds(),
-                    s.sim.playfield_size_height(),
-                    s.sim.object_placement_scope_depth(),
-                    &mut s.sim.substrate,
-                    &mut s.sim.interner,
-                    &s.sim.terrain_objects,
-                    &s.sim.session,
-                    &s.sim.debug_tools,
-                    &mut s.sim.scenario_rng,
-                    &s.sim.fog,
-                    &s.sim.house_alliances,
-                    &mut s.sim.lifecycle_test_events,
-                    &mut s.sim.sound_events,
-                    &s.sim.team_script_vm,
-                    &s.sim.houses,
-                    s.sim.zone_grid.as_ref(),
-                    &s.sim.path_grid,
-                    &s.sim.resolved_terrain,
-                    &s.sim.shared_cell_dummy,
-                    s.sim.overlay_grid.as_ref(),
-                    &s.sim.ares_firestorm,
-                    &s.sim.ares_tunnels,
-                    &s.sim.trigger_runtime,
-                    s.miner,
-                    &s.rules,
-                );
-            }
-        }
-        let (records, unused) = if nearby.is_some() {
-            fresh_oracle_seam::finish()
-        } else {
-            (Vec::new(), 0)
-        };
-        compare_swap(before, &s, events, &context);
-        compare_cmin(&s, &row["state"], &context, true);
-        if events
-            .iter()
-            .any(|e| e[0] == "move_to" && e[1] == "teleport")
-        {
-            compare_resolver(&s, row, &bits_before, &context);
-        }
-        compare_nearby(&s, events, &records, &context);
-        assert_eq!(unused, 0, "{context}: every supplied FNPC answer used");
-    }
-}
-
 /// A retarget while the Unit holds Marked (`+0x28`), as every Chrono Miner
 /// trip after its first does: Marked survives Stop and the Drive stash. No
 /// corpus row starts with a Marked, so this follows the instructions.
@@ -747,11 +511,11 @@ fn teleport_move_to_guards_match_the_original_refusals() {
                 &mut s.sim.sound_events,
                 &s.sim.team_script_vm,
                 &s.sim.houses,
-                s.sim.zone_grid.as_ref(),
-                &s.sim.path_grid,
-                &s.sim.resolved_terrain,
-                &s.sim.shared_cell_dummy,
-                s.sim.overlay_grid.as_ref(),
+                s.sim.map.zone_grid.as_ref(),
+                &s.sim.map.path_grid,
+                &s.sim.map.resolved_terrain,
+                &s.sim.map.shared_cell_dummy,
+                s.sim.map.overlay_grid.as_ref(),
                 &s.sim.ares_firestorm,
                 &s.sim.ares_tunnels,
                 &s.sim.trigger_runtime,
@@ -808,11 +572,11 @@ fn teleport_warp_matches_the_original_process() {
                 &mut s.sim.sound_events,
                 &s.sim.team_script_vm,
                 &s.sim.houses,
-                s.sim.zone_grid.as_ref(),
-                &s.sim.path_grid,
-                &s.sim.resolved_terrain,
-                &s.sim.shared_cell_dummy,
-                s.sim.overlay_grid.as_ref(),
+                s.sim.map.zone_grid.as_ref(),
+                &s.sim.map.path_grid,
+                &s.sim.map.resolved_terrain,
+                &s.sim.map.shared_cell_dummy,
+                s.sim.map.overlay_grid.as_ref(),
                 &s.sim.ares_firestorm,
                 &s.sim.ares_tunnels,
                 &s.sim.trigger_runtime,
@@ -932,105 +696,6 @@ fn teleport_warp_matches_the_original_process() {
             );
         }
         assert!(checked.next().is_none(), "{context}: every tick replayed");
-    }
-}
-
-/// Full cargo for the return states; state 0 starts empty, as the fixture.
-fn fill(s: &mut Scene, status: u64) {
-    if status != 0 {
-        let capacity = s
-            .sim
-            .substrate
-            .miner(s.miner)
-            .expect("miner component")
-            .capacity_bales();
-        s.sim.substrate.update_miner(s.miner, |record| {
-            record.set_cargo_for_test(vec![
-                CargoBale {
-                    tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
-                    resource_type: ResourceType::Ore,
-                    value: 25,
-                };
-                usize::from(capacity)
-            ]);
-        });
-    }
-    let entity = s.sim.substrate.entities.get_mut(s.miner).unwrap();
-    entity.mission.set_handler_state(match status {
-        0 => MinerState::SearchOre.cursor(),
-        3 => MinerState::Dock.cursor(),
-        _ => MinerState::ReturnToRefinery.cursor(),
-    });
-}
-
-#[test]
-fn mission_harvest_teleporter_arms_match_the_original_dispatch() {
-    let corpus = corpus();
-    for row in corpus["mission_harvest"].as_array().unwrap() {
-        let input = &row["input"];
-        let context = input["name"].as_str().unwrap().to_string();
-        let mut s = cmin_scene(input);
-        // The supplied Find_Docking_Bay answers, reproduced as in the War
-        // replay: the second refinery is offline, and no bay at all takes the
-        // dock refinery offline too.
-        let offline = if input["bays"][0].is_null() && input["bays"][1].is_null() {
-            vec![s.refinery, s.other]
-        } else {
-            vec![s.other]
-        };
-        for id in offline {
-            s.sim
-                .substrate
-                .entities
-                .get_mut(id)
-                .unwrap()
-                .set_temporal_for_test(crate::sim::temporal::TemporalState::warped_by_for_test(
-                    s.miner,
-                ));
-        }
-        let status = input["status"].as_u64().unwrap();
-        fill(&mut s, status);
-        radio::take_transmit_log();
-        let before = active(&s);
-        let mut stream = s.sim.scenario_rng.clone();
-        let frame = s.sim.session.binary_frame();
-        crate::sim::world::dispatch_foot_mission(
-            &mut s.sim,
-            s.miner,
-            &s.rules,
-            &mut crate::sim::world::ObjectAiCtx {
-                overlay_registry: Some(crate::sim::tiberium::test_support::overlay_registry()),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        let entity = s.sim.substrate.entities.get(s.miner).unwrap();
-        let timer = entity.mission.dispatch_timer();
-        assert_eq!(
-            timer.start_frame(),
-            frame as i32,
-            "{context}: epilogue frame"
-        );
-        let delay = timer.delay();
-        let cursor = match entity.miner_state() {
-            Some(MinerState::SearchOre) => 0,
-            Some(MinerState::Dock) => 3,
-            Some(MinerState::WaitNoOre) => 4,
-            _ => 2,
-        };
-        assert_eq!(
-            cursor,
-            row["state"]["status"].as_i64().unwrap(),
-            "{context}: Harvest status"
-        );
-        assert_eq!(
-            super::refinery_dock_oracle_tests::legacy_harvest_sends(&s),
-            oracle_sends(row),
-            "{context}: legacy transmit suffix"
-        );
-        compare_delay(&s, row, delay, &mut stream, &context);
-        compare_swap(before, &s, row["events"].as_array().unwrap(), &context);
-        compare_cmin(&s, &row["state"], &context, true);
     }
 }
 

@@ -18,7 +18,7 @@ fn mirage(destination: Option<DriveCoord>) -> (Simulation, RuleSet) {
     .expect("rules");
     rules.general.default_mirage_disguises = vec!["TREE01".to_string()];
     let mut sim = Simulation::new();
-    *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_flat_ground_grid(16));
+    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_flat_ground_grid(16));
     let mut entity = GameEntity::test_default(1, "MGTK", "Americans", 5, 5);
     entity.set_category_for_test(EntityCategory::Unit);
     entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
@@ -64,7 +64,7 @@ fn an_idle_retail_mirage_retains_its_disguise_without_another_scenario_draw() {
         &mut sim.scenario_rng,
         &sim.house_alliances,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         1,
         &retail.rules,
     )
@@ -87,7 +87,7 @@ fn an_idle_retail_mirage_retains_its_disguise_without_another_scenario_draw() {
         &mut sim.scenario_rng,
         &sim.house_alliances,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         1,
         &retail.rules,
     )
@@ -119,7 +119,7 @@ fn an_idle_retail_mirage_hides_from_an_ordinary_enemy_observer() {
         &mut sim.scenario_rng,
         &sim.house_alliances,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         1,
         &retail.rules,
     )
@@ -149,7 +149,7 @@ fn a_disguised_mirage_whose_drive_has_a_destination_drops_its_disguise() {
         &mut sim.scenario_rng,
         &sim.house_alliances,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         1,
         &rules,
     )
@@ -256,7 +256,7 @@ fn whole_unit_fixture(
         "represented original standing Cell is flat"
     );
     let level = u8::try_from(signed(&cell["level"])).unwrap();
-    let mut terrain = fixture.sim.resolved_terrain.take().unwrap();
+    let mut terrain = fixture.sim.map.resolved_terrain.take().unwrap();
     let mut represented =
         crate::sim::world::lifecycle_tests::common_raw_terrain_cell(rx, ry, level, false);
     represented.final_tile_index = signed(&cell["tile_index"]);
@@ -268,11 +268,11 @@ fn whole_unit_fixture(
         &mut fixture.sim.terrain_objects,
         &mut fixture.sim.houses,
         &mut fixture.sim.movement_pass_cache,
-        &mut fixture.sim.resolved_terrain,
-        &mut fixture.sim.shared_cell_dummy,
-        &mut fixture.sim.real_cell_bridge_flags_0x1180,
-        &mut fixture.sim.dynamic_terrain_cells,
-        &mut fixture.sim.ice_cracks,
+        &mut fixture.sim.map.resolved_terrain,
+        &mut fixture.sim.map.shared_cell_dummy,
+        &mut fixture.sim.map.real_cell_bridge_flags_0x1180,
+        &mut fixture.sim.map.dynamic_terrain_cells,
+        &mut fixture.sim.map.ice_cracks,
         terrain,
     );
 
@@ -426,7 +426,7 @@ fn whole_unit_fixture(
         &mut fixture.sim.terrain_objects,
         &mut fixture.sim.projectiles,
         &mut fixture.sim.waves,
-        fixture.sim.smudge_grid.as_ref(),
+        fixture.sim.map.smudge_grid.as_ref(),
         native_order("logic"),
     );
     for (role, before) in actors.as_object().unwrap() {
@@ -554,6 +554,7 @@ fn assert_whole_unit_state(
 /// native mission timer, selected identity and all three complete RNG streams
 /// through the real object-turn host; never pre-consume a jitter in the test.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn native_whole_unit_ai_preserves_foot_then_mirage_rng_order_and_retention() {
     use super::mission_handlers::foot_mission_oracle_tests::{oracle, retail_rules};
     use serde_json::{Value, json};

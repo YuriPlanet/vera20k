@@ -524,7 +524,7 @@ impl Simulation {
         resubmit_entity_display_for_test(
             &mut self.substrate,
             &self.interner,
-            &self.resolved_terrain,
+            &self.map.resolved_terrain,
             id,
         )
     }

@@ -41,6 +41,7 @@ use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::particles::spawn::update_damage_spark_after_ai;
 use crate::sim::power_system::PowerStates;
+use crate::sim::powered_unit::stop_ares_deactivated_unit_driving;
 use crate::sim::powered_unit::update_ares_operator_operability;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::radar_jammer::update_ares_radar_jammer;
@@ -49,6 +50,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vehicle_theft::update_ares_driver_killed_mission;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::ActiveWaveLinks;
@@ -59,6 +61,7 @@ use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::TypeTechLevels;
+use crate::sim::world::WorldMap;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::shared_owned_by_current_house;
 use crate::sim::world::lifecycle::update_techno_discovery_from_shroud;
@@ -557,7 +560,7 @@ pub(super) fn mission_counter_step(
         &mut sim.sound_events,
         &sim.object_custom_sounds,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &sim.super_weapons,
         id,
         rules,
@@ -666,10 +669,10 @@ pub(super) fn techno_common_steps(
             &mut sim.projectiles,
             &mut sim.waves,
             &mut sim.expiry_listeners,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &sim.power_states,
             &mut sim.alpha_shapes,
@@ -687,7 +690,7 @@ pub(super) fn techno_common_steps(
             &sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             id,
             rules,
         );
@@ -706,18 +709,44 @@ pub(super) fn techno_common_steps(
         sim.apply_call_follow_ups(rules, effects);
         // Ares1004B320 then stops a deactivated Unit's driving and unjams a
         // deactivated jammer or updates an active one.
-        sim.stop_ares_deactivated_unit_driving(id, rules, effects);
+        stop_ares_deactivated_unit_driving(
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.map,
+            id,
+            rules,
+        );
+        sim.apply_call_follow_ups(rules, effects);
         update_ares_radar_jammer(
             &mut sim.substrate.entities,
             &sim.interner,
             &sim.house_alliances,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.power_states,
             sim.session.binary_frame(),
             id,
             rules,
         );
-        sim.update_ares_driver_killed_mission(id, rules, effects);
+        update_ares_driver_killed_mission(
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.map,
+            id,
+            rules,
+        );
+        sim.apply_call_follow_ups(rules, effects);
         // Ares1004B64B..1004B658 follows the extension updates and precedes
         // the original common head, consuming a ready displayed bounty sum.
         flush_bounty_display(
@@ -728,7 +757,7 @@ pub(super) fn techno_common_steps(
             &sim.house_alliances,
             &sim.sound_events,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.super_weapons,
             id,
             rules,
@@ -765,8 +794,8 @@ pub(super) fn techno_common_steps(
         &sim.session,
         &sim.house_alliances,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         id,
         rules,
     );
@@ -785,7 +814,7 @@ pub(super) fn techno_common_steps(
             &sim.house_alliances,
             &mut sim.sound_events,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.super_weapons,
             id,
             sample,
@@ -816,7 +845,7 @@ pub(super) fn techno_common_steps(
         && let Some(promotion) = veterancy_promotion_step(
             &mut sim.interner,
             &mut sim.substrate,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.sound_events,
             id,
             rules,
@@ -830,7 +859,32 @@ pub(super) fn techno_common_steps(
         sim.raise_module_promoted(rules, effects, id, rank);
     }
     if !quiet {
-        crate::sim::credit_income::drain_common_step(sim, id, rules);
+        crate::sim::credit_income::drain_common_step(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.houses,
+            &mut sim.expiry_listeners,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &mut sim.alpha_shapes,
+            id,
+            rules,
+        );
     }
     // Techno6FA224..6FA244: only a valid loaded main VXL reaches
     // RockingUpdate70B570 and its immediate Alive guard. This precedes
@@ -901,10 +955,10 @@ pub(super) fn techno_common_steps(
         &mut sim.projectiles,
         &mut sim.waves,
         &mut sim.expiry_listeners,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &sim.power_states,
         &mut sim.alpha_shapes,
@@ -922,8 +976,8 @@ pub(super) fn techno_common_steps(
         &sim.session,
         &sim.house_alliances,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         id,
         rules,
     );
@@ -940,8 +994,8 @@ pub(super) fn techno_common_steps(
         &sim.house_alliances,
         &sim.active_wave_links,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.power_states,
         id,
         rules,
@@ -1280,7 +1334,7 @@ pub(super) fn target_reach_step(
             &target,
             &sim.substrate.entities,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         )
         .is_none()
     {
@@ -1300,8 +1354,8 @@ pub(super) fn target_reach_step(
         &sim.terrain_objects,
         &sim.session,
         &sim.team_script_vm,
-        sim.zone_grid.as_ref(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         id,
         target,
         rules,
@@ -1330,8 +1384,8 @@ pub(super) fn target_reach_step(
         &sim.interner,
         &sim.terrain_objects,
         &sim.house_alliances,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         sim.session.binary_frame(),
         rules,
         id,
@@ -1348,8 +1402,8 @@ pub(super) fn target_reach_step(
         &sim.house_alliances,
         &sim.active_wave_links,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.power_states,
         rules,
         id,
@@ -1604,7 +1658,7 @@ pub(super) fn techno_after_acquisition(
             &sim.interner,
             &sim.session,
             &mut sim.substrate,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             id,
             rules,
         );
@@ -1613,7 +1667,7 @@ pub(super) fn techno_after_acquisition(
             &sim.session,
             &mut sim.substrate,
             &sim.houses,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             id,
             rules,
         );
@@ -1629,9 +1683,33 @@ pub(super) fn techno_after_acquisition(
         // A target the Unit's later Fire_At_Target hands its manager waits
         // until the next visit (Unit73647B/7365E1).
         crate::sim::spawn_manager::spawn_manager_ai(sim, rules, id, &mut ctx.effects);
-        super::techno_ai_cloak::cloak_field_ai_step(sim, id, rules, ctx.overlay_registry);
+        super::techno_ai_cloak::cloak_field_ai_step(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.session,
+            &sim.fog,
+            &mut sim.lifecycle_outputs,
+            &sim.houses,
+            id,
+            ctx.overlay_registry,
+        );
+        sim.apply_call_follow_ups(rules, &mut ctx.effects);
     }
-    healer_target_drop_step(sim, id, rules);
+    healer_target_drop_step(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
+        id,
+        rules,
+    );
+    sim.apply_call_follow_ups(rules, &mut ctx.effects);
     true
 }
 
@@ -1952,87 +2030,139 @@ pub(crate) fn object_seen_by(
 ///
 /// IsAlliedWith on an object asks its owner; a Cell or an ownerless object is
 /// never allied. Both alliance arms ask the object's own house (+0x21C).
-pub(super) fn healer_target_drop_step(sim: &mut Simulation, id: u64, rules: &RuleSet) {
+/// A drop clears the target the later arms re-read, so they find none; the
+/// drop is left as a note, and the Rust returns after it.
+pub(super) fn healer_target_drop_step(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    id: u64,
+    rules: &RuleSet,
+) {
     use crate::sim::combat::{TargetKind, combat_weapon};
-    let healer = |sim: &Simulation| {
-        sim.substrate.entities.get(id).is_some_and(|entity| {
-            sim.interner
+    let healer = |entities: &EntityStore, interner: &StringInterner| {
+        entities.get(id).is_some_and(|entity| {
+            interner
                 .object_type(entity.type_ref(), rules)
-                .is_some_and(|kind| {
-                    combat_damage_heals(&sim.substrate.entities, &sim.interner, entity, kind, rules)
-                })
+                .is_some_and(|kind| combat_damage_heals(entities, interner, entity, kind, rules))
         })
     };
-    let target = |sim: &Simulation| {
-        sim.substrate
-            .entities
+    let target = |entities: &EntityStore| {
+        entities
             .get(id)
             .and_then(|entity| entity.attack_target.target())
     };
-    let allied = |sim: &Simulation, current: TargetKind| {
-        let (Some(entity), TargetKind::Entity(target_id)) =
-            (sim.substrate.entities.get(id), current)
-        else {
+    let allied = |entities: &EntityStore,
+                  interner: &StringInterner,
+                  alliances: &HouseAlliances,
+                  current: TargetKind| {
+        let (Some(entity), TargetKind::Entity(target_id)) = (entities.get(id), current) else {
             return false;
         };
-        sim.substrate.entities.get(target_id).is_some_and(|object| {
+        entities.get(target_id).is_some_and(|object| {
             combat_weapon::is_ally_by_object(
-                Some(&sim.house_alliances),
-                &sim.interner,
+                Some(alliances),
+                interner,
                 entity.owner(),
                 object.owner(),
             )
         })
     };
-    let drop = |sim: &mut Simulation| {
-        sim.assign_target_represented(id, None, rules, &mut FrameEffects::default())
-            .expect("the queried healer receiver remains present");
+    let drop = |entities: &EntityStore,
+                call_follow_ups: &mut CallFollowUps,
+                voxel_anims: &VoxelAnimStore,
+                interner: &StringInterner,
+                terrain_objects: &TerrainObjectStore,
+                session: &ScenarioSession,
+                alliances: &HouseAlliances,
+                houses: &Houses,
+                map: &WorldMap| {
+        crate::sim::mission::authority::leave_target_represented(
+            entities,
+            &mut *call_follow_ups,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            id,
+            None,
+            rules,
+            true,
+        )
+        .expect("the queried healer receiver remains present");
     };
-    let Some(owner) = sim.substrate.entities.get(id).map(|entity| entity.owner()) else {
+    let Some(owner) = entities.get(id).map(|entity| entity.owner()) else {
         return;
     };
-    if !sim.session.game_mode_nonzero()
-        && !house_is_human_player(&sim.session, &sim.houses, owner)
-        && let Some(current) = target(sim)
-        && !allied(sim, current)
-        && healer(sim)
+    if !session.game_mode_nonzero()
+        && !house_is_human_player(session, houses, owner)
+        && let Some(current) = target(entities)
+        && !allied(entities, interner, alliances, current)
+        && healer(entities, interner)
     {
-        drop(sim);
+        drop(
+            entities,
+            call_follow_ups,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map,
+        );
+        return;
     }
-    if let Some(current) = target(sim)
-        && sim.session.game_mode_nonzero()
-        && owner_is_human(&sim.session, &sim.houses, owner)
-        && healer(sim)
-        && !allied(sim, current)
+    if let Some(current) = target(entities)
+        && session.game_mode_nonzero()
+        && owner_is_human(session, houses, owner)
+        && healer(entities, interner)
+        && !allied(entities, interner, alliances, current)
     {
-        drop(sim);
+        drop(
+            entities,
+            call_follow_ups,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map,
+        );
+        return;
     }
-    let Some(TargetKind::Entity(target_id)) = target(sim) else {
+    let Some(TargetKind::Entity(target_id)) = target(entities) else {
         return;
     };
-    let Some(aircraft) = sim
-        .substrate
-        .entities
+    let Some(aircraft) = entities
         .get(target_id)
         .filter(|object| object.category() == EntityCategory::Aircraft)
     else {
         return;
     };
-    let unit = sim
-        .substrate
-        .entities
+    let unit = entities
         .get(id)
         .is_some_and(|entity| entity.category() == EntityCategory::Unit);
-    if !unit || !healer(sim) {
+    if !unit || !healer(entities, interner) {
         return;
     }
     let airborne = crate::sim::movement::air_movement::current_fly_height(
         aircraft,
-        sim.resolved_terrain.as_ref(),
+        map.resolved_terrain.as_ref(),
     ) > 0;
-    let padded = sim
-        .substrate
-        .occupancy
+    let padded = occupancy
         .first_building_on_layer(
             aircraft.position.rx(),
             aircraft.position.ry(),
@@ -2040,7 +2170,17 @@ pub(super) fn healer_target_drop_step(sim: &mut Simulation, id: u64, rules: &Rul
         )
         .is_some();
     if airborne || padded {
-        drop(sim);
+        drop(
+            entities,
+            call_follow_ups,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map,
+        );
     }
 }
 
@@ -2083,8 +2223,8 @@ pub(super) fn techno_common_post(
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &sim.resolved_terrain,
-        sim.smudge_grid.as_ref(),
+        &sim.map.resolved_terrain,
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         id,
         rules,
@@ -2096,7 +2236,7 @@ pub(super) fn techno_common_post(
         &mut sim.substrate.entities,
         &sim.session,
         &sim.fog,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         id,
     );
     // Installed Ares6FAF0D ->10053DF0, after the ordinary Techno tail.
@@ -2178,7 +2318,20 @@ pub(super) fn unit_techno_bracket(
         return BracketReach::DiedInPre;
     }
     // The off-mission passive-target clear runs BEFORE the +0xC4 counter.
-    clear_passive_target_off_mission(sim, id, rules);
+    clear_passive_target_off_mission(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
+        id,
+        rules,
+    );
+    sim.apply_call_follow_ups(rules, &mut ctx.effects);
     if !mission_counter_step(sim, id, rules, ctx, outcome) {
         return BracketReach::Dispatched;
     }
@@ -2244,17 +2397,39 @@ const PASSIVE_TARGET_CLEAR_MISSIONS: [MissionType; 12] = [
 /// be shooting (see [`PASSIVE_TARGET_CLEAR_MISSIONS`]).
 /// `TechnoClass::AI_Update @ 0x006F9E50` at `0x006FA5E8..0x006FA63B`: TarCom `+0x2B4`,
 /// the mark `+0x50C`, then the mission `+0xAC`.
-pub(super) fn clear_passive_target_off_mission(sim: &mut Simulation, id: u64, rules: &RuleSet) {
-    if !sim
-        .substrate
-        .entities
-        .get(id)
-        .is_some_and(off_mission_clear_drops)
-    {
+pub(super) fn clear_passive_target_off_mission(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    id: u64,
+    rules: &RuleSet,
+) {
+    if !entities.get(id).is_some_and(off_mission_clear_drops) {
         return;
     }
-    let _ = sim.assign_target_represented(id, None, rules, &mut FrameEffects::default());
-    if let Some(entity) = sim.substrate.entities.get_mut(id) {
+    let _ = crate::sim::mission::authority::leave_target_represented(
+        &*entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        id,
+        None,
+        rules,
+        true,
+    );
+    if let Some(entity) = entities.get_mut(id) {
         entity.passive_scan.clear_acquired();
     }
 }

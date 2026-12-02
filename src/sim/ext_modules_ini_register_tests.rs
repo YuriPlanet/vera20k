@@ -149,7 +149,7 @@ fn spawn_e1(scene: &mut HeadlessScenario) -> u64 {
         if !walkable || !empty {
             continue;
         }
-        let z = terrain_cell_level(sim.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
+        let z = terrain_cell_level(sim.map.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
         if let Some(id) = sim.spawn_object_at_height("E1", owner.as_str(), rx, ry, 0, z, rules) {
             return id;
         }
@@ -182,6 +182,7 @@ fn hit(scene: &mut HeadlessScenario, victim: u64, damage: i32) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn registered_names_reach_their_handlers_and_a_raised_event_fires_its_listener() {
     let Some(mut scene) = scene() else {
         eprintln!("SKIPPED: retail install not found");
@@ -241,6 +242,7 @@ fn registered_names_reach_their_handlers_and_a_raised_event_fires_its_listener()
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn an_unregistered_module_event_refuses_the_ini_trigger() {
     let Some(mut scene) = scene() else {
         eprintln!("SKIPPED: retail install not found");

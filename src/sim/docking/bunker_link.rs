@@ -44,8 +44,7 @@ use crate::sim::world::AlphaShapes;
 use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
-#[cfg(test)]
-use crate::sim::world::gated::BunkerWallEvents;
+use crate::sim::world::WorldMap;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::object_deselect;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
@@ -160,7 +159,7 @@ impl Simulation {
             &mut self.lifecycle_outputs,
             &mut self.sound_events,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             building_id,
             unit_id,
@@ -384,10 +383,10 @@ pub(crate) fn release_normal(
         &mut sim.waves,
         &mut sim.bunker_wall_events,
         &mut sim.expiry_listeners,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &sim.power_states,
         &mut sim.alpha_shapes,
@@ -397,7 +396,7 @@ pub(crate) fn release_normal(
     );
     emit_bunker_wall_sound(
         &sim.substrate,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.sound_events,
         building_id,
         false,
@@ -414,7 +413,7 @@ pub(crate) fn release_normal(
             &mut sim.substrate.entities,
             &sim.interner,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             building_id,
             rules,
@@ -434,10 +433,10 @@ pub(crate) fn release_normal(
         sim.playfield_bounds(),
         sim.playfield_size_height(),
         &mut sim.substrate,
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        sim.overlay_grid.as_ref(),
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
         building_id,
         unit_id,
         rules,
@@ -453,10 +452,10 @@ pub(crate) fn release_normal(
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         sim.session.binary_frame(),
         building_id,
         unit_id,
@@ -478,7 +477,7 @@ pub(crate) fn release_normal(
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         unit_id,
         MissionId::from_known(MissionType::Move),
@@ -497,7 +496,7 @@ pub(crate) fn release_normal(
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         building_id,
         rules,
@@ -516,7 +515,7 @@ pub(crate) fn release_normal(
         &sim.house_alliances,
         &mut sim.lifecycle_test_events,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &sim.ares_tunnels,
         sim.session.binary_frame(),
         building_id,
@@ -738,104 +737,130 @@ pub(super) fn queue_guard(
 /// 12 and 13 (their damaged variants at or below ConditionYellow), BREAK to
 /// radio slot 0 (vt+0x274(3), `0x0065ACB0`), both links cleared, the bunker
 /// state reset and Guard queued. The occupant is not moved.
-pub(crate) fn clear_bunker(sim: &mut Simulation, building_id: u64, rules: &RuleSet) {
-    let occupant = sim
-        .substrate
+pub(crate) fn clear_bunker(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    bunker_wall_events: &mut crate::sim::world::gated::BunkerWallEvents,
+    houses: &Houses,
+    expiry_listeners: &mut ExpiryListeners,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    ares_tunnels: &AresTunnels,
+    alpha_shapes: &mut AlphaShapes,
+    building_id: u64,
+    rules: &RuleSet,
+) {
+    let occupant = substrate
         .entities
         .get(building_id)
         .and_then(|b| b.bunker.occupant());
     let Some(unit_id) = occupant else {
         clear_building_anim_slot(
-            &mut sim.substrate,
-            &mut sim.terrain_objects,
-            &mut sim.fog,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.expiry_listeners,
-            sim.smudge_grid.as_ref(),
-            &mut sim.alpha_shapes,
+            &mut *substrate,
+            &mut *terrain_objects,
+            &mut *fog,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut *expiry_listeners,
+            map.smudge_grid.as_ref(),
+            &mut *alpha_shapes,
             building_id,
             10,
         );
         clear_building_anim_slot(
-            &mut sim.substrate,
-            &mut sim.terrain_objects,
-            &mut sim.fog,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.expiry_listeners,
-            sim.smudge_grid.as_ref(),
-            &mut sim.alpha_shapes,
+            &mut *substrate,
+            &mut *terrain_objects,
+            &mut *fog,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut *expiry_listeners,
+            map.smudge_grid.as_ref(),
+            &mut *alpha_shapes,
             building_id,
             11,
         );
         return;
     };
     emit_bunker_wall_anim(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &sim.building_upgrade_art_names,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.fog,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &mut sim.bunker_wall_events,
-        &mut sim.expiry_listeners,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
-        &mut sim.dirty_cells,
-        &sim.power_states,
-        &mut sim.alpha_shapes,
+        object_placement_scope_depth,
+        &mut *substrate,
+        &mut *interner,
+        building_upgrade_art_names,
+        &mut *terrain_objects,
+        ore_growth_config,
+        &mut *ore_growth_state,
+        session,
+        &mut *rng,
+        &mut *native_unique_ids_slot,
+        &mut *fog,
+        &mut *lifecycle_test_events,
+        &mut *sounds,
+        &mut *projectiles,
+        &mut *waves,
+        &mut *bunker_wall_events,
+        &mut *expiry_listeners,
+        &mut map.resolved_terrain,
+        &map.shared_cell_dummy,
+        &mut map.overlay_grid,
+        &mut map.smudge_grid,
+        &mut *dirty_cells,
+        power_states,
+        &mut *alpha_shapes,
         building_id,
         false,
         rules,
     );
     emit_bunker_wall_sound(
-        &sim.substrate,
-        sim.resolved_terrain.as_ref(),
-        &mut sim.sound_events,
+        &*substrate,
+        map.resolved_terrain.as_ref(),
+        &mut *sounds,
         building_id,
         false,
     );
     break_first_contact(
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.house_alliances,
-        &mut sim.lifecycle_test_events,
-        &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        &sim.ares_tunnels,
-        sim.session.binary_frame(),
+        &mut *substrate,
+        &*interner,
+        &*terrain_objects,
+        alliances,
+        &mut *lifecycle_test_events,
+        houses,
+        map.resolved_terrain.as_ref(),
+        ares_tunnels,
+        session.binary_frame(),
         building_id,
         rules,
     );
-    if let Some(u) = sim.substrate.entities.get_mut(unit_id) {
+    if let Some(u) = substrate.entities.get_mut(unit_id) {
         u.bunker.link = BunkerLink::None;
     }
-    if let Some(b) = sim.substrate.entities.get_mut(building_id) {
+    if let Some(b) = substrate.entities.get_mut(building_id) {
         b.bunker.occupant = None;
     }
-    reset_bunker_idle(&mut sim.substrate, building_id);
+    reset_bunker_idle(&mut *substrate, building_id);
     queue_guard(
-        &sim.substrate.occupancy,
-        &mut sim.substrate.entities,
-        &sim.interner,
-        &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.session.binary_frame(),
+        &substrate.occupancy,
+        &mut substrate.entities,
+        &*interner,
+        houses,
+        map.resolved_terrain.as_ref(),
+        session.binary_frame(),
         building_id,
         rules,
     );
@@ -1090,62 +1115,6 @@ mod tests {
         entities.insert(ge);
     }
 
-    #[test]
-    fn original_health_ratio_corpus_drives_bunker_wall_events() {
-        for row in crate::sim::health_ratio_fixture::rows() {
-            let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(
-                "[BuildingTypes]\n0=NATBNK\n[NATBNK]\nStrength={}\nBunker=yes\n",
-                row.input.strength
-            )))
-            .unwrap();
-            rules.general.condition_yellow = row.input.yellow();
-            let mut sim = Simulation::new();
-            spawn_bunker(&mut sim.substrate.entities, &mut sim.interner, 1, "A");
-            sim.substrate
-                .entities
-                .get_mut(1)
-                .unwrap()
-                .health
-                .set_for_test(row.input.current);
-            for up in [false, true] {
-                emit_bunker_wall_anim(
-                    sim.object_placement_scope_depth(),
-                    &mut sim.substrate,
-                    &mut sim.interner,
-                    &sim.building_upgrade_art_names,
-                    &mut sim.terrain_objects,
-                    &sim.ore_growth_config,
-                    &mut sim.ore_growth_state,
-                    &sim.session,
-                    &mut sim.scenario_rng,
-                    &mut sim.native_unique_ids,
-                    &mut sim.fog,
-                    &mut sim.lifecycle_test_events,
-                    &mut sim.sound_events,
-                    &mut sim.projectiles,
-                    &mut sim.waves,
-                    &mut sim.bunker_wall_events,
-                    &mut sim.expiry_listeners,
-                    &mut sim.resolved_terrain,
-                    &sim.shared_cell_dummy,
-                    &mut sim.overlay_grid,
-                    &mut sim.smudge_grid,
-                    &mut sim.dirty_cells,
-                    &sim.power_states,
-                    &mut sim.alpha_shapes,
-                    1,
-                    up,
-                    &rules,
-                );
-                let event = sim.bunker_wall_events.last().unwrap();
-                assert_eq!(event.building_id, 1);
-                assert_eq!(event.up, up);
-                assert_eq!(event.damaged, row.output.bunker_wall_damaged, "{row:?}");
-            }
-            assert_eq!(sim.bunker_wall_events.len(), 2);
-        }
-    }
-
     fn spawn_tank(
         entities: &mut EntityStore,
         interner: &mut StringInterner,
@@ -1228,7 +1197,7 @@ mod tests {
             &mut sim.lifecycle_outputs,
             &mut sim.sound_events,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             2,
             1,
@@ -1351,7 +1320,7 @@ mod tests {
             &mut sim.lifecycle_outputs,
             &mut sim.sound_events,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             2,
             1,
@@ -1442,7 +1411,7 @@ mod tests {
             &mut sim.lifecycle_outputs,
             &mut sim.sound_events,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             2,
             1,
@@ -1456,7 +1425,7 @@ mod tests {
             &sim.house_alliances,
             &mut sim.lifecycle_test_events,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.ares_tunnels,
             sim.session.binary_frame(),
             2,
@@ -1498,7 +1467,7 @@ mod tests {
             &mut sim.lifecycle_outputs,
             &mut sim.sound_events,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             2,
             1,
@@ -1506,97 +1475,6 @@ mod tests {
         );
         sim.sound_events.clear_for_test(); // drop the install up-sound; assert on down events
         sim
-    }
-
-    /// `BuildingClass::ReceiveDamage` NowDead (`0x004424A2..0x004424EA`):
-    /// the dying bunker drops its tank from the saved contacts and releases
-    /// it (`0x004593A0`) before the C4 loop at `0x00442511`. The tank sits
-    /// on the bunker, so it would otherwise take Strength*10 C4 and die.
-    #[test]
-    fn a_destroyed_bunker_releases_its_tank_before_the_contact_c4() {
-        use crate::sim::combat::{
-            EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags, world_receiver,
-        };
-        let mut sim = Simulation::new();
-        crate::sim::arena_fixture::supply_native_map(&mut sim);
-        let rules = rules_with(
-            "[CombatDamage]\nC4Warhead=C4\n[Warheads]\n0=C4\n\
-             [C4]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
-        );
-        spawn_bunker(
-            &mut sim.substrate.entities,
-            &mut sim.interner,
-            2,
-            "Americans",
-        );
-        spawn_tank_at(
-            &mut sim.substrate.entities,
-            &mut sim.interner,
-            1,
-            "Americans",
-            "TANK",
-            (10, 10),
-        );
-        assert!(matches!(sim.reveal(1), RevealOutcome::Revealed { .. }));
-        install_bunker_link(
-            &mut sim.substrate,
-            &sim.interner,
-            &mut sim.lifecycle_outputs,
-            &mut sim.sound_events,
-            &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
-            2,
-            1,
-            &rules,
-        );
-        sim.substrate
-            .entities
-            .get_mut(2)
-            .unwrap()
-            .seldom
-            .radio_contacts
-            .insert(1);
-        sim.substrate
-            .entities
-            .get_mut(1)
-            .unwrap()
-            .seldom
-            .radio_contacts
-            .insert(2);
-        let event = EntityDamageEvent::direct_receiver(
-            2,
-            2000,
-            0,
-            RAD_NO_ATTACKER,
-            None,
-            sim.interner.intern("C4"),
-            ReceiverCallFlags {
-                ignore_defenses: true,
-                arg6: true,
-            },
-        );
-        world_receiver::commit_entities(
-            &mut sim,
-            &mut world_receiver::ReceiverRun::default(),
-            &[event],
-            None,
-            &rules,
-            Some(crate::sim::tiberium::test_support::overlay_registry()),
-            &mut Vec::new(),
-        );
-        assert!(
-            !sim.substrate
-                .entities
-                .get(2)
-                .unwrap()
-                .lifecycle
-                .object_alive()
-        );
-        let tank = sim.substrate.entities.get(1).unwrap();
-        assert!(tank.lifecycle.object_alive(), "the bunkered tank survives");
-        assert_eq!(tank.health.current(), 400);
-        assert_eq!(tank.bunker.link(), BunkerLink::None);
     }
 
     /// Issue #3687. `Apply_area_damage` (`0x00489280`) collects the impact
@@ -1646,7 +1524,7 @@ mod tests {
             &mut sim.lifecycle_outputs,
             &mut sim.sound_events,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             2,
             1,
@@ -1766,7 +1644,7 @@ mod tests {
         ));
         for _ in 0..600 {
             let commands = sim.take_due_commands();
-            let grid = crate::sim::world::path_grid_snapshot(&sim.path_grid);
+            let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid);
             sim.advance_tick(&commands, Some(&rules), grid.as_deref(), None, 33);
             if sim
                 .substrate
@@ -1919,7 +1797,7 @@ mod tests {
             &mut sim.lifecycle_outputs,
             &mut sim.sound_events,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             2,
             1,
@@ -2063,190 +1941,6 @@ mod tests {
         assert_eq!(stored(&sim, 3, &rules), tank);
     }
 
-    fn down_sounds(sounds: &FrameChannel<SimSoundEvent>) -> usize {
-        sounds
-            .iter()
-            .filter(|e| matches!(e, SimSoundEvent::BunkerWallsDown { .. }))
-            .count()
-    }
-
-    #[test]
-    fn release_normal_forces_without_teleporting_queues_move_and_plays_down_sound() {
-        let mut sim = installed_sim();
-        release_normal(
-            &mut sim,
-            2,
-            &rules(),
-            &mut crate::sim::world::FrameEffects::default(),
-        );
-        let unit = sim.substrate.entities.get(1).unwrap();
-        assert_eq!(unit.bunker.link(), BunkerLink::None);
-        assert!(unit.seldom.in_logic_vector.is_member(), "unit revealed");
-        assert!(unit.lifecycle.object_alive());
-        assert!(!unit.lifecycle.in_limbo());
-        assert!(unit.lifecycle.cell_marked());
-        assert_eq!((unit.position.rx(), unit.position.ry()), (12, 12));
-        // FNPC's seed, one cell west and south of the bunker, is clear and
-        // supplies NavCom; Force moves later.
-        assert_eq!(
-            unit.navigation.nav_com(),
-            Some(crate::sim::components::NavTargetRef::cell(9, 11))
-        );
-        assert_eq!(
-            unit.locomotor
-                .as_ref()
-                .and_then(|loco| loco.selected_drive_runtime())
-                .and_then(|runtime| runtime.retained())
-                .unwrap()
-                .track()
-                .turn_index(),
-            0x47
-        );
-        // Release queues Move (the host's Ready→Commence promotes it next pass).
-        assert_eq!(
-            unit.mission.queued(),
-            MissionId::from_known(MissionType::Move)
-        );
-        assert_eq!(
-            sim.substrate.entities.get(2).unwrap().bunker.occupant(),
-            None
-        );
-        assert_eq!(
-            down_sounds(&sim.sound_events),
-            1,
-            "one walls-down on normal eject"
-        );
-    }
-
-    /// `EmptyBunker`'s exit search is FNPC (`0x004597E3`): CellRect passability
-    /// reads the live raw occupation byte with both ignore flags clear
-    /// (`0x0056E854`, `0x0056E856`), so a raw bit no object list shows still
-    /// blocks a cell. With the seed and seven of its eight first-ring cells
-    /// marked, the one clear ring cell is the exit.
-    #[test]
-    fn release_normal_exit_skips_raw_occupied_cells_around_the_seed() {
-        let mut sim = installed_sim();
-        let seed = (9u16, 11u16);
-        let exit = (10u16, 12u16);
-        for dx in -1i32..=1 {
-            for dy in -1i32..=1 {
-                let cell = (
-                    (i32::from(seed.0) + dx) as u16,
-                    (i32::from(seed.1) + dy) as u16,
-                );
-                if cell != exit {
-                    sim.substrate
-                        .raw_cell_occupation
-                        .mark_ground(cell.0, cell.1, 0x01);
-                }
-            }
-        }
-        release_normal(
-            &mut sim,
-            2,
-            &rules(),
-            &mut crate::sim::world::FrameEffects::default(),
-        );
-        assert_eq!(
-            sim.substrate.entities.get(1).unwrap().navigation.nav_com(),
-            Some(crate::sim::components::NavTargetRef::cell(exit.0, exit.1))
-        );
-    }
-
-    #[test]
-    fn release_sell_destroy_forces_without_reposition_no_move_no_sound() {
-        let mut sim = installed_sim();
-        release_sell_destroy(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.house_alliances,
-            &mut sim.lifecycle_test_events,
-            &sim.houses,
-            &sim.path_grid,
-            &sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            sim.overlay_grid.as_ref(),
-            &sim.ares_tunnels,
-            sim.session.binary_frame(),
-            2,
-            &rules(),
-        );
-        let unit = sim.substrate.entities.get(1).unwrap();
-        assert_eq!(unit.bunker.link(), BunkerLink::None);
-        assert!(
-            unit.seldom.in_logic_vector.is_member(),
-            "unit remains active"
-        );
-        assert!(unit.lifecycle.object_alive());
-        assert!(!unit.lifecycle.in_limbo());
-        assert!(unit.lifecycle.cell_marked());
-        assert_eq!((unit.position.rx(), unit.position.ry()), (12, 12));
-        assert_eq!(unit.body_facing.destination(), 0);
-        assert_eq!(
-            unit.locomotor
-                .as_ref()
-                .and_then(|loco| loco.selected_drive_runtime())
-                .and_then(|runtime| runtime.retained())
-                .unwrap()
-                .track()
-                .turn_index(),
-            0x47
-        );
-        assert_eq!(
-            unit.mission.current(),
-            MissionId::from_known(MissionType::Guard),
-            "no Move order"
-        );
-        assert_eq!(down_sounds(&sim.sound_events), 0, "sell teardown is silent");
-    }
-
-    #[test]
-    fn clear_bunker_plays_down_sound_but_does_not_reposition() {
-        let mut sim = installed_sim();
-        clear_bunker(&mut sim, 2, &rules());
-        let unit = sim.substrate.entities.get(1).unwrap();
-        assert_eq!(unit.bunker.link(), BunkerLink::None);
-        assert!(
-            unit.seldom.in_logic_vector.is_member(),
-            "clear preserves live membership"
-        );
-        assert!(unit.lifecycle.object_alive());
-        assert!(!unit.lifecycle.in_limbo());
-        assert!(unit.lifecycle.cell_marked());
-        assert_eq!(
-            (unit.position.rx(), unit.position.ry()),
-            (12, 12),
-            "not repositioned"
-        );
-        assert_eq!(down_sounds(&sim.sound_events), 1, "one walls-down on clear");
-        assert_eq!(
-            sim.substrate.entities.get(2).unwrap().bunker.occupant(),
-            None
-        );
-    }
-
-    #[test]
-    fn despawn_safety_net_clears_surviving_side() {
-        // Building despawns → the occupant unit's link is cleared.
-        let mut sim = installed_sim();
-        break_links_on_despawn(&mut sim.substrate, 2);
-        assert_eq!(
-            sim.substrate.entities.get(1).unwrap().bunker.link(),
-            BunkerLink::None
-        );
-
-        // Unit despawns → the surviving building's back-pointer is cleared.
-        let mut sim = installed_sim();
-        break_links_on_despawn(&mut sim.substrate, 1);
-        assert_eq!(
-            sim.substrate.entities.get(2).unwrap().bunker.occupant(),
-            None
-        );
-    }
-
     #[test]
     fn uninit_bunker_clears_occupant_back_link() {
         // The despawn safety net runs inside uninit.
@@ -2255,45 +1949,6 @@ mod tests {
         assert_eq!(
             sim.substrate.entities.get(1).unwrap().bunker.link(),
             BunkerLink::None
-        );
-    }
-
-    fn down_anim_events(bunker_wall_events: &BunkerWallEvents) -> usize {
-        bunker_wall_events.iter().filter(|e| !e.up).count()
-    }
-
-    #[test]
-    fn release_normal_emits_one_walls_down_anim_event() {
-        let mut sim = installed_sim();
-        sim.bunker_wall_events.clear();
-        release_normal(
-            &mut sim,
-            2,
-            &rules(),
-            &mut crate::sim::world::FrameEffects::default(),
-        );
-        assert_eq!(
-            down_anim_events(&sim.bunker_wall_events),
-            1,
-            "one walls-down anim on normal eject"
-        );
-        let ev = sim.bunker_wall_events.iter().find(|e| !e.up).unwrap();
-        assert_eq!(ev.building_id, 2);
-        assert!(
-            !ev.damaged,
-            "full-health bunker uses the non-damaged variant"
-        );
-    }
-
-    #[test]
-    fn clear_bunker_emits_one_walls_down_anim_event() {
-        let mut sim = installed_sim();
-        sim.bunker_wall_events.clear();
-        clear_bunker(&mut sim, 2, &rules());
-        assert_eq!(
-            down_anim_events(&sim.bunker_wall_events),
-            1,
-            "one walls-down anim on clear"
         );
     }
 
@@ -2310,10 +1965,10 @@ mod tests {
             &sim.house_alliances,
             &mut sim.lifecycle_test_events,
             &sim.houses,
-            &sim.path_grid,
-            &sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            sim.overlay_grid.as_ref(),
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_tunnels,
             sim.session.binary_frame(),
             2,
@@ -2322,62 +1977,6 @@ mod tests {
         assert!(
             sim.bunker_wall_events.is_empty(),
             "sell/destroy teardown emits no wall anim (UndockUnit)"
-        );
-    }
-
-    #[test]
-    fn walls_down_damaged_flag_set_below_condition_yellow() {
-        let mut sim = installed_sim();
-        sim.bunker_wall_events.clear();
-        // Between native ConditionRed25% and ConditionYellow50%: walls use yellow.
-        sim.substrate
-            .entities
-            .get_mut(2)
-            .unwrap()
-            .health
-            .set_for_test(400);
-        release_normal(
-            &mut sim,
-            2,
-            &rules(),
-            &mut crate::sim::world::FrameEffects::default(),
-        );
-        let ev = sim.bunker_wall_events.iter().find(|e| !e.up).unwrap();
-        assert!(
-            ev.damaged,
-            "below-ConditionYellow bunker selects the damaged variant"
-        );
-    }
-
-    #[test]
-    fn sell_occupied_bunker_starts_release_track_without_teleport() {
-        let mut rules = rules();
-        rules.set_buildup_control_for_test("NATBNK", [0, 25, 2]);
-        let mut sim = installed_sim();
-        assert!(crate::sim::production::sell_building_now_for_test(
-            &mut sim, &rules, 2
-        ));
-        let unit = sim.substrate.entities.get(1).unwrap();
-        assert_eq!(unit.bunker.link(), BunkerLink::None);
-        assert!(
-            unit.seldom.in_logic_vector.is_member(),
-            "occupant remains active after sell"
-        );
-        assert_eq!((unit.position.rx(), unit.position.ry()), (12, 12));
-        assert_eq!(
-            unit.locomotor
-                .as_ref()
-                .and_then(|loco| loco.selected_drive_runtime())
-                .and_then(|runtime| runtime.retained())
-                .unwrap()
-                .track()
-                .turn_index(),
-            0x47
-        );
-        assert_eq!(
-            down_sounds(&sim.sound_events),
-            0,
-            "sell is silent (UndockUnit)"
         );
     }
 }

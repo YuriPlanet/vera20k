@@ -140,6 +140,7 @@ fn approach_flags_wait_for_next_body_pass_after_post_family_allocation() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_fv_approach_flags_match_original_root_reader() {
     let Some(raw) = crate::rules::retail_ini_fixture::retail_ini_bytes("rulesmd.ini") else {
         return;

@@ -41,11 +41,13 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::TypeTechLevels;
+use crate::sim::world::WorldMap;
 use crate::sim::world::announce_building_capture;
 use crate::sim::world::control_scope_for_source;
-use crate::sim::world::{CallFollowUp, FrameEffects, Simulation};
+use crate::sim::world::{CallFollowUp, Simulation};
 
 /// A building's `OwnerBeforeRaid` (BuildingExt `+0x8`): the house it
 /// belonged to before an occupier of another house raided it. Only this
@@ -181,7 +183,7 @@ impl Simulation {
         ares_can_traverse_to(
             &self.substrate.entities,
             &self.interner,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             source_id,
             target_id,
             rules,
@@ -259,43 +261,40 @@ fn ares_traversing_occupants<'w>(
     .then_some(moving)
 }
 
-impl Simulation {
-    /// `BuildingExt::ExtData::doTraverseTo @ 100130E0`, past
-    /// [`Self::ares_can_traverse_to`]: `min(free slots, occupants)` heads of
-    /// `source_id`'s occupants move, in order, to the end of `target_id`'s;
-    /// the source's firing index restarts at 0 once it reaches the count,
-    /// and an emptied raided source goes back to its house (evalRaidStatus
-    /// `100136C0`, inlined). Nothing is announced or refreshed: native
-    /// leaves the cell threat (`0x0070F6E0`) and the target's raid state as
-    /// they were.
-    fn ares_do_traverse_to(
-        &mut self,
-        source_id: u64,
-        target_id: u64,
-        moved: usize,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        for _ in 0..moved {
-            if !self.substrate.transfer_garrison_head(source_id, target_id) {
-                break;
-            }
+/// `BuildingExt::ExtData::doTraverseTo @ 100130E0`, past
+/// [`ares_can_traverse_to`]: `min(free slots, occupants)` heads of
+/// `source_id`'s occupants move, in order, to the end of `target_id`'s;
+/// the source's firing index restarts at 0 once it reaches the count,
+/// and an emptied raided source goes back to its house (evalRaidStatus
+/// `100136C0`, inlined; left for the world caller, which applies it when
+/// the call returns). Nothing is announced or refreshed: native
+/// leaves the cell threat (`0x0070F6E0`) and the target's raid state as
+/// they were.
+fn ares_do_traverse_to(
+    substrate: &mut ObjectSubstrate,
+    houses: &Houses,
+    source_id: u64,
+    target_id: u64,
+    moved: usize,
+) -> bool {
+    for _ in 0..moved {
+        if !substrate.transfer_garrison_head(source_id, target_id) {
+            break;
         }
-        if let Some(source) = self.substrate.entities.get_mut(source_id) {
-            source
-                .passenger_role_mut()
-                .occupants_mut()
-                .repair_fire_index();
-        }
-        ares_eval_raid_status(
-            &self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.houses,
-            source_id,
-        );
-        self.apply_call_follow_ups(rules, effects);
-        true
     }
+    if let Some(source) = substrate.entities.get_mut(source_id) {
+        source
+            .passenger_role_mut()
+            .occupants_mut()
+            .repair_fire_index();
+    }
+    ares_eval_raid_status(
+        &substrate.entities,
+        &mut substrate.call_follow_ups,
+        houses,
+        source_id,
+    );
+    true
 }
 
 /// The TrenchRedirectClick (0x60) arm of Networking_RespondToEvent
@@ -361,29 +360,30 @@ pub(crate) fn ares_trench_redirect_admits(
     .is_some()
 }
 
-impl Simulation {
-    pub(crate) fn ares_respond_to_trench_redirect(
-        &mut self,
-        sender: Option<i8>,
-        event: &AresTrenchRedirectRecord,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let Some((source, target, moved)) = ares_trench_redirect_transfer(
-            &self.substrate.occupancy,
-            &self.substrate.entities,
-            &self.interner,
-            &self.session,
-            &self.houses,
-            self.resolved_terrain.as_ref(),
-            sender,
-            event,
-            rules,
-        ) else {
-            return false;
-        };
-        self.ares_do_traverse_to(source, target, moved, rules, effects)
-    }
+pub(crate) fn ares_respond_to_trench_redirect(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    map: &WorldMap,
+    sender: Option<i8>,
+    event: &AresTrenchRedirectRecord,
+    rules: &RuleSet,
+) -> bool {
+    let Some((source, target, moved)) = ares_trench_redirect_transfer(
+        &substrate.occupancy,
+        &substrate.entities,
+        interner,
+        session,
+        houses,
+        map.resolved_terrain.as_ref(),
+        sender,
+        event,
+        rules,
+    ) else {
+        return false;
+    };
+    ares_do_traverse_to(substrate, houses, source, target, moved)
 }
 
 /// `BuildingClass_CanBeOccupied_SpecificOccupiers @ 10017060` (hook

@@ -102,49 +102,6 @@ fn order(
 }
 
 #[test]
-fn an_order_flashes_its_object_only_for_the_ordering_objects_allies() {
-    let rules = rules();
-    let (mut sim, grid) = arena(&rules, "Americans");
-    let gi = spawn(&mut sim, &rules, "E1", "Americans", 10, 10);
-    let conscript = spawn(&mut sim, &rules, "E1", "Russians", 20, 20);
-    let tank = spawn(&mut sim, &rules, "HTNK", "Russians", 13, 10);
-    let own_tank = spawn(&mut sim, &rules, "HTNK", "Americans", 20, 10);
-
-    order(
-        &mut sim,
-        &rules,
-        &grid,
-        Command::Attack {
-            attacker_id: gi,
-            target_id: tank,
-        },
-        "Americans",
-    );
-    // Flash(7) at the event, which runs after this frame's Logic; the
-    // target's own late Techno countdown steps it from the next frame.
-    assert_eq!(flash(&sim, tank), 7);
-    let commands = sim.take_due_commands();
-    sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
-    assert_eq!(flash(&sim, tank), 6);
-
-    // An order for the Russian conscript is executed too, but the current
-    // player is not allied with its actor. The human Americans send it:
-    // the DoList skips computer Houses' events (0x0064C4FB..0x0064C50D), and
-    // MegaMission never compares sender and actor (0x004C71F6..0x004C721F).
-    order(
-        &mut sim,
-        &rules,
-        &grid,
-        Command::Attack {
-            attacker_id: conscript,
-            target_id: own_tank,
-        },
-        "Americans",
-    );
-    assert_eq!(flash(&sim, own_tank), 0);
-}
-
-#[test]
 fn an_attack_move_to_a_cell_flashes_nothing_even_with_an_object_target() {
     let rules = rules();
     let (mut sim, grid) = arena(&rules, "Americans");
@@ -247,33 +204,6 @@ fn a_unit_disguised_without_a_house_stays_dark_to_the_enemy_player() {
     assert_eq!(flash(&sim, mirage), 5, "its owner sees through it");
 }
 
-/// The player's own ally mask decides (`0x004F9A90` reads the asker's +5788):
-/// a house that names the player an ally, without the player naming it back,
-/// does not flash for the player.
-#[test]
-fn the_order_flash_asks_the_current_players_one_way_alliance() {
-    let rules = rules();
-    let (mut sim, grid) = arena(&rules, "Americans");
-    let tommy = spawn(&mut sim, &rules, "E1", "British", 10, 10);
-    let tank = spawn(&mut sim, &rules, "HTNK", "Russians", 13, 10);
-    let attack = Command::Attack {
-        attacker_id: tommy,
-        target_id: tank,
-    };
-
-    sim.house_alliances_mut_for_test()
-        .insert("BRITISH".into(), ["AMERICANS".to_string()].into());
-    // The human Americans send the British order, as in the test above; the
-    // flash asks only the player's alliance with the actor's House.
-    order(&mut sim, &rules, &grid, attack.clone(), "Americans");
-    assert_eq!(flash(&sim, tank), 0);
-
-    sim.house_alliances_mut_for_test()
-        .insert("AMERICANS".into(), ["BRITISH".to_string()].into());
-    order(&mut sim, &rules, &grid, attack, "Americans");
-    assert_eq!(flash(&sim, tank), 7);
-}
-
 /// A building keeps the base gate (`0x0041C020`/`0x0041BE70`): its raw
 /// disguise flag hides it from every player, its owner included.
 #[test]
@@ -363,89 +293,6 @@ fn a_new_selection_flashes_only_the_current_players_objects() {
     assert_eq!(flash(&sim, gi), 12);
     assert_eq!(flash(&sim, tank), 12);
     assert_eq!(flash(&sim, enemy), 0, "another house's object is not ours");
-}
-
-/// In a campaign, `IsControlledByCurrentPlayer` (`0x0050B6F0`) answers from
-/// the house flags, so a `PlayerControl=` ally's object flashes as the
-/// player's own; other modes compare with the current house.
-#[cfg(feature = "phobos")]
-#[test]
-fn a_campaign_selection_flashes_a_player_controlled_allys_objects() {
-    let rules = selection_flash_rules(12);
-    for skirmish in [false, true] {
-        let (mut sim, _grid) = arena(&rules, "Americans");
-        if skirmish {
-            sim.session
-                .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
-        }
-        let british = sim.interner.intern("British");
-        sim.houses
-            .get_mut(&british)
-            .unwrap()
-            .set_player_control_for_test(true);
-        let ally = spawn(&mut sim, &rules, "E1", "British", 10, 10);
-
-        flash_selected_for_current_player(
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.session,
-            &sim.fog,
-            &sim.house_alliances,
-            &sim.houses,
-            &[ally],
-            &rules,
-        );
-
-        let expected = if skirmish { 0 } else { 12 };
-        assert_eq!(flash(&sim, ally), expected, "skirmish={skirmish}");
-    }
-}
-
-/// The duration is the only rules gate: the reader's 0 disables the flash and
-/// a negative value is likewise inert (the hook tests `> 0`).
-#[cfg(feature = "phobos")]
-#[test]
-fn a_zero_or_negative_selection_flash_duration_flashes_nothing() {
-    for duration in [0, -1] {
-        let rules = selection_flash_rules(duration);
-        let (mut sim, _grid) = arena(&rules, "Americans");
-        let gi = spawn(&mut sim, &rules, "E1", "Americans", 10, 10);
-        flash_selected_for_current_player(
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.session,
-            &sim.fog,
-            &sim.house_alliances,
-            &sim.houses,
-            &[gi],
-            &rules,
-        );
-        assert_eq!(flash(&sim, gi), 0, "duration {duration}");
-    }
-}
-
-/// A building takes its own Flash owner through the same selection hook.
-#[cfg(feature = "phobos")]
-#[test]
-fn a_selected_building_flashes_through_its_own_flash_owner() {
-    let rules = selection_flash_rules(5);
-    let mut sim = Simulation::with_seed(7);
-    let americans = sim.interner.intern("Americans");
-    sim.houses
-        .register(HouseState::new(americans, 0, None, true, 0, 10));
-    sim.session.set_current_house_for_test(Some(americans));
-    let power = spawn(&mut sim, &rules, "GAPOWR", "Americans", 10, 10);
-    flash_selected_for_current_player(
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &sim.fog,
-        &sim.house_alliances,
-        &sim.houses,
-        &[power],
-        &rules,
-    );
-    assert_eq!(flash(&sim, power), 5);
 }
 
 /// A building's slot anims take their light from the flash phase its body

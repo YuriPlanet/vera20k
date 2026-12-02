@@ -46,12 +46,6 @@ impl BountyDisplayState {
         self.pending = self.pending.wrapping_add(amount);
     }
 
-    /// The queued sum, taken as the next display would.
-    #[cfg(test)]
-    pub(crate) fn take_pending_for_test(&mut self) -> i32 {
-        std::mem::take(&mut self.pending)
-    }
-
     ///10044497..100444E7 consumes the sum before checking presentation
     /// visibility. The absolute signed deadline is not a CdTimer.
     fn take_ready(&mut self, frame: i32, force: bool, delay: NativeF64Bits) -> Option<i32> {
@@ -354,7 +348,7 @@ mod tests {
             &sim.house_alliances,
             &sim.sound_events,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.super_weapons,
             hunter,
             &rules,
@@ -378,7 +372,7 @@ mod tests {
             &sim.house_alliances,
             &sim.sound_events,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.super_weapons,
             hunter,
             &rules,
@@ -450,7 +444,7 @@ mod tests {
             &sim.house_alliances,
             &sim.sound_events,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.super_weapons,
             hunter,
             &rules,

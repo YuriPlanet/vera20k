@@ -18,6 +18,7 @@ use crate::sim::world::CallFollowUps;
 use crate::sim::world::entity_object_type;
 use crate::sim::{mission::MissionType, world::Simulation};
 pub(crate) use driver_kill::ares_can_kill_driver;
+pub(crate) use driver_kill::update_ares_driver_killed_mission;
 
 mod driver_kill;
 
@@ -135,7 +136,7 @@ impl Simulation {
             &self.session,
             &self.house_alliances,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             control,
             actor_id,
             target_id,
@@ -321,7 +322,7 @@ impl Simulation {
             &self.session,
             &self.house_alliances,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             actor_id,
             target_id,
             rules,
@@ -331,7 +332,7 @@ impl Simulation {
             let from = self.substrate.entities.get(target_id).map(|target| {
                 crate::sim::movement::ground_pose::object_get_coords(
                     target,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                 )
             });
             let changed = self.scatter(
@@ -372,10 +373,10 @@ impl Simulation {
             &mut self.projectiles,
             &mut self.waves,
             &mut self.expiry_listeners,
-            &mut self.resolved_terrain,
-            &self.shared_cell_dummy,
-            &mut self.overlay_grid,
-            &mut self.smudge_grid,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
             &mut self.dirty_cells,
             &self.power_states,
             &mut self.alpha_shapes,
@@ -417,9 +418,11 @@ impl Simulation {
             .get(actor_id)
             .and_then(|actor| actor.seldom.mind_control.controller());
         if let Some(controller) = controller {
-            self.with_object_placement_scope(|sim| {
-                sim.free_unit(controller, actor_id, rules, registry, context.effects());
-            });
+            let placement_bracket = self.object_placement_scope.open();
+            {
+                self.free_unit(controller, actor_id, rules, registry, context.effects());
+            }
+            self.object_placement_scope.close(placement_bracket);
         }
         let owner = self
             .substrate
@@ -475,9 +478,11 @@ impl Simulation {
             }
         }
         if let Some(controller) = controller {
-            self.with_object_placement_scope(|sim| {
-                sim.capture_unit(controller, target_id, rules, registry, context.effects());
-            });
+            let bracket = self.object_placement_scope.open();
+            {
+                self.capture_unit(controller, target_id, rules, registry, context.effects());
+            }
+            self.object_placement_scope.close(bracket);
         }
         let frame = self.session.binary_frame();
         self.substrate.update_spawn_manager(target_id, |manager| {
@@ -513,7 +518,7 @@ impl Simulation {
             &mut self.substrate.entities,
             &self.interner,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             target_id,
             crate::sim::mission::MissionId::from_known(if human {
@@ -728,8 +733,8 @@ mod tests {
             &sim.session,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             driver,
             rules,
         );
@@ -786,7 +791,7 @@ mod tests {
                 &sim.session,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 hijacker,
                 host,
                 &rules
@@ -800,7 +805,7 @@ mod tests {
                 &sim.session,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 driver,
                 host,
                 &rules
@@ -816,7 +821,7 @@ mod tests {
                 &sim.session,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 hijacker,
                 host,
                 &rules
@@ -832,7 +837,7 @@ mod tests {
                 &sim.session,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 hijacker,
                 host,
                 &rules
@@ -846,7 +851,7 @@ mod tests {
                 &sim.session,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 driver,
                 host,
                 &rules
@@ -860,7 +865,7 @@ mod tests {
                 &sim.session,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 driver,
                 locked,
                 &rules
@@ -888,7 +893,7 @@ mod tests {
                 &sim.session,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 driver,
                 host,
                 &rules
@@ -902,7 +907,7 @@ mod tests {
                 &sim.session,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 hijacker,
                 host,
                 &rules
@@ -922,7 +927,7 @@ mod tests {
                 &sim.session,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 driver,
                 host,
                 &rules

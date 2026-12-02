@@ -998,8 +998,10 @@ impl Simulation {
         turn.extend(others);
         let searched = turn.len();
         let (turns, expanded, repaths_made, largest_search, beside) =
-            match path_grid_snapshot(&self.path_grid) {
-                Some(grid) if self.overlay_grid.is_some() && self.resolved_terrain.is_some() => {
+            match path_grid_snapshot(&self.map.path_grid) {
+                Some(grid)
+                    if self.map.overlay_grid.is_some() && self.map.resolved_terrain.is_some() =>
+                {
                     self.search_batch(&turn, repaths, bounds, rules, &grid, beside)
                 }
                 _ => (Vec::new(), 0, [0; 2], 0, None),
@@ -1156,9 +1158,9 @@ impl Simulation {
         self.movement_pass_cache.blocker_plane(
             &mut self.substrate.entities,
             grid,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             &self.terrain_objects,
-            self.overlay_grid.as_ref(),
+            self.map.overlay_grid.as_ref(),
             &self.interner,
             rules,
         );
@@ -1167,13 +1169,14 @@ impl Simulation {
         empty_entry_facts(
             &self.substrate.entities,
             &mut self.path_batch,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             true,
         );
         let sim = &*self;
         let counts = sim.movement_pass_cache.current_blocker_plane();
         let facts = entry_facts(&sim.path_batch).expect("batching is on");
         let dummy = sim
+            .map
             .resolved_terrain
             .as_ref()
             .expect("checked by the caller")
@@ -1223,10 +1226,10 @@ impl Simulation {
                         &sim.house_alliances,
                         &sim.team_script_vm,
                         &sim.houses,
-                        sim.zone_grid.as_ref(),
-                        sim.path_grid.as_deref(),
-                        sim.resolved_terrain.as_ref(),
-                        sim.overlay_grid.as_ref(),
+                        sim.map.zone_grid.as_ref(),
+                        sim.map.path_grid.as_deref(),
+                        sim.map.resolved_terrain.as_ref(),
+                        sim.map.overlay_grid.as_ref(),
                         &sim.ares_firestorm,
                         id,
                         request,

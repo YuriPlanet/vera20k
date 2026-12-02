@@ -70,6 +70,7 @@ fn native_frames(count: usize) -> Vec<usize> {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn stock_carrier_pips_follow_construction_sortie_recall_reload_and_selection() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
     else {
@@ -210,6 +211,7 @@ fn stock_carrier_pips_follow_construction_sortie_recall_reload_and_selection() {
 /// An authored stock-unit scenario through the normal skirmish loader. This
 /// reaches the parent Spawner FireAt before any Hornet can disclose the ship.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn stock_carrier_spawner_fire_reveals_to_its_human_victim() {
     use crate::sim::combat::TargetKind;
     use crate::sim::command::CommandEnvelope;

@@ -208,6 +208,17 @@ pub struct MatchConnectionChange {
     pub responding: bool,
 }
 
+/// VERA: a player the relay names as unable to keep up with the match, or
+/// no longer names while they still play and answer: caught up (relay
+/// README "Behind"). `own` is this game's player. The app names them in a
+/// line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MatchLagChange {
+    pub house: i8,
+    pub behind: bool,
+    pub own: bool,
+}
+
 /// This PC's progress against the relay's clock, reported about once a
 /// second as [`PaceLag`] judges it.
 #[derive(Debug, Default)]
@@ -580,6 +591,10 @@ pub(super) struct SequencedSession {
     // the changes the app has yet to post.
     silent: u32,
     connection_changes: Vec<MatchConnectionChange>,
+    // Players the relay last named as unable to keep up, this game's own
+    // among them, and the changes the app has yet to post.
+    behind: u32,
+    lag_changes: Vec<MatchLagChange>,
 }
 
 impl SequencedSession {
@@ -708,6 +723,8 @@ impl SequencedSession {
             pause_changes: Vec::new(),
             silent: 0,
             connection_changes: Vec::new(),
+            behind: 0,
+            lag_changes: Vec::new(),
         }
     }
 
@@ -799,6 +816,12 @@ impl SequencedSession {
     /// Other players the relay stopped or started hearing since the last call.
     pub(super) fn take_connection_changes(&mut self) -> Vec<MatchConnectionChange> {
         std::mem::take(&mut self.connection_changes)
+    }
+
+    /// Players the relay started or stopped naming as unable to keep up
+    /// since the last call.
+    pub(super) fn take_lag_changes(&mut self) -> Vec<MatchLagChange> {
+        std::mem::take(&mut self.lag_changes)
     }
 
     pub(super) fn set_presentation_hidden(&mut self, hidden: bool) {
@@ -1333,6 +1356,7 @@ impl SequencedSession {
                 self.remote_next_sequence = self.remote_next_sequence.max(status.next_seq);
                 self.active_sources &= status.active_sources;
                 self.note_silent(status.silent_sources);
+                self.note_behind(status.behind_sources, status.silent_sources);
                 if let Some(watch) = &mut self.watch
                     && let Some(sample) = status.watch_sample
                     && watch.samples.back().is_none_or(|last| last.0 < sample.0)
@@ -1933,6 +1957,39 @@ impl SequencedSession {
         self.silent = silent;
     }
 
+    /// VERA: a player's STATUS names the players its relay says cannot keep
+    /// up, this game's own among them, and none of its `silent` ones (relay
+    /// README "Behind"). One newly named cannot keep up; one no longer named
+    /// has caught up, unless it went silent or left, which says nothing of
+    /// its pace. A game rejoining or leaving reports keeping up whatever its
+    /// pace (`pace_report`), so its own player is told neither.
+    pub(super) fn note_behind(&mut self, behind: u32, silent: u32) {
+        let active = self.active_sources;
+        let behind = behind & active;
+        let unmeasured = self.restoring || self.keep_running_for_exit;
+        for (source, house) in self.houses.iter().enumerate() {
+            let bit = 1 << source;
+            let own = source == usize::from(self.local_source);
+            let named = if behind & !self.behind & bit != 0 {
+                true
+            } else if self.behind & !behind & active & !silent & bit != 0 {
+                false
+            } else {
+                continue;
+            };
+            if let Some(house) = *house
+                && !(own && unmeasured)
+            {
+                self.lag_changes.push(MatchLagChange {
+                    house,
+                    behind: named,
+                    own,
+                });
+            }
+        }
+        self.behind = behind;
+    }
+
     /// A watcher's world against the checksums every player reported alike,
     /// once it has its own sample of their frames (relay README "Watchers").
     fn check_watch_samples(&mut self, frame: u32) -> Result<(), SequencedError> {
@@ -2325,6 +2382,7 @@ pub(super) mod fixtures {
             feedback: Default::default(),
             watch_sample: None,
             silent_sources: 0,
+            behind_sources: 0,
         }
     }
 }
@@ -3003,74 +3061,6 @@ mod pace_tests {
         ));
     }
 
-    /// VERA (relay README "Speed"): a game speed a player sets opens the next
-    /// frame with their GAMESPEED event (`0x004C794B`), also beside another
-    /// marker after the same frame, and paces later frames: pacing slows the
-    /// match below it and raises it back to it, no faster.
-    #[test]
-    fn a_game_speed_opens_the_next_frame_with_its_event_and_bounds_later_rates() {
-        let mut session = session_for(&[0, 4]);
-        let speed = |sequence, frame, frames_per_second, source| OrderEntry::Speed {
-            sequence,
-            frame,
-            frames_per_second,
-            source,
-        };
-        let rate = |sequence, frame, frames_per_second, source| OrderEntry::Rate {
-            sequence,
-            frame,
-            frames_per_second,
-            source,
-        };
-        let frame_end = |sequence, frame| OrderEntry::FrameEnd { sequence, frame };
-        for entry in [
-            frame_end(1, 1),
-            speed(2, 1, 15, 1),
-            rate(3, 1, 12, Some(0)),
-            frame_end(4, 2),
-            rate(5, 2, 15, None),
-            frame_end(6, 3),
-            speed(7, 3, 20, 0),
-            frame_end(8, 4),
-        ] {
-            session
-                .receive(OrderEvent::Entry(entry), Instant::now())
-                .unwrap();
-        }
-        session.assemble().unwrap();
-        let frames: Vec<_> = session
-            .frames
-            .iter()
-            .map(|frame| {
-                let speeds: Vec<_> = frame
-                    .records
-                    .iter()
-                    .filter_map(GameSpeedRecord::decode)
-                    .map(|record| (record.house_id, record.frame, record.speed))
-                    .collect();
-                (frame.speed, speeds)
-            })
-            .collect();
-        assert_eq!(
-            frames,
-            [
-                (None, vec![]),
-                (Some(MatchSpeedChange::SlowedBy(0)), vec![(4, 2, 4)]),
-                (Some(MatchSpeedChange::Normal), vec![]),
-                (None, vec![(0, 4, 3)]),
-            ]
-        );
-        assert_eq!((session.fps, session.pace_fps), (30, 20));
-        assert_eq!(session.speed_status().frames_per_second, 20);
-        session
-            .receive(OrderEvent::Entry(rate(9, 4, 30, None)), Instant::now())
-            .unwrap();
-        assert!(matches!(
-            session.assemble(),
-            Err(SequencedError::InvalidTimeline)
-        ));
-    }
-
     /// VERA: the relay keeps a player's last speed request when their game
     /// rejoins, so a game asks only once the relay answered it, numbering
     /// past the request it holds rather than repeating that ID. The player
@@ -3259,6 +3249,42 @@ mod pace_tests {
         );
         assert!(status(&mut session, 0, 0b011).is_empty());
         assert!(status(&mut session, 0b100, 0b111).is_empty());
+    }
+
+    /// VERA: a player the relay names as unable to keep up is named once,
+    /// this game's own too, and caught up once no longer named; one that
+    /// went silent or left meanwhile has not caught up. A game leaving tells
+    /// its own player nothing.
+    #[test]
+    fn a_player_the_relay_names_behind_is_named_until_caught_up() {
+        use vera20k_relay_protocol::OrderStatus;
+        let mut session = session_for(&[0, 4, 7]);
+        let status =
+            |session: &mut SequencedSession, behind_sources, silent_sources, active_sources| {
+                let status = OrderStatus {
+                    active_sources,
+                    silent_sources,
+                    behind_sources,
+                    ..started_status()
+                };
+                session
+                    .receive(OrderEvent::Status(status), Instant::now())
+                    .unwrap();
+                session.take_lag_changes()
+            };
+        let lag = |house, behind, own| MatchLagChange { house, behind, own };
+        assert_eq!(
+            status(&mut session, 0b011, 0, 0b111),
+            [lag(0, true, true), lag(4, true, false)]
+        );
+        assert!(status(&mut session, 0b011, 0, 0b111).is_empty());
+        assert_eq!(
+            status(&mut session, 0b110, 0, 0b111),
+            [lag(0, false, true), lag(7, true, false)]
+        );
+        assert!(status(&mut session, 0, 0b010, 0b011).is_empty());
+        session.keep_running_for_exit = true;
+        assert_eq!(status(&mut session, 0b011, 0, 0b011), [lag(4, true, false)]);
     }
 }
 

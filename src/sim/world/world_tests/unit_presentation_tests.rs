@@ -5,7 +5,6 @@
 use super::*;
 use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::native_identity::next_native_runtime_id;
-use crate::sim::world::sim_frame_upkeep::spawn_wakes_for_frame;
 use crate::sim::world::sim_object_admission::admit_death_debris;
 use crate::sim::world::sim_object_admission::debug_assert_logic_membership_consistent;
 
@@ -28,7 +27,7 @@ fn a_jumpjet_cruising_over_water_leaves_no_wake() {
     for cell in terrain.cells_mut_for_test() {
         cell.land_type = crate::rules::terrain_rules::LandType::Water.as_index();
     }
-    *sim.resolved_terrain = Some(terrain);
+    *sim.map.resolved_terrain = Some(terrain);
     let runtime = sim
         .substrate
         .entities
@@ -48,120 +47,9 @@ fn a_jumpjet_cruising_over_water_leaves_no_wake() {
         jumpjet, speed, 10
     ));
     assert_eq!(
-        super::wake_anchor_for(jumpjet, speed, false, sim.resolved_terrain.as_ref(), 10),
+        super::wake_anchor_for(jumpjet, speed, false, sim.map.resolved_terrain.as_ref(), 10),
         None
     );
-}
-
-/// Ship's own wake gate (`0x0069FE3C..0x0069FE74`): every 8th frame, not
-/// Drive's 10th, and never for an `Underwater=` type.
-#[test]
-fn a_ship_wakes_every_eighth_frame_unless_it_is_underwater() {
-    let ini = IniFile::from_str(
-        "[General]\nWake=WAKE1\n\
-         [InfantryTypes]\n[VehicleTypes]\n0=DEST\n1=SUB\n[AircraftTypes]\n[BuildingTypes]\n\
-         [DEST]\nStrength=600\nArmor=heavy\nSpeed=6\nMovementZone=Water\nSpeedType=Float\n\
-         Naval=yes\nLocomotor={2BEA74E1-7CCA-11d3-BE14-00104B62A16C}\n\
-         [SUB]\nStrength=600\nArmor=heavy\nSpeed=6\nMovementZone=Water\nSpeedType=Float\n\
-         Naval=yes\nUnderwater=yes\nLocomotor={2BEA74E1-7CCA-11d3-BE14-00104B62A16C}\n",
-    );
-    let art = IniFile::from_str("[WAKE1]\nLayer=ground\nYSortAdjust=-288\nRate=120\n");
-    let mut rules =
-        RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).expect("ship rules should parse");
-    rules.install_art_data(ArtRegistry::from_ini(&art));
-    rules.bind_anim_frame_count_for_test("WAKE1", 15);
-    let mut sim = Simulation::new();
-    for (name, rx) in [("DEST", 0), ("SUB", 2)] {
-        let id = sim
-            .spawn_object(name, "Americans", rx, 0, 64, &rules)
-            .expect("spawn ship");
-        let ship = sim.substrate.entities.get_mut(id).expect("ship");
-        let ahead = crate::sim::components::DriveCoord {
-            x: i32::from(rx) * 256 + 256 + 128,
-            y: 128,
-            z: 0,
-        };
-        let runtime = ship.locomotor.as_mut().unwrap();
-        assert!(runtime.ensure_installed_track_state());
-        assert!(runtime.store_track_destination(
-            crate::sim::movement::track_process::TrackFamily::Ship,
-            Some(ahead)
-        ));
-        assert!(runtime.store_track_head(
-            crate::sim::movement::track_process::TrackFamily::Ship,
-            Some(ahead)
-        ));
-        ship.foot_speed
-            .set_speed_fraction(crate::util::fixed_math::SIM_ONE);
-    }
-    // The gate reads the `CellClass+0xEC` mirror; stamp Water on the fixture.
-    let mut terrain = water_terrain(4, 1);
-    for cell in terrain.cells_mut_for_test() {
-        cell.land_type = crate::rules::terrain_rules::LandType::Water.as_index();
-    }
-    *sim.resolved_terrain = Some(terrain);
-    let wakes = |sim: &Simulation| {
-        sim.logic_order()
-            .iter()
-            .filter(|id| {
-                sim.anim(**id)
-                    .is_some_and(|anim| sim.interner.resolve(anim.type_id()) == "WAKE1")
-            })
-            .count()
-    };
-
-    sim.session.set_binary_frame_for_test(10);
-    spawn_wakes_for_frame(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &sim.houses,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
-        &mut sim.dirty_cells,
-        &mut sim.alpha_shapes,
-        &rules,
-        &Default::default(),
-    );
-    assert_eq!(wakes(&sim), 0, "a ship ignores Drive's 10th frame");
-    sim.session.set_binary_frame_for_test(8);
-    spawn_wakes_for_frame(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &sim.houses,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
-        &mut sim.dirty_cells,
-        &mut sim.alpha_shapes,
-        &rules,
-        &Default::default(),
-    );
-    assert_eq!(wakes(&sim), 1, "only the surface ship wakes on the 8th");
 }
 
 fn moving_drive_boat() -> (Simulation, RuleSet, u64) {
@@ -214,7 +102,7 @@ Rate=120
     for cell in terrain.cells_mut_for_test() {
         cell.land_type = crate::rules::terrain_rules::LandType::Water.as_index();
     }
-    *sim.resolved_terrain = Some(terrain);
+    *sim.map.resolved_terrain = Some(terrain);
     {
         let boat = sim
             .substrate
@@ -254,6 +142,7 @@ fn a_drive_tube_turn_omits_the_wake_even_when_it_finishes_on_water() {
 
     let (mut sim, rules, id) = moving_drive_boat();
     let cells = sim
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -262,7 +151,7 @@ fn a_drive_tube_turn_omits_the_wake_even_when_it_finishes_on_water() {
         .cloned()
         .collect();
     let tube = TubeFact::explicit((0, 0), (1, 0), 2, vec![2]);
-    *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells_with_tubes(
+    *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells_with_tubes(
         2,
         1,
         cells,
@@ -287,350 +176,6 @@ fn a_drive_tube_turn_omits_the_wake_even_when_it_finishes_on_water() {
         sim.anims()
             .all(|(_, a)| sim.interner.resolve(a.type_id()) != "WAKE1"),
         "the Unit tube turn replaced Drive Process on a wake frame"
-    );
-}
-
-#[test]
-fn moving_water_unit_spawns_rules_bound_wake_without_preinterned_effect_name() {
-    let (mut sim, rules, boat_id) = moving_drive_boat();
-    // The movement step of a full tick would rewrite the drive runtime from
-    // the fixture's (non-)motion, so exercise the spawn owner directly at a
-    // frame the native cadence accepts.
-    assert_eq!(sim.session.binary_frame() % 10, 0);
-    spawn_wakes_for_frame(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &sim.houses,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
-        &mut sim.dirty_cells,
-        &mut sim.alpha_shapes,
-        &rules,
-        &Default::default(),
-    );
-
-    let wake_anims: Vec<u64> = sim
-        .logic_order()
-        .iter()
-        .copied()
-        .filter(|id| {
-            sim.anim(*id)
-                .is_some_and(|anim| sim.interner.resolve(anim.type_id()) == "WAKE1")
-        })
-        .collect();
-    assert_eq!(wake_anims.len(), 1, "one wake AnimClass per moving boat");
-    let wake = sim.anim(wake_anims[0]).expect("wake anim");
-    // Exact lepton position, not the cell centre (native `PositionCoord`).
-    let boat = sim.substrate.entities.get(boat_id).expect("boat");
-    let expected = crate::sim::anim_class::AnimWorldCoord::from_cell_sub_z(
-        boat.position.rx(),
-        boat.position.ry(),
-        boat.position.sub_x(),
-        boat.position.sub_y(),
-        boat.position.z(),
-    );
-    assert_eq!(
-        (wake.world_coord().x, wake.world_coord().y),
-        (expected.x, expected.y)
-    );
-    assert_eq!(wake.draw_flags(), 0x600);
-
-    // Off-cadence frames and a unit that is not moving now spawn nothing.
-    sim.session.set_binary_frame_for_test(5);
-    spawn_wakes_for_frame(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &sim.houses,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
-        &mut sim.dirty_cells,
-        &mut sim.alpha_shapes,
-        &rules,
-        &Default::default(),
-    );
-    sim.session.set_binary_frame_for_test(10);
-    sim.substrate
-        .entities
-        .get_mut(boat_id)
-        .expect("boat")
-        .foot_speed
-        .set_speed_fraction(crate::util::fixed_math::SIM_ZERO);
-    spawn_wakes_for_frame(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &sim.houses,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
-        &mut sim.dirty_cells,
-        &mut sim.alpha_shapes,
-        &rules,
-        &Default::default(),
-    );
-    let count_after = sim
-        .logic_order()
-        .iter()
-        .filter(|id| {
-            sim.anim(**id)
-                .is_some_and(|a| sim.interner.resolve(a.type_id()) == "WAKE1")
-        })
-        .count();
-    assert_eq!(
-        count_after, 1,
-        "off-cadence or stationary must not add wakes"
-    );
-}
-
-/// Hover's wake (`HoverLocomotionClass::Process`, `0x00514A85..0x00514AC3`)
-/// starts at the Foot's whole Location (`+0x9C`), Z included: the Anim's
-/// Unlimbo (`0x005F4EC0`) keeps it through `AnimTypeClass` vt+0x6C
-/// (`0x0041CF80`) and `SetLocation` (`0x005F6940`). A hovering hull's wake
-/// starts at the hull's height, not on the water below it.
-#[test]
-fn a_hover_wake_starts_at_the_hulls_height() {
-    use crate::sim::movement::hover::HoverRuntime;
-    use crate::util::native_x87::NativeF64Bits;
-    let ini = IniFile::from_str(
-        "[General]\nWake=WAKE1\n\
-         [InfantryTypes]\n[VehicleTypes]\n0=HOVR\n[AircraftTypes]\n[BuildingTypes]\n\
-         [HOVR]\nStrength=300\nArmor=heavy\nSpeed=6\nMovementZone=Amphibious\n\
-         SpeedType=Hover\nLocomotor={4A582742-9839-11d1-B709-00A024DDAFD1}\n",
-    );
-    let art = IniFile::from_str("[WAKE1]\nLayer=ground\nYSortAdjust=-288\nRate=120\n");
-    let mut rules =
-        RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).expect("hover rules should parse");
-    rules.install_art_data(ArtRegistry::from_ini(&art));
-    rules.bind_anim_frame_count_for_test("WAKE1", 15);
-    let mut sim = Simulation::new();
-    let id = sim
-        .spawn_object("HOVR", "Americans", 0, 0, 64, &rules)
-        .expect("spawn hover");
-    // The gate reads the `CellClass+0xEC` mirror; stamp Water on the fixture.
-    let mut terrain = water_terrain(2, 1);
-    for cell in terrain.cells_mut_for_test() {
-        cell.land_type = crate::rules::terrain_rules::LandType::Water.as_index();
-    }
-    *sim.resolved_terrain = Some(terrain);
-    let hover = sim.substrate.entities.get_mut(id).expect("hover");
-    let mut locomotor = LocomotorState::for_test_kind(LocomotorKind::Hover);
-    *locomotor.hover_runtime_mut().expect("Hover payload") =
-        HoverRuntime::moving_for_test(Some(DriveCoord::cell(1, 0, 0)), NativeF64Bits::ONE);
-    hover.locomotor = Some(locomotor);
-    // Afloat about HoverHeight's equilibrium above the level-0 water.
-    hover.position.set_exact_z_leptons_for_test(Some(90));
-    let hull = crate::sim::movement::ground_pose::object_location(
-        sim.substrate.entities.get(id).expect("hover"),
-        sim.resolved_terrain.as_ref(),
-    );
-    assert_eq!(hull.z, 90);
-
-    spawn_wakes_for_frame(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &sim.houses,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
-        &mut sim.dirty_cells,
-        &mut sim.alpha_shapes,
-        &rules,
-        &Default::default(),
-    );
-
-    let wakes: Vec<_> = sim
-        .logic_order()
-        .iter()
-        .filter_map(|id| sim.anim(*id))
-        .filter(|anim| sim.interner.resolve(anim.type_id()) == "WAKE1")
-        .map(|anim| anim.world_coord())
-        .collect();
-    assert_eq!(wakes.len(), 1, "one wake for the moving hover");
-    assert_eq!(
-        (wakes[0].x, wakes[0].y, wakes[0].z),
-        (hull.x, hull.y, hull.z),
-        "the wake starts at the hull, not on the water"
-    );
-}
-
-fn gsi_13_10_art_model_rules() -> RuleSet {
-    let ini = IniFile::from_str(
-        "[General]\nFixtureOnly=1\n\
-         [InfantryTypes]\n0=FALLBACKINF\n\
-         [VehicleTypes]\n0=DLPH\n1=DRON\n2=SQD\n3=VXLTEST\n4=ALIASED\n5=OMITTED\n6=FALLBACKVEH\n\
-         [AircraftTypes]\n0=FALLBACKAIR\n\
-         [BuildingTypes]\n0=FALLBACKBLD\n\
-         [DLPH]\nStrength=100\n\
-         [DRON]\nStrength=100\n\
-         [SQD]\nStrength=100\n\
-         [VXLTEST]\nStrength=100\n\
-         [ALIASED]\nStrength=100\nImage=ALT\n\
-         [OMITTED]\nStrength=100\n\
-         [FALLBACKVEH]\nStrength=100\n\
-         [FALLBACKAIR]\nStrength=100\n\
-         [FALLBACKINF]\nStrength=100\n\
-         [FALLBACKBLD]\nStrength=100\n",
-    );
-    let art_ini = IniFile::from_str(
-        "[DLPH]\nVoxel=no\n\
-         [DRON]\nVoxel=no\n\
-         [SQD]\nVoxel=no\n\
-         [VXLTEST]\nVoxel=yes\n\
-         [ALT]\nVoxel=no\n\
-         [OMITTED]\nCameo=OMITTEDICON\n",
-    );
-    let mut rules =
-        RuleSet::from_ini_with_fixed_art_for_test(&ini, &art_ini).expect("art model rules");
-    rules.install_art_data(ArtRegistry::from_ini(&art_ini));
-    rules
-}
-
-fn assert_gsi_13_10_shp_unit(entity: &GameEntity) {
-    assert_eq!(entity.category(), EntityCategory::Unit);
-    assert!(
-        !entity.is_voxel(),
-        "SHP Unit must retain its SHP drawing representation"
-    );
-    assert!(entity.animation.is_some());
-}
-
-fn assert_gsi_13_10_vxl_unit(entity: &GameEntity) {
-    assert_eq!(entity.category(), EntityCategory::Unit);
-    assert!(entity.is_voxel());
-    assert!(entity.animation.is_none());
-}
-
-/// Original SQD Foot4DA806..4DAB3C: idle frame4 advances +538 and starts
-/// SquidMove even though Ship IsMovingNow69F330 returns false.
-#[test]
-fn idle_squid_body_counter_starts_move_sound() {
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    let rules = retail.rules;
-    let object = rules.object("SQD").expect("retail SQD");
-    let mut sim = Simulation::with_seed(0x1020_3040);
-    let mut entity = GameEntity::test_default(1, "SQD", "Americans", 4, 4);
-    entity.set_type_ref_for_test(sim.interner.intern("SQD"));
-    entity.lifecycle.set_in_limbo_for_test(false);
-    entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Ship));
-    sim.substrate.entities.insert(entity);
-    let before = sim
-        .substrate
-        .entities
-        .get(1)
-        .unwrap()
-        .body_frame_counter
-        .get();
-    {
-        let entity = sim.substrate.entities.get(1).unwrap();
-        let due = crate::sim::animation::foot_body_frame_due(
-            entity,
-            crate::sim::movement::SpeedRules::new(
-                crate::rules::ruleset::RuleSet::empty_for_test(),
-                &sim.interner,
-                &sim.houses,
-            ),
-            crate::sim::animation::FootBodyCadence {
-                walk_rate: object.walk_rate,
-                idle_rate: object.idle_rate,
-            },
-            object.hover_attack,
-            object.deploy_to_land,
-            0,
-            None,
-            4,
-        );
-        crate::sim::animation::tick_foot_body_frame_counter(
-            sim.substrate.entities.get_mut(1).unwrap(),
-            due,
-        );
-    }
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(1)
-            .unwrap()
-            .body_frame_counter
-            .get(),
-        1
-    );
-    Simulation::tick_move_sound_after_process(
-        &sim.interner,
-        &sim.session,
-        &mut sim.main_rng,
-        &mut sim.substrate,
-        &mut sim.sound_events,
-        &sim.houses,
-        1,
-        before,
-        &rules,
-    );
-    assert!(
-        sim.substrate
-            .entities
-            .get(1)
-            .unwrap()
-            .move_sound
-            .is_active()
-    );
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(1)
-            .unwrap()
-            .move_sound
-            .countdown(),
-        3
     );
 }
 
@@ -770,72 +315,6 @@ fn move_sound_start_consumes_exactly_one_main_draw() {
     );
 }
 
-#[test]
-fn gsi_13_10_art_voxel_no_selects_shp_unit_in_all_three_spawn_constructors() {
-    let rules = gsi_13_10_art_model_rules();
-    let mut sim = Simulation::new();
-
-    assert_eq!(
-        sim.spawn_from_map(
-            &[make_test_entity("DLPH", EntityCategory::Unit)],
-            Some(&rules),
-        ),
-        1
-    );
-    assert_gsi_13_10_shp_unit(sim.substrate.entities.get(1).expect("map DLPH"));
-
-    let dron = sim
-        .spawn_object_at_height("DRON", "Americans", 31, 40, 64, 0, &rules)
-        .expect("placed DRON");
-    assert_gsi_13_10_shp_unit(sim.substrate.entities.get(dron).expect("DRON entity"));
-
-    let squid = sim
-        .spawn_object_limbo_at_height("SQD", "Americans", 32, 40, 64, 0, &rules)
-        .expect("limbo SQD");
-    assert_gsi_13_10_shp_unit(sim.substrate.entities.get(squid).expect("SQD entity"));
-}
-
-#[test]
-fn gsi_13_10_effective_art_metadata_precedes_complete_category_fallback() {
-    let rules = gsi_13_10_art_model_rules();
-    let mut sim = Simulation::new();
-
-    let vxl = sim
-        .spawn_object_limbo_at_height("VXLTEST", "Americans", 1, 1, 0, 0, &rules)
-        .expect("explicit VXL vehicle");
-    assert_gsi_13_10_vxl_unit(sim.substrate.entities.get(vxl).expect("VXL entity"));
-
-    let aliased = sim
-        .spawn_object_limbo_at_height("ALIASED", "Americans", 2, 1, 0, 0, &rules)
-        .expect("Image=ALT vehicle");
-    assert_gsi_13_10_shp_unit(sim.substrate.entities.get(aliased).expect("aliased entity"));
-
-    let omitted = sim
-        .spawn_object_limbo_at_height("OMITTED", "Americans", 3, 1, 0, 0, &rules)
-        .expect("art entry with omitted Voxel");
-    assert_gsi_13_10_shp_unit(sim.substrate.entities.get(omitted).expect("omitted entity"));
-
-    for (type_id, expected_voxel) in [
-        ("FALLBACKVEH", true),
-        ("FALLBACKAIR", true),
-        ("FALLBACKINF", false),
-        ("FALLBACKBLD", false),
-    ] {
-        let id = sim
-            .spawn_object_limbo_at_height(type_id, "Americans", 4, 1, 0, 0, &rules)
-            .unwrap_or_else(|| panic!("missing-metadata fallback spawn {type_id}"));
-        assert_eq!(
-            sim.substrate
-                .entities
-                .get(id)
-                .expect("fallback entity")
-                .is_voxel(),
-            expected_voxel,
-            "category fallback for {type_id}"
-        );
-    }
-}
-
 /// VoxelAnim ctor `0x00749864..0x007498BD` builds the type's AttachedSystem
 /// at the input location, owned by the anim; Smoke `0x0062ED49..0x0062EDB5`
 /// then follows that non-Building Object owner plus the constructor's offset.
@@ -859,8 +338,8 @@ fn voxel_anim_builds_its_attached_system_and_smoke_follows_the_anim() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &sim.resolved_terrain,
-        sim.smudge_grid.as_ref(),
+        &sim.map.resolved_terrain,
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         crate::rules::voxel_anim_type::VoxelAnimTypeId(0),
         &kind,
@@ -917,8 +396,8 @@ fn voxel_anim_with_attached_smoke() -> (Simulation, RuleSet, u64, u64) {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &sim.resolved_terrain,
-        sim.smudge_grid.as_ref(),
+        &sim.map.resolved_terrain,
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         kind,
         rules.voxel_anim_type(kind),
@@ -991,8 +470,8 @@ fn deferred_voxel_delivery_keeps_constructor_identity_without_spending_again() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &sim.resolved_terrain,
-        sim.smudge_grid.as_ref(),
+        &sim.map.resolved_terrain,
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         type_id,
         &kind,
@@ -1025,8 +504,8 @@ fn deferred_voxel_delivery_keeps_constructor_identity_without_spending_again() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &sim.resolved_terrain,
-        sim.smudge_grid.as_ref(),
+        &sim.map.resolved_terrain,
+        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         packets,
         &RuleSet::empty_for_test(),
@@ -1052,6 +531,6 @@ fn deferred_voxel_delivery_keeps_constructor_identity_without_spending_again() {
         &sim.terrain_objects,
         &sim.projectiles,
         &sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
     );
 }

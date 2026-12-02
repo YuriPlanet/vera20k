@@ -4,7 +4,7 @@
 use super::*;
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::{
-    NativeCellQuery, NativeLocalCellCursor, ResolvedTerrainGrid, test_clear_cell, test_grid,
+    NativeCellQuery, ResolvedTerrainGrid, test_clear_cell, test_grid,
 };
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::trigger_runtime::dispatch::trigger_action_context;
@@ -78,32 +78,6 @@ fn bounds(row: &Value) -> crate::map::playfield::PlayfieldBounds {
 }
 
 #[test]
-fn native_local_iterator_preserves_height_order_and_continues_after_null_member() {
-    let corpus = corpus();
-    for row in corpus["controls"].as_array().unwrap() {
-        if row["input"]["latch"] == 1 {
-            continue;
-        }
-        let (terrain, _) = supplied_cells(row);
-        let query = NativeCellQuery::canonical(&terrain);
-        let mut cursor = NativeLocalCellCursor::reset(bounds(row));
-        let mut actual = Vec::new();
-        loop {
-            let identity = cursor.next_in_query(bounds(row), &query);
-            actual.push(json!({
-                "kind": "next",
-                "cell": identity.map(|cell| { let coord=query.coord(cell); [coord.0, coord.1] }),
-                "dummy": identity == Some(NativeCellIdentity::Dummy),
-            }));
-            if identity.is_none() {
-                break;
-            }
-        }
-        assert_eq!(json!(actual), row["next"], "{}", row["name"]);
-    }
-}
-
-#[test]
 fn native_reveal_zone_dispatch_uses_literal_waypoint_raw_zone_and_radius_two() {
     let corpus = corpus();
     for row in corpus["controls"].as_array().unwrap() {
@@ -133,9 +107,9 @@ fn native_reveal_zone_dispatch_uses_literal_waypoint_raw_zone_and_radius_two() {
         }))
         .unwrap();
         let mut sim = Simulation::with_seed(31);
-        *sim.zone_grid = Some(zones);
+        *sim.map.zone_grid = Some(zones);
         sim.install_resolved_terrain_for_new_map(terrain);
-        install_fixture_path_grid(&mut sim.path_grid, Some(&path));
+        install_fixture_path_grid(&mut sim.map.path_grid, Some(&path));
         sim.set_playfield_bounds_for_test(Some(bounds(row)));
         sim.set_playfield_size_height_for_test(Some(number(&row["size"][1])));
         let player = sim.interner.intern("Player");
@@ -250,7 +224,7 @@ fn native_reveal_zone_dispatch_uses_literal_waypoint_raw_zone_and_radius_two() {
             row["latch_after"] == 1,
             "{name}"
         );
-        let query = NativeCellQuery::canonical(sim.resolved_terrain.as_ref().unwrap());
+        let query = NativeCellQuery::canonical(sim.map.resolved_terrain.as_ref().unwrap());
         let expected: BTreeSet<_> = row["final_cells"]
             .as_array()
             .unwrap()

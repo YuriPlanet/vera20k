@@ -130,10 +130,10 @@ pub(crate) fn launch(
         &mut sim.sound_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &mut sim.alpha_shapes,
         rules,
@@ -143,7 +143,7 @@ pub(crate) fn launch(
     );
     // The cue (`0x006CD8D3`) and MutateExplosion both use the deck
     // coordinate `0x006CD7F2..0x006CD84C` built.
-    let deck = super::deck_coords(sim.resolved_terrain.as_ref(), (target_rx, target_ry));
+    let deck = super::deck_coords(sim.map.resolved_terrain.as_ref(), (target_rx, target_ry));
     let [x, y, z] = deck;
     sim.sound_events.emit(SimSoundEvent::SuperWeaponLaunched {
         owner,
@@ -187,9 +187,12 @@ pub(crate) fn launch(
     }
 
     for (x, y) in native_cells_3x3(target_rx, target_ry) {
-        let Some(((rx, ry), layer)) =
-            selected_cell_list(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy, x, y)
-        else {
+        let Some(((rx, ry), layer)) = selected_cell_list(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            x,
+            y,
+        ) else {
             continue;
         };
         let mut next = sim
@@ -295,7 +298,7 @@ pub(super) fn ares_launch(
         let Some(warhead) = rules.warhead(&warhead_name) else {
             return;
         };
-        let [x, y, z] = super::deck_coords(sim.resolved_terrain.as_ref(), cell);
+        let [x, y, z] = super::deck_coords(sim.map.resolved_terrain.as_ref(), cell);
         let origin = (
             RAD_NO_ATTACKER,
             Some(owner),
@@ -323,7 +326,7 @@ pub(super) fn ares_launch(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         range,
         cell,
     ) {
@@ -338,7 +341,7 @@ pub(super) fn ares_launch(
                 entity.owner(),
             ))
             || !super::protect::techno_affected(
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 entity,
                 targeting.affects_target(),
             )

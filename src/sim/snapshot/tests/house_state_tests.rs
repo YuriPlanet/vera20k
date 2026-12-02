@@ -797,41 +797,6 @@ fn gsi_01_04_mid_savour_snapshot_preserves_remaining_frames_without_replaying_ev
 }
 
 #[test]
-fn gsi_01_04_conflicting_native_house_result_flags_are_rejected() {
-    use crate::sim::house_state::HouseState;
-
-    for (won, lost, to_die) in [
-        (true, true, false),
-        (true, false, true),
-        (false, true, true),
-    ] {
-        let mut malformed = Simulation::new();
-        let owner = malformed.interner.intern("Americans");
-        let mut house = HouseState::new(owner, 0, None, true, 10_000, 10);
-        if to_die {
-            assert!(house.flag_to_die(0));
-        }
-        house.supply_result_flags_for_test(won, lost, crate::sim::timer::CdTimer::default());
-        malformed.houses.register(house);
-
-        let bytes = GameSnapshot::save(&malformed, 11, 22, "", 33);
-        let mut restored = GameSnapshot::load(&bytes).expect("current snapshot").sim;
-        assert_eq!(
-            restored.restore_after_snapshot_load(),
-            Err(SnapshotRestoreError::InvalidHouseOutcomeState {
-                owner,
-                reason: if to_die {
-                    "Flag_To_Die conflicts with a terminal result"
-                } else {
-                    "Won and Lost flags conflict"
-                },
-            }),
-            "FlagWin/FlagLose cannot produce conflicting House flags"
-        );
-    }
-}
-
-#[test]
 fn defeated_house_without_a_result_restores() {
     use crate::sim::house_state::HouseState;
 

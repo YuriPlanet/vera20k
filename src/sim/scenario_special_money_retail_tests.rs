@@ -11,6 +11,7 @@ use crate::sim::world::{FrameEffects, SimSoundEvent, TickLane};
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition};
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn neutral_refinery_spy_entry_cannot_steal_the_participants_starting_cash() {
     let Some((root, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;

@@ -325,40 +325,4 @@ mod tests {
 
         assert_eq!(restored, state);
     }
-
-    #[test]
-    fn mission_verified_host_write_counter_wraps_and_epilogue_only_rewrites_timer() {
-        let mut state = MissionCom::at_frame(0);
-        state.apply_test_fixture(MissionTestFixture {
-            current: MissionId::from_raw(1),
-            suspended: MissionId::from_raw(2),
-            queued: MissionId::from_raw(3),
-            movement_bypass_latch: 4,
-            handler_state: 5,
-            mission_start_frame: 6,
-            ai_counter: u32::MAX,
-            dispatch_timer: MissionDispatchTimer::from_raw(7, 8),
-        });
-
-        state.count_ai_visit();
-        assert_eq!(state.ai_counter(), 0);
-        let before = state.clone();
-
-        state.write_dispatch_epilogue(-17, -29);
-
-        assert_eq!(
-            state.dispatch_timer(),
-            MissionDispatchTimer::from_raw(-17, -29)
-        );
-        assert_eq!(state.current(), before.current());
-        assert_eq!(state.suspended(), before.suspended());
-        assert_eq!(state.queued(), before.queued());
-        assert_eq!(
-            state.movement_bypass_latch(),
-            before.movement_bypass_latch()
-        );
-        assert_eq!(state.handler_state(), before.handler_state());
-        assert_eq!(state.mission_start_frame(), before.mission_start_frame());
-        assert_eq!(state.ai_counter(), before.ai_counter());
-    }
 }

@@ -27,6 +27,7 @@ use crate::sim::house_threat::spatial_threat_after_unlimbo;
 use crate::sim::house_tracking::phobos_tracking_before_unlimbo;
 use crate::sim::light_sources::light_building;
 use crate::sim::particles::spawn::construct_natural_particle_system;
+use crate::sim::sensor_lifecycle::add_unit_sensors_at_current;
 use crate::sim::world::alpha_shape::unlimbo_alpha_shape;
 use crate::sim::world::fog_objects::freeze_building_in_fog;
 use crate::sim::world::house_base::recalculate_house_base_geometry;
@@ -219,8 +220,8 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                self.resolved_terrain.as_ref(),
-                self.smudge_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.smudge_grid.as_ref(),
                 &mut self.alpha_shapes,
                 stable_id,
                 crate::rules::ruleset::RuleSet::empty_for_test(),
@@ -237,7 +238,7 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                self.smudge_grid.as_ref(),
+                self.map.smudge_grid.as_ref(),
                 stable_id,
             );
             return RevealOutcome::Revealed {
@@ -382,7 +383,7 @@ impl Simulation {
             self.playfield_bounds(),
             &self.substrate.entities,
             &self.interner,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             stable_id,
             position,
             context.reborrow(),
@@ -435,7 +436,7 @@ impl Simulation {
         establish_entity_playfield_membership_on_unlimbo(
             self.playfield_bounds(),
             &mut self.substrate.entities,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             stable_id,
             context.reborrow(),
         );
@@ -463,8 +464,8 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.houses,
                 &self.reveal_viewers,
-                &self.path_grid,
-                &self.resolved_terrain,
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
                 &mut self.dirty_cells,
                 &mut self.power_states,
                 &self.trigger_runtime,
@@ -551,7 +552,7 @@ impl Simulation {
                 self.playfield_bounds(),
                 &self.substrate.entities,
                 stable_id,
-                context.terrain().or(self.resolved_terrain.as_ref()),
+                context.terrain().or(self.map.resolved_terrain.as_ref()),
             ) == Some(false)
             && let Some(entity) = self.substrate.entities.get_mut(stable_id)
         {
@@ -565,7 +566,7 @@ impl Simulation {
                 &self.interner,
                 &self.house_alliances,
                 &mut self.houses,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 stable_id,
                 context.rules(),
                 context.terrain(),
@@ -581,14 +582,14 @@ impl Simulation {
                 &mut self.substrate,
                 &self.interner,
                 &mut self.terrain_objects,
-                *self.object_placement_scope_depth,
+                self.object_placement_scope.depth(),
                 &mut self.native_unique_ids,
                 &mut self.lifecycle_test_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                self.resolved_terrain.as_ref(),
-                &self.shared_cell_dummy,
-                self.smudge_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                &self.map.shared_cell_dummy,
+                self.map.smudge_grid.as_ref(),
                 self.session.binary_frame(),
                 stable_id,
                 context.rules(),
@@ -618,7 +619,7 @@ impl Simulation {
         let reveal_slope = self.substrate.entities.get(stable_id).and_then(|entity| {
             context
                 .terrain()
-                .or(self.resolved_terrain.as_ref())?
+                .or(self.map.resolved_terrain.as_ref())?
                 .cell(entity.position.rx(), entity.position.ry())
                 .map(|cell| cell.slope_type)
         });
@@ -658,8 +659,8 @@ impl Simulation {
         let high_flight = foot_neighbors_after_unlimbo(
             &mut self.substrate,
             &self.interner,
-            &self.resolved_terrain,
-            &mut self.overlay_grid,
+            &self.map.resolved_terrain,
+            &mut self.map.overlay_grid,
             stable_id,
             context.rules,
         );
@@ -710,7 +711,20 @@ impl Simulation {
         // arm (`0x004DE8DE..0x004DE909`), which sets byte +0x80 on a
         // building not owned by the local player in each stamped cell, has
         // no port; the field is not identified.
-        self.add_unit_sensors_at_current(stable_id, context.rules(), context.registry());
+        add_unit_sensors_at_current(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &mut self.lifecycle_outputs,
+            &self.houses,
+            stable_id,
+            context.rules(),
+            context.registry(),
+        );
+        self.apply_call_follow_ups(context.rules(), context.effects());
         // Unit737BBE..737BD2 / Aircraft414403..414417 snap Secondary after
         // Foot success, including dead-Techno success. The Techno body snap
         // above has its own alive gate and precedes idle. Diagnostic callers
@@ -785,7 +799,7 @@ impl Simulation {
             {
                 let height = crate::sim::movement::air_movement::current_fly_height(
                     entity,
-                    context.terrain().or(self.resolved_terrain.as_ref()),
+                    context.terrain().or(self.map.resolved_terrain.as_ref()),
                 );
                 entity.finish_aircraft_unlimbo(
                     height,
@@ -815,7 +829,7 @@ impl Simulation {
                 )
             })
         {
-            let terrain = context.terrain().or(self.resolved_terrain.as_ref());
+            let terrain = context.terrain().or(self.map.resolved_terrain.as_ref());
             let deck = crate::sim::movement::ground_pose::ground_surface_z_at(
                 [coord.x, coord.y],
                 true,
@@ -830,7 +844,7 @@ impl Simulation {
                     coord,
                     true,
                     terrain,
-                    self.path_grid.as_deref(),
+                    self.map.path_grid.as_deref(),
                 );
                 #[cfg(any(test, feature = "test-support"))]
                 trace_lifecycle_for_test(
@@ -874,7 +888,7 @@ impl Simulation {
                     &self.session,
                     &mut self.fog,
                     &mut self.lifecycle_outputs,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     viewer,
                     stable_id,
                     false,
@@ -917,10 +931,10 @@ impl Simulation {
                 &self.interner,
                 &self.terrain_objects,
                 &mut self.houses,
-                self.zone_grid.as_ref(),
-                self.path_grid.as_deref(),
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                self.map.path_grid.as_deref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 self.session.binary_frame(),
                 owner,
                 context.rules(),
@@ -955,7 +969,7 @@ impl Simulation {
             &mut self.substrate,
             &mut self.lifecycle_test_events,
             &mut self.houses,
-            &self.resolved_terrain,
+            &self.map.resolved_terrain,
             stable_id,
             false,
             context.reborrow(),
@@ -988,8 +1002,8 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                &self.resolved_terrain,
-                self.smudge_grid.as_ref(),
+                &self.map.resolved_terrain,
+                self.map.smudge_grid.as_ref(),
                 &mut self.alpha_shapes,
                 stable_id,
                 context.rules(),
@@ -1002,14 +1016,14 @@ impl Simulation {
                 &mut self.substrate,
                 &self.interner,
                 &mut self.terrain_objects,
-                *self.object_placement_scope_depth,
+                self.object_placement_scope.depth(),
                 &mut self.native_unique_ids,
                 &mut self.lifecycle_test_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                self.resolved_terrain.as_ref(),
-                &self.shared_cell_dummy,
-                self.smudge_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                &self.map.shared_cell_dummy,
+                self.map.smudge_grid.as_ref(),
                 self.session.binary_frame(),
                 stable_id,
                 context.rules(),
@@ -1058,7 +1072,7 @@ impl Simulation {
             Self::submit_entity_display(
                 &self.interner,
                 &mut self.substrate,
-                &self.resolved_terrain,
+                &self.map.resolved_terrain,
                 stable_id,
                 context.rules,
                 context.terrain(),
@@ -1076,7 +1090,7 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    self.smudge_grid.as_ref(),
+                    self.map.smudge_grid.as_ref(),
                     stable_id,
                 );
             }
@@ -1089,7 +1103,7 @@ impl Simulation {
                 &self.interner,
                 &self.terrain_objects,
                 &self.projectiles,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 &mut self.alpha_shapes,
                 stable_id,
                 crate::sim::world::substrate::ObjectKind::Entity,

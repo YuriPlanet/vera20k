@@ -236,9 +236,9 @@ pub(super) fn row_scene_with(input: &Value, edit: impl FnOnce(&mut String, &mut 
                 ore[3].as_u64().unwrap(),
             ))
             .unwrap();
-        let grid = s.sim.overlay_grid.as_mut().unwrap();
+        let grid = s.sim.map.overlay_grid.as_mut().unwrap();
         grid.place_overlay(at.0, at.1, id, ore[4].as_u64().unwrap() as u8);
-        grid.recalculate_runtime_cell(s.sim.resolved_terrain.as_mut().unwrap(), registry, at);
+        grid.recalculate_runtime_cell(s.sim.map.resolved_terrain.as_mut().unwrap(), registry, at);
     }
     let frame = s.sim.session.binary_frame();
     *s.sim.ore_growth_state = OreGrowthState::new(33, 33);
@@ -288,6 +288,7 @@ pub(super) fn row_scene_with(input: &Value, edit: impl FnOnce(&mut String, &mut 
         for level in input["levels"].as_array().into_iter().flatten() {
             let (x, y) = cell(level);
             s.sim
+                .map
                 .resolved_terrain
                 .as_mut()
                 .unwrap()
@@ -302,9 +303,10 @@ pub(super) fn row_scene_with(input: &Value, edit: impl FnOnce(&mut String, &mut 
 /// One row cell as the oracle records it: overlay ordinal (-1 when clear),
 /// density byte and LandType.
 fn cell_state(s: &Scene, at: (u16, u16)) -> Value {
-    let overlay = s.sim.overlay_grid.as_ref().unwrap().cell(at.0, at.1);
+    let overlay = s.sim.map.overlay_grid.as_ref().unwrap().cell(at.0, at.1);
     let land = s
         .sim
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -438,8 +440,8 @@ fn reduce_tiberium_matches_the_original_cell_reduction() {
             &s.sim.session,
             &mut s.sim.scenario_rng,
             &s.sim.substrate,
-            &mut s.sim.resolved_terrain,
-            &mut s.sim.overlay_grid,
+            &mut s.sim.map.resolved_terrain,
+            &mut s.sim.map.overlay_grid,
             &mut s.sim.dirty_cells,
             at,
             input["amount"].as_i64().unwrap() as i32,
@@ -466,7 +468,7 @@ fn compare_reach(s: &Scene, row: &Value, context: &str) {
     let reach = crate::sim::miner::ore_scan::harvest_reach(
         &s.sim.substrate.entities,
         &s.sim.interner,
-        s.sim.resolved_terrain.as_ref(),
+        s.sim.map.resolved_terrain.as_ref(),
         &s.rules,
         s.miner,
     )
@@ -543,8 +545,8 @@ fn harvest_ore_tick_matches_the_original_tick() {
             &mut s.sim.ore_growth_state,
             &s.sim.session,
             &mut s.sim.scenario_rng,
-            &mut s.sim.resolved_terrain,
-            &mut s.sim.overlay_grid,
+            &mut s.sim.map.resolved_terrain,
+            &mut s.sim.map.overlay_grid,
             &mut s.sim.dirty_cells,
             &s.rules,
             Some(registry()),
@@ -646,7 +648,7 @@ fn campaign_player_scan_rejects_unexplored_ore() {
     assert!(crate::sim::vision::cell_is_shrouded(
         &scene.sim.fog,
         &crate::map::resolved_terrain::NativeCellQuery::canonical(
-            scene.sim.resolved_terrain.as_ref().unwrap()
+            scene.sim.map.resolved_terrain.as_ref().unwrap()
         ),
         owner,
         (16, 15),

@@ -63,7 +63,6 @@ pub mod rect;
 pub mod retail_pointer_sort;
 pub mod retail_trig;
 pub mod save_codec;
-pub mod save_storage;
 pub(crate) mod sha1;
 pub mod sha256;
 pub mod synced;

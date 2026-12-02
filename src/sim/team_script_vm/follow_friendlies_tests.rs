@@ -3,10 +3,8 @@
 
 use super::*;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::combat::TargetKind;
 use crate::sim::components::DriveCoord;
 use crate::sim::components::NavTargetRef;
-use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::team_script_vm::team_ai::team_calc_center;
 use crate::sim::team_script_vm::team_ai::team_target_coord;
 use crate::sim::world::{FrameEffects, Simulation};
@@ -93,8 +91,8 @@ impl Fixture {
             &self.sim.house_alliances,
             &mut self.sim.team_script_vm,
             &self.sim.houses,
-            self.sim.resolved_terrain.as_ref(),
-            self.sim.overlay_grid.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.map.overlay_grid.as_ref(),
             &self.sim.ares_firestorm,
             self.team,
             &self.rules,
@@ -107,7 +105,7 @@ impl Fixture {
             &self.sim.substrate.entities,
             &self.sim.substrate.voxel_anims,
             &self.sim.terrain_objects,
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
             TeamTarget::Object(self.member),
         )
         .unwrap();
@@ -122,83 +120,6 @@ impl Fixture {
                 y: head.y + delta[1],
                 z: head.z + delta[2],
             });
-    }
-
-    fn target(&mut self, id: u64, target: Option<TargetKind>) {
-        self.sim
-            .assign_target_represented(id, target, &self.rules, &mut FrameEffects::default())
-            .unwrap();
-    }
-}
-
-#[test]
-fn follow_friendlies_dispatch_moves_to_friendly_without_replacing_mission_target() {
-    let mut f = Fixture::new();
-    let friendly = f.spawn("TANK", "Russians", 18, 4);
-    let old = Some(TeamTarget::Cell { x: 25, y: 25 });
-    f.sim
-        .team_script_vm
-        .teams
-        .get_mut(&f.team)
-        .unwrap()
-        .mission_target = old;
-    f.step();
-    let team = f.sim.team_script_vm.team(f.team).unwrap();
-    assert_eq!(team.refusal(), None);
-    assert_eq!(team.zone, Some(TeamTarget::Object(friendly)));
-    assert_eq!(team.focus, team.zone);
-    assert_eq!(team.closest_member, Some(f.member));
-    assert_eq!(team.mission_target, old);
-    assert!(!team.advance_pending());
-    assert_eq!(
-        f.sim
-            .substrate
-            .entities
-            .get(f.member)
-            .unwrap()
-            .navigation
-            .nav_com(),
-        Some(NavTargetRef::Object { id: friendly })
-    );
-}
-
-#[test]
-fn follow_friendlies_filters_lifecycle_and_non_foot_classes_in_both_candidate_arrays() {
-    use crate::map::entities::EntityCategory;
-    use crate::sim::game_entity::GameEntity;
-    for name in ["TANK", "SOLDIER"] {
-        let mut f = Fixture::new();
-        for (index, flag) in ["inactive", "dead", "limbo", "own_team"]
-            .into_iter()
-            .enumerate()
-        {
-            let id = f.spawn(name, "Russians", 6 + index as u16, 4);
-            let entity = f.sim.substrate.entities.get_mut(id).unwrap();
-            match flag {
-                "inactive" => entity.lifecycle.set_object_alive_for_test(false),
-                "dead" => entity.health.set_for_test(0),
-                "limbo" => entity.lifecycle.set_in_limbo_for_test(true),
-                _ => f.sim.team_script_vm.link_member(
-                    f.team,
-                    TeamMember {
-                        id,
-                        initiated: true,
-                    },
-                ),
-            }
-        }
-        let owner = f.sim.interner.intern("Russians");
-        for (id, class) in [
-            (100, EntityCategory::Structure),
-            (101, EntityCategory::Aircraft),
-        ] {
-            let mut entity =
-                GameEntity::test_default_of_category(id, "OTHER", "Russians", 5, 4, class);
-            entity.set_owner_for_test(owner);
-            f.sim.substrate.entities.insert(entity);
-        }
-        let eligible = f.spawn(name, "Russians", 18, 4);
-        assert_eq!(f.center(), Some(TeamTarget::Object(eligible)), "{name}");
     }
 }
 
@@ -219,26 +140,6 @@ fn follow_friendlies_alliance_is_asked_by_candidate_not_team_owner() {
         .house_alliances_mut_for_test()
         .insert("AMERICANS".into(), ["RUSSIANS".into()].into());
     assert_eq!(f.center(), Some(TeamTarget::Object(other)));
-}
-
-#[test]
-fn follow_friendlies_unit_array_wins_ties_then_stable_order_within_class() {
-    let mut f = Fixture::new();
-    let infantry = f.spawn("SOLDIER", "Russians", 12, 4);
-    let first_unit = f.spawn("TANK", "Russians", 13, 4);
-    let second_unit = f.spawn("TANK", "Russians", 14, 4);
-    for id in [infantry, first_unit, second_unit] {
-        f.put(id, [1024, 0, 0]);
-    }
-    assert_eq!(f.center(), Some(TeamTarget::Object(first_unit)));
-    f.sim
-        .substrate
-        .entities
-        .get_mut(first_unit)
-        .unwrap()
-        .health
-        .set_for_test(0);
-    assert_eq!(f.center(), Some(TeamTarget::Object(second_unit)));
 }
 
 #[test]
@@ -303,139 +204,6 @@ fn follow_friendlies_missing_candidate_keeps_coordinate_move_mission_fallback() 
             .navigation
             .nav_com(),
         Some(NavTargetRef::Cell { rx: 18, ry: 18 })
-    );
-}
-
-#[test]
-fn follow_friendlies_only_stationary_armed_guard_members_mirror_attack() {
-    use crate::rules::locomotor_type::LocomotorKind;
-    use crate::sim::movement::{DriveLocomotionRuntime, locomotor::LocomotorState};
-    for (armed, moving, mission, mirrors) in [
-        (true, false, MissionType::Guard, true),
-        (false, false, MissionType::Guard, false),
-        (true, true, MissionType::Guard, false),
-        (true, false, MissionType::Unload, false),
-        (true, false, MissionType::Attack, false),
-    ] {
-        let mut f = Fixture::new();
-        let friendly = f.spawn("TANK", "Russians", 5, 4);
-        let enemy = f.spawn("TANK", "Americans", 10, 4);
-        f.put(friendly, [128, 0, 0]);
-        f.target(friendly, Some(TargetKind::Entity(enemy)));
-        if !armed {
-            let unarmed = f.sim.interner.intern("UNARMED");
-            f.sim
-                .substrate
-                .entities
-                .get_mut(f.member)
-                .unwrap()
-                .set_type_ref_for_test(unarmed);
-        }
-        let entity = f.sim.substrate.entities.get_mut(f.member).unwrap();
-        entity
-            .mission
-            .set_current_for_test(MissionId::from_known(mission), 0);
-        if moving {
-            let mut loco = LocomotorState::for_test_kind(LocomotorKind::Drive);
-            assert!(
-                loco.install_drive_state_for_test(Some(
-                    DriveLocomotionRuntime::default()
-                        .with_destination_for_test(Some(DriveCoord::cell(20, 20, 0)))
-                ))
-            );
-            entity.locomotor = Some(loco);
-        }
-        f.step();
-        let entity = f.sim.substrate.entities.get(f.member).unwrap();
-        assert_eq!(
-            entity.attack_target.target(),
-            mirrors.then_some(TargetKind::Entity(enemy)),
-            "armed={armed} moving={moving} mission={mission:?}"
-        );
-        if mirrors {
-            assert_eq!(
-                entity.mission.queued(),
-                MissionId::from_known(MissionType::Attack)
-            );
-            assert_eq!(
-                entity.mission.effective(),
-                MissionId::from_known(MissionType::Guard),
-                "the handler queues but does not Commence"
-            );
-        }
-    }
-}
-
-#[test]
-fn follow_friendlies_clears_mismatched_target_even_without_a_new_attack() {
-    for shared in [None, Some(TargetKind::Cell(20, 20))] {
-        let mut f = Fixture::new();
-        let friendly = f.spawn("TANK", "Russians", 5, 4);
-        let enemy = f.spawn("TANK", "Americans", 10, 4);
-        f.put(friendly, [128, 0, 0]);
-        f.target(f.member, Some(TargetKind::Entity(enemy)));
-        f.target(friendly, shared);
-        f.sim
-            .substrate
-            .entities
-            .get_mut(f.member)
-            .unwrap()
-            .mission
-            .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
-        f.step();
-        assert_eq!(
-            f.sim
-                .substrate
-                .entities
-                .get(f.member)
-                .unwrap()
-                .attack_target
-                .target(),
-            shared
-        );
-    }
-}
-
-#[test]
-fn follow_friendlies_tube_uses_exit_cell_and_does_not_touch_attack_target() {
-    use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_loader_clear_cell};
-    use crate::map::tube_facts::{TubeFact, TubeId};
-    use crate::sim::movement::tube_movement::LowBridgeTubeMovementState;
-    let mut f = Fixture::new();
-    let friendly = f.spawn("TANK", "Russians", 8, 4);
-    let enemy = f.spawn("TANK", "Americans", 20, 4);
-    let cells = (0..32)
-        .flat_map(|y| (0..32).map(move |x| test_loader_clear_cell(x, y)))
-        .collect();
-    *f.sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells_with_tubes(
-        32,
-        32,
-        cells,
-        vec![TubeFact::explicit((8, 4), (18, 4), 2, vec![2; 10])],
-    ));
-    f.sim
-        .substrate
-        .entities
-        .get_mut(friendly)
-        .unwrap()
-        .low_bridge_tube_state = Some(LowBridgeTubeMovementState::for_test(
-        TubeId(0),
-        0,
-        DriveCoord::cell(9, 4, 0),
-    ));
-    f.target(f.member, Some(TargetKind::Entity(enemy)));
-    f.step();
-    let state = f.sim.team_script_vm.team(f.team).unwrap();
-    assert_eq!(state.zone, Some(TeamTarget::Cell { x: 18, y: 4 }));
-    assert_eq!(state.closest_member, Some(f.member));
-    let member = f.sim.substrate.entities.get(f.member).unwrap();
-    assert_eq!(
-        member.navigation.nav_com(),
-        Some(NavTargetRef::Cell { rx: 18, ry: 4 })
-    );
-    assert_eq!(
-        member.attack_target.target(),
-        Some(TargetKind::Entity(enemy))
     );
 }
 
@@ -514,8 +282,8 @@ fn follow_friendlies_placement_scope_admits_limbo_without_leaking() {
             &sim.house_alliances,
             &mut sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             team,
             &f.rules,

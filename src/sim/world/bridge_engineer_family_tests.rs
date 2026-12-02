@@ -56,14 +56,14 @@ fn engineer_family_selector_matches_original_boundary_and_dummy() {
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
             terrain,
         );
-        *sim.overlay_grid = Some(overlays);
+        *sim.map.overlay_grid = Some(overlays);
         let engineer = sim
             .construct_object_limbo_at_height(
                 "ENGINEER",
@@ -87,7 +87,8 @@ fn engineer_family_selector_matches_original_boundary_and_dummy() {
             });
             actor.position.set_z_for_test(10);
         }
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_ref()
             .unwrap()
             .native_cell_identity((1234, -2345));

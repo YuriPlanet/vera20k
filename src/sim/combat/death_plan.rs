@@ -148,8 +148,8 @@ pub(super) fn death_plan(
     let native = native_death_plan(
         &world.substrate.entities,
         &world.interner,
-        world.resolved_terrain.as_ref(),
-        &world.shared_cell_dummy,
+        world.map.resolved_terrain.as_ref(),
+        &world.map.shared_cell_dummy,
         rules,
         dead_id,
         damage_events,

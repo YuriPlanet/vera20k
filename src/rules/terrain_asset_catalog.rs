@@ -412,6 +412,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_theater_spawner_keeps_own_shape_when_rules_image_changes() {
         // TerrainType InitTheater71DCD8..71DD3B replaces shape+A4 with
         // <stored type ID>.<theater>, independently of retained ImageFile.

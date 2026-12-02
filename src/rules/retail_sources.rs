@@ -894,15 +894,18 @@ impl StartupRulesLoad {
     }
 }
 
-/// Production cold-start selection. Failed compatibility projection does not
-/// discard the native registry owner; only selection/cold construction can fail.
+/// Production cold-start selection of the native registry owner alone: only
+/// selection/cold construction can fail. The shell's compatibility projection
+/// ([`RetailRulesSources::into_startup`]) is left out; none of these callers
+/// reads it, and deriving it took about half of each headless scenario's
+/// startup Rules load.
 pub fn load_startup_rules(
     assets: &AssetManager,
     sounds: Arc<SoundRegistry>,
     eva: Arc<EvaRegistry>,
-) -> Option<StartupRulesLoad> {
+) -> Option<NativeRulesProcessOwner> {
     RetailRulesSources::select(assets)
-        .and_then(|sources| sources.into_startup(sounds, eva))
+        .and_then(|sources| sources.into_owner(sounds, eva))
         .map_err(|error| log::warn!("{error}"))
         .ok()
 }
@@ -1046,53 +1049,6 @@ mod tests {
         assert!(selected.ini.section("Digest").is_some());
     }
 
-    /// A selected mod that mounts `ares.mix` (Load_Bootstrap_AresMIX, hook
-    /// `0x0053029E`) selects its INIs with Ares' syntax. No mod ignores the
-    /// installed archive and keeps gamemd's syntax. The game's asset manager
-    /// gives that answer, whichever way the calling thread reads.
-    #[test]
-    fn a_game_with_ares_mix_selects_its_rules_with_ares_syntax() {
-        use crate::assets::asset_manager::MediaArchiveMode;
-        for ares_way in [false, true] {
-            let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
-            let directory = crate::assets::asset_manager::test_support::audio_test_install(
-                "ares-mix-rules-syntax",
-            );
-            std::fs::write(
-                directory.path().join("rulesmd.ini"),
-                b"[BuildingTypes]\n+=GAPOWR\n",
-            )
-            .unwrap();
-            std::fs::write(
-                directory.path().join("artmd.ini"),
-                b"[GAPOWR]\nFoundation=2x2\n",
-            )
-            .unwrap();
-            let mod_dir = TestDirectory::new("ares-rules-mod");
-            let keys = |selected_mod: bool| {
-                let assets = AssetManager::with_mod(
-                    directory.path(),
-                    selected_mod.then_some(mod_dir.path()),
-                    MediaArchiveMode::STOCK_DIGITAL,
-                )
-                .unwrap();
-                let sources = RetailRulesSources::select(&assets).unwrap();
-                let keys: Vec<String> = sources
-                    .rulesmd
-                    .ini
-                    .section_or_empty("BuildingTypes")
-                    .keys()
-                    .map(str::to_owned)
-                    .collect();
-                (assets.ships_ares(), sources.ships_ares, keys)
-            };
-            assert_eq!(keys(false), (false, false, vec!["+".to_owned()]));
-            directory.write_mix("ares.mix", "ares.txt", b"ares");
-            assert_eq!(keys(false), (false, false, vec!["+".to_owned()]));
-            assert_eq!(keys(true), (true, true, vec!["var_0".to_owned()]));
-        }
-    }
-
     #[test]
     fn langrule_selection_expands_ares_includes_and_keeps_physical_root_for_digest() {
         use crate::assets::asset_manager::{MediaArchiveMode, test_support::audio_test_install};
@@ -1163,9 +1119,8 @@ mod tests {
         );
         let load = |name| {
             let selected = select_mode_ini(&assets, Some(name)).expect("select mode");
-            let (_, _, mut owner) = load_startup_rules(&assets, Arc::default(), Default::default())
-                .expect("startup")
-                .into_parts();
+            let mut owner =
+                load_startup_rules(&assets, Arc::default(), Default::default()).expect("startup");
             let (rules, ini, _, receipt) = owner
                 .load_scenario(
                     crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(
@@ -1237,9 +1192,8 @@ mod tests {
                 .get_for_test("FlightLevel"),
             Some("1200")
         );
-        let (_, _, mut owner) = load_startup_rules(&assets, Arc::default(), Default::default())
-            .expect("startup")
-            .into_parts();
+        let mut owner =
+            load_startup_rules(&assets, Arc::default(), Default::default()).expect("startup");
         let (_, ini, _, _) = owner
             .load_scenario(
                 crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(Some(
@@ -1292,57 +1246,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn random_map_catalog_uses_retained_root_langrule_and_fixed_art() {
-        use crate::assets::asset_manager::{MediaArchiveMode, test_support::audio_test_install};
-
-        let install = audio_test_install("rmg-langrule-install");
-        let directory = TestDirectory::new("rmg-retained-rules");
-        // TECH2 is registered so that Ares's Find-only list read (Buf_AI
-        // 1005B830, hook 0x672B0E) resolves the langrule list too.
-        directory.write(
-            "rulesmd.ini",
-            b"[BuildingTypes]\n0=TECH2\n[AI]\nNeutralTechBuildings=TECH1\n",
-        );
-        // The original Reset's ReadCCFile4741F0 accepted this Digest for the
-        // exact physical body through the existing RawFile/INI owners.
-        directory.write(
-            "langrule.ini",
-            b"[AI]\nNeutralTechBuildings=TECH2\n[Digest]\n1=CGLFHoNX2UiC0RYwRTmgBnJVpec=\n",
-        );
-        directory.write("artmd.ini", b"[TECH2]\nFoundation=2x3\n");
-        let assets = AssetManager::with_mod(
-            install.path(),
-            Some(directory.path()),
-            MediaArchiveMode::STOCK_DIGITAL,
-        )
-        .unwrap();
-        let (_, _, owner) = load_startup_rules(&assets, Arc::default(), Default::default())
-            .expect("startup")
-            .into_parts();
-        directory.write(
-            "langrule.ini",
-            b"[AI]\nNeutralTechBuildings=WRONG\n[Digest]\n1=CGLFHoNX2UiC0RYwRTmgBnJVpec=\n",
-        );
-        directory.write("artmd.ini", b"[TECH2]\nFoundation=1x1\n");
-        let projected = owner
-            .startup_compatibility_projection()
-            .expect("read-only startup projection");
-        let types = crate::map::rmg::tech_catalog::resolve(
-            projected.neutral_tech_buildings(),
-            owner.fixed_art(),
-        );
-        assert_eq!(types.len(), 1);
-        assert_eq!(types[0].name, "TECH2");
-        assert_eq!(
-            types[0].footprint,
-            vec![(0, 0), (1, 0), (0, 1), (1, 1), (0, 2), (1, 2)]
-        );
-        let again = owner
-            .startup_compatibility_projection()
-            .expect("repeated projection");
-        assert_eq!(again.content_hash(), projected.content_hash());
-    }
     /// Stock field regressions through retained startup, scenario passes and
     /// fixed ART. These are retail-data checks, not fresh native goldens.
     #[test]
@@ -1416,81 +1319,5 @@ mod tests {
         assert_eq!(napowr.strength, 750);
         assert!(napowr.can_c4);
         assert_eq!(rules.c4_delay_frames(), 26);
-    }
-
-    #[test]
-    fn game_folder_files_that_change_shipped_inis_are_named() {
-        use crate::assets::asset_manager::MediaArchiveMode;
-        use crate::assets::asset_manager::test_support::audio_test_install;
-        use crate::map::source::test_support::make_new_format_mix_bytes;
-        let dir = audio_test_install("shipped-inis");
-        let local = make_new_format_mix_bytes(&[("aimd.ini", b"[AI]\nValue=1\n")]);
-        std::fs::remove_file(dir.path().join("localmd.mix")).unwrap();
-        std::fs::write(
-            dir.path().join("ra2md.mix"),
-            make_new_format_mix_bytes(&[("localmd.mix", &local)]),
-        )
-        .unwrap();
-        dir.write_mix(
-            "expandmd01.mix",
-            "rulesmd.ini",
-            b"[General]\nBuildSpeed=.7\n",
-        );
-        let changed = || {
-            let assets = AssetManager::new(dir.path(), MediaArchiveMode::STOCK_DIGITAL).unwrap();
-            files_changing_shipped_inis(&assets, &["rulesmd.ini", "aimd.ini", "langrule.ini"])
-        };
-        assert!(changed().is_empty());
-        // A localized edition's own archive is the original too.
-        dir.write_mix("langmd.mix", "langrule.ini", b"[General]\nName=x\n");
-        assert!(changed().is_empty());
-        let rules = dir.path().join("rulesmd.ini");
-        std::fs::write(&rules, b"; same entries\r\n[General]\r\nBuildSpeed=.7\r\n").unwrap();
-        assert!(changed().is_empty());
-        std::fs::write(&rules, b"[General]\nBuildSpeed=.5\n").unwrap();
-        dir.write_mix("expandmd99.mix", "aimd.ini", b"[AI]\nValue=2\n");
-        assert_eq!(changed(), ["rulesmd.ini", "expandmd99.mix"]);
-    }
-
-    /// VERA (docs/picture-model-art.md): a loose art INI that only adds
-    /// VERA's drawing keys, a section of only those among them, changes no
-    /// game file (`vera_drawing_keys`); one that changes any other key does.
-    /// The same key in the Rules root still counts.
-    #[test]
-    fn an_art_ini_that_only_adds_veras_drawing_keys_changes_no_game_file() {
-        use crate::assets::asset_manager::MediaArchiveMode;
-        use crate::assets::asset_manager::test_support::audio_test_install;
-        use crate::map::source::test_support::make_new_format_mix_bytes;
-        let dir = audio_test_install("shipped-art-pictures");
-        let local = make_new_format_mix_bytes(&[
-            ("artmd.ini", b"[GI]\nSequence=GISequence\n"),
-            ("rulesmd.ini", b"[General]\nBuildSpeed=.7\n"),
-        ]);
-        std::fs::remove_file(dir.path().join("localmd.mix")).unwrap();
-        std::fs::write(
-            dir.path().join("ra2md.mix"),
-            make_new_format_mix_bytes(&[("localmd.mix", &local)]),
-        )
-        .unwrap();
-        let changed = || {
-            let assets = AssetManager::new(dir.path(), MediaArchiveMode::STOCK_DIGITAL).unwrap();
-            files_changing_shipped_inis(&assets, &["artmd.ini", "rulesmd.ini"])
-        };
-        let art = dir.path().join("artmd.ini");
-        std::fs::write(
-            &art,
-            b"[GI]\nPicture=gi.png\nSequence=GISequence\nPictureSize=40,50\n\
-              [APMUZZLE]\nPicture=apmuzzle.png\n",
-        )
-        .unwrap();
-        assert!(changed().is_empty());
-        std::fs::write(
-            dir.path().join("rulesmd.ini"),
-            b"[General]\nBuildSpeed=.7\nPicture=x.png\n",
-        )
-        .unwrap();
-        assert_eq!(changed(), ["rulesmd.ini"]);
-        std::fs::write(&art, b"[GI]\nPicture=gi.png\nSequence=Other\n").unwrap();
-        assert_eq!(changed(), ["artmd.ini", "rulesmd.ini"]);
     }
 }

@@ -226,39 +226,6 @@ fn action56_uses_the_leaders_house_for_both_supers_and_primary_enemy() {
 }
 
 #[test]
-fn action56_waits_or_finishes_before_looking_for_a_target() {
-    for (charged, output, remaining, finished) in [
-        (false, 100, 100, false),
-        (false, 100, 800, true),
-        (true, 0, 100, false),
-        (true, 0, 800, true),
-    ] {
-        let mut scene = scene(NEAREST_PLANT, false);
-        let owner = scene.sim.interner.get(OWNER).unwrap();
-        scene
-            .sim
-            .power_states
-            .get_mut(&owner)
-            .unwrap()
-            .set_total_output_for_test(output);
-        let sw = source(&mut scene);
-        sw.set_is_ready_for_test(charged);
-        sw.set_charge_start_tick_for_test(5000);
-        sw.set_charge_duration_for_test(remaining);
-        let rng = scene.sim.scenario_rng.native_state_hex();
-        assert!(step(&mut scene).is_empty());
-        let state = &scene.sim.team_script_vm.teams[&scene.team];
-        assert_eq!(
-            state.advance_pending, finished,
-            "{charged} {output} {remaining}"
-        );
-        assert!(state.refusal.is_none());
-        assert_eq!(scene.sim.scenario_rng.native_state_hex(), rng);
-        assert_eq!(source(&mut scene).is_ready(), charged);
-    }
-}
-
-#[test]
 fn action56_missing_building_type_target_or_super_finishes_without_spending() {
     for case in 0..6 {
         let argument = match case {

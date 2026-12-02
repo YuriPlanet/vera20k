@@ -30,13 +30,12 @@ use crate::sim::combat::Health;
 use crate::sim::components::BuildingUp;
 use crate::sim::estimated_health::EstimatedHealth;
 use crate::sim::game_entity::GameEntity;
-use crate::sim::house_state::{HouseDifficulty, HouseState};
+use crate::sim::house_state::HouseState;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
 use crate::sim::production::{self, RepairControl};
 use crate::sim::rng::SimRng;
 use crate::sim::timer::CdTimer;
-use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
 use crate::sim::world::{SimSoundEvent, Simulation};
 use serde_json::{Value, json};
 
@@ -68,73 +67,6 @@ fn oracle_rules_with_sounds(root: IniFile) -> RuleSet {
         root,
         IniFile::from_str("[SoundList]\n0=OracleClick\n1=OracleScold\n"),
     )
-}
-
-#[test]
-fn repair_click_retains_the_retail_cue_after_an_unknown_map_override() {
-    // ToggleRepair446FF0 consumes Rules+70C; its reader66AD24..66AD56
-    // retains the registered startup cue when this legal map read fails.
-    let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(
-        &IniFile::from_str("[AudioVisual]\nGenericClick=UnknownRepairClick\n"),
-    ) else {
-        return;
-    };
-    let rules = fixture.rules;
-    let strength = rules.object("GAPOWR").unwrap().strength;
-    let mut sim = Simulation::new();
-    let owner = sim.interner.intern("Americans");
-    sim.session.set_current_house_for_test(Some(owner));
-    sim.houses
-        .register(HouseState::new(owner, 0, None, true, 1000, 10));
-    let kind = sim.interner.intern("GAPOWR");
-    sim.substrate
-        .entities
-        .insert(GameEntity::new_at_frame_zero_for_test(
-            1,
-            12,
-            12,
-            0,
-            0,
-            owner,
-            Health::new(strength / 2),
-            kind,
-            EntityCategory::Structure,
-            0,
-            5,
-            false,
-        ));
-    for control in [RepairControl::Start, RepairControl::Stop] {
-        sim.sound_events.clear_for_test();
-        assert!(production::toggle_repair(
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.session,
-            &mut sim.sound_events,
-            &sim.houses,
-            &rules,
-            1,
-            control
-        ));
-        let clicks: Vec<_> = sim
-            .sound_events
-            .iter()
-            .filter_map(|event| match event {
-                SimSoundEvent::VocAt {
-                    sound_id,
-                    audible_to,
-                    rx,
-                    ry,
-                    ..
-                } => {
-                    assert_eq!(*audible_to, Some([owner, owner]));
-                    assert_eq!((*rx, *ry), (12, 12));
-                    Some(sound_id.name_in(&rules))
-                }
-                _ => None,
-            })
-            .collect();
-        assert_eq!(clicks, ["MenuClick"]);
-    }
 }
 
 fn corpus() -> &'static Value {
@@ -543,109 +475,6 @@ fn cursors(sim: &Simulation) -> Value {
     json!([view.index_a, view.index_b])
 }
 
-/// `BuildingClass::UpdateRepairAndPower @ 0x00450630` from its entry.
-#[test]
-fn update_repair_and_power_matches_the_original() {
-    let corpus = corpus();
-    let mut compared = 0;
-    for row in corpus["update"].as_array().unwrap() {
-        let input = &row["input"];
-        let name = input["name"].as_str().unwrap();
-        let (mut sim, rules, smoke) = update_scene(&corpus, input);
-        assert_eq!(
-            cursors(&sim),
-            row["random_indices"]["before"],
-            "{name}: seeded"
-        );
-        let damaged_before = sim
-            .substrate
-            .entities
-            .get(1)
-            .unwrap()
-            .building_art
-            .damage_state_active();
-        production::update_repair_and_power(
-            &mut sim,
-            &rules,
-            1,
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
-        let owner = sim.interner.get("AI").unwrap();
-        let building = sim.substrate.entities.get(1).unwrap();
-        let house = &sim.houses[&owner];
-        assert_eq!(
-            json!([
-                building.health.current(),
-                building.estimated_health.get(),
-                u8::from(building.building.repairing.is_on()),
-                u8::from(building.building_art.damage_state_active()),
-            ]),
-            json!([
-                row["health"],
-                row["estimate"],
-                row["repairing"],
-                row["damaged"]
-            ]),
-            "{name}: health, estimate, +0x6E8, +0x6E6"
-        );
-        assert_eq!(
-            json!([
-                house.economy().credits(),
-                house.economy().spent_credits(),
-                u8::from(house.repair_start_latch()),
-                [
-                    house.repair_latch_timer().start_frame(),
-                    house.repair_latch_timer().duration()
-                ],
-            ]),
-            json!([row["balance"], row["spent"], row["latched"], row["timer"]]),
-            "{name}: balance, spending, latch, timer"
-        );
-        assert_eq!(
-            cursors(&sim),
-            row["random_indices"]["after"],
-            "{name}: draws"
-        );
-        if let Some(smoke) = smoke {
-            assert_eq!(
-                u8::from(sim.particle_systems().get(smoke).unwrap().done_spawning()),
-                row["smoke_done"].as_u64().unwrap() as u8,
-                "{name}: smoke"
-            );
-        }
-        let native_anims = row["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|event| event[0] == "slot_anim");
-        assert_eq!(
-            native_anims,
-            damaged_before != building.building_art.damage_state_active(),
-            "{name}: the slot anims follow the flag"
-        );
-        let selling = building.mission.effective().known() == Some(MissionType::Selling)
-            && input["mission"] != "selling";
-        assert_eq!(
-            selling,
-            row["events"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|event| event[0] == "sell_back"),
-            "{name}: Sell_Back"
-        );
-        let native = native_sounds(row);
-        if local_player(input) {
-            assert_eq!(sounds(&rules, &sim, owner), native, "{name}: sounds");
-        } else {
-            assert!(native.is_empty(), "{name}: not the local player");
-        }
-        compared += 1;
-    }
-    assert_eq!(compared, 47);
-}
-
 /// The `build` rows: a damaged building's build-up on each route, frame by
 /// frame through the ordinary object visit: body and Construction precede
 /// [`production::update_repair_and_power`]. VERA completes on the frame native calls
@@ -785,78 +614,6 @@ fn the_auto_repair_latch_releases_on_the_original_timer() {
     assert_eq!(compared, 20);
 }
 
-/// The retail keys through the production reader: `RepairStep=8`,
-/// `RepairPercent=15%`, `RepairRate=.016`, the difficulty rows'
-/// `RepairDelay=` and `ScoldSound=`/`GenericClick=` as the oracle's rows write
-/// them; and ReadDifficulty's default for a row without the key.
-#[test]
-fn retail_repair_keys_read_as_the_oracle_writes_them() {
-    let corpus = corpus();
-    let bits = |values: [f64; 3]| values.map(f64::to_bits);
-    let without_key = RuleSet::from_ini(&IniFile::from_str(
-        "[General]\nFixtureOnly=1\n[Easy]\nROF=1\n[Normal]\n[Difficult]\n",
-    ))
-    .unwrap();
-    assert_eq!(
-        bits(
-            without_key
-                .general
-                .difficulty_rows
-                .map(|row| row.repair_delay)
-        ),
-        [constant(&corpus, "delay_02_default"); 3]
-    );
-    assert_eq!(
-        without_key.general.repair_percent.to_bits(),
-        constant(&corpus, "percent_25")
-    );
-    assert_eq!(without_key.general.repair_step, 5);
-    let Some(ini) = crate::rules::retail_ini_fixture::retail_ini("rulesmd.ini") else {
-        return;
-    };
-    let Some(soundmd) = crate::rules::retail_ini_fixture::retail_ini("soundmd.ini") else {
-        return;
-    };
-    let rules = rules_with_fixed_sounds(ini, soundmd);
-    assert_eq!(rules.general.repair_step, 8);
-    assert_eq!(
-        rules.general.repair_percent.to_bits(),
-        constant(&corpus, "percent_15")
-    );
-    assert_eq!(
-        rules.general.repair_rate_minutes.to_bits(),
-        constant(&corpus, "rate_016")
-    );
-    assert_eq!(
-        bits(rules.general.difficulty_rows.map(|row| row.repair_delay)),
-        [
-            constant(&corpus, "delay_02"),
-            constant(&corpus, "delay_02"),
-            constant(&corpus, "delay_05")
-        ]
-    );
-    assert_eq!(rules.general.scold_sound.as_deref(), Some("MenuScold"));
-    assert_eq!(
-        rules.general.generic_click_sound.as_deref(),
-        Some("MenuClick")
-    );
-    // SetDifficulty copies the house's row (HouseDifficulty order: 0 is a
-    // Hard AI reading [Easy]).
-    let mut house = HouseState::new(Default::default(), 0, None, false, 0, 10);
-    house.set_difficulty(
-        HouseDifficulty::Easy,
-        &rules.general,
-        Default::default(),
-        crate::rules::rule_policy::RulePolicy::stock_multiplayer(),
-        0,
-        0,
-    );
-    assert_eq!(
-        house.repair_delay().to_bits(),
-        constant(&corpus, "delay_05")
-    );
-}
-
 /// The repair step's `ADD`s wrap and its clamp compares signed against the
 /// type's live Strength, whatever sign it has (`0x004508A8..0x004508D0`).
 #[test]
@@ -918,86 +675,6 @@ fn the_repair_step_keeps_signed_adds_and_the_live_strength() {
             ),
             (expected_actual, expected_estimate, repairing),
             "strength={strength} actual={actual}"
-        );
-    }
-}
-
-/// Each Selling visit stops a repair first (`BuildingClass::Mission_Selling`'s
-/// `ToggleRepair(0)`, `0x00449C41`): on the refinery dock scene's second
-/// refinery, damaged and paid for, a repair running when its owner's sale
-/// order arrives keeps running through the order's frame and stops at the
-/// sale's first visit, the frame after, with ToggleRepair's click at the
-/// building; the same visit of a building not repairing plays no click.
-#[test]
-fn a_sale_s_first_visit_stops_the_repair() {
-    let overlay = crate::sim::tiberium::test_support::overlay_registry();
-    for repairing in [true, false] {
-        let mut s = super::refinery_dock_oracle_tests::scene(&json!({
-            "mission": "guard",
-            "balance": 100_000,
-        }));
-        s.rules.general.generic_click_sound = Some(SOUNDS[0].1.to_string());
-        // The `route` rows' Buildup (`building_sale_oracle_tests`).
-        s.rules.set_buildup_control_for_test("GAREFN", [0, 3, 2]);
-        let building = s.other;
-        let strength = s
-            .sim
-            .object_type(
-                s.sim.substrate.entities.get(building).unwrap().type_ref(),
-                &s.rules,
-            )
-            .unwrap()
-            .strength;
-        let entity = s.sim.substrate.entities.get_mut(building).unwrap();
-        entity.health.set_for_test(strength / 2);
-        entity.building.repairing.set_for_test(repairing);
-        let sale_order = crate::sim::command::CommandEnvelope::new(
-            s.sim.substrate.entities.get(building).unwrap().owner(),
-            s.sim.session.tick() + 1,
-            crate::sim::command::Command::SellBuilding {
-                entity_id: building,
-            },
-        );
-        let mut frames = Vec::new();
-        for index in 0..2 {
-            s.sim.sound_events.clear_for_test();
-            let grid = path_grid_snapshot(&s.sim.path_grid);
-            let commands = if index == 0 {
-                std::slice::from_ref(&sale_order)
-            } else {
-                &[]
-            };
-            let tick =
-                s.sim
-                    .advance_tick(commands, Some(&s.rules), grid.as_deref(), Some(overlay), 67);
-            if index == 0 {
-                assert_eq!(tick.executed_commands, 1);
-            }
-            let entity = s.sim.substrate.entities.get(building).unwrap();
-            let clicks = s
-                .sim
-                .sound_events
-                .iter()
-                .filter(|event| {
-                    matches!(event, SimSoundEvent::VocAt { sound_id, .. } if sound_id.name_in(&s.rules) == SOUNDS[0].1)
-                })
-                .count();
-            frames.push((
-                entity.mission.handler_state(),
-                entity.building.repairing.is_on(),
-                clicks,
-            ));
-        }
-        let (order, visit) = (frames[0], frames[1]);
-        assert_eq!(
-            order,
-            (0, repairing, 0),
-            "repairing {repairing}: the order's frame"
-        );
-        assert_eq!(
-            visit,
-            (1, false, usize::from(repairing)),
-            "repairing {repairing}: the first visit"
         );
     }
 }

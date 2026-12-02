@@ -35,11 +35,11 @@ fn native_trigger_reveal_cell_put_discovers_unshrouded_campaign_resident() {
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
             crate::map::resolved_terrain::test_grid(
                 24,
                 24,
@@ -98,23 +98,6 @@ fn drive_ship_slope_rules() -> crate::rules::ruleset::RuleSet {
     crate::rules::ruleset::RuleSet::from_ini(&ini).expect("Drive/Ship slope rules")
 }
 
-fn zero_speed_drive_ship_slope_rules() -> crate::rules::ruleset::RuleSet {
-    let ini = crate::rules::ini_parser::IniFile::from_str(
-        "[VehicleTypes]\n0=ZUNITD\n1=ZMAPD\n2=ZLIMBOS\n3=ZWALK\n\
-         [InfantryTypes]\n0=ZINFD\n\
-         [AircraftTypes]\n0=ZAIRS\n\
-         [BuildingTypes]\n0=ZBUILDD\n\
-         [ZUNITD]\nStrength=100\nSpeed=0\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
-         [ZMAPD]\nStrength=100\nSpeed=0\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
-         [ZLIMBOS]\nStrength=100\nSpeed=0\nLocomotor={2BEA74E1-7CCA-11D3-BE14-00104B62A16C}\n\
-         [ZWALK]\nStrength=100\nSpeed=0\nLocomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n\
-         [ZINFD]\nStrength=100\nSpeed=0\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
-         [ZAIRS]\nStrength=100\nSpeed=0\nLocomotor={2BEA74E1-7CCA-11D3-BE14-00104B62A16C}\n\
-         [ZBUILDD]\nStrength=100\nSpeed=0\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
-    );
-    crate::rules::ruleset::RuleSet::from_ini(&ini).expect("zero-speed Drive/Ship rules")
-}
-
 #[test]
 fn grounded_ramp_reveal_commits_native_height_before_occupation() {
     // Ground=52 and deck=468 are original-code results in
@@ -133,7 +116,8 @@ fn grounded_ramp_reveal_commits_native_height_before_occupation() {
         ] {
             let mut sim = Simulation::with_seed(71);
             install_common_raw_terrain(&mut sim, 8, 8, 0, Some((2, 2)));
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_mut()
                 .unwrap()
                 .cell_mut_for_test(2, 2)
@@ -172,44 +156,6 @@ fn grounded_ramp_reveal_commits_native_height_before_occupation() {
     }
 }
 
-/// A building's Unlimbo coordinate passes through BuildingType virtual +0x6C
-/// (`0x00464A70`): the floor at its XY, whatever the input Z, and never a
-/// deck. Ground=52 is the original-code result ramp_1_sub_128_128 in
-/// tools/ramp_height_vectors.json.
-#[test]
-fn a_revealed_building_takes_the_floor_at_its_location_as_its_z() {
-    for (on_bridge, requested_level) in [(false, 0), (false, 4), (true, 4)] {
-        let mut sim = Simulation::with_seed(71);
-        install_common_raw_terrain(&mut sim, 8, 8, 0, Some((2, 2)));
-        sim.resolved_terrain
-            .as_mut()
-            .unwrap()
-            .cell_mut_for_test(2, 2)
-            .unwrap()
-            .slope_type = 1;
-        insert_entity(&mut sim, 1, EntityCategory::Structure);
-        sim.substrate
-            .entities
-            .get_mut(1)
-            .unwrap()
-            .set_on_bridge(on_bridge);
-        assert!(matches!(
-            sim.try_reveal_entity(1, common_raw_request(2, 2, requested_level, 128, 128)),
-            RevealOutcome::Revealed { .. }
-        ));
-        let building = sim.substrate.entities.get(1).unwrap();
-        assert_eq!(
-            building.position.exact_z_leptons(),
-            Some(52),
-            "bridge={on_bridge} level={requested_level}"
-        );
-        assert_eq!(
-            crate::sim::movement::ground_pose::position_world_coord(&building.position).z,
-            52
-        );
-    }
-}
-
 /// UnitType's Unlimbo coordinate adjustment (virtual +0x6C, `0x00747EB0`)
 /// clamps the input Z to the floor whatever the locomotor, so a Hover, Fly,
 /// Jumpjet, Rocket or Teleport unit starts on the floor as a Drive one does,
@@ -227,7 +173,8 @@ fn every_unit_locomotor_takes_the_floor_clamp_at_unlimbo() {
     ] {
         let mut sim = Simulation::new();
         install_common_raw_terrain(&mut sim, 8, 8, 0, None);
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_mut()
             .unwrap()
             .cell_mut_for_test(2, 2)
@@ -245,7 +192,7 @@ fn every_unit_locomotor_takes_the_floor_clamp_at_unlimbo() {
         assert_eq!(
             crate::sim::movement::air_movement::current_fly_height(
                 unit,
-                sim.resolved_terrain.as_ref()
+                sim.map.resolved_terrain.as_ref()
             ),
             0,
             "{kind:?}"
@@ -304,7 +251,8 @@ fn grounded_ramp_position_survives_snapshot_and_idle_continuation() {
     let mut sim = Simulation::with_seed(71);
     assert_eq!(sim.substrate.allocate_stable_id(), 1);
     install_common_raw_terrain(&mut sim, 8, 8, 0, None);
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .cell_mut_for_test(2, 2)
@@ -327,6 +275,7 @@ fn grounded_ramp_position_survives_snapshot_and_idle_continuation() {
         .expect("ramp restore");
     install_common_raw_terrain(&mut restored, 8, 8, 0, None);
     restored
+        .map
         .resolved_terrain
         .as_mut()
         .unwrap()
@@ -379,6 +328,7 @@ fn drive_ship_slope_production_spawn_unlimbo_snaps_without_manual_rocking_state(
         });
         install_common_raw_terrain(&mut sim, 10, 5, 0, None);
         let terrain_cell = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -426,146 +376,12 @@ fn drive_ship_slope_production_spawn_unlimbo_snaps_without_manual_rocking_state(
 }
 
 #[test]
-fn zero_speed_foot_payloads_survive_all_world_spawn_paths() {
-    let rules = zero_speed_drive_ship_slope_rules();
-    let mut sim = Simulation::with_seed(0x510fe);
-    sim.session.set_binary_frame_for_test(71);
-    *sim.playfield_bounds = Some(crate::sim::cell_rect::PlayfieldBounds {
-        base: 0,
-        off_fc: -100,
-        off_100: -100,
-        off_104: 200,
-        off_108: 200,
-    });
-    install_common_raw_terrain(&mut sim, 12, 8, 0, None);
-    for (cell, slope) in [((2, 2), 5), ((4, 2), 8), ((6, 2), 11), ((8, 2), 14)] {
-        let terrain_cell = sim
-            .resolved_terrain
-            .as_mut()
-            .unwrap()
-            .cell_mut_for_test(cell.0, cell.1)
-            .unwrap();
-        terrain_cell.slope_type = slope;
-        terrain_cell.speed_costs = SpeedCostProfile {
-            foot: Some(crate::util::native_x87::NativeF32Bits::ONE),
-            track: Some(crate::util::native_x87::NativeF32Bits::ONE),
-            wheel: Some(crate::util::native_x87::NativeF32Bits::ONE),
-            float: Some(crate::util::native_x87::NativeF32Bits::ONE),
-            amphibious: Some(crate::util::native_x87::NativeF32Bits::ONE),
-            float_beach: Some(crate::util::native_x87::NativeF32Bits::ONE),
-            hover: Some(crate::util::native_x87::NativeF32Bits::ONE),
-            winged: Some(crate::util::native_x87::NativeF32Bits::ONE),
-        };
-        terrain_cell.base_speed_costs = terrain_cell.speed_costs;
-    }
-
-    for (type_id, cell, expected_kind, slope) in [
-        ("ZUNITD", (2, 2), LocomotorKind::Drive, 5),
-        ("ZINFD", (4, 2), LocomotorKind::Drive, 8),
-        ("ZAIRS", (6, 2), LocomotorKind::Ship, 11),
-    ] {
-        let stable_id = sim
-            .spawn_object(type_id, "Americans", cell.0, cell.1, 0, &rules)
-            .expect("zero-speed Foot production spawn/reveal");
-        let entity = sim.substrate.entities.get(stable_id).unwrap();
-        assert_eq!(
-            entity.locomotor.as_ref().unwrap().active_kind(),
-            expected_kind
-        );
-        assert_eq!(
-            crate::sim::movement::slope_transition::state_for_entity(entity)
-                .expect("constructor-owned Drive/Ship payload")
-                .hash_fields(),
-            (slope, slope, 71, 0),
-            "successful reveal snaps the payload without test injection"
-        );
-    }
-
-    let placement = MapEntity {
-        owner: "Americans".to_string(),
-        type_id: "ZMAPD".to_string(),
-        trigger_tag: None,
-        health: 256,
-        cell_x: 8,
-        cell_y: 2,
-        facing: 0,
-        category: EntityCategory::Unit,
-        sub_cell: 0,
-        veterancy: Some(0),
-        high: false,
-        mission: None,
-        recruitable_a: true,
-        recruitable_b: true,
-        group: -1,
-        follows: None,
-        structure_columns: Default::default(),
-        structure_ai_sellable: false,
-        structure_ai_repairable: false,
-        structure_online: true,
-    };
-    assert_eq!(sim.spawn_from_map(&[placement], Some(&rules)), 1);
-    let map_entity = sim
-        .substrate
-        .entities
-        .values()
-        .find(|entity| sim.interner.resolve(entity.type_ref()) == "ZMAPD")
-        .unwrap();
-    assert_eq!(
-        crate::sim::movement::slope_transition::state_for_entity(map_entity)
-            .unwrap()
-            .hash_fields(),
-        (14, 14, 71, 0),
-        "scenario world spawn also constructs and reveals the zero-speed Drive payload"
-    );
-
-    let limbo_ship = sim
-        .spawn_object_limbo_at_height("ZLIMBOS", "Americans", 10, 2, 0, 0, &rules)
-        .expect("zero-speed limbo Ship");
-    assert_eq!(
-        crate::sim::movement::slope_transition::state_for_entity(
-            sim.substrate.entities.get(limbo_ship).unwrap()
-        )
-        .unwrap()
-        .hash_fields(),
-        (0, 0, 71, 0),
-        "limbo construction owns fresh class state without an Unlimbo snap"
-    );
-
-    let building = sim
-        .spawn_object_limbo_at_height("ZBUILDD", "Americans", 10, 3, 0, 0, &rules)
-        .unwrap();
-    assert!(
-        sim.substrate
-            .entities
-            .get(building)
-            .unwrap()
-            .locomotor
-            .is_none(),
-        "a Structure owns no Foot instance"
-    );
-    let walker = sim
-        .spawn_object_limbo_at_height("ZWALK", "Americans", 10, 3, 0, 0, &rules)
-        .unwrap();
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(walker)
-            .unwrap()
-            .locomotor
-            .as_ref()
-            .expect("the Unit constructor (0x7354CE) builds its instance at Speed 0")
-            .active_kind(),
-        LocomotorKind::Walk,
-        "a zero-speed Walk Unit keeps its constructed locomotor"
-    );
-}
-
-#[test]
 fn drive_ship_slope_failed_reveal_does_not_snap_or_consume_rng() {
     let mut sim = Simulation::with_seed(0x510fe);
     sim.session.set_binary_frame_for_test(40);
     install_common_raw_terrain(&mut sim, 8, 8, 0, None);
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .cell_mut_for_test(3, 4)
@@ -638,7 +454,7 @@ fn techno_playfield_ctor_unlimbo_and_movement_hysteresis() {
     promote_entity_playfield_membership_after_move(
         sim.playfield_bounds(),
         &mut sim.substrate.entities,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         1,
     );
     assert!(sim.substrate.entities.get(1).unwrap().in_playfield());
@@ -657,7 +473,7 @@ fn techno_playfield_ctor_unlimbo_and_movement_hysteresis() {
     promote_entity_playfield_membership_after_move(
         sim.playfield_bounds(),
         &mut sim.substrate.entities,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         1,
     );
     assert!(

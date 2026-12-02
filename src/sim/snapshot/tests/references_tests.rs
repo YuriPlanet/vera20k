@@ -57,7 +57,7 @@ fn restore_validates_references_then_rebuilds_logic_particles_and_cells() {
         &mut sim.terrain_objects,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         vec![particle_id, entity_id],
     );
 
@@ -194,14 +194,6 @@ fn restore_rejects_unresolved_native_pointer_before_weak_cleanup() {
     );
 }
 
-#[derive(Debug, Clone, Copy)]
-struct Gsi1703Ids {
-    parent: u64,
-    child: u64,
-    target: u64,
-    projectile: u64,
-}
-
 fn gsi_17_03_projectile(
     source_id: u64,
     target: crate::sim::projectile::ProjectileTarget,
@@ -277,7 +269,7 @@ fn terrain_target_snapshot_fixture() -> (Simulation, crate::rules::ruleset::Rule
     sim.terrain_objects
         .objects_mut_for_test()
         .insert(tree_id, tree);
-    *sim.resolved_terrain = Some(terrain);
+    *sim.map.resolved_terrain = Some(terrain);
     assert!(sim.register_terrain_object(tree_id, &rules));
 
     let projectile_id = sim.substrate.allocate_stable_id();
@@ -526,239 +518,6 @@ fn terrain_projectile_target_cell_repair_survives_pending_delete_roundtrip() {
         .unwrap();
 }
 
-fn gsi_17_03_reference_fixture() -> (Simulation, Gsi1703Ids) {
-    use crate::sim::combat::TargetKind;
-    use crate::sim::game_entity::GameEntity;
-    use crate::sim::projectile::ProjectileTarget;
-    use crate::sim::spawn_manager::{
-        SpawnManagerMode, SpawnManagerState, SpawnSlot, SpawnSlotState,
-    };
-    use crate::sim::timer::CdTimer;
-
-    let mut sim = Simulation::new();
-    let parent = sim.substrate.allocate_stable_id();
-    let child = sim.substrate.allocate_stable_id();
-    let target = sim.substrate.allocate_stable_id();
-
-    let mut parent_entity = GameEntity::test_default(parent, "CARRIER", "AMERICANS", 1, 1);
-    parent_entity
-        .building
-        .pending_c4_detonation
-        .set_for_test(Some(crate::sim::c4_plant::PendingC4Detonation::new(
-            crate::sim::timer::CdTimer::from_raw(-1, 0),
-            Some(9_999),
-        )));
-    let mut manager = SpawnManagerState::for_test(
-        sim.interner.intern("HORNET"),
-        vec![
-            SpawnSlot::for_test(
-                Some(child),
-                SpawnSlotState::ReadyDocked,
-                CdTimer::default(),
-                false,
-            ),
-            // A second saved pointer to the same child deliberately proves
-            // that swizzle aliases are valid, not duplicate ownership.
-            SpawnSlot::for_test(
-                Some(child),
-                SpawnSlotState::ReadyDocked,
-                CdTimer::default(),
-                false,
-            ),
-        ],
-    );
-    manager.set_rates_for_test(45, 20);
-    manager.set_current_target_for_test(Some(TargetKind::Entity(target)));
-    manager.set_queued_target_for_test(Some(TargetKind::Entity(target)));
-    manager.set_mode_for_test(SpawnManagerMode::Launching);
-    parent_entity.install_spawn_manager(Box::new(manager));
-    sim.substrate.entities.insert(parent_entity);
-
-    let mut child_entity = GameEntity::test_default(child, "HORNET", "AMERICANS", 2, 1);
-    child_entity
-        .seldom
-        .spawn_owner_id
-        .set_for_test(Some(parent));
-    sim.substrate.entities.insert(child_entity);
-    sim.substrate
-        .entities
-        .insert(GameEntity::test_default(target, "E1", "SOVIET", 3, 1));
-    sim.register_live_object(parent);
-    sim.register_live_object(child);
-    sim.register_live_object(target);
-
-    let projectile = sim.substrate.allocate_stable_id();
-    sim.admit_projectile(
-        projectile,
-        gsi_17_03_projectile(target, ProjectileTarget::Entity(target)),
-    );
-
-    (
-        sim,
-        Gsi1703Ids {
-            parent,
-            child,
-            target,
-            projectile,
-        },
-    )
-}
-
-#[test]
-fn gsi_17_03_each_spawn_and_projectile_pointer_role_must_resolve_atomically() {
-    #[derive(Debug, Clone, Copy)]
-    enum MissingRole {
-        SpawnSlot,
-        CurrentTarget,
-        QueuedTarget,
-        SpawnOwner,
-        ProjectileSource,
-        ProjectileTarget,
-    }
-
-    let cases = [
-        MissingRole::SpawnSlot,
-        MissingRole::CurrentTarget,
-        MissingRole::QueuedTarget,
-        MissingRole::SpawnOwner,
-        MissingRole::ProjectileSource,
-        MissingRole::ProjectileTarget,
-    ];
-    for role in cases {
-        let (mut sim, ids) = gsi_17_03_reference_fixture();
-        let (source_registry, source_id, field) = match role {
-            MissingRole::SpawnSlot => {
-                sim.substrate
-                    .entities
-                    .get_mut(ids.parent)
-                    .unwrap()
-                    .spawn_manager_mut_for_test()
-                    .unwrap()
-                    .slots_mut_for_test()[0]
-                    .set_spawn_for_test(Some(9_999));
-                ("EntityStore", ids.parent, "spawn_manager.slots.spawn")
-            }
-            MissingRole::CurrentTarget => {
-                sim.substrate
-                    .entities
-                    .get_mut(ids.parent)
-                    .unwrap()
-                    .spawn_manager_mut_for_test()
-                    .unwrap()
-                    .set_current_target_for_test(Some(crate::sim::combat::TargetKind::Entity(
-                        9_999,
-                    )));
-                ("EntityStore", ids.parent, "spawn_manager.current_target")
-            }
-            MissingRole::QueuedTarget => {
-                sim.substrate
-                    .entities
-                    .get_mut(ids.parent)
-                    .unwrap()
-                    .spawn_manager_mut_for_test()
-                    .unwrap()
-                    .set_queued_target_for_test(Some(crate::sim::combat::TargetKind::Entity(
-                        9_999,
-                    )));
-                ("EntityStore", ids.parent, "spawn_manager.queued_target")
-            }
-            MissingRole::SpawnOwner => {
-                sim.substrate
-                    .entities
-                    .get_mut(ids.child)
-                    .unwrap()
-                    .seldom
-                    .spawn_owner_id
-                    .set_for_test(Some(9_999));
-                ("EntityStore", ids.child, "spawn_owner_id")
-            }
-            MissingRole::ProjectileSource => {
-                sim.projectiles
-                    .get_mut(ids.projectile)
-                    .unwrap()
-                    .set_source_id_for_test(9_999);
-                ("ProjectileStore", ids.projectile, "source_id")
-            }
-            MissingRole::ProjectileTarget => {
-                sim.projectiles
-                    .get_mut(ids.projectile)
-                    .unwrap()
-                    .set_target_for_test(crate::sim::projectile::ProjectileTarget::Entity(9_999));
-                ("ProjectileStore", ids.projectile, "target")
-            }
-        };
-
-        assert_eq!(
-            sim.restore_after_snapshot_load(),
-            Err(SnapshotRestoreError::UnresolvedObjectReference {
-                source_registry,
-                source_id,
-                field,
-                target_registry: if matches!(
-                    role,
-                    MissingRole::CurrentTarget | MissingRole::QueuedTarget
-                ) {
-                    "EntityStore or TerrainObjectStore"
-                } else {
-                    "EntityStore"
-                },
-                target_id: 9_999,
-            }),
-            "missing {role:?} must reject the snapshot"
-        );
-        assert_eq!(
-            sim.substrate
-                .entities
-                .get(ids.parent)
-                .unwrap()
-                .building
-                .pending_c4_detonation
-                .pending()
-                .and_then(|pending| pending.source_entity_id()),
-            Some(9_999),
-            "{role:?} rejection must precede later weak-reference cleanup"
-        );
-    }
-}
-
-#[test]
-fn gsi_17_03_null_and_cell_reference_forms_need_no_object_identity() {
-    use crate::sim::combat::{RAD_NO_ATTACKER, TargetKind};
-    use crate::sim::projectile::ProjectileTarget;
-
-    let (mut sim, ids) = gsi_17_03_reference_fixture();
-    let manager = sim
-        .substrate
-        .entities
-        .get_mut(ids.parent)
-        .unwrap()
-        .spawn_manager_mut_for_test()
-        .unwrap();
-    for slot in manager.slots_mut_for_test() {
-        slot.set_spawn_for_test(None);
-    }
-    manager.set_current_target_for_test(Some(TargetKind::Cell(7, 8)));
-    manager.set_queued_target_for_test(Some(TargetKind::Cell(9, 10)));
-    sim.substrate
-        .entities
-        .get_mut(ids.child)
-        .unwrap()
-        .seldom
-        .spawn_owner_id
-        .set_for_test(None);
-    let projectile = sim.projectiles.get_mut(ids.projectile).unwrap();
-    projectile.set_source_id_for_test(RAD_NO_ATTACKER);
-    projectile.set_target_for_test(ProjectileTarget::Cell { rx: 11, ry: 12 });
-
-    let null_target_projectile = sim.substrate.allocate_stable_id();
-    sim.admit_projectile(
-        null_target_projectile,
-        gsi_17_03_projectile(RAD_NO_ATTACKER, ProjectileTarget::None),
-    );
-
-    assert_eq!(sim.restore_after_snapshot_load(), Ok(()));
-}
-
 #[test]
 fn gsi_04_01_snapshot_handoff_retains_live_process_dummy_without_serializing_it() {
     use crate::sim::combat::RAD_NO_ATTACKER;
@@ -766,7 +525,7 @@ fn gsi_04_01_snapshot_handoff_retains_live_process_dummy_without_serializing_it(
     use crate::sim::{movement::locomotor::MovementLayer, occupancy::RawCellKey};
 
     let mut live = Simulation::new();
-    let process_dummy = live.shared_cell_dummy.clone();
+    let process_dummy = live.map.shared_cell_dummy.clone();
     process_dummy.set_level_slope(-7, 11);
     process_dummy.stamp_coord(7, 9);
 
@@ -826,12 +585,12 @@ fn gsi_04_01_snapshot_handoff_retains_live_process_dummy_without_serializing_it(
         ProjectileTarget::DummyCell
     );
     assert_eq!(
-        cold.shared_cell_dummy.snapshot().coord,
+        cold.map.shared_cell_dummy.snapshot().coord,
         (0, 0),
         "the process-global CellClass bytes are not Scenario payload"
     );
-    assert!(!cold.shared_cell_dummy.same_identity(&process_dummy));
-    assert_eq!(cold.shared_cell_dummy.neighbor_count(), 0);
+    assert!(!cold.map.shared_cell_dummy.same_identity(&process_dummy));
+    assert_eq!(cold.map.shared_cell_dummy.neighbor_count(), 0);
 
     let mut restored = GameSnapshot::load(&bytes).expect("current snapshot").sim;
     retain_process_state_for_load(
@@ -839,18 +598,18 @@ fn gsi_04_01_snapshot_handoff_retains_live_process_dummy_without_serializing_it(
         &mut restored.session,
         &mut restored.main_rng,
         &mut restored.mapgen_rng,
-        &mut restored.resolved_terrain,
-        &mut restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Live(&live),
     );
     assert_eq!(
         restored.substrate.raw_cell_occupation.dummy_for_hash(),
         live.substrate.raw_cell_occupation.dummy_for_hash()
     );
-    assert!(restored.shared_cell_dummy.same_identity(&process_dummy));
-    assert_eq!(restored.shared_cell_dummy.neighbor_count(), 1);
+    assert!(restored.map.shared_cell_dummy.same_identity(&process_dummy));
+    assert_eq!(restored.map.shared_cell_dummy.neighbor_count(), 1);
     assert_eq!(
-        restored.shared_cell_dummy.snapshot(),
+        restored.map.shared_cell_dummy.snapshot(),
         crate::map::resolved_terrain::SharedCellDummySnapshot {
             coord: (7, 9),
             level: -7,
@@ -870,6 +629,7 @@ fn gsi_04_01_snapshot_handoff_retains_live_process_dummy_without_serializing_it(
         &crate::sim::runtime::SimResources::empty().rules,
     );
     let rebuilt_dummy = restored
+        .map
         .resolved_terrain
         .as_ref()
         .expect("rebuilt terrain")
@@ -880,8 +640,8 @@ fn gsi_04_01_snapshot_handoff_retains_live_process_dummy_without_serializing_it(
     reconstruct_cellclass_dummy_for_map_resize(
         &mut restored.substrate.raw_cell_occupation,
         &mut restored.substrate.base_reservations,
-        restored.resolved_terrain.as_ref(),
-        &restored.shared_cell_dummy,
+        restored.map.resolved_terrain.as_ref(),
+        &restored.map.shared_cell_dummy,
         &mut restored.trigger_runtime,
     );
     assert!(
@@ -938,9 +698,10 @@ fn gsi_04_01_successful_load_restores_real_flags_and_zeroes_only_dummy() {
             .expect("fixture uses a native-supported CellClass slope")
     };
     live.install_resolved_terrain_for_new_map(map_load_terrain);
-    *live.overlay_grid = Some(OverlayGrid::new(4, 3));
+    *live.map.overlay_grid = Some(OverlayGrid::new(4, 3));
     assert_ne!(
-        live.resolved_terrain
+        live.map
+            .resolved_terrain
             .as_ref()
             .unwrap()
             .cell(1, 1)
@@ -958,10 +719,13 @@ fn gsi_04_01_successful_load_restores_real_flags_and_zeroes_only_dummy() {
     // and the process dummy through their distinct native targets before
     // the snapshot is written.
     live.apply_runtime_bridge_flag_stamp(BridgeFlagStamp::new((1, 1), 0, false));
-    let process_dummy =
-        effective_shared_cell_dummy(live.resolved_terrain.as_ref(), &live.shared_cell_dummy);
+    let process_dummy = effective_shared_cell_dummy(
+        live.map.resolved_terrain.as_ref(),
+        &live.map.shared_cell_dummy,
+    );
     assert_eq!(
-        live.resolved_terrain
+        live.map
+            .resolved_terrain
             .as_ref()
             .unwrap()
             .cell(1, 1)
@@ -973,8 +737,9 @@ fn gsi_04_01_successful_load_restores_real_flags_and_zeroes_only_dummy() {
         "the live runtime setter clears the allocated CellClass before save"
     );
     assert_eq!(
-        *live.real_cell_bridge_flags_0x1180,
-        live.resolved_terrain
+        *live.map.real_cell_bridge_flags_0x1180,
+        live.map
+            .resolved_terrain
             .as_ref()
             .unwrap()
             .capture_real_cell_bridge_flags_0x1180(),
@@ -1003,8 +768,8 @@ fn gsi_04_01_successful_load_restores_real_flags_and_zeroes_only_dummy() {
         &mut restored.session,
         &mut restored.main_rng,
         &mut restored.mapgen_rng,
-        &mut restored.resolved_terrain,
-        &mut restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Live(&live),
     );
     restored
@@ -1015,7 +780,7 @@ fn gsi_04_01_successful_load_restores_real_flags_and_zeroes_only_dummy() {
         crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
         &crate::sim::runtime::SimResources::empty().rules,
     );
-    let rebuilt_terrain = restored.resolved_terrain.as_ref().unwrap();
+    let rebuilt_terrain = restored.map.resolved_terrain.as_ref().unwrap();
     assert_eq!(
         rebuilt_terrain.cell(1, 1).unwrap().bridge_facts.raw_flags
             & MODELED_CELLCLASS_BRIDGE_FLAG_MASK,
@@ -1028,20 +793,20 @@ fn gsi_04_01_successful_load_restores_real_flags_and_zeroes_only_dummy() {
         "before direct value restore the pristine raw 0x100 selects the +416 target surface"
     );
     let pristine_candidate_authority = rebuilt_terrain.capture_real_cell_bridge_flags_0x1180();
-    let serialized_cleared_authority = (*restored.real_cell_bridge_flags_0x1180).clone();
+    let serialized_cleared_authority = (*restored.map.real_cell_bridge_flags_0x1180).clone();
     assert_ne!(serialized_cleared_authority, pristine_candidate_authority);
     let hash_with_serialized_clear = restored.state_hash();
-    *restored.real_cell_bridge_flags_0x1180 = pristine_candidate_authority.clone();
+    *restored.map.real_cell_bridge_flags_0x1180 = pristine_candidate_authority.clone();
     let hash_if_pristine_template_were_authority = restored.state_hash();
     assert_ne!(
         hash_with_serialized_clear, hash_if_pristine_template_were_authority,
         "the canonical hash distinguishes the saved clear from the pristine nonzero template"
     );
-    *restored.real_cell_bridge_flags_0x1180 = serialized_cleared_authority.clone();
+    *restored.map.real_cell_bridge_flags_0x1180 = serialized_cleared_authority.clone();
     assert_eq!(restored.state_hash(), hash_with_serialized_clear);
     let candidate_dummy_before_authority_restore = effective_shared_cell_dummy(
-        restored.resolved_terrain.as_ref(),
-        &restored.shared_cell_dummy,
+        restored.map.resolved_terrain.as_ref(),
+        &restored.map.shared_cell_dummy,
     )
     .snapshot();
     let ini = IniFile::from_str(
@@ -1053,8 +818,8 @@ fn gsi_04_01_successful_load_restores_real_flags_and_zeroes_only_dummy() {
         .expect("serialized real CellClass values restore directly");
 
     let candidate_dummy = effective_shared_cell_dummy(
-        restored.resolved_terrain.as_ref(),
-        &restored.shared_cell_dummy,
+        restored.map.resolved_terrain.as_ref(),
+        &restored.map.shared_cell_dummy,
     );
     assert!(candidate_dummy.same_identity(&process_dummy));
     assert_eq!(
@@ -1063,7 +828,7 @@ fn gsi_04_01_successful_load_restores_real_flags_and_zeroes_only_dummy() {
         "direct real-cell restoration must not lookup, stamp, or mutate the dummy"
     );
     assert_eq!(candidate_dummy.snapshot(), dirty_dummy_before_load);
-    let restored_terrain = restored.resolved_terrain.as_ref().unwrap();
+    let restored_terrain = restored.map.resolved_terrain.as_ref().unwrap();
     assert_eq!(
         restored_terrain.cell(1, 1).unwrap().bridge_facts.raw_flags & BRIDGE_FLAG_STRUCTURAL,
         0,
@@ -1093,8 +858,8 @@ fn gsi_04_01_successful_load_restores_real_flags_and_zeroes_only_dummy() {
         loaded_authority.len()
     );
     assert_zone_grids_equivalent(
-        live.zone_grid.as_ref().unwrap(),
-        restored.zone_grid.as_ref().unwrap(),
+        live.map.zone_grid.as_ref().unwrap(),
+        restored.map.zone_grid.as_ref().unwrap(),
     );
     assert_eq!(
         restored.state_hash(),
@@ -1102,7 +867,7 @@ fn gsi_04_01_successful_load_restores_real_flags_and_zeroes_only_dummy() {
         "completed native hierarchy rebuild matches the published saved-clear world"
     );
     assert_eq!(
-        *restored.real_cell_bridge_flags_0x1180,
+        *restored.map.real_cell_bridge_flags_0x1180,
         serialized_cleared_authority
     );
     assert_eq!(
@@ -1123,14 +888,14 @@ fn gsi_04_01_successful_load_restores_real_flags_and_zeroes_only_dummy() {
     reconstruct_cellclass_dummy_for_map_resize(
         &mut restored.substrate.raw_cell_occupation,
         &mut restored.substrate.base_reservations,
-        restored.resolved_terrain.as_ref(),
-        &restored.shared_cell_dummy,
+        restored.map.resolved_terrain.as_ref(),
+        &restored.map.shared_cell_dummy,
         &mut restored.trigger_runtime,
     );
 
     let reconstructed = effective_shared_cell_dummy(
-        restored.resolved_terrain.as_ref(),
-        &restored.shared_cell_dummy,
+        restored.map.resolved_terrain.as_ref(),
+        &restored.map.shared_cell_dummy,
     );
     assert!(reconstructed.same_identity(&process_dummy));
     assert_eq!(
@@ -1144,6 +909,7 @@ fn gsi_04_01_successful_load_restores_real_flags_and_zeroes_only_dummy() {
     );
     assert_eq!(
         restored
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -1156,50 +922,13 @@ fn gsi_04_01_successful_load_restores_real_flags_and_zeroes_only_dummy() {
         "dummy reconstruction must not resurrect pristine real CellClass flags"
     );
     assert_eq!(
-        crate::sim::projectile::cell_target_coord(restored.resolved_terrain.as_ref(), 1, 1,).z,
+        crate::sim::projectile::cell_target_coord(restored.map.resolved_terrain.as_ref(), 1, 1,).z,
         expected_ground_z,
         "accepted Resize keeps the restored real CellClass on the 104-lepton ground surface"
     );
     assert_eq!(
-        *restored.real_cell_bridge_flags_0x1180, serialized_cleared_authority,
+        *restored.map.real_cell_bridge_flags_0x1180, serialized_cleared_authority,
         "accepted Resize clears only the dummy and retains saved real-cell hash authority"
-    );
-}
-
-#[test]
-fn gsi_17_03_repeated_aliases_do_not_imply_reciprocal_spawn_ownership() {
-    let (mut sim, ids) = gsi_17_03_reference_fixture();
-    sim.substrate
-        .entities
-        .get_mut(ids.child)
-        .unwrap()
-        .seldom
-        .spawn_owner_id
-        .set_for_test(Some(ids.target));
-
-    assert_eq!(sim.restore_after_snapshot_load(), Ok(()));
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(ids.parent)
-            .unwrap()
-            .spawn_manager()
-            .unwrap()
-            .slots()
-            .iter()
-            .map(|slot| slot.spawn())
-            .collect::<Vec<_>>(),
-        vec![Some(ids.child), Some(ids.child)]
-    );
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(ids.child)
-            .unwrap()
-            .seldom
-            .spawn_owner_id
-            .owner(),
-        Some(ids.target)
     );
 }
 

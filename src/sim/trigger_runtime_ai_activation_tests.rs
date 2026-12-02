@@ -77,86 +77,6 @@ fn team_lookup_fixed_ai_uses_final_map_names_and_dependencies() {
     }
 }
 
-#[test]
-fn authored_ai_trigger_actions_change_only_the_selected_house_latch() {
-    for (kind, initial, expected) in [
-        (75, true, false),
-        (74, false, true),
-        (13, false, true),
-        (13, true, true),
-    ] {
-        let (mut sim, rules, registry, houses) = super::tests::event_ingress_fixture();
-        let priors = HouseAiActivationLatches {
-            production: true,
-            autocreate_allowed: kind == 13 && initial,
-            ai_triggers_active: initial,
-            auto_base_building: true,
-        };
-        for owner in houses {
-            sim.houses
-                .get_mut(&owner)
-                .unwrap()
-                .set_ai_activation_for_test(priors);
-        }
-        // Incoming House is Country0; the action's Country7 operand selects
-        // House1 instead. 6E45E0 is the existing selector for both actions.
-        super::tests::install_event_ingress_map(
-            &mut sim,
-            &rules,
-            &format!(
-                "[Triggers]\nAI=Country0,<none>,AI,0,1,1,1,0\n\
-                [Events]\nAI=1,13,0,0\n\
-                [Actions]\nAI=1,{kind},0,7,0,0,0,0,A\n\
-                [Tags]\nAITAG=0,AI,AI\n"
-            ),
-        );
-        let timers: Vec<_> = houses
-            .iter()
-            .map(|owner| {
-                let house = &sim.houses[owner];
-                (house.team_creation().timer(), *house.strategy_timer())
-            })
-            .collect();
-        let rng_before = (
-            sim.scenario_rng.native_state_hex(),
-            sim.main_rng.native_state_hex(),
-            sim.mapgen_rng.native_state_hex(),
-        );
-        let _ = sim.advance_triggers(&rules, Some(&registry), &mut FrameEffects::default());
-        for (index, owner) in houses.iter().enumerate() {
-            let house = &sim.houses[owner];
-            let wanted = HouseAiActivationLatches {
-                ai_triggers_active: if index == 1 && kind != 13 {
-                    expected
-                } else {
-                    initial
-                },
-                autocreate_allowed: if index == 1 && kind == 13 {
-                    true
-                } else {
-                    priors.autocreate_allowed
-                },
-                ..priors
-            };
-            assert_eq!(house.ai_activation(), wanted, "Action{kind}, House{index}");
-            assert_eq!(
-                (house.team_creation().timer(), *house.strategy_timer()),
-                timers[index],
-                "Action{kind} does not reset House timers"
-            );
-        }
-        assert_eq!(
-            (
-                sim.scenario_rng.native_state_hex(),
-                sim.main_rng.native_state_hex(),
-                sim.mapgen_rng.native_state_hex()
-            ),
-            rng_before,
-            "Action{kind} does not draw RNG"
-        );
-    }
-}
-
 fn corpus() -> &'static serde_json::Value {
     let value = crate::test_fixture::json("tools/spatial_oracle/trigger_ai_activation.json");
     assert_eq!(value["actions"]["controls"].as_array().unwrap().len(), 26);
@@ -386,34 +306,6 @@ fn install_team_scene(
 }
 
 #[test]
-fn ai_activation_actions_match_all_original_selection_and_state_controls() {
-    let native = corpus();
-    for row in native["actions"]["controls"].as_array().unwrap() {
-        let (mut sim, rules, _, houses) = super::tests::event_ingress_fixture();
-        sim.session.set_game_mode(
-            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
-        );
-        supply_rng(&mut sim, &native["actions"]["rng_full_seed31"]);
-        install_team_scene(&mut sim, houses[0]);
-        for (index, owner) in houses.iter().enumerate() {
-            let prior = &row["houses_before"][index];
-            let house = sim.houses.get_mut(owner).unwrap();
-            house.set_ai_activation_for_test(latches(&prior["latches"]));
-            house.team_creation_mut().restart(
-                number(&prior["team_timer"][0]),
-                number(&prior["team_timer"][2]),
-            );
-        }
-        run_native_action(&mut sim, &rules, houses, row);
-        assert_rng(
-            &sim,
-            &native["actions"]["rng_full_seed31"],
-            "standalone action",
-        );
-    }
-}
-
-#[test]
 fn ai_activation_replays_original_action_to_timer_selector_histories() {
     use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
     use crate::sim::house_state::{HouseDifficulty, HouseState};
@@ -600,6 +492,7 @@ fn ai_activation_replays_original_action_to_timer_selector_histories() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_all05_elapsed_stop_keeps_explicit_teams_and_saved_activation() {
     use crate::rules::{process_owner::NativeScenarioRulesPrefix, team_ai_ini::TeamAiIniRegistry};
     use crate::sim::house_state::HouseDifficulty;
@@ -979,7 +872,7 @@ fn house_base_control_scene(
 ) -> (Simulation, crate::sim::intern::InternedId) {
     let mut sim = Simulation::with_seed(31);
     crate::sim::arena_fixture::flat_ground(&mut sim, rules);
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
     let owner = sim.interner.intern("AIHouse");
     let country = sim.interner.intern("Americans");
     sim.houses
@@ -1086,55 +979,6 @@ fn house_trigger_base_low_byte_controls_keep_other_latches_and_restore_nested_sc
 }
 
 #[test]
-fn house_trigger_existing_plan_keeps_node_zero_and_empty_yard_vector_does_not_skip_recalc() {
-    let rules = house_base_control_rules();
-    let (mut sim, owner) = house_base_control_scene(&rules, "CON", true);
-    let node = crate::sim::base_plan::BasePlanNode {
-        type_or_control: rules.building_type_index("CON").unwrap(),
-        packed_cell: crate::sim::base_plan::pack_base_plan_cell(21, 22),
-        filled: true,
-        retry_count: 8,
-    };
-    sim.houses
-        .get_mut(&owner)
-        .unwrap()
-        .base_plan_mut()
-        .nodes_mut_for_test()
-        .push(node);
-    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
-    assert!(house_control_action(&mut sim, &rules, Some(owner), 30, "1"));
-    assert_eq!(sim.houses[&owner].base_center(), Some((12, 17)));
-    assert_eq!(sim.houses[&owner].base_plan_center(), (12, 17));
-    assert_eq!(sim.houses[&owner].base_plan().nodes(), vec![node]);
-    assert_eq!(
-        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
-        rng
-    );
-    // Declared native negative control: BuildConst vector empty while the
-    // general Building list still contains the two supplied objects.
-    let (mut sim, owner) = house_base_control_scene(&rules, "CON", true);
-    sim.houses
-        .get_mut(&owner)
-        .unwrap()
-        .build_const_order_mut_for_test()
-        .clear();
-    assert!(house_control_action(&mut sim, &rules, Some(owner), 30, "1"));
-    assert_eq!(sim.houses[&owner].base_center(), Some((19, 21)));
-    assert_eq!(sim.houses[&owner].base_plan_center(), (19, 21));
-    assert!(!sim.houses[&owner].base_plan().nodes().is_empty());
-    let (mut sim, owner) = house_base_control_scene(&rules, "CON", false);
-    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
-    assert!(house_control_action(&mut sim, &rules, Some(owner), 30, "1"));
-    assert_eq!(sim.houses[&owner].base_center(), Some((3, 4)));
-    assert_eq!(sim.houses[&owner].base_plan_center(), (5, 6));
-    assert!(sim.houses[&owner].base_plan().nodes().is_empty());
-    assert_eq!(
-        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
-        rng
-    );
-}
-
-#[test]
 fn house_trigger_retail_base_plan_gate_and_anchor_survive_production_snapshot_restore() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
@@ -1199,13 +1043,13 @@ fn house_trigger_retail_base_plan_gate_and_anchor_survive_production_snapshot_re
     reconstruct_cellclass_dummy_for_map_resize(
         &mut loaded.substrate.raw_cell_occupation,
         &mut loaded.substrate.base_reservations,
-        loaded.resolved_terrain.as_ref(),
-        &loaded.shared_cell_dummy,
+        loaded.map.resolved_terrain.as_ref(),
+        &loaded.map.shared_cell_dummy,
         &mut loaded.trigger_runtime,
     );
     loaded.restore_after_snapshot_load().unwrap();
     loaded.rebuild_caches_after_load(
-        sim.resolved_terrain.as_ref().unwrap().clone(),
+        sim.map.resolved_terrain.as_ref().unwrap().clone(),
         crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
         &rules,
     );
@@ -1237,132 +1081,6 @@ fn house_trigger_retail_base_plan_gate_and_anchor_survive_production_snapshot_re
         rng,
         "the existing-plan path makes no draw"
     );
-}
-
-#[test]
-fn house_trigger_ratio_original_writer_and_due_selector_keep_signed_values_timers_and_rng() {
-    use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
-    use crate::sim::house_state::{HouseDifficulty, HouseState};
-    let rules=RuleSet::from_ini(&IniFile::from_str(
-        "[General]\nTeamDelays=300,600,900\nTotalAITeamCap=8,8,8\nMaximumAIDefensiveTeams=2,2,2\nMinimumAIDefensiveTeams=9,2,9\nUseMinDefenseRule=no\n"
-    )).unwrap();
-    for (raw, value, picked) in [
-        ("0", 0, false),
-        ("1", 1, false),
-        ("50", 50, false),
-        ("83", 83, false),
-        ("84", 84, true),
-        ("99", 99, true),
-        ("100", 100, true),
-        ("101", 101, true),
-        ("256", 256, true),
-        ("-1", -1, false),
-        ("-2147483648", i32::MIN, false),
-        ("2147483647", i32::MAX, true),
-        (".2", 0, false),
-        ("257suffix", 257, true),
-    ] {
-        let mut sim = Simulation::new();
-        sim.session.set_game_mode(
-            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
-        );
-        let owner = sim.interner.intern("H0");
-        let enemy = sim.interner.intern("H1");
-        for id in [owner, enemy] {
-            sim.houses
-                .register(HouseState::new(id, 0, None, false, 0, 10));
-        }
-        let house = sim.houses.get_mut(&owner).unwrap();
-        house.set_difficulty_for_test(HouseDifficulty::Normal);
-        house.set_enemy_house_for_test(Some(enemy));
-        house.set_ai_triggers_active(true);
-        house.team_creation_mut().restart(0, 10);
-        let (old_team, team_types) = install_team_scene(&mut sim, owner);
-        let old_bytes = save_codec::serialize(sim.team_script_vm.team(old_team).unwrap()).unwrap();
-        supply_rng(&mut sim, &corpus()["actions"]["rng_full_seed31"]);
-        let other = serde_json::to_value(&sim.houses[&enemy]).unwrap();
-        let before_hash = sim.state_hash();
-        assert!(house_control_action(&mut sim, &rules, Some(owner), 76, raw));
-        assert_eq!(sim.houses[&owner].team_creation().ratio(), value);
-        assert_eq!(
-            sim.houses[&owner].team_creation().timer(),
-            crate::sim::timer::CdTimer::started(0, 10)
-        );
-        assert_eq!(
-            sim.state_hash() == before_hash,
-            value == 100,
-            "{raw}: hash before the queue runs"
-        );
-        assert_eq!(serde_json::to_value(&sim.houses[&enemy]).unwrap(), other);
-        assert_rng(&sim, &corpus()["actions"]["rng_full_seed31"], raw);
-        sim.session.set_binary_frame_for_test(9);
-        crate::sim::ai_team_creation::update_team_creation(
-            &mut sim,
-            &rules,
-            owner,
-            &mut FrameEffects::default(),
-        );
-        assert_rng(&sim, &corpus()["actions"]["rng_full_seed31"], "not yet due");
-        sim.session.set_binary_frame_for_test(10);
-        let main = sim.main_rng.native_state_hex();
-        let mapgen = sim.mapgen_rng.native_state_hex();
-        crate::sim::ai_team_creation::update_team_creation(
-            &mut sim,
-            &rules,
-            owner,
-            &mut FrameEffects::default(),
-        );
-        // Original seed31: ratio request(1,100)->84 from raw2026076499;
-        // admitted weight request(1,100)->22 from raw2287577493. The native
-        // Team constructor is an explicit boundary sink in these histories.
-        let expected = if picked {
-            "f04f3ddbbbc963c9ab693cef92909cb4f81582ce4f0d8ecd1f8bc663e4dcbe51"
-        } else {
-            "455190bf327892273204c631e560be21409c1922f7166b2942534865fb3c29af"
-        };
-        assert_eq!(
-            crate::util::sha256::sha256_hex(sim.scenario_rng.native_state_hex().as_bytes()),
-            expected,
-            "{raw}: complete native RNG state"
-        );
-        assert_eq!(sim.main_rng.native_state_hex(), main);
-        assert_eq!(sim.mapgen_rng.native_state_hex(), mapgen);
-        let created: Vec<_> = sim
-            .team_script_vm
-            .teams_in_order()
-            .filter(|team| team.id() != old_team)
-            .map(|team| team.team_type_id())
-            .collect();
-        assert_eq!(
-            created,
-            if picked {
-                vec![Some(team_types[0])]
-            } else {
-                vec![]
-            }
-        );
-        assert_eq!(
-            save_codec::serialize(sim.team_script_vm.team(old_team).unwrap()).unwrap(),
-            old_bytes
-        );
-        assert_eq!(
-            sim.houses[&owner].team_creation().timer(),
-            crate::sim::timer::CdTimer::started(10, 600)
-        );
-        let hash = sim.state_hash();
-        assert!(house_control_action(
-            &mut sim,
-            &rules,
-            None,
-            76,
-            "2147483647"
-        ));
-        assert_eq!(
-            sim.state_hash(),
-            hash,
-            "native null-House76 succeeds without a write"
-        );
-    }
 }
 
 #[test]

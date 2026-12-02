@@ -746,7 +746,7 @@ impl Simulation {
             &self.session,
             &self.fog,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             id,
             cell_put,
             context.terrain(),

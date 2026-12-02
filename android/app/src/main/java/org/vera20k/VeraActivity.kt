@@ -16,12 +16,16 @@ import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.text.InputType
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.PointerIcon
 import android.view.RoundedCorner
@@ -31,6 +35,7 @@ import android.view.inputmethod.InputMethodManager
 import com.google.androidgamesdk.GameActivity
 import android.app.ProgressDialog
 import android.content.DialogInterface
+import androidx.activity.OnBackPressedCallback
 import androidx.core.content.FileProvider
 import java.io.BufferedOutputStream
 import java.io.File
@@ -113,11 +118,31 @@ class VeraActivity : GameActivity() {
             EditorInfo.IME_FLAG_NO_FULLSCREEN,
         )
         super.onCreate(savedInstanceState)
+        // BACK always goes to the game: a match takes it as the Escape key (the
+        // pause menu's key), a shell page as its own Back, and a score page as
+        // its Continue. The activity never finishes the task on BACK; the
+        // game's own Exit confirmation does. The dispatcher covers the key on
+        // API 26-32 and the predictive-back gesture on API 33+
+        // (`enableOnBackInvokedCallback` in the manifest).
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    nativeBackPressed()
+                }
+            },
+        )
         window.decorView.setOnApplyWindowInsetsListener { _, insets ->
             updateDisplayInsets(insets)
+            if (gestureExcluded) setBackGestureExcluded(true)
             insets
         }
         window.decorView.requestApplyInsets()
+        // Only a match keeps the system's edge gestures off the game surface; a
+        // menu keeps the system back gesture. `onResume` starts the poll that
+        // follows the match state, and `dispatchKeyEvent` below drops the BACK
+        // keys hardware pointers produce as well.
+        setBackGestureExcluded(false)
         window.decorView.setOnHoverListener { _, event ->
             if (stylusInput.isHardwarePointer(event)) {
                 stylusInput.forward(event)
@@ -474,12 +499,71 @@ class VeraActivity : GameActivity() {
         touchHudForeground = true
         touchHud?.setForeground(true)
         stylusInput.register()
+        gestureHandler.post(gesturePoll)
+    }
+
+    /**
+     * Whether a match keeps the system's edge gestures off the game surface:
+     * the whole window is the match, so a palm or a pen stroke along an edge
+     * must not leave it. A menu clears the exclusion, so the system back gesture
+     * still works there. The system clamps each edge to 200 dp;
+     * [dispatchKeyEvent] covers the rest.
+     */
+    private fun setBackGestureExcluded(excluded: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val view = window?.decorView ?: return
+        val width = view.width
+        val height = view.height
+        if (width <= 0 || height <= 0) return
+        gestureExcluded = excluded
+        view.systemGestureExclusionRects =
+            if (excluded) listOf(Rect(0, 0, width, height)) else emptyList()
+    }
+
+    private val gestureHandler = Handler(Looper.getMainLooper())
+    private var gestureExcluded = false
+
+    /** Follows the match: only a match keeps the edges excluded. */
+    private val gesturePoll = object : Runnable {
+        override fun run() {
+            setBackGestureExcluded(nativeInMatch())
+            gestureHandler.postDelayed(this, 500)
+        }
+    }
+
+    /**
+     * BACK as a key goes to the game, one press on release: some ROMs turn
+     * predictive back off and deliver the gesture as this key, and
+     * GameActivity's surface would consume it before the dispatcher in
+     * [onCreate] ran. In a match, BACK that a mouse, pen or touchpad produced is
+     * that device's own button, not navigation: the pointer bridge already
+     * handled it, and Android also raises one for a mouse's right click, which
+     * must not open the pause menu. A menu keeps such a key, so a mouse's back
+     * button or right click still leaves the page.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event.isFromHardwarePointer() && nativeInMatch()) return true
+            if (event.action == KeyEvent.ACTION_UP) nativeBackPressed()
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun KeyEvent.isFromHardwarePointer(): Boolean {
+        val pointerMask = InputDevice.SOURCE_MOUSE or
+            InputDevice.SOURCE_STYLUS or
+            InputDevice.SOURCE_TOUCHPAD
+        if (source and pointerMask != 0) return true
+        val device = InputDevice.getDevice(deviceId) ?: return false
+        return device.sources and pointerMask != 0
     }
 
     override fun onPause() {
         touchHudForeground = false
         touchHud?.setForeground(false)
         stylusInput.pause()
+        gestureHandler.removeCallbacks(gesturePoll)
         super.onPause()
     }
 
@@ -525,6 +609,15 @@ class VeraActivity : GameActivity() {
     private external fun nativePencilAssist(eventTime: Long)
 
     private external fun nativePencilHold(x: Float, y: Float, eventTime: Long)
+
+    /**
+     * BACK: the game always takes it, so the press is queued for the next frame
+     * and the activity never finishes the task on its own.
+     */
+    private external fun nativeBackPressed(): Boolean
+
+    /** Whether a match is up, for the edge-gesture exclusion. */
+    private external fun nativeInMatch(): Boolean
 
     private external fun nativeMouseEvent(
         deviceId: Int,

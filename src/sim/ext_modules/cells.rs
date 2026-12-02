@@ -74,13 +74,13 @@ impl Reader<'_> {
     /// A cell's property (appendix 7.6), viewpoint properties for `view`.
     /// A cell outside the map is `NotFound`.
     pub(super) fn cell_property(&self, x: u16, y: u16, name: &str, view: View) -> (i64, Status) {
-        let Some(terrain) = self.sim.resolved_terrain() else {
+        let Some(terrain) = self.map.resolved_terrain.as_ref() else {
             return (0, Status::Unsupported);
         };
         let Some(cell) = terrain.cell(x, y) else {
             return (0, Status::NotFound);
         };
-        let overlay = || self.sim.overlay_grid().map(|grid| grid.cell(x, y));
+        let overlay = || self.map.overlay_grid.as_ref().map(|grid| grid.cell(x, y));
         let value = match name {
             "LandType" => i64::from(cell.land_type),
             "Height" => i64::from(cell.level),
@@ -103,32 +103,27 @@ impl Reader<'_> {
             }
             "Waypoint" => (0..crate::map::waypoints::WAYPOINT_SLOT_COUNT as i32)
                 .find(|&n| {
-                    self.sim.session.waypoint_is_valid(n)
-                        && self.sim.session.waypoint_cell(n) == Some((x as i16, y as i16))
+                    self.session.waypoint_is_valid(n)
+                        && self.session.waypoint_cell(n) == Some((x as i16, y as i16))
                 })
                 .map_or(-1, i64::from),
             "CellTag" => {
                 let identity = terrain.native_cell_identity((x as i16, y as i16));
-                if self.sim.trigger_runtime.cell_tag(identity).is_some() {
+                if self.triggers.cell_tag(identity).is_some() {
                     return (0, Status::Unsupported);
                 }
                 0
             }
             "Revealed" => match self.viewpoint(view) {
                 Ok(house) => {
-                    i64::from(
-                        self.sim
-                            .fog
-                            .shows_objects_to(house, x, y, false, Some(terrain)),
-                    )
+                    i64::from(self.fog.shows_objects_to(house, x, y, false, Some(terrain)))
                 }
                 Err(status) => return (0, status),
             },
             "Placeable" => return self.placeable(x, y, view),
             "Obstructed" => {
                 let building = self
-                    .sim
-                    .occupancy()
+                    .occupancy
                     .first_building_on_layer(x, y, MovementLayer::Ground)
                     .is_some();
                 let blocking_overlay = overlay()
@@ -140,7 +135,7 @@ impl Reader<'_> {
             }
             _ if name.starts_with("Zone.") => {
                 let (Some(movement_zone), Some(zones)) =
-                    (zone_movement_zone(name), self.sim.zone_grid.as_ref())
+                    (zone_movement_zone(name), self.map.zone_grid.as_ref())
                 else {
                     return (0, Status::Unsupported);
                 };
@@ -181,35 +176,35 @@ impl Reader<'_> {
         if object.category != ObjectCategory::Building {
             return (0, Status::Ok);
         }
-        let Some(owner) = self.sim.interner.try_resolve(house) else {
+        let Some(owner) = self.interner.try_resolve(house) else {
             return (0, Status::Gone);
         };
         let placeable = crate::sim::production::is_within_build_area(
-            &self.sim.substrate.occupancy,
-            &self.sim.substrate.entities,
-            &self.sim.interner,
-            &self.sim.session,
-            &self.sim.debug_tools,
-            &self.sim.house_alliances,
-            &self.sim.houses,
+            self.occupancy,
+            self.entities,
+            self.interner,
+            self.session,
+            self.debug_tools,
+            self.alliances,
+            self.houses,
             self.rules,
             owner,
             object,
             x,
             y,
         ) && crate::sim::build_site::can_place_building_at(
-            self.sim.playfield_bounds(),
-            self.sim.object_placement_scope_depth(),
-            &self.sim.substrate.occupancy,
-            &self.sim.substrate.raw_cell_occupation,
-            &self.sim.substrate.entities,
-            &self.sim.interner,
-            &self.sim.terrain_objects,
-            &self.sim.session,
-            &self.sim.debug_tools,
-            &self.sim.houses,
-            self.sim.resolved_terrain.as_ref(),
-            self.sim.overlay_grid.as_ref(),
+            self.playfield_bounds,
+            self.object_placement_scope_depth,
+            self.occupancy,
+            self.raw_occupation,
+            self.entities,
+            self.interner,
+            self.terrain_objects,
+            self.session,
+            self.debug_tools,
+            self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             self.rules,
             self.overlay_registry,
             object,
@@ -223,23 +218,20 @@ impl Reader<'_> {
 
     /// A global rules reference property (appendix 7.8).
     pub(super) fn global_property(&self, name: &str) -> (i64, Status) {
-        let session = &self.sim.session;
+        let session = self.session;
         let value = match name {
             "Frame" => i64::from(session.binary_frame()),
-            "PlayerCount" => i64::from(crate::sim::crates::human_player_count(&self.sim.houses)),
+            "PlayerCount" => i64::from(crate::sim::crates::human_player_count(self.houses)),
             "GameSpeed" => i64::from(session.game_options().game_speed),
-            "Difficulty" => i64::from(trigger_difficulty(
-                &self.sim.session,
-                &self.sim.trigger_runtime,
-            )),
+            "Difficulty" => i64::from(trigger_difficulty(self.session, self.triggers)),
             "MissionTimer" => i64::from(session.campaign_countdown_frames()),
             "MissionTimerRunning" => i64::from(session.scenario_timer_view().is_some()),
             "AmbientLight" => i64::from(session.lighting().current_ambient()),
             "IonStormActive" => i64::from(crate::sim::superweapon::lightning_storm::raging(
-                &self.sim.lightning_storm,
+                self.lightning_storm,
             )),
             // The room switch "Allow automation" (RFC 0001 6i, 10).
-            "AutomationAllowed" => i64::from(self.sim.ext_modules.automation_allowed),
+            "AutomationAllowed" => i64::from(self.ext_modules.automation_allowed),
             _ => return (0, Status::Unsupported),
         };
         (value, Status::Ok)
@@ -269,7 +261,7 @@ impl Reader<'_> {
                 )));
             }
         }
-        let Some(terrain) = self.sim.resolved_terrain() else {
+        let Some(terrain) = self.map.resolved_terrain.as_ref() else {
             return Ok((FindPage::default(), Status::Unsupported));
         };
         let (width, height) = (i64::from(terrain.width()), i64::from(terrain.height()));

@@ -75,10 +75,10 @@ pub(crate) fn mission_enter(
                 &sim.session,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.zone_grid.as_ref(),
-                sim.path_grid.as_deref(),
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.zone_grid.as_ref(),
+                sim.map.path_grid.as_deref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 rules,
                 id,
             );
@@ -134,8 +134,8 @@ pub(crate) fn mission_enter(
                     &sim.session,
                     &sim.house_alliances,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     rules,
                     id,
                 );
@@ -150,8 +150,8 @@ pub(crate) fn mission_enter(
                         &sim.session,
                         &sim.house_alliances,
                         &sim.houses,
-                        sim.resolved_terrain.as_ref(),
-                        sim.overlay_grid.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
+                        sim.map.overlay_grid.as_ref(),
                         rules,
                         id,
                     );
@@ -178,7 +178,7 @@ pub(crate) fn mission_enter(
 /// the caller's last acts: left for it
 /// ([`crate::sim::world::CallFollowUp::Destination`], whose preflight
 /// answers here, then [`crate::sim::world::CallFollowUp::NavQueuePop`]),
-/// which makes them right after this returns. Returns whether this arm ran.
+/// which makes them when its call returns. Returns whether this arm ran.
 fn pop_nav_queue(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,

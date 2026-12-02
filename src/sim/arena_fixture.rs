@@ -160,15 +160,15 @@ fn flat_ground_with_size(sim: &mut Simulation, rules: &RuleSet, size: u16) -> Pa
     sim.set_playfield_size_height_for_test(Some(20));
     install_empty_arena_navigation(
         &sim.substrate,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &sim.resolved_terrain,
-        &sim.bridge_state,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.bridge_state,
         rules,
         size,
     );
     assert!(sim.rebuild_dynamic_navigation(rules));
-    path_grid_snapshot(&sim.path_grid)
+    path_grid_snapshot(&sim.map.path_grid)
         .map(|grid| (*grid).clone())
         .expect("navigation grid")
 }
@@ -204,12 +204,12 @@ fn install_empty_arena_navigation(
             let mut probe = Simulation::with_seed(0);
             probe.install_resolved_terrain_for_new_map(clear_ground(size));
             probe.set_playfield_bounds_for_test(Some(OPEN_PLAYFIELD));
-            let probe_dummy = probe.resolved_terrain.as_ref()?.shared_cell_dummy();
+            let probe_dummy = probe.map.resolved_terrain.as_ref()?.shared_cell_dummy();
             probe_dummy.adopt_prepared_load_state(&dummy);
             assert!(probe.rebuild_dynamic_navigation(rules));
             Some((
-                probe.zone_grid.into_inner()?,
-                probe.path_grid.into_inner()?,
+                probe.map.zone_grid.into_inner()?,
+                probe.map.path_grid.into_inner()?,
                 probe_dummy.fork_query_identity(),
             ))
         })
@@ -256,21 +256,21 @@ fn clear_ground(size: u16) -> crate::map::resolved_terrain::ResolvedTerrainGrid 
 pub fn supply_native_map(sim: &mut Simulation) {
     use crate::sim::pathfinding::zone_map::ZoneGrid;
 
-    let supplies_ground = sim.resolved_terrain.is_none();
+    let supplies_ground = sim.map.resolved_terrain.is_none();
     if supplies_ground {
         // A newly supplied map also owns its saved real CellClass values.
         // Keep already installed terrain and deliberate native priors intact.
         sim.install_resolved_terrain_for_new_map(clear_ground(64));
     }
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     let (width, height) = (terrain.width(), terrain.height());
     let grid = PathGrid::from_resolved_terrain(terrain);
     let size = (i32::from(width), i32::from(height));
-    if sim.zone_grid.is_none() {
+    if sim.map.zone_grid.is_none() {
         // Every supplied clear ground has the same zones; a fixture builds
         // them once per test process and installs a copy.
         static CLEAR_GROUND_ZONES: std::sync::OnceLock<ZoneGrid> = std::sync::OnceLock::new();
-        *sim.zone_grid = Some(
+        *sim.map.zone_grid = Some(
             if supplies_ground {
                 CLEAR_GROUND_ZONES
                     .get_or_init(|| native_zones(&grid, terrain))
@@ -293,7 +293,7 @@ pub fn supply_native_map(sim: &mut Simulation) {
     }
     sim.playfield_size_height_mut_for_test()
         .get_or_insert(size.1);
-    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
 }
 
 /// [`supply_native_map`] for a fixture whose installed terrain is a function
@@ -301,8 +301,8 @@ pub fn supply_native_map(sim: &mut Simulation) {
 /// leaves, are built once per test process for each key and starting Dummy
 /// state.
 pub fn supply_native_map_keyed<K: Ord + Send + 'static>(sim: &mut Simulation, terrain_key: K) {
-    if sim.zone_grid.is_none()
-        && let Some(terrain) = sim.resolved_terrain.as_ref()
+    if sim.map.zone_grid.is_none()
+        && let Some(terrain) = sim.map.resolved_terrain.as_ref()
     {
         let dummy = terrain.shared_cell_dummy();
         let (zones, built) =
@@ -312,7 +312,7 @@ pub fn supply_native_map_keyed<K: Ord + Send + 'static>(sim: &mut Simulation, te
             })
             .expect("keyed fixture zones");
         dummy.adopt_prepared_load_state(&built);
-        *sim.zone_grid = Some(zones.into());
+        *sim.map.zone_grid = Some(zones.into());
     }
     supply_native_map(sim);
 }
@@ -444,6 +444,7 @@ pub fn retail_harrier_dock_scene_on_map(
         owners.push(id);
     }
     let mut cells: Vec<(u16, u16)> = sim
+        .map
         .resolved_terrain
         .iter()
         .flat_map(|terrain| terrain.iter().map(|cell| (cell.rx, cell.ry)))
@@ -479,8 +480,8 @@ pub fn retail_harrier_dock_scene_on_map(
                     &sim.session,
                     &sim.debug_tools,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     rules,
                     None,
                     airfield_type,

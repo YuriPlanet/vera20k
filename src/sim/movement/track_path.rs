@@ -85,6 +85,7 @@ use crate::sim::production::production_spawn::is_weapons_factory;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::team_script_vm::team_scan_limit;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
@@ -95,6 +96,7 @@ use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
+use crate::sim::world::WorldMap;
 use crate::sim::world::cell_objects;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::foot_can_enter;
@@ -362,8 +364,8 @@ impl Simulation {
             &self.interner,
             &self.session,
             &self.team_script_vm,
-            self.zone_grid.as_ref(),
-            self.resolved_terrain.as_ref(),
+            self.map.zone_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             id,
             probe,
             rules,
@@ -384,11 +386,11 @@ impl Simulation {
                 &mut self.sound_events,
                 &self.team_script_vm,
                 &self.houses,
-                self.zone_grid.as_ref(),
-                &self.path_grid,
-                &self.resolved_terrain,
-                &self.shared_cell_dummy,
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
                 &self.ares_firestorm,
                 &self.ares_tunnels,
                 &self.trigger_runtime,
@@ -426,7 +428,25 @@ impl Simulation {
             if !track_owner_alive(&self.substrate.entities, id) {
                 return Ok(FootPathOutcome::Returned);
             }
-            return self.finish_track_path_tail(id, rules, registry, frame_effects);
+            let tail = finish_track_path_tail(
+                self.playfield_bounds(),
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &mut self.team_script_vm,
+                &self.houses,
+                &self.map,
+                id,
+                rules,
+                registry,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
+            return tail;
         }
         //4B2A47..4B2B17 / 6A2097..: the cell ahead of the body facing.
         let frame = self.session.binary_frame();
@@ -445,7 +465,25 @@ impl Simulation {
             .ok_or("retired Drive/Ship path owner")?;
         if actor.navigation.path_runtime().retries_left() > 0 {
             actor.navigation.path_runtime_mut().decrement_retries_left();
-            return self.finish_track_path_tail(id, rules, registry, frame_effects);
+            let tail = finish_track_path_tail(
+                self.playfield_bounds(),
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &mut self.team_script_vm,
+                &self.houses,
+                &self.map,
+                id,
+                rules,
+                registry,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
+            return tail;
         }
         //4B2DDE..4B2E30: the exhausted ladder.
         if self.stop_or_take_next_waypoint(id, rules, frame_effects) {
@@ -464,7 +502,25 @@ impl Simulation {
             .navigation
             .path_runtime_mut()
             .clear_scold_latch();
-        self.finish_track_path_tail(id, rules, registry, frame_effects)
+        let tail = finish_track_path_tail(
+            self.playfield_bounds(),
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &mut self.team_script_vm,
+            &self.houses,
+            &self.map,
+            id,
+            rules,
+            registry,
+        );
+        self.apply_call_follow_ups(rules, frame_effects);
+        tail
     }
 }
 
@@ -500,81 +556,142 @@ pub(super) fn foot_can_fire_at_target(
     ))
 }
 
-impl Simulation {
-    /// A stopped Foot's failed-route tail (Drive 0x4B2E92, Ship 0x6A24C7,
-    /// Hover 0x00516822): a TarCom it cannot fire at sets +688 before a team
-    /// member's team drops its targets (TeamClass::Scan_Limit 0x6EC3A0, which
-    /// invokes each member's class target setter and sets its latch too),
-    /// then TarCom is cleared.
-    pub(super) fn drop_unfireable_target(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        if foot_can_fire_at_target(
-            &self.substrate.occupancy,
-            &self.substrate.entities,
-            &self.interner,
-            &self.terrain_objects,
-            &self.house_alliances,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
-            self.session.binary_frame(),
+/// A stopped Foot's failed-route tail (Drive 0x4B2E92, Ship 0x6A24C7,
+/// Hover 0x00516822): a TarCom it cannot fire at sets +688 before a team
+/// member's team drops its targets (TeamClass::Scan_Limit 0x6EC3A0, which
+/// invokes each member's class target setter and sets its latch too),
+/// then TarCom is cleared.
+pub(super) fn drop_unfireable_target(
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    teams: &mut TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    id: u64,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) {
+    if foot_can_fire_at_target(
+        occupancy,
+        &*entities,
+        interner,
+        terrain_objects,
+        alliances,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        session.binary_frame(),
+        id,
+        rules,
+        registry,
+    ) != Some(false)
+    {
+        return;
+    }
+    if let Some(actor) = entities.get_mut(id) {
+        actor
+            .seldom
+            .foot_retarget_after_stop
+            .mark_stopped_cannot_fire();
+    }
+    if let Some((team_id, _)) = teams.team_for_member(id) {
+        team_scan_limit(
+            playfield_bounds,
+            occupancy,
+            &mut *entities,
+            &mut *call_follow_ups,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            &mut *teams,
+            houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            team_id,
+            rules,
+        );
+    }
+    let _ = crate::sim::mission::authority::leave_target_represented(
+        &*entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        id,
+        None,
+        rules,
+        false,
+    );
+}
+
+/// 0x4B2E77..0x4B2F1A / 0x6A24C7..: a stopped Foot holding a target it
+/// cannot fire at drops it; then the head and selector are cleared.
+fn finish_track_path_tail(
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    teams: &mut TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    id: u64,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> Result<FootPathOutcome, String> {
+    let actor = entities.get(id).ok_or("retired Drive/Ship path owner")?;
+    if !super::motion_query::is_moving(actor).unwrap_or(false) {
+        drop_unfireable_target(
+            playfield_bounds,
+            occupancy,
+            entities,
+            call_follow_ups,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            teams,
+            houses,
+            map,
             id,
             rules,
             registry,
-        ) != Some(false)
-        {
-            return;
-        }
-        if let Some(actor) = self.substrate.entities.get_mut(id) {
-            actor
-                .seldom
-                .foot_retarget_after_stop
-                .mark_stopped_cannot_fire();
-        }
-        if let Some((team_id, _)) = self.team_script_vm.team_for_member(id) {
-            self.team_scan_limit(team_id, rules, frame_effects);
-        }
-        let _ = self.assign_target_represented(id, None, rules, frame_effects);
+        );
     }
-
-    /// 0x4B2E77..0x4B2F1A / 0x6A24C7..: a stopped Foot holding a target it
-    /// cannot fire at drops it; then the head and selector are cleared.
-    fn finish_track_path_tail(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<FootPathOutcome, String> {
-        let actor = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("retired Drive/Ship path owner")?;
-        if !super::motion_query::is_moving(actor).unwrap_or(false) {
-            self.drop_unfireable_target(id, rules, registry, frame_effects);
-        }
-        let actor = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .ok_or("retired Drive/Ship path owner")?;
-        clear_track_head(actor);
-        //4B2F07: selector (+58) = -1. +61 has no reader in the program.
-        if let Some(loco) = actor.locomotor.as_mut()
-            && let Some(family) = super::track_process::TrackFamily::from_kind(loco.active_kind())
-            && let Some(mut progress) = loco.track_progress(family)
-        {
-            progress.retire_selector();
-            loco.store_track_progress(family, progress);
-        }
-        Ok(FootPathOutcome::Returned)
+    let actor = entities
+        .get_mut(id)
+        .ok_or("retired Drive/Ship path owner")?;
+    clear_track_head(actor);
+    //4B2F07: selector (+58) = -1. +61 has no reader in the program.
+    if let Some(loco) = actor.locomotor.as_mut()
+        && let Some(family) = super::track_process::TrackFamily::from_kind(loco.active_kind())
+        && let Some(mut progress) = loco.track_progress(family)
+    {
+        progress.retire_selector();
+        loco.store_track_progress(family, progress);
     }
+    Ok(FootPathOutcome::Returned)
+}
 
+impl Simulation {
     /// The shared cell answer of both continuations: the height-aware
     /// playfield test 0x578460, then the Unit +1AC with the Techno height
     /// 0x5F5F00; code 3 asks a gate to open (0x578AD0), code 6 takes the
@@ -591,11 +708,12 @@ impl Simulation {
         if !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
             cell,
             self.playfield_bounds(),
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         ) {
             return Ok(false);
         }
         let terrain = self
+            .map
             .resolved_terrain
             .as_ref()
             .ok_or("Drive/Ship cell answer requires map cells")?;
@@ -622,8 +740,8 @@ impl Simulation {
             &self.house_alliances,
             &self.team_script_vm,
             &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             id,
             native_cell,
@@ -642,7 +760,7 @@ impl Simulation {
                     &self.interner,
                     &self.house_alliances,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     self.session.binary_frame(),
                     (cell.0 as u16, cell.1 as u16),
                     id,
@@ -668,6 +786,7 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
         let terrain = self
+            .map
             .resolved_terrain
             .as_ref()
             .ok_or("Drive/Ship ally arm requires map cells")?;
@@ -730,7 +849,7 @@ impl Simulation {
         ) < rules.general.close_enough;
         if close
             && actor.seldom.radio_contacts.is_empty()
-            && track_stop_band(self.resolved_terrain.as_ref(), location, destination)
+            && track_stop_band(self.map.resolved_terrain.as_ref(), location, destination)
         {
             //4B2CDD..4B2D65: clear the head, then stop or take the waypoint.
             self.stop_or_take_next_waypoint(id, rules, frame_effects);
@@ -743,7 +862,7 @@ impl Simulation {
             &mut self.substrate.call_follow_ups,
             &self.interner,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             id,
             (cell.0 as i16, cell.1 as i16),
             rules,
@@ -783,11 +902,11 @@ impl Simulation {
                 &mut self.sound_events,
                 &self.team_script_vm,
                 &self.houses,
-                self.zone_grid.as_ref(),
-                &self.path_grid,
-                &self.resolved_terrain,
-                &self.shared_cell_dummy,
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
                 &self.ares_firestorm,
                 &self.ares_tunnels,
                 &self.trigger_runtime,
@@ -998,7 +1117,7 @@ impl Simulation {
     /// it clears an eligible rally ArchiveTarget and never writes Foot NavCom.
     ///
     /// What the stops leave for the world ([`crate::sim::world::CallFollowUp`])
-    /// is left for the caller, which applies it right after this returns
+    /// is left for the caller, which applies it when its call returns
     /// ([`Simulation::apply_call_follow_ups`]).
     #[cfg(test)]
     pub(crate) fn assign_null_destination(&mut self, id: u64, rules: &RuleSet) {
@@ -1018,11 +1137,11 @@ impl Simulation {
             &mut self.sound_events,
             &self.team_script_vm,
             &self.houses,
-            self.zone_grid.as_ref(),
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             &self.ares_tunnels,
             &self.trigger_runtime,
@@ -1053,7 +1172,7 @@ impl Simulation {
 /// it clears an eligible rally ArchiveTarget and never writes Foot NavCom.
 ///
 /// What the stops leave for the world ([`crate::sim::world::CallFollowUp`])
-/// is left for the caller, which applies it right after this returns
+/// is left for the caller, which applies it when its call returns
 /// ([`Simulation::apply_call_follow_ups`]).
 pub(crate) fn assign_null_destination(
     playfield_bounds: Option<PlayfieldBounds>,
@@ -1267,7 +1386,7 @@ impl Simulation {
         if actor
             .navigation
             .nav_com()
-            .is_some_and(|held| held.same_pointer(requested, self.resolved_terrain.as_ref()))
+            .is_some_and(|held| held.same_pointer(requested, self.map.resolved_terrain.as_ref()))
             && !actor.seldom.setter_force_reassign.raised
         {
             return true;
@@ -1357,8 +1476,8 @@ impl Simulation {
             &mut self.projectiles,
             &mut self.waves,
             &mut self.expiry_listeners,
-            self.resolved_terrain.as_ref(),
-            self.smudge_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.smudge_grid.as_ref(),
             &mut self.alpha_shapes,
             rules,
             id,
@@ -1562,10 +1681,10 @@ impl Simulation {
             &self.terrain_objects,
             &self.team_script_vm,
             &self.houses,
-            self.zone_grid.as_ref(),
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            self.map.path_grid.as_deref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             self.session.binary_frame(),
             id,
             destination,
@@ -1598,7 +1717,7 @@ impl Simulation {
             let note = unit.note_names();
             unit.navigation.push_nav_queue_front(requested, note);
             let location =
-                super::ground_pose::object_location(unit, self.resolved_terrain.as_ref());
+                super::ground_pose::object_location(unit, self.map.resolved_terrain.as_ref());
             destination = Some(NavTargetRef::Cell {
                 rx: (location.x / 256) as u16,
                 ry: (location.y / 256) as u16,
@@ -1709,11 +1828,11 @@ impl Simulation {
                     &mut self.sound_events,
                     &self.team_script_vm,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
                     &self.ares_firestorm,
                     &self.trigger_runtime,
                     id,
@@ -1730,7 +1849,7 @@ impl Simulation {
                     &self.house_alliances,
                     &mut self.lifecycle_test_events,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     &self.ares_tunnels,
                     self.session.binary_frame(),
                     id,
@@ -1745,7 +1864,7 @@ impl Simulation {
                 &mut self.substrate.entities,
                 &self.interner,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 id,
                 rules,
             );
@@ -1765,11 +1884,11 @@ impl Simulation {
                 &mut self.sound_events,
                 &self.team_script_vm,
                 &self.houses,
-                self.zone_grid.as_ref(),
-                &self.path_grid,
-                &self.resolved_terrain,
-                &self.shared_cell_dummy,
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
                 &self.ares_firestorm,
                 &self.trigger_runtime,
                 id,
@@ -1801,11 +1920,11 @@ impl Simulation {
                 &mut self.sound_events,
                 &self.team_script_vm,
                 &self.houses,
-                self.zone_grid.as_ref(),
-                &self.path_grid,
-                &self.resolved_terrain,
-                &self.shared_cell_dummy,
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
                 &self.ares_firestorm,
                 &self.trigger_runtime,
                 id,
@@ -1823,8 +1942,8 @@ impl Simulation {
             &self.terrain_objects,
             &self.team_script_vm,
             &self.houses,
-            self.zone_grid.as_ref(),
-            self.resolved_terrain.as_ref(),
+            self.map.zone_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             id,
             requested,
@@ -1844,7 +1963,7 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.lifecycle_test_events,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 &self.ares_tunnels,
                 self.session.binary_frame(),
                 id,
@@ -1878,10 +1997,10 @@ impl Simulation {
                     &self.house_alliances,
                     &mut self.lifecycle_test_events,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    self.path_grid.as_deref(),
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    self.map.path_grid.as_deref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     &self.ares_tunnels,
                     self.session.binary_frame(),
                     id,
@@ -1897,7 +2016,7 @@ impl Simulation {
                             &mut self.substrate.entities,
                             &self.interner,
                             &self.terrain_objects,
-                            self.resolved_terrain.as_ref(),
+                            self.map.resolved_terrain.as_ref(),
                             id,
                             rules,
                         );
@@ -1917,11 +2036,11 @@ impl Simulation {
                             &mut self.sound_events,
                             &self.team_script_vm,
                             &self.houses,
-                            self.zone_grid.as_ref(),
-                            &self.path_grid,
-                            &self.resolved_terrain,
-                            &self.shared_cell_dummy,
-                            self.overlay_grid.as_ref(),
+                            self.map.zone_grid.as_ref(),
+                            &self.map.path_grid,
+                            &self.map.resolved_terrain,
+                            &self.map.shared_cell_dummy,
+                            self.map.overlay_grid.as_ref(),
                             &self.ares_firestorm,
                             &self.trigger_runtime,
                             id,
@@ -1940,7 +2059,7 @@ impl Simulation {
                 &mut self.substrate.entities,
                 &self.interner,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 id,
                 rules,
             );
@@ -1967,7 +2086,7 @@ impl Simulation {
                 &self.substrate.entities,
                 &self.substrate.voxel_anims,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 Some((rules, &self.interner)),
             )
             .unwrap_or_else(|cause| panic!("Unit destination for {id}: {cause}"))
@@ -1977,7 +2096,7 @@ impl Simulation {
         } else if jumpjet {
             let actor = self.substrate.entities.get_mut(id).expect("same Jumpjet");
             if super::air_movement::fly_coordinate_admitted(actor)
-                && self.resolved_terrain.is_some()
+                && self.map.resolved_terrain.is_some()
             {
                 super::navcom::publish_nav_com(actor, requested);
                 let accepted = jumpjet_move_to(
@@ -1988,10 +2107,10 @@ impl Simulation {
                     &self.terrain_objects,
                     &mut self.scenario_rng,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    self.map.overlay_grid.as_ref(),
                     self.session.binary_frame(),
                     id,
                     coord.expect("captured destination +4C"),
@@ -2040,11 +2159,11 @@ impl Simulation {
                         &mut self.substrate,
                         &self.interner,
                         &mut self.lifecycle_test_events,
-                        &mut self.zone_grid,
-                        &mut self.path_grid,
-                        &self.structure_navigation_cells,
-                        &mut self.resolved_terrain,
-                        &mut self.overlay_grid,
+                        &mut self.map.zone_grid,
+                        &mut self.map.path_grid,
+                        &self.map.structure_navigation_cells,
+                        &mut self.map.resolved_terrain,
+                        &mut self.map.overlay_grid,
                         self.session.binary_frame(),
                         id,
                         coord,
@@ -2075,11 +2194,11 @@ impl Simulation {
                         &mut self.sound_events,
                         &self.team_script_vm,
                         &self.houses,
-                        self.zone_grid.as_ref(),
-                        &self.path_grid,
-                        &self.resolved_terrain,
-                        &self.shared_cell_dummy,
-                        self.overlay_grid.as_ref(),
+                        self.map.zone_grid.as_ref(),
+                        &self.map.path_grid,
+                        &self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        self.map.overlay_grid.as_ref(),
                         &self.ares_firestorm,
                         &self.ares_tunnels,
                         &self.trigger_runtime,
@@ -2514,7 +2633,7 @@ impl Simulation {
     ///
     /// What Foot's stop leaves for the world (a Jumpjet whose search fails
     /// destroys itself, Foot's null tail) is left for the caller, which
-    /// applies it right after this returns
+    /// applies it when its call returns
     /// ([`crate::sim::world::Simulation::apply_call_follow_ups`]). A NULL
     /// destination gives the Teleporter arm no pad (`0x007424D7`), so the
     /// arm's own stop does not run here.
@@ -2537,11 +2656,11 @@ impl Simulation {
             &mut self.sound_events,
             &self.team_script_vm,
             &self.houses,
-            self.zone_grid.as_ref(),
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             &self.ares_tunnels,
             &self.trigger_runtime,
@@ -2573,7 +2692,7 @@ impl Simulation {
 ///
 /// What Foot's stop leaves for the world (a Jumpjet whose search fails
 /// destroys itself, Foot's null tail) is left for the caller, which
-/// applies it right after this returns
+/// applies it when its call returns
 /// ([`crate::sim::world::Simulation::apply_call_follow_ups`]). A NULL
 /// destination gives the Teleporter arm no pad (`0x007424D7`), so the
 /// arm's own stop does not run here.

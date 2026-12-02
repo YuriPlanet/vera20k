@@ -1,7 +1,8 @@
 # Optional Phobos InfantryAutoDeploy
 
-Build with `--features phobos` to let computer-controlled GI-like infantry
-deploy when they engage, as they did in Red Alert 2.
+This Phobos feature is not ported yet, so no build has it. Once ported, it will
+let computer-controlled GI-like infantry deploy when they engage, as they did in
+Red Alert 2.
 
 ```ini
 [General]

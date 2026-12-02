@@ -172,29 +172,50 @@ pub(super) fn controls(
             }
         }
         Category::Extensions => {
-            heading(&mut row, "VERA:ExtensionsAresHeading", 42);
+            let upper = 50;
+            let lower = 204;
+            for (heading, id, column, y) in [
+                ("VERA:ExtensionsAresHeading", Combo::Ares, x, upper),
+                ("VERA:KratosSetting", Combo::Kratos, right, upper),
+                ("VERA:NPatchSetting", Combo::Npatch, x, lower),
+            ] {
+                row(
+                    Control::Label(PageLabel::Localized(heading)),
+                    RectPx::new(column, y, OPTIONS_COMBO_W, 17),
+                );
+                row(
+                    Control::Setting(Setting::List(id)),
+                    RectPx::new(column, y + 28, OPTIONS_COMBO_W, COMBO_FACE_H),
+                );
+            }
             row(
-                Control::Setting(Setting::List(Combo::Ares)),
-                RectPx::new(x, 86, OPTIONS_COMBO_W, COMBO_FACE_H),
+                Control::Label(PageLabel::Localized("VERA:ExtensionsVeraHeading")),
+                RectPx::new(right, lower, OPTIONS_COMBO_W, 17),
             );
-            combo(&mut row, Combo::Kratos, right, 86);
-            combo(&mut row, Combo::Npatch, right, 132);
-            // VERA's HD art switch (`render::hd_switch`).
-            combo(&mut row, Combo::HdLook, right, 193);
-            heading(&mut row, "VERA:ExtensionsVeraHeading", 182);
-            for (i, id) in [
+            let vera_checks = [
                 Check::CommanderFeedback,
                 Check::CustomEndGameBanner,
                 Check::CustomEndGameScore,
                 Check::CustomEndGameMovie,
                 #[cfg(target_os = "android")]
                 Check::TouchControls,
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                check(&mut row, id, x, 209 + i as i32 * 24);
+            ];
+            for (i, id) in vera_checks.into_iter().enumerate() {
+                check_with_width(
+                    &mut row,
+                    id,
+                    right - 7,
+                    lower + 28 + i as i32 * 24,
+                    OPTIONS_COMBO_W,
+                );
             }
+            // VERA's HD art switch (`render::hd_switch`).
+            combo(
+                &mut row,
+                Combo::HdLook,
+                right,
+                lower + 34 + vera_checks.len() as i32 * 24,
+            );
         }
         _ => unreachable!(),
     }

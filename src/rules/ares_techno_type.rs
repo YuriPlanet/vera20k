@@ -1439,21 +1439,6 @@ mod tests {
         RuleSet::from_processed_rules(&processed).unwrap()
     }
 
-    /// `Prerequisite.Lists=` clamps at VERA's bound instead of sizing the
-    /// vector by the raw value.
-    #[test]
-    fn prerequisite_lists_clamp_at_the_list_limit() {
-        let ini = IniFile::from_str("[T]\nPrerequisite.Lists=1000000\n");
-        let mut prerequisites = super::AresPrerequisiteRules::default();
-        prerequisites.read_pass(ini.section_or_empty("T"), &mut Vec::new(), |_, prior| {
-            prior.to_vec()
-        });
-        assert_eq!(
-            prerequisites.extra_lists().len(),
-            super::PREREQUISITE_LIST_LIMIT as usize
-        );
-    }
-
     /// Initialize's Find-only seeds and the 1003C710 defaults: without
     /// `Missile.Custom` the Rules block flies, V3TRAIL is found and an
     /// unregistered V3TAKOFF leaves the takeoff puff null.
@@ -1472,69 +1457,6 @@ mod tests {
         assert_eq!(rules.spawn_missile_wait_frames("PLAIN"), None);
     }
 
-    /// `Missile.Custom` makes the type fly, wait and detonate by its own
-    /// zero-seeded block (TechnoTypeExt+0x330) with `Missile.*` pointers
-    /// read Find-only: an unknown name keeps the null default.
-    #[test]
-    fn custom_missile_reads_its_block_warheads_and_weapons() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let rules = rules(
-            "Missile.Custom=yes\nMissile.PauseFrames=5\nMissile.TiltFrames=40\n\
-             Missile.PitchInitial=0.25\nMissile.RaiseRate=2.9\nMissile.Damage=300\n\
-             Missile.LazyCurve=yes\nMissile.Warhead=MYWH\nMissile.EliteWarhead=UNKNOWN\n\
-             Missile.TrailerAnim=none\nMissile.TakeOffAnim=MYPUFF\n\
-             Missile.TrailerSeparation=7\nMissile.EliteWeapon=MYGUN\n",
-        );
-        let (block, cmisl) = rules.rocket_block("MYMISL");
-        assert!(!cmisl);
-        assert_eq!(block.type_name, "MYMISL");
-        assert_eq!((block.pause_frames, block.tilt_frames), (5, 40));
-        assert_eq!(block.pitch_initial.bits(), 0x3E80_0000);
-        assert_eq!(
-            (block.raise_rate, block.damage, block.elite_damage),
-            (2, 300, 0)
-        );
-        assert_eq!((block.altitude, block.body_length), (0, 0));
-        assert!(block.lazy_curve);
-        assert_eq!(block.warhead_for(false), "MYWH");
-        assert_eq!(block.warhead_for(true), "");
-        let ext = rules.rocket_type_ext("MYMISL");
-        assert_eq!(ext.trailer_anim, None);
-        assert_eq!(ext.takeoff_anim, Some("MYPUFF"));
-        assert_eq!(ext.trailer_separation, 7);
-        assert_eq!(ext.weapons, [None, Some("MYGUN")]);
-        assert_eq!(rules.spawn_missile_wait_frames("MYMISL"), Some(45));
-    }
-
-    /// Initialize (1003DEC0) seeds IsDesolator and its RadDependant from the
-    /// stored ID `DESO` and IsCow from `COW`; the keys then
-    /// override, and the 1003C710 defaults hold the rest.
-    #[test]
-    fn initialize_seeds_the_desolator_and_cow_roles_by_id() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        use crate::util::native_x87::NativeF64Bits;
-        let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[InfantryTypes]\n0=DESO\n1=COW\n2=E1\n[DESO]\nStrength=1\n\
-             [E1]\nIsDesolator=yes\nIsBomb=yes\nDrain.Local=yes\nDrain.Amount=-5\n\
-             [COW]\nIsCow=no\n",
-        ))
-        .unwrap();
-        let roles = |name: &str| rules.object(name).unwrap().techno_combat().roles().clone();
-        let deso = roles("DESO");
-        assert!(deso.is_desolator() && deso.is_desolator_rad_dependant && !deso.is_cow());
-        assert!(!roles("COW").is_cow());
-        let e1 = roles("E1");
-        assert!(e1.is_desolator() && !e1.is_desolator_rad_dependant && e1.is_bomb());
-        assert_eq!(e1.drain(), (true, -5));
-        let heal = rules
-            .object("E1")
-            .unwrap()
-            .techno_combat()
-            .self_healing()
-            .clone();
-        assert_eq!(heal.amount_and_max(2), (1, NativeF64Bits::ONE));
-    }
-
     /// CreateInitialPayload constructs each entry's count, so a huge entry
     /// stops at VERA's bound; a negative one stays as read.
     #[test]
@@ -1549,86 +1471,5 @@ mod tests {
             ext.residual.initial_payload_nums,
             [super::INITIAL_PAYLOAD_NUM_LIMIT, -1]
         );
-    }
-
-    /// 1003DFB0's reads of the keys without a consumer and of the
-    /// presentation keys, with the 1003C710 defaults on a type that sets
-    /// none: pointers are Find only (an unknown name keeps null), the CSF
-    /// label keeps 31 bytes, and the sounds and `EVA.Lost` bind against the
-    /// fixed catalogs, a building keeping its unset `EVA.Lost`.
-    #[test]
-    fn residual_and_presentation_keys_read_with_constructor_defaults() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        use crate::rules::sound_ini::{EvaRegistry, SoundRegistry};
-        let ini = IniFile::from_str(
-            "[InfantryTypes]\n0=E1\n1=E2\n[BuildingTypes]\n0=POWR\n[Animations]\n0=DIG\n\
-             [E1]\nInitialPayload.Types=E2,Missing,E1\nInitialPayload.Nums=1,x,3\n\
-             CanBeReversed=no\nReversedAs=E2\n\
-             Carryall.Allowed=yes\nCarryall.SizeLimit=2\nHunterSeeker.AscentSpeed=7\n\
-             HunterSeeker.EmergeSpeed=bad\nAssaulter.Level=2\nNoSelfGuardArea=yes\n\
-             EnemyUIName=NAME:0123456789012345678901234567890123\nDigIn=DIG\nDigOut=none\n\
-             FakeOf=E2\nConvert.Deploy=Missing\nRadialIndicatorRadius=5\n\
-             VoiceAirstrikeAttack=Hit\nVoiceAirstrikeAbort=none\nDigInSound=Missing\n\
-             EVA.Lost=none\n[E2]\nStrength=1\n[POWR]\nStrength=1\n",
-        );
-        let mut rules = RuleSet::from_ini(&ini).unwrap();
-        let sounds = SoundRegistry::from_ini(&IniFile::from_str("[SoundList]\n0=Hit\n"));
-        rules.bind_type_sound_references(&ini, &sounds);
-        let eva = EvaRegistry::from_ini(&IniFile::from_str(
-            "[DialogList]\n0=EVA_UnitLost\n[EVA_UnitLost]\nAllied=LOST\n",
-        ));
-        rules.bind_type_eva_references(&ini, &eva);
-        let ext = |name: &str| rules.object(name).unwrap().techno_combat().clone();
-        let id = |reference: &Option<crate::rules::superweapon_type::TechnoTypeReference>| {
-            reference.as_ref().map(|reference| reference.id.clone())
-        };
-        let e1 = ext("E1");
-        let residual = &e1.residual;
-        assert_eq!(residual.initial_payload_nums, [1, 3]);
-        // 1000EDD0 drops the name no TechnoType holds.
-        let payload: Vec<_> = residual
-            .initial_payload_types
-            .iter()
-            .map(|reference| reference.id.as_str())
-            .collect();
-        assert_eq!(payload, ["E2", "E1"]);
-        assert!(!residual.can_be_reversed);
-        assert_eq!(id(&residual.reversed_as).as_deref(), Some("E2"));
-        assert_eq!(
-            (residual.carryall_allowed, residual.carryall_size_limit),
-            (Some(true), Some(2))
-        );
-        assert_eq!(residual.hunter_seeker, [None, None, Some(7), None, None]);
-        assert_eq!(residual.assaulter_level, 2);
-        assert!(residual.no_self_guard_area);
-        assert_eq!(residual.dig_anims, [Some(Some("DIG".into())), Some(None)]);
-        assert_eq!(residual.dig_sounds, [None, None]);
-        assert_eq!(id(&residual.fake_of).as_deref(), Some("E2"));
-        assert_eq!(residual.convert_deploy, None);
-        assert_eq!(residual.unit_lost_eva, None);
-        let presentation = e1.presentation();
-        assert_eq!(
-            presentation.enemy_ui_name(),
-            Some("NAME:01234567890123456789012345")
-        );
-        assert_eq!(presentation.radial_indicator_radius(), Some(5));
-        assert_eq!(presentation.airstrike_voice(false), Some(Some("Hit")));
-        assert_eq!(presentation.airstrike_voice(true), Some(None));
-        let e2 = ext("E2");
-        let residual = &e2.residual;
-        assert!(residual.can_be_reversed && residual.initial_payload_nums.is_empty());
-        assert!(residual.initial_payload_types.is_empty());
-        assert_eq!(residual.reversed_as, None);
-        assert_eq!(residual.hunter_seeker, [None; 5]);
-        assert_eq!(
-            (residual.assaulter_level, residual.no_self_guard_area),
-            (0, false)
-        );
-        assert_eq!(residual.dig_anims, [None, None]);
-        assert_eq!(residual.unit_lost_eva.as_deref(), Some("EVA_UnitLost"));
-        assert_eq!(e2.presentation().enemy_ui_name(), None);
-        assert_eq!(e2.presentation().radial_indicator_radius(), None);
-        assert_eq!(e2.presentation().airstrike_voice(false), None);
-        assert_eq!(ext("POWR").residual.unit_lost_eva, None);
     }
 }

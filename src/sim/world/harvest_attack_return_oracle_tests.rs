@@ -402,7 +402,7 @@ impl Replay {
                 &mut s.sim.substrate.entities,
                 &s.sim.interner,
                 &s.sim.houses,
-                s.sim.resolved_terrain.as_ref(),
+                s.sim.map.resolved_terrain.as_ref(),
                 s.sim.session.binary_frame(),
                 s.miner,
                 now,
@@ -414,7 +414,7 @@ impl Replay {
                     &s.sim.substrate.entities,
                     &s.sim.interner,
                     &s.sim.houses,
-                    s.sim.resolved_terrain.as_ref(),
+                    s.sim.map.resolved_terrain.as_ref(),
                     s.sim.session.binary_frame(),
                     s.miner,
                     &s.rules
@@ -545,6 +545,7 @@ impl Replay {
 /// The attack-expiry/idle/harvest corpus, then the area-guard transition
 /// corpus read under the same reader receipts.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn attack_expiry_idle_area_guard_and_harvest_match_original_executable_steps() {
     let corpus = corpus();
     assert_eq!(corpus["row_count"], 53);

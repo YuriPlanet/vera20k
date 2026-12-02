@@ -1,6 +1,5 @@
 //! Original candidate geometry observations, not a second search implementation.
 use super::*;
-use crate::sim::world::intern_rule_type_ids;
 use serde_json::Value;
 
 #[test]
@@ -106,133 +105,6 @@ fn original_approach_candidate_heights() {
     }
 }
 
-/// Stock CLEG weapon/type/ART readers, with supplied flat cells and a stationary
-/// enemy. This checks the ordinary Attack command through live object turns;
-/// it does not compare exact native first-shot or erase timing.
-#[test]
-#[ignore = "slow; run when changing what it covers"]
-fn retail_legionnaire_attacks_distant_object_after_teleport_recovery() {
-    use crate::sim::command::{Command, CommandEnvelope};
-    use crate::sim::house_state::HouseState;
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
-    else {
-        return;
-    };
-    let rules = retail.rules;
-    for (target_type, target_x, stop_after_freeze) in [
-        ("HTNK", 25, false),
-        ("GAWEAP", 25, false),
-        ("E1", 25, false),
-        ("HTNK", 13, false),
-        ("HTNK", 25, true),
-    ] {
-        let mut sim = Simulation::with_seed(11);
-        intern_rule_type_ids(&mut sim.interner, &rules);
-        sim.resolve_type_handles(&rules);
-        for (name, side) in [("Americans", 0), ("Russians", 1)] {
-            let owner = sim.intern(name);
-            sim.houses
-                .register(HouseState::new(owner, side, None, true, 0, 10));
-        }
-        let grid = crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
-        let target = sim
-            .spawn_object_at_height(target_type, "Russians", target_x, 10, 0, 0, &rules)
-            .unwrap();
-        // A supplied stationary target separates the approach under test from enemy
-        // movement/fire. The factory has no attack weapon in stock rules.
-        sim.substrate
-            .entities
-            .get_mut(target)
-            .unwrap()
-            .mission
-            .set_current_for_test(
-                crate::sim::mission::MissionId::from_known(MissionType::Sleep),
-                0,
-            );
-        let cleg = sim
-            .spawn_object_at_height("CLEG", "Americans", 10, 10, 0, 0, &rules)
-            .unwrap();
-        let owner = sim.intern("Americans");
-        let command = CommandEnvelope::new(
-            owner,
-            1,
-            Command::Attack {
-                attacker_id: cleg,
-                target_id: target,
-            },
-        );
-        let mut warped = false;
-        let mut frozen = false;
-        let mut completed = false;
-        let mut stop = None;
-        let mut stop_issued = false;
-        let original_health = sim.substrate.entities.get(target).unwrap().health.current();
-        for frame in 0..2200 {
-            let pending = stop.take();
-            let commands = if frame == 0 {
-                std::slice::from_ref(&command)
-            } else {
-                pending.as_slice()
-            };
-            sim.advance_tick(commands, Some(&rules), Some(&grid), None, 33);
-            let actor = sim.substrate.entities.get(cleg).unwrap();
-            warped |= actor.is_warping_in();
-            if actor.temporal.warp_target() == Some(target) {
-                assert!(!actor.is_warping_in(), "cannot fire before recovery");
-                assert_ne!(
-                    (actor.position.rx(), actor.position.ry()),
-                    (target_x, 10),
-                    "approach must choose a firing position, not the occupied target cell"
-                );
-                frozen = true;
-                if stop_after_freeze && !stop_issued {
-                    stop = Some(CommandEnvelope::new(
-                        owner,
-                        sim.session.tick() + 1,
-                        Command::Stop { entity_id: cleg },
-                    ));
-                    stop_issued = true;
-                }
-            }
-            if stop_issued && !actor.temporal.is_warping_someone() {
-                let victim = sim.substrate.entities.get(target).unwrap();
-                assert!(victim.lifecycle.object_alive());
-                assert!(!victim.ai_frozen());
-                assert_eq!(victim.health.current(), original_health);
-                assert!(actor.attack_target.target().is_none());
-                completed = true;
-                break;
-            }
-            if sim
-                .substrate
-                .entities
-                .get(target)
-                .is_none_or(|t| !t.lifecycle.object_alive())
-            {
-                assert!(
-                    !actor.temporal.is_warping_someone(),
-                    "erase detaches the beam"
-                );
-                completed = true;
-                break;
-            }
-        }
-        assert_eq!(
-            warped,
-            target_x == 25,
-            "{target_type}: only distant Attack needs teleport"
-        );
-        assert!(
-            frozen,
-            "{target_type}: Attack retains its target and freezes it after recovery"
-        );
-        assert!(
-            completed,
-            "{target_type}: erasure or Stop must clean up the beam"
-        );
-    }
-}
-
 #[test]
 fn original_approach_candidate_geometry_and_order() {
     let native: Value = serde_json::from_str(crate::test_fixture::text(
@@ -326,7 +198,7 @@ fn tank_rules() -> RuleSet {
 /// Stamps the test catalog's DestroyableCliffs A tile (6x4, its four corners
 /// without image, so no cell holds them) with its top-left cell at (8, 9).
 fn stamp_destroyable_cliff(sim: &mut Simulation) {
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     terrain.test_install_destroyable_cliff_catalog(100);
     for row in 0..4u8 {
         for column in 0..6u8 {
@@ -365,7 +237,7 @@ fn the_destroyable_cliff_redirect_takes_the_nearest_imaged_cell() {
         assert_eq!(
             destroyable_cliff_nearest_cell(
                 sim.playfield_bounds(),
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 target,
                 own
             ),

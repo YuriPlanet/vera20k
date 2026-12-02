@@ -274,12 +274,6 @@ impl EntityAtlasGrowth {
         }
     }
 
-    /// Test hook: a sprite growth from a raster the test prepared.
-    #[cfg(test)]
-    pub(crate) fn grow_sprites_for_test(&mut self, work: ShpRasterWork, upload: ShpAtlasUpload) {
-        self.grow_sprites(work, upload, Instant::now());
-    }
-
     /// Complete a finished growth into the atlas it was prepared against;
     /// `wait` blocks for a running one. Whether it published: the caller then
     /// starts the growth the world still needs. A growth that leaves its

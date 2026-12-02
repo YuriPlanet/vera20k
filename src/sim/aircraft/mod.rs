@@ -63,6 +63,7 @@ use crate::sim::world::{FrameEffects, ObjectAiCtx, Simulation};
 pub(crate) use airfield::aircraft_find_docking_bay;
 pub(crate) use airfield::aircraft_nearest_friendly_airfield_cell;
 pub(crate) use leave_map::aircraft_may_leave_map;
+pub(crate) use leave_map::remove_aircraft_off_map;
 use std::ops::ControlFlow;
 pub(crate) use trailer::emit_aircraft_trailer;
 
@@ -297,7 +298,7 @@ pub(crate) fn dispatch_mission(
                 &mut sim.substrate,
                 &sim.terrain_objects,
                 &sim.projectiles,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 id,
                 rules,
             );
@@ -311,7 +312,35 @@ pub(crate) fn dispatch_mission(
             spyplane_mission::approach(sim, id, rules, &mut ctx.effects)
         }
         Some(MissionType::SpyplaneOverfly) => {
-            spyplane_mission::overfly(sim, id, rules, &mut ctx.effects)
+            let delay = spyplane_mission::overfly(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &mut sim.substrate.discovery_follow_ups,
+                &mut sim.substrate.call_follow_ups,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.fog,
+                &sim.house_alliances,
+                &mut sim.sound_events,
+                &sim.projectiles,
+                &mut sim.houses,
+                &sim.reveal_viewers,
+                &sim.map.path_grid,
+                &sim.map.resolved_terrain,
+                &mut sim.dirty_cells,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                id,
+                rules,
+                &mut ctx.effects,
+            );
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
+            delay
         }
         Some(MissionType::Capture | MissionType::Sabotage) => {
             // `FootClass::Mission_Capture @ 0x004D4B20`, which Infantry,
@@ -417,7 +446,7 @@ fn attack_visit(
                 &sim.session,
                 &mut sim.scenario_rng,
                 &sim.fog,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 id,
                 rules,
             );
@@ -438,7 +467,7 @@ fn attack_visit(
                 &sim.terrain_objects,
                 &sim.projectiles,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 id,
                 rules,
@@ -453,7 +482,7 @@ fn attack_visit(
                         &sim.interner,
                         &sim.terrain_objects,
                         &sim.projectiles,
-                        sim.resolved_terrain.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
                         sim.session.binary_frame(),
                         id,
                         target,

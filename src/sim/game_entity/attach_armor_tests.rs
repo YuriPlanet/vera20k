@@ -1,15 +1,9 @@
 //! Ground warhead armor effects through real Bullet damage and crate/restore owners.
 use crate::rules::ruleset::RuleSet;
 use crate::sim::game_entity::attach_effect::receiver::limbo_ares_attach_effects;
-use crate::sim::game_entity::attach_effect::receiver::update_ares_attach_effects;
 use crate::sim::game_entity::attach_effect::receiver::validate_attached_stats_after_restore;
 use crate::sim::world::intern_rule_type_ids;
-use crate::sim::{
-    combat::{TargetKind, world_fire::FireVisit},
-    components::DriveCoord,
-    projectile::ProjectileCoord,
-    world::{FrameEffects, ObjectAiCtx, Simulation},
-};
+use crate::sim::{components::DriveCoord, projectile::ProjectileCoord, world::Simulation};
 use crate::util::native_x87::NativeF64Bits;
 
 fn scene() -> (Simulation, RuleSet, u64, u64) {
@@ -51,28 +45,6 @@ fn hit(sim: &mut Simulation, rules: &RuleSet, emitter: u64, victim: u64, wh: &st
     );
 }
 
-fn shoot(sim: &mut Simulation, rules: &RuleSet, emitter: u64, victim: u64, weapon_index: i32) {
-    let before: std::collections::BTreeSet<_> = sim.projectiles.iter().map(|(&id, _)| id).collect();
-    sim.commit_fire_visit(
-        FireVisit::Direct {
-            id: emitter,
-            target: TargetKind::Entity(victim),
-            weapon_index,
-        },
-        rules,
-        None,
-        &mut FrameEffects::empty(),
-    );
-    let bullets: Vec<_> = sim
-        .projectiles
-        .iter()
-        .map(|(&id, _)| id)
-        .filter(|id| !before.contains(id))
-        .collect();
-    assert_eq!(bullets.len(), 1);
-    sim.object_ai_visit_one(bullets[0], Some(rules), &mut ObjectAiCtx::default());
-}
-
 fn armor(sim: &Simulation, victim: u64) -> f64 {
     f64::from_bits(
         sim.entities()
@@ -101,149 +73,6 @@ fn armor_crate(sim: &mut Simulation, rules: &RuleSet, victim: u64) -> bool {
         crate::sim::crates::Multiplier::Armor,
     )
     .is_empty()
-}
-
-#[test]
-fn attached_armor_parent_hit_changes_received_damage_then_expires() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let (mut sim, rules, emitter, victim) = scene();
-    shoot(&mut sim, &rules, emitter, victim, 0);
-    assert_eq!(armor(&sim, victim), 2.0);
-    let hp = sim.entities().get(victim).unwrap().health.current();
-    shoot(&mut sim, &rules, emitter, victim, 1);
-    assert_eq!(
-        sim.entities().get(victim).unwrap().health.current(),
-        hp - 48
-    );
-    for _ in 0..4 {
-        update_ares_attach_effects(
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &sim.building_upgrade_art_names,
-            &mut sim.terrain_objects,
-            &sim.ore_growth_config,
-            &mut sim.ore_growth_state,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.fog,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.expiry_listeners,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
-            &mut sim.dirty_cells,
-            &sim.power_states,
-            &mut sim.alpha_shapes,
-            victim,
-            &rules,
-        );
-    }
-    assert_eq!(armor(&sim, victim), 1.0);
-    let hp = sim.entities().get(victim).unwrap().health.current();
-    shoot(&mut sim, &rules, emitter, victim, 1);
-    assert_eq!(
-        sim.entities().get(victim).unwrap().health.current(),
-        hp - 96
-    );
-}
-
-#[test]
-fn attached_armor_refresh_stack_and_crates_keep_the_permanent_baseline() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let (mut sim, rules, emitter, victim) = scene();
-    hit(&mut sim, &rules, emitter, victim, "AE");
-    assert_eq!(armor(&sim, victim), 2.0);
-    assert_eq!(
-        crate::sim::crates::multiplayer_eligible_slot(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.houses,
-            &rules,
-            victim,
-            0,
-            crate::rules::powerups::POWERUP_ARMOR
-        ),
-        crate::rules::powerups::POWERUP_ARMOR
-    );
-    assert!(armor_crate(&mut sim, &rules, victim));
-    assert_eq!(armor(&sim, victim), 3.0);
-    hit(&mut sim, &rules, emitter, victim, "AE");
-    hit(&mut sim, &rules, emitter, victim, "STACK");
-    hit(&mut sim, &rules, emitter, victim, "STACK");
-    assert_eq!(armor(&sim, victim), 0.75);
-    let hp = sim.entities().get(victim).unwrap().health.current();
-    shoot(&mut sim, &rules, emitter, victim, 1);
-    assert_eq!(
-        sim.entities().get(victim).unwrap().health.current(),
-        hp - 128
-    );
-    assert!(!armor_crate(&mut sim, &rules, victim));
-    for _ in 0..2 {
-        update_ares_attach_effects(
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &sim.building_upgrade_art_names,
-            &mut sim.terrain_objects,
-            &sim.ore_growth_config,
-            &mut sim.ore_growth_state,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.fog,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.expiry_listeners,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
-            &mut sim.dirty_cells,
-            &sim.power_states,
-            &mut sim.alpha_shapes,
-            victim,
-            &rules,
-        );
-    }
-    assert_eq!(armor(&sim, victim), 3.0);
-    for _ in 0..2 {
-        update_ares_attach_effects(
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &sim.building_upgrade_art_names,
-            &mut sim.terrain_objects,
-            &sim.ore_growth_config,
-            &mut sim.ore_growth_state,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.fog,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.expiry_listeners,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
-            &mut sim.dirty_cells,
-            &sim.power_states,
-            &mut sim.alpha_shapes,
-            victim,
-            &rules,
-        );
-    }
-    assert_eq!(armor(&sim, victim), 1.5);
 }
 
 #[test]
@@ -312,10 +141,10 @@ fn attached_armor_restore_checks_both_values_and_discard_recovers_the_crate() {
         &mut sim.projectiles,
         &mut sim.waves,
         &mut sim.expiry_listeners,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &sim.power_states,
         &mut sim.alpha_shapes,

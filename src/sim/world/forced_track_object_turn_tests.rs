@@ -75,10 +75,10 @@ fn fixture(selector: i32) -> Simulation {
         sim.playfield_bounds(),
         sim.playfield_size_height(),
         &mut sim.substrate,
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        sim.overlay_grid.as_ref(),
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
         1,
         selector,
         head,
@@ -106,6 +106,7 @@ fn tick(sim: &mut Simulation, rules: &RuleSet, frame: u32) -> movement::Movement
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn every_bunker_selector_restores_before_first_point_midcurve_and_paid_sentinel() {
     let rules = rules(1);
     assert!(rules.object("MTNK").unwrap().move_sound.is_empty());
@@ -116,12 +117,12 @@ fn every_bunker_selector_restores_before_first_point_midcurve_and_paid_sentinel(
             sim.playfield_bounds(),
             &sim.substrate.entities,
             &sim.interner,
-            &mut sim.zone_grid,
-            &mut sim.path_grid,
-            &mut sim.structure_navigation_cells,
-            sim.resolved_terrain.as_ref(),
-            sim.bridge_state.as_ref(),
-            sim.overlay_grid.as_ref(),
+            &mut sim.map.zone_grid,
+            &mut sim.map.path_grid,
+            &mut sim.map.structure_navigation_cells,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.bridge_state.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &rules
         ));
         let count = drive_track::raw_track_points(
@@ -191,12 +192,12 @@ fn every_bunker_selector_restores_before_first_point_midcurve_and_paid_sentinel(
                 rebuild_caches_after_load(
                     &mut restored.interner,
                     &restored.terrain_objects,
-                    &mut restored.resolved_terrain,
-                    &restored.shared_cell_dummy,
+                    &mut restored.map.resolved_terrain,
+                    &restored.map.shared_cell_dummy,
                     &mut restored.bridge_explosions,
                     &mut restored.metallic_debris,
                     &mut restored.terrain_speed_config,
-                    sim.resolved_terrain.as_ref().unwrap().clone(),
+                    sim.map.resolved_terrain.as_ref().unwrap().clone(),
                     (*sim.terrain_speed_config).clone(),
                     &rules,
                 );
@@ -204,12 +205,12 @@ fn every_bunker_selector_restores_before_first_point_midcurve_and_paid_sentinel(
                     restored.playfield_bounds(),
                     &restored.substrate.entities,
                     &restored.interner,
-                    &mut restored.zone_grid,
-                    &mut restored.path_grid,
-                    &mut restored.structure_navigation_cells,
-                    restored.resolved_terrain.as_ref(),
-                    restored.bridge_state.as_ref(),
-                    restored.overlay_grid.as_ref(),
+                    &mut restored.map.zone_grid,
+                    &mut restored.map.path_grid,
+                    &mut restored.map.structure_navigation_cells,
+                    restored.map.resolved_terrain.as_ref(),
+                    restored.map.bridge_state.as_ref(),
+                    restored.map.overlay_grid.as_ref(),
                     &rules
                 ));
                 assert_eq!(

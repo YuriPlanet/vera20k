@@ -31,6 +31,7 @@ use crate::sim::world::AlphaShapes;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::cell_objects;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::logic_objects::retire_particle;
 use crate::sim::world::particle_rng;
 use crate::sim::world::{Simulation, UninitContext};
 use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF32Bits, adjust_for_z_standard};
@@ -205,8 +206,8 @@ pub(super) fn tick_system(
     let mut index = count;
     while let Some(p) = super::system_ai::next_marked_child(
         &mut sim.substrate.particle_systems,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
         sim.session.binary_frame(),
         rules,
         system,
@@ -223,7 +224,7 @@ pub(super) fn tick_system(
                 &mut sim.substrate,
                 &mut sim.scenario_rng,
                 &mut sim.native_unique_ids,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &mut sim.alpha_shapes,
             );
             //62E7EB..62E811 copies E4 and C0/C4/C8, not translucency
@@ -243,7 +244,12 @@ pub(super) fn tick_system(
             .get_mut(system)
             .and_then(|sys| sys.remove_expired_child(p.stable_id()));
         if let Some(parent) = parent {
-            sim.retire_particle(parent, rules);
+            retire_particle(
+                &mut sim.substrate.call_follow_ups,
+                &mut sim.substrate.particle_systems,
+                parent,
+            );
+            sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
         }
     }
 }
@@ -288,7 +294,7 @@ pub(super) fn tick_particle(
                 X87::load_i32(rules.general.gravity),
             )),
         ];
-        if sim.resolved_terrain.is_some() {
+        if sim.map.resolved_terrain.is_some() {
             let old = p
                 .coords
                 .to_array()
@@ -311,8 +317,8 @@ pub(super) fn tick_particle(
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
                 &sim.interner,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 rules,
             )?
             .query(motion)?;
@@ -324,7 +330,7 @@ pub(super) fn tick_particle(
         let height = p
             .coords
             .z
-            .wrapping_sub(ground(sim.resolved_terrain.as_ref(), p.coords)?);
+            .wrapping_sub(ground(sim.map.resolved_terrain.as_ref(), p.coords)?);
         p.drift_z = if height > 5 {
             p.drift_z.wrapping_sub(1).max(-5)
         } else {
@@ -524,6 +530,7 @@ fn damage_in_range(
             continue;
         };
         if sim
+            .map
             .resolved_terrain
             .as_ref()
             .is_none_or(|terrain| terrain.cell(rx, ry).is_none())

@@ -926,13 +926,6 @@ impl TerrainDrawRenderer {
         self.depth.is_some()
     }
 
-    /// Test hook: read-write replays and strict waves only, as on WebGL2.
-    /// Read-only edits have no other path on a device without its reduction.
-    #[cfg(test)]
-    pub(crate) fn disable_depth_tested_edits(&mut self) {
-        self.depth = None;
-    }
-
     /// Replay one contiguous destination-edit span across atlas pages. The
     /// caller fences every draw handled by another pipeline family.
     /// ReadWrite overlaps retain dependency waves, replaying each other inside

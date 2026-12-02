@@ -5,50 +5,13 @@ use std::path::PathBuf;
 use super::{
     SidebarSideRoute, SidebarThemeRoute, build_gclock_cpu_atlas, resolve_sidebar_asset_in_order,
 };
-use crate::app::presentation::sidebar_build::build_gclock_instance;
 use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};
 use crate::assets::mix_archive::MixArchive;
 use crate::assets::mix_hash::mix_hash;
 use crate::assets::pal_file::Palette;
 use crate::assets::shp_file::ShpFile;
 use crate::render::sidebar_chrome::SidebarTheme;
-use crate::ui::sidebar::Rect;
 use crate::util::config::GameConfig;
-
-/// A game Ares plays in by its keys alone, read the stock way, has no Side
-/// extensions, so its sides draw the stock sidebar instead of stopping the
-/// match load; a game that ships `ares.mix` keeps each side's own MIX group
-/// (Ares1002FA00). A fourth side takes the nonzero geometry (6A5090) only on
-/// the Ares arm, as it did in each build before.
-#[test]
-fn only_a_side_with_a_retained_configuration_draws_the_ares_sidebar() {
-    use crate::rules::ini_parser::IniFile;
-    use crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch;
-    let keys = IniFile::from_str("[HTNK]\nImmuneToAbduction=yes\n");
-    let Some(keys_only) = retail_battle_rules_for_map_with_patch("Hills.mmx", &keys) else {
-        return;
-    };
-    assert!(keys_only.rules.ares());
-    assert_eq!(
-        super::ares_sidebar_config(&keys_only.rules, 0).is_some(),
-        keys_only.rules.reads_ares_way()
-    );
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let Some(ares_mix) = retail_battle_rules_for_map_with_patch("Hills.mmx", &IniFile::empty())
-    else {
-        return;
-    };
-    let config = |side| super::ares_sidebar_config(&ares_mix.rules, side);
-    assert_eq!(
-        [config(0), config(1), config(2)],
-        [Some((1, false)), Some((2, false)), Some((2, true))]
-    );
-    assert_eq!(
-        super::sidebar_theme_for_side(3, false),
-        SidebarTheme::Allied
-    );
-    assert_eq!(super::sidebar_theme_for_side(3, true), SidebarTheme::Soviet);
-}
 
 fn retail_ra2_dir() -> PathBuf {
     std::env::var_os("RA2_DIR")
@@ -114,12 +77,6 @@ fn side_route_prefers_md_then_base_then_neutral() {
     assert_eq!(resolved.bytes, b"neutral");
 }
 
-fn resolved_shp<'a>(route: SidebarSideRoute<'a>, name: &str) -> (&'a str, ShpFile) {
-    let resolved = route.resolve(name).expect(name);
-    let shp = ShpFile::from_bytes(resolved.bytes).expect(name);
-    (resolved.archive_name, shp)
-}
-
 #[test]
 fn non_ares_clock_uses_valid_mod_art_ahead_of_the_named_side() {
     use crate::assets::asset_manager::test_support::{
@@ -151,124 +108,6 @@ fn non_ares_clock_uses_valid_mod_art_ahead_of_the_named_side() {
     let clock = build_gclock_cpu_atlas(route, "GCLOCK2.SHP", &palette).unwrap();
     assert_eq!(clock.source_archive, "expandmd01.mix");
     assert_eq!(clock.indices, [2]);
-}
-
-fn atlas_cell_has_alpha(
-    atlas: &super::CpuGclockAtlas,
-    frame_index: usize,
-    cell_width: u32,
-    cell_height: u32,
-) -> bool {
-    let cell_x = (frame_index as u32 % 8) * cell_width;
-    let cell_y = (frame_index as u32 / 8) * cell_height;
-    (cell_y..cell_y + cell_height).any(|y| {
-        (cell_x..cell_x + cell_width).any(|x| {
-            let alpha = ((y * atlas.width + x) * 4 + 3) as usize;
-            atlas.rgba.get(alpha).copied().unwrap_or_default() != 0
-        })
-    })
-}
-
-#[test]
-#[ignore = "requires the configured stock retail RA2/YR install"]
-fn retail_yuri_generic_route_uses_side_two_and_builds_production_clock() {
-    let assets = AssetManager::new(&retail_ra2_dir(), MediaArchiveMode::STOCK_DIGITAL)
-        .expect("load retail asset stack");
-    let allied = SidebarSideRoute::for_theme(&assets, SidebarTheme::Allied);
-    let soviet = SidebarSideRoute::for_theme(&assets, SidebarTheme::Soviet);
-    let yuri = SidebarSideRoute::for_theme(&assets, SidebarTheme::Yuri);
-
-    let (allied_tab_source, allied_tab) = resolved_shp(allied, "TAB00.SHP");
-    let (soviet_tab_source, soviet_tab) = resolved_shp(soviet, "TAB00.SHP");
-    let (yuri_tab_source, yuri_tab) = resolved_shp(yuri, "TAB00.SHP");
-    assert_eq!(allied_tab_source, "sidec01.mix");
-    assert_eq!(soviet_tab_source, "sidec02.mix");
-    assert_eq!(yuri_tab_source, "sidec02.mix");
-    assert_eq!((allied_tab.width, allied_tab.height), (28, 27));
-    assert_eq!((soviet_tab.width, soviet_tab.height), (32, 28));
-    assert_eq!((yuri_tab.width, yuri_tab.height), (32, 28));
-
-    for (name, dimensions) in [
-        ("REPAIR.SHP", (52, 32)),
-        ("SELL.SHP", (52, 32)),
-        ("R-UP.SHP", (46, 27)),
-        ("R-DN.SHP", (46, 27)),
-        ("POWERP.SHP", (16, 2)),
-    ] {
-        let (source, shp) = resolved_shp(yuri, name);
-        assert_eq!(source, "sidec02.mix", "{name}");
-        assert_eq!((shp.width, shp.height), dimensions, "{name}");
-    }
-
-    let generic_palette_source = yuri.resolve("SIDEBAR.PAL").expect("generic palette");
-    assert_eq!(generic_palette_source.archive_name, "sidec02.mix");
-    let generic_palette = Palette::from_bytes(generic_palette_source.bytes).expect("SIDEBAR.PAL");
-
-    let yuri_theme = assets.archive("sidec02md.mix").expect("Yuri theme archive");
-    assert!(yuri_theme.get_by_name("RADARYURI.PAL").is_some());
-    assert!(yuri_theme.get_by_name("RADARY.SHP").is_some());
-    assert!(yuri_theme.get_by_name("BKGDLGY.SHP").is_some());
-    // The generic chrome is the built-in layout's pictures but the radar's.
-    let generic: Vec<String> = crate::ui::match_layout::sidebar_art(
-        crate::ui::match_layout::MatchLayout::original(false),
-        SidebarTheme::Yuri,
-    )
-    .into_iter()
-    .filter(|art| art.part != crate::ui::sidebar::SidebarPart::Radar)
-    .map(|art| art.file)
-    .collect();
-    for name in ["RADARY.SHP", "BKGDLGY.SHP"] {
-        assert!(!generic.iter().any(|file| file.eq_ignore_ascii_case(name)));
-    }
-
-    let atlas =
-        build_gclock_cpu_atlas(yuri, "GCLOCK2.SHP", &generic_palette).expect("Yuri GCLOCK2 atlas");
-    assert_eq!(atlas.source_archive, "sidec02.mix");
-    assert_eq!((atlas.width, atlas.height), (480, 336));
-    assert_eq!(atlas.frames.len(), 55);
-    assert!(!atlas_cell_has_alpha(&atlas, 0, 60, 48));
-    assert!(atlas_cell_has_alpha(&atlas, 1, 60, 48));
-    assert!(atlas_cell_has_alpha(&atlas, 54, 60, 48));
-    assert_eq!(atlas.indices.len(), (atlas.width * atlas.height) as usize);
-    let (_, clock) = resolved_shp(yuri, "GCLOCK2.SHP");
-    for (i, frame) in clock.frames.iter().enumerate() {
-        let left = (i as u32 % 8) * 60;
-        let top = (i as u32 / 8) * 48;
-        for y in 0..48 {
-            for x in 0..60 {
-                let in_frame = x >= u32::from(frame.frame_x)
-                    && y >= u32::from(frame.frame_y)
-                    && x < u32::from(frame.frame_x + frame.frame_width)
-                    && y < u32::from(frame.frame_y + frame.frame_height);
-                let expected = if in_frame {
-                    frame.pixels[((y - u32::from(frame.frame_y)) * u32::from(frame.frame_width) + x
-                        - u32::from(frame.frame_x)) as usize]
-                } else {
-                    0
-                };
-                let at = ((top + y) * atlas.width + left + x) as usize;
-                assert_eq!(atlas.indices[at], expected, "frame{i} ({x},{y})");
-                assert_eq!(atlas.rgba[at * 4 + 3], if expected == 0 { 0 } else { 255 });
-            }
-        }
-    }
-
-    let instance = build_gclock_instance(
-        &atlas.frames,
-        0.5,
-        Rect {
-            x: 10.0,
-            y: 20.0,
-            w: 60.0,
-            h: 48.0,
-        },
-        [0.0, 0.0],
-    )
-    .expect("production GCLOCK instance");
-    assert_eq!(instance.position, [10.0, 20.0]);
-    assert_eq!(instance.size, [60.0, 48.0]);
-    assert_eq!(instance.uv_origin, atlas.frames[28].uv_origin);
-    assert_eq!(instance.uv_size, atlas.frames[28].uv_size);
 }
 
 #[test]

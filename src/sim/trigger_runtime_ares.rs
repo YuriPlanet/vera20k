@@ -503,7 +503,7 @@ impl Simulation {
                     &self.substrate.occupancy,
                     &self.substrate.entities,
                     &self.interner,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     self.session.binary_frame(),
                     id,
                     crate::util::native_x87::NativeF64Bits::ONE,

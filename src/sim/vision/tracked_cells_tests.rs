@@ -31,8 +31,8 @@ fn reveal_between_frames(
     );
     let heights = sight_height_grid(
         &sim.fog,
-        &sim.path_grid,
-        sim.resolved_terrain.as_ref(),
+        &sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
         &config,
     );
     if frame % 25 == 0
@@ -48,7 +48,7 @@ fn reveal_between_frames(
             viewer,
             coord,
             &config,
-            heights.cell_levels(sim.resolved_terrain.as_ref()),
+            heights.cell_levels(sim.map.resolved_terrain.as_ref()),
         );
     }
     if frame % 60 == 0 {
@@ -86,7 +86,7 @@ fn tracked_fog_passes_match_visiting_every_cell() {
         intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         sim.set_input_delay_ticks(0);
-        let grid = path_grid_snapshot(&sim.path_grid)
+        let grid = path_grid_snapshot(&sim.map.path_grid)
             .map(|grid| (*grid).clone())
             .expect("arena grid");
         let tick = sim.session.tick() + 1;

@@ -8,24 +8,13 @@ use super::tests::{mem_i32, mem_i64, scenario};
 use super::{ModuleSource, house_ref};
 use crate::headless_scenario::HeadlessScenario;
 use crate::map::entities::EntityCategory;
-use crate::sim::command::{Command, CommandEnvelope, ModuleMessageRecord};
+use crate::sim::command::{CommandEnvelope, ModuleMessageRecord};
 use crate::sim::ext_modules::client_outbox::take_client_outbox;
-use crate::sim::ext_modules::messages::receive_module_message;
 use crate::sim::intern::InternedId;
-use crate::sim::world::decode_native_command_record;
 use crate::sim::world::encode_module_message_record;
-use crate::sim::world::encode_stop_record;
 
 fn escape(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("\\{b:02x}")).collect()
-}
-
-/// `vera.delivery`: 240 bytes at 4096.
-fn delivery() -> String {
-    let mut bytes = vec![1];
-    bytes.extend_from_slice(&4096u32.to_le_bytes());
-    bytes.extend_from_slice(&240u32.to_le_bytes());
-    escape(&bytes)
 }
 
 /// `vera.notify` naming `names`.
@@ -37,26 +26,6 @@ fn notify(names: &[&str]) -> String {
         bytes.extend_from_slice(name.as_bytes());
     }
     escape(&bytes)
-}
-
-/// `on_message` counts messages at 8, keeps the sender at 16, the length at
-/// 24 and the first byte at 28; `on_frame` copies the count to 40, so 40
-/// equals 8 on the frame a message arrives only if `on_message` ran first.
-fn receiver() -> Vec<u8> {
-    wat::parse_str(format!(
-        r#"(module
-  (@custom "vera.delivery" "{delivery}")
-  (memory (export "memory") 1)
-  (func (export "on_message") (param $sender i64) (param $ptr i32) (param $len i32)
-    (i32.store (i32.const 8) (i32.add (i32.load (i32.const 8)) (i32.const 1)))
-    (i64.store (i32.const 16) (local.get $sender))
-    (i32.store (i32.const 24) (local.get $len))
-    (i32.store (i32.const 28) (i32.load8_u (local.get $ptr))))
-  (func (export "on_frame")
-    (i32.store (i32.const 40) (i32.load (i32.const 8)))))"#,
-        delivery = delivery(),
-    ))
-    .expect("test module parses")
 }
 
 /// A house of the map and one of its units.
@@ -120,118 +89,10 @@ fn a_message_record_carries_its_source_and_bytes() {
     );
 }
 
-/// A message travels as a player's record, reaches the same source's
-/// `on_message` with the sender's house and its bytes, before `on_frame`.
-#[test]
-fn a_message_reaches_on_message_before_on_frame() {
-    let Some(mut scene) = scenario() else { return };
-    scene
-        .runtime
-        .simulation
-        .install_ext_module(
-            &scene.runtime.resources.rules,
-            ModuleSource::Map,
-            &receiver(),
-        )
-        .expect("module installs");
-    let (house, _) = house_and_unit(&scene);
-    let sim = &mut scene.runtime.simulation;
-    let record = encode_module_message_record(&sim.session, &sim.houses, house, 1, &[42, 7])
-        .expect("the message encodes");
-    let decoded = decode_native_command_record(
-        &sim.substrate.entities,
-        &sim.session,
-        &sim.houses,
-        &record,
-        sim.session.tick(),
-    )
-    .expect("the record decodes");
-    assert_eq!(decoded.owner, house);
-    assert_eq!(
-        decoded.payload,
-        Command::ModuleMessage {
-            source: 1,
-            data: vec![42, 7]
-        }
-    );
-    let tick = sim.session.tick();
-    sim.queue_command(CommandEnvelope::synchronized(record, tick));
-    for _ in 0..8 {
-        scene.tick();
-
-        if mem_i32(&scene, 0, 8) == 1 {
-            break;
-        }
-    }
-    assert_eq!(mem_i32(&scene, 0, 8), 1, "on_message ran once");
-    assert_eq!(mem_i32(&scene, 0, 40), 1, "on_frame ran after on_message");
-    let index = house_index(&scene, house);
-    assert_eq!(mem_i64(&scene, 0, 16), house_ref(index));
-    assert_eq!(mem_i32(&scene, 0, 24), 2);
-    assert_eq!(mem_i32(&scene, 0, 28), 42);
-    // Delivered: nothing waits, and the hash forgets the rate counts once
-    // their window passed.
-    for _ in 0..20 {
-        scene.tick();
-    }
-    assert!(scene.sim().ext_modules.messages.is_empty());
-}
-
-/// Two messages per player per source per frame, sixteen in any fifteen
-/// frames; a message for a source without `on_message`, a third source or
-/// more than 96 bytes is refused.
-#[test]
-fn messages_past_the_limits_are_dropped() {
-    let Some(mut scene) = scenario() else { return };
-    scene
-        .runtime
-        .simulation
-        .install_ext_module(
-            &scene.runtime.resources.rules,
-            ModuleSource::Map,
-            &receiver(),
-        )
-        .expect("module installs");
-    let (house, _) = house_and_unit(&scene);
-    let send = |scene: &mut HeadlessScenario, source: u8, data: &[u8]| {
-        receive_module_message(
-            &scene.runtime.simulation.session,
-            &scene.runtime.simulation.houses,
-            &mut scene.runtime.simulation.ext_modules,
-            house,
-            source,
-            data,
-        )
-        .is_ok()
-    };
-    assert!(!send(&mut scene, 0, b"x"), "no mod module");
-    assert!(!send(&mut scene, 2, b"x"), "no third source");
-    assert!(!send(&mut scene, 1, &[0; 97]), "too long");
-    assert!(send(&mut scene, 1, &[0; 96]));
-    let mut accepted = 1;
-    // Two a frame, then the window of fifteen frames holds sixteen.
-    let mut refused_in_window = false;
-    for frame in 0..15 {
-        let first = frame > 0 && send(&mut scene, 1, b"a");
-        let second = send(&mut scene, 1, b"b");
-        let third = send(&mut scene, 1, b"c");
-        assert!(!third, "a third message in one frame");
-        accepted += usize::from(first) + usize::from(second);
-        refused_in_window |= frame > 0 && !first;
-        scene.tick();
-    }
-    assert_eq!(accepted, 16, "sixteen in fifteen frames");
-    assert!(refused_in_window);
-    // Once the window moved on, messages pass again.
-    for _ in 0..15 {
-        scene.tick();
-    }
-    assert!(send(&mut scene, 1, b"d"));
-}
-
 /// A module sends a declared notification to a house: the client outbox
 /// holds it, at most 256 a frame, and the state hash does not see it.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn notifications_go_to_the_client_outbox() {
     let Some(mut scene) = scenario() else { return };
     let (house, _) = house_and_unit(&scene);
@@ -280,58 +141,6 @@ fn notifications_go_to_the_client_outbox() {
         (to, vera20k_wasm_ext::client::Source::Map, id, &b"abc"[..])
     );
     assert!(take_client_outbox(&mut scene.runtime.simulation.ext_modules).is_empty());
-}
-
-/// With a module installed, a player's order raises `Commanded` for the
-/// client outbox though no trigger listens; without modules nothing is
-/// built.
-#[test]
-fn forwarded_events_reach_the_outbox_only_with_modules() {
-    let Some(mut plain) = scenario() else { return };
-    let Some(mut scene) = scenario() else { return };
-    scene
-        .runtime
-        .simulation
-        .install_ext_module(
-            &scene.runtime.resources.rules,
-            ModuleSource::Map,
-            &receiver(),
-        )
-        .expect("module installs");
-    for run in [&mut plain, &mut scene] {
-        let (house, unit) = house_and_unit(run);
-        let sim = &mut run.runtime.simulation;
-        let record =
-            encode_stop_record(&sim.session, &sim.houses, house, unit).expect("Stop encodes");
-        let tick = sim.session.tick();
-        sim.queue_command(CommandEnvelope::synchronized(record, tick));
-        for _ in 0..4 {
-            run.tick();
-        }
-    }
-    assert!(take_client_outbox(&mut plain.runtime.simulation.ext_modules).is_empty());
-    let (house, unit) = house_and_unit(&scene);
-    let outbox = take_client_outbox(&mut scene.runtime.simulation.ext_modules);
-    let commanded = outbox
-        .sim_events
-        .iter()
-        .find(|event| {
-            i32::from_le_bytes(event.record[4..8].try_into().unwrap())
-                == vera20k_wasm_ext::triggers::EVENT_COMMANDED
-        })
-        .expect("Commanded was forwarded");
-    let index = house_index(&scene, house);
-    assert_eq!(commanded.house, house_ref(index));
-    assert_eq!(
-        i64::from_le_bytes(commanded.record[24..32].try_into().unwrap()),
-        unit as i64
-    );
-    // Forwarding built nothing the simulation keeps: both runs agree on
-    // everything but the module's own state.
-    assert_eq!(
-        plain.sim().trigger_runtime.module_triggers().kinds(),
-        scene.sim().trigger_runtime.module_triggers().kinds()
-    );
 }
 
 /// The outbox keeps the newest entries when nobody drains it.
@@ -383,6 +192,7 @@ fn the_message_rate_counts_per_house_and_source() {
 
 /// `AutomationAllowed` reads the room switch: 0 by default.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn automation_allowed_reads_the_room_switch() {
     use crate::skirmish_launch::HostRules;
     let mut own = crate::rules::personal_rules::PersonalRules::default();

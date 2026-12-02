@@ -71,7 +71,7 @@ pub(super) fn emit_projectile_shrapnel(
     let distance_cells = firer.map_or(0, |firer| {
         let coord = crate::sim::movement::ground_pose::object_get_coords(
             firer,
-            world.resolved_terrain.as_ref(),
+            world.map.resolved_terrain.as_ref(),
         );
         crate::util::native_x87::distance_3d_leptons(
             [coord.x, coord.y, coord.z],
@@ -90,7 +90,7 @@ pub(super) fn emit_projectile_shrapnel(
     let center_ry = crate::util::lepton::lepton_to_cell(location.y);
     // 46A3D6..46A406: GetCell's first ground object must exist and must not
     // be a Building. Terrain can admit the parent and be a later ring target.
-    let bullet_cell = match world.resolved_terrain.as_ref() {
+    let bullet_cell = match world.map.resolved_terrain.as_ref() {
         Some(terrain) => {
             let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
             cell_list_position(
@@ -144,7 +144,7 @@ pub(super) fn emit_projectile_shrapnel(
                     // building's foundation center (`0x00447AC0`).
                     let coord = crate::sim::movement::ground_pose::object_get_coords(
                         entity,
-                        world.resolved_terrain.as_ref(),
+                        world.map.resolved_terrain.as_ref(),
                     );
                     ProjectileCoord::new(coord.x, coord.y, coord.z)
                 }
@@ -157,12 +157,13 @@ pub(super) fn emit_projectile_shrapnel(
                     terrain.world_coord()
                 }
                 ProjectileTarget::Cell { rx, ry } => crate::sim::projectile::cell_target_coord(
-                    world.resolved_terrain.as_ref(),
+                    world.map.resolved_terrain.as_ref(),
                     rx,
                     ry,
                 ),
                 ProjectileTarget::None => ProjectileCoord::new(0, 0, 0),
                 ProjectileTarget::DummyCell => world
+                    .map
                     .resolved_terrain
                     .as_ref()
                     .map(crate::map::resolved_terrain::ResolvedTerrainGrid::shared_cell_dummy)
@@ -249,7 +250,7 @@ pub(super) fn emit_projectile_shrapnel(
         if child_weapon.is_laser {
             if let Some((rx, ry)) = random_words {
                 let _ = crate::sim::cell_rect::get_cellclass_fallback(
-                    world.resolved_terrain.as_ref(),
+                    world.map.resolved_terrain.as_ref(),
                     rx,
                     ry,
                 );
@@ -260,8 +261,8 @@ pub(super) fn emit_projectile_shrapnel(
                 &world.terrain_objects,
                 &world.session,
                 &mut world.lifecycle_outputs,
-                world.resolved_terrain.as_ref(),
-                &world.shared_cell_dummy,
+                world.map.resolved_terrain.as_ref(),
+                &world.map.shared_cell_dummy,
                 rules,
                 detonation.source_id,
                 target,
@@ -273,7 +274,7 @@ pub(super) fn emit_projectile_shrapnel(
         if child_weapon.is_electric_bolt {
             if let Some((rx, ry)) = random_words {
                 let _ = crate::sim::cell_rect::get_cellclass_fallback(
-                    world.resolved_terrain.as_ref(),
+                    world.map.resolved_terrain.as_ref(),
                     rx,
                     ry,
                 );
@@ -289,9 +290,9 @@ pub(super) fn emit_projectile_shrapnel(
                 &mut world.projectiles,
                 &mut world.waves,
                 &world.effect_anims,
-                world.resolved_terrain.as_ref(),
-                &world.shared_cell_dummy,
-                world.smudge_grid.as_ref(),
+                world.map.resolved_terrain.as_ref(),
+                &world.map.shared_cell_dummy,
+                world.map.smudge_grid.as_ref(),
                 &mut world.alpha_shapes,
                 world.session.binary_frame(),
                 rules,
@@ -317,7 +318,7 @@ pub(super) fn emit_projectile_shrapnel(
     for &(dx, dy) in ring_cells.iter().skip(1) {
         let rx = (center_rx as i16).wrapping_add(dx);
         let ry = (center_ry as i16).wrapping_add(dy);
-        let cell = match world.resolved_terrain.as_ref() {
+        let cell = match world.map.resolved_terrain.as_ref() {
             Some(terrain) => {
                 let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
                 cell_list_position(&cells, cells.lookup((rx, ry)))
@@ -360,7 +361,7 @@ pub(super) fn emit_projectile_shrapnel(
         // pair of draws. Capture each shared-dummy coordinate at its lookup.
         let (rx, ry) =
             projectile_random_shrapnel_cell(center_rx, center_ry, &mut world.scenario_rng);
-        let (target, initial_target_position) = if world.resolved_terrain.is_none() {
+        let (target, initial_target_position) = if world.map.resolved_terrain.is_none() {
             (
                 ProjectileTarget::Cell {
                     rx: rx as u16,
@@ -370,14 +371,14 @@ pub(super) fn emit_projectile_shrapnel(
             )
         } else {
             let cell = crate::sim::cell_rect::get_cellclass_fallback(
-                world.resolved_terrain.as_ref(),
+                world.map.resolved_terrain.as_ref(),
                 rx,
                 ry,
             );
             (
                 ProjectileTarget::of_cell(&cell),
                 crate::sim::projectile::cell_ref_target_coord(
-                    world.resolved_terrain.as_ref(),
+                    world.map.resolved_terrain.as_ref(),
                     &cell,
                 ),
             )

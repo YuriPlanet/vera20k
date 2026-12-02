@@ -127,7 +127,11 @@ pub(crate) fn foot_should_be_on_bridge(
 
 impl Simulation {
     pub fn foot_navigation_coordinate(&self, id: u64) -> Result<DriveCoord, String> {
-        foot_navigation_coordinate(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
+        foot_navigation_coordinate(
+            &self.substrate.entities,
+            self.map.resolved_terrain.as_ref(),
+            id,
+        )
     }
 }
 

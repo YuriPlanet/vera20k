@@ -130,11 +130,11 @@ fn flight(patch: &str, block: Block) -> Option<(Simulation, u64, Option<u32>)> {
                     &sim.fog,
                     &mut sim.lifecycle_test_events,
                     &mut sim.houses,
-                    &mut sim.zone_grid,
-                    &mut sim.path_grid,
-                    &sim.structure_navigation_cells,
-                    &mut sim.resolved_terrain,
-                    &mut sim.overlay_grid,
+                    &mut sim.map.zone_grid,
+                    &mut sim.map.path_grid,
+                    &sim.map.structure_navigation_cells,
+                    &mut sim.map.resolved_terrain,
+                    &mut sim.map.overlay_grid,
                     &mut sim.power_states,
                     &sim.trigger_runtime,
                     soldier,
@@ -162,6 +162,7 @@ fn flight(patch: &str, block: Block) -> Option<(Simulation, u64, Option<u32>)> {
 /// (`State4_Descend`'s refusal, `0x0054C550`). With `LandNearby=3` the
 /// Nighthawk lands on a clear cell beside it.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn land_nearby_lands_beside_a_taken_cell() {
     let (Some(original), Some(nearby)) = (
         after_a_blocked_landing(""),
@@ -202,6 +203,7 @@ fn land_nearby_leaves_the_refused_cell_s_list() {
 /// approach, so the landing takes about as long as an unhindered one rather
 /// than a descent, a refusal and a second flight.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn land_nearby_replans_on_the_approach() {
     let key = "[JumpjetControls]\nLandNearby=3\n";
     let (Some(clear), Some(early)) = (
@@ -303,6 +305,7 @@ fn second_group_cells(patch: &str) -> Option<Vec<(u16, u16)>> {
 /// still flying to (the group spread `0x0064CDA0` only asks who stands
 /// there). With the key on the order itself leaves that cell out.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn land_nearby_keeps_a_second_order_off_a_promised_cell() {
     let (Some(original), Some(nearby)) = (
         second_group_cells(""),

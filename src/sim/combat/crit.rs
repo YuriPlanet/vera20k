@@ -188,10 +188,10 @@ pub(crate) fn detonate(
                 &mut world.sound_events,
                 &mut world.projectiles,
                 &mut world.waves,
-                &mut world.resolved_terrain,
-                &world.shared_cell_dummy,
-                &mut world.overlay_grid,
-                &mut world.smudge_grid,
+                &mut world.map.resolved_terrain,
+                &world.map.shared_cell_dummy,
+                &mut world.map.overlay_grid,
+                &mut world.map.smudge_grid,
                 &mut world.dirty_cells,
                 &mut world.alpha_shapes,
                 rules,
@@ -205,7 +205,7 @@ pub(crate) fn detonate(
     let mut active = false;
     for target_id in detonation_targets(
         &world.substrate.entities,
-        world.resolved_terrain.as_ref(),
+        world.map.resolved_terrain.as_ref(),
         warhead,
         impact,
         intended_target,
@@ -217,7 +217,7 @@ pub(crate) fn detonate(
             &world.session,
             &world.house_alliances,
             &world.houses,
-            world.resolved_terrain.as_ref(),
+            world.map.resolved_terrain.as_ref(),
             rules,
             warhead,
             house,
@@ -503,7 +503,7 @@ fn apply_one(
             return false;
         }
     }
-    let land = world.resolved_terrain.as_ref().and_then(|terrain| {
+    let land = world.map.resolved_terrain.as_ref().and_then(|terrain| {
         terrain
             .cell(target.position.rx(), target.position.ry())
             .and_then(|cell| LandType::from_index(cell.land_type))
@@ -553,7 +553,7 @@ fn crit_effects(
     };
     let coord = crate::sim::movement::ground_pose::object_get_coords(
         target,
-        world.resolved_terrain.as_ref(),
+        world.map.resolved_terrain.as_ref(),
     );
     let anim_coord = crate::sim::anim_class::AnimWorldCoord {
         x: coord.x,
@@ -587,10 +587,10 @@ fn crit_effects(
                     &mut world.sound_events,
                     &mut world.projectiles,
                     &mut world.waves,
-                    &mut world.resolved_terrain,
-                    &world.shared_cell_dummy,
-                    &mut world.overlay_grid,
-                    &mut world.smudge_grid,
+                    &mut world.map.resolved_terrain,
+                    &world.map.shared_cell_dummy,
+                    &mut world.map.overlay_grid,
+                    &mut world.map.smudge_grid,
                     &mut world.dirty_cells,
                     &mut world.alpha_shapes,
                     rules,
@@ -625,10 +625,10 @@ fn crit_effects(
                 &mut world.sound_events,
                 &mut world.projectiles,
                 &mut world.waves,
-                &mut world.resolved_terrain,
-                &world.shared_cell_dummy,
-                &mut world.overlay_grid,
-                &mut world.smudge_grid,
+                &mut world.map.resolved_terrain,
+                &world.map.shared_cell_dummy,
+                &mut world.map.overlay_grid,
+                &mut world.map.smudge_grid,
                 &mut world.dirty_cells,
                 &mut world.alpha_shapes,
                 rules,

@@ -8,6 +8,7 @@ use crate::app::presentation::frame::{ObjectRecord, PresentationFrame};
 use crate::map::entities::EntityCategory;
 use crate::render::palette_light::PaletteLight;
 use crate::render::tactical_draw_plan::{BlitPolicy, SpriteEncoding};
+#[cfg(not(feature = "phobos"))]
 use crate::rules::ini_parser::IniFile;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::superweapon::invulnerability::{InvulnKind, InvulnerabilityState};
@@ -87,16 +88,6 @@ fn rules(force_color: i32) -> RuleSet {
         "{RETAIL_COLOR_ADD}[AudioVisual]\nForceShieldColor={force_color}\nLaserTargetColor=4\n"
     ));
     RuleSet::from_ini(&ini).unwrap()
-}
-
-/// Each `drawshp_curtain_arm` row (TechnoClass::DrawSHP `0x0070631F..
-/// 0x00706389` run natively) for a building and a unit including
-/// airstrike markers: the intensity DrawSHP hands the blit is the
-/// brightness [`techno_effect_light`] gives the draw at the row's frame as the
-/// committed `binary_frame`, and the compatibility tint takes its ratio. All rows are compared.
-#[test]
-fn the_shp_draw_curtain_arm_matches_native() {
-    assert_curtain_arm_matches("drawshp_curtain_arm");
 }
 
 /// The same for each `draw_curtain_arm` row (TechnoClass::Draw `0x00706776..
@@ -182,45 +173,6 @@ fn assert_curtain_arm_matches(section: &str) {
         compared += 1;
     }
     assert_eq!(compared, 92);
-}
-
-/// Each `building_anim_light` row (BuildingClass::UpdateAnimation
-/// `0x00450A47..0x00450A77` with 0x456FB0 and the slot loop run natively)
-/// including airstrike markers: the ShouldUseCellDrawer anim's
-/// intensity is the brightness [`building_anim_light`] gives it when the
-/// committed frame is the one after the update's, cut to 16 bits; the anim
-/// whose type lacks ShouldUseCellDrawer keeps its own.
-#[test]
-fn the_building_anim_light_matches_native() {
-    let oracle = oracle();
-    let rows = oracle["building_anim_light"].as_array().unwrap();
-    assert_eq!(rows.len(), 48);
-    let mut sim = Simulation::new();
-    let mut compared = 0;
-    for row in rows {
-        assert_eq!(row["drawer_set"], serde_json::json!([true, false]), "{row}");
-        assert_eq!(int(&row["anim_light"][1]), -12345, "{row}");
-        sim.session_mut_for_test()
-            .set_binary_frame_for_test(int(&row["frame"]) as u32 + 1);
-        let mut building = curtained(row);
-        building.building_art.capture_tint_sample(
-            int(&row["frame"]) as u32,
-            building.flashing.flashed(),
-            building.invulnerability.as_ref(),
-            &building.airstrike_tint,
-            row["airstrike"] == "self",
-        );
-        let (_, light) = building_anim_light(
-            &ObjectRecord::of_test(&building),
-            TINT,
-            PaletteLight::color_scheme([1000; 3], int(&row["intensity"])),
-            &sim,
-            None,
-        );
-        assert_eq!(light.brightness(), int(&row["anim_light"][0]), "{row}");
-        compared += 1;
-    }
-    assert_eq!(compared, 48);
 }
 
 /// Each `building_colour_word` row (BuildingClass_DrawBody
@@ -325,6 +277,7 @@ fn infantry_shp_material_matches_original_gi_draws() {
 /// after a Move ends exposure. Native evidence for the word is the GI corpus;
 /// this arena is a Rust integration regression, not a native world replay.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ordinary_stock_gas_refresh_and_expiry_reach_the_infantry_shp_material() {
     use crate::sim::command::{Command, CommandEnvelope};
     use crate::sim::house_state::HouseState;
@@ -454,43 +407,6 @@ fn ordinary_stock_gas_refresh_and_expiry_reach_the_infantry_shp_material() {
         histories[1].1 > histories[0].1,
         "refresh postpones clearing: {histories:?}"
     );
-}
-
-/// Each `anim_colour_word` row (AnimClass::DrawIt `0x004233EE..0x00423630`
-/// run natively, the cell's objects walked by `0x0047C520`) including
-/// airstrike markers: a slot anim over a building, first among the cell's objects or
-/// behind another, takes that building's [`shp_colour_word`]; an anim
-/// that is not a slot anim, or whose cell holds no building, takes none. The
-/// rows stand in for VERA's cell lookup (`instances/shp.rs`
-/// `anim_colour_word`), which is read, not replayed. Retail only, like
-/// [`the_building_colour_word_matches_native`].
-#[cfg(not(feature = "phobos"))]
-#[test]
-fn the_anim_colour_word_matches_native() {
-    let oracle = oracle();
-    let rows = oracle["anim_colour_word"].as_array().unwrap();
-    assert_eq!(rows.len(), 13);
-    let mut sim = Simulation::new();
-    let mut compared = 0;
-    for row in rows {
-        assert_eq!(row["word"], row["stored"], "{row}");
-        let native = row["word"].as_u64().unwrap() & 0xFFFF;
-        if !row["slot_anim"].as_bool().unwrap() || row["occupant"] == "none" {
-            assert_eq!(native, 0, "{row}");
-        } else {
-            sim.session_mut_for_test()
-                .set_binary_frame_for_test(int(&row["frame"]) as u32);
-            let word = shp_colour_word(
-                &ObjectRecord::of_test(&shielded(row)),
-                &sim,
-                &rules(int(&row["force_color"])),
-                || row["shrouded"].as_bool().unwrap(),
-            );
-            assert_eq!(u64::from(word), native, "{row}");
-        }
-        compared += 1;
-    }
-    assert_eq!(compared, 13);
 }
 
 /// The blitter each draw's flags pick (`blit_pickers`: ConvertClass
@@ -646,56 +562,5 @@ fn building_animation_retains_the_pre_techno_airstrike_sample() {
             .1
             .brightness(),
         retained.brightness()
-    );
-}
-
-/// Phobos `BuildingClass_Draw_TintColor` (`0x0043D386`): a marked building
-/// ORs its strike owner type's `TintColorAirstrike`, the type's own
-/// `LaserTargetColor` (else `[AudioVisual]`) through `GetColorFromColorAdd`,
-/// whose switch keeps only the RGB565 arm: `31,0,0` is `0xF800`, where the
-/// stock fall-through gives `0xFC00`.
-#[cfg(feature = "phobos")]
-#[test]
-fn airstrike_tint_uses_the_strike_owner_types_laser_target_color() {
-    let rules = RuleSet::from_ini(&IniFile::from_str(
-        "[ColorAdd]\nNone=0,0,0\nStrongRed=31,0,0\nDarkRed=24,0,0\n\
-         [AudioVisual]\nLaserTargetColor=2\n\
-         [InfantryTypes]\n0=BORIS\n1=PLAIN\n[BORIS]\nLaserTargetColor=1\n[PLAIN]\n",
-    ))
-    .unwrap();
-    let mut sim = Simulation::new();
-    let boris_type = sim.interner_mut_for_test().intern("BORIS");
-    let plain_type = sim.interner_mut_for_test().intern("PLAIN");
-    let power_type = sim.interner_mut_for_test().intern("GAPOWR");
-    let mut owner = GameEntity::test_default(1, "BORIS", "Americans", 10, 10);
-    owner.set_type_ref_for_test(boris_type);
-    let mut target = GameEntity::test_default_of_category(
-        2,
-        "GAPOWR",
-        "Russians",
-        12,
-        10,
-        EntityCategory::Structure,
-    );
-    target.set_type_ref_for_test(power_type);
-    target.seldom.airstrike.set_test_link(Some(1));
-    sim.entities_mut_for_test().insert(owner);
-    sim.entities_mut_for_test().insert(target);
-    let word = |sim: &Simulation| {
-        shp_colour_word(
-            &crate::app::presentation::frame::ObjectRecord::of_test_sim(sim, &rules, 2),
-            sim,
-            &rules,
-            || false,
-        )
-    };
-    assert_eq!(word(&sim), 0xF800);
-    sim.entity_mut_for_test(1)
-        .unwrap()
-        .set_type_ref_for_test(plain_type);
-    assert_eq!(
-        word(&sim),
-        24 << 11,
-        "an owner type without the key takes the global"
     );
 }

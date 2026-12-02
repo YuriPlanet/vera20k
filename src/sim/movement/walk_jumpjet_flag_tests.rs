@@ -45,6 +45,7 @@ fn mapped_gi() -> Option<(Simulation, RuleSet, u64)> {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_e1_jumpjet_flag_keeps_walk_through_first_short_move() {
     let Some((mut sim, rules, id)) = mapped_gi() else {
         return;
@@ -91,8 +92,8 @@ fn failed_path_receiver(sim: &mut Simulation, id: u64, rules: &RuleSet) {
         &sim.session,
         &sim.house_alliances,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         id,
         rules,
     )
@@ -139,6 +140,7 @@ fn retail_e1_jumpjet_flag_failed_path_receiver_preserves_foot_prefix() {
 /// Infantry51AF28 asks a grounded human infantryman's source. A nearby
 /// tunnel selects Walk even for a long move; HoverAttack overrides that choice.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn grounded_jumpjet_infantry_walks_from_a_tunnel_mouth_unless_it_hover_attacks() {
     use crate::map::resolved_terrain::ResolvedTerrainGrid;
     use crate::map::tube_facts::{TubeFact, TubeId};

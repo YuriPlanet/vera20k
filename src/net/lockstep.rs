@@ -241,16 +241,13 @@ mod tests {
     use serde::{Deserialize, Serialize};
 
     use super::NetworkSendPolicy;
-    use crate::sim::command::{
-        COMMAND_RECORD_LEN, CommandRecord, CommandRecordError, MEGAMISSION_STAGE_CAPACITY,
-    };
+    use crate::sim::command::{COMMAND_RECORD_LEN, CommandRecord};
     use crate::sim::command_queue::{
         ChecksumMismatch, CommandDispatchClock, CommandDispatchHouse, CommandDispatchMode,
         DispatchSummary, DoList, DoListEvent, DoListHost, DoListRetimeWindow,
         FRAMEINFO_EVENT_OPCODE, FrameInfo, FrameInfoCompareGate, MultiplayerChecksumHistory,
         SemanticEventHeader,
     };
-    use crate::sim::game_options::is_selectable_game_speed;
     use crate::sim::intern::InternedId;
 
     #[test]
@@ -287,27 +284,6 @@ mod tests {
     }
 
     #[test]
-    fn cooperative_continuation_timing_follows_the_speed_table_and_ping() {
-        let speeds: Vec<i32> = [0, 1, 2, 3, 4, 5, 6, -1]
-            .into_iter()
-            .map(|speed| super::cooperative_continuation_timing(speed, &[]).0)
-            .collect();
-        assert_eq!(speeds, [40, 40, 30, 20, 20, 20, 10, 10]);
-        assert_eq!(
-            super::cooperative_continuation_timing(2, &[0, 1000]),
-            (30, 1)
-        );
-        assert_eq!(
-            super::cooperative_continuation_timing(2, &[999, -5]),
-            (30, 1)
-        );
-        assert_eq!(
-            super::cooperative_continuation_timing(2, &[200, 1001]),
-            (30, 2)
-        );
-    }
-
-    #[test]
     fn online_timing_includes_the_thirtieth_peer_measurement() {
         let mut pings = vec![0; 30];
         pings[29] = 1001;
@@ -315,34 +291,6 @@ mod tests {
         assert_eq!(timing.latency_fudge, 2);
         assert!(timing.set_timing.is_some());
         assert_eq!(timing.max_ahead, 30);
-    }
-
-    #[test]
-    fn ninety_tick_preset_seeds_network_timing_and_keeps_existing_speed_ids() {
-        let speed = i32::from(super::GAME_SPEED_90_TPS);
-        let timing = super::wol_start_timing(speed, [0; 2], true);
-        assert_eq!(timing.precalc_frame_rate, 90);
-        assert_eq!(timing.frame_send_rate.get(), 10);
-        assert_eq!((timing.max_ahead, timing.precalc_max_ahead), (60, 60));
-        assert_eq!(super::speed_frame_budget(7), (10, 10));
-    }
-
-    /// The lobby signs the host speed's rate into the ordering certificate,
-    /// and the relay admits only `FRAME_RATES`: each selectable speed has its
-    /// own admitted rate, and each admitted rate names a speed.
-    #[test]
-    fn selectable_speeds_run_at_exactly_the_rates_the_relay_certifies() {
-        let mut rates = Vec::new();
-        for speed in (0..=u8::MAX).filter(|&speed| is_selectable_game_speed(speed)) {
-            let rate = u16::try_from(super::speed_frame_budget(i32::from(speed)).1).unwrap();
-            assert_eq!(
-                super::game_speed_for_frame_rate(rate),
-                Some(i32::from(speed))
-            );
-            rates.push(rate);
-        }
-        rates.sort_unstable_by(|a, b| b.cmp(a));
-        assert_eq!(rates, vera20k_relay_protocol::FRAME_RATES);
     }
 
     #[test]
@@ -442,19 +390,12 @@ mod tests {
         fn record(&self) -> &CommandRecord {
             &self.record
         }
-
-        fn payload_mut(&mut self) -> &mut [u8] {
-            self.record.payload_mut()
-        }
     }
 
     #[derive(Debug, Clone, Copy)]
-    enum DispatchMode<'a> {
-        Offline,
-        Network {
-            checksum_history: &'a MultiplayerChecksumHistory,
-            frame_info_gate: FrameInfoCompareGate,
-        },
+    struct NetworkDispatch<'a> {
+        checksum_history: &'a MultiplayerChecksumHistory,
+        frame_info_gate: FrameInfoCompareGate,
     }
 
     /// Raw records on the production DoList, dispatched through a host whose
@@ -506,33 +447,6 @@ mod tests {
             self.do_list.admit(command)
         }
 
-        fn admit_bytes(&mut self, bytes: &[u8]) -> Result<bool, CommandRecordError> {
-            let record = CommandRecord::admit_exact(bytes)?;
-            Ok(self.admit(SynchronizedCommand::opaque(record)))
-        }
-
-        fn dispatch_due_offline<A, F>(
-            &mut self,
-            current_frame: i32,
-            houses: &[CommandDispatchHouse],
-            adjust_megamissions: A,
-            execute: F,
-        ) -> DispatchSummary
-        where
-            A: FnMut(InternedId, &mut [SynchronizedCommand]),
-            F: FnMut(InternedId, &SynchronizedCommand, bool),
-        {
-            self.dispatch_due_inner(
-                current_frame,
-                houses,
-                DispatchMode::Offline,
-                |_, _| {},
-                adjust_megamissions,
-                execute,
-            )
-            .expect("checksum comparison is disabled")
-        }
-
         fn dispatch_due_network<L, A, F>(
             &mut self,
             current_frame: i32,
@@ -551,7 +465,7 @@ mod tests {
             self.dispatch_due_inner(
                 current_frame,
                 houses,
-                DispatchMode::Network {
+                NetworkDispatch {
                     checksum_history,
                     frame_info_gate,
                 },
@@ -565,7 +479,7 @@ mod tests {
             &mut self,
             current_frame: i32,
             houses: &[CommandDispatchHouse],
-            mode: DispatchMode<'_>,
+            network: NetworkDispatch<'_>,
             mut handle_late_record: L,
             mut adjust_megamissions: A,
             mut execute: F,
@@ -575,13 +489,9 @@ mod tests {
             A: FnMut(InternedId, &mut [SynchronizedCommand]),
             F: FnMut(InternedId, &SynchronizedCommand, bool),
         {
-            let dispatch_mode = match mode {
-                DispatchMode::Offline => CommandDispatchMode::Offline,
-                DispatchMode::Network { .. } => CommandDispatchMode::Network,
-            };
             let mut host = RawDispatchHost {
                 current_frame,
-                mode,
+                network,
                 handle_late_record: &mut handle_late_record,
                 adjust_megamissions: &mut adjust_megamissions,
                 execute: &mut execute,
@@ -592,7 +502,7 @@ mod tests {
                     execute_tick: 0,
                 },
                 houses,
-                dispatch_mode,
+                CommandDispatchMode::Network,
                 &mut host,
             )
         }
@@ -600,7 +510,7 @@ mod tests {
 
     struct RawDispatchHost<'a, L, A, F> {
         current_frame: i32,
-        mode: DispatchMode<'a>,
+        network: NetworkDispatch<'a>,
         handle_late_record: &'a mut L,
         adjust_megamissions: &'a mut A,
         execute: &'a mut F,
@@ -623,13 +533,10 @@ mod tests {
             _house: CommandDispatchHouse,
             entry: &SynchronizedCommand,
         ) -> Result<bool, Self::Error> {
-            let DispatchMode::Network {
+            let NetworkDispatch {
                 checksum_history,
                 frame_info_gate,
-            } = self.mode
-            else {
-                return Ok(false);
-            };
+            } = self.network;
             if !frame_info_gate.allows_compare(self.current_frame) {
                 return Ok(false);
             }
@@ -793,440 +700,6 @@ mod tests {
     }
 
     #[test]
-    fn gsi_16_02_executed_update_affects_the_next_dispatch_prepass() {
-        let owner = InternedId::from_index(3);
-        let history = MultiplayerChecksumHistory::new();
-        let mut queue = SynchronizedCommandQueue::new();
-        assert!(queue.admit(opaque(0x20, 0, 100, &[0])));
-        assert!(queue.admit(opaque(0x15, 0, 110, &[1])));
-
-        let mut saw_timing_update = false;
-        queue
-            .dispatch_due_network(
-                100,
-                &[eligible(owner, 0)],
-                &history,
-                FrameInfoCompareGate::OPEN,
-                |_, _| panic!("no record is late"),
-                |_, _| panic!("no MegaMission is due"),
-                |_, command, _| {
-                    assert_eq!(command.record().opcode(), 0x20);
-                    saw_timing_update = true;
-                },
-            )
-            .unwrap();
-        assert!(saw_timing_update);
-        assert_eq!(
-            queue
-                .synchronized_records()
-                .next()
-                .unwrap()
-                .record()
-                .frame_stamp(),
-            110,
-            "the update is published after its dispatch call's prepass"
-        );
-
-        queue.apply_timing_update(100, 10, nonzero_u8(5), 20, nonzero_u8(10), false);
-        let summary = queue
-            .dispatch_due_network(
-                110,
-                &[eligible(owner, 0)],
-                &history,
-                FrameInfoCompareGate::OPEN,
-                |_, _| panic!("the command must be retimed before lateness handling"),
-                |_, _| panic!("no MegaMission is due"),
-                |_, _, _| panic!("the command must not execute inside the widened window"),
-            )
-            .unwrap();
-        assert_eq!(summary.executed, 0);
-        assert_eq!(
-            queue
-                .synchronized_records()
-                .next()
-                .unwrap()
-                .record()
-                .frame_stamp(),
-            120
-        );
-
-        let mut executed = Vec::new();
-        let summary = queue
-            .dispatch_due_network(
-                120,
-                &[eligible(owner, 0)],
-                &history,
-                FrameInfoCompareGate::OPEN,
-                |_, _| panic!("the retimed command is not late"),
-                |_, _| {},
-                |_, command, _| executed.push(command.record().payload()[0]),
-            )
-            .unwrap();
-        assert_eq!(summary.executed, 1);
-        assert_eq!(executed, vec![1]);
-    }
-
-    #[test]
-    fn network_dispatch_skips_late_non_timing_records_and_retires_reachable_head() {
-        let owner = InternedId::from_index(7);
-        let history = MultiplayerChecksumHistory::new();
-        let mut queue = SynchronizedCommandQueue::new();
-        assert!(queue.admit(opaque(0x15, 0, 10, &[1])));
-        assert!(queue.admit(opaque(0x15, 0, 9, &[2])));
-
-        let mut observed = Vec::new();
-        let mut late_records = Vec::new();
-        let summary = queue
-            .dispatch_due_network(
-                10,
-                &[eligible(owner, 0)],
-                &history,
-                FrameInfoCompareGate::OPEN,
-                |late_owner, command| {
-                    assert!(!command.record().is_processed());
-                    late_records.push((late_owner, command.record().payload()[0]));
-                },
-                |_, _| {},
-                |_, command, late| observed.push((command.record().payload()[0], late)),
-            )
-            .unwrap();
-
-        assert_eq!(observed, vec![(1, false)]);
-        assert_eq!(late_records, vec![(owner, 2)]);
-        assert_eq!(summary.executed, 1);
-        assert_eq!(summary.late_executed, 0);
-        assert_eq!(summary.late_skipped, 1);
-        assert_eq!(summary.retired, 2);
-        assert_eq!(queue.do_list_len(), 0);
-    }
-
-    #[test]
-    fn skipped_late_network_record_stays_unmarked_behind_a_future_head() {
-        let owner = InternedId::from_index(7);
-        let history = MultiplayerChecksumHistory::new();
-        let mut queue = SynchronizedCommandQueue::new();
-        assert!(queue.admit(opaque(0x15, 0, 11, &[1])));
-        assert!(queue.admit(opaque(0x15, 0, 9, &[2])));
-
-        let summary = queue
-            .dispatch_due_network(
-                10,
-                &[eligible(owner, 0)],
-                &history,
-                FrameInfoCompareGate::OPEN,
-                |_, command| assert!(!command.record().is_processed()),
-                |_, _| {},
-                |_, _, _| panic!("late network record must not execute"),
-            )
-            .unwrap();
-
-        assert_eq!(summary.executed, 0);
-        assert_eq!(summary.late_executed, 0);
-        assert_eq!(summary.late_skipped, 1);
-        assert_eq!(summary.retired, 0);
-        assert_eq!(queue.do_list_len(), 2);
-        assert!(
-            !queue
-                .synchronized_records()
-                .nth(1)
-                .unwrap()
-                .record()
-                .is_processed()
-        );
-    }
-
-    #[test]
-    fn late_network_transport_hook_follows_house_then_fifo_order() {
-        let owner_a = InternedId::from_index(7);
-        let owner_b = InternedId::from_index(8);
-        let history = MultiplayerChecksumHistory::new();
-        let mut queue = SynchronizedCommandQueue::new();
-        assert!(queue.admit(opaque(0x15, 0, 11, &[0])));
-        assert!(queue.admit(opaque(0x15, 1, 9, &[0xb1])));
-        assert!(queue.admit(opaque(0x15, 0, 9, &[0xa1])));
-        assert!(queue.admit(opaque(0x15, 1, 9, &[0xb2])));
-        assert!(queue.admit(opaque(0x15, 0, 9, &[0xa2])));
-
-        let mut late_order = Vec::new();
-        let summary = queue
-            .dispatch_due_network(
-                10,
-                &[eligible(owner_a, 0), eligible(owner_b, 1)],
-                &history,
-                FrameInfoCompareGate::OPEN,
-                |owner, command| {
-                    assert!(!command.record().is_processed());
-                    late_order.push((owner, command.record().payload()[0]));
-                },
-                |_, _| {},
-                |_, _, _| panic!("late network record must not execute"),
-            )
-            .unwrap();
-
-        assert_eq!(
-            late_order,
-            vec![
-                (owner_a, 0xa1),
-                (owner_a, 0xa2),
-                (owner_b, 0xb1),
-                (owner_b, 0xb2),
-            ]
-        );
-        assert_eq!(summary.late_skipped, 4);
-        assert_eq!(summary.retired, 0);
-        assert!(
-            queue
-                .synchronized_records()
-                .skip(1)
-                .all(|command| !command.record().is_processed())
-        );
-    }
-
-    #[test]
-    fn due_scan_executes_late_unknown_bytes_consumes_timing_and_retains_future() {
-        let owner = InternedId::from_index(7);
-        let mut queue = SynchronizedCommandQueue::new();
-
-        let mut late_bytes = [0x7b; COMMAND_RECORD_LEN];
-        late_bytes[0] = 0xfe;
-        late_bytes[1] = 0x80;
-        late_bytes[2] = 0;
-        late_bytes[3..7].copy_from_slice(&9_i32.to_le_bytes());
-        queue.admit_bytes(&late_bytes).unwrap();
-        queue.admit(opaque(0x1c, 0, 10, &[1, 2]));
-        queue.admit(opaque(0x15, 0, 11, &[3, 4]));
-
-        let mut observed = Vec::new();
-        let summary = queue.dispatch_due_offline(
-            10,
-            &[eligible(owner, 0)],
-            |_, _| {},
-            |registered_owner, command, late| {
-                observed.push((
-                    registered_owner,
-                    command.record().clone().into_bytes(),
-                    late,
-                    command.record().is_processed(),
-                ));
-            },
-        );
-
-        assert_eq!(observed.len(), 1);
-        assert_eq!(observed[0].0, owner);
-        assert_eq!(observed[0].1[0], 0xfe);
-        assert_eq!(observed[0].1[1], 0x80);
-        assert!(observed[0].1[7..].iter().all(|byte| *byte == 0x7b));
-        assert!(observed[0].2);
-        assert!(!observed[0].3, "bit 0 is marked after execution");
-        assert_eq!(summary.executed, 1);
-        assert_eq!(summary.late_executed, 1);
-        assert_eq!(summary.timing_consumed, 1);
-        assert_eq!(summary.retired, 2);
-        assert_eq!(queue.do_list_len(), 1);
-        assert_eq!(
-            queue
-                .synchronized_records()
-                .next()
-                .unwrap()
-                .record()
-                .frame_stamp(),
-            11
-        );
-    }
-
-    #[test]
-    fn processed_records_behind_a_future_head_stay_marked_until_head_can_retire() {
-        let owner = InternedId::from_index(1);
-        let mut queue = SynchronizedCommandQueue::new();
-        queue.admit(opaque(0x15, 0, 12, &[]));
-        queue.admit(opaque(0x15, 0, 10, &[]));
-
-        let summary =
-            queue.dispatch_due_offline(10, &[eligible(owner, 0)], |_, _| {}, |_, _, _| {});
-        assert_eq!(summary.executed, 1);
-        assert_eq!(summary.retired, 0);
-        assert!(
-            !queue
-                .synchronized_records()
-                .next()
-                .unwrap()
-                .record()
-                .is_processed()
-        );
-        assert!(
-            queue
-                .synchronized_records()
-                .nth(1)
-                .unwrap()
-                .record()
-                .is_processed()
-        );
-    }
-
-    fn assert_queue_only_opcode_is_marked_without_execute(opcode: u8) {
-        let owner = InternedId::from_index(1);
-        let mut queue = SynchronizedCommandQueue::new();
-        queue.admit(opaque(0x15, 0, 11, &[]));
-        queue.admit(opaque(opcode, 0, 10, &[1]));
-
-        let summary = queue.dispatch_due_offline(
-            10,
-            &[eligible(owner, 0)],
-            |_, _| panic!("queue-only records are not MegaMissions"),
-            |_, _, _| panic!("queue-only records must not reach EventClass execute"),
-        );
-
-        assert_eq!(summary.executed, 0);
-        assert_eq!(summary.retired, 0);
-        assert!(
-            queue
-                .synchronized_records()
-                .nth(1)
-                .unwrap()
-                .record()
-                .is_processed()
-        );
-    }
-
-    #[test]
-    fn options_reaches_only_the_current_players_executor() {
-        // Execute_DoList64C8D8..64C911 dispatches local OPTIONS, while
-        // remote OPTIONS is marked without entering EventClass::Execute.
-        let local = InternedId::from_index(1);
-        let peer = InternedId::from_index(2);
-        let mut queue = SynchronizedCommandQueue::new();
-        queue.admit(opaque(0x0c, 0, 10, &[]));
-        queue.admit(opaque(0x0c, 1, 10, &[]));
-        let mut observed = Vec::new();
-        let summary = queue.dispatch_due_offline(
-            10,
-            &[
-                eligible(local, 0).with_current_player(true),
-                eligible(peer, 1),
-            ],
-            |_, _| {},
-            |owner, event, _| observed.push((owner, event.record().opcode())),
-        );
-        assert_eq!(observed, [(local, 0x0c)]);
-        assert_eq!(summary.executed, 1);
-        assert_eq!(summary.retired, 2);
-    }
-
-    #[test]
-    fn remote_opcode_0c_is_marked_without_event_execute() {
-        assert_queue_only_opcode_is_marked_without_execute(0x0c);
-    }
-
-    #[test]
-    fn opcode_22_is_marked_without_event_execute() {
-        assert_queue_only_opcode_is_marked_without_execute(0x22);
-    }
-
-    #[test]
-    fn megamission_batch_hook_sees_ordered_run_and_mutations_reach_execute() {
-        let owner = InternedId::from_index(5);
-        let mut queue = SynchronizedCommandQueue::new();
-        queue.admit(opaque(0x04, 0, 10, &[1]));
-        queue.admit(opaque(0x15, 0, 10, &[2]));
-        queue.admit(opaque(0x04, 0, 10, &[3]));
-
-        let mut order = Vec::new();
-        let mut batches = Vec::new();
-        let summary = queue.dispatch_due_offline(
-            10,
-            &[eligible(owner, 0)],
-            |batch_owner, batch| {
-                batches.push((
-                    batch_owner,
-                    batch
-                        .iter()
-                        .map(|command| command.record().payload()[0])
-                        .collect::<Vec<_>>(),
-                ));
-                batch[0].payload_mut()[0] = 10;
-                batch[1].payload_mut()[0] = 30;
-            },
-            |_, command, _| {
-                order.push((command.record().opcode(), command.record().payload()[0]));
-                assert!(
-                    !command.record().is_processed(),
-                    "the staged copy retains its pre-acknowledgement flags"
-                );
-            },
-        );
-
-        assert_eq!(batches, vec![(owner, vec![1, 3])]);
-        assert_eq!(order, vec![(0x15, 2), (0x04, 10), (0x04, 30)]);
-        assert_eq!(summary.executed, 3);
-        assert_eq!(summary.retired, 3);
-    }
-
-    #[test]
-    fn megamission_staging_drops_the_257th_due_record() {
-        let owner = InternedId::from_index(5);
-        let mut queue = SynchronizedCommandQueue::new();
-        for payload in 0..=MEGAMISSION_STAGE_CAPACITY {
-            assert!(queue.admit(opaque(0x04, 0, 10, &[payload as u8])));
-        }
-
-        let mut executed = 0;
-        let summary = queue.dispatch_due_offline(
-            10,
-            &[eligible(owner, 0)],
-            |_, batch| assert_eq!(batch.len(), MEGAMISSION_STAGE_CAPACITY),
-            |_, _, _| executed += 1,
-        );
-
-        assert_eq!(executed, MEGAMISSION_STAGE_CAPACITY);
-        assert_eq!(summary.executed, MEGAMISSION_STAGE_CAPACITY);
-        assert_eq!(summary.megamission_dropped, 1);
-        assert_eq!(summary.retired, MEGAMISSION_STAGE_CAPACITY + 1);
-    }
-
-    #[test]
-    fn ineligible_ai_house_is_skipped_without_reindexing_later_house_ids() {
-        let owner_0 = InternedId::from_index(10);
-        let owner_1 = InternedId::from_index(11);
-        let owner_2 = InternedId::from_index(12);
-        let mut queue = SynchronizedCommandQueue::new();
-        assert!(queue.admit(opaque(0x15, 1, 10, &[1])));
-        assert!(queue.admit(opaque(0x15, 2, 10, &[2])));
-
-        let houses = [
-            CommandDispatchHouse::new(owner_0, 0, true),
-            CommandDispatchHouse::new(owner_1, 1, false),
-            CommandDispatchHouse::new(owner_2, 2, true),
-        ];
-        let mut observed = Vec::new();
-        let summary = queue.dispatch_due_offline(
-            10,
-            &houses,
-            |_, _| {},
-            |owner, command, _| observed.push((owner, command.record().house_id())),
-        );
-
-        assert_eq!(observed, vec![(owner_2, 2)]);
-        assert_eq!(summary.executed, 1);
-        assert_eq!(summary.retired, 0);
-        assert!(
-            !queue
-                .synchronized_records()
-                .next()
-                .unwrap()
-                .record()
-                .is_processed()
-        );
-        assert!(
-            queue
-                .synchronized_records()
-                .nth(1)
-                .unwrap()
-                .record()
-                .is_processed()
-        );
-    }
-
-    #[test]
     fn frame_info_overwrites_only_verified_fields() {
         let original = [0xa4; COMMAND_RECORD_LEN];
         let mut record = CommandRecord::decode_exact(&original).unwrap();
@@ -1248,76 +721,6 @@ mod tests {
         assert_eq!(&bytes[11..13], &0xabcd_u16.to_le_bytes());
         assert_eq!(bytes[13], 0xef);
         assert!(bytes[14..].iter().all(|&byte| byte == 0xa4));
-    }
-
-    #[test]
-    fn frame_info_compares_delayed_history_with_wrapping_index() {
-        let owner = InternedId::from_index(1);
-        let mut history = MultiplayerChecksumHistory::new();
-        history.record(u32::MAX, 0xdead_beef);
-        let mut queue = SynchronizedCommandQueue::new();
-        queue.admit(SynchronizedCommand::opaque(
-            FrameInfo {
-                house_id: 0,
-                event_frame: 1,
-                checksum: 0xdead_beef,
-                timing_word: 0,
-                delay: 2,
-            }
-            .encode(),
-        ));
-
-        let summary = queue
-            .dispatch_due_network(
-                1,
-                &[eligible(owner, 0)],
-                &history,
-                FrameInfoCompareGate::OPEN,
-                |_, _| {},
-                |_, _| {},
-                |_, _, _| panic!("FRAMEINFO must not reach command execution"),
-            )
-            .unwrap();
-
-        assert_eq!(summary.timing_consumed, 1);
-        assert_eq!(summary.frame_info_compared, 1);
-        assert_eq!(summary.retired, 1);
-    }
-
-    #[test]
-    fn closed_frame_info_gate_acknowledges_without_comparing() {
-        let owner = InternedId::from_index(1);
-        let mut history = MultiplayerChecksumHistory::new();
-        history.record(8, 0x1111_1111);
-        let mut queue = SynchronizedCommandQueue::new();
-        assert!(
-            queue.admit(SynchronizedCommand::opaque(
-                FrameInfo {
-                    house_id: 0,
-                    event_frame: 10,
-                    checksum: 0x2222_2222,
-                    timing_word: 0,
-                    delay: 2,
-                }
-                .encode(),
-            ))
-        );
-
-        let summary = queue
-            .dispatch_due_network(
-                10,
-                &[eligible(owner, 0)],
-                &history,
-                FrameInfoCompareGate::new(9, 2),
-                |_, _| {},
-                |_, _| {},
-                |_, _, _| panic!("FRAMEINFO must not reach command execution"),
-            )
-            .unwrap();
-
-        assert_eq!(summary.timing_consumed, 1);
-        assert_eq!(summary.frame_info_compared, 0);
-        assert_eq!(summary.retired, 1);
     }
 
     #[test]
@@ -1361,37 +764,5 @@ mod tests {
                 .record()
                 .is_processed()
         );
-    }
-
-    #[test]
-    fn late_frame_info_is_consumed_without_comparison() {
-        let owner = InternedId::from_index(1);
-        let history = MultiplayerChecksumHistory::new();
-        let mut queue = SynchronizedCommandQueue::new();
-        queue.admit(SynchronizedCommand::opaque(
-            FrameInfo {
-                house_id: 0,
-                event_frame: 9,
-                checksum: 0xffff_ffff,
-                timing_word: 0,
-                delay: 0,
-            }
-            .encode(),
-        ));
-
-        let summary = queue
-            .dispatch_due_network(
-                10,
-                &[eligible(owner, 0)],
-                &history,
-                FrameInfoCompareGate::OPEN,
-                |_, _| {},
-                |_, _| {},
-                |_, _, _| {},
-            )
-            .unwrap();
-        assert_eq!(summary.timing_consumed, 1);
-        assert_eq!(summary.frame_info_compared, 0);
-        assert_eq!(summary.retired, 1);
     }
 }

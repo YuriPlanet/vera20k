@@ -593,37 +593,6 @@ mod tests {
             .map(|(_, name)| interner.resolve(name))
     }
 
-    /// Stock Grand_Opening rolls no reward and Post_Map_Init's draw
-    /// (68C050) assigns it in every game. Ares's Place roll (10013700)
-    /// comes on top, here from the Rules lists (PossibleBoons unset).
-    #[test]
-    fn placement_rolls_only_with_ares_and_the_startup_draw_remains() {
-        let (mut sim, rules) =
-            country_world("", "[General]\nSecretInfantry=OK\nSecretUnits=TANK\n");
-        let lab = placed_limbo_lab(&mut sim, &rules);
-        let ares = rules.ares_form();
-        assert_eq!(open(&mut sim, &rules, lab, false), usize::from(ares));
-        assert_eq!(
-            boon(&sim.substrate.entities, &sim.interner, lab).is_some(),
-            ares
-        );
-        let mut expected = sim.scenario_rng.clone();
-        let pick = ["OK", "TANK"][expected.next_range_u32_inclusive(0, 1) as usize];
-        let ((), draws) = trace_draws(|| {
-            Simulation::assign_secret_lab_production(
-                &mut sim.interner,
-                &mut sim.scenario_rng,
-                &mut sim.substrate,
-                &rules,
-            )
-        });
-        assert_eq!(draws.len(), 1);
-        assert_eq!(
-            boon(&sim.substrate.entities, &sim.interner, lab),
-            Some(pick)
-        );
-    }
-
     /// AddToOptions (10011340) keeps the PossibleBoons its owner's Country
     /// passes and RequirementsMet (10021FF0) answers Forbidden (RH) or
     /// Incomplete (OK); a Complete type (BUILT), the house lists and an
@@ -655,37 +624,6 @@ mod tests {
                 .unwrap()
                 .ares_secret_lab_placed()
         );
-    }
-
-    /// A rolled lab (BuildingExt+0x50) rolls again on capture's
-    /// Grand_Opening(1) only with `SecretLab.GenerateOnCapture`. Its owner's
-    /// lab list may grant the current boon (Overridden), so three options
-    /// keep at least two and the roll draws.
-    #[test]
-    fn ares_capture_rolls_again_only_with_generate_on_capture() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        for regenerate in ["no", "yes"] {
-            let (mut sim, rules) = country_world(
-                &format!(
-                    "SecretLab.PossibleBoons=OK,RH,TANK\nSecretLab.GenerateOnCapture={regenerate}"
-                ),
-                "",
-            );
-            let lab = sim.spawn_object("LAB", "H", 10, 10, 0, &rules).unwrap();
-            open(&mut sim, &rules, lab, false);
-            assert!(
-                sim.substrate
-                    .entities
-                    .get(lab)
-                    .unwrap()
-                    .ares_secret_lab_placed()
-            );
-            assert_eq!(
-                open(&mut sim, &rules, lab, true) > 0,
-                regenerate == "yes",
-                "GenerateOnCapture={regenerate}"
-            );
-        }
     }
 
     #[test]

@@ -117,7 +117,8 @@ fn a_move_flash_over_a_dip_uses_the_retained_deck() {
     };
     set_cell(&mut sim, (12, 8), 6, 0);
     set_cell(&mut sim, (12, 9), 0, 0);
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .apply_runtime_bridge_mark_stamp(
@@ -154,6 +155,7 @@ fn network_modes_keep_the_move_flash_off_the_synchronized_anims() {
 /// it draws in the clicking game, runs to its end and leaves, while the hash,
 /// the save and every shared counter stay as in a game that never clicked.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_network_move_flash_draws_only_in_the_clicking_game() {
     use crate::sim::snapshot::GameSnapshot;
     use crate::sim::world::display_layers::DisplayLayer;
@@ -193,7 +195,7 @@ fn a_network_move_flash_draws_only_in_the_clicking_game() {
             anim_absolute_coords(
                 &sim.substrate.entities,
                 &sim.substrate.anims,
-                sim.resolved_terrain.as_ref()
+                sim.map.resolved_terrain.as_ref()
             )
             .any(|(id, at)| id == ring && at == anim.world_coord())
         );

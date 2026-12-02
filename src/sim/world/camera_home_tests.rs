@@ -54,6 +54,7 @@ fn clear_base(sim: &mut Simulation, owner: InternedId) {
 
 fn query(sim: &Simulation, rules: &RuleSet) -> Option<[i32; 3]> {
     let cells = sim
+        .map
         .resolved_terrain
         .as_ref()
         .map(NativeCellQuery::canonical);
@@ -63,7 +64,7 @@ fn query(sim: &Simulation, rules: &RuleSet) -> Option<[i32; 3]> {
         &sim.production,
         &sim.session,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         rules,
         cells.as_ref(),
     )
@@ -72,7 +73,7 @@ fn query(sim: &Simulation, rules: &RuleSet) -> Option<[i32; 3]> {
 fn coord(sim: &Simulation, id: u64) -> [i32; 3] {
     let point = object_get_coords(
         sim.substrate.entities.get(id).unwrap(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     );
     [point.x, point.y, point.z]
 }
@@ -216,6 +217,7 @@ fn home_base_fallback_is_shared_and_local_input_cannot_write_simulation_dummy() 
         .unwrap()
         .set_base_center(origin);
     let cells = sim
+        .map
         .resolved_terrain
         .as_ref()
         .map(NativeCellQuery::canonical);
@@ -231,6 +233,7 @@ fn home_base_fallback_is_shared_and_local_input_cannot_write_simulation_dummy() 
         .unwrap()
         .set_alternate_base_center_for_test((19, 20));
     let cells = sim
+        .map
         .resolved_terrain
         .as_ref()
         .map(NativeCellQuery::canonical);
@@ -242,11 +245,14 @@ fn home_base_fallback_is_shared_and_local_input_cannot_write_simulation_dummy() 
         .get_mut(&houses[0])
         .unwrap()
         .set_alternate_base_center_for_test((500, 500));
-    let dummy = effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy);
+    let dummy = effective_shared_cell_dummy(
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+    );
     dummy.stamp_coord(7, 9);
     let before = sim.state_hash();
     let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
-    let isolated = NativeCellQuery::isolated(sim.resolved_terrain.as_ref().unwrap());
+    let isolated = NativeCellQuery::isolated(sim.map.resolved_terrain.as_ref().unwrap());
     assert_eq!(
         home_camera_coordinate(
             &sim.substrate.entities,
@@ -254,7 +260,7 @@ fn home_base_fallback_is_shared_and_local_input_cannot_write_simulation_dummy() 
             &sim.production,
             &sim.session,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &rules,
             Some(&isolated)
         ),
@@ -280,7 +286,7 @@ fn home_base_fallback_is_shared_and_local_input_cannot_write_simulation_dummy() 
     dummy.stamp_coord(7, 9);
     house_outside_zones(
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         houses[0],
         [100, 100, 0],
     );

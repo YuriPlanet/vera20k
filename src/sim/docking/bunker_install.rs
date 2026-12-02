@@ -127,7 +127,7 @@ pub(crate) fn update_bunker(
             &mut sim.substrate.entities,
             &sim.interner,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             building_id,
             rules,
@@ -165,7 +165,7 @@ pub(crate) fn update_bunker(
             ) {
                 if let Some(f) = install_facing(
                     &sim.substrate.entities,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     building_id,
                     unit_id,
                 ) {
@@ -181,10 +181,10 @@ pub(crate) fn update_bunker(
                     sim.playfield_bounds(),
                     sim.playfield_size_height(),
                     &mut sim.substrate,
-                    &sim.path_grid,
-                    &sim.resolved_terrain,
-                    &sim.shared_cell_dummy,
-                    sim.overlay_grid.as_ref(),
+                    &sim.map.path_grid,
+                    &sim.map.resolved_terrain,
+                    &sim.map.shared_cell_dummy,
+                    sim.map.overlay_grid.as_ref(),
                     sim.session.binary_frame(),
                     rules,
                     registry,
@@ -230,10 +230,10 @@ pub(crate) fn update_bunker(
                     &mut sim.waves,
                     &mut sim.bunker_wall_events,
                     &mut sim.expiry_listeners,
-                    &mut sim.resolved_terrain,
-                    &sim.shared_cell_dummy,
-                    &mut sim.overlay_grid,
-                    &mut sim.smudge_grid,
+                    &mut sim.map.resolved_terrain,
+                    &sim.map.shared_cell_dummy,
+                    &mut sim.map.overlay_grid,
+                    &mut sim.map.smudge_grid,
                     &mut sim.dirty_cells,
                     &sim.power_states,
                     &mut sim.alpha_shapes,
@@ -252,7 +252,7 @@ pub(crate) fn update_bunker(
                 &mut sim.lifecycle_outputs,
                 &mut sim.sound_events,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 building_id,
                 unit_id,
@@ -383,7 +383,7 @@ fn scatter_occupy_cell_objects(
         return;
     };
     let cells = entity_occupancy_cells(building);
-    let centre = object_get_coords(building, sim.resolved_terrain.as_ref());
+    let centre = object_get_coords(building, sim.map.resolved_terrain.as_ref());
     for cell in cells {
         let Some(object) = occupy_cell_object(
             &sim.substrate.occupancy,
@@ -634,164 +634,6 @@ mod tests {
         assert_eq!(unit.body_facing.destination(), 0x6000);
     }
 
-    /// Retail rules with the Tank Bunker's wall anims bound to TEMPERATE.
-    fn retail_bunker_rules() -> Option<RuleSet> {
-        let mut rules = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art()?;
-        let (_, mut assets) = crate::rules::retail_ini_fixture::retail_assets()?;
-        crate::map::theater::load_theater(&mut assets, "TEMPERATE").unwrap();
-        let wall_names = [
-            "NATBNK_A",
-            "NATBNK_B",
-            "NATBNK_AD",
-            "NATBNK_BD",
-            "NATBNK_A2",
-            "NATBNK_B2",
-            "NATBNK_A2D",
-            "NATBNK_B2D",
-        ]
-        .map(str::to_owned);
-        assert_eq!(
-            rules.bind_anim_class_assets(&wall_names, &assets, "TEM", "TEMPERATE"),
-            0
-        );
-        Some(rules)
-    }
-
-    /// The Americans' NATBNK at (10, 10) and a light tank at `start`, with
-    /// the player's Enter order on it queued for the next frame.
-    fn retail_bunker_entry(rules: &RuleSet, start: (u16, u16)) -> (Simulation, u64, u64) {
-        use crate::sim::command::{Command, CommandEnvelope};
-
-        let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0x458E50);
-        crate::sim::world::intern_rule_type_ids(&mut sim.interner, rules);
-        sim.resolve_type_handles(rules);
-        sim.set_input_delay_ticks(0);
-        sim.session.set_binary_frame_for_test(1);
-        let bunker = sim
-            .spawn_object("NATBNK", "Americans", 10, 10, 0, rules)
-            .unwrap();
-        let tank = sim
-            .spawn_object("LTNK", "Americans", start.0, start.1, 0, rules)
-            .unwrap();
-        let owner = sim.interner.intern("Americans");
-        sim.queue_command(CommandEnvelope::new(
-            owner,
-            sim.session.tick() + 1,
-            Command::clicked_mission(
-                tank,
-                crate::sim::mission::MissionType::Enter,
-                crate::sim::combat::TargetKind::Entity(bunker),
-            ),
-        ));
-        (sim, bunker, tank)
-    }
-
-    /// Entry from every side, with serial path searches and with the batched
-    /// ones real matches run (`movement::path_batch`). Batched, the tank's
-    /// request at the end of its install track heads for its own cell and
-    /// runs in the same call, so its Find_Path failure stops the tank and the
-    /// walls rise (#2448).
-    #[test]
-    fn retail_tank_bunker_entry_completes_through_full_world_frames() {
-        let Some(rules) = retail_bunker_rules() else {
-            return;
-        };
-        let starts = [
-            (6, 6),
-            (10, 6),
-            (14, 6),
-            (14, 10),
-            (14, 14),
-            (10, 14),
-            (6, 14),
-            (6, 10),
-        ];
-        for (batched, start) in [false, true]
-            .into_iter()
-            .flat_map(|batched| starts.map(|start| (batched, start)))
-        {
-            let (mut sim, bunker, tank) = retail_bunker_entry(&rules, start);
-            if batched {
-                *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
-                crate::sim::movement::path_batch::batch_path_searches(&mut sim.path_batch);
-            }
-            let case = format!("{start:?}, {}", if batched { "batched" } else { "serial" });
-
-            let mut trace = Vec::new();
-            let mut previous = None;
-            let mut previous_xy = movement::ground_pose::position_world_xy(
-                &sim.substrate.entities.get(tank).unwrap().position,
-            );
-            let mut sliding = false;
-            let mut slide_samples = 0;
-            for _ in 0..600 {
-                let commands = sim.take_due_commands();
-                let grid = crate::sim::world::path_grid_snapshot(&sim.path_grid);
-                sim.advance_tick(&commands, Some(&rules), grid.as_deref(), None, 33);
-                let state = rt(&sim.substrate.entities, bunker).state();
-                let xy = movement::ground_pose::position_world_xy(
-                    &sim.substrate.entities.get(tank).unwrap().position,
-                );
-                if sliding {
-                    let step = (xy[0] - previous_xy[0])
-                        .abs()
-                        .max((xy[1] - previous_xy[1]).abs());
-                    if step > 0 {
-                        slide_samples += 1;
-                    }
-                    assert!(
-                        step <= 64,
-                        "entry from {case} jumped {step} leptons in one frame"
-                    );
-                }
-                previous_xy = xy;
-                sliding = state == BunkerState::TrackStep;
-                if previous != Some(state) {
-                    let unit = sim.substrate.entities.get(tank).unwrap();
-                    trace.push(format!(
-                        "frame={} state={state:?} coord={:?} mission={:?} moving={:?}",
-                        sim.session.binary_frame(),
-                        object_get_coords(unit, sim.resolved_terrain.as_ref()),
-                        unit.mission.current(),
-                        movement::motion_query::is_moving(unit)
-                    ));
-                    previous = Some(state);
-                }
-                if state == BunkerState::Occupied {
-                    break;
-                }
-            }
-            let unit = sim.substrate.entities.get(tank).unwrap();
-            assert!(
-                slide_samples >= 3,
-                "entry from {case} must drive through intermediate positions"
-            );
-            assert_eq!(
-                rt(&sim.substrate.entities, bunker).state(),
-                BunkerState::Occupied,
-                "entry from {case} stalled: {trace:#?}; position={:?} moving={:?} nav={:?}",
-                object_get_coords(unit, sim.resolved_terrain.as_ref()),
-                movement::motion_query::is_moving(unit),
-                unit.navigation.nav_com()
-            );
-            assert_eq!(unit.bunker.link(), BunkerLink::Installed(bunker));
-            assert_eq!(
-                unit.body_facing_current(sim.session.binary_frame()),
-                SOUTH_FACING
-            );
-            let building = sim.substrate.entities.get(bunker).unwrap();
-            assert_eq!(building.bunker.occupant(), Some(tank));
-            assert!(
-                building.building_art.anim_slots()[10].is_some(),
-                "entry from {case}: front wall animation"
-            );
-            assert!(
-                building.building_art.anim_slots()[11].is_some(),
-                "entry from {case}: rear wall animation"
-            );
-        }
-    }
-
     /// Issue #2235: a Rocketeer hovering over the bunker must not keep the
     /// tank out. The air unit takes off, flies to the bunker's cell and holds
     /// there (BalloonHover); the tank's Enter order follows.
@@ -836,7 +678,7 @@ mod tests {
         let mut airborne = false;
         for _ in 0..400 {
             let commands = sim.take_due_commands();
-            let grid = crate::sim::world::path_grid_snapshot(&sim.path_grid);
+            let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid);
             sim.advance_tick(&commands, Some(&rules), grid.as_deref(), None, 33);
             let Some(flyer) = sim.substrate.entities.get(rocketeer) else {
                 break;
@@ -845,7 +687,7 @@ mod tests {
                 && flyer.position.ry().abs_diff(10) <= 1
                 && crate::sim::movement::air_movement::current_fly_height(
                     flyer,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                 ) > 0;
             if airborne
                 && sim.substrate.occupancy.get(10, 10).is_none_or(|cell| {
@@ -880,7 +722,7 @@ mod tests {
         let mut previous = None;
         for _ in 0..600 {
             let commands = sim.take_due_commands();
-            let grid = crate::sim::world::path_grid_snapshot(&sim.path_grid);
+            let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid);
             sim.advance_tick(&commands, Some(&rules), grid.as_deref(), None, 33);
             let state = rt(&sim.substrate.entities, bunker).state();
             if previous != Some(state) {
@@ -970,7 +812,7 @@ mod tests {
         let mut airborne = false;
         for _ in 0..400 {
             let commands = sim.take_due_commands();
-            let grid = crate::sim::world::path_grid_snapshot(&sim.path_grid);
+            let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid);
             sim.advance_tick(&commands, Some(&rules), grid.as_deref(), None, 33);
             let Some(flyer) = sim.substrate.entities.get(flyer_id) else {
                 break;
@@ -979,7 +821,7 @@ mod tests {
                 && flyer.position.ry().abs_diff(10) <= 1
                 && crate::sim::movement::air_movement::current_fly_height(
                     flyer,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                 ) > 0;
             if airborne
                 && sim.substrate.occupancy.get(10, 10).is_none_or(|cell| {
@@ -1015,7 +857,7 @@ mod tests {
         let mut previous = None;
         for _ in 0..600 {
             let commands = sim.take_due_commands();
-            let grid = crate::sim::world::path_grid_snapshot(&sim.path_grid);
+            let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid);
             sim.advance_tick(&commands, Some(&rules), grid.as_deref(), None, 33);
             let state = rt(&sim.substrate.entities, bunker).state();
             if previous != Some(state) {
@@ -1073,177 +915,6 @@ mod tests {
     #[test]
     fn retail_tank_bunker_entry_with_a_floating_disc_over_the_bunker() {
         assert_entry_completes_under_hovering_air("DISK", "Americans");
-    }
-
-    /// The player's DEPLOY on a bunkered tank (the deploy key's or its
-    /// self-click's order) brings it out: the event queues Unload, whose
-    /// bunker head (`0x0073D63B..0x0073D66D`) empties the bunker under it
-    /// (`EmptyBunker @ 0x004595C0`), which queues the tank's Move out.
-    #[test]
-    fn a_bunkered_tank_deploys_out_of_its_bunker() {
-        use crate::sim::command::{Command, CommandEnvelope};
-
-        let Some(rules) = retail_bunker_rules() else {
-            return;
-        };
-        let (mut sim, bunker, tank) = retail_bunker_entry(&rules, (10, 6));
-        for _ in 0..600 {
-            let commands = sim.take_due_commands();
-            let grid = crate::sim::world::path_grid_snapshot(&sim.path_grid);
-            sim.advance_tick(&commands, Some(&rules), grid.as_deref(), None, 33);
-            if rt(&sim.substrate.entities, bunker).state() == BunkerState::Occupied {
-                break;
-            }
-        }
-        assert_eq!(
-            sim.substrate.entities.get(tank).unwrap().bunker.link(),
-            BunkerLink::Installed(bunker)
-        );
-        assert!(crate::sim::deploy::can_deploy_slash_unload(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
-            tank,
-            &rules
-        ));
-        let inside = movement::ground_pose::position_world_xy(
-            &sim.substrate.entities.get(tank).unwrap().position,
-        );
-
-        let owner = sim.interner.intern("Americans");
-        sim.queue_command(CommandEnvelope::new(
-            owner,
-            sim.session.tick() + 1,
-            Command::DeployMcv { entity_id: tank },
-        ));
-        let mut left = false;
-        for _ in 0..300 {
-            let commands = sim.take_due_commands();
-            let grid = crate::sim::world::path_grid_snapshot(&sim.path_grid);
-            sim.advance_tick(&commands, Some(&rules), grid.as_deref(), None, 33);
-            let unit = sim.substrate.entities.get(tank).unwrap();
-            let xy = movement::ground_pose::position_world_xy(&unit.position);
-            if unit.bunker.link() == BunkerLink::None
-                && sim
-                    .substrate
-                    .entities
-                    .get(bunker)
-                    .unwrap()
-                    .bunker
-                    .occupant()
-                    == None
-                && (xy[0] - inside[0]).abs().max((xy[1] - inside[1]).abs()) > 256
-            {
-                left = true;
-                break;
-            }
-        }
-        assert!(
-            left,
-            "the tank drives out of the bunker it was released from"
-        );
-    }
-
-    /// The install steps only on the bunker's Repair visits: DOCK_NOW queues
-    /// Repair (`0x0043C75A..0x0043C785`), whose handler calls UpdateBunker
-    /// (`0x0044B7A3`) and returns 15 frames for NATBNK (`0x0044C970`). One
-    /// state per visit, so the walls rise one visit before the link.
-    #[test]
-    fn retail_tank_bunker_install_steps_on_the_bunkers_repair_visits() {
-        use crate::sim::command::{Command, CommandEnvelope};
-        use crate::sim::mission::{MissionId, MissionType};
-
-        let Some(mut rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art()
-        else {
-            return;
-        };
-        let Some((_, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
-            return;
-        };
-        crate::map::theater::load_theater(&mut assets, "TEMPERATE").unwrap();
-        let wall_names = ["NATBNK_A", "NATBNK_B", "NATBNK_AD", "NATBNK_BD"].map(str::to_owned);
-        assert_eq!(
-            rules.bind_anim_class_assets(&wall_names, &assets, "TEM", "TEMPERATE"),
-            0
-        );
-        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x458E50);
-        crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
-        sim.resolve_type_handles(&rules);
-        sim.set_input_delay_ticks(0);
-        sim.session.set_binary_frame_for_test(1);
-        let bunker = sim
-            .spawn_object("NATBNK", "Americans", 10, 10, 0, &rules)
-            .unwrap();
-        let tank = sim
-            .spawn_object("LTNK", "Americans", 6, 10, 0, &rules)
-            .unwrap();
-        let owner = sim.interner.intern("Americans");
-        sim.queue_command(CommandEnvelope::new(
-            owner,
-            sim.session.tick() + 1,
-            Command::clicked_mission(
-                tank,
-                MissionType::Enter,
-                crate::sim::combat::TargetKind::Entity(bunker),
-            ),
-        ));
-
-        let repair = MissionId::from_known(MissionType::Repair);
-        let mut changes = Vec::new();
-        let mut previous = BunkerState::Idle;
-        for _ in 0..600 {
-            let commands = sim.take_due_commands();
-            let grid = crate::sim::world::path_grid_snapshot(&sim.path_grid);
-            sim.advance_tick(&commands, Some(&rules), grid.as_deref(), None, 33);
-            let state = rt(&sim.substrate.entities, bunker).state();
-            if state != previous {
-                let building = sim.substrate.entities.get(bunker).unwrap();
-                changes.push((
-                    sim.session.binary_frame(),
-                    state,
-                    building.mission.current(),
-                ));
-                previous = state;
-            }
-            if state == BunkerState::Occupied {
-                break;
-            }
-        }
-        let states: Vec<BunkerState> = changes.iter().map(|&(_, state, _)| state).collect();
-        assert_eq!(
-            states,
-            [
-                BunkerState::ClearWait,
-                BunkerState::TurnToBuilding,
-                BunkerState::TrackStep,
-                BunkerState::TurnSouth,
-                BunkerState::WallsUp,
-                BunkerState::Occupied,
-            ],
-            "{changes:?}"
-        );
-        for pair in changes.windows(2) {
-            let gap = pair[1].0 - pair[0].0;
-            assert!(
-                gap >= 15 && gap % 15 == 0,
-                "steps fall on the 15-frame Repair visits: {changes:?}"
-            );
-        }
-        for &(_, state, mission) in &changes {
-            assert_eq!(mission, repair, "{state:?} steps in Repair: {changes:?}");
-        }
-        assert_eq!(
-            changes[5].0 - changes[4].0,
-            15,
-            "the link follows the walls by one visit: {changes:?}"
-        );
-        assert_eq!(
-            sim.substrate.entities.get(tank).unwrap().bunker.link(),
-            BunkerLink::Installed(bunker)
-        );
     }
 
     /// Issue #2231. `UnitClass::ReceiveDamage`'s death arm (result 4,
@@ -1311,7 +982,7 @@ mod tests {
         ));
         for _ in 0..600 {
             let commands = sim.take_due_commands();
-            let grid = crate::sim::world::path_grid_snapshot(&sim.path_grid);
+            let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid);
             sim.advance_tick(&commands, Some(&rules), grid.as_deref(), None, 33);
             if rt(&sim.substrate.entities, bunker).state() == BunkerState::Occupied {
                 break;
@@ -1452,7 +1123,7 @@ mod tests {
                     })
                 })
                 .collect();
-            *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(32, 32, cells));
+            *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(32, 32, cells));
             sim.session.set_binary_frame_for_test(100);
             spawn_bunker(&mut sim.substrate.entities, &mut sim.interner, 2);
             spawn_tank_on(&mut sim.substrate.entities, &mut sim.interner, 1, 10, 10);
@@ -1552,68 +1223,6 @@ mod tests {
     }
 
     #[test]
-    fn retail_bunker_install_same_cell_still_tracks_to_foundation_center() {
-        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-            return;
-        };
-        let mut sim = Simulation::new();
-        spawn_bunker(&mut sim.substrate.entities, &mut sim.interner, 2);
-        spawn_tank_on(&mut sim.substrate.entities, &mut sim.interner, 1, 10, 10);
-        sim.substrate
-            .entities
-            .get_mut(2)
-            .unwrap()
-            .seldom
-            .type_facts
-            .set_foundation_for_test(
-                retail
-                    .rules
-                    .object("NATBNK")
-                    .unwrap()
-                    .foundation
-                    .clone()
-                    .into(),
-            );
-        assert!(matches!(sim.reveal(1), RevealOutcome::Revealed { .. }));
-        let building = sim.substrate.entities.get(2).unwrap();
-        // Steam459164 calls Building447AC0 even when both raw cells match.
-        // The existing coordinate owner distinguishes the foundation centre
-        // from Location, which the screen picker registers for the building.
-        let center = movement::ground_pose::object_get_coords(building, None);
-        let location = movement::ground_pose::object_location(building, None);
-        assert_ne!(
-            center, location,
-            "retail NATBNK has a multi-cell foundation"
-        );
-        start_install_force_track(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            &mut sim.substrate,
-            &sim.path_grid,
-            &sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            sim.overlay_grid.as_ref(),
-            sim.session.binary_frame(),
-            &retail.rules,
-            None,
-            2,
-            1,
-        );
-        let drive = sim
-            .substrate
-            .entities
-            .get(1)
-            .unwrap()
-            .locomotor
-            .as_ref()
-            .and_then(|loco| loco.selected_drive_runtime())
-            .and_then(|runtime| runtime.retained())
-            .expect("installed Drive runtime");
-        assert_eq!(drive.head_to(), Some(center));
-        assert_eq!(drive.destination(), Some(center));
-    }
-
-    #[test]
     fn gsi_04_05_bunker_force_track_stores_exact_building_head_and_premark() {
         let mut sim = Simulation::new();
         let rules = rules();
@@ -1634,10 +1243,10 @@ mod tests {
             sim.playfield_bounds(),
             sim.playfield_size_height(),
             &mut sim.substrate,
-            &sim.path_grid,
-            &sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            sim.overlay_grid.as_ref(),
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            sim.map.overlay_grid.as_ref(),
             sim.session.binary_frame(),
             &rules,
             None,

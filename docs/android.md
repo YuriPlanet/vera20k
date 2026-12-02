@@ -20,9 +20,11 @@ Everything Android-specific lives in `android/`: it is both the
 | `android/lib_main/` | The `vera20k-android` cdylib (`libvera20k_android.so`): `android_main`, the working-directory fix, and the hand-off to `vera20k::entry::run_with_loop`. It installs the hooks the engine reaches through statics — the text-input bridge (`util::android_ime`), the display insets, the launcher icon, the device identity, the Wi-Fi binding and the map-picture start — and the body is `#![cfg(target_os = "android")]`, so desktop builds compile it empty. `build.rs` links `-Wl,--wrap=pthread_create`, which raises the game's threads to an 8 MiB stack. |
 | `android/lib_mappic/` | The `vera20k-mappic` cdylib (`libvera20k_mappic.so`): `MapPictureService.nativeRun`, which calls `app::run_map_picture_helper` to draw the request the menus wrote. It links the client with `ui-fonts` off, so it does not embed the fallback fonts, and it declares the `android_main`/`__wrap_pthread_create` symbols the client's Android glue still references. |
 | `android/app/` | The only Gradle module: `VeraActivity`, `hasCode="true"`. |
-| `android/app/src/main/java/org/vera20k/VeraActivity.kt` | Starts the system folder picker and reads the selected tree through Android's `ContentResolver`. |
+| `android/app/src/main/java/org/vera20k/VeraActivity.kt` | Starts the system folder picker and reads the selected tree through Android's `ContentResolver`. It also owns BACK: an `OnBackPressedCallback` for the predictive-back gesture, and `dispatchKeyEvent` for a `KEYCODE_BACK` key, which a device with 侧滑跟手动画 (predictive back) off delivers instead of the gesture. |
 | `android/app/src/main/java/org/vera20k/AssetImportJob.kt` | Owns import admission, cancellation, safe destination paths and atomic publication of the completed copy. Its filesystem tests run on the JVM. |
 | `android/app/src/main/jniLibs/` | Where `cargo ndk -o` writes both libraries, `libvera20k_android.so` and `libvera20k_mappic.so`. Generated, git-ignored. |
+| `src/app/input/android_back.rs` | BACK's press queue and the in-match flag. A press is stored, never dropped, and wakes the event loop through its proxy, so an idle shell page answers on its next frame; the flag only decides whether the activity leaves the system's edge gestures alone. |
+| `src/app/handler.rs` (BACK router) | `App::android_back`: the boxes first (the VERA dialogs, the network room's Game Options, Start Game's verify), then the shell's own message box, the in-match Escape edge, then the screen's page (`App::android_back_page`). Each mapping runs the same owner its on-screen control runs, so BACK and the button cannot drift apart. |
 | `src/entry.rs` | Start-up shared with the desktop binary: logging, panic hook, banner, event loop, exit status. `main.rs` is now just the CLI switches plus a call into it. |
 | `src/util/display_insets.rs` | The screen's top-left cutout and rounded-corner inset. The activity measures both from the window insets in screen pixels; `frame_offset` converts them to render-frame units, and the message lane plus the performance panels move in by them. |
 
@@ -429,6 +431,41 @@ their own mouse device, and their double-click is the vendor
 MotionEvent button; those pulses latch the next contact as a pan. The module is
 `src/app/input/android_stylus.rs`; `android_mouse.rs` keeps the mouse and
 touchpad translation.
+
+## Back key
+
+BACK always goes to the game; the activity never finishes the task on it. A
+match takes it as the Escape key: it opens the pause menu and is the credits
+roll's Escape where that screen is up. A shell page takes it as the page's own
+Back — the sidebar's last row — the main menu opens Exit's confirmation, a
+message box answers it as Cancel, a score page leaves as its Continue button
+does (the campaign, skirmish and result-card pages alike) while the co-op
+result takes its sidebar's Quit, Launcher Options' sub-pages return to the main
+options page first, a network room's Game Options takes its Cancel and its More
+Options page returns to the main options page, the WOL lobby's Back steps the
+chat view back to the games and the games out to the welcome page, Start Game's
+verify dialog cancels the start, and a movie or the credits roll take their
+Escape. A press is the frame's own, so nothing carries into another page.
+
+`VeraActivity` asks `nativeBackPressed()` from an `OnBackPressedCallback`:
+`app::input::android_back` queues one press for the next frame, and the frame
+pump routes it (`App::android_back` in `src/app/handler.rs`): the boxes first
+(`App::android_back_cancel_dialog`), the shell's own message box, the Escape
+edge in a match (`App::android_back_in_game`), then the page's Back
+(`App::android_back_page`). The manifest sets `enableOnBackInvokedCallback`, so
+the same callback serves the predictive-back gesture on Android 13+. With that
+setting off (侧滑跟手动画) the system sends a `KEYCODE_BACK` key instead, which
+`dispatchKeyEvent` answers itself: GameActivity's surface would otherwise
+consume it before `onBackPressed` ran and BACK would do nothing at all. In a
+match the activity keeps the system's edge gestures off the game surface
+(`nativeInMatch`), so a palm or a pen stroke along an edge cannot leave the
+match; menus keep the gesture.
+
+In a match, BACK that a mouse, pen or touchpad produces is that device's own
+button, not navigation: Android raises one for a mouse's right click, and the
+pointer bridge has already handled the button, so `dispatchKeyEvent` drops it
+rather than open the pause menu. In a menu it is the page's Back like any
+other BACK, so a mouse's back button still leaves the page.
 
 ## Touch chat
 

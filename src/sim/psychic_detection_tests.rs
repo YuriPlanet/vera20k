@@ -22,7 +22,7 @@ fn a_psychic_sensor_senses_an_enemy_target_or_destination_in_range() {
         let sites: Vec<_> = psychic_detection_sites(
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.power_states,
             sim.session.binary_frame(),
             viewer,
@@ -30,6 +30,7 @@ fn a_psychic_sensor_senses_an_enemy_target_or_destination_in_range() {
         )
         .collect();
         let cells = sim
+            .map
             .resolved_terrain
             .as_ref()
             .map(crate::map::resolved_terrain::NativeCellQuery::isolated);

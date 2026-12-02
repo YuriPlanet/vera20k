@@ -6,7 +6,10 @@ use crate::sim::building_art::power::building_anim_power_flags;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::light_sources::LightingSources;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
@@ -14,6 +17,7 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::sensor_lifecycle::update_ares_sensor_array;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
@@ -25,7 +29,9 @@ use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::WorldMap;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::LifecycleOutput;
 
 /// HasEngineer, `BuildingClass+0x6CC`. The constructor clears it; every
 /// changed-owner Building path sets it (`0x004484AF`), including transfers
@@ -44,73 +50,116 @@ impl HasEngineer {
     }
 }
 
-impl Simulation {
-    /// Building452480 / ChangeOwner4484C6: this differs from Type.Powered
-    /// constructor policy. Light614 and powered-slot pause share this owner;
-    /// DisableStuff also removes an active gap immediately, before the later
-    /// operational visit. Dormant LaserFencePost/CloakGenerator tails still
-    /// require their separate, currently unported mechanisms.
-    pub(crate) fn set_building_stuff_enabled(&mut self, id: u64, enabled: bool, rules: &RuleSet) {
-        // Ares BuildingClass_DisableThings10016D00 (hook4524A3) updates a
-        // sensor array at DisableStuff452480's head.
-        if rules.ares_form() && !enabled {
-            self.update_ares_sensor_array(id, rules, Some(rules.overlay_registry()));
-        }
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
-            return;
-        };
-        entity.building_art.stuff_enabled = enabled;
-        let slots = entity.building_art.anim_slots;
-        let gap = self
-            .interner
-            .object_type(entity.type_ref(), rules)
-            .is_some_and(|object| object.gap_generator);
-        self.lighting_sources.set_building_light_active(id, enabled);
-        if !enabled && gap {
-            Self::remove_building_gap(
-                &self.interner,
-                &mut self.fog,
-                &self.house_alliances,
-                &mut self.substrate,
-                &self.houses,
-                &self.resolved_terrain,
-                id,
-            );
-        }
-        for (slot, anim_id) in slots.into_iter().enumerate() {
-            if building_anim_power_flags(
-                &self.substrate.entities,
-                &self.interner,
-                id,
-                slot as u8,
-                rules,
-            )
-            .powered
-                && let Some(anim) = anim_id.and_then(|id| self.substrate.anims.get_mut(id))
-            {
-                if enabled {
-                    anim.resume();
-                } else {
-                    anim.pause();
-                }
+/// Building452480 / ChangeOwner4484C6: this differs from Type.Powered
+/// constructor policy. Light614 and powered-slot pause share this owner;
+/// DisableStuff also removes an active gap immediately, before the later
+/// operational visit. Dormant LaserFencePost/CloakGenerator tails still
+/// require their separate, currently unported mechanisms.
+pub(crate) fn set_building_stuff_enabled(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
+    lighting_sources: &mut LightingSources,
+    houses: &Houses,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    power_states: &PowerStates,
+    id: u64,
+    enabled: bool,
+    rules: &RuleSet,
+) {
+    // Ares BuildingClass_DisableThings10016D00 (hook4524A3) updates a
+    // sensor array at DisableStuff452480's head.
+    if rules.ares_form() && !enabled {
+        update_ares_sensor_array(
+            &substrate.occupancy,
+            &mut substrate.entities,
+            &mut substrate.call_follow_ups,
+            interner,
+            session,
+            fog,
+            lifecycle_outputs,
+            houses,
+            power_states,
+            id,
+            rules,
+            Some(rules.overlay_registry()),
+        );
+    }
+    let Some(entity) = substrate.entities.get_mut(id) else {
+        return;
+    };
+    entity.building_art.stuff_enabled = enabled;
+    let slots = entity.building_art.anim_slots;
+    let gap = interner
+        .object_type(entity.type_ref(), rules)
+        .is_some_and(|object| object.gap_generator);
+    lighting_sources.set_building_light_active(id, enabled);
+    if !enabled && gap {
+        crate::sim::world::Simulation::remove_building_gap(
+            interner,
+            &mut *fog,
+            alliances,
+            &mut *substrate,
+            houses,
+            resolved_terrain,
+            id,
+        );
+    }
+    for (slot, anim_id) in slots.into_iter().enumerate() {
+        if building_anim_power_flags(&substrate.entities, interner, id, slot as u8, rules).powered
+            && let Some(anim) = anim_id.and_then(|id| substrate.anims.get_mut(id))
+        {
+            if enabled {
+                anim.resume();
+            } else {
+                anim.pause();
             }
         }
     }
+}
 
-    /// Authored ReadINI44FD35 runs after successful Unlimbo and slot creation.
-    pub(crate) fn finish_authored_building_enable(&mut self, id: u64, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if entity.category() == crate::map::entities::EntityCategory::Structure
-            && !entity.building.building_has_engineer.is_set()
-            && self
-                .interner
-                .object_type(entity.type_ref(), rules)
-                .is_some_and(|o| o.needs_engineer)
-        {
-            self.set_building_stuff_enabled(id, false, rules);
-        }
+/// Authored ReadINI44FD35 runs after successful Unlimbo and slot creation.
+pub(crate) fn finish_authored_building_enable(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
+    lighting_sources: &mut LightingSources,
+    houses: &Houses,
+    map: &WorldMap,
+    power_states: &PowerStates,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    if entity.category() == crate::map::entities::EntityCategory::Structure
+        && !entity.building.building_has_engineer.is_set()
+        && interner
+            .object_type(entity.type_ref(), rules)
+            .is_some_and(|o| o.needs_engineer)
+    {
+        set_building_stuff_enabled(
+            &mut *substrate,
+            interner,
+            session,
+            &mut *fog,
+            alliances,
+            &mut *lifecycle_outputs,
+            &mut *lighting_sources,
+            houses,
+            &map.resolved_terrain,
+            power_states,
+            id,
+            false,
+            rules,
+        );
     }
 }
 
@@ -127,7 +176,7 @@ pub(crate) fn disable_returned_tech_building(
     };
     entity.building.building_has_engineer.set = false;
     // Left for the world caller ([`CallFollowUp::BuildingStuff`]), which
-    // makes it right after this returns.
+    // makes it when its call returns.
     call_follow_ups.push(CallFollowUp::BuildingStuff { id, enabled: false });
 }
 
@@ -521,8 +570,8 @@ mod tests {
             &mut restored.session,
             &mut restored.main_rng,
             &mut restored.mapgen_rng,
-            &mut restored.resolved_terrain,
-            &mut restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
             crate::sim::world::SnapshotProcessState::Live(&sim),
         );
         restored.restore_after_snapshot_load().unwrap();
@@ -566,10 +615,10 @@ mod tests {
             &mut sim.projectiles,
             &mut sim.waves,
             &mut sim.expiry_listeners,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &sim.power_states,
             &mut sim.alpha_shapes,
@@ -645,10 +694,10 @@ mod tests {
             &mut sim.projectiles,
             &mut sim.waves,
             &mut sim.expiry_listeners,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &sim.power_states,
             &mut sim.alpha_shapes,
@@ -670,8 +719,8 @@ mod tests {
             &mut restored.session,
             &mut restored.main_rng,
             &mut restored.mapgen_rng,
-            &mut restored.resolved_terrain,
-            &mut restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
             crate::sim::world::SnapshotProcessState::Live(&sim),
         );
         restored.restore_after_snapshot_load().unwrap();

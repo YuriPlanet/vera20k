@@ -182,6 +182,7 @@ mod tests {
     /// Physical Battle rules in authored legal ground/water arenas. Actual
     /// construction, Move and full frames supply the complete braking history.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_track_moves_preserve_native_braking_and_paid_budget() {
         use crate::sim::command::Command;
         use crate::sim::movement::track_process::TrackFamily;

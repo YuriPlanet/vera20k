@@ -19,11 +19,32 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimStore;
 use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::building_art::set_building_anim_slot;
+use crate::sim::building_upgrades::BuildingUpgradeArtNames;
+use crate::sim::dirty_cells::DirtyCells;
 #[cfg(all(test, tests_sim_a_b))]
 use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ExpiryListeners;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
+#[cfg(all(test, tests_sim_a_b))]
 use crate::sim::world::Simulation;
+use crate::sim::world::WorldMap;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::util::native_x87::{NativeF32Bits, X87Chop53, X87Ordering};
 
 const SUPER_ANIM: u8 = 14;
@@ -92,296 +113,341 @@ fn own_charge_remaining(
     instance.building_charge_remaining(entity.stable_id(), binary_frame as i32)
 }
 
-impl Simulation {
-    /// `BuildingClass::OnConstructionComplete @ 0x00445F80`'s first-opening
-    /// block `0x004463F0..0x00446580`: for each of the owner's Supers
-    /// matching the type's `SuperWeapon=`, construct slot 16 when its charge
-    /// is (all but) complete, else slot 14, in the damaged or garrisoned
-    /// variant the opening's other slots take. Ares 3.0
-    /// BuildingClass_Place_SuperWeaponAnimsB 10034AE0 (hook `0x0044656D`)
-    /// skips the stock second loop to `0x00446580`, the end of this block.
-    pub(crate) fn open_super_weapon_anims(
-        &mut self,
-        id: u64,
-        damaged: bool,
-        garrisoned: bool,
-        rules: &RuleSet,
-    ) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let remaining = if rules.ares_form() {
-            // Installed Ares4463F0 ->10034A60 replaces the retail Type-vs-
-            // definition-index scan. No eligible Super still creates14 when
-            // the primary definition exists (10034A91..10034ACD).
-            let selected = crate::sim::superweapon::first_available_building_super(
-                &self.substrate.entities,
-                &self.interner,
-                &self.session,
-                &self.houses,
-                &self.super_weapons,
-                rules,
-                entity,
-            )
-            .map(|instance| {
-                let frame = self.session.binary_frame() as i32;
-                // The building's own shot under the Superweapon Limit, else
-                // the House's one charge ([`own_charge_remaining`]).
-                instance
-                    .building_charge_remaining(id, frame)
-                    .unwrap_or_else(|| instance.charge_remaining(frame))
-            });
-            if let Some(remaining) = selected {
-                vec![remaining]
-            } else {
-                let primary = self
-                    .object_type(entity.type_ref(), rules)
-                    .and_then(|object| super_weapon_index(object, rules))
-                    .is_some();
-                if primary {
-                    set_building_anim_slot(
-                        self.object_placement_scope_depth(),
-                        &mut self.substrate,
-                        &mut self.interner,
-                        &self.building_upgrade_art_names,
-                        &mut self.terrain_objects,
-                        &self.ore_growth_config,
-                        &mut self.ore_growth_state,
-                        &self.session,
-                        &mut self.scenario_rng,
-                        &mut self.native_unique_ids,
-                        &mut self.fog,
-                        &mut self.lifecycle_test_events,
-                        &mut self.sound_events,
-                        &mut self.projectiles,
-                        &mut self.waves,
-                        &mut self.expiry_listeners,
-                        &mut self.resolved_terrain,
-                        &self.shared_cell_dummy,
-                        &mut self.overlay_grid,
-                        &mut self.smudge_grid,
-                        &mut self.dirty_cells,
-                        &self.power_states,
-                        &mut self.alpha_shapes,
-                        id,
-                        SUPER_ANIM,
-                        damaged,
-                        garrisoned,
-                        0,
-                        rules,
-                    );
-                }
-                return;
-            }
+/// `BuildingClass::OnConstructionComplete @ 0x00445F80`'s first-opening
+/// block `0x004463F0..0x00446580`: for each of the owner's Supers
+/// matching the type's `SuperWeapon=`, construct slot 16 when its charge
+/// is (all but) complete, else slot 14, in the damaged or garrisoned
+/// variant the opening's other slots take. Ares 3.0
+/// BuildingClass_Place_SuperWeaponAnimsB 10034AE0 (hook `0x0044656D`)
+/// skips the stock second loop to `0x00446580`, the end of this block.
+pub(crate) fn open_super_weapon_anims(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    expiry_listeners: &mut ExpiryListeners,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    super_weapons: &SuperWeapons,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    damaged: bool,
+    garrisoned: bool,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    let remaining = if rules.ares_form() {
+        // Installed Ares4463F0 ->10034A60 replaces the retail Type-vs-
+        // definition-index scan. No eligible Super still creates14 when
+        // the primary definition exists (10034A91..10034ACD).
+        let selected = crate::sim::superweapon::first_available_building_super(
+            &substrate.entities,
+            &*interner,
+            session,
+            houses,
+            super_weapons,
+            rules,
+            entity,
+        )
+        .map(|instance| {
+            let frame = session.binary_frame() as i32;
+            // The building's own shot under the Superweapon Limit, else
+            // the House's one charge ([`own_charge_remaining`]).
+            instance
+                .building_charge_remaining(id, frame)
+                .unwrap_or_else(|| instance.charge_remaining(frame))
+        });
+        if let Some(remaining) = selected {
+            vec![remaining]
         } else {
-            let owner = entity.owner();
-            let Some(object) = self.object_type(entity.type_ref(), rules) else {
-                return;
-            };
-            let Some(index) = super_weapon_index(object, rules) else {
-                return;
-            };
-            match own_charge_remaining(
-                &self.interner,
-                &self.super_weapons,
-                self.session.binary_frame(),
-                entity,
-                object,
-            ) {
-                Some(remaining) => vec![remaining],
-                None => crate::sim::superweapon::supers_of_kind_remaining(
-                    &self.interner,
-                    &self.super_weapons,
-                    self.session.binary_frame(),
+            let primary = interner
+                .object_type(entity.type_ref(), rules)
+                .and_then(|object| super_weapon_index(object, rules))
+                .is_some();
+            if primary {
+                set_building_anim_slot(
+                    object_placement_scope_depth,
+                    &mut *substrate,
+                    &mut *interner,
+                    building_upgrade_art_names,
+                    &mut *terrain_objects,
+                    ore_growth_config,
+                    &mut *ore_growth_state,
+                    session,
+                    &mut *rng,
+                    &mut *native_unique_ids_slot,
+                    &mut *fog,
+                    &mut *lifecycle_test_events,
+                    &mut *sounds,
+                    &mut *projectiles,
+                    &mut *waves,
+                    &mut *expiry_listeners,
+                    &mut map.resolved_terrain,
+                    &map.shared_cell_dummy,
+                    &mut map.overlay_grid,
+                    &mut map.smudge_grid,
+                    &mut *dirty_cells,
+                    power_states,
+                    &mut *alpha_shapes,
+                    id,
+                    SUPER_ANIM,
+                    damaged,
+                    garrisoned,
+                    0,
                     rules,
-                    owner,
-                    index,
-                ),
+                );
             }
-        };
-        for remaining in remaining {
-            let slot = if opens_charged(remaining) {
-                SUPER_ANIM_OPEN
-            } else {
-                SUPER_ANIM
-            };
-            set_building_anim_slot(
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.building_upgrade_art_names,
-                &mut self.terrain_objects,
-                &self.ore_growth_config,
-                &mut self.ore_growth_state,
-                &self.session,
-                &mut self.scenario_rng,
-                &mut self.native_unique_ids,
-                &mut self.fog,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &mut self.projectiles,
-                &mut self.waves,
-                &mut self.expiry_listeners,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
-                &mut self.dirty_cells,
-                &self.power_states,
-                &mut self.alpha_shapes,
-                id,
-                slot,
-                damaged,
-                garrisoned,
-                0,
-                rules,
-            );
-        }
-    }
-
-    /// `BuildingClass::UpdateAnimation @ 0x004509D0`'s SuperAnim block
-    /// `0x00450F9E..0x00451145`, reached on every visit (Ares 3.0
-    /// BuildingClass_ProcessAnims_SuperWeaponsB 10034B60, hook `0x00451132`,
-    /// skips the stock second pass to its end). Outside
-    /// Construction and Selling, for a type with `ChargedAnimTime=` at most
-    /// 990: for each of the owner's Supers matching the type's
-    /// `SuperWeapon=`, a charge within `ChargedAnimTime` minutes of ready
-    /// replaces an occupied slot 14 with 15 (`0x00451063..0x004510CC`);
-    /// otherwise an occupied slot 16 gives way to 17
-    /// (`0x004510CE..0x0045112D`). The new slot takes the damaged variant
-    /// when the building is at or below ConditionYellow, never the
-    /// garrisoned one.
-    pub(crate) fn update_super_weapon_anims(&mut self, id: u64, rules: &RuleSet) {
-        use crate::sim::mission::MissionType;
-        let Some(entity) = self.substrate.entities.get(id) else {
             return;
-        };
-        let ares = rules.ares_form();
+        }
+    } else {
         let owner = entity.owner();
-        let health = entity.health;
-        if matches!(
-            entity.mission.current().known(),
-            Some(MissionType::Construction | MissionType::Selling)
+        let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+            return;
+        };
+        let Some(index) = super_weapon_index(object, rules) else {
+            return;
+        };
+        match own_charge_remaining(
+            &*interner,
+            super_weapons,
+            session.binary_frame(),
+            entity,
+            object,
         ) {
-            return;
-        }
-        let Some(object) = self.object_type(entity.type_ref(), rules) else {
-            return;
-        };
-        // The stock pass leaves here without a `SuperWeapon=` index; Ares
-        // asks for the building's available Super below instead.
-        let index = super_weapon_index(object, rules);
-        if !ares && index.is_none() {
-            return;
-        }
-        let charged_anim_time = object.charged_anim_time;
-        if charged_anim_time > CHARGED_ANIM_TIME_LIMIT {
-            return;
-        }
-        let strength = object.strength;
-        let remaining = if ares {
-            // Ares450F9E ->10034AF0: unavailable returns451145; only an
-            // actual selected instance reaches the shared retail timer body.
-            let Some(instance) = crate::sim::superweapon::first_available_building_super(
-                &self.substrate.entities,
-                &self.interner,
-                &self.session,
-                &self.houses,
-                &self.super_weapons,
+            Some(remaining) => vec![remaining],
+            None => crate::sim::superweapon::supers_of_kind_remaining(
+                &*interner,
+                super_weapons,
+                session.binary_frame(),
                 rules,
-                entity,
-            ) else {
-                return;
-            };
-            let frame = self.session.binary_frame() as i32;
-            vec![
-                object
-                    .super_weapon_per_building
-                    .then(|| instance.building_charge_remaining(id, frame))
-                    .flatten()
-                    .unwrap_or_else(|| instance.charge_remaining(frame)),
-            ]
+                owner,
+                index,
+            ),
+        }
+    };
+    for remaining in remaining {
+        let slot = if opens_charged(remaining) {
+            SUPER_ANIM_OPEN
         } else {
-            let Some(index) = index else {
-                return;
-            };
-            match own_charge_remaining(
-                &self.interner,
-                &self.super_weapons,
-                self.session.binary_frame(),
-                entity,
-                object,
-            ) {
-                Some(remaining) => vec![remaining],
-                None => crate::sim::superweapon::supers_of_kind_remaining(
-                    &self.interner,
-                    &self.super_weapons,
-                    self.session.binary_frame(),
-                    rules,
-                    owner,
-                    index,
-                ),
-            }
+            SUPER_ANIM
         };
-        for remaining in remaining {
-            let (occupied, replacement) = if near_charged(remaining, charged_anim_time) {
-                (SUPER_ANIM, SUPER_ANIM_OPENING)
-            } else {
-                (SUPER_ANIM_OPEN, SUPER_ANIM_CLOSING)
-            };
-            let present = self.substrate.entities.get(id).is_some_and(|entity| {
-                entity.building_art.anim_slots[usize::from(occupied)].is_some()
-            });
-            if !present {
-                continue;
-            }
-            clear_building_anim_slot(
-                &mut self.substrate,
-                &mut self.terrain_objects,
-                &mut self.fog,
-                &mut self.sound_events,
-                &mut self.projectiles,
-                &mut self.waves,
-                &mut self.expiry_listeners,
-                self.smudge_grid.as_ref(),
-                &mut self.alpha_shapes,
-                id,
-                occupied,
-            );
-            let damaged =
-                super::requested_damage_state(health, strength, rules.general.condition_yellow);
-            set_building_anim_slot(
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.building_upgrade_art_names,
-                &mut self.terrain_objects,
-                &self.ore_growth_config,
-                &mut self.ore_growth_state,
-                &self.session,
-                &mut self.scenario_rng,
-                &mut self.native_unique_ids,
-                &mut self.fog,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &mut self.projectiles,
-                &mut self.waves,
-                &mut self.expiry_listeners,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
-                &mut self.dirty_cells,
-                &self.power_states,
-                &mut self.alpha_shapes,
-                id,
-                replacement,
-                damaged,
-                false,
-                0,
+        set_building_anim_slot(
+            object_placement_scope_depth,
+            &mut *substrate,
+            &mut *interner,
+            building_upgrade_art_names,
+            &mut *terrain_objects,
+            ore_growth_config,
+            &mut *ore_growth_state,
+            session,
+            &mut *rng,
+            &mut *native_unique_ids_slot,
+            &mut *fog,
+            &mut *lifecycle_test_events,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut *expiry_listeners,
+            &mut map.resolved_terrain,
+            &map.shared_cell_dummy,
+            &mut map.overlay_grid,
+            &mut map.smudge_grid,
+            &mut *dirty_cells,
+            power_states,
+            &mut *alpha_shapes,
+            id,
+            slot,
+            damaged,
+            garrisoned,
+            0,
+            rules,
+        );
+    }
+}
+
+/// `BuildingClass::UpdateAnimation @ 0x004509D0`'s SuperAnim block
+/// `0x00450F9E..0x00451145`, reached on every visit (Ares 3.0
+/// BuildingClass_ProcessAnims_SuperWeaponsB 10034B60, hook `0x00451132`,
+/// skips the stock second pass to its end). Outside
+/// Construction and Selling, for a type with `ChargedAnimTime=` at most
+/// 990: for each of the owner's Supers matching the type's
+/// `SuperWeapon=`, a charge within `ChargedAnimTime` minutes of ready
+/// replaces an occupied slot 14 with 15 (`0x00451063..0x004510CC`);
+/// otherwise an occupied slot 16 gives way to 17
+/// (`0x004510CE..0x0045112D`). The new slot takes the damaged variant
+/// when the building is at or below ConditionYellow, never the
+/// garrisoned one.
+pub(crate) fn update_super_weapon_anims(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    expiry_listeners: &mut ExpiryListeners,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    super_weapons: &SuperWeapons,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    rules: &RuleSet,
+) {
+    use crate::sim::mission::MissionType;
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    let ares = rules.ares_form();
+    let owner = entity.owner();
+    let health = entity.health;
+    if matches!(
+        entity.mission.current().known(),
+        Some(MissionType::Construction | MissionType::Selling)
+    ) {
+        return;
+    }
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    // The stock pass leaves here without a `SuperWeapon=` index; Ares
+    // asks for the building's available Super below instead.
+    let index = super_weapon_index(object, rules);
+    if !ares && index.is_none() {
+        return;
+    }
+    let charged_anim_time = object.charged_anim_time;
+    if charged_anim_time > CHARGED_ANIM_TIME_LIMIT {
+        return;
+    }
+    let strength = object.strength;
+    let remaining = if ares {
+        // Ares450F9E ->10034AF0: unavailable returns451145; only an
+        // actual selected instance reaches the shared retail timer body.
+        let Some(instance) = crate::sim::superweapon::first_available_building_super(
+            &substrate.entities,
+            &*interner,
+            session,
+            houses,
+            super_weapons,
+            rules,
+            entity,
+        ) else {
+            return;
+        };
+        let frame = session.binary_frame() as i32;
+        vec![
+            object
+                .super_weapon_per_building
+                .then(|| instance.building_charge_remaining(id, frame))
+                .flatten()
+                .unwrap_or_else(|| instance.charge_remaining(frame)),
+        ]
+    } else {
+        let Some(index) = index else {
+            return;
+        };
+        match own_charge_remaining(
+            &*interner,
+            super_weapons,
+            session.binary_frame(),
+            entity,
+            object,
+        ) {
+            Some(remaining) => vec![remaining],
+            None => crate::sim::superweapon::supers_of_kind_remaining(
+                &*interner,
+                super_weapons,
+                session.binary_frame(),
                 rules,
-            );
+                owner,
+                index,
+            ),
         }
+    };
+    for remaining in remaining {
+        let (occupied, replacement) = if near_charged(remaining, charged_anim_time) {
+            (SUPER_ANIM, SUPER_ANIM_OPENING)
+        } else {
+            (SUPER_ANIM_OPEN, SUPER_ANIM_CLOSING)
+        };
+        let present = substrate
+            .entities
+            .get(id)
+            .is_some_and(|entity| entity.building_art.anim_slots[usize::from(occupied)].is_some());
+        if !present {
+            continue;
+        }
+        clear_building_anim_slot(
+            &mut *substrate,
+            &mut *terrain_objects,
+            &mut *fog,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut *expiry_listeners,
+            map.smudge_grid.as_ref(),
+            &mut *alpha_shapes,
+            id,
+            occupied,
+        );
+        let damaged =
+            super::requested_damage_state(health, strength, rules.general.condition_yellow);
+        set_building_anim_slot(
+            object_placement_scope_depth,
+            &mut *substrate,
+            &mut *interner,
+            building_upgrade_art_names,
+            &mut *terrain_objects,
+            ore_growth_config,
+            &mut *ore_growth_state,
+            session,
+            &mut *rng,
+            &mut *native_unique_ids_slot,
+            &mut *fog,
+            &mut *lifecycle_test_events,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut *expiry_listeners,
+            &mut map.resolved_terrain,
+            &map.shared_cell_dummy,
+            &mut map.overlay_grid,
+            &mut map.smudge_grid,
+            &mut *dirty_cells,
+            power_states,
+            &mut *alpha_shapes,
+            id,
+            replacement,
+            damaged,
+            false,
+            0,
+            rules,
+        );
     }
 }
 
@@ -499,7 +565,7 @@ mod tests {
         let owner = sim.interner.intern("Russians");
         sim.houses
             .register(HouseState::new(owner, 1, None, true, 0, 10));
-        *sim.resolved_terrain = Some(test_grid(16, 16, test_flat_cell));
+        *sim.map.resolved_terrain = Some(test_grid(16, 16, test_flat_cell));
         crate::sim::arena_fixture::supply_native_map(&mut sim);
         let id = sim
             .spawn_object_at_height("SUPERB", "Russians", 5, 5, 0, 0, &rules)
@@ -514,7 +580,7 @@ mod tests {
                 &mut sim.projectiles,
                 &mut sim.waves,
                 &mut sim.expiry_listeners,
-                sim.smudge_grid.as_ref(),
+                sim.map.smudge_grid.as_ref(),
                 &mut sim.alpha_shapes,
                 id,
                 slot,
@@ -650,10 +716,10 @@ mod tests {
                         &mut sim.projectiles,
                         &mut sim.waves,
                         &mut sim.expiry_listeners,
-                        &mut sim.resolved_terrain,
-                        &sim.shared_cell_dummy,
-                        &mut sim.overlay_grid,
-                        &mut sim.smudge_grid,
+                        &mut sim.map.resolved_terrain,
+                        &sim.map.shared_cell_dummy,
+                        &mut sim.map.overlay_grid,
+                        &mut sim.map.smudge_grid,
                         &mut sim.dirty_cells,
                         &sim.power_states,
                         &mut sim.alpha_shapes,
@@ -674,7 +740,32 @@ mod tests {
                 &sim.interner,
                 id,
             );
-            sim.update_super_weapon_anims(id, &rules);
+            update_super_weapon_anims(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &sim.houses,
+                &mut sim.expiry_listeners,
+                &mut sim.map,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &sim.super_weapons,
+                &mut sim.alpha_shapes,
+                id,
+                &rules,
+            );
             assert_eq!(
                 slot_names(
                     &sim.substrate.entities,
@@ -706,7 +797,34 @@ mod tests {
                 rules.general.condition_yellow,
             );
             let garrisoned = int(&row["occupants"]) > 0;
-            sim.open_super_weapon_anims(id, damaged, garrisoned, &rules);
+            open_super_weapon_anims(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &sim.houses,
+                &mut sim.expiry_listeners,
+                &mut sim.map,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &sim.super_weapons,
+                &mut sim.alpha_shapes,
+                id,
+                damaged,
+                garrisoned,
+                &rules,
+            );
             assert_eq!(
                 slot_names(
                     &sim.substrate.entities,

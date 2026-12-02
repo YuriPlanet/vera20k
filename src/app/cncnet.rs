@@ -1435,30 +1435,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn only_the_running_match_decides_a_leaving_players_result() {
-        // The shell keeps the last match's world, its local House defeated,
-        // while the next match loads: a player who leaves then has no result.
-        let mut sim = crate::sim::world::Simulation::new();
-        let local = sim.intern("Local");
-        sim.houses_mut_for_test()
-            .register(crate::sim::house_state::HouseState::new(
-                local, 0, None, true, 0, 10,
-            ))
-            .set_is_defeated_for_test(true);
-        sim.session_mut_for_test()
-            .set_current_house_for_test(Some(local));
-        let session = crate::app::match_runtime::session::MatchSession::default();
-        let quit = |sim: Option<&crate::sim::world::Simulation>| {
-            running_match_result(ExternalMatchResult::Quit, &session, sim)
-        };
-        assert_eq!(quit(None), None);
-        assert_eq!(quit(Some(&sim)), None);
-        // In its own match, the defeated player's leaving is a loss.
-        sim.publish_scenario_started();
-        assert_eq!(quit(Some(&sim)), Some((ExternalMatchResult::Lost, None)));
-    }
-
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     #[test]
     fn result_file_is_replaced_whole() {

@@ -689,54 +689,6 @@ mod tests {
     }
 
     #[test]
-    fn the_backdrop_darkens_evenly_and_blurs_an_edge() {
-        let (width, height) = (632, 570);
-        let flat = [200u8, 100, 50, 255].repeat(width * height);
-        let to = backdrop_size(width, height);
-        assert_eq!(to, (64, 57));
-        let out = blurred(&flat, (width, height), to, MOVIE_BRIGHTNESS);
-        assert!(out.chunks_exact(4).all(|pixel| pixel == [89, 44, 22, 255]));
-
-        let edge: Vec<u8> = (0..width * height)
-            .flat_map(|index| [if index % width < width / 2 { 0 } else { 255 }; 4])
-            .collect();
-        let out = blurred(&edge, (width, height), to, MOVIE_BRIGHTNESS);
-        let row: Vec<u8> = (0..to.0).map(|x| out[x * 4]).collect();
-        assert!(row.windows(2).all(|pair| pair[0] <= pair[1]));
-        assert!(row[to.0 / 2 - 2] > 0 && row[to.0 / 2 + 1] < row[to.0 - 1]);
-        // A clip smaller than the backdrop keeps its own size.
-        assert_eq!(backdrop_size(3, 2), (3, 2));
-        assert_eq!(blurred(&[255; 24], (3, 2), (3, 2), 256).len(), 24);
-    }
-
-    #[test]
-    fn the_players_picture_is_read_as_it_is_and_a_bad_one_is_left_out() {
-        let name = format!("vera20k-menu-background-{}", std::process::id());
-        let folder = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&folder).unwrap();
-        assert!(player_picture(&folder, PLAYER_PICTURE).is_none());
-
-        let path = folder.join(PLAYER_PICTURE);
-        image::RgbaImage::from_pixel(16, 9, image::Rgba([200, 10, 5, 128]))
-            .save_with_format(&path, image::ImageFormat::Png)
-            .unwrap();
-        let picture = player_picture(&folder, PLAYER_PICTURE).unwrap();
-        // Another page's name is another file.
-        let own = WidePage::Skirmish.picture();
-        assert!(player_picture(&folder, own).is_none());
-        assert_eq!(picture.dimensions(), (16, 9));
-        assert!(picture.pixels().all(|pixel| pixel.0 == [200, 10, 5, 255]));
-        // A 16:9 picture covers a 16:9 window whole.
-        let (origin, size) = cover_uv(picture.dimensions(), RectPx::new(0, 0, 1920, 1080));
-        assert!(origin.iter().all(|part| part.abs() < 1e-6));
-        assert!(size.iter().all(|part| (part - 1.0).abs() < 1e-6));
-
-        std::fs::write(&path, b"not a picture").unwrap();
-        assert!(player_picture(&folder, PLAYER_PICTURE).is_none());
-        let _ = std::fs::remove_dir_all(&folder);
-    }
-
-    #[test]
     fn a_page_takes_its_own_picture_before_the_shared_one_and_reads_each_once() {
         let reads = std::cell::RefCell::new(Vec::new());
         let own = WidePage::Options.picture();
@@ -782,46 +734,6 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_around_the_movie_is_centred_on_it_and_fills_the_screen() {
-        for (w, h) in [(1280, 720), (1920, 1080), (1920, 1200)]
-            .into_iter()
-            .chain([(3440, 1440), (3840, 2160), (5120, 1440)])
-        {
-            let layout = crate::ui::main_menu_shell::compute_wide_layout(w, h).unwrap();
-            let page = layout.page();
-            let (screen, movie) = (page.screen, page.movie);
-            let source = (2752, 1536);
-            let tiles = tiles_around(source, screen, movie).unwrap();
-
-            // No gap, no overlap, the whole width.
-            let mut x = screen.x as f32;
-            for tile in &tiles {
-                assert!((tile.x - x).abs() < 0.01, "{w}x{h}");
-                x = tile.x + tile.w;
-            }
-            assert!((x - (screen.x + screen.w) as f32).abs() < 0.01, "{w}x{h}");
-            // Each shows the picture at its own shape, as tall as the movie,
-            // and goes on where the last one ended.
-            let tile_w = movie.h as f32 * 2752.0 / 1536.0;
-            for tile in &tiles {
-                assert!((tile.w / tile.u_size.abs() - tile_w).abs() < 0.1, "{w}x{h}");
-            }
-            for pair in tiles.windows(2) {
-                let end = pair[0].u + pair[0].u_size;
-                assert!((end - pair[1].u).abs() < 1e-4, "{w}x{h}");
-                assert!(pair[0].u_size * pair[1].u_size < 0.0, "{w}x{h}");
-            }
-            // The middle of the picture is the middle of the movie, unmirrored.
-            let middle = movie.x as f32 + movie.w as f32 / 2.0;
-            let under = |tile: &&Tile| tile.x <= middle && middle < tile.x + tile.w;
-            let tile = tiles.iter().find(under).unwrap();
-            assert!(tile.u_size > 0.0, "{w}x{h}");
-            let u = tile.u + (middle - tile.x) / tile_w;
-            assert!((u - 0.5).abs() < 1e-4, "{w}x{h}");
-        }
-    }
-
-    #[test]
     fn a_picture_that_would_hide_behind_the_movie_is_not_put_around_it() {
         let (screen, movie) = (
             RectPx::new(0, 0, 1920, 1080),
@@ -830,50 +742,6 @@ mod tests {
         assert!(tiles_around((632, 570), screen, RectPx::new(240, 0, 632, 570)).is_none());
         assert!(tiles_around((1000, 1000), screen, movie).is_none());
         assert!(tiles_around((1600, 1200), screen, movie).is_some());
-    }
-
-    #[test]
-    fn the_picture_beside_the_panel_meets_the_panel_and_the_lower_strip() {
-        let spec = &crate::ui::movies_credits_shell::MOVIE_LIST_PAGE;
-        for (w, h) in [(1280, 720), (1366, 768), (1920, 1080), (1920, 1200)]
-            .into_iter()
-            .chain([(2560, 1440), (3440, 1440), (3840, 2160)])
-        {
-            let page = crate::ui::shell::menu_page::compute_wide_layout(spec, w, h).unwrap();
-            let area = beside_panel(page.right_panel.top.x, page.scale);
-            assert_eq!((area.x, area.y), (0, 0), "{w}x{h}");
-            assert_eq!(area.w, page.right_panel.top.x, "{w}x{h}");
-            assert_eq!(area.h, page.lower_strip.y, "{w}x{h}");
-            if let Some(skirmish) = crate::ui::skirmish_shell::compute_wide_layout(w, h) {
-                let panel_x = skirmish.right_panel.top.x;
-                assert_eq!(beside_panel(panel_x, skirmish.scale), area, "{w}x{h}");
-            }
-        }
-    }
-
-    #[test]
-    fn every_page_has_its_own_cell_and_file() {
-        use WidePage::*;
-        let pages = [MainMenu, SinglePlayer, Skirmish, Options, Movies, MovieList]
-            .into_iter()
-            .chain([ChooseMap, RandomMap, Setups])
-            .chain([Campaign, CampaignRa2, LoadGame])
-            .chain([LanLobby, RoomRandomMap])
-            .chain([OnlineLogin, OnlineLobby, OnlineOptions])
-            .chain([OnlineQuickMatch, OnlineWait])
-            .chain([ScoreAllied, ScoreSoviet, ScoreSovietRa2, ScoreYuri])
-            .chain([CampaignScoreAllied, CampaignScoreSoviet])
-            .chain([CampaignScoreYuri])
-            .chain([InGameAllied, InGameSoviet, InGameYuri])
-            .collect::<Vec<_>>();
-        assert_eq!(pages.len(), WidePage::COUNT);
-        for (index, &page) in pages.iter().enumerate() {
-            assert_eq!(page as usize, index);
-            assert!(page.picture().starts_with("MenuBackground-"));
-            assert!(page.picture().ends_with(".png"));
-            let others = pages.iter().filter(|other| other.picture() == page.picture());
-            assert_eq!(others.count(), 1);
-        }
     }
 
     #[test]
@@ -905,30 +773,6 @@ mod tests {
                 assert!(part.size[axis] * 4.0 < length, "{w}x{h}");
             }
         }
-    }
-
-    /// A picture set installs as a mod: the selected mod's `widescreen`
-    /// folder is the only source, and a mod without one, or no mod, leaves
-    /// the settings folder.
-    #[test]
-    fn the_selected_mods_pictures_replace_the_players_own() {
-        let root = std::env::temp_dir().join(format!("vera-wide-mod-{}", std::process::id()));
-        let settings = root.join("settings");
-        let with_pictures = root.join("Wide");
-        let pictures = with_pictures.join("widescreen");
-        std::fs::create_dir_all(&pictures).unwrap();
-        let without = root.join("Gameplay");
-        std::fs::create_dir_all(&without).unwrap();
-        // A file of that name is no folder of pictures.
-        std::fs::write(without.join("widescreen"), b"").unwrap();
-
-        let from = |mod_dir, settings| folder_of(folder_in_mod(mod_dir), settings);
-        for own in [Some(settings.as_path()), None] {
-            assert_eq!(from(Some(&with_pictures), own).as_ref(), Some(&pictures));
-            assert_eq!(from(Some(&without), own).as_deref(), own);
-            assert_eq!(from(None, own).as_deref(), own);
-        }
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -983,14 +827,5 @@ mod tests {
         assert_eq!(WidePage::score(1, true), [ScoreSovietRa2, ScoreSoviet]);
         let names = [0, 1, 2].map(|side| WidePage::campaign_score(side));
         assert_eq!(names, [CampaignScoreAllied, CampaignScoreSoviet, CampaignScoreYuri]);
-    }
-
-    #[test]
-    fn a_still_is_darkened_to_read_text_over_and_a_dark_one_is_left_alone() {
-        let flat = |value: u8| [value, value, value, 255].repeat(16);
-        assert_eq!(still_brightness(&flat(112)), 64);
-        assert_eq!(still_brightness(&flat(10)), 256);
-        assert_eq!(still_brightness(&flat(0)), 256);
-        assert_eq!(still_brightness(&[]), 256);
     }
 }

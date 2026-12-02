@@ -145,7 +145,7 @@ pub fn request_gate_open_for_test(
         &sim.interner,
         &sim.house_alliances,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         cell,
         mover_id,
@@ -655,7 +655,7 @@ mod tests {
                     &sim.interner,
                     &sim.house_alliances,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     sim.session.binary_frame(),
                     (12, 12),
                     MOVER,
@@ -670,7 +670,7 @@ mod tests {
                     &mut sim.scenario_rng,
                     &mut sim.sound_events,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     sim.session.binary_frame(),
                     GATE,
                     &rules,
@@ -723,7 +723,7 @@ mod tests {
             &mut sim.terrain_objects,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.smudge_grid.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             vec![GATE],
         );
         assert_eq!(
@@ -732,7 +732,7 @@ mod tests {
                 &sim.interner,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 (12, 12),
                 MOVER,
@@ -800,7 +800,7 @@ mod tests {
                 &mut sim.scenario_rng,
                 &mut sim.sound_events,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 GATE,
                 &rules,
@@ -950,7 +950,7 @@ mod tests {
     #[test]
     fn an_open_gates_cell_admits_an_infantry_sublocation() {
         let (mut sim, rules) = fixture();
-        *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
+        *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
             32,
             32,
             crate::map::resolved_terrain::test_loader_clear_cell,
@@ -964,7 +964,7 @@ mod tests {
         );
         let pick = |sim: &mut Simulation, x: i32, y: i32| {
             crate::sim::movement::bump_crush::pick_infantry_sublocation(
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.substrate.raw_cell_occupation,
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
@@ -995,7 +995,7 @@ mod tests {
             &sim.interner,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             (10, 10),
             1,
@@ -1085,7 +1085,7 @@ mod tests {
                 &mut sim.scenario_rng,
                 &mut sim.sound_events,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 GATE,
                 &rules
@@ -1107,7 +1107,7 @@ mod tests {
             &mut sim.scenario_rng,
             &mut sim.sound_events,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             GATE,
             &rules,
