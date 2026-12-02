@@ -39,6 +39,8 @@ pub use layout_art::{LayoutArt, NamedPictures, PictureSource};
 #[path = "sidebar_chrome_observer.rs"]
 mod observer_art;
 pub use observer_art::ObserverArt;
+#[path = "sidebar_chrome_six_tabs.rs"]
+mod six_tabs;
 
 #[cfg(test)]
 pub(crate) fn packed_command_bar_fixture(
@@ -342,6 +344,11 @@ pub struct SidebarChromeAtlas {
     /// The pictures `ui::match_layout::sidebar_art` lists, by part and
     /// picture key, each with its frames; see [`SidebarChromeAtlas::art`].
     pieces: Pieces,
+    /// Synthesized 6-tab single-row buttons (`[6][5]`), built from `tab00..03`.
+    six_tabs: six_tabs::SixTabArt,
+    /// Synthesized 6-tab `side1.shp` (`SidebarPart::Middle`) with the upper
+    /// 4-division tab rim healed and re-divided into 6 divisions.
+    six_tabs_middle: Option<SidebarChromeEntry>,
     pub extra_entries: Vec<SidebarChromeExtraEntry>,
     /// GCLOCK2.SHP progress clock overlay — all frames packed into a grid texture.
     /// Each entry maps a frame index to UV coordinates in gclock_texture.
@@ -367,6 +374,26 @@ impl SidebarChromeAtlas {
             .get(frame)
             .copied()
             .flatten()
+    }
+
+    /// Frame `frame` (0..5) of synthesized 6-tab button `tab_index` (0..6).
+    pub fn six_tab_art(&self, tab_index: usize, frame: usize) -> Option<SidebarChromeEntry> {
+        self.six_tabs.get(tab_index)?.get(frame).copied().flatten()
+    }
+
+    /// Synthesized 6-tab `side1.shp` (`SidebarPart::Middle`) whose top tab rim
+    /// matches the 6-tab divider boundaries instead of the stock 4-tab notches.
+    pub fn six_tabs_middle(&self) -> Option<SidebarChromeEntry> {
+        self.six_tabs_middle
+    }
+
+    /// Width of one synthesized 6-tab button (`tab_index`), and bay height.
+    pub fn six_tab_sizes(&self) -> Option<[[f32; 2]; 6]> {
+        let mut sizes = [[0.0; 2]; 6];
+        for (i, tab) in self.six_tabs.iter().enumerate() {
+            sizes[i] = tab[0]?.pixel_size;
+        }
+        Some(sizes)
     }
 
     pub fn source_identity(&self) -> &SidebarChromeAtlasIdentity {
@@ -1203,6 +1230,49 @@ fn build_theme_atlas(
         }
     };
 
+    // Synthesize 6-tab single-row buttons and matching 6-division `side1` top
+    // rim from the faction's real tab00..03 and side1 frames.
+    let (six_tabs_rendered, six_tabs_middle_rendered) = {
+        let tab_frames = |part: SidebarPart| -> &[Option<RenderedChromeEntry>] {
+            rendered_pieces
+                .iter()
+                .find(|(p, k, _)| *p == part && *k == ArtKey::Art)
+                .map_or(&[], |(_, _, frames)| frames.as_slice())
+        };
+        let b0 = tab_frames(SidebarPart::Buildings);
+        let pitch = b0
+            .first()
+            .and_then(Option::as_ref)
+            .map_or(32, |entry| if entry.width <= 29 { 29 } else { entry.width });
+        let tabs = six_tabs::synthesize(
+            theme,
+            pitch,
+            [
+                b0,
+                tab_frames(SidebarPart::Defenses),
+                tab_frames(SidebarPart::Infantry),
+                tab_frames(SidebarPart::Vehicles),
+            ],
+        );
+        let middle = rendered_pieces
+            .iter()
+            .find(|(p, k, _)| *p == SidebarPart::Middle && *k == ArtKey::Art)
+            .and_then(|(_, _, frames)| frames.first().and_then(Option::as_ref))
+            .and_then(|side1| {
+                let bay_w: u32 = tabs.as_ref()?.iter().map(|t| t[0].width).sum();
+                let tab_x = if theme == SidebarTheme::Allied {
+                    26
+                } else {
+                    20
+                };
+                let tab_y = 39;
+                six_tabs::synthesize_middle_for_six_tabs(
+                    theme, side1, tab_x, tab_y, bay_w, pitch, b0,
+                )
+            });
+        (tabs, middle)
+    };
+
     // Collect all pieces to pack into the atlas, one below the other.
     let backgrounds = [&background_large, &background_medium, &background_small];
     let mut all_entries: Vec<&RenderedChromeEntry> = Vec::new();
@@ -1216,6 +1286,12 @@ fn build_theme_atlas(
             .iter()
             .flat_map(|(_, _, frames)| frames.iter().flatten()),
     );
+    if let Some(tabs) = &six_tabs_rendered {
+        all_entries.extend(tabs.iter().flatten());
+    }
+    if let Some(middle) = &six_tabs_middle_rendered {
+        all_entries.push(middle);
+    }
     all_entries.extend(extra_rendered.iter().map(|extra| &extra.rendered));
 
     let atlas_width = all_entries.iter().map(|e| e.width).max().unwrap_or(1);
@@ -1241,6 +1317,11 @@ fn build_theme_atlas(
         let frames = frames.iter().map(|entry| entry.as_ref().map(&mut pack));
         pieces[*part as usize][*key as usize] = frames.collect();
     }
+    let six_tabs: six_tabs::SixTabArt = match &six_tabs_rendered {
+        Some(tabs) => std::array::from_fn(|t| std::array::from_fn(|f| Some(pack(&tabs[t][f])))),
+        None => [[None; 5]; 6],
+    };
+    let six_tabs_middle = six_tabs_middle_rendered.as_ref().map(&mut pack);
     let mut extra_entries = Vec::with_capacity(extra_rendered.len());
     for extra in &extra_rendered {
         extra_entries.push(SidebarChromeExtraEntry {
@@ -1273,6 +1354,8 @@ fn build_theme_atlas(
                 .flatten()
                 .flat_map(|frames| frames.iter().flatten()),
         )
+        .chain(six_tabs.iter().flatten().flatten())
+        .chain(six_tabs_middle.iter())
         .map(|entry| {
             [
                 (entry.uv_origin[0] * atlas_width as f32).round() as u32,
@@ -1303,6 +1386,8 @@ fn build_theme_atlas(
         radar_frame_size,
         radar_content_insets,
         pieces,
+        six_tabs,
+        six_tabs_middle,
         extra_entries,
         gclock_texture,
         gclock_frames,

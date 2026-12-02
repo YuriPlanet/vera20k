@@ -10,7 +10,7 @@ use super::selection_navigation;
 use super::{
     GroupPress, GroupPressAction, TYPE_SELECT_TAP_ACTION_LINE_POLICY, TYPE_SELECT_TAP_VOICE_POLICY,
     WheelAction, apply_selection_action_line_policy, apply_selection_mutation,
-    apply_sidebar_action, handle_control_group_command, push_local_eva,
+    apply_sidebar_action, handle_control_group_command, is_shift_held, push_local_eva,
     queue_control_group_assignment, queue_deploy_undeploy_for_selected, queue_guard_for_selected,
     queue_scatter_for_selected, queue_selection_snapshot_command, queue_stop_for_selected,
     selected_stable_ids_in_order, sidebar_scroll_command,
@@ -328,6 +328,53 @@ fn handle_hotkey_pressed_inner(
     );
 }
 
+/// The tab index the unit-tab key (R) selects. With the experimental six
+/// tabs it cycles: the next enabled one of Vehicles (3), Aircraft (4) and
+/// Naval (5) after the current one, `back` (Shift) going the other way, or
+/// the first enabled one from any other tab. Otherwise the unit tab, 3.
+fn unit_tab_cycle_index(
+    match_state: &MatchState,
+    settings: &RetailOptionsProfile,
+    back: bool,
+) -> i32 {
+    const CYCLE: [(SidebarTab, i32); 3] = [
+        (SidebarTab::Vehicle, 3),
+        (SidebarTab::Aircraft, 4),
+        (SidebarTab::Naval, 5),
+    ];
+    if !settings.effective_six_tabs() {
+        return 3;
+    }
+    let Some(view) = crate::app::presentation::sidebar_render::current_sidebar_view(
+        &match_state.match_presentation,
+    ) else {
+        return 3;
+    };
+    let enabled = |tab: SidebarTab| {
+        view.tabs
+            .get(tab.tab_index())
+            .is_some_and(|button| !button.disabled)
+    };
+    let current = match_state.match_presentation.active_sidebar_tab;
+    let Some(at) = CYCLE.iter().position(|&(tab, _)| tab == current) else {
+        return CYCLE
+            .iter()
+            .find(|&&(tab, _)| enabled(tab))
+            .map_or(3, |&(_, index)| index);
+    };
+    (1..CYCLE.len())
+        .map(|step| {
+            let i = if back {
+                (at + CYCLE.len() - step) % CYCLE.len()
+            } else {
+                (at + step) % CYCLE.len()
+            };
+            CYCLE[i]
+        })
+        .find(|&(tab, _)| enabled(tab))
+        .map_or(CYCLE[at].1, |(_, index)| index)
+}
+
 /// One `Set{Structure,Defense,Infantry,Unit}TabCommandClass::Execute`
 /// (535D90/535E50/535F10/535FA0).
 ///
@@ -353,13 +400,37 @@ fn select_sidebar_tab_command(
     if crate::app::input::campaign_input::is_locked(match_state) {
         return;
     }
-    let Some(tab) = match_state
-        .match_presentation
-        .sidebar_projection
-        .model
-        .selectable_tab(index)
-    else {
-        return;
+    // The experimental six tabs: 3, 4 and 5 are Vehicles, Aircraft and Naval.
+    let tab = if settings.effective_six_tabs() && matches!(index, 3..=5) {
+        let Some(view) = crate::app::presentation::sidebar_render::current_sidebar_view(
+            &match_state.match_presentation,
+        ) else {
+            return;
+        };
+        let target = match index {
+            3 => SidebarTab::Vehicle,
+            4 => SidebarTab::Aircraft,
+            5 => SidebarTab::Naval,
+            _ => return,
+        };
+        if !view
+            .tabs
+            .get(target.tab_index())
+            .is_some_and(|button| !button.disabled)
+        {
+            return;
+        }
+        target
+    } else {
+        let Some(tab) = match_state
+            .match_presentation
+            .sidebar_projection
+            .model
+            .selectable_tab(index)
+        else {
+            return;
+        };
+        tab
     };
     match_state.match_presentation.active_sidebar_tab = tab;
     if matches!(tab, SidebarTab::Building | SidebarTab::Defense) {
@@ -679,7 +750,28 @@ fn dispatch_retail_hotkey(
             settings,
             2,
         ),
-        HotkeyCommand::UnitTab => select_sidebar_tab_command(
+        // With the experimental six tabs R cycles Vehicles, Aircraft and
+        // Naval, Shift+R backwards; with four it is the unit tab.
+        HotkeyCommand::UnitTab => {
+            let index =
+                unit_tab_cycle_index(match_state, settings, is_shift_held(&match_state.input));
+            select_sidebar_tab_command(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                match_state,
+                rules_source,
+                shell_rules,
+                strings,
+                &mut sounds,
+                settings,
+                index,
+            )
+        }
+        // The experimental six tabs' Aircraft and Naval tabs: VERA commands
+        // without a default key.
+        HotkeyCommand::AircraftTab => select_sidebar_tab_command(
             platform,
             renderer,
             diag,
@@ -690,7 +782,20 @@ fn dispatch_retail_hotkey(
             strings,
             &mut sounds,
             settings,
-            3,
+            4,
+        ),
+        HotkeyCommand::NavalTab => select_sidebar_tab_command(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            strings,
+            &mut sounds,
+            settings,
+            5,
         ),
         // TypeSelect owns both edges in `handle_type_select_key_edge`.
         HotkeyCommand::TypeSelect => {}

@@ -2283,8 +2283,14 @@ mod tests {
         state.set_checkbox(C::SidebarSixTabs, true);
         state.set_checkbox(C::ExperimentalMaster, false);
         assert!(!state.checkbox_enabled(C::SidebarSixTabs));
-        assert!(state.shell_checkbox_checked(C::SidebarSixTabs), "the tick stays");
-        assert!(state.checkbox_enabled(C::SmoothSidebar), "other boxes stay live");
+        assert!(
+            state.shell_checkbox_checked(C::SidebarSixTabs),
+            "the tick stays"
+        );
+        assert!(
+            state.checkbox_enabled(C::SmoothSidebar),
+            "other boxes stay live"
+        );
     }
 
     /// Every control is on exactly one page of the column: one the table

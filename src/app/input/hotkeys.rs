@@ -148,6 +148,12 @@ pub(crate) enum HotkeyCommand {
     /// In a match: the selected factories of one kind take turns being the
     /// primary (`input::primary_rotation`). It comes with a default key.
     RotatePrimary,
+    /// VERA six tabs: the aircraft tab. In the `vera20k` keyboard category
+    /// without a default key; R reaches it by cycling (`UnitTab`).
+    AircraftTab,
+    /// VERA six tabs: the naval tab. In the `vera20k` keyboard category
+    /// without a default key; R reaches it by cycling (`UnitTab`).
+    NavalTab,
     /// VERA: toggle the convenience help rows (repair/reload countdowns and
     /// more) above friendly buildings and units. Ctrl+Alt+H by default. Saved
     /// in `[VERA] ConvenienceHelp=`. Pure presentation; match only.
@@ -277,6 +283,9 @@ impl HotkeyCommand {
             Self::PlanningMode => modifier_bits(modifiers) != 0,
             // VERA: Shift with the held key makes the drag a block.
             Self::FormationLine => modifier_bits(modifiers) & !SHIFT_BIT == 0,
+            // VERA six tabs: Shift+R cycles the unit tabs backwards; Ctrl or
+            // Alt with it is another key.
+            Self::UnitTab => modifier_bits(modifiers) & !SHIFT_BIT == 0,
             _ => modifier_bits(modifiers) == 0,
         }
     }
