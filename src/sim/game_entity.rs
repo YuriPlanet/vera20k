@@ -3388,6 +3388,14 @@ impl GameEntity {
             .is_some_and(|body| body.state() == 0)
     }
 
+    /// The building's construction body for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn building_body_mut_for_test(
+        &mut self,
+    ) -> Option<&mut crate::sim::building_construction::BuildingBody> {
+        self.building.building_body.as_mut()
+    }
+
     /// Native Building+534 is Active (2), Begin_Mode's working body mode
     /// (`building_construction::BuildingBodyMode::Active`).
     pub fn in_active_bstate(&self) -> bool {

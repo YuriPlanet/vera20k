@@ -355,6 +355,14 @@ impl IniSection {
     /// neither name belongs to the11-entry pip scan. Original executable:
     /// procedural_drawing_oracle/passenger_pips.json/read_pip.
     pub(crate) fn read_pip(&self, key: &str, current: u32) -> u32 {
+        self.read_pip_with(key, current, false)
+    }
+
+    /// [`Self::read_pip`] with the per-game NPatch fix-chain answer. NPatch
+    /// keeps the current frame when this pass holds neither the key nor an
+    /// empty value; a held name still scans and an unknown name still returns
+    /// 1. Ares's reader wins before either behavior.
+    pub(crate) fn read_pip_with(&self, key: &str, current: u32, npatch_fixes: bool) -> u32 {
         const PIPS: [(&str, u32); 11] = [
             ("green", 1),
             ("yellow", 2),
@@ -385,6 +393,20 @@ impl IniSection {
         // Constructor1/7 and every mapped frame close over indices0..=12.
         // The adjacent literal pointers are original81B9B0/81B9B8; their
         // unrelated numeric table values must not become pip return values.
+        // NPATCH (NPExt changelog item 88, issue #2929): a keyless pass keeps
+        // the current frame instead of deriving the default name from the
+        // retained frame's slot in the adjacent array.
+        if npatch_fixes {
+            let Some(name) = self.read_name(key, 0x20) else {
+                return current;
+            };
+            return PIPS
+                .iter()
+                .find_map(|&(candidate, frame)| {
+                    candidate.eq_ignore_ascii_case(name).then_some(frame)
+                })
+                .unwrap_or(1);
+        }
         let default = match current {
             11 => "Ammo",
             12 => "Tiberium",

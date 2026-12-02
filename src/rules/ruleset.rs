@@ -229,6 +229,17 @@ impl HouseCostFactors {
         ))
     }
 
+    /// [`Self::adjust`] without the FactoryPlant product. NPATCH (#2960)
+    /// keeps a country's `Cost*Mult` on organic units while the industrial
+    /// plant no longer discounts them.
+    pub(crate) fn country_adjust(&self, cost: i32, slot: usize) -> i32 {
+        use crate::util::native_x87::MaskedX87Chop53 as X87;
+        X87::ftol_i32_low_masked(X87::mul(
+            X87::load_i32(cost),
+            X87::load_f32(self.country[slot]),
+        ))
+    }
+
     /// Ares `HouseClass_GetCostMult` (`10041780`, hook `0x0050BEB0`,
     /// resuming at its `ret 4` `0x0050BF1E`), the FactoryPlant factor every
     /// caller stores as a float: `1 - (1 - product) * FactoryPlant.Multiplier`,

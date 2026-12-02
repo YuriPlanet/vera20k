@@ -329,6 +329,7 @@ impl<'a> FireSubject<'a> {
             }),
             berserk: firer.berserk.is_active(),
             falling: firer.is_falling_down(),
+            crashing: firer.crash.is_crashing(),
             sinking: firer.sinking.is_active(),
             in_open_transport: firer.passenger_role().in_open_transport(),
             // The transport being the target (T9) is [`FirerPart::facts`]'s.
@@ -533,6 +534,7 @@ impl<'a> FireSubject<'a> {
                                 self.rules,
                             ),
                         in_limbo: entity.lifecycle.in_limbo(),
+                        crashing: entity.crash.is_crashing(),
                         sinking: entity.sinking.is_active(),
                         on_bridge: entity.on_bridge(),
                         z: self.terrain().map_or(0, |terrain| {

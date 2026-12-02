@@ -859,6 +859,12 @@ pub struct FogState {
     /// the presentation copy leaves it empty.
     #[serde(default)]
     unit_sensor_centers: BTreeMap<u64, (u16, u16)>,
+    /// NPATCH (#2972): the sensor and disguise-detect circle each building's
+    /// opening actually stamped, keyed by its stable id. Limbo removes
+    /// exactly this owner/centre/radius pair instead of re-reading the live
+    /// owner and `CloakRadiusInCells=`. Owned by `sim::sensor_lifecycle`.
+    #[serde(default)]
+    npatch_sensor_deposits: BTreeMap<u64, crate::sim::sensor_lifecycle::BuildingSensorDeposit>,
     /// Native `CellClass+0xAC[house]` signed-word disguise-detect counters,
     /// row-major per house. Only `BuildingClass::AddDetectDisguiseAt @
     /// 0x00455A80` / `RemoveDetectDisguiseAt @ 0x00455980` write them, and
@@ -1111,6 +1117,26 @@ impl FogState {
         self.unit_sensor_centers.remove(&id);
     }
 
+    /// NPATCH (#2972): the circle a building's opening stamped, if any.
+    pub(crate) fn npatch_sensor_deposit(
+        &self,
+        id: u64,
+    ) -> Option<crate::sim::sensor_lifecycle::BuildingSensorDeposit> {
+        self.npatch_sensor_deposits.get(&id).copied()
+    }
+
+    pub(crate) fn set_npatch_sensor_deposit(
+        &mut self,
+        id: u64,
+        deposit: crate::sim::sensor_lifecycle::BuildingSensorDeposit,
+    ) {
+        self.npatch_sensor_deposits.insert(id, deposit);
+    }
+
+    pub(crate) fn clear_npatch_sensor_deposit(&mut self, id: u64) {
+        self.npatch_sensor_deposits.remove(&id);
+    }
+
     /// Native `CellClass+0xAC[house]` disguise-detect counters.
     pub fn disguise_detect_by_house(&self) -> &BTreeMap<InternedId, Vec<i16>> {
         &self.disguise_detect_by_house
@@ -1163,6 +1189,10 @@ impl FogState {
             self.fogged_live_objects.hash(hasher);
         }
         self.sensors_by_house.hash(hasher);
+        if !self.npatch_sensor_deposits.is_empty() {
+            b"npatch-building-sensor-deposits-v1".hash(hasher);
+            self.npatch_sensor_deposits.hash(hasher);
+        }
         // `CellClass+0xAC[house]` disguise-detect counters.
         // Behaviour-affecting like their `SensorsOfHouses` sibling above:
         // `FUN_004870F0` reads them inside `IsDisguisedTo`, which decides
@@ -1655,6 +1685,7 @@ impl FogState {
         self.note_shared_write();
         self.sensors_by_house.clear();
         self.unit_sensor_centers.clear();
+        self.npatch_sensor_deposits.clear();
         self.disguise_detect_by_house.clear();
     }
 

@@ -948,6 +948,49 @@ impl Simulation {
             check_range,
         )
     }
+
+    /// NPATCH (NPExt bug-fix item 92, issue #2952): whether the slot
+    /// SelectWeapon (vt+0x2E4) picks carries a vanilla receiver-side immunity
+    /// the target type holds. GetFireError (`0x006FCB6A` Verses,
+    /// `0x006FC3F4` mind control) tests neither ReceiveDamage's
+    /// `Radiation=`/`ImmuneToRadiation=` gate (`0x701BFE`) nor
+    /// `PsychicDamage=`/`ImmuneToPsionicWeapons=` (`0x701C31`) nor
+    /// `Poison=`/`ImmuneToPoison=` (`0x701C64`), so an unforced action must
+    /// ask this apart. The Psychedelic/ImmuneToPsionics pair is already
+    /// refused by the T26 check and stays out. Only under the switch; a
+    /// forced order and the Infiltrate/C4 arm stay overrides.
+    pub fn selected_warhead_type_immune(&self, rules: &RuleSet, id: u64, target: u64) -> bool {
+        if !rules.npatch_fixes() {
+            return false;
+        }
+        let weapon = select_weapon(
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.house_alliances,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            rules,
+            id,
+            Some(TargetKind::Entity(target)),
+        );
+        let Some(warhead) =
+            weapon_at_index(&self.substrate.entities, &self.interner, rules, id, weapon)
+                .and_then(|weapon| rules.weapon_warhead(weapon))
+        else {
+            return false;
+        };
+        let Some(target_type) = self
+            .substrate
+            .entities
+            .get(target)
+            .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
+        else {
+            return false;
+        };
+        crate::sim::combat::damage::warhead_type_immunity(warhead, target_type).any()
+    }
 }
 
 /// GetFireError (vt+0x3C0, range asked when `check_range`) of the slot

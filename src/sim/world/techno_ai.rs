@@ -161,8 +161,14 @@ pub(crate) fn wave_update_context(
         None
     };
     // Ares WaveClass_Update_Beam (Ares.dll 10057290) asks GetFLH for the
-    // owner's wave slot (TechnoExt+8), not index 0.
+    // owner's wave slot (TechnoExt+8), not index 0. NPatch item 14 (#2944)
+    // asks for the emitting FireAt slot instead.
     let flh_index = |entity: &crate::sim::game_entity::GameEntity| {
+        if rules.npatch_fixes()
+            && let Some(index) = wave.emitting_weapon_index()
+        {
+            return index;
+        }
         ares_weapon.map_or(0, |_| i32::from(entity.ares_wave_weapon_slot()))
     };
 

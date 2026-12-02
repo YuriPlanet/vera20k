@@ -168,6 +168,48 @@ pub fn building_operational_state(
     id: u64,
     rules: &RuleSet,
 ) -> Option<bool> {
+    building_operational_state_for_mission(
+        entities,
+        interner,
+        power_states,
+        binary_frame,
+        id,
+        rules,
+        None,
+    )
+}
+
+/// [`building_operational_state`] with an overriding effective mission.
+/// NPATCH (#2972) asks it with a non-Construction mission so a player-built
+/// sensor array stamps at its opening.
+pub(crate) fn building_operational_state_ignoring_construction(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    power_states: &PowerStates,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<bool> {
+    building_operational_state_for_mission(
+        entities,
+        interner,
+        power_states,
+        binary_frame,
+        id,
+        rules,
+        Some(0),
+    )
+}
+
+fn building_operational_state_for_mission(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    power_states: &PowerStates,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+    mission: Option<i32>,
+) -> Option<bool> {
     let entity = entities.get(id)?;
     if entity.category() != EntityCategory::Structure {
         return None;
@@ -193,7 +235,7 @@ pub fn building_operational_state(
         owner_outage: building_power_outage(entities, power_states, binary_frame, id),
         needs_engineer: object.needs_engineer,
         has_engineer: entity.building.building_has_engineer.is_set(),
-        effective_mission: entity.mission.effective().raw(),
+        effective_mission: mission.unwrap_or_else(|| entity.mission.effective().raw()),
     };
     Some(power_system::is_operational_for_output(&facts, || {
         power_states

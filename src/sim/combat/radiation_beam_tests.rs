@@ -548,3 +548,73 @@ fn ares_beam_keys_and_weapon_index_shape_the_copied_beam() {
         "FireAt's index picks the FLH"
     );
 }
+
+/// NPatch bug-fix item 14 (#2944): SpawnRadBeam's GetFLH reads FireAt's
+/// weapon index, not the hardcoded primary. Stock keeps index 0.
+#[test]
+fn npatch_radiation_beam_anchor_reads_the_firing_index() {
+    let ini = IniFile::from_str(
+        "[VehicleTypes]\n0=SONIC\n\
+         [SONIC]\nStrength=300\nPrimary=Ping\nSecondary=LoudPing\n\
+         [WeaponTypes]\n0=Ping\n1=LoudPing\n\
+         [Ping]\nDamage=0\nRange=1\n\
+         [LoudPing]\nDamage=0\nRange=1\n",
+    );
+    let art = IniFile::from_str("[SONIC]\nPrimaryFireFLH=0,0,0\nSecondaryFireFLH=96,0,0\n");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+    rules.set_npatch_fixes_for_test(true);
+    let mut sim = Simulation::new();
+    crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
+    let house = sim.intern("Americans");
+    sim.houses_mut_for_test()
+        .register(crate::sim::house_state::HouseState::new(
+            house, 0, None, true, 1_000, 10,
+        ));
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let source = sim
+        .spawn_object("SONIC", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    let weapon = rules.weapon("LoudPing").unwrap();
+    super::radiation_beam::create(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &mut sim.lifecycle_outputs,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        sim.session.binary_frame(),
+        &rules,
+        source,
+        ProjectileTarget::Cell { rx: 14, ry: 10 },
+        CopiedBeamMode::Radiation,
+        Some((1, weapon)),
+    );
+    let birth = sim
+        .lifecycle_outputs
+        .as_slice()
+        .iter()
+        .find_map(|output| match output {
+            LifecycleOutput::RadiationBeamCreated(birth) => Some(birth),
+            _ => None,
+        })
+        .expect("the beam birth");
+    let owner = sim.substrate.entities.get(source).unwrap();
+    let object = sim.interner.object_type(owner.type_ref(), &rules).unwrap();
+    let expected = crate::sim::combat::fire_coord::fire_coordinate(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.map.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        &rules,
+        &crate::sim::combat::fire_coord::FireSource::of_entity(owner),
+        object,
+        1,
+        0,
+        crate::rules::flh::Flh::default(),
+    )
+    .coord;
+    assert_eq!(birth.from, expected, "the beam anchors at the firing slot");
+}

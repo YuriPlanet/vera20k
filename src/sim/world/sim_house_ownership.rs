@@ -684,7 +684,20 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(stable_id) else {
             return;
         };
-        if entity.category() != EntityCategory::Unit {
+        let category = entity.category();
+        // NPATCH (#2969, NPExt changelog item 68): an owner change on a
+        // mind-controlled building dissolves the controller's link first.
+        // Native TechnoChangeOwner7017A0 leaves +2C0/+2C8 and CaptureManager's
+        // node alone, so an engineer capture kept the old controller's ring
+        // and count. `mind_control` marks the release's own transfer.
+        if !mind_control
+            && category == EntityCategory::Structure
+            && rules.npatch_fixes()
+            && let Some(controller) = entity.seldom.mind_control.controller()
+        {
+            self.free_unit(controller, stable_id, rules, registry, effects);
+        }
+        if category != EntityCategory::Unit {
             self.change_owner_inherited(
                 stable_id,
                 new_owner,
@@ -1415,6 +1428,12 @@ impl Simulation {
                 .seldom
                 .mind_control
                 .clear_house_original_owner_on_owner_change();
+            // NPATCH (#2969): an ordinary capture also drops the +2CC house
+            // controller; a mind-control release (mind_control) keeps the
+            // native write order for its own links.
+            if !mind_control && category == EntityCategory::Structure && rules.npatch_fixes() {
+                entity.seldom.mind_control.clear_house_controller();
+            }
         }
         if build_const_eligible && let Some(house) = self.houses.get_mut(&new_owner) {
             house.append_build_const(stable_id);
