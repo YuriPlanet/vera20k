@@ -7,6 +7,7 @@ use super::{Simulation, can_acquire_target};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::building_entry::foot_enter_battle_bunker;
 use crate::sim::building_entry::foot_enter_bio_reactor;
@@ -42,16 +43,23 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::slave_manager::begin_slave_hunt;
 use crate::sim::slave_manager::infantry_mission_harvest;
 use crate::sim::slave_manager::reset_slave_manager;
+use crate::sim::slave_manager::slave_master_kick_due;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::tesla_charging::acquire_adjacent_tesla_coil;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUps;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::WorldMap;
+use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::sim_house_ownership::owner_is_human;
 use crate::sim::world::unit_repair_seek::unit_mission_repair;
 use crate::sim::world::world_spawn::building_enter_idle_mode;
@@ -653,7 +661,30 @@ pub(crate) fn dispatch_foot_mission(
             Some(mission @ (MissionType::Guard | MissionType::Sticky | MissionType::AreaGuard)),
         ) if !input.infantry_deployed_do_type => {
             infantry_guard_handled = true;
-            let delay = infantry_automatic_guard_delay(sim, id, rules, mission);
+            let delay = infantry_automatic_guard_delay(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.object_placement_scope,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &sim.team_script_vm,
+                &sim.houses,
+                &sim.map,
+                &sim.ares_firestorm,
+                &sim.trigger_runtime,
+                &sim.ext_modules,
+                id,
+                rules,
+                mission,
+            );
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
             MissionHandlerEvaluation::cadence(delay)
         }
@@ -975,20 +1006,37 @@ pub(crate) fn dispatch_foot_mission(
             // arm, in that order.
             // ShouldRecallSlaves's scan goes to the Wasm module `HarvestCell`
             // first (`ext_modules::control`).
-            let kick = sim
-                .slave_master_kick_due(id, rules, ctx.overlay_registry)
-                .map(|due| {
-                    due.decide(|native| sim.module_harvest_cell(rules, id, native))
-                        .then(|| {
-                            crate::sim::slave_manager::slave_master_kick(
-                                &mut sim.substrate,
-                                &mut sim.scenario_rng,
-                                rules,
-                                id,
-                                mission,
-                            )
-                        })
-                });
+            let kick = slave_master_kick_due(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.object_placement_scope,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                &sim.map,
+                &sim.ares_firestorm,
+                id,
+                rules,
+                ctx.overlay_registry,
+            )
+            .map(|due| {
+                due.decide(|native| sim.module_harvest_cell(rules, id, native))
+                    .then(|| {
+                        crate::sim::slave_manager::slave_master_kick(
+                            &mut sim.substrate,
+                            &mut sim.scenario_rng,
+                            rules,
+                            id,
+                            mission,
+                        )
+                    })
+            });
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
             if let Some(delay) = kick? {
                 MissionHandlerEvaluation::cadence(delay)
@@ -1090,20 +1138,37 @@ pub(crate) fn dispatch_foot_mission(
         (EntityCategory::Unit, Some(MissionType::AreaGuard)) => {
             // ShouldRecallSlaves's scan goes to the Wasm module `HarvestCell`
             // first (`ext_modules::control`).
-            let kick = sim
-                .slave_master_kick_due(id, rules, ctx.overlay_registry)
-                .map(|due| {
-                    due.decide(|native| sim.module_harvest_cell(rules, id, native))
-                        .then(|| {
-                            crate::sim::slave_manager::slave_master_kick(
-                                &mut sim.substrate,
-                                &mut sim.scenario_rng,
-                                rules,
-                                id,
-                                MissionType::AreaGuard,
-                            )
-                        })
-                });
+            let kick = slave_master_kick_due(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.object_placement_scope,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                &sim.map,
+                &sim.ares_firestorm,
+                id,
+                rules,
+                ctx.overlay_registry,
+            )
+            .map(|due| {
+                due.decide(|native| sim.module_harvest_cell(rules, id, native))
+                    .then(|| {
+                        crate::sim::slave_manager::slave_master_kick(
+                            &mut sim.substrate,
+                            &mut sim.scenario_rng,
+                            rules,
+                            id,
+                            MissionType::AreaGuard,
+                        )
+                    })
+            });
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
             match kick? {
                 Some(delay) => MissionHandlerEvaluation::cadence(delay),
@@ -1408,18 +1473,36 @@ fn deploy_shim_desolator(object: &crate::rules::object_type::ObjectType, ares: b
 /// The shared class callers treat only signed-1 as the Foot fallback. Native
 /// executions and stop-before-latch observations: infantry_auto_deploy.json.
 fn infantry_automatic_guard_delay(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut crate::sim::rng::SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
     id: u64,
     rules: &RuleSet,
     mission: MissionType,
 ) -> i32 {
-    let Some(actor) = sim.substrate.entities.get(id) else {
+    let Some(actor) = substrate.entities.get(id) else {
         return -1;
     };
-    let Some(house) = sim.houses.get(&actor.owner()) else {
+    let Some(house) = houses.get(&actor.owner()) else {
         return -1;
     };
-    let Some(object) = sim.interner.object_type_in_category(
+    let Some(object) = interner.object_type_in_category(
         actor.type_ref(),
         crate::rules::object_type::ObjectCategory::Infantry,
         rules,
@@ -1428,10 +1511,10 @@ fn infantry_automatic_guard_delay(
     };
     // VERA: a house whose `Abilities` a Wasm module claimed deploys by order
     // (RFC 0001 6i, `sim::ext_modules::claims`).
-    if house.is_controlled_by_human(sim.session.rule_policy())
+    if house.is_controlled_by_human(session.rule_policy())
         || module_claims(
-            &sim.houses,
-            &sim.ext_modules,
+            houses,
+            ext_modules,
             actor.owner(),
             vera20k_wasm_ext::DOMAIN_ABILITIES,
         )
@@ -1446,19 +1529,19 @@ fn infantry_automatic_guard_delay(
     // of unsigned elapsed frames changes admission across the sign boundary.
     let deadline = (actor.mission.mission_start_frame() as i32)
         .wrapping_add(house.difficulty_value(&rules.general.ai_auto_deploy_frame_delay));
-    if deadline >= sim.session.binary_frame() as i32 {
+    if deadline >= session.binary_frame() as i32 {
         return -1;
     }
     if let Some(archive) = actor.archive_target() {
         use crate::sim::movement::ground_pose::{object_get_coords, target_get_coords};
         use crate::util::lepton::lepton_to_cell_packed;
-        let terrain = sim.map.resolved_terrain.as_ref();
+        let terrain = map.resolved_terrain.as_ref();
         let here = object_get_coords(actor, terrain);
         let Some(post) = target_get_coords(
             archive,
-            &sim.substrate.entities,
-            &sim.substrate.voxel_anims,
-            &sim.terrain_objects,
+            &substrate.entities,
+            &substrate.voxel_anims,
+            terrain_objects,
             terrain
                 .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
                 .as_ref(),
@@ -1483,28 +1566,28 @@ fn infantry_automatic_guard_delay(
         //521631..521659 returns raw signed Count27 even when DoAction refuses
         // (or the Wasm module `DeployAllowed` does).
         let _ = crate::sim::deploy::infantry_request_deploy(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.debug_tools,
-            &mut sim.scenario_rng,
-            &sim.fog,
-            &sim.house_alliances,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &sim.team_script_vm,
-            &sim.houses,
-            sim.map.zone_grid.as_ref(),
-            &sim.map.path_grid,
-            &sim.map.resolved_terrain,
-            &sim.map.shared_cell_dummy,
-            sim.map.overlay_grid.as_ref(),
-            &sim.ares_firestorm,
-            &sim.trigger_runtime,
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope.depth(),
+            &mut *substrate,
+            &mut *interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            &mut *rng,
+            fog,
+            alliances,
+            &mut *lifecycle_test_events,
+            &mut *sounds,
+            teams,
+            houses,
+            map.zone_grid.as_ref(),
+            &map.path_grid,
+            &map.resolved_terrain,
+            &map.shared_cell_dummy,
+            map.overlay_grid.as_ref(),
+            ares_firestorm,
+            triggers,
             id,
             rules,
         );
@@ -1519,28 +1602,28 @@ fn infantry_automatic_guard_delay(
     // Stock GI/GGI use Walk. Stop75ADA0 retains a paid head; with no head
     // it synchronously invokes521B40 before this producer writes6E4=1.
     let stopped = walk_stop_moving(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &mut sim.scenario_rng,
-        &sim.fog,
-        &sim.house_alliances,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &sim.team_script_vm,
-        &sim.houses,
-        sim.map.zone_grid.as_ref(),
-        &sim.map.path_grid,
-        &sim.map.resolved_terrain,
-        &sim.map.shared_cell_dummy,
-        sim.map.overlay_grid.as_ref(),
-        &sim.ares_firestorm,
-        &sim.trigger_runtime,
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope.depth(),
+        &mut *substrate,
+        &mut *interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        &mut *rng,
+        fog,
+        alliances,
+        &mut *lifecycle_test_events,
+        &mut *sounds,
+        teams,
+        houses,
+        map.zone_grid.as_ref(),
+        &map.path_grid,
+        &map.resolved_terrain,
+        &map.shared_cell_dummy,
+        map.overlay_grid.as_ref(),
+        ares_firestorm,
+        triggers,
         id,
         rules,
     );
@@ -1550,13 +1633,13 @@ fn infantry_automatic_guard_delay(
     // Sim-scale deviation (notes wait for the world caller): a Wasm
     // `DeployAllowed` deploy the Stop callback (0x00521B40) left applies after
     // the latch write and the epilogue draw below.
-    sim.substrate
+    substrate
         .entities
         .get_mut(id)
         .expect("Guard Stop retains its Infantry receiver")
         .mission_leaf
         .set_infantry_pending_deploy(1);
-    rate_epilogue(rules, mission, &mut sim.scenario_rng)
+    rate_epilogue(rules, mission, &mut *rng)
 }
 
 /// Scalar native-policy fixtures use the same selector as the concrete idle

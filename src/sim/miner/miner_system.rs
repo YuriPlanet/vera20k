@@ -777,7 +777,28 @@ fn harvest_cutting(
     ));
     if snap.miner.cargo.len() == usize::from(snap.miner.capacity_bales) {
         snap.state = MinerState::ReturnToRefinery;
-        let native = super::ore_scan::scan_for_tiberium(sim, rules, overlay_registry, id, range)?;
+        let native = super::ore_scan::scan_for_tiberium(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.object_placement_scope,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            &sim.map,
+            &sim.ares_firestorm,
+            rules,
+            overlay_registry,
+            id,
+            range,
+        )?;
         // Wasm module `HarvestCell` on the scan's answer (`ext_modules::control`).
         let archive = sim
             .module_harvest_cell(rules, id, native)
