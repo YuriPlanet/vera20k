@@ -1393,9 +1393,8 @@ fn separate_physical_frames(
 
 /// Intermediate rendered sprite before atlas packing.
 ///
-/// It names its frame instead of holding the pixels, so the sprites waiting
-/// for the pack hold none: each band decodes its sprites' frames as it is
-/// uploaded ([`RenderedShpSprite::indices`]). The shared physical file pins
+/// Map loading keeps frame references and decodes by upload band. Live
+/// Horizon growth can carry a bounded batch of worker-decoded indices ([`RenderedShpSprite::upload_indices`]). The shared physical file pins
 /// the resolver's selected storage without borrowing the process AssetManager
 /// or copying its bytes; CPU preparation can therefore outlive that lease.
 struct RenderedShpSprite {
@@ -1407,6 +1406,8 @@ struct RenderedShpSprite {
     shp: SharedBytes,
     source_digest: [u8; 32],
     frame: usize,
+    #[cfg(any(target_os = "horizon", test))]
+    decoded_indices: Option<Vec<u8>>,
     width: u32,
     height: u32,
     /// Offset from cell center to top-left of sprite.
@@ -1424,10 +1425,35 @@ impl RenderedShpSprite {
         }
     }
 
+    fn upload_indices(&self) -> std::borrow::Cow<'_, [u8]> {
+        #[cfg(any(target_os = "horizon", test))]
+        if let Some(indices) = &self.decoded_indices {
+            return std::borrow::Cow::Borrowed(indices);
+        }
+        std::borrow::Cow::Owned(self.indices())
+    }
+
     /// Palette indices of the stored frame rectangle, without canvas padding.
     fn indices(&self) -> Vec<u8> {
         ShpFile::decode_frame(&self.shp, self.frame)
             .expect("a rendered sprite's SHP decoded whole when it was rendered")
+    }
+}
+
+/// Retain at most one decoded copy of each physical frame for this live upload.
+#[cfg(any(target_os = "horizon", test))]
+fn predecode_growth_indices(sprites: &mut [RenderedShpSprite], mut remaining: usize) {
+    let mut frames = HashSet::new();
+    for sprite in sprites {
+        let bytes = sprite.width as usize * sprite.height as usize;
+        if bytes > remaining || !frames.insert(sprite.physical_frame()) {
+            continue;
+        }
+        sprite.decoded_indices = Some(sprite.indices());
+        remaining -= bytes;
+        if remaining == 0 {
+            break;
+        }
     }
 }
 
@@ -4344,8 +4370,15 @@ impl ShpRasterWork {
         }
         #[cfg(target_os = "horizon")]
         {
+            // Only one live growth is in flight. Keep the extra decoded data
+            // bounded independently of the map-load chunk budget.
+            const MAX_DECODED_BYTES: usize = 4 * 1024 * 1024;
             let raster = move || {
-                let _ = sender.send(self.render());
+                let mut output = self.render();
+                if let ShpRaster::Drawn { rendered, .. } = &mut output.0 {
+                    predecode_growth_indices(rendered, MAX_DECODED_BYTES);
+                }
+                let _ = sender.send(output);
             };
             if let Err(raster) = crate::util::parallel::try_spawn_on_horizon_pool(raster) {
                 log::warn!("Switch worker pool unavailable; rasterizing the sprite atlas here");
@@ -4952,6 +4985,8 @@ fn render_shp_frame(
     Some(RenderedShpSprite {
         key: key.clone(),
         palette: palette_row,
+        #[cfg(any(target_os = "horizon", test))]
+        decoded_indices: None,
         shp: source.data.clone(),
         source_digest: source.source_digest,
         frame: frame_idx,
@@ -5135,6 +5170,8 @@ fn render_harvest_overlay_frames(
         let offset_y: f32 = fy as f32 - (canvas_h as f32) / 2.0;
 
         sprites.push(RenderedShpSprite {
+            #[cfg(any(target_os = "horizon", test))]
+            decoded_indices: None,
             key: ShpSpriteKey {
                 palette_context: crate::render::sprite_atlas::ShpPaletteContext::Legacy,
                 type_id: "OREGATH".into(),
@@ -5399,7 +5436,7 @@ fn upload_shelves(
 }
 
 /// Upload sprites placed on rows of an index page that hold no other sprite,
-/// in one [`atlas_growth::gather_band`], decoding each frame as it is gathered.
+/// in one [`atlas_growth::gather_band`], using predecoded indices when available.
 fn write_sprite_band<'s>(
     queue: &wgpu::Queue,
     indices: &wgpu::Texture,
@@ -5418,7 +5455,7 @@ fn gather_sprite_band<'s>(
         .iter()
         .map(|&(origin, sprite)| (origin, [sprite.width, sprite.height]))
         .collect();
-    atlas_growth::gather_band(&rects, 1, |i| sprites[i].1.indices())
+    atlas_growth::gather_band(&rects, 1, |i| sprites[i].1.upload_indices())
 }
 
 #[cfg(test)] // shared by test groups

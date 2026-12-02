@@ -72,7 +72,9 @@ fn loading_job_publishes_the_same_index_pages_after_gpu_retirement() {
         .unwrap();
     let deadline = Instant::now() + std::time::Duration::from_secs(5);
     let actual = loop {
-        if let std::task::Poll::Ready(atlas) = pending.poll(&gpu.device, &gpu.queue).unwrap() {
+        if let std::task::Poll::Ready(atlas) =
+            pending.poll(&gpu.device, &gpu.queue, &batch).unwrap()
+        {
             break atlas.unwrap();
         }
         assert!(Instant::now() < deadline, "loading band did not retire");
@@ -2548,6 +2550,31 @@ fn a_collected_pair_is_covered_even_when_nothing_of_it_is_drawable() {
 }
 
 #[test]
+fn live_growth_buffers_unique_frames_within_the_byte_budget() {
+    let frames = [([3, 2], 7), ([4, 3], 11)];
+    let source = ShpSource::decode(
+        std::sync::Arc::<[u8]>::from(raw_shp(&frames)).into(),
+        "growth fixture".into(),
+        (0, 0),
+    )
+    .unwrap();
+    let palette = Palette::from_rgb(|i| [i, i, i]);
+    let mut palettes = ShpPalettes::default();
+    let mut sprite = |name, frame| {
+        let mut key = make_shp_key(name, 0);
+        key.frame = frame;
+        render_shp_key(&source, &palette, false, &key, None, &mut palettes).unwrap()
+    };
+    let mut sprites = [sprite("FIRST", 0), sprite("ALIAS", 0), sprite("LARGE", 1)];
+    predecode_growth_indices(&mut sprites, 12);
+    assert_eq!(sprites[0].decoded_indices.as_deref(), Some(&[7; 6][..]));
+    assert!(sprites[1].decoded_indices.is_none());
+    assert!(sprites[2].decoded_indices.is_none());
+    assert!(matches!(sprites[0].upload_indices(), std::borrow::Cow::Borrowed(_)));
+    assert_eq!(sprites[2].upload_indices().as_ref(), &[11; 12]);
+}
+
+#[test]
 #[ignore = "requires a wgpu adapter; actual growth-page uploads"]
 fn refreshed_sprites_upload_to_a_growth_page_and_leave_resident_ones_in_place() {
     let gpu = crate::render::terrain_draw_gpu_tests::Gpu::new();
@@ -2567,6 +2594,7 @@ fn refreshed_sprites_upload_to_a_growth_page_and_leave_resident_ones_in_place() 
     .unwrap()
     .source_digest;
     let sprite = |type_id: &str, frame: usize, palette| RenderedShpSprite {
+        decoded_indices: None,
         key: make_shp_key(type_id, 0),
         palette,
         shp: std::sync::Arc::<[u8]>::from(shp.as_slice()).into(),
@@ -2722,6 +2750,7 @@ fn map_load_pages_upload_in_shelf_bands_decoding_each_sprite_frame() {
             .iter()
             .enumerate()
             .map(|(frame, &(index, [width, height], _))| RenderedShpSprite {
+                decoded_indices: None,
                 key: make_shp_key(&format!("SHELF{index}"), 0),
                 palette: 0,
                 shp: std::sync::Arc::<[u8]>::from(shp.as_slice()).into(),
