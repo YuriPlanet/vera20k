@@ -58,7 +58,7 @@ impl WolCapture {
                     },
                 );
                 self.event(frame, "0xE2 Internet");
-                // Internet opens VERA's guest/account choice directly.
+                // Internet opens VERA Online sign-in directly.
                 self.phase = match self.target {
                     target if target.online_login() => WolPhase::Login,
                     WolTarget::ModernLobby
@@ -330,11 +330,33 @@ impl WolCapture {
                             },
                         ));
                         ensure!(
-                            login_mut(&mut state.frontend)?.0.choosing_entry(),
-                            "the online entry chooser did not open"
+                            login_mut(&mut state.frontend)?.0.form.is_some(),
+                            "the sign-in form did not open"
                         );
-                        let choice = layout.entry_choice().context("the two entry buttons")?;
-                        self.event(frame, "the online entry chooser");
+                        self.event(frame, "the online sign-in form");
+                        if matches!(
+                            target,
+                            WolTarget::ModernLoginBack | WolTarget::ModernLoginEscape
+                        ) {
+                            if target == WolTarget::ModernLoginEscape {
+                                App::handle_wol_key(
+                                    state,
+                                    Some(winit::keyboard::KeyCode::Escape),
+                                    true,
+                                    None,
+                                );
+                                self.event(frame, "the online sign-in Escape");
+                            } else {
+                                welcome_click(state, button(&layout, crate::ui::wol_login::BACK)?);
+                                self.event(frame, "the online sign-in Back");
+                            }
+                            ensure!(
+                                state.frontend.shell_exit.is_some(),
+                                "sign-in exit did not start the slide-out"
+                            );
+                            self.phase = WolPhase::MainReturn;
+                            return Ok(());
+                        }
                         if target == WolTarget::ModernLoginPage {
                             MoviesCapture::restore_neutral_pointer(
                                 &state.renderer.gpu,
@@ -362,13 +384,6 @@ impl WolCapture {
                             self.settle();
                             return Ok(());
                         }
-                        // These are visual-only captures. Play as Guest joins
-                        // the live lobby immediately, so they use the account form.
-                        welcome_click(state, choice.account);
-                        let layout = crate::app::shell_wol::login_layout(
-                            state.frontend.wol.as_ref(),
-                            &state.renderer.gpu,
-                        );
                         if matches!(target, WolTarget::ModernUsername | WolTarget::ModernLogin) {
                             let remember = layout
                                 .rect_of(crate::ui::wol_account::FORM_REMEMBER)

@@ -815,7 +815,7 @@ pub(crate) fn place_production_with_overlays<'k>(
             );
         }
         // The placed building's Unlimbo queued Construction
-        // (`Simulation::building_enter_idle_mode`); the HELLO above kept its
+        // (`crate::sim::world::world_spawn::building_enter_idle_mode`); the HELLO above kept its
         // cell-put discovery from opening it. A computer house's yard places its
         // own through `sim::ai_base_building::exit_building`.
         // Shared Building Unlimbo requested the owner's native1FC House tail.

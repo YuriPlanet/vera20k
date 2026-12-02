@@ -16,7 +16,12 @@ sessions never hold one slot. OWNER names the work (`pr2282`); claiming again wi
 the same owner returns the same slot. A slot is handed out only clean: tracked
 changes or untracked files there are another session's, so it is skipped and
 reported, never discarded. A claim older than STALE_SECONDS belongs to a session
-that stopped without releasing; a clean slot under it is taken over.
+that stopped without releasing; a clean slot under it is taken over, unless no
+branch, remote-tracking branch or tag holds the slot's commit. Integration commits
+are pushed by URL to a contributor's fork, which no local ref records, or not
+pushed yet, so such a commit may be the only copy: on 2026-12-02 a takeover nearly
+orphaned the maintainer's unpushed commit in slot 1. A released slot is handed out whatever its commit, since its
+owner released it once the work was pushed or abandoned.
 """
 
 from __future__ import annotations
@@ -108,6 +113,15 @@ def usable(main: Path, path: Path) -> str | None:
     return None
 
 
+def unsaved_commit(path: Path) -> str | None:
+    """Why taking the slot over would orphan its commit, or None. Local refs only, no fetch."""
+    if not path.exists() or git(path, 'for-each-ref', '--count=1', '--contains', 'HEAD',
+                                 'refs/heads', 'refs/remotes', 'refs/tags'):
+        return None
+    commit = git(path, 'log', '-1', '--format=%h "%s"')
+    return f'{path} is at {commit}, which no branch, remote-tracking branch or tag holds'
+
+
 def try_claim(root: Path, owner: str) -> tuple[Path | None, list[str]]:
     main, claims = main_checkout(root), claims_dir(root)
     claims.mkdir(parents=True, exist_ok=True)
@@ -125,7 +139,7 @@ def try_claim(root: Path, owner: str) -> tuple[Path | None, list[str]]:
             if age < STALE_SECONDS:
                 notes.append(f'slot {index} is held by {claim.get("owner")} ({age / 60:.0f} min)')
                 continue
-            if problem := usable(main, path):
+            if problem := usable(main, path) or unsaved_commit(path):
                 notes.append(f'slot {index} has a stale claim by {claim.get("owner")}; {problem}')
                 continue
             # Renaming the stale claim away is atomic, so only one session takes it over.

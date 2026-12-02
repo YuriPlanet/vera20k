@@ -118,7 +118,11 @@ mod track_fresh_dispatch;
 pub(crate) mod track_head;
 mod track_host;
 mod track_path;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use teleport_chrono::ChronoAnswer;
+pub(crate) use teleport_chrono::ChronoWalk;
 pub(crate) use track_path::SetterForceReassign;
+pub(crate) use walk_path::FailedWalkStage;
 pub mod track_process;
 mod track_speed;
 pub(crate) mod track_turn;
@@ -167,6 +171,7 @@ pub(crate) use movement_commands::prepare_walk_destination;
 pub(crate) use navcom::target_cell_coord;
 #[cfg(test)]
 pub(crate) use navcom::track_stop_moving;
+pub(crate) use foot_approach::approach_deploy_tail;
 // Legacy batch tick used by focused movement fixtures.
 pub(crate) use foot_approach::owns_foot_approach;
 pub(crate) use foot_coordinate::foot_current_coordinate;
@@ -196,6 +201,10 @@ pub(crate) use scatter::foot_idle_scatter;
 pub(crate) use scatter::receive_damage_scatter;
 pub(crate) use scatter::scatter_cell_objects;
 pub(crate) use scatter::scatter_target_cell_from;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use teleport_chrono::chrono_place;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use teleport_chrono::chrono_update_position;
 pub(crate) use track_continuation::begin_track_end_continuation;
 pub(crate) use track_fresh::find_blocking_object;
 pub(crate) use track_fresh::scatter_cell_contacts;

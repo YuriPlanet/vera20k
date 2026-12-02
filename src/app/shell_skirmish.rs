@@ -562,7 +562,7 @@ impl App {
         frontend
             .skirmish_shell_state
             .statics
-            .hover("", std::time::Instant::now());
+            .hover("", Instant::now());
         platform.window.request_redraw();
     }
 

@@ -23,6 +23,16 @@
 //! A read also brings in the file's frames near the ones asked for, which
 //! it decodes anyway ([`READ_AHEAD_FRAMES`]), and frames about to be drawn
 //! can be asked for before they are ([`PictureBudget::want`]).
+//!
+//! A page holds frames of many types, and it counts as drawn while any one
+//! of them is. On a phone's few pages every page can hold a frame on screen
+//! while most of each holds frames no longer drawn; a frame then asked for
+//! found no page to empty, waited for good, and a unit just built stayed
+//! invisible until the camera left and came back. Such a frame now has a
+//! page compacted for it ([`PictureBudget::compact`]): the page of its kind
+//! with the fewest frames drawn in the last two frames is emptied, and
+//! those frames are read again onto it in the same hook, before anything is
+//! drawn, with the frame asked for.
 //! SHP and voxel pages are not part of it.
 
 // The host builds this module only for its tests, which take the
@@ -87,6 +97,14 @@ const SUMMARY_FRAMES: u64 = 600;
 /// its first (`picture_atlas::redraw_page_sprites`), so each later frame
 /// asked for alone would be a fresh read from frame 0.
 const READ_AHEAD_FRAMES: usize = 8;
+/// Files a compaction ([`PictureBudget::compact`]) may read again for the
+/// frames it keeps, all in one hook: a read decodes its file from frame 0,
+/// tens of milliseconds for a long animation on a phone.
+const COMPACT_FILES: usize = 2;
+/// Hooks a frame waits for a page that [`COMPACT_FILES`] reads can compact
+/// before a compaction may read any number: the frame is then drawn after a
+/// second at most, at the cost of one longer hook.
+const STARVED_HOOKS: u64 = 60;
 
 /// The budget in bytes: the page's `picture_budget_mb=` query parameter,
 /// else the device's ([`device_budget_mb`]), logged once with why.
@@ -400,6 +418,9 @@ struct Slot {
     /// It had a house layer when it was added: whether a page has room for
     /// it is asked before its file is read again.
     house: bool,
+    /// The hook clock when it was last drawn from a page or placed on one:
+    /// whether a compaction ([`PictureBudget::compact`]) keeps it.
+    drawn: AtomicU64,
 }
 
 /// What happened since the last summary.
@@ -419,6 +440,10 @@ struct Stats {
     waited: u64,
     /// Misses not read or not placed for want of room.
     no_room: u64,
+    /// Pages compacted for a frame no page had room for, and the frames
+    /// still drawn that they read again.
+    compacted: u64,
+    kept: u64,
 }
 
 /// A frame placed on a page: its atlas page and UV rectangle.
@@ -467,6 +492,9 @@ pub(super) struct PictureBudget {
     blank: Option<u8>,
     /// Hooks so far: the clock of the pages' last use.
     frame: u64,
+    /// Hooks in a row a frame no page had room for found no page to
+    /// compact ([`STARVED_HOOKS`]).
+    starved: u64,
     stats: Stats,
     /// Each frame's file, to draw it again from.
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -495,6 +523,7 @@ impl PictureBudget {
             demand: Mutex::new(Vec::new()),
             blank: None,
             frame: 0,
+            starved: 0,
             stats: Stats::default(),
             #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
             sources: HashMap::new(),
@@ -539,6 +568,7 @@ impl PictureBudget {
             page: None,
             failed: false,
             house,
+            drawn: AtomicU64::new(0),
         });
         slot
     }
@@ -577,6 +607,11 @@ impl PictureBudget {
             && let Some(Some(page)) = self.pool.pages.get(*page)
         {
             page.used.store(self.frame, Ordering::Relaxed);
+            if let Some(&slot) = self.keys.get(key) {
+                self.slots[slot as usize]
+                    .drawn
+                    .store(self.frame, Ordering::Relaxed);
+            }
         }
     }
 
@@ -603,11 +638,13 @@ impl PictureBudget {
             return;
         };
         for &slot in slots {
-            match self.slots[slot as usize].page {
+            let it = &self.slots[slot as usize];
+            match it.page {
                 Some(page) => {
                     if let Some(Some(page)) = self.pool.pages.get(page) {
                         page.used.store(self.frame, Ordering::Relaxed);
                     }
+                    it.drawn.store(self.frame, Ordering::Relaxed);
                 }
                 None => self.ask(slot),
             }
@@ -631,6 +668,77 @@ impl PictureBudget {
         let it = &self.slots[slot as usize];
         self.pool
             .has_room(it.house, tile_extent(it.size), self.frame, can_grow, evict)
+    }
+
+    /// Make room for `slot`, which no page has room for even by emptying
+    /// one (every page of its kind holds a frame drawn in this or the last
+    /// frame, the budget spent): of the pages of its kind whose frames drawn
+    /// then come from at most `max_files` files and take, with `slot`, at
+    /// most half the page (so it gains room and a shelf packs them again),
+    /// the one with the fewest such files, then the least such room, is
+    /// emptied. Its frames go to the blank page; those drawn then are
+    /// returned, to be read again onto it in this hook before anything is
+    /// drawn ([`Self::frame`]). None when no page qualifies.
+    ///
+    /// Without it such a frame waited until the frames on screen left every
+    /// page of its kind: a unit just built, standing where the camera
+    /// looked, was not drawn until the camera left and came back.
+    fn compact(
+        &mut self,
+        slot: u32,
+        max_files: usize,
+        entries: &mut HashMap<ShpSpriteKey, ShpSpriteEntry>,
+        frames: &mut HashMap<PictureFrameId, Option<PictureFramePlace>>,
+    ) -> Option<Vec<u32>> {
+        let area = |extent: [u32; 2]| u64::from(extent[0]) * u64::from(extent[1]);
+        let it = &self.slots[slot as usize];
+        if !self.pool.fits(tile_extent(it.size)) {
+            return None;
+        }
+        let (house, need) = (it.house, area(tile_extent(it.size)));
+        let half = area([self.pool.side; 2]) / 2;
+        let (victim, kept) = self
+            .pool
+            .pages
+            .iter()
+            .enumerate()
+            .filter_map(|(index, page)| {
+                let page = page.as_ref().filter(|page| page.house == house)?;
+                let kept: Vec<u32> = page
+                    .slots
+                    .iter()
+                    .copied()
+                    .filter(|&slot| {
+                        self.slots[slot as usize].drawn.load(Ordering::Relaxed) + 2 > self.frame
+                    })
+                    .collect();
+                let room: u64 = kept
+                    .iter()
+                    .map(|&slot| area(tile_extent(self.slots[slot as usize].size)))
+                    .sum();
+                let mut files: Vec<PictureFile> = Vec::new();
+                for &slot in &kept {
+                    let id = &self.slots[slot as usize].id;
+                    let file = (id.file.clone(), id.size);
+                    if !files.contains(&file) {
+                        files.push(file);
+                    }
+                }
+                let files = files.len();
+                (room + need <= half && files <= max_files).then_some((index, kept, (files, room)))
+            })
+            .min_by_key(|&(_, _, cost)| cost)
+            .map(|(index, kept, _)| (index, kept))?;
+        let side = self.pool.side;
+        let page = self.pool.pages[victim].as_mut()?;
+        let emptied = std::mem::take(&mut page.slots);
+        page.shelf = Shelf::new(side);
+        page.used.store(self.frame, Ordering::Relaxed);
+        self.stats.compacted += 1;
+        self.stats.emptied += 1;
+        self.stats.kept += kept.len() as u64;
+        self.evict(&emptied, entries, frames);
+        Some(kept)
     }
 
     /// The slots one read of `file` draws in, each with whether it was
@@ -747,6 +855,7 @@ impl PictureBudget {
         pool_page.slots.push(slot);
         let it = &mut self.slots[slot as usize];
         it.page = Some(page);
+        it.drawn.store(self.frame, Ordering::Relaxed);
         let resident = Resident {
             page: atlas_page,
             uv_origin: at.map(|corner| (corner + PAGE_GAP) as f32 / side),
@@ -838,28 +947,59 @@ impl PictureBudget {
     /// whose frames fit are still read. Its read would gain nothing, and a
     /// pause of every read after one found no room left frames that did fit
     /// (a new type's, a build-up's) blank for half a second.
+    ///
+    /// The first frame asked for that no page has room for, even by
+    /// emptying one, has a page compacted for it ([`Self::compact`]); the
+    /// frames still drawn that the page held are read again first, past
+    /// this frame's time and bytes, so none of them misses a draw.
     pub(super) fn frame(&mut self, gpu: &Gpu<'_>, atlas: &mut AtlasParts<'_>) {
         self.frame += 1;
         let demand = self.take_demand();
         self.stats.misses += demand.len() as u64;
-        let mut files: Vec<(PictureFile, Vec<u32>)> = Vec::new();
-        let mut file_index: HashMap<PictureFile, usize> = HashMap::new();
-        for slot in demand {
+        let demand: Vec<u32> = demand
+            .into_iter()
+            .filter(|&slot| {
+                let it = &self.slots[slot as usize];
+                it.page.is_none() && !it.failed
+            })
+            .collect();
+        let can_grow = u8::try_from(atlas.pages.len()).is_ok();
+        let starving = demand
+            .iter()
+            .copied()
+            .find(|&slot| !self.has_room(slot, can_grow, true));
+        let max_files = if self.starved >= STARVED_HOOKS {
+            usize::MAX
+        } else {
+            COMPACT_FILES
+        };
+        let compacted =
+            starving.and_then(|slot| self.compact(slot, max_files, atlas.entries, atlas.frames));
+        self.starved = match (starving, &compacted) {
+            (Some(_), None) => self.starved + 1,
+            _ => 0,
+        };
+        let kept = compacted.unwrap_or_default();
+        // Each file's slots, the kept ones' files first, a file's kept and
+        // asked-for slots apart.
+        let mut files: Vec<(PictureFile, Vec<u32>, bool)> = Vec::new();
+        let mut file_index: HashMap<(PictureFile, bool), usize> = HashMap::new();
+        let all = kept.iter().map(|&slot| (slot, true));
+        for (slot, is_kept) in all.chain(demand.iter().map(|&slot| (slot, false))) {
             let it = &self.slots[slot as usize];
-            if it.page.is_some() || it.failed {
-                continue;
-            }
             let file = (it.id.file.clone(), it.id.size);
-            let at = *file_index.entry(file.clone()).or_insert_with(|| {
-                files.push((file, Vec::new()));
-                files.len() - 1
-            });
+            let at = *file_index
+                .entry((file.clone(), is_kept))
+                .or_insert_with(|| {
+                    files.push((file, Vec::new(), is_kept));
+                    files.len() - 1
+                });
             files[at].1.push(slot);
         }
         let started = Instant::now();
         let mut bytes = 0;
-        for (file, demanded) in files {
-            if bytes >= UPLOAD_BYTES_PER_FRAME || started.elapsed() >= SERVICE_TIME {
+        for (file, demanded, is_kept) in files {
+            if !is_kept && (bytes >= UPLOAD_BYTES_PER_FRAME || started.elapsed() >= SERVICE_TIME) {
                 // Still drawn next frame: asked for again then.
                 self.stats.waited += demanded.len() as u64;
                 continue;
@@ -867,17 +1007,19 @@ impl PictureBudget {
             let can_grow = u8::try_from(atlas.pages.len()).is_ok();
             let (demanded, no_room): (Vec<u32>, Vec<u32>) = demanded
                 .into_iter()
-                .partition(|&slot| self.has_room(slot, can_grow, true));
+                .partition(|&slot| is_kept || self.has_room(slot, can_grow, true));
             self.stats.no_room += no_room.len() as u64;
             if demanded.is_empty() {
                 continue;
             }
-            let slots = self.read_list(
-                &file,
-                &demanded,
-                UPLOAD_BYTES_PER_FRAME.saturating_sub(bytes),
-                can_grow,
-            );
+            // A kept frame's read brings in nothing else: it only puts back
+            // what the compaction took.
+            let room = if is_kept {
+                0
+            } else {
+                UPLOAD_BYTES_PER_FRAME.saturating_sub(bytes)
+            };
+            let slots = self.read_list(&file, &demanded, room, can_grow);
             let wanted: Vec<(usize, bool)> = slots
                 .iter()
                 .map(|&(slot, _)| {
@@ -923,13 +1065,14 @@ impl PictureBudget {
                     continue;
                 };
                 // A frame read ahead only takes room a page has: it never
-                // empties one, which may hold frames on screen next frame.
-                match self.upload(gpu, atlas, slot, &sprite, asked) {
+                // empties one, which may hold frames on screen next frame;
+                // nor does a kept frame, which has the compacted page.
+                match self.upload(gpu, atlas, slot, &sprite, asked && !is_kept) {
                     Some((tile, _)) => {
                         bytes += tile;
-                        if asked {
+                        if asked && !is_kept {
                             self.stats.drawn_in += 1;
-                        } else {
+                        } else if !asked {
                             self.stats.read_ahead += 1;
                         }
                     }
@@ -1072,7 +1215,7 @@ impl PictureBudget {
             "Picture budget: {} ({house} with a house layer); {resident} of {} frames on them, \
              {failed} cannot be drawn; last {SUMMARY_FRAMES} frames: {} misses, {} frames drawn \
              in and {} read ahead from {} reads ({} ms), {} pages emptied ({} frames off), {} \
-             misses waited a frame, {} found no room",
+             misses waited a frame, {} found no room, {} pages compacted ({} frames kept)",
             self.usage(),
             self.slots.len(),
             stats.misses,
@@ -1084,6 +1227,8 @@ impl PictureBudget {
             stats.evicted,
             stats.waited,
             stats.no_room,
+            stats.compacted,
+            stats.kept,
         );
     }
 }
@@ -1371,6 +1516,189 @@ mod tests {
         budget.warm_type("BOOM");
         assert_eq!(budget.pool.pages[page].as_ref().unwrap().used(), 7);
         assert!(budget.take_demand().is_empty());
+    }
+
+    /// A budget of two plain pages 64 texels square, four 20x20 frames of
+    /// `INF.png` on each (keys frames 0-7), drawn from atlas pages 10 and 11,
+    /// and a ninth frame of the file on the blank page (atlas page 5): a
+    /// phone's pool, every page full of one infantry's frames.
+    fn full_budget() -> (
+        PictureBudget,
+        HashMap<ShpSpriteKey, ShpSpriteEntry>,
+        HashMap<PictureFrameId, Option<PictureFramePlace>>,
+    ) {
+        let mut budget = PictureBudget::new(2 * page_bytes(64, false), 64);
+        budget.blank = Some(5);
+        budget.atlas_pool = vec![None; 12];
+        let (mut entries, mut frames) = (HashMap::new(), HashMap::new());
+        for frame in 0..9 {
+            let id = PictureFrameId {
+                file: "INF.png".into(),
+                size: None,
+                frame,
+                deferred: false,
+            };
+            let slot = budget.add_slot(&id, [0, 0], [20, 20], false);
+            budget.add_key(&key(frame as u16), &id);
+            let blank = ShpSpriteEntry {
+                uv_origin: [0.0; 2],
+                uv_size: [0.0; 2],
+                pixel_size: [20.0; 2],
+                offset_x: 0.0,
+                offset_y: 0.0,
+                canvas_rect: [0.0, 0.0, 20.0, 20.0],
+                extended: true,
+                page: 5,
+                source_palette: 0,
+            };
+            entries.insert(key(frame as u16), blank);
+            frames.insert(
+                id,
+                Some(PictureFramePlace {
+                    page: 5,
+                    uv_origin: [0.0; 2],
+                    uv_size: [0.0; 2],
+                    canvas: [20, 20],
+                    origin: [0, 0],
+                    size: [20, 20],
+                }),
+            );
+            if frame == 8 {
+                break;
+            }
+            let placement = budget
+                .pool
+                .place(false, tile_extent([20, 20]), 0, true, true);
+            let (page, at) = placement.place.unwrap();
+            if placement.created {
+                let atlas_page = 10 + page;
+                budget.pool.pages[page].as_mut().unwrap().atlas_page = Some(atlas_page);
+                budget.atlas_pool[atlas_page] = Some(page);
+            }
+            budget
+                .set_resident(slot, page, at, &mut entries, &mut frames)
+                .unwrap();
+        }
+        assert_eq!(budget.pool.pages.len(), 2, "the budget is spent");
+        (budget, entries, frames)
+    }
+
+    /// The invisible new unit (an iPhone, 160 MiB of pages): every page
+    /// holds a frame on screen, so the frame of a unit just built, drawn
+    /// from the blank page, finds no page to empty however long the camera
+    /// stays, and the hook used to drop its ask every frame. A compaction
+    /// empties the page whose frames on screen take the least room, keeps
+    /// those to be read again, and leaves room for both; the page with the
+    /// other frame on screen is not touched.
+    #[test]
+    fn a_frame_no_page_has_room_for_has_a_page_compacted_for_it() {
+        let (mut budget, mut entries, mut frames) = full_budget();
+        let new_unit = budget.slot_index[&PictureFrameId {
+            file: "INF.png".into(),
+            size: None,
+            frame: 8,
+            deferred: false,
+        }];
+        let extent = tile_extent([20, 20]);
+        for hook in 1..=30 {
+            budget.frame = hook;
+            // One frame on screen on each page, and the new unit's.
+            for frame in [0, 4, 8] {
+                let entry = entries[&key(frame)];
+                budget.drawn(&key(frame), &entry);
+            }
+            assert_eq!(budget.take_demand(), [new_unit], "asked for every frame");
+            assert!(
+                !budget.has_room(new_unit, true, true),
+                "hook {hook}: no page can be emptied while its frame on screen is drawn"
+            );
+        }
+
+        let kept = budget
+            .compact(new_unit, COMPACT_FILES, &mut entries, &mut frames)
+            .expect("a page compacted");
+        assert_eq!(kept, [0], "only the frame on screen is kept");
+        for frame in 0..4 {
+            assert_eq!(entries[&key(frame)].page, 5, "frame {frame} off its page");
+        }
+        for frame in 4..8 {
+            assert_eq!(entries[&key(frame)].page, 11, "the other page is untouched");
+        }
+        assert_eq!(budget.stats.compacted, 1);
+        assert!(
+            budget.has_room(new_unit, true, false),
+            "room without emptying"
+        );
+        // The hook then reads the kept frame and the new one onto it.
+        for slot in [kept[0], new_unit] {
+            let placement = budget.pool.place(false, extent, budget.frame, true, false);
+            let (page, at) = placement.place.expect("room on the compacted page");
+            assert_eq!((page, placement.evicted.len()), (0, 0));
+            budget
+                .set_resident(slot, page, at, &mut entries, &mut frames)
+                .unwrap();
+        }
+        assert_eq!(entries[&key(0)].page, 10);
+        assert_eq!(entries[&key(8)].page, 10, "the new unit is drawn");
+    }
+
+    /// A page is compacted only when its frames on screen and the frame
+    /// asked for take at most half of it: with more on screen the frame
+    /// waits, as the screen's frames come first.
+    #[test]
+    fn a_page_mostly_on_screen_is_not_compacted() {
+        let (mut budget, mut entries, mut frames) = full_budget();
+        budget.frame = 5;
+        for frame in [0, 1, 2, 4, 5, 6] {
+            let entry = entries[&key(frame)];
+            budget.drawn(&key(frame), &entry);
+        }
+        assert_eq!(
+            budget.compact(8, COMPACT_FILES, &mut entries, &mut frames),
+            None
+        );
+        assert_eq!(entries[&key(3)].page, 10, "nothing emptied");
+        assert_eq!(budget.stats.compacted, 0);
+
+        // Two hooks later nothing on page 11 is drawn any more: an ordinary
+        // eviction has room, a compaction keeps nothing of it.
+        budget.frame = 7;
+        for frame in [0, 1, 2] {
+            let entry = entries[&key(frame)];
+            budget.drawn(&key(frame), &entry);
+        }
+        assert!(budget.has_room(8, true, true));
+        assert_eq!(
+            budget.compact(8, COMPACT_FILES, &mut entries, &mut frames),
+            Some(vec![])
+        );
+        assert_eq!(entries[&key(4)].page, 5);
+        assert_eq!(entries[&key(0)].page, 10, "the page on screen stays");
+    }
+
+    /// A compaction reads again at most `max_files` files for the frames
+    /// it keeps: a page whose frames on screen come from more waits, until
+    /// the frame asked for has waited [`STARVED_HOOKS`] hooks and the hook
+    /// lifts the limit.
+    #[test]
+    fn a_compaction_reads_few_files_again() {
+        let (mut budget, mut entries, mut frames) = full_budget();
+        budget.slots[5].id.file = "OTHER.png".into();
+        budget.frame = 5;
+        // Page 10 has three frames on screen (too many to compact); page 11
+        // two, from two files.
+        for frame in [0, 1, 2, 4, 5] {
+            let entry = entries[&key(frame)];
+            budget.drawn(&key(frame), &entry);
+        }
+        assert_eq!(budget.compact(8, 1, &mut entries, &mut frames), None);
+        assert_eq!(entries[&key(4)].page, 11, "nothing emptied");
+        assert_eq!(
+            budget.compact(8, 2, &mut entries, &mut frames),
+            Some(vec![4, 5])
+        );
+        assert_eq!(entries[&key(7)].page, 5);
+        assert_eq!(entries[&key(0)].page, 10);
     }
 
     /// The budget by device: iPhone and iPad small, desktop and 8 GiB large,

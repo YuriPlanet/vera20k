@@ -776,7 +776,11 @@ fn collapse_retail_scene(
     };
     let mut collapsed = false;
     for _ in 0..8 {
-        collapsed|=crate::sim::world::bridge_orchestrator::apply_bridge_damage_events_with_overlay_registry(&mut runtime.simulation, &runtime.resources.rules, &[event], &mut crate::sim::world::FrameEffects::default());
+        collapsed |= crate::sim::world::bridge_orchestrator::apply_bridge_damage_events(
+            &mut runtime.simulation,
+            &runtime.resources.rules,
+            &[event],
+        );
         if !runtime
             .simulation
             .map

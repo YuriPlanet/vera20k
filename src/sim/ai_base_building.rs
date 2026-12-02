@@ -1542,7 +1542,7 @@ fn building_site(
 /// deletes the object (`0x00440774..0x00440865`), then fills towards the
 /// house's walls (`0x00445408`). Any other building stands and runs its
 /// Unlimbo's grant pass (`0x0050B1D0`); its Unlimbo queued Construction
-/// (`Simulation::building_enter_idle_mode`), which keeps its owner's
+/// (`crate::sim::world::world_spawn::building_enter_idle_mode`), which keeps its owner's
 /// discovery from opening it; its slave manager takes the hand-off
 /// (`0x004452F0..0x004452FA`) and the queued Construction commences with no
 /// readiness check (`0x00445329..0x0044533F`). A computer house's yard stands

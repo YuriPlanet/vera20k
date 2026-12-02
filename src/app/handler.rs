@@ -3221,6 +3221,8 @@ impl ApplicationHandler for App {
             if Self::poll_browser_exit(state, event_loop) {
                 return;
             }
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            Self::recover_graphics(state, event_loop);
             #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
             if Self::poll_network_goodbye(state, event_loop)
                 || Self::close_after_graphics_loss(state, event_loop)

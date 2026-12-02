@@ -77,7 +77,10 @@ impl Simulation {
         // (`ext_modules::control`): refused, nothing starts and the Unload
         // takes Guard below as a finished one does.
         let starting = !deployed && !entity.unit_deploying() && !entity.landing_for_deploy();
-        if !(starting && !self.module_allows_deploy(rules, id)) {
+        let refused = starting
+            && crate::sim::ext_modules::deploy_allowed_ask(&self.trigger_runtime, id)
+                .is_some_and(|ask| self.decide(rules, ask).refuses());
+        if !refused {
             let updated = update_unit_simple_deploy(
                 self.playfield_bounds(),
                 self.playfield_size_height(),

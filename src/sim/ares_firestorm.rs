@@ -66,6 +66,7 @@ use crate::sim::world::cell_objects;
 use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::discover_techno;
 use crate::sim::world::native_cell_content;
 use crate::sim::world::next_cell_object;
 use crate::sim::world::object_coords_cell;
@@ -1401,11 +1402,20 @@ impl Simulation {
                         ),
                     );
                 }
-                self.discover_techno(
+                discover_techno(
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.interner,
+                    &self.session,
+                    &self.object_placement_scope,
+                    &mut self.houses,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
                     section,
                     owner,
                     crate::sim::world::UninitContext::new(rules).with_effects(effects),
                 );
+                self.apply_call_follow_ups(rules, effects);
                 if let Some(entity) = self.substrate.entities.get_mut(section) {
                     entity.mission_leaf.set_building_ready_latch(1);
                 }

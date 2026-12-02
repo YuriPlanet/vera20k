@@ -635,6 +635,7 @@ pub(crate) use house_defeat::network_ai_alone;
 pub(crate) use house_defeat::request_player_outcome;
 #[cfg(test)]
 pub(crate) use house_defeat::techno_original_owner;
+pub(crate) use ice::explosion_ice;
 pub(crate) use infantry_death::leave_dead_body;
 pub(crate) use lifecycle::ObjectPlacementScope;
 pub(crate) use lifecycle::base_reservation_house_index;

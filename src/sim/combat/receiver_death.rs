@@ -41,10 +41,20 @@ pub(crate) fn handle_death(
         if !run.handled_deaths.contains(&dead_id) {
             run.handled_deaths.push(dead_id);
         }
-        let Some(plan) = super::super::death_plan::death_plan(world, rules, dead_id, damage_events)
-        else {
+        let Some((native, ask)) = super::super::death_plan::death_plan(
+            &world.substrate.entities,
+            &world.interner,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
+            &world.trigger_runtime,
+            rules,
+            dead_id,
+            damage_events,
+        ) else {
             continue;
         };
+        let answer = ask.and_then(|ask| world.decide(rules, ask).answer);
+        let plan = super::super::death_plan::decided_death_plan(native, rules, answer);
         plans.push((dead_id, plan));
         let dead_info = world.substrate.entities.get(dead_id).map(|e| {
             if e.category() == EntityCategory::Structure {
@@ -930,7 +940,31 @@ fn finish_concrete_death(
                     ignore_defenses,
                     &mut effects.explosion_effects,
                     |world, request| {
-                        commit_smudges(world, rules, overlay_registry, vec![request], deferred);
+                        commit_smudges(
+                            &mut world.substrate.next_stable_object_id,
+                            &world.substrate.occupancy,
+                            &world.substrate.raw_cell_occupation,
+                            &world.substrate.entities,
+                            &mut world.substrate.call_follow_ups,
+                            &world.terrain_objects,
+                            &world.ore_growth_config,
+                            &mut world.ore_growth_state,
+                            &world.object_placement_scope,
+                            &mut world.scenario_rng,
+                            &mut world.native_unique_ids,
+                            &world.receiver_fixture,
+                            &mut world.map,
+                            &mut world.dirty_cells,
+                            world.session.binary_frame(),
+                            rules,
+                            overlay_registry,
+                            vec![request],
+                            deferred,
+                        );
+                        world.apply_call_follow_ups(
+                            rules,
+                            &mut crate::sim::world::FrameEffects::default(),
+                        );
                     },
                     frame_effects,
                 );
@@ -953,11 +987,29 @@ fn finish_concrete_death(
                         dead_id,
                         |world, (cell_rx, cell_ry)| {
                             commit_smudges(
-                                world,
+                                &mut world.substrate.next_stable_object_id,
+                                &world.substrate.occupancy,
+                                &world.substrate.raw_cell_occupation,
+                                &world.substrate.entities,
+                                &mut world.substrate.call_follow_ups,
+                                &world.terrain_objects,
+                                &world.ore_growth_config,
+                                &mut world.ore_growth_state,
+                                &world.object_placement_scope,
+                                &mut world.scenario_rng,
+                                &mut world.native_unique_ids,
+                                &world.receiver_fixture,
+                                &mut world.map,
+                                &mut world.dirty_cells,
+                                world.session.binary_frame(),
                                 rules,
                                 overlay_registry,
                                 vec![SmudgeSpawnRequest::BuildingSurvivor { cell_rx, cell_ry }],
                                 deferred,
+                            );
+                            world.apply_call_follow_ups(
+                                rules,
+                                &mut crate::sim::world::FrameEffects::default(),
                             );
                         },
                         frame_effects,

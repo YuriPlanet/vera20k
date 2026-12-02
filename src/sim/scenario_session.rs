@@ -1054,7 +1054,7 @@ pub struct ScenarioSession {
     /// in-match readers all gate on GameMode 4 ([`Self::wol_tournament_game`]).
     wol_tournament: i32,
     /// `[0xB77A04]`/`[0xB76568]`: Start Game Now's two clan name lists
-    /// (`0x00795250..0x0079546E`), read by [`Simulation::apply_squad_alliances`].
+    /// (`0x00795250..0x0079546E`), read by [`crate::sim::house_diplomacy::apply_squad_alliances`].
     wol_squad_lists: [Vec<String>; 2],
     /// Scenario flags bit `0x400` (FixedAlliance): set by Apply_Squad_Alliances
     /// (`0x0069B4DB..0x0069B4E5`); it refuses the Ally requests `0x00731840`

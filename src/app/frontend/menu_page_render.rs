@@ -915,7 +915,7 @@ mod tests {
     fn the_wol_login_heading_comes_from_the_drawn_page() {
         use crate::ui::wol_login::LoginPolicy;
         assert_eq!(
-            wol_login_title_key(Some(LoginPolicy::ChooseEntry)),
+            wol_login_title_key(Some(LoginPolicy::Account)),
             "VERA:OnlineTitle"
         );
         assert_eq!(

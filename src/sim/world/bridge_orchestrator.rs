@@ -68,10 +68,12 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
+use crate::sim::world::WorldMap;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::drop_as_bomb;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
@@ -110,28 +112,59 @@ pub fn apply_bridge_damage_events(
     rules: &RuleSet,
     events: &[BridgeDamageEvent],
 ) -> bool {
-    apply_bridge_damage_events_with_overlay_registry(
-        sim,
-        rules,
-        events,
-        &mut crate::sim::world::FrameEffects::default(),
-    )
-}
-
-pub(crate) fn apply_bridge_damage_events_with_overlay_registry(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    events: &[BridgeDamageEvent],
-    frame_effects: &mut FrameEffects<'_>,
-) -> bool {
+    let mut frame_effects = crate::sim::world::FrameEffects::default();
     let mut collapsed = false;
-    // Finish each event's existing callbacks before another event can enter
-    // the live body driver. Otherwise its immediate fallout would overtake an
-    // earlier event's still-pending direct/head fallout.
     for event in events {
-        collapsed |= apply_one_bridge_damage_event(sim, rules, event, frame_effects);
+        if let Some(strength) = destroyable_bridge_strength(sim.map.bridge_state.as_ref()) {
+            collapsed |=
+                damage_dispatch::dispatch_event(sim, event, strength, rules, &mut frame_effects);
+        }
     }
     collapsed
+}
+
+/// Apply_area_damage's bridge blocks for `events`. Each event's dispatch is
+/// the call's last act, so it waits for the caller as a
+/// [`CallFollowUp::BridgeDamage`] note; the caller applies them before the
+/// rest of Apply_area_damage reads the cells. The notes apply in order, so
+/// each event's callbacks finish before another event can enter the live
+/// body driver: otherwise its immediate fallout would overtake an earlier
+/// event's still-pending direct/head fallout. A collapse tells the frame's
+/// end ([`apply_bridge_damage_note`]).
+///
+/// [`CallFollowUp::BridgeDamage`]: crate::sim::world::CallFollowUp::BridgeDamage
+pub(crate) fn apply_bridge_damage_events_with_overlay_registry(
+    call_follow_ups: &mut CallFollowUps,
+    map: &WorldMap,
+    events: &[BridgeDamageEvent],
+) {
+    for event in events {
+        apply_one_bridge_damage_event(call_follow_ups, map, event);
+    }
+}
+
+/// One event's bridge blocks, which [`CallFollowUp::BridgeDamage`] left: a
+/// collapse tells the frame's end to rebuild the bridge projection.
+///
+/// [`CallFollowUp::BridgeDamage`]: crate::sim::world::CallFollowUp::BridgeDamage
+pub(super) fn apply_bridge_damage_note(
+    sim: &mut Simulation,
+    event: &BridgeDamageEvent,
+    strength: i32,
+    rules: &RuleSet,
+    frame_effects: &mut FrameEffects<'_>,
+) {
+    if damage_dispatch::dispatch_event(sim, event, strength, rules, frame_effects) {
+        sim.navigation_requests.bridge_changed();
+    }
+}
+
+/// The outer gate's BridgeStrength: `None` while `DestroyableBridges` is
+/// clear. Both are fixed when the map loads.
+fn destroyable_bridge_strength(bridge_state: Option<&BridgeRuntimeState>) -> Option<i32> {
+    bridge_state
+        .filter(|state| state.is_destroyable())
+        .map(BridgeRuntimeState::bridge_strength)
 }
 
 /// `TActionClass::Execute`63 (`0x006DDDC9`) -> DamageAtWaypoint6E0490.
@@ -189,21 +222,19 @@ pub(crate) fn damage_at_waypoint(
 }
 
 fn apply_one_bridge_damage_event(
-    sim: &mut Simulation,
-    rules: &RuleSet,
+    call_follow_ups: &mut CallFollowUps,
+    map: &WorldMap,
     event: &BridgeDamageEvent,
-    frame_effects: &mut FrameEffects<'_>,
-) -> bool {
-    let events = std::slice::from_ref(event);
-
-    // Outer gate + read bridge_strength up front (immutable borrow scope).
-    let bridge_strength = match sim.map.bridge_state.as_ref() {
-        Some(bs) if bs.is_destroyable() => bs.bridge_strength(),
-        _ => return false,
+) {
+    // Outer gate + read bridge_strength up front.
+    let Some(strength) = destroyable_bridge_strength(map.bridge_state.as_ref()) else {
+        return;
     };
-
-    // Every driver publishes its cascade synchronously.
-    damage_dispatch::run(sim, events, bridge_strength, rules, frame_effects)
+    // Every driver publishes its cascade synchronously when the note applies.
+    call_follow_ups.push(crate::sim::world::CallFollowUp::BridgeDamage {
+        event: *event,
+        strength,
+    });
 }
 
 /// Bridge-collapse dispatch from a `BridgeRepairHut` death event (C4 timer
@@ -1708,7 +1739,7 @@ mod tests {
     /// block (block D). With the inter-block early-out removed, the dispatcher
     /// consumes exactly TWO `RandomRanged(1,BridgeStrength)` draws for the one
     /// cell. Before BR-01/02 it consumed one; the missing draw desynced
-    /// lockstep on every multi-match cell. `damage_dispatch::run` is used directly
+    /// lockstep on every multi-match cell. `damage_dispatch::dispatch_event` is used directly
     /// so only the per-block gate draws are measured (the debris/explosion
     /// draws happen later in the cascade).
     #[test]
@@ -1757,9 +1788,9 @@ mod tests {
             impact_z_leptons: 0,
         };
         let rules = bridge_explosion_rules();
-        let _ = damage_dispatch::run(
+        let _ = damage_dispatch::dispatch_event(
             &mut sim,
-            &[event],
+            &event,
             bridge_strength,
             &rules,
             &mut crate::sim::world::FrameEffects::default(),

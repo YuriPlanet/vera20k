@@ -312,7 +312,16 @@ pub(crate) fn enqueue_selected<'k>(
     // VERA: a Wasm module `ProductionQueued` decision may refuse a PRODUCE
     // before StartProduction (RFC 0001 6f, `sim::ext_modules::decide`);
     // StartNext's reissue (`force`) is already queued.
-    if !force && !sim.module_allows_production(rules, owner_id, obj) {
+    if !force
+        && crate::sim::ext_modules::production_queued_ask(
+            &sim.trigger_runtime,
+            &sim.houses,
+            rules,
+            owner_id,
+            obj,
+        )
+        .is_some_and(|ask| sim.decide(rules, ask).refuses())
+    {
         return Err(CommandRefusal::Vetoed);
     }
     let holder = FactoryHolder::House(owner_id, category);

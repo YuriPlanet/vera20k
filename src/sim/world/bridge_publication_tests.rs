@@ -470,12 +470,7 @@ fn bridge_publication_production_nonanchor_collapse_keeps_other_overlay_and_runs
         });
     sim.reveal(tank);
     let hit = event(&mut sim, (3, 4));
-    assert!(apply_bridge_damage_events_with_overlay_registry(
-        &mut sim,
-        &rules,
-        &[hit],
-        &mut crate::sim::world::FrameEffects::default(),
-    ));
+    assert!(apply_bridge_damage_events(&mut sim, &rules, &[hit]));
     assert!(
         sim.substrate
             .entities
@@ -606,12 +601,7 @@ impl BridgePublicationHost for ReenteringHost<'_> {
         if let Some(coord) = hit {
             self.hits.push(coord);
             let event = event(self.live.sim, coord);
-            let changed = apply_bridge_damage_events_with_overlay_registry(
-                self.live.sim,
-                self.live.rules,
-                &[event],
-                &mut crate::sim::world::FrameEffects::default(),
-            );
+            let changed = apply_bridge_damage_events(&mut self.live.sim, self.live.rules, &[event]);
             assert!(!changed);
             assert_eq!(
                 self.state(self.anchor),

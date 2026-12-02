@@ -43,6 +43,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::{InternKey, InternedId, StringInterner};
 use crate::sim::mission::MissionType;
 use crate::sim::mission::retask::commit_stop_miner_guard;
+use crate::sim::mission::retask::queue_megamission;
 use crate::sim::movement::assign_null_destination;
 use crate::sim::passenger::open_topped_passengers_take_target;
 #[cfg(any(test, feature = "test-support"))]
@@ -506,8 +507,24 @@ impl Simulation {
         // planning detach and the per-type dispatch; a refusal returns as
         // the receiver's own refusals do. Without a decider nothing is
         // built and the command runs as stock.
+        let asks = crate::sim::ext_modules::command_allowed_asks(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.interner,
+            &self.session,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            &self.trigger_runtime,
+            rules,
+            cmd,
+        );
+        let asked = asks.len();
+        let allowed: Vec<u64> = asks
+            .into_iter()
+            .filter_map(|(actor, ask)| (!self.decide(rules, ask).refuses()).then_some(actor))
+            .collect();
         let narrowed;
-        let cmd = match self.module_admits_command(rules, cmd) {
+        let cmd = match crate::sim::ext_modules::command_admission(cmd, asked, allowed) {
             crate::sim::ext_modules::CommandAdmission::Allowed => cmd,
             crate::sim::ext_modules::CommandAdmission::Refused => {
                 return Err(CommandRefusal::Vetoed);
@@ -1881,14 +1898,26 @@ impl Simulation {
                         if !order_actor_admits(&self.substrate.entities, *transport_id) {
                             return Err(CommandRefusal::Other);
                         }
-                        self.queue_megamission(
+                        queue_megamission(
+                            &mut self.substrate,
+                            &self.interner,
+                            &self.terrain_objects,
+                            &self.session,
+                            &self.object_placement_scope,
+                            &self.house_alliances,
+                            &mut self.lifecycle_test_events,
+                            &mut self.team_script_vm,
+                            &self.houses,
+                            &self.map,
+                            &self.ares_tunnels,
+                            &mut self.trigger_runtime,
                             *transport_id,
                             MissionType::Unload,
                             None,
                             None,
                             rules,
-                            frame_effects,
                         );
+                        self.apply_call_follow_ups(rules, frame_effects);
                         Self::flash_order_object(
                             &self.interner,
                             &self.session,
@@ -2601,7 +2630,7 @@ impl Simulation {
     ///    [`Self::duplicate_enter_is_noop`]).
     /// 3. The shared prefix, `Assign_Target_Command`, Queue_Mission and the
     ///    archive, slave-manager and Foot clears
-    ///    ([`Self::queue_megamission`]).
+    ///    ([`crate::sim::mission::retask::queue_megamission`]).
     /// 4. Area Guard on a Foot (`0x004C73EF..0x004C7430`): the target setter
     ///    takes NULL, and the target token becomes the destination and the
     ///    ArchiveTarget. The retained post belongs to the AreaGuard
@@ -2667,14 +2696,26 @@ impl Simulation {
         }
         // Assign_Target_Command reads the event tokens only for mission 29.
         // The destination/radio owners handle any existing dock contact.
-        self.queue_megamission(
+        queue_megamission(
+            &mut self.substrate,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.object_placement_scope,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.team_script_vm,
+            &self.houses,
+            &self.map,
+            &self.ares_tunnels,
+            &mut self.trigger_runtime,
             entity_id,
             mission,
             target,
             destination,
             rules,
-            frame_effects,
         );
+        self.apply_call_follow_ups(rules, frame_effects);
         Self::flash_order_object(
             &self.interner,
             &self.session,
