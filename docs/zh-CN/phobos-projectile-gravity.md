@@ -21,7 +21,7 @@ Gravity=                      ; double, defaults to [General] Gravity= (retail 6
 
 Retail 会在弹道弹需要的地方加载整数`[General] Gravity=` (`Rules+0x16B8`)，`0x0048ACF0` 会为漂浮物返回其中的一半。 Phobos 的 `ApplyGravity` 钩子改为加载调整后的值：
 
-|钩|网站 |维拉20K |
+|钩|网站 |VERA20K |
 | --- | --- | --- |
 | `BulletClass_AI_ApplyGravity` | `0x004671B9`，飞行步骤 | `sim/projectile.rs` |
 | `TechnoClass_Targeting_ApplyGravity` | `0x006F7481`，InRange 的电弧范围 | `sim/combat/in_range.rs` |

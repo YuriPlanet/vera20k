@@ -90,5 +90,5 @@ Message.SilosNeeded=MSG:Silos  ; read; its print is a client residual
 - `Message.SilosNeeded` 被读取但未打印：nag 需要一个 sim 事件，将 House 颜色的消息行 (MessageDelay) 传送到客户端的消息列表；只有EVA线播放。
 - Removed_From_Game 的 `keepTiberium` 分支（在不接触 House 存储的情况下将存储兑现）没有 VERA 呼叫者； `Weeder=` 存储（`+0x314`、`0x004F9700`）未移植。
 - 超过 4 的槽索引（第五种 `[Tiberiums]` 类型）本机索引超过四槽存储； VERA 不存储任何内容（现金阵营已支付）。
-- 低于一帧的治疗延迟本身除以零（崩溃）；维拉没有治愈任何东西。
-- SpawnVisceroid 保留一个 Put 失败的对象（3.0 泄漏它）；维拉将其删除。显式的 `ExplosionWarhead=none` 为 CellChainReact 的动画选择器和 Apply_area_damage 提供了一个原生的空弹头；维拉不玩也不发牌。
+- 低于一帧的治疗延迟本身除以零（崩溃）；VERA没有治愈任何东西。
+- SpawnVisceroid 保留一个 Put 失败的对象（3.0 泄漏它）；VERA将其删除。显式的 `ExplosionWarhead=none` 为 CellChainReact 的动画选择器和 Apply_area_damage 提供了一个原生的空弹头；VERA不玩也不发牌。

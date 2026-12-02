@@ -79,7 +79,7 @@ lang: zh-CN
 - [泰伯利亚之日冰面](ts-ice.md)：Ice Lake、雪地图自带冰块，以及 Firestorm 的冰机制。
 - [原版保留但未启用的规则](dormant-stock-rules.md)：`Assaulter=`、`CanDetonateTimeBomb=` 等只有 mod 或地图才会开启的 gamemd 键。
 - [泰伯利亚之日离子炮](ts-ion-cannon.md)：`Type=IonCannon`，向格子发射离子炮的超级武器，由 mod 或地图列出后开启。
-- [泰伯利亚之日帽贝](ts-limpets.md)：`LimpetFactor=`、`AV=`、`IsLimpetMine=` 与 `IsLimpetDrone=`，Firestorm 的帽贝水雷会拖慢车辆。
+- [泰伯利亚之日附着雷](ts-limpets.md)：`LimpetFactor=`、`AV=`、`IsLimpetMine=` 与 `IsLimpetDrone=`，Firestorm 的帽贝水雷会拖慢车辆。
 - [泰伯利亚之日碎片音效](ts-anim-sounds.md)：尤里的复仇丢弃的 `BounceSound=` 与 `ExpireSound=` 键，用于弹跳碎片和 `[VoxelAnims]`。
 - [泰伯利亚之日网](ts-webs.md)：Firestorm 的 `Webby=` 弹头把步兵定住，配合 `IsWebImmune=` 与 `Struggle` 序列。
 

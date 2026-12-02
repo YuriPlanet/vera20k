@@ -19,7 +19,7 @@ lang: zh-CN
 
 ## 路过发现原版缺口
 
-没有 Ares 依赖性：当一个阵营没有候选起始单位时，Generate_Starting_Units (0x5D6D80) 会针对后面的每个阵营停止；维拉只跳过那所阵营。
+没有 Ares 依赖性：当一个阵营没有候选起始单位时，Generate_Starting_Units (0x5D6D80) 会针对后面的每个阵营停止；VERA只跳过那所阵营。
 
 ## Ares机制部分移植
 

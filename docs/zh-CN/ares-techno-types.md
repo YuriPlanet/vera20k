@@ -79,7 +79,7 @@ PlayerAutoRepel=no               ; the same for a human player
 ## 未涵盖
 
 - `DamageSparksParticleSystems`；其余部分在下面的第 2 部分。
-- 没有 `Projectile=` 的 `Missile.Weapon`：Ares 取消引用 null BulletType；维拉没有引爆它就引爆了它。
+- 没有 `Projectile=` 的 `Missile.Weapon`：Ares 取消引用 null BulletType；VERA没有引爆它就引爆了它。
 - 零`Strength=` 类型：Ares 的烟雾和火花门将 NaN 健康比率比较为未损坏，而原版测试 VERA 一直将其计为已损坏。
 
 ## 第 2 部分：自我治疗、跌倒、运输和类型角色

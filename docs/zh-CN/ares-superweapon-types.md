@@ -106,7 +106,7 @@ SpyPlane.Mission=SpyplaneApproach
 
 **腾出空间。** 扭曲的物体会像以前一样杀死其着陆单位上的物体，但`Chronoshift.Crushable=no`物体像铁幕物体一样受到保护（到达的物体会死亡），而随着`[General] ChronoInfantryCrush=no`到达的步兵会死于任何非步兵的东西。
 
-**单位向后行驶。**Ares扭曲迫使单位的`Drive` 或 `Ship` 轨迹到达其扭曲的坐标。 Teleport 中没有任何内容说明，它们的 END 或 Foot AI 会重置隐藏的Locomotor，因此一旦它再次激活，其到源单位的处理路径和单位就会驱动回来，除非源无法访问； Launchpad 上的 Ares 错误报告 896231 描述了时间转移坦克的回归。维拉保留了这个。
+**单位向后行驶。**Ares扭曲迫使单位的`Drive` 或 `Ship` 轨迹到达其扭曲的坐标。 Teleport 中没有任何内容说明，它们的 END 或 Foot AI 会重置隐藏的Locomotor，因此一旦它再次激活，其到源单位的处理路径和单位就会驱动回来，除非源无法访问； Launchpad 上的 Ares 错误报告 896231 描述了时间转移坦克的回归。VERA保留了这个。
 
 **间谍飞机。** `Type=SpyPlane` 前往Ares处理程序：带电发射将 `SpyPlane.Count` (1) 飞机发送至单位 `SpyPlane.Mission` (SpyplaneApproach) 中的 `SpyPlane.Type` (`SPYP`) 飞机，不引发雷达事件并播放 `EVA_SpyPlaneReady` 作为其就绪线。
 
@@ -186,11 +186,11 @@ Primary=EMPulseShell
 ### 第 4 部分之后仍未包含在内
 
 - `Type=DropPod` 的发布：参见第 5 部分。
-- 一门武器为 0 为 `IsLaser=` 的电磁脉冲炮通过 vt+0x2C8 的激光分支 (`0x0043E968`) 瞄准其炮管； VERA 使用 EMP 分支。当没有电弧到达单位时，原版桶会接受一个未初始化的字；维拉的枪管算作瞄准。
-- 没有武器0的大炮使原版游戏崩溃（`0x0043E95A`）；维拉把车停了下来。不存在的原版`PULSBALL` 被读取越界；维拉什么也没表现出来。没有`Report=`的原版武器除以零； VERA 不播放任何内容（就像 Ares 的钩子 44D4CA 一样）。
+- 一门武器为 0 为 `IsLaser=` 的电磁脉冲炮通过 vt+0x2C8 的激光分支 (`0x0043E968`) 瞄准其炮管； VERA 使用 EMP 分支。当没有电弧到达单位时，原版桶会接受一个未初始化的字；VERA的枪管算作瞄准。
+- 没有武器0的大炮使原版游戏崩溃（`0x0043E95A`）；VERA把车停了下来。不存在的原版`PULSBALL` 被读取越界；VERA什么也没表现出来。没有`Report=`的原版武器除以零； VERA 不播放任何内容（就像 Ares 的钩子 44D4CA 一样）。
 - 被占用的大炮的炮塔枢轴占据未被占用的武器：不会读取占用者的端口。
 - 建筑施工人员的桶组（`0x0043BA5E`、`0x0043BACB`）未移植；桶从 Unlimbo 离开的地方开始。
-- TargetSelf 爆炸会在遍历过程中移除阵营的一栋建筑，并跳过本机中的下一座建筑（矢量移动）；维拉没有跳过它。
+- TargetSelf 爆炸会在遍历过程中移除阵营的一栋建筑，并跳过本机中的下一座建筑（矢量移动）；VERA没有跳过它。
 - 调色板`Light.*`（钩子`0x555E50`）仍然没有应用（参见第3部分）。
 
 ## 第 5 部分：DropPod 启动
@@ -231,7 +231,7 @@ CreateWithDroppod 提供了 Foot gamemd 的 DropPod 运动，搭载在它自己�
 
 ### 第 5 部分之后仍未包含在内
 
-- 负的 DropPod 计数本机会循环约 2^32 次尝试；维拉什么也没做。
+- 负的 DropPod 计数本机会循环约 2^32 次尝试；VERA什么也没做。
 - CreateWithDroppod 的 SetDestination 仅运行 Foot tail（NavCom 和 pod 的 Move_To），而不运行类 setter 的序言； `Teleporter=` 单位的设定分支未被占用。它的 See(0, 0) 重复了 Unlimbo 的揭示。
 - 当吊舱飞行时，Is_Moving、层和任务的 Move_To 到达 Foot 自己的Locomotor，该Locomotor本身保持悬浮状态并且未被询问；发现空中目标的守卫可以留下 `Drive` 目的地。
 - 超过 `DropPod=` 末尾的着陆（没有项目 0，或者远端条目没有项目 1）本身读取超出范围； VERA 显示没有 pod。

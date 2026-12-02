@@ -59,7 +59,7 @@ HasOccured 的事件值查找（钩子 `0x71ED01`、`0x71ED33`、`0x71F06C`、`0
 - 147：每个 Foot 的标签持有此触发器，活着，放置在 Limbo 之外，具有 CanKillDriver(1.0) 承认的实时发球手，将其发球手丢失给 House Value 名称，否则丢失给 `Special`；当任何 Foot 符合条件时为真。
 - 148：当播音员声音低于语音计数（三个原版标签加上`[EVATypes]`）时，播音员声音变为Value（至少-1）；客户端应用它。
 - 149：触发对象在存活时加入Value组。
-- 92/93（激活/停用火焰风暴）升高或降低触发器阵营的火焰风暴（[ares-firestorm.md](ares-firestorm.md)）。
+- 92/93（激活/停用Firestorm）升高或降低触发器阵营的Firestorm（[ares-firestorm.md](ares-firestorm.md)）。
 - 98（在随机路点播放声音）在每个定义的路点中进行选择，没有 400 上限，并且在没有定义时不绘制任何内容（`0x10039B60`，钩 `0x6E1780`）。
 
 147 和 149 是附加对象动作。

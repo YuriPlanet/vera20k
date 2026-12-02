@@ -43,4 +43,4 @@ IonCannonWarhead=IonCannonWH
 
 Firestorm 2.0证据：名字表`0x0070FED4`（IonCannon是它的索引3）和`SuperWeaponTypeClass::Read_INI`的`Type=`读为`0x0060D215`；它的`Action=`通过ReadAction `0x0044AB90`读取`0x0060D1F6`（动作表`0x006CCC70`，IonCannon是动作37）； `SuperClass::Discharge` `0x0060B730` 和 `SuperClass::Place` `0x0060BDC0` 案例 3 (`0x0060BE21..0x0060BEC6`)，构建 IonBlast (`0x004EDB90`)； House AI 的超级循环 `0x004C9E20` 案例 3 及其目标选择器 `0x004C9F30`。代码：`sim::superweapon::ion_cannon`、`ai_fire::ion_cannon_target` 和爆炸的所有者`sim::world::ion_blast`。
 
-残差：它以攻击光标为目标，因为尤里的复仇没有离子炮光标。与原版十二种以上的任何超级武器一样，它无法瞄准雷达。 Firestorm 的超级武器语音键（`RechargeVoice=` 等）命名为泰伯利亚之日语音，并且不会被读取，因此没有线路表明它已准备就绪。爆炸是gamemd的；火焰风暴自身的爆炸没有进行比较。电脑是通过gamemd的发射而不是Firestorm的直接放电来触发的，因此当类型设置`AIDefendAgainst=`时，电脑玩家也会收到警报。 Firestorm 发布后的侧边栏刷新未移植。
+残差：它以攻击光标为目标，因为尤里的复仇没有离子炮光标。与原版十二种以上的任何超级武器一样，它无法瞄准雷达。 Firestorm 的超级武器语音键（`RechargeVoice=` 等）命名为泰伯利亚之日语音，并且不会被读取，因此没有线路表明它已准备就绪。爆炸是gamemd的；Firestorm自身的爆炸没有进行比较。电脑是通过gamemd的发射而不是Firestorm的直接放电来触发的，因此当类型设置`AIDefendAgainst=`时，电脑玩家也会收到警报。 Firestorm 发布后的侧边栏刷新未移植。
