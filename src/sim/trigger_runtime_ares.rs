@@ -393,6 +393,7 @@ pub(super) fn ares_execute_action(
                 house,
                 active: action.entry.kind == 92,
                 registry: overlay_registry.is_some(),
+                recheck: false,
             });
             true
         }

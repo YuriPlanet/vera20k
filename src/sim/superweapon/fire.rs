@@ -1454,7 +1454,6 @@ fn launch(
                 .is_some_and(|house| house.is_controlled_by_human(sim.session.rule_policy()));
             super::firewall::activate(
                 &mut sim.substrate.call_follow_ups,
-                &mut sim.houses,
                 owner,
                 is_player,
                 overlay_registry.is_some(),

@@ -503,8 +503,9 @@ impl SellBackGates {
         })
     }
 
-    /// Whether [`sell_back`] takes `order`: what it returns, decided by
-    /// these reads alone. Without a Buildup only a `FirestormWall=` type
+    /// Whether [`sell_back`] takes `order`: its answer, decided by these
+    /// reads alone and only here ([`leave_sell_back`] answers with it
+    /// before the call). Without a Buildup only a `FirestormWall=` type
     /// takes it (also when Ares's sale bomb destroys it first); the
     /// computer's order stands down while Selling or carrying C4.
     fn takes(self, order: SellOrder) -> bool {
@@ -566,16 +567,10 @@ pub(crate) fn sell_back(
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
-    let Some(SellBackGates {
-        owner,
-        buildup,
-        firestorm_wall,
-        selling,
-        c4,
-    }) = SellBackGates::read(&sim.substrate.entities, &sim.interner, rules, id)
-    else {
+    let Some(gates) = SellBackGates::read(&sim.substrate.entities, &sim.interner, rules, id) else {
         return false;
     };
+    let takes = gates.takes(order);
     // Ares BuildingClass_Sell_PrismForward (10016970, hook 0x447113) first
     // kicks out a Hospital's or Armory's first passenger
     // (BuildingExt::KickOutHospitalArmory 10012920), then takes the
@@ -591,37 +586,31 @@ pub(crate) fn sell_back(
         sim.apply_call_follow_ups(rules, frame_effects);
         sim.substrate.ares_prism_remove_from_network(id, true);
     }
-    if !buildup {
+    if !gates.buildup {
         // Ares BuildingClass_Sell_DetonateNoBuildup (hook 0x4471D5) before
         // the wall's removal; a wall its blast destroys is not removed twice.
-        if rules.ares_form()
-            && firestorm_wall
-            && !sim.bomb_detonate_on_sell(id, rules, registry, frame_effects)
-        {
-            return true;
-        }
-        if firestorm_wall {
+        let destroyed = rules.ares_form()
+            && gates.firestorm_wall
+            && !sim.bomb_detonate_on_sell(id, rules, registry, frame_effects);
+        if gates.firestorm_wall && !destroyed {
             let mut context = UninitContext::new(rules).with_effects(frame_effects);
             let _ = sim.techno_limbo_with_context(id, context.reborrow());
             sim.uninit_with_context(id, context);
         }
-        return firestorm_wall;
+        return takes;
     }
-    if order == SellOrder::Computer && c4 {
+    // The computer's order stands down while Selling or carrying C4.
+    if !takes {
         return false;
     }
-    if selling {
-        if order == SellOrder::Computer {
-            return false;
-        }
-    } else {
+    if !gates.selling {
         let explicit = matches!(
             order,
             SellOrder::Undeploy | SellOrder::DelegatedRedeploy { explicit: true }
         );
         let mut route = BuildingDown::commenced(sim.session.binary_frame() as i32, explicit);
         if matches!(order, SellOrder::DelegatedRedeploy { .. }) {
-            route = route.with_delegated_owner(owner);
+            route = route.with_delegated_owner(gates.owner);
         }
         begin_selling(
             &mut sim.substrate,
@@ -635,7 +624,8 @@ pub(crate) fn sell_back(
             route,
         );
     }
-    sim.sound_events.emit(SimSoundEvent::SellClick { owner });
+    sim.sound_events
+        .emit(SimSoundEvent::SellClick { owner: gates.owner });
     true
 }
 

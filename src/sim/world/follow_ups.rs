@@ -758,14 +758,16 @@ pub(crate) enum CallFollowUp {
     },
     /// Ares SetFirestormState (`10022590`,
     /// [`Simulation::ares_set_firestorm_state`]) of `house` to `active`,
-    /// the last act of SW_Firewall's Activate (`0x100715C0`) and Deactivate
-    /// (`0x100715F0`) before their tech-tree flag, and of trigger actions
-    /// 92/93 (TActionExt::Execute `100396C0`). `registry`: whether the
-    /// caller passed the overlay types.
+    /// the last act of trigger actions 92/93 (TActionExt::Execute
+    /// `100396C0`) and, with `house`'s tech-tree recheck (House+0x1FC)
+    /// behind it when `recheck`, of SW_Firewall's Activate (`0x100715C0`)
+    /// and Deactivate (`0x100715F0`). `registry`: whether the caller passed
+    /// the overlay types.
     FirestormState {
         house: InternedId,
         active: bool,
         registry: bool,
+        recheck: bool,
     },
     /// Ares ImmolateVictim (destroy true,
     /// [`Simulation::ares_immolate_victim`]) of `victim` by `owner`'s wall,
@@ -1838,9 +1840,13 @@ impl Simulation {
                     house,
                     active,
                     registry,
+                    recheck,
                 } => {
                     let registry = registry.then(|| rules.overlay_registry());
                     self.ares_set_firestorm_state(house, active, rules, registry, frame_effects);
+                    if recheck {
+                        self.houses.request_house_tech_tree_recheck(house);
+                    }
                 }
                 CallFollowUp::ImmolateVictim {
                     owner,

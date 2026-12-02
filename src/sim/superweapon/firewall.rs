@@ -15,18 +15,16 @@
 //!
 //! Ledger: no RNG draws, timer writes or detach calls of its own.
 
-use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::world::{CallFollowUp, CallFollowUps};
 
 /// SW_Firewall::Activate `0x100715C0`: SetFirestormState(true) of the
-/// Super's owner, left for the world caller
-/// ([`CallFollowUp::FirestormState`]); the tech-tree recheck flag, which
-/// only the House's own update reads, is set before it. Always activates.
-/// `registry`: whether the caller passed the overlay types.
+/// Super's owner, then the tech-tree recheck for the player's own click,
+/// both left for the world caller ([`CallFollowUp::FirestormState`]).
+/// Always activates. `registry`: whether the caller passed the overlay
+/// types.
 pub(super) fn activate(
     call_follow_ups: &mut CallFollowUps,
-    houses: &mut Houses,
     owner: InternedId,
     is_player: bool,
     registry: bool,
@@ -35,26 +33,17 @@ pub(super) fn activate(
         house: owner,
         active: true,
         registry,
+        recheck: is_player,
     });
-    if is_player {
-        houses.request_house_tech_tree_recheck(owner);
-    }
 }
 
 /// SW_Firewall::Deactivate `0x100715F0`: SetFirestormState(false), left
 /// for the world caller as [`activate`] leaves its.
-pub(super) fn deactivate(
-    call_follow_ups: &mut CallFollowUps,
-    houses: &mut Houses,
-    owner: InternedId,
-    is_player: bool,
-) {
+pub(super) fn deactivate(call_follow_ups: &mut CallFollowUps, owner: InternedId, is_player: bool) {
     call_follow_ups.push(CallFollowUp::FirestormState {
         house: owner,
         active: false,
         registry: true,
+        recheck: is_player,
     });
-    if is_player {
-        houses.request_house_tech_tree_recheck(owner);
-    }
 }
