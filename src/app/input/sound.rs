@@ -56,7 +56,8 @@ pub(crate) fn open(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
 ) {
     if !audio.launcher_audio_available() {
@@ -74,10 +75,11 @@ pub(crate) fn open(
         strings,
         audio,
         persistence,
+        settings,
         startup,
         InGameMenuState::Sound,
     );
-    let positions = volume_positions(&persistence.options_profile);
+    let positions = volume_positions(settings);
     let rows = audio
         .theme
         .entries()
@@ -112,13 +114,13 @@ pub(crate) fn open(
 /// and stops it. No RA2MD write.
 pub(crate) fn apply_back_volumes(
     audio: &mut AppAudioRuntime,
-    options_profile: &mut RetailOptionsProfile,
+    settings: &mut RetailOptionsProfile,
     positions: [u8; 3],
 ) {
     for id in SoundSlider::ALL {
         set_volume(
             audio,
-            options_profile,
+            settings,
             channel(id),
             (f64::from(positions[id as usize]) * 0.1) as f32,
         );
@@ -132,7 +134,7 @@ pub(crate) fn apply_back_volumes(
 /// Init `0x497`'s slider positions, rounded from the three volumes.
 pub(crate) fn volume_positions(options_profile: &RetailOptionsProfile) -> [u8; 3] {
     let p = options_profile;
-    [p.score_volume, p.sound_volume, p.voice_volume]
+    [p.score_volume(), p.sound_volume(), p.voice_volume()]
         .map(crate::ui::main_menu_dialogs::options::admitted_volume_position)
 }
 
@@ -140,11 +142,11 @@ pub(crate) fn volume_positions(options_profile: &RetailOptionsProfile) -> [u8; 3
 pub(crate) fn apply_slider_volume(
     audio: &mut AppAudioRuntime,
     sounds: &mut UiSounds,
-    options_profile: &mut RetailOptionsProfile,
+    settings: &mut RetailOptionsProfile,
     id: SoundSlider,
     volume: f32,
 ) {
-    apply_volume(audio, sounds, options_profile, channel(id), volume);
+    apply_volume(audio, sounds, settings, channel(id), volume);
 }
 
 fn back(
@@ -155,13 +157,14 @@ fn back(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
 ) {
     let Some(dialog) = match_state.match_presentation.sound_dialog.take() else {
         return;
     };
-    apply_back_volumes(audio, &mut persistence.options_profile, dialog.positions());
+    apply_back_volumes(audio, settings, dialog.positions());
     // State_Machine 0x0048C9F4 writes state 5 after B8 returns, where gamemd
     // recreates BBB. VERA's Game Controls is the in-game menu's page, so the
     // menu is what comes back.
@@ -174,6 +177,7 @@ fn back(
         strings,
         audio,
         persistence,
+        settings,
         startup,
         InGameMenuState::Menu,
     );
@@ -186,7 +190,8 @@ fn activate(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
     id: SoundButton,
 ) {
@@ -201,10 +206,11 @@ fn activate(
             strings,
             audio,
             persistence,
+            settings,
             startup,
         ),
         SoundButton::Play => {
-            persistence.options_profile.in_game_music = true;
+            settings.choose_in_game_music(true);
             if let Some(index) = match_state
                 .match_presentation
                 .sound_dialog
@@ -216,7 +222,7 @@ fn activate(
         }
         SoundButton::Stop => {
             audio.stop_sound_selection(now);
-            persistence.options_profile.in_game_music = false;
+            settings.choose_in_game_music(false);
         }
     }
 }
@@ -237,22 +243,11 @@ pub(crate) fn poll_scroll_repeat(
 /// Options owner, which the theme player reads.
 fn toggle_score_option(
     theme: &mut ThemeRuntime,
-    options_profile: &mut RetailOptionsProfile,
+    settings: &mut RetailOptionsProfile,
     shuffle: bool,
 ) {
-    let p = options_profile;
-    if shuffle {
-        p.is_score_shuffle = !p.is_score_shuffle;
-        if p.is_score_shuffle {
-            p.is_score_repeat = false;
-        }
-    } else {
-        p.is_score_repeat = !p.is_score_repeat;
-        if p.is_score_repeat {
-            p.is_score_shuffle = false;
-        }
-    }
-    theme.set_score_options(p.is_score_repeat, p.is_score_shuffle);
+    let (repeat, shuffle) = settings.toggle_score_option(shuffle);
+    theme.set_score_options(repeat, shuffle);
 }
 
 /// SoundState::new built B8's controls.
@@ -264,8 +259,8 @@ fn nodes() -> vera20k_gui::NodeSpec {
 fn score_boxes(options_profile: &RetailOptionsProfile) -> [(SoundControl, bool); 2] {
     let profile = options_profile;
     [
-        (SoundControl::Shuffle, profile.is_score_shuffle),
-        (SoundControl::Repeat, profile.is_score_repeat),
+        (SoundControl::Shuffle, profile.is_score_shuffle()),
+        (SoundControl::Repeat, profile.is_score_repeat()),
     ]
 }
 
@@ -287,17 +282,17 @@ pub(crate) fn sync(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Option<SoundLayout> {
     let layout = super::dialog_page::layout(
         platform,
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
         SoundLayout::new,
     )?;
-    let boxes = score_boxes(&persistence.options_profile);
+    let boxes = score_boxes(settings);
     let sync = move |gui: &mut vera20k_gui::Gui, root| put_boxes(gui, root, boxes);
     DIALOG.sync(
         &mut match_state.match_presentation,
@@ -319,7 +314,8 @@ pub(super) fn pointer(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
     down: Option<bool>,
 ) {
@@ -328,12 +324,12 @@ pub(super) fn pointer(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
         SoundLayout::new,
     ) else {
         return;
     };
-    let boxes = score_boxes(&persistence.options_profile);
+    let boxes = score_boxes(settings);
     let sync = move |gui: &mut vera20k_gui::Gui, root| put_boxes(gui, root, boxes);
     let mut sounds = UiSounds::default();
     let events = DIALOG.route(
@@ -342,7 +338,7 @@ pub(super) fn pointer(
         frontend,
         match_state,
         &mut sounds,
-        persistence,
+        settings,
         down,
         nodes,
         |id| layout.rect(id),
@@ -359,13 +355,7 @@ pub(super) fn pointer(
     for event in events {
         if let Some((id, volume)) = sound::shell_sound_volume(&event) {
             let mut sounds = UiSounds::default();
-            apply_volume(
-                audio,
-                &mut sounds,
-                &mut persistence.options_profile,
-                channel(id),
-                volume,
-            );
+            apply_volume(audio, &mut sounds, settings, channel(id), volume);
             play_ui_sounds(
                 frontend,
                 match_state,
@@ -388,15 +378,12 @@ pub(super) fn pointer(
                 strings,
                 audio,
                 persistence,
+                settings,
                 startup,
                 button,
             ),
-            Some(SoundControl::Shuffle) => {
-                toggle_score_option(&mut audio.theme, &mut persistence.options_profile, true)
-            }
-            Some(SoundControl::Repeat) => {
-                toggle_score_option(&mut audio.theme, &mut persistence.options_profile, false)
-            }
+            Some(SoundControl::Shuffle) => toggle_score_option(&mut audio.theme, settings, true),
+            Some(SoundControl::Repeat) => toggle_score_option(&mut audio.theme, settings, false),
             _ => {}
         }
     }

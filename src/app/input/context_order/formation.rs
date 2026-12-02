@@ -8,7 +8,7 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::input::commands::preferred_local_owner;
 use crate::app::input::dispatch::selected_stable_ids_in_order;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
@@ -103,7 +103,7 @@ pub(crate) fn queue_formation_line(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     path: &crate::app::input::formation_line::FormationPath,
 ) -> bool {
     let order_mode = match_state.input.queued_order_mode;
@@ -195,7 +195,7 @@ pub(crate) fn queue_formation_line(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         queued,
         current_objects.first().copied(),
         false,
@@ -224,7 +224,7 @@ pub(crate) fn toggle_formation_lock(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     let current_objects = selected_stable_ids_in_order(
         match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
@@ -262,7 +262,7 @@ pub(crate) fn toggle_formation_lock(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         locked,
         units.len(),
     );

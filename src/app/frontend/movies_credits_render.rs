@@ -16,7 +16,7 @@ use crate::app::frontend::skirmish_shell_render::gui_paint::{
 };
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
@@ -78,21 +78,16 @@ pub(crate) fn render_movie_list(
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<bool> {
-    if !family_art_ready(
-        renderer,
-        frontend,
-        process_assets,
-        &persistence.options_profile,
-    ) {
+    if !family_art_ready(renderer, frontend, process_assets, settings) {
         return Ok(false);
     }
     let layout = crate::app::frontend::shell_layout::movie_list_layout(
         &renderer.gpu,
-        persistence.options_profile.wide_main_menu,
+        settings.wide_main_menu(),
     );
     let (page, dialog) = (&layout.page, MOVIE_LIST_DIALOG);
     let rect_of = |id| layout.rect_of(id);
@@ -193,7 +188,7 @@ pub(crate) fn render_movie_list(
         frontend,
         match_state,
         strings,
-        persistence,
+        settings,
         encoder,
         destination,
         frame,

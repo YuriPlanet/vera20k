@@ -10,7 +10,7 @@ use crate::app::frontend::fullscreen_movie::{FullscreenMovie, MovieReturn};
 use crate::app::frontend::state::FrontendState;
 use crate::app::lan_service::CampaignControlSend;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
@@ -257,7 +257,7 @@ pub(crate) fn service(state: &mut AppState, wall_ms: u64) {
                 &state.process_assets,
                 &state.strings,
                 &mut state.audio,
-                &state.persistence,
+                &state.settings,
                 ScenarioPauseInput::Pause,
             );
         }
@@ -290,7 +290,7 @@ pub(crate) fn service(state: &mut AppState, wall_ms: u64) {
                 &state.process_assets,
                 &state.strings,
                 &mut state.audio,
-                &state.persistence,
+                &state.settings,
                 wall_ms,
             );
         }
@@ -330,7 +330,7 @@ fn play_next_clip(state: &mut AppState) {
             // supplied by the synchronized scenario services instead.
             crate::app::radar_movie::enqueue(
                 &mut state.match_state,
-                &mut state.persistence.options_profile,
+                &mut state.settings,
                 &state.process_assets,
                 &state.renderer,
                 index,
@@ -392,7 +392,7 @@ fn finish_or_wait(state: &mut AppState, chrono: bool, wall_ms: u64) {
             &mut state.frontend,
             &state.process_assets,
             &state.strings,
-            &state.persistence.options_profile,
+            &state.settings,
             crate::i18n::tr("VERA:CampaignNarrativeTimeout"),
         );
         return;
@@ -449,7 +449,7 @@ fn finish_or_wait(state: &mut AppState, chrono: bool, wall_ms: u64) {
                 &state.process_assets,
                 &state.strings,
                 &mut state.audio,
-                &state.persistence,
+                &state.settings,
                 wall_ms,
             ),
             HostRelease::Send => {
@@ -485,7 +485,7 @@ fn finish_or_wait(state: &mut AppState, chrono: bool, wall_ms: u64) {
                             &state.process_assets,
                             &state.strings,
                             &mut state.audio,
-                            &state.persistence,
+                            &state.settings,
                             wall_ms,
                         );
                     }
@@ -502,7 +502,7 @@ fn finish_or_wait(state: &mut AppState, chrono: bool, wall_ms: u64) {
             &state.process_assets,
             &state.strings,
             &mut state.audio,
-            &state.persistence,
+            &state.settings,
             wall_ms,
         );
     }
@@ -517,7 +517,7 @@ fn release(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     wall_ms: u64,
 ) {
     let sync = &mut match_state.match_presentation.narrative_sync;
@@ -540,7 +540,7 @@ fn release(
             process_assets,
             strings,
             audio,
-            persistence,
+            settings,
             ScenarioPauseInput::Resume,
         );
     }
@@ -554,7 +554,7 @@ fn release(
             process_assets,
             strings,
             audio,
-            persistence,
+            settings,
             ScenarioPauseInput::ExpireTimedPause,
         );
     }

@@ -125,7 +125,7 @@ fn apply(state: &mut AppState, effects: Vec<WolLobbyEffect>) {
             WolLobbyEffect::CardCountry(row) => super::player_card::country_picked(
                 &mut state.frontend,
                 state.platform.game_config(),
-                &mut state.persistence.options_profile,
+                &mut state.settings,
                 row,
             ),
             WolLobbyEffect::CardDismissed => {

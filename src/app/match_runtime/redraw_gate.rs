@@ -65,7 +65,7 @@ fn screen_picture_interval(
     draw_work: Duration,
     monitor_rate: impl FnOnce() -> Option<u32>,
 ) -> Duration {
-    if !profile.high_refresh_rate_in_battle && !(profile.vsync && scrolling) {
+    if !profile.high_refresh_rate_in_battle() && !(profile.vsync() && scrolling) {
         return PICTURE_INTERVAL;
     }
     let Some(millihertz) = monitor_rate().filter(|rate| (30_000..=1_000_000).contains(rate)) else {
@@ -75,7 +75,7 @@ fn screen_picture_interval(
     if draw_work > refresh / 2 {
         // FIFO already limits slow displays. A software-paced fallback must
         // also stay within the monitor's refresh rate.
-        return if profile.vsync {
+        return if profile.vsync() {
             PICTURE_INTERVAL
         } else {
             PICTURE_INTERVAL.max(refresh)
@@ -83,7 +83,7 @@ fn screen_picture_interval(
     }
     // FIFO waits for the screen. Admit the draw slightly early to avoid
     // missing a refresh. Without VSync the software deadline sets the pace.
-    if profile.vsync {
+    if profile.vsync() {
         refresh - refresh / 16
     } else {
         refresh
@@ -135,6 +135,7 @@ pub(crate) fn still_frame(
     frontend: &FrontendState,
     match_state: &MatchState,
     persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     capture: bool,
     shake_px: Option<[i32; 2]>,
     clock: PictureClock,
@@ -144,7 +145,7 @@ pub(crate) fn still_frame(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
     );
     let presentation = &match_state.match_presentation;
     let input = &match_state.input;
@@ -217,7 +218,7 @@ pub(crate) fn still_frame(
                 // Ares' FPS counter line shows each new sample's average.
                 || (presentation.ares_fps_counter
                     && crate::app::state::active_rules(frontend, match_state).is_some_and(crate::rules::ruleset::RuleSet::ares))
-                || (crate::app::state::use_software_cursor(platform, renderer, frontend, match_state, persistence) && input.software_cursor_step_due())
+                || (crate::app::state::use_software_cursor(platform, renderer, frontend, match_state, settings) && input.software_cursor_step_due())
                 || crate::app::presentation::super_timers::blink_due(diag, match_state);
             (!moving).then(|| StillFrame::Battlefield {
                 revision,
@@ -258,7 +259,7 @@ pub(crate) fn draw_limits(
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
-    persistence: &crate::app::persistence::PersistenceState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     status_step: bool,
 ) -> DrawLimits {
     let (_, page) = crate::app::input::precedence::presented(
@@ -266,11 +267,11 @@ pub(crate) fn draw_limits(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
     );
     let picture_interval = if page == ScreenPage::Battlefield && !platform.capture.running() {
         screen_picture_interval(
-            &persistence.options_profile,
+            settings,
             crate::app::input::camera::scrolling(&match_state.input),
             platform.frame_pacer.draw_work(),
             || platform.window.current_monitor()?.refresh_rate_millihertz(),
@@ -679,6 +680,7 @@ impl RedrawGate {
 #[cfg(all(test, tests_app_match))]
 mod tests {
     use super::*;
+    use crate::ui::main_menu_dialogs::options::LauncherCheckboxId;
 
     const LIMITS: DrawLimits = DrawLimits {
         picture: Duration::from_millis(16),
@@ -909,16 +911,14 @@ mod tests {
 
     #[test]
     fn high_refresh_paces_a_parked_battlefield_with_either_vsync_setting() {
-        let mut profile = RetailOptionsProfile {
-            high_refresh_rate_in_battle: true,
-            ..Default::default()
-        };
+        let mut profile = RetailOptionsProfile::default();
+        profile.tick_box(LauncherCheckboxId::HighRefreshRateInBattle, true);
         let refresh = Duration::from_millis(10);
         let parked = |profile: &RetailOptionsProfile, draw| {
             screen_picture_interval(profile, false, draw, || Some(100_000))
         };
         assert_eq!(parked(&profile, refresh / 2), refresh - refresh / 16);
-        profile.vsync = false;
+        profile.tick_box(LauncherCheckboxId::VSync, false);
         assert_eq!(parked(&profile, refresh / 2), refresh);
         assert_eq!(
             parked(&profile, refresh / 2 + Duration::from_nanos(1)),

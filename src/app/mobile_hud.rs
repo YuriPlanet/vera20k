@@ -378,7 +378,8 @@ fn apply(state: &mut AppState, command: Command) {
                     &state.process_assets,
                     &mut state.strings,
                     &mut state.audio,
-                    &mut state.persistence,
+                    &state.persistence,
+                    &mut state.settings,
                     &state.startup,
                     bar,
                     false,
@@ -421,7 +422,7 @@ fn apply(state: &mut AppState, command: Command) {
                 &mut state.match_state,
                 &state.strings,
                 &mut sounds,
-                &state.persistence,
+                &state.settings,
             );
             play_ui_sounds(
                 &state.frontend,
@@ -481,7 +482,8 @@ fn sidebar(state: &mut AppState, action: SidebarAction) {
         &state.process_assets,
         &state.strings,
         &mut state.audio,
-        &mut state.persistence,
+        &state.persistence,
+        &mut state.settings,
         &state.startup,
         action,
     );
@@ -530,7 +532,7 @@ fn select_type(state: &mut AppState, type_name: &str) {
         &mut state.match_state,
         &state.strings,
         &mut sounds,
-        &state.persistence,
+        &state.settings,
         keep,
         false,
     );
@@ -554,7 +556,7 @@ fn select(state: &mut AppState, ids: Vec<u64>) {
         &mut state.match_state,
         &state.strings,
         &mut sounds,
-        &state.persistence,
+        &state.settings,
         ids,
         false,
     );
@@ -677,7 +679,7 @@ fn building_order(state: &mut AppState, action: &str) {
         &mut state.match_state,
         &state.strings,
         &mut sounds,
-        &state.persistence,
+        &state.settings,
         &owner,
         payload,
     );
@@ -708,7 +710,7 @@ fn keep_modes(state: &mut AppState) {
             &state.renderer,
             &state.frontend.screen,
             &state.match_state.match_presentation,
-            &state.persistence,
+            &state.settings,
         );
         let input = &mut state.match_state.input;
         input.cursor_x = x as f32 + w as f32 / 2.0;
@@ -884,7 +886,7 @@ pub(crate) fn radar_fraction(state: &AppState) -> Option<[f32; 4]> {
     let view = presentation.sidebar_projection.view()?;
     let frame = crate::app::state::sidebar_frame(
         &state.platform,
-        &state.persistence,
+        &state.settings,
         &state.renderer,
         &state.frontend.screen,
         spec,

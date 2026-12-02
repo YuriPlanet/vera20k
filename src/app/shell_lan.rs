@@ -243,12 +243,12 @@ impl App {
         process_assets: &mut ProcessAssets,
         strings: &Strings,
         sfx_player: &mut Option<SfxPlayer>,
-        options_profile: &mut crate::app::persistence::options_profile::RetailOptionsProfile,
+        settings: &mut crate::app::persistence::options_profile::RetailOptionsProfile,
         random: &crate::app::process_random::ProcessRandom,
     ) {
         crate::app::shell_main_menu::clear_typed_codes_for_network_session(
             &mut frontend.main_menu_shell_state,
-            options_profile,
+            settings,
         );
         if !Self::prepare_multiplayer_settings(
             frontend,
@@ -259,8 +259,7 @@ impl App {
         ) {
             return;
         }
-        if !Self::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, options_profile)
-        {
+        if !Self::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, settings) {
             return;
         }
         match_state
@@ -324,7 +323,7 @@ impl App {
             &mut state.process_assets,
             &state.strings,
             &mut state.audio.sfx_player,
-            &mut state.persistence.options_profile,
+            &mut state.settings,
             &state.random,
         );
         if state.frontend.lan.is_none() {

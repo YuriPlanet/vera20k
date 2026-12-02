@@ -176,18 +176,12 @@ impl WolCapture {
         options_checkbox(state, MUSIC)?;
         ensure!(
             state.frontend.wol_preferences.lobby_music == 0
-                && state
-                    .persistence
-                    .options_profile
-                    .wol_preferences
-                    .lobby_music
-                    == 0
+                && state.settings.wol_preferences().lobby_music == 0
                 && state.audio.theme.saved_slots()[1] == crate::audio::theme::THEME_HOLD,
             "Play Music did not apply in place"
         );
         if state.audio.launcher_audio_available() {
-            let mut expected =
-                crate::app::input::sound::volume_positions(&state.persistence.options_profile);
+            let mut expected = crate::app::input::sound::volume_positions(&state.settings);
             for (index, id) in SHELL_SOUND_SLIDERS.into_iter().enumerate() {
                 let rail = layout.rect(id).context("volume trackbar")?;
                 let base = layout.page.scale.base_rect(rail);
@@ -203,8 +197,7 @@ impl WolCapture {
                 welcome_click(state, press);
                 expected[index] = if index == 1 { 10 } else { 0 };
                 ensure!(
-                    crate::app::input::sound::volume_positions(&state.persistence.options_profile)
-                        == expected
+                    crate::app::input::sound::volume_positions(&state.settings) == expected
                         && options::sound_positions(&state.frontend) == Some(expected),
                     "volume {id:#x} did not update the corresponding channel in place"
                 );
@@ -238,7 +231,7 @@ impl WolCapture {
             crate::app::shell_wol::options::shown(&state.frontend).map(|(_, chat)| chat);
         ensure!(
             translate == Some(translated_lobby_only())
-                && state.persistence.options_profile.chat_translation == translated_lobby_only()
+                && state.settings.chat_translation() == translated_lobby_only()
                 && options::translate_popup(&state.frontend).is_none(),
             "the clicks did not pick the settings: {translate:?}"
         );
@@ -282,7 +275,7 @@ impl WolCapture {
 
     /// The lobby returns and Options opens again with the live settings.
     pub(super) fn translation_saved(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
-        let chat = state.persistence.options_profile.chat_translation;
+        let chat = state.settings.chat_translation();
         ensure!(
             chat == translated_lobby_only(),
             "Previous did not keep the settings: {chat:?}"
@@ -377,7 +370,7 @@ impl WolCapture {
         if self.target == WolTarget::OptionsCancel {
             ensure!(
                 live == before
-                    && state.persistence.options_profile.wol_preferences == before
+                    && state.settings.wol_preferences() == before
                     && read_settings(state.platform.game_config())? == bytes,
                 "Cancel changed the preferences"
             );
@@ -391,7 +384,7 @@ impl WolCapture {
             ..WolPreferences::default()
         };
         ensure!(
-            live == expected && state.persistence.options_profile.wol_preferences == expected,
+            live == expected && state.settings.wol_preferences() == expected,
             "OK did not commit the staged values: {live:?}"
         );
         let saved = read_settings(state.platform.game_config())?.context("VERA.INI after OK")?;
@@ -451,8 +444,7 @@ impl WolCapture {
 
     /// `0xD6` shown and settled over the hidden `0x2BC`.
     pub(super) fn sound_settled(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
-        let positions =
-            crate::app::input::sound::volume_positions(&state.persistence.options_profile);
+        let positions = crate::app::input::sound::volume_positions(&state.settings);
         let shown = crate::app::shell_wol::options::sound_positions(&state.frontend);
         ensure!(shown == Some(positions), "0xD6 init positions differ");
         // A press on the music rail near its left end jumps once.

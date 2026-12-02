@@ -719,7 +719,7 @@ impl App {
                 SpawnTransport::Direct(_) => progress.mode = ExternalLaunchMode::Direct,
             }
         }
-        state.persistence.options_profile.game_speed = request.game_speed;
+        state.settings.choose_game_speed(request.game_speed);
         Self::destroy_current_shell_dialog(&mut state.frontend);
         state.frontend.shell_first_paint_slide = None;
         let mut clock = SpawnSeedClock { seed: request.seed };
@@ -746,7 +746,7 @@ impl App {
                 let side = campaign.side;
                 let campaign_id = campaign.campaign_id;
                 let startup = campaign.prepare_startup(catalog, request.game_speed, &mut clock)?;
-                state.persistence.options_profile.difficulty = startup.difficulty();
+                state.settings.choose_difficulty(startup.difficulty());
                 state.frontend.shell_route = crate::app::shell_route::ShellRoute::MainMenu;
                 log::info!(
                     "CnCNet campaign: scenario={}, side={}, difficulty={}, client_campaign_id={}",
@@ -1112,7 +1112,8 @@ impl App {
                     &state.process_assets,
                     &state.strings,
                     &mut state.audio,
-                    &mut state.persistence,
+                    &state.persistence,
+                    &mut state.settings,
                     &state.startup,
                     crate::ui::pause_menu::InGameMenuState::AbortConfirm,
                 );
@@ -1131,7 +1132,8 @@ impl App {
                             &state.process_assets,
                             &state.strings,
                             &mut state.audio,
-                            &mut state.persistence,
+                            &state.persistence,
+                            &mut state.settings,
                             &state.startup,
                             AbortButton::Leave,
                         );
@@ -1147,7 +1149,8 @@ impl App {
                             &state.process_assets,
                             &state.strings,
                             &mut state.audio,
-                            &mut state.persistence,
+                            &state.persistence,
+                            &mut state.settings,
                             &state.startup,
                             AbortButton::Secondary,
                         );
@@ -1164,7 +1167,8 @@ impl App {
                             &state.process_assets,
                             &state.strings,
                             &mut state.audio,
-                            &mut state.persistence,
+                            &state.persistence,
+                            &mut state.settings,
                             &state.startup,
                             crate::ui::pause_menu::InGameMenuState::Closed,
                         );

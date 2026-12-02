@@ -14,6 +14,7 @@ use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -50,7 +51,8 @@ pub(crate) fn open(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
 ) {
     if frontend.multiplayer_shell_runtime.lan_observer() {
@@ -64,6 +66,7 @@ pub(crate) fn open(
             strings,
             audio,
             persistence,
+            settings,
             startup,
             ModalOutcome::LeaveMatch { destruct: false },
         );
@@ -87,6 +90,7 @@ pub(crate) fn open(
         strings,
         audio,
         persistence,
+        settings,
         startup,
         if finished {
             InGameMenuState::Closed
@@ -163,7 +167,8 @@ pub(super) fn pointer(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
     down: Option<bool>,
 ) {
@@ -195,6 +200,7 @@ pub(super) fn pointer(
                 strings,
                 audio,
                 persistence,
+                settings,
                 startup,
                 SurrenderButton::Ok,
             ),
@@ -208,6 +214,7 @@ pub(super) fn pointer(
                 strings,
                 audio,
                 persistence,
+                settings,
                 startup,
                 SurrenderButton::Cancel,
             ),
@@ -232,7 +239,8 @@ pub(crate) fn key(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
 ) {
     activate(
@@ -245,6 +253,7 @@ pub(crate) fn key(
         strings,
         audio,
         persistence,
+        settings,
         startup,
         SurrenderButton::Cancel,
     );
@@ -261,7 +270,8 @@ fn activate(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
     button: SurrenderButton,
 ) {
@@ -275,6 +285,7 @@ fn activate(
         strings,
         audio,
         persistence,
+        settings,
         startup,
         match button {
             SurrenderButton::Ok => ModalOutcome::LeaveMatch { destruct: true },

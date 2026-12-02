@@ -314,6 +314,7 @@ impl RestartCapture {
                 &state.frontend.screen,
                 &mut state.match_state,
                 &state.persistence,
+                &state.settings,
                 &state.audio,
                 &state.diag,
                 &state.process_assets,
@@ -496,7 +497,7 @@ impl RestartCapture {
         .context("no sidebar view")?;
         let rect = crate::app::state::sidebar_frame(
             &state.platform,
-            &state.persistence,
+            &state.settings,
             &state.renderer,
             &state.frontend.screen,
             &state.match_state.match_presentation.sidebar_layout_spec,
@@ -722,7 +723,7 @@ impl RestartCapture {
                         &state.renderer,
                         &state.frontend,
                         &state.match_state,
-                        &state.persistence,
+                        &state.settings,
                     )
                     .context("B5 layout")?;
                     let rect = layout
@@ -1062,7 +1063,7 @@ impl RestartCapture {
                         &state.renderer,
                         &state.frontend,
                         &state.match_state,
-                        &state.persistence,
+                        &state.settings,
                     ))?
                 {
                     ensure!(
@@ -1124,6 +1125,7 @@ impl RestartCapture {
                             &state.frontend.screen,
                             &mut state.match_state,
                             &state.persistence,
+                            &state.settings,
                             &state.audio,
                             &state.diag,
                             &state.process_assets,
@@ -1172,7 +1174,7 @@ impl RestartCapture {
                             );
                         }
                         self.opening_view = Some(
-                            json!({"incoming_global0":true,"bookmarks":views.saved_cells(),"tactical_view":crate::app::input::camera::saved_tactical_view(&state.platform, &state.renderer, &state.frontend.screen, &state.match_state, &state.persistence)}),
+                            json!({"incoming_global0":true,"bookmarks":views.saved_cells(),"tactical_view":crate::app::input::camera::saved_tactical_view(&state.platform, &state.renderer, &state.frontend.screen, &state.match_state, &state.settings)}),
                         );
                     }
                     if self.target == RestartTarget::InheritedTimerVictory {
@@ -1269,7 +1271,7 @@ impl RestartCapture {
         renderer: &RendererState,
         frontend: &FrontendState,
         match_state: &MatchState,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
     ) -> Result<bool> {
         Ok(match self.target {
             RestartTarget::AbortShown => {
@@ -1281,7 +1283,7 @@ impl RestartCapture {
                         renderer,
                         frontend,
                         match_state,
-                        persistence,
+                        settings,
                     )
                     .is_some_and(|layout| layout.secondary.is_some())
             }

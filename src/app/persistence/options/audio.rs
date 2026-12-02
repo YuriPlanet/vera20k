@@ -19,14 +19,14 @@ pub(crate) enum AudioVolume {
 pub(crate) fn apply_volume(
     audio: &mut AppAudioRuntime,
     sounds: &mut UiSounds,
-    profile: &mut RetailOptionsProfile,
+    settings: &mut RetailOptionsProfile,
     channel: AudioVolume,
     volume: f32,
 ) {
     if !audio.launcher_audio_available() {
         return;
     }
-    set_volume(audio, profile, channel, volume);
+    set_volume(audio, settings, channel, volume);
     let beep = match channel {
         AudioVolume::Score => None,
         AudioVolume::Sound => Some(1.0),
@@ -40,23 +40,15 @@ pub(crate) fn apply_volume(
 /// Store a channel's volume in the profile, then set its output from it.
 pub(crate) fn set_volume(
     audio: &mut AppAudioRuntime,
-    profile: &mut RetailOptionsProfile,
+    settings: &mut RetailOptionsProfile,
     channel: AudioVolume,
     volume: f32,
 ) {
+    let stored = settings.store_volume(channel, volume);
     match channel {
-        AudioVolume::Score => {
-            profile.set_score_volume(f64::from(volume));
-            // The preceding store owns the upper-only clamp for both consumers.
-            audio.set_score_volume(profile.score_volume);
-        }
-        AudioVolume::Sound => {
-            profile.sound_volume = volume;
-            audio.set_sound_volume(f64::from(volume));
-        }
-        AudioVolume::Voice => {
-            profile.voice_volume = volume;
-            audio.set_voice_volume(f64::from(volume));
-        }
+        // The preceding store owns the upper-only clamp for both consumers.
+        AudioVolume::Score => audio.set_score_volume(stored),
+        AudioVolume::Sound => audio.set_sound_volume(f64::from(stored)),
+        AudioVolume::Voice => audio.set_voice_volume(f64::from(stored)),
     }
 }

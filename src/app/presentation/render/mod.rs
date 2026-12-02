@@ -23,7 +23,7 @@
 use crate::app::diagnostics::performance_overlay::PerformanceOverlay;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 
@@ -369,7 +369,7 @@ pub(crate) fn render_game(
     // from here on (this frame's first draws included) also make their 2x
     // picture once the camera has zoomed in during this run, so they show at
     // once when it zooms in again.
-    let hd_art_on = crate::app::state::hd_art_on(&state.persistence).0;
+    let hd_art_on = crate::app::state::hd_art_on(&state.settings).0;
     // The camera's zoom: the wheel's times the Options zoom's.
     let zooms_in = state.match_state.input.zoom_level
         * state.renderer.frame_scale(&state.frontend.screen)
@@ -381,7 +381,7 @@ pub(crate) fn render_game(
         state.match_state.input.zoom_target = zoom;
     } else if state.renderer.hd_art_zoom.take_first_frame_ease()
         && hd_art_on
-        && state.persistence.options_profile.mouse_wheel_zoom
+        && state.settings.mouse_wheel_zoom()
         && state.match_state.input.zoom_target < crate::render::hd_switch::EASE_BELOW
     {
         // A match's first frame with HD art on starts zoomed in, so the HD
@@ -391,7 +391,7 @@ pub(crate) fn render_game(
             &state.renderer,
             &state.frontend.screen,
             &mut state.match_state,
-            &state.persistence,
+            &state.settings,
             crate::render::hd_switch::DEFAULT_ZOOM,
         );
     }
@@ -406,7 +406,7 @@ pub(crate) fn render_game(
         &state.platform,
         &state.renderer,
         &mut state.match_state,
-        &state.persistence,
+        &state.settings,
         sw,
         sh,
     );
@@ -439,7 +439,7 @@ pub(crate) fn render_game(
         &mut state.renderer,
         &state.frontend.screen,
         &state.match_state,
-        &state.persistence,
+        &state.settings,
     );
 
     let local_owner = preferred_local_owner_name(&state.match_state);
@@ -546,7 +546,7 @@ pub(crate) fn render_game(
         &mut state.match_state,
         &state.process_assets,
         &state.strings,
-        &state.persistence,
+        &state.settings,
         vsw,
         vsh,
         bracket_palette,
@@ -688,7 +688,7 @@ pub(crate) fn render_game(
         &state.renderer,
         &state.frontend,
         &mut state.match_state,
-        &state.persistence,
+        &state.settings,
         &local_owner,
     );
     let ui = build_instances::build_ui_instances(
@@ -697,7 +697,7 @@ pub(crate) fn render_game(
         &state.frontend,
         &mut state.match_state,
         &state.process_assets,
-        &state.persistence,
+        &state.settings,
         clock_ms as u32,
         &cursor_targets,
     );
@@ -710,7 +710,7 @@ pub(crate) fn render_game(
         &state.renderer,
         &state.frontend,
         &mut state.match_state,
-        &state.persistence,
+        &state.settings,
     );
     let sidebar = build_instances::build_sidebar_instances(
         &state.platform,
@@ -718,7 +718,7 @@ pub(crate) fn render_game(
         &state.frontend,
         &mut state.match_state,
         &state.strings,
-        &state.persistence,
+        &state.settings,
     );
     let after_sidebar = render_started.map(|_| Instant::now());
 
@@ -769,7 +769,7 @@ pub(crate) fn render_game(
     // size.
     let sidebar_frame = crate::app::state::sidebar_frame(
         &state.platform,
-        &state.persistence,
+        &state.settings,
         &state.renderer,
         &state.frontend.screen,
         &state.match_state.match_presentation.sidebar_layout_spec,
@@ -806,7 +806,7 @@ pub(crate) fn render_game(
         &state.renderer,
         &state.frontend.screen,
         &state.match_state,
-        &state.persistence,
+        &state.settings,
     );
     let armed_super_weapon = state
         .match_state
@@ -1058,7 +1058,7 @@ pub(crate) fn render_game(
         &state.renderer,
         &state.frontend.screen,
         &state.match_state,
-        &state.persistence,
+        &state.settings,
     );
     state.renderer.terrain_draw_renderer.prepare_ion_blasts(
         state.renderer.gpu.device(),
@@ -1076,7 +1076,7 @@ pub(crate) fn render_game(
         &mut state.match_state,
         &state.process_assets,
         &state.strings,
-        &state.persistence,
+        &state.settings,
         encoder,
         &composition_view,
         &draw_passes::DrawPassData {
@@ -1170,14 +1170,14 @@ fn update_native_z_origin(
     renderer: &mut RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     let (_, y, width, height) = crate::app::input::camera::tactical_viewport_px(
         platform,
         renderer,
         screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     let zoom = match_state.input.zoom_level;
     let origin_y = (y as f32 / zoom).floor();
@@ -1218,7 +1218,7 @@ pub(crate) fn tactical_surface_line_viewport(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> crate::render::surface_line::SurfaceLineViewport {
     let z = match_state.input.zoom_level;
     let (x, y, w, h) = crate::app::input::camera::tactical_viewport_px(
@@ -1226,7 +1226,7 @@ pub(crate) fn tactical_surface_line_viewport(
         renderer,
         screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     let clip = [x, y, w, h].map(|v| (v as f32 / z) as i32);
     crate::render::surface_line::SurfaceLineViewport {
@@ -1321,7 +1321,7 @@ fn upload_to_gpu(
             &state.frontend.screen,
             &state.match_state,
             &state.strings,
-            &state.persistence,
+            &state.settings,
             kind,
             &mut banner_huds,
         ),
@@ -1357,7 +1357,7 @@ fn upload_to_gpu(
             &state.frontend,
             &state.match_state,
             &state.strings,
-            &state.persistence,
+            &state.settings,
             &mut edit_hud,
         );
         state.match_state.match_presentation.layout_edit_hud = edit_hud;
@@ -1376,7 +1376,7 @@ fn upload_to_gpu(
         &state.frontend,
         &mut state.match_state,
         &state.strings,
-        &state.persistence,
+        &state.settings,
     );
     let mut timer_hud = std::mem::take(&mut state.match_state.match_presentation.super_timer_hud);
     let (mut super_timer_fill, mut super_timer_text) =
@@ -1385,7 +1385,7 @@ fn upload_to_gpu(
             &state.renderer,
             &state.frontend.screen,
             &state.match_state,
-            &state.persistence,
+            &state.settings,
             &mut timer_hud,
         );
     state.match_state.match_presentation.super_timer_hud = timer_hud;
@@ -1398,7 +1398,7 @@ fn upload_to_gpu(
             &state.frontend,
             &state.match_state,
             &state.strings,
-            &state.persistence,
+            &state.settings,
         );
         super_timer_fill.extend(boxes);
         super_timer_text.extend(texts);
@@ -1417,7 +1417,7 @@ fn upload_to_gpu(
             &state.frontend,
             &state.match_state,
             &state.strings,
-            &state.persistence,
+            &state.settings,
         );
         let layout_parts = &mut state.match_state.match_presentation.added_part_huds.field;
         layout_parts.draw(
@@ -1440,7 +1440,7 @@ fn upload_to_gpu(
         &state.renderer,
         &state.frontend.screen,
         &state.match_state,
-        &state.persistence,
+        &state.settings,
     );
     state.renderer.bit_font.set_raster(frame_raster);
     // The client modules' panels and the map's overlay (`ui.wasm`, map
@@ -1487,7 +1487,7 @@ fn upload_to_gpu(
             &state.diag,
             &state.frontend,
             &state.match_state,
-            &state.persistence,
+            &state.settings,
         );
 
     // Ares DisplayCredits' labels draw when Ares plays, the answer under
@@ -1504,7 +1504,7 @@ fn upload_to_gpu(
                 &state.renderer,
                 &state.frontend.screen,
                 &state.match_state.match_presentation,
-                &state.persistence,
+                &state.settings,
             );
             presentation.flying_credits.borrow().build_instances(
                 &state.renderer.bit_font,
@@ -1529,7 +1529,7 @@ fn upload_to_gpu(
             &state.renderer,
             &state.frontend.screen,
             &state.match_state,
-            &state.persistence
+            &state.settings
         ),
         crate::app::presentation::sidebar_surface::ColumnText::Surface(Some(_))
     ) {

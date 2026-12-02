@@ -1150,9 +1150,9 @@ pub(super) fn options_screen(
     gpu: &GpuContext,
     options_profile: &RetailOptionsProfile,
 ) -> (i32, i32) {
-    let profile = options_profile;
-    if profile.screen_width > 0 && profile.screen_height > 0 {
-        (profile.screen_width, profile.screen_height)
+    let (width, height) = options_profile.screen_size();
+    if width > 0 && height > 0 {
+        (width, height)
     } else {
         let (w, h) = shell_layout::shell_screen_size(gpu);
         (w as i32, h as i32)
@@ -1319,7 +1319,7 @@ pub(crate) fn open(state: &mut AppState, postmatch: bool) {
         &state.renderer,
         &mut state.frontend,
         &state.process_assets,
-        &state.persistence.options_profile,
+        &state.settings,
     );
     super::leaf::open_art(
         &mut state.frontend,
@@ -2088,7 +2088,7 @@ fn join_picked_lobby(state: &mut AppState, skip_full: bool, entry: bool) -> bool
         &state.process_assets,
         &state.strings,
         &state.renderer,
-        &state.persistence.options_profile,
+        &state.settings,
         channel,
         LOBBY_KEY,
         false,
@@ -2363,7 +2363,7 @@ fn leave_finished(state: &mut AppState, left: bool) {
                     &state.process_assets,
                     &state.strings,
                     &state.renderer,
-                    &state.persistence.options_profile,
+                    &state.settings,
                     game,
                 );
             }
@@ -2710,7 +2710,7 @@ fn join_next_room(state: &mut AppState) -> Option<ClientStep> {
         &state.process_assets,
         &state.strings,
         &state.renderer,
-        &state.persistence.options_profile,
+        &state.settings,
         channel,
     )
 }
@@ -2895,7 +2895,7 @@ fn answer_resolution(
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
-    options_profile: &mut RetailOptionsProfile,
+    settings: &mut RetailOptionsProfile,
     channel: WolChannel,
     yes: bool,
 ) -> Option<ClientStep> {
@@ -2903,12 +2903,11 @@ fn answer_resolution(
     if yes {
         // OptionsClass::WriteToINI 0x5FAD10 with the limited size.
         let (width, height) = limited_screen(limit);
-        options_profile.screen_width = width;
-        options_profile.screen_height = height;
-        crate::app::persistence::options::persist_options_profile(platform, options_profile);
+        settings.accept_resolution_limit(width, height);
+        crate::app::persistence::options::persist_options_profile(platform, settings);
     }
     let window = &platform.window;
-    if limit < options_screen(&renderer.gpu, options_profile).0 {
+    if limit < options_screen(&renderer.gpu, settings).0 {
         join_failed_locally(
             frontend,
             window,
@@ -2916,7 +2915,7 @@ fn answer_resolution(
             process_assets,
             strings,
             renderer,
-            options_profile,
+            settings,
             true,
         );
         return None;
@@ -2929,7 +2928,7 @@ fn answer_resolution(
             process_assets,
             strings,
             renderer,
-            options_profile,
+            settings,
             channel,
         )
     } else {
@@ -2940,7 +2939,7 @@ fn answer_resolution(
             process_assets,
             strings,
             renderer,
-            options_profile,
+            settings,
             channel,
             "",
             true,
@@ -2972,7 +2971,7 @@ pub(crate) fn cancel_popup(state: &mut AppState) -> bool {
         &state.process_assets,
         &state.strings,
         &state.renderer,
-        &state.persistence.options_profile,
+        &state.settings,
         action,
     );
     if let Some(step) = step {
@@ -3352,7 +3351,7 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
             &mut state.frontend,
             &state.strings,
             &state.renderer,
-            &state.persistence.options_profile,
+            &state.settings,
         ),
         WolLobbyAction::Join => {
             let lobby = lobby(state.frontend.wol.as_ref())?;
@@ -3365,7 +3364,7 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
                 &state.process_assets,
                 &state.strings,
                 &state.renderer,
-                &state.persistence.options_profile,
+                &state.settings,
                 row,
                 show,
             );
@@ -3444,7 +3443,7 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
                     &state.process_assets,
                     &state.strings,
                     &state.renderer,
-                    &state.persistence.options_profile,
+                    &state.settings,
                     row,
                     false,
                 );
@@ -3495,7 +3494,7 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
                         &state.process_assets,
                         &state.strings,
                         &state.renderer,
-                        &state.persistence.options_profile,
+                        &state.settings,
                         &state.audio,
                     )
                 }),
@@ -3555,7 +3554,7 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
                 &state.process_assets,
                 &state.strings,
                 &state.renderer,
-                &state.persistence.options_profile,
+                &state.settings,
                 action,
             );
         }
@@ -3598,7 +3597,7 @@ pub(super) fn box_command(state: &mut AppState, answer: usize) -> Option<ClientS
                 &state.process_assets,
                 &state.strings,
                 &state.renderer,
-                &state.persistence.options_profile,
+                &state.settings,
             ),
             BoxThen::WatchFailed => {
                 if let Some(lobby) = lobby_mut(state.frontend.wol.as_mut()) {
@@ -3615,7 +3614,7 @@ pub(super) fn box_command(state: &mut AppState, answer: usize) -> Option<ClientS
                     &state.process_assets,
                     &state.strings,
                     &state.renderer,
-                    &mut state.persistence.options_profile,
+                    &mut state.settings,
                     channel,
                     answer == 0,
                 );
@@ -3670,7 +3669,7 @@ pub(super) fn box_command(state: &mut AppState, answer: usize) -> Option<ClientS
                 &state.process_assets,
                 &state.strings,
                 &state.renderer,
-                &state.persistence.options_profile,
+                &state.settings,
             );
         }
         _ if returning_to_room => room_not_returned(

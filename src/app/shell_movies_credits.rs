@@ -107,7 +107,7 @@ impl App {
         let rows = options_profile.unlocked_movies(MovieCatalog::for_launch());
         frontend.movie_list = Some(rows);
         Self::show_shell_page(frontend, ShellRoute::MovieList, MOVIE_LIST_DIALOG);
-        Self::movie_list_sync(gpu, frontend, options_profile.wide_main_menu);
+        Self::movie_list_sync(gpu, frontend, options_profile.wide_main_menu());
     }
 
     /// Binds the controller to the page and keeps its list `0x744`, the
@@ -231,8 +231,7 @@ impl App {
         // MovieFile__ResolveExtension (gamemd 0x005C0640, RA2 0x005A1BB0)
         // raises campaign movie progress before the existence check.
         state
-            .persistence
-            .options_profile
+            .settings
             .note_movie_played(MovieCatalog::for_launch(), stem);
         // 0x005BED61..0x005BED6A: outside a campaign world Play_Movie
         // returns right after that note, with no video, audio hold or suspend,
@@ -285,7 +284,7 @@ impl App {
         state.audio.set_movie_sounds_suspended(true, wall_ms);
         // The Bink soundtrack plays at VoiceVolume: BinkSetVolume(ftol(
         // VoiceVolume * 32768.0)) at `0x00432897` (32768 = unity gain).
-        let voice_volume = (state.persistence.options_profile.voice_volume).clamp(0.0, 1.0);
+        let voice_volume = (state.settings.voice_volume()).clamp(0.0, 1.0);
         // 0x006C99D0: the movie's cues, when it has any.
         let header = &surface.file().header;
         let subtitles =
@@ -306,7 +305,7 @@ impl App {
             subtitles,
             return_to,
             activity,
-            state.persistence.options_profile.movie_subtitle_outline,
+            state.settings.movie_subtitle_outline(),
         );
         state.frontend.fullscreen_movie = Some(movie);
         if running_scenario {
@@ -343,7 +342,7 @@ impl App {
         options_profile: &RetailOptionsProfile,
     ) -> Option<ClientStep> {
         let movie = fullscreen_movie.as_mut()?;
-        let voice_volume = (options_profile.voice_volume).clamp(0.0, 1.0);
+        let voice_volume = (options_profile.voice_volume()).clamp(0.0, 1.0);
         let ended = match movie.step(gpu, voice_volume) {
             Ok(ended) => ended,
             Err(err) => {
@@ -363,7 +362,7 @@ impl App {
     pub(super) fn advance_credits_roll(
         frontend: &mut FrontendState,
         audio: &mut AppAudioRuntime,
-        options_profile: &mut RetailOptionsProfile,
+        settings: &mut RetailOptionsProfile,
     ) -> Option<ClientStep> {
         let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
         let session = frontend.credits_roll.as_mut()?;
@@ -371,7 +370,7 @@ impl App {
             .roll
             .advance(crate::app::frontend::credits_roll::wall_bucket(now_ms));
         if session.roll.finished() {
-            return Self::finish_credits_roll(frontend, audio, options_profile);
+            return Self::finish_credits_roll(frontend, audio, settings);
         }
         None
     }
@@ -384,11 +383,9 @@ impl App {
                 state.platform.window.request_redraw();
             }
             MovieReturn::MoviesAndCredits => Self::open_movies_credits_page(&mut state.frontend),
-            MovieReturn::MovieList => Self::open_movie_list(
-                &state.renderer.gpu,
-                &mut state.frontend,
-                &state.persistence.options_profile,
-            ),
+            MovieReturn::MovieList => {
+                Self::open_movie_list(&state.renderer.gpu, &mut state.frontend, &state.settings)
+            }
             MovieReturn::CampaignStart(request) => {
                 crate::app::loading::pump::begin_loading(state, *request)
             }
@@ -411,7 +408,7 @@ impl App {
                 &mut state.frontend,
                 &state.process_assets,
                 &state.strings,
-                &state.persistence.options_profile,
+                &state.settings,
                 *defeat,
             ),
         }
@@ -461,11 +458,11 @@ impl App {
         // ThemeClass::Stop(0), then a silent ScoreVolume is lifted to 0.4 for
         // the CREDITS theme; the saved value is restored afterwards.
         state.audio.stop_theme();
-        let saved_score_volume = state.persistence.options_profile.score_volume;
+        let saved_score_volume = state.settings.score_volume();
         if saved_score_volume == 0.0 {
             crate::app::persistence::options::audio::set_volume(
                 &mut state.audio,
-                &mut state.persistence.options_profile,
+                &mut state.settings,
                 crate::app::persistence::options::audio::AudioVolume::Score,
                 CREDITS_SILENT_SCORE_VOLUME,
             );
@@ -501,13 +498,13 @@ impl App {
     pub(super) fn finish_credits_roll(
         frontend: &mut FrontendState,
         audio: &mut AppAudioRuntime,
-        options_profile: &mut RetailOptionsProfile,
+        settings: &mut RetailOptionsProfile,
     ) -> Option<ClientStep> {
         let session = frontend.credits_roll.take()?;
         audio.stop_theme();
         crate::app::persistence::options::audio::set_volume(
             audio,
-            options_profile,
+            settings,
             crate::app::persistence::options::audio::AudioVolume::Score,
             session.saved_score_volume,
         );

@@ -22,7 +22,7 @@ use crate::ui::sidebar::{self, ArtKey, SidebarPart, SidebarView};
 // Re-export instance builders so callers don't need to know about the split.
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 pub(crate) use crate::app::presentation::sidebar_build::{
     build_command_bar_instances, build_sidebar_cameo_instances, build_sidebar_chrome_instances,
 };
@@ -51,7 +51,7 @@ pub(crate) fn current_sidebar_layout(
     renderer: &RendererState,
     screen: &GameScreen,
     presentation: &MatchPresentationState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> sidebar::SidebarLayout {
     match current_sidebar_view(presentation) {
         Some(view) => view.layout,
@@ -59,7 +59,7 @@ pub(crate) fn current_sidebar_layout(
             presentation.sidebar_layout_spec,
             crate::app::state::sidebar_frame(
                 platform,
-                persistence,
+                settings,
                 renderer,
                 screen,
                 &presentation.sidebar_layout_spec,
@@ -185,7 +185,7 @@ pub(crate) fn refresh_sidebar_projection(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     refresh_projection(
         platform,
@@ -196,7 +196,7 @@ pub(crate) fn refresh_sidebar_projection(
         process_assets,
         strings,
         audio,
-        persistence,
+        settings,
         false,
     );
 }
@@ -213,7 +213,7 @@ pub(crate) fn republish_sidebar_projection(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     refresh_projection(
         platform,
@@ -224,7 +224,7 @@ pub(crate) fn republish_sidebar_projection(
         process_assets,
         strings,
         audio,
-        persistence,
+        settings,
         true,
     );
 }
@@ -237,7 +237,7 @@ pub(crate) fn sidebar_layout_spec(
     platform: &PlatformState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> crate::ui::sidebar::SidebarChromeLayoutSpec {
     let theme = current_sidebar_theme(frontend, match_state);
     // VERA-only: a map picture is taken with the original interface, whose
@@ -266,7 +266,7 @@ pub(crate) fn sidebar_layout_spec(
     let columns = if platform.capture.running() {
         2
     } else {
-        persistence.options_profile.sidebar_columns.count()
+        settings.sidebar_columns().count()
     };
     spec.apply_player_columns(columns);
     spec
@@ -315,13 +315,13 @@ fn added_grids(
     renderer: &RendererState,
     screen: &GameScreen,
     presentation: &MatchPresentationState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Vec<sidebar::AddedGrid> {
     use crate::ui::added_parts::{AddedKind, Holder};
     let spec = presentation.sidebar_layout_spec;
     let side = crate::app::state::sidebar_frame(
         platform,
-        persistence,
+        settings,
         renderer,
         screen,
         &presentation.sidebar_layout_spec,
@@ -402,7 +402,7 @@ fn refresh_projection(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     reuse_sim_inputs: bool,
 ) {
     refresh_radar_animation_source(
@@ -414,15 +414,15 @@ fn refresh_projection(
         process_assets,
         strings,
         audio,
-        persistence,
+        settings,
     );
-    let spec = sidebar_layout_spec(platform, frontend, match_state, persistence);
+    let spec = sidebar_layout_spec(platform, frontend, match_state, settings);
     match_state.match_presentation.sidebar_layout_spec = spec;
     refresh_added_parts(platform, frontend, match_state);
     // The sidebar lays out on its own surface (`ui::sidebar::SidebarFrame`).
     let sidebar_frame = crate::app::state::sidebar_frame(
         platform,
-        persistence,
+        settings,
         renderer,
         &frontend.screen,
         &match_state.match_presentation.sidebar_layout_spec,
@@ -502,7 +502,7 @@ fn refresh_projection(
         frontend,
         match_state,
         strings,
-        persistence,
+        settings,
         owner,
         &inputs.sw_views,
     );
@@ -586,7 +586,7 @@ fn refresh_projection(
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
         );
         play_ui_sounds(
             frontend,
@@ -664,7 +664,7 @@ fn refresh_projection(
             renderer,
             &frontend.screen,
             &match_state.match_presentation,
-            persistence,
+            settings,
         ),
     };
     // The gadget refresh runs this on every service pass, several per game
@@ -990,20 +990,14 @@ pub(crate) fn is_cursor_over_radar_gadget(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> bool {
-    let (x, y) = sidebar_cursor(
-        platform,
-        renderer,
-        &frontend.screen,
-        match_state,
-        persistence,
-    );
+    let (x, y) = sidebar_cursor(platform, renderer, &frontend.screen, match_state, settings);
     match_state
         .match_presentation
         .sidebar_layout_spec
         .shows(crate::ui::sidebar::SidebarPart::Radar)
-        && active_minimap_screen_rect(platform, renderer, frontend, match_state, persistence)
+        && active_minimap_screen_rect(platform, renderer, frontend, match_state, settings)
             .contains(x, y)
 }
 
@@ -1012,7 +1006,7 @@ pub(crate) fn is_cursor_over_minimap(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> bool {
     // Minimap interaction disabled when radar is not online.
     if !minimap_shown(&match_state.match_presentation) {
@@ -1021,14 +1015,8 @@ pub(crate) fn is_cursor_over_minimap(
     let Some(minimap) = &match_state.match_presentation.minimap else {
         return false;
     };
-    let rect = active_minimap_screen_rect(platform, renderer, frontend, match_state, persistence);
-    let (x, y) = sidebar_cursor(
-        platform,
-        renderer,
-        &frontend.screen,
-        match_state,
-        persistence,
-    );
+    let rect = active_minimap_screen_rect(platform, renderer, frontend, match_state, settings);
+    let (x, y) = sidebar_cursor(platform, renderer, &frontend.screen, match_state, settings);
     minimap.contains_screen_point_in_rect(x, y, rect.x, rect.y, rect.w, rect.h)
 }
 
@@ -1037,16 +1025,11 @@ pub(crate) fn minimap_camera_target(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Option<crate::render::radar::NativeRadarCameraTarget> {
-    let rect = active_minimap_screen_rect(platform, renderer, frontend, match_state, persistence);
-    let (cursor_x, cursor_y) = sidebar_cursor(
-        platform,
-        renderer,
-        &frontend.screen,
-        match_state,
-        persistence,
-    );
+    let rect = active_minimap_screen_rect(platform, renderer, frontend, match_state, settings);
+    let (cursor_x, cursor_y) =
+        sidebar_cursor(platform, renderer, &frontend.screen, match_state, settings);
     let minimap = match_state.match_presentation.minimap.as_ref()?;
     // Input may run before any render: the frame of the current world.
     let frame = match_state.sim_runtime.frame()?;
@@ -1063,19 +1046,13 @@ pub(crate) fn minimap_camera_target(
         renderer,
         &frontend.screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     native_facts.and_then(|(terrain, map_size)| {
         minimap.native_click_target_in_rect(
             cursor_x,
             cursor_y,
-            sidebar_cursor_centre(
-                platform,
-                renderer,
-                &frontend.screen,
-                match_state,
-                persistence,
-            ),
+            sidebar_cursor_centre(platform, renderer, &frontend.screen, match_state, settings),
             rect.x,
             rect.y,
             rect.w,
@@ -1095,9 +1072,9 @@ pub(crate) fn minimap_input_target(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Option<crate::render::radar::NativeRadarInputTarget> {
-    let rect = active_minimap_screen_rect(platform, renderer, frontend, match_state, persistence);
+    let rect = active_minimap_screen_rect(platform, renderer, frontend, match_state, settings);
     // Input may run before any render: the frame of the current world.
     let frame = match_state.sim_runtime.frame()?;
     match_state
@@ -1105,20 +1082,8 @@ pub(crate) fn minimap_input_target(
         .minimap
         .as_ref()?
         .native_input_target_in_rect(
-            sidebar_cursor(
-                platform,
-                renderer,
-                &frontend.screen,
-                match_state,
-                persistence,
-            ),
-            sidebar_cursor_centre(
-                platform,
-                renderer,
-                &frontend.screen,
-                match_state,
-                persistence,
-            ),
+            sidebar_cursor(platform, renderer, &frontend.screen, match_state, settings),
+            sidebar_cursor_centre(platform, renderer, &frontend.screen, match_state, settings),
             [rect.x, rect.y, rect.w, rect.h],
             frame,
         )
@@ -1129,15 +1094,15 @@ pub(crate) fn minimap_object_click_position(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     id: u64,
 ) -> Option<[u32; 2]> {
-    let rect = active_minimap_screen_rect(platform, renderer, frontend, match_state, persistence);
+    let rect = active_minimap_screen_rect(platform, renderer, frontend, match_state, settings);
     let minimap = match_state.match_presentation.minimap.as_ref()?;
     let (x, y) = minimap.native_object_click_point_in_rect(id, [rect.x, rect.y, rect.w, rect.h])?;
     let [x, y, ..] = crate::app::state::sidebar_frame(
         platform,
-        persistence,
+        settings,
         renderer,
         &frontend.screen,
         &match_state.match_presentation.sidebar_layout_spec,
@@ -1156,10 +1121,9 @@ pub(crate) fn update_camera_from_minimap_cursor(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
-    let native_target =
-        minimap_camera_target(platform, renderer, frontend, match_state, persistence);
+    let native_target = minimap_camera_target(platform, renderer, frontend, match_state, settings);
     if let Some(target) = native_target {
         // `0x00653EA0 -> FUN_006D6070` writes current and desired viewport
         // together from the complete CellClass center XYZ. The camera owner
@@ -1170,14 +1134,14 @@ pub(crate) fn update_camera_from_minimap_cursor(
             renderer,
             &frontend.screen,
             match_state,
-            persistence,
+            settings,
             x,
             y,
             z,
         );
         return;
     }
-    let rect = active_minimap_screen_rect(platform, renderer, frontend, match_state, persistence);
+    let rect = active_minimap_screen_rect(platform, renderer, frontend, match_state, settings);
     let Some(minimap) = match_state.match_presentation.minimap.as_ref() else {
         return;
     };
@@ -1188,13 +1152,8 @@ pub(crate) fn update_camera_from_minimap_cursor(
     }
 
     // Mapless/headless presentation fixture adapter only.
-    let (cursor_x, cursor_y) = sidebar_cursor(
-        platform,
-        renderer,
-        &frontend.screen,
-        match_state,
-        persistence,
-    );
+    let (cursor_x, cursor_y) =
+        sidebar_cursor(platform, renderer, &frontend.screen, match_state, settings);
     let sw = renderer.render_width(&frontend.screen) as f32;
     let sh = renderer.render_height(&frontend.screen) as f32;
     // A view centre becomes a camera position through the centring size.
@@ -1203,7 +1162,7 @@ pub(crate) fn update_camera_from_minimap_cursor(
         renderer,
         &frontend.screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     let z = match_state.input.zoom_level;
     let (cx, cy) = minimap.camera_top_left_for_screen_point_in_rect(
@@ -1221,7 +1180,7 @@ pub(crate) fn update_camera_from_minimap_cursor(
         platform,
         renderer,
         match_state,
-        persistence,
+        settings,
         sw,
         sh,
     );
@@ -1234,10 +1193,9 @@ pub(crate) fn active_minimap_content_screen_rect(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> crate::ui::sidebar::Rect {
-    let aperture =
-        active_minimap_screen_rect(platform, renderer, frontend, match_state, persistence);
+    let aperture = active_minimap_screen_rect(platform, renderer, frontend, match_state, settings);
     let Some(minimap) = match_state.match_presentation.minimap.as_ref() else {
         return crate::ui::sidebar::Rect {
             x: aperture.x,
@@ -1265,11 +1223,11 @@ fn sidebar_cursor(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> (f32, f32) {
     crate::app::state::sidebar_frame(
         platform,
-        persistence,
+        settings,
         renderer,
         screen,
         &match_state.match_presentation.sidebar_layout_spec,
@@ -1285,7 +1243,7 @@ fn sidebar_cursor_centre(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> (f32, f32) {
     let half = 0.5
         / renderer
@@ -1293,7 +1251,7 @@ fn sidebar_cursor_centre(
             .map_or(1.0, |pass| pass.geometry().scale());
     crate::app::state::sidebar_frame(
         platform,
-        persistence,
+        settings,
         renderer,
         screen,
         &match_state.match_presentation.sidebar_layout_spec,
@@ -1311,7 +1269,7 @@ pub(crate) fn active_minimap_screen_rect(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> crate::ui::sidebar::Rect {
     if current_sidebar_chrome(frontend, match_state).is_some() {
         current_sidebar_layout(
@@ -1319,7 +1277,7 @@ pub(crate) fn active_minimap_screen_rect(
             renderer,
             &frontend.screen,
             &match_state.match_presentation,
-            persistence,
+            settings,
         )
         .minimap_rect(&match_state.match_presentation.sidebar_layout_spec)
     } else {
@@ -1327,7 +1285,7 @@ pub(crate) fn active_minimap_screen_rect(
         // `None`) still draw the map, in the battlefield's corner.
         let (_, sh) = crate::app::state::sidebar_frame(
             platform,
-            persistence,
+            settings,
             renderer,
             &frontend.screen,
             &match_state.match_presentation.sidebar_layout_spec,
@@ -1369,14 +1327,14 @@ pub(crate) fn prepare_smooth_sidebar(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
-    let hd_art = crate::app::state::hd_art_on(persistence).0;
-    let scale = (persistence.smooth_sidebar(platform.capture.choices()) || hd_art)
+    let hd_art = crate::app::state::hd_art_on(settings).0;
+    let scale = (settings.draws_smooth_sidebar(platform.capture.choices()) || hd_art)
         .then(|| {
             crate::app::state::sidebar_frame(
                 platform,
-                persistence,
+                settings,
                 renderer,
                 &frontend.screen,
                 &match_state.match_presentation.sidebar_layout_spec,
@@ -1482,7 +1440,7 @@ fn refresh_radar_animation_source(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     let Some(resolved) = current_sidebar_resolution(frontend, match_state) else {
         let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
@@ -1495,7 +1453,7 @@ fn refresh_radar_animation_source(
             process_assets,
             strings,
             audio,
-            persistence,
+            settings,
             wall_ms,
         );
         // No housing is left to settle and end the radar's static.
@@ -1567,7 +1525,7 @@ fn refresh_radar_animation_source(
             process_assets,
             strings,
             audio,
-            persistence,
+            settings,
             wall_ms,
         );
         crate::app::radar_movie::end_radar_sound_loop(audio);

@@ -266,16 +266,8 @@ impl App {
             bit_font,
             outcome_banner_art,
         );
-        Self::sync_present_mode(
-            &state.platform,
-            &mut state.renderer.gpu,
-            &state.persistence.options_profile,
-        );
-        Self::sync_zoom_pass(
-            &state.platform,
-            &mut state.renderer,
-            &state.persistence.options_profile,
-        );
+        Self::sync_present_mode(&state.platform, &mut state.renderer.gpu, &state.settings);
+        Self::sync_zoom_pass(&state.platform, &mut state.renderer, &state.settings);
 
         if state.match_state.sim_runtime.runtime().is_none()
             || state.match_state.match_presentation.terrain_grid.is_none()
@@ -309,7 +301,7 @@ impl App {
             &state.process_assets,
             &state.strings,
             &mut state.audio,
-            &state.persistence,
+            &state.settings,
         );
     }
 

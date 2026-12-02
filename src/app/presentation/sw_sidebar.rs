@@ -7,7 +7,7 @@
 
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
@@ -139,7 +139,7 @@ pub(crate) fn plan(
     frontend: &FrontendState,
     match_state: &MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     owner: InternedId,
     views: &[SuperWeaponView],
 ) -> (SwSidebarLayout, Vec<SwSidebarRuntimeEntry>) {
@@ -180,7 +180,7 @@ pub(crate) fn plan(
     // offset.
     let frame = crate::app::state::sidebar_frame(
         platform,
-        persistence,
+        settings,
         renderer,
         &frontend.screen,
         &match_state.match_presentation.sidebar_layout_spec,
@@ -190,7 +190,7 @@ pub(crate) fn plan(
         renderer,
         &frontend.screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
         FieldPart::Powers,
     );
     let screen_height = if frame.places() == crate::ui::sidebar::PanelPlaces::ORIGINAL {

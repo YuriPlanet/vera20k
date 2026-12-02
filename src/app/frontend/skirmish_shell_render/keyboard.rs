@@ -17,7 +17,7 @@ use crate::app::frontend::menu_page_render::{PanelStatic, paint_panel_statics};
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
@@ -38,7 +38,7 @@ pub(crate) fn render_keyboard_shell(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
@@ -56,7 +56,7 @@ pub(crate) fn render_keyboard_shell(
             renderer,
             frontend,
             match_state,
-            persistence,
+            settings,
         )
         .expect("active A3 frame")
     });
@@ -105,7 +105,7 @@ pub(crate) fn render_keyboard_shell(
         frontend,
         match_state,
         strings,
-        persistence,
+        settings,
     )
     .expect("active A3 geometry");
     let status_label = if active || sliding {
@@ -183,7 +183,7 @@ pub(crate) fn render_keyboard_shell(
             renderer,
             frontend,
             match_state,
-            persistence,
+            settings,
             encoder,
             destination,
             InGameShellFrame {
@@ -361,7 +361,7 @@ pub(crate) fn render_keyboard_shell(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
         encoder,
         destination,
         InGameShellFrame {

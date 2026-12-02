@@ -18,6 +18,7 @@ use crate::app::match_audio::MatchAudioState;
 use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::sidebar_render::current_sidebar_view;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -76,7 +77,7 @@ pub(crate) fn sidebar_scroll_command(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     action: WheelAction,
 ) {
     if crate::app::input::campaign_input::is_locked(match_state) {
@@ -92,7 +93,7 @@ pub(crate) fn sidebar_scroll_command(
     // sidebar's own strip as the original does.
     let (x, y) = crate::app::state::sidebar_frame(
         platform,
-        persistence,
+        settings,
         renderer,
         screen,
         &match_state.match_presentation.sidebar_layout_spec,
@@ -181,7 +182,7 @@ fn sidebar_cameo_press(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     type_id: &str,
     press: sidebar_eva::CameoPress,
     at_build_limit: bool,
@@ -238,7 +239,7 @@ fn sidebar_cameo_press(
     // Queue (`[VERA] ShiftQueue=`): Shift + right cancels a running build and
     // its copies at once; Ctrl + left builds a mobile type endlessly, and a
     // second Ctrl + left or any cancel ends that.
-    let vera_keys = persistence.options_profile.shift_queue;
+    let vera_keys = settings.shift_queue();
     let click = if vera_keys {
         sidebar_eva::shift_right_cancels_running(click, press)
     } else {
@@ -284,7 +285,7 @@ fn sidebar_cameo_press(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             line,
             type_id,
         );
@@ -300,7 +301,7 @@ fn sidebar_cameo_press(
                 match_state,
                 strings,
                 sounds,
-                persistence,
+                settings,
                 type_id,
                 sidebar_eva::is_structure_strip(category),
             );
@@ -340,13 +341,12 @@ fn sidebar_cameo_press(
             // 10064520, hook 0x6AB773).
             let ares = crate::app::state::active_rules(frontend, match_state)
                 .is_some_and(|rules| rules.ares());
-            let profile = &persistence.options_profile;
             let repeat = sidebar_eva::produce_copies(
                 category,
                 own_for_repeat,
                 shift,
-                profile.shift_queue,
-                profile.shift_queue_count,
+                settings.shift_queue(),
+                settings.shift_queue_count(),
                 building_production_queue,
                 ares,
             );
@@ -361,7 +361,7 @@ fn sidebar_cameo_press(
                         | crate::sim::production::BuildQueueState::Done
                 )
             );
-            let front = (profile.shift_queue
+            let front = (settings.shift_queue()
                 && press == sidebar_eva::CameoPress::Left
                 && is_alt_held(&match_state.input)
                 && !sidebar_eva::is_structure_strip(category)
@@ -396,7 +396,7 @@ fn sidebar_cameo_press(
                             match_state,
                             strings,
                             sounds,
-                            persistence,
+                            settings,
                             queued,
                             false,
                         );
@@ -409,7 +409,7 @@ fn sidebar_cameo_press(
                         match_state,
                         strings,
                         sounds,
-                        persistence,
+                        settings,
                         type_id,
                         copies,
                     );
@@ -422,7 +422,7 @@ fn sidebar_cameo_press(
                             match_state,
                             strings,
                             sounds,
-                            persistence,
+                            settings,
                             queued,
                             1,
                         );
@@ -436,7 +436,7 @@ fn sidebar_cameo_press(
                     match_state,
                     strings,
                     sounds,
-                    persistence,
+                    settings,
                     type_id,
                     repeat,
                 ),
@@ -451,7 +451,7 @@ fn sidebar_cameo_press(
                 match_state,
                 strings,
                 sounds,
-                persistence,
+                settings,
                 type_id,
             );
             // Select6AB1D4 plays GUIBuildSound again before this ABANDON.
@@ -465,7 +465,7 @@ fn sidebar_cameo_press(
                     match_state,
                     strings,
                     sounds,
-                    persistence,
+                    settings,
                     type_id,
                     all,
                 );
@@ -480,7 +480,7 @@ fn sidebar_cameo_press(
                 match_state,
                 strings,
                 sounds,
-                persistence,
+                settings,
                 type_id,
                 all,
             );
@@ -519,7 +519,7 @@ fn sidebar_cameo_press(
                     match_state,
                     strings,
                     sounds,
-                    persistence,
+                    settings,
                     type_id,
                     false,
                 );
@@ -557,7 +557,7 @@ fn sidebar_cameo_press(
                         match_state,
                         strings,
                         sounds,
-                        persistence,
+                        settings,
                         &owner,
                         Command::SynchronizedRecord { record },
                     );
@@ -574,7 +574,7 @@ fn sidebar_cameo_press(
                     renderer,
                     frontend,
                     match_state,
-                    persistence,
+                    settings,
                     builder,
                 );
                 // ManualPlace4FB881 calls UnselectAll48DC90 only on entry.
@@ -589,7 +589,7 @@ fn sidebar_cameo_press(
                     match_state,
                     strings,
                     sounds,
-                    persistence,
+                    settings,
                     Vec::new(),
                     false,
                 );
@@ -631,7 +631,8 @@ pub(crate) fn apply_sidebar_action(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
     action: SidebarAction,
 ) {
@@ -645,6 +646,7 @@ pub(crate) fn apply_sidebar_action(
         strings,
         audio,
         persistence,
+        settings,
         startup,
         action,
     );
@@ -660,7 +662,8 @@ fn apply_sidebar_action_inner(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
     action: SidebarAction,
 ) {
@@ -681,6 +684,7 @@ fn apply_sidebar_action_inner(
             strings,
             audio,
             persistence,
+            settings,
             startup,
         ),
         SidebarAction::OpenDiplomacy => crate::app::input::diplomacy::open(
@@ -692,6 +696,7 @@ fn apply_sidebar_action_inner(
             strings,
             audio,
             persistence,
+            settings,
             startup,
             crate::app::input::diplomacy::DiplomacyRequest::SidebarButton,
         ),
@@ -719,7 +724,7 @@ fn apply_sidebar_action_inner(
                 match_state,
                 strings,
                 &mut sounds,
-                persistence,
+                settings,
                 &type_id,
                 press,
                 at_build_limit,
@@ -743,7 +748,7 @@ fn apply_sidebar_action_inner(
                 match_state,
                 strings,
                 &mut sounds,
-                persistence,
+                settings,
                 &section,
                 right,
                 true,
@@ -791,7 +796,7 @@ fn apply_sidebar_action_inner(
                     match_state,
                     strings,
                     &mut sounds,
-                    persistence,
+                    settings,
                     Vec::new(),
                     false,
                 );
@@ -814,7 +819,7 @@ fn apply_sidebar_action_inner(
                 match_state,
                 strings,
                 &mut sounds,
-                persistence,
+                settings,
             );
             play_ui_sounds(
                 frontend,

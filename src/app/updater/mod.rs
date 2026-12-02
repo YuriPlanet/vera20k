@@ -36,7 +36,7 @@ use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::frontend::state::ShellMessageBoxPurpose;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::AppState;
@@ -222,11 +222,11 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                         &state.renderer,
                         &mut state.frontend,
                         &state.process_assets,
-                        &state.persistence.options_profile,
+                        &state.settings,
                     );
                     return None;
                 }
-                let skipped = Version::parse(&state.persistence.options_profile.skipped_update);
+                let skipped = Version::parse(state.settings.skipped_update());
                 state.frontend.updater.found(package, offer, skipped);
                 advance(state)
             }
@@ -242,7 +242,7 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                         &mut state.frontend,
                         &state.process_assets,
                         &state.strings,
-                        &state.persistence.options_profile,
+                        &state.settings,
                         text,
                     );
                 }
@@ -258,7 +258,7 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                         &mut state.frontend,
                         &state.process_assets,
                         &state.strings,
-                        &state.persistence.options_profile,
+                        &state.settings,
                         crate::i18n::tr(CHECK_FAILED),
                     );
                 }
@@ -282,7 +282,7 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                         &mut state.frontend,
                         &state.process_assets,
                         &state.strings,
-                        &state.persistence.options_profile,
+                        &state.settings,
                         crate::i18n::tr(CHECK_FAILED),
                     );
                 }
@@ -299,7 +299,7 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                 &mut state.frontend,
                 &state.process_assets,
                 &state.strings,
-                &state.persistence.options_profile,
+                &state.settings,
                 package,
                 release,
             );
@@ -313,7 +313,7 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                 &state.renderer,
                 &state.frontend,
                 &state.match_state,
-                &state.persistence,
+                &state.settings,
                 &state.startup,
                 &state.exit,
             ) || crate::app::state::main_menu_not_shown(&state.frontend)
@@ -328,7 +328,7 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                             &state.renderer,
                             &mut state.frontend,
                             &state.process_assets,
-                            &state.persistence.options_profile,
+                            &state.settings,
                         )
                     },
                 );
@@ -353,7 +353,7 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                     &state.process_assets,
                     &state.strings,
                     &mut state.audio,
-                    &state.persistence,
+                    &state.settings,
                     &release,
                     &mut finish,
                 );
@@ -373,7 +373,7 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                     &mut state.frontend,
                     &state.process_assets,
                     &state.strings,
-                    &state.persistence.options_profile,
+                    &state.settings,
                     release.version,
                     &error,
                 );
@@ -615,7 +615,7 @@ pub(crate) fn answer_offer(
     frontend: &mut crate::app::frontend::state::FrontendState,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
-    options_profile: &mut crate::app::persistence::options_profile::RetailOptionsProfile,
+    settings: &mut crate::app::persistence::options_profile::RetailOptionsProfile,
     answer: usize,
 ) {
     let Phase::Offered { package, offer } = std::mem::take(&mut frontend.updater.phase) else {
@@ -629,17 +629,16 @@ pub(crate) fn answer_offer(
             frontend,
             process_assets,
             strings,
-            options_profile,
+            settings,
             package,
             release,
         ),
         (0, Offer::Manual { .. }) => open_in_browser(DOWNLOAD_PAGE),
         (0, Offer::NewKey { .. }) => open_in_browser(GITHUB_RELEASES),
         (2, offer @ (Offer::Update(_) | Offer::Manual { .. })) => {
-            let profile = options_profile;
-            profile.skipped_update = offer.version().to_string();
+            settings.skip_update(offer.version().to_string());
             if let Some(config) = platform.game_config()
-                && let Err(error) = profile.commit_skipped_update(config.paths.settings_dir())
+                && let Err(error) = settings.commit_skipped_update(config.paths.settings_dir())
             {
                 log::warn!("Updater: cannot save the skipped version: {error}");
             }
@@ -799,7 +798,7 @@ fn restart(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     release: &Release,
     finish: &mut Command,
 ) {
@@ -818,7 +817,7 @@ fn restart(
                 process_assets,
                 strings,
                 audio,
-                persistence,
+                settings,
             );
         }
         Err(error) => {
@@ -829,7 +828,7 @@ fn restart(
                 frontend,
                 process_assets,
                 strings,
-                &persistence.options_profile,
+                settings,
                 release.version,
                 &anyhow::Error::from(error),
             );

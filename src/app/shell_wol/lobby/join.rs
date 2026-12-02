@@ -62,7 +62,7 @@ pub(super) fn join_failed_tail(state: &mut AppState, close: bool) {
             &state.process_assets,
             &state.strings,
             &state.renderer,
-            &state.persistence.options_profile,
+            &state.settings,
         );
         return;
     }
@@ -223,7 +223,7 @@ pub(super) fn joined(state: &mut AppState, result: Result<WolJoined, u32>) {
             &state.process_assets,
             &state.strings,
             &state.renderer,
-            &state.persistence.options_profile,
+            &state.settings,
         );
         return;
     }
@@ -533,7 +533,7 @@ pub(super) fn created(state: &mut AppState, result: Result<Vec<WolMember>, u32>)
                         &state.process_assets,
                         &state.strings,
                         &state.renderer,
-                        &state.persistence.options_profile,
+                        &state.settings,
                     );
                 }
                 return;

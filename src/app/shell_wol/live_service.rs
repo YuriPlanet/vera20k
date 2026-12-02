@@ -762,7 +762,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
         forget_deleted_account(
             &mut state.frontend,
             state.platform.game_config(),
-            &mut state.persistence.options_profile,
+            &mut state.settings,
             &lobby,
             &name,
         );
@@ -1047,7 +1047,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
                 &state.process_assets,
                 &state.strings,
                 &mut state.audio,
-                &state.persistence,
+                &state.settings,
                 &mut service,
             );
         }

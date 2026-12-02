@@ -1454,7 +1454,7 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
         &state.process_assets,
         &state.strings,
         &mut state.audio,
-        &state.persistence,
+        &state.settings,
         wall_ms,
     );
     crate::app::chrono_screen::retire(
@@ -1820,7 +1820,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
             &mut state.match_state,
             &mut state.process_assets,
             &state.audio.theme,
-            &state.persistence.options_profile,
+            &state.settings,
             session,
             show_progress,
         );
@@ -2055,7 +2055,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
                     shared_cell_dummy,
                     tile_variant_selector_cache,
                     &mut progress.sink,
-                    state.persistence.options_profile.house_color_strength,
+                    state.settings.house_color_strength(),
                 )
                 .map(Some)
             } else {
@@ -2078,7 +2078,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
                     shared_cell_dummy,
                     tile_variant_selector_cache,
                     progress: &mut progress.sink,
-                    house_color_strength: state.persistence.options_profile.house_color_strength,
+                    house_color_strength: state.settings.house_color_strength(),
                 })?;
                 if result.is_none() {
                     continuing = Some(load);
@@ -2249,7 +2249,7 @@ fn pump_map_construction(
             shared_cell_dummy,
             tile_variant_selector_cache,
             progress: &mut progress.sink,
-            house_color_strength: options_profile.house_color_strength,
+            house_color_strength: options_profile.house_color_strength(),
         })
     })();
     match step {
@@ -3459,7 +3459,7 @@ fn advance_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<
                     &mut state.match_state,
                     &state.strings,
                     &mut sounds,
-                    &state.persistence,
+                    &state.settings,
                     destroyed,
                 );
                 play_ui_sounds(
@@ -3591,7 +3591,7 @@ fn fail_loading_with(
                 &mut state.frontend,
                 &state.process_assets,
                 &state.strings,
-                &state.persistence.options_profile,
+                &state.settings,
                 text,
             );
         }
@@ -3640,14 +3640,10 @@ pub(crate) fn present_saved_game_loading(
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
-    persistence: &crate::app::persistence::PersistenceState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) -> anyhow::Result<bool> {
-    if !crate::app::App::ensure_skirmish_shell_chrome(
-        renderer,
-        frontend,
-        process_assets,
-        &persistence.options_profile,
-    ) {
+    if !crate::app::App::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, settings)
+    {
         anyhow::bail!("Saved-game loading dialog has no shell chrome");
     }
     let Some(output) = renderer
@@ -3671,7 +3667,7 @@ pub(crate) fn present_saved_game_loading(
         frontend,
         match_state,
         strings,
-        persistence,
+        settings,
         &mut encoder,
         &output.texture,
     )?;

@@ -3624,21 +3624,19 @@ impl Simulation {
     /// complete before the next live object is visited. Once the C4Timer
     /// runs out:
     /// - A bridge repair hut (`0x00440213..0x00440331`) collapses its bridge
-    ///   (`0x00574000`, or the wooden `0x00574C20`; `bridge_orchestrator`)
-    ///   and lets its charge go (`+0x6DF`, C4AppliedBy `+0x540`). The hut
-    ///   takes no damage.
+    ///   (`0x00574000`, or the wooden `0x00574C20`; `bridge_orchestrator`,
+    ///   which tells the frame's end) and lets its charge go (`+0x6DF`,
+    ///   C4AppliedBy `+0x540`). The hut takes no damage.
     /// - Any other building takes its own health as `C4Warhead=` damage
     ///   from C4AppliedBy, ignoring defenses (`0x00440333..0x00440358`), and
     ///   keeps the charge.
-    ///
-    /// Answers whether a bridge changed.
     pub(crate) fn tick_pending_building_detonation(
         &mut self,
         building_id: u64,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) {
         let Some((pending, health, bridge_hut, cell)) = self
             .substrate
             .entities
@@ -3654,14 +3652,14 @@ impl Simulation {
                 ))
             })
         else {
-            return false;
+            return;
         };
         if !pending.timer().expired(self.session.binary_frame() as i32) || health <= 0 {
-            return false;
+            return;
         }
 
         if bridge_hut {
-            let changed = crate::sim::world::bridge_orchestrator::dispatch_bridge_collapse_from_hut_with_overlay_registry(
+            crate::sim::world::bridge_orchestrator::dispatch_bridge_collapse_from_hut_with_overlay_registry(
                 self,
                 rules,
                 cell,
@@ -3670,7 +3668,7 @@ impl Simulation {
             if let Some(hut) = self.substrate.entities.get_mut(building_id) {
                 hut.building.pending_c4_detonation.cancel();
             }
-            return changed;
+            return;
         }
 
         let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
@@ -3695,7 +3693,6 @@ impl Simulation {
             )],
             frame_effects,
         );
-        false
     }
 }
 

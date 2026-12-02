@@ -8,7 +8,7 @@
 
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::instances::{CellBodyAtlas, CellBodyDraw};
 use crate::app::presentation::sidebar_render::{begin_main_load_pass, begin_main_pass};
 use crate::app::presentation::sidebar_surface::{
@@ -99,7 +99,7 @@ fn draw_sidebar_surface(
     renderer: &mut RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     encoder: &mut wgpu::CommandEncoder,
     data: &DrawPassData<'_>,
 ) {
@@ -117,7 +117,7 @@ fn draw_sidebar_surface(
             renderer,
             &frontend.screen,
             match_state,
-            persistence
+            settings
         ),
         crate::app::presentation::sidebar_surface::ColumnText::Surface(_)
     );
@@ -391,7 +391,7 @@ pub(super) fn dispatch_draw_passes(
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     encoder: &mut wgpu::CommandEncoder,
     view: &wgpu::TextureView,
     data: &DrawPassData<'_>,
@@ -422,7 +422,7 @@ pub(super) fn dispatch_draw_passes(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
         encoder,
         data,
     );
@@ -456,7 +456,7 @@ pub(super) fn dispatch_draw_passes(
             renderer,
             &frontend.screen,
             &match_state.match_presentation,
-            persistence,
+            settings,
         ),
     );
     let ground = GroundFrame {
@@ -1259,7 +1259,7 @@ pub(super) fn dispatch_draw_passes(
         crate::app::presentation::outcome_banner::texture(
             &renderer.outcome_banner_art,
             match_state,
-            &persistence.options_profile,
+            settings,
         ),
         "outcome_shape",
     );
@@ -1289,7 +1289,7 @@ pub(super) fn dispatch_draw_passes(
     drop(pass);
     let bar_under = crate::app::state::sidebar_frame(
         platform,
-        persistence,
+        settings,
         renderer,
         &frontend.screen,
         &match_state.match_presentation.sidebar_layout_spec,
@@ -1375,14 +1375,14 @@ pub(super) fn dispatch_draw_passes(
             renderer,
             &frontend.screen,
             match_state,
-            persistence,
+            settings,
         )
     {
         let [x, y, width, height] = renderer.frame_to_composition(
             &frontend.screen,
             crate::app::state::sidebar_frame(
                 platform,
-                persistence,
+                settings,
                 renderer,
                 &frontend.screen,
                 &match_state.match_presentation.sidebar_layout_spec,

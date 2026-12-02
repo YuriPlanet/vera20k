@@ -1597,8 +1597,7 @@ fn update_attached_managers<'sim>(
     outcome: &mut ObjectAiOutcome,
 ) -> Option<&'sim GameEntity> {
     if crate::sim::bomb::bomb_fuse_expired(&sim.substrate.entities, &sim.session, id) {
-        outcome.bridge_state_changed |=
-            sim.bomb_detonate(id, rules, ctx.overlay_registry, &mut ctx.effects);
+        sim.bomb_detonate(id, rules, ctx.overlay_registry, &mut ctx.effects);
     }
     if let Err(error) = sim.slave_manager_ai(id, rules, ctx.overlay_registry, &mut ctx.effects) {
         outcome.frame_error = Some(super::FrameAdvanceError::new(

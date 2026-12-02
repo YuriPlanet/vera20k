@@ -7,7 +7,7 @@ use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::sim_host::{SimHost, SimWrite};
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
@@ -47,7 +47,7 @@ pub(crate) fn queue_build_by_type(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     type_id: &str,
     repeat: u32,
 ) {
@@ -64,7 +64,7 @@ pub(crate) fn queue_build_by_type(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             &owner,
             Command::QueueProduction {
                 type_id: type_interned,
@@ -87,7 +87,7 @@ pub(crate) fn suspend_build(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     type_id: &str,
 ) {
     let Some(owner) = preferred_command_owner(&match_state.sim_runtime) else {
@@ -111,7 +111,7 @@ pub(crate) fn suspend_build(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             &owner,
             Command::SynchronizedRecord { record },
         );
@@ -131,7 +131,7 @@ pub(crate) fn cancel_build_by_type(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     type_id: &str,
     all: bool,
 ) {
@@ -147,7 +147,7 @@ pub(crate) fn cancel_build_by_type(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         &owner,
         Command::CancelProductionByType {
             type_id: type_interned,
@@ -464,7 +464,7 @@ pub(crate) fn try_repair_sell_mode_click(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> bool {
     let repair = match_state
         .match_presentation
@@ -515,7 +515,7 @@ pub(crate) fn try_repair_sell_mode_click(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             &owner,
             payload,
         );
@@ -553,7 +553,7 @@ pub(crate) fn try_repair_sell_mode_click(
                     match_state,
                     strings,
                     sounds,
-                    persistence,
+                    settings,
                     &command_owner,
                     payload,
                 );
@@ -574,7 +574,7 @@ pub(crate) fn place_ready_building_at_cell(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     type_id: &str,
     cursor_cell: (u16, u16),
 ) {
@@ -659,7 +659,7 @@ pub(crate) fn place_ready_building_at_cell(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         &owner,
         Command::PlaceReadyBuilding {
             type_id: type_interned,
@@ -699,7 +699,7 @@ pub(crate) fn launch_super_weapon_at_cursor(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     section: &str,
 ) {
     // Guard: arming click's RELEASE lands on the cameo. Don't fire the SW
@@ -710,13 +710,13 @@ pub(crate) fn launch_super_weapon_at_cursor(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
     ) || crate::app::input::cursor::current_sidebar_view_hit(
         platform,
         renderer,
         &frontend.screen,
         match_state,
-        persistence,
+        settings,
     ) {
         return;
     }
@@ -1366,7 +1366,7 @@ pub(crate) fn schedule_command(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     owner: &str,
     payload: Command,
 ) {
@@ -1384,7 +1384,7 @@ pub(crate) fn schedule_command(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
         );
     }
 }
@@ -1397,7 +1397,7 @@ pub(super) fn selection_input_has_capacity(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     count: usize,
 ) -> bool {
     let blocked = match_state
@@ -1413,7 +1413,7 @@ pub(super) fn selection_input_has_capacity(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
         );
     }
     !blocked
