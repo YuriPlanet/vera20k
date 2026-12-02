@@ -785,25 +785,24 @@ fn harvest_looking(
                     .entities
                     .get(id)
                     .and_then(|entity| entity.archive_target());
-                let Some(archive) = archive else {
-                    at = LookingAt::Teleport;
-                    continue;
-                };
-                assign_archive_destination(
-                    &substrate.entities,
-                    &mut substrate.call_follow_ups,
-                    &substrate.voxel_anims,
-                    &*interner,
-                    terrain_objects,
-                    session,
-                    alliances,
-                    &*houses,
-                    map,
-                    rules,
-                    id,
-                    archive,
-                );
-                return Ok(MinerAsk::Drain(MinerAt::Looking(LookingAt::Archived)));
+                if let Some(archive) = archive {
+                    assign_archive_destination(
+                        &substrate.entities,
+                        &mut substrate.call_follow_ups,
+                        &substrate.voxel_anims,
+                        &*interner,
+                        terrain_objects,
+                        session,
+                        alliances,
+                        &*houses,
+                        map,
+                        rules,
+                        id,
+                        archive,
+                    );
+                    return Ok(MinerAsk::Drain(MinerAt::Looking(LookingAt::Archived)));
+                }
+                LookingAt::Teleport
             }
             LookingAt::Archived => {
                 if let Some(entity) = substrate.entities.get_mut(id) {
@@ -820,38 +819,37 @@ fn harvest_looking(
                             .as_ref()
                             .is_some_and(|loco| loco.active_kind() == LocomotorKind::Teleport)
                 });
-                if !teleport_with_nav {
-                    at = LookingAt::Search;
-                    continue;
+                if teleport_with_nav {
+                    set_unit_null_destination(
+                        playfield_bounds,
+                        playfield_size_height,
+                        object_placement_scope.depth(),
+                        &mut *substrate,
+                        &mut *interner,
+                        terrain_objects,
+                        session,
+                        debug_tools,
+                        &mut *rng,
+                        fog,
+                        alliances,
+                        &mut *lifecycle_test_events,
+                        &mut *sounds,
+                        teams,
+                        &*houses,
+                        map.zone_grid.as_ref(),
+                        &map.path_grid,
+                        &map.resolved_terrain,
+                        &map.shared_cell_dummy,
+                        map.overlay_grid.as_ref(),
+                        ares_firestorm,
+                        ares_tunnels,
+                        triggers,
+                        id,
+                        rules,
+                    );
+                    return Ok(MinerAsk::Drain(MinerAt::Looking(LookingAt::Search)));
                 }
-                set_unit_null_destination(
-                    playfield_bounds,
-                    playfield_size_height,
-                    object_placement_scope.depth(),
-                    &mut *substrate,
-                    &mut *interner,
-                    terrain_objects,
-                    session,
-                    debug_tools,
-                    &mut *rng,
-                    fog,
-                    alliances,
-                    &mut *lifecycle_test_events,
-                    &mut *sounds,
-                    teams,
-                    &*houses,
-                    map.zone_grid.as_ref(),
-                    &map.path_grid,
-                    &map.resolved_terrain,
-                    &map.shared_cell_dummy,
-                    map.overlay_grid.as_ref(),
-                    ares_firestorm,
-                    ares_tunnels,
-                    triggers,
-                    id,
-                    rules,
-                );
-                return Ok(MinerAsk::Drain(MinerAt::Looking(LookingAt::Search)));
+                LookingAt::Search
             }
             LookingAt::Search => {
                 // Ares 3.0 1004D640 (hooks 0x73E772/0x73E851): Harvester.LongScan.
