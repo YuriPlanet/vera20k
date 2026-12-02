@@ -506,7 +506,7 @@ Label=TXT_SCATTER
 - 在行或列内，不使用部件自己的`Hold`、`X` 和`Y`。 `Width` 和`Height` 仍然调整它的大小。
 - 一行或一列还不能容纳另一行或另一列。
 
-通过一行，您可以构建自己的命令栏。 `Screen`上的`Parts=Field,Side`保留原件，并使用酒吧自己的图片：`button00.shp`到`button10.shp`是`Team01`，`Team02`，`Team03`，`TypeSelect`，`Deploy`，`AttackMove`，`Guard`， `Beacon`、`Stop`、`PlanningMode` 和`Cheer`。
+通过一行，您可以构建自己的命令栏。 `Screen`上的`Parts=Field,Side`保留原件，并使用该栏自己的图片：`button00.shp`到`button10.shp`是`Team01`，`Team02`，`Team03`，`TypeSelect`，`Deploy`，`AttackMove`，`Guard`， `Beacon`、`Stop`、`PlanningMode` 和`Cheer`。
 
 ### 更多构建图片网格
 

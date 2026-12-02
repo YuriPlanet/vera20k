@@ -28,7 +28,7 @@ Phobos 在 `0x00465D40` 处的 `BuildingClass_Is1x1AndUndeployable_BuildingMassS
 ## VERA20K 拥有它的地方
 
 - `rules/ruleset.rs` - `GeneralRules::building_type_selectable` 和`RuleSet::structure_type_selectable`，准入谓词：原版`UndeploysInto=` 测试，或每个打开开关的建筑物。
-- `app/input/entity_pick.rs` - `type_select_candidates` 向谓词请求结构，而不是硬编码的`UndeploysInto` 测试。点击的调用者（T 键和侧边栏的 TypeSelect 按钮）和地图范围的舞台都经过它。
+- `app/input/entity_pick.rs` - `type_select_candidates` 向谓词请求结构，而不是硬编码的`UndeploysInto` 测试。点击的调用者（T 键和侧边栏的 TypeSelect 按钮）和地图范围的阶段都经过它。
 
 ## 残差
 
