@@ -477,7 +477,12 @@ pub(crate) fn place_production_with_overlays<'k>(
         // NPatch item 49 (#2954): the same construction hold as the exit
         // owner, applied before the selector's accept/refund tail so a
         // manual PLACE keeps the finished object held instead of releasing it.
-        if super::production_queue::npatch_holds_unfinished_factory(sim, rules, producer) {
+        if super::production_queue::npatch_holds_unfinished_factory(
+            &sim.substrate.entities,
+            &sim.interner,
+            rules,
+            producer,
+        ) {
             return Err(CommandRefusal::CannotPlace);
         }
         let exit = super::production_queue::exit_produced_object(
