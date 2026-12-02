@@ -50,7 +50,6 @@ use crate::net::live_commands::LiveCommandSession;
 use crate::render::frame_readback::PendingTextureReadback;
 use crate::render::gpu::GpuContext;
 use crate::skirmish_modes::SkirmishGameMode;
-use crate::ui::campaign_score_shell::CampaignScorePage;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::main_menu_dialogs::options::Category;
 use crate::ui::main_menu_shell::MainMenuMovieBase;

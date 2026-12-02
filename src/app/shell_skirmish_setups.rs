@@ -81,6 +81,7 @@ impl App {
     /// Android: BACK on a setup prompt dismisses the box and stays on the page.
     /// The box's own button keeps its flow (the Saved notice leaves there); a
     /// confirmation answers No, so BACK never saves or deletes by itself.
+    #[cfg(target_os = "android")]
     pub(super) fn dismiss_skirmish_setups_prompt(state: &mut AppState) {
         if let Some(browser) = state.frontend.skirmish_shell_state.setups_browser.as_mut() {
             let _ = browser.take_prompt();

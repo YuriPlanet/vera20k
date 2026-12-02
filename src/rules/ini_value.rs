@@ -354,11 +354,12 @@ impl IniSection {
     /// frames11/12 index the adjacent Ammo/Tiberium names on the next pass;
     /// neither name belongs to the11-entry pip scan. Original executable:
     /// procedural_drawing_oracle/passenger_pips.json/read_pip.
+    #[cfg(test)]
     pub(crate) fn read_pip(&self, key: &str, current: u32) -> u32 {
         self.read_pip_with(key, current, false)
     }
 
-    /// [`Self::read_pip`] with the per-game NPatch fix-chain answer. NPatch
+    /// Read a pip with the per-game NPatch fix-chain answer. NPatch
     /// keeps the current frame when this pass holds neither the key nor an
     /// empty value; a held name still scans and an unknown name still returns
     /// 1. Ares's reader wins before either behavior.

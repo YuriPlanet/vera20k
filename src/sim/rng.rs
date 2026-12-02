@@ -184,6 +184,7 @@ struct TurnStreams {
 #[derive(Debug, Clone, Copy)]
 struct TurnStream {
     /// The stable id of the object whose slot this is.
+    #[cfg(any(debug_assertions, test, feature = "test-support"))]
     object: u64,
     state: u64,
     /// Debug builds: the table and cursors as the turn began, which only
@@ -473,6 +474,7 @@ impl SimRng {
             return;
         };
         self.turns.turn = Some(TurnStream {
+            #[cfg(any(debug_assertions, test, feature = "test-support"))]
             object,
             state: key ^ object,
             #[cfg(debug_assertions)]

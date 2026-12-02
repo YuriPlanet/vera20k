@@ -51,8 +51,6 @@ pub(crate) use live_service::{
     local_choices_agreed, online_cleanup_pending, online_match_id, relay_pass_lapsed,
 };
 pub(crate) use login::{account_form_layout, login_layout, status_key as login_status_key};
-/// Android: BACK on the lobby's Create Game or password box.
-pub(crate) use lobby::cancel_popup;
 pub(crate) use service::{
     NET_STATUS_LOST, SERVER_STATUS_READY, WolApiStatus, WolHighScoreRecord, WolLadderRecord,
     WolLoginAccepted, WolMatch, WolProvider, WolServer, WolServerList, WolServiceEvent,
@@ -1197,8 +1195,9 @@ impl App {
     /// Back: a popup cancels first, the Options and Quick Match pages close as
     /// their backs do, the chat view returns to the games, and the games leave
     /// to the welcome page.
+    #[cfg(target_os = "android")]
     pub(crate) fn back_pressed(state: &mut AppState) -> bool {
-        if cancel_popup(state) {
+        if lobby::cancel_popup(state) {
             Self::clear_back_help(state);
             return true;
         }
@@ -1276,6 +1275,7 @@ impl App {
 
     /// The pointer still reads as over the control BACK came from; move it off
     /// so the status line's next paint is empty.
+    #[cfg(target_os = "android")]
     fn clear_back_help(state: &mut AppState) {
         if let Some(visit) = state.frontend.wol.as_mut()
             && let Some(lobby) = visit.lobby_mut()

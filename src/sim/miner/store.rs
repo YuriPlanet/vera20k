@@ -37,6 +37,7 @@ impl crate::sim::world::Simulation {
 impl ObjectSubstrate {
     /// The harvester record for `id`, falling back to the entity's cache so a
     /// fixture that installed the box before storage still reads it.
+    #[cfg(test)]
     pub(crate) fn miner(&self, id: u64) -> Option<&Miner> {
         self.miners
             .records

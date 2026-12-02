@@ -1719,6 +1719,7 @@ enum BodyDraw {
 /// and aircraft_draw_frames. Aircraft also includes this remainder in its
 /// shadow cache key (414728); its shadow uses HVA frame0 and ShadowIndex
 /// separately.
+#[cfg(test)]
 fn unit_animation_frames(
     entity: &crate::app::presentation::frame::ObjectRecord,
     model: &str,
@@ -1737,7 +1738,7 @@ fn unit_animation_frames(
 /// The voxel frame counts of the models the unit atlas holds.
 type VoxelFrameCounts = std::collections::BTreeMap<(smol_str::SmolStr, VxlLayer, i32), u32>;
 
-/// `model`'s main HVA frame count, which [`unit_animation_frames`] divides by.
+/// `model`'s main HVA frame count, which [`animation_frames_of`] divides by.
 fn body_frame_count(model: &str, frame_counts: &VoxelFrameCounts) -> u32 {
     let model = smol_str::SmolStr::new(model);
     frame_counts
@@ -1748,7 +1749,7 @@ fn body_frame_count(model: &str, frame_counts: &VoxelFrameCounts) -> u32 {
         .max(1)
 }
 
-/// [`unit_animation_frames`] with `model`'s [`body_frame_count`] in hand.
+/// Calculate the body and turret frames with `model`'s [`body_frame_count`] in hand.
 fn animation_frames_of(
     entity: &crate::app::presentation::frame::ObjectRecord,
     model: &str,
@@ -1767,7 +1768,7 @@ fn animation_frames_of(
     })
 }
 
-/// [`unit_animation_frames`] from a body frame count and the turret's,
+/// Calculate animation frames from a body frame count and the turret's,
 /// asked only when the turret takes its own frame: the voxel atlas's HVA
 /// counts, or a declared model's clip frames (`model_units::model_frames`).
 pub(super) fn animation_frames_with(

@@ -263,6 +263,7 @@ pub struct DigitalDisplayType {
 }
 
 impl DigitalDisplayType {
+    #[cfg(any(all(test, tests_rules_a_n), feature = "phobos"))]
     fn named(name: &str) -> Self {
         Self {
             name: name.to_owned(),
