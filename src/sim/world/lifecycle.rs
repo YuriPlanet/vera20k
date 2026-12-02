@@ -30,6 +30,7 @@ use super::{
     FrameAdvanceError, SimSoundEvent, display_layers, techno_ai_cloak, techno_unlimbo_idle_mode,
 };
 use super::{FrameEffects, Simulation};
+pub(crate) use discovery::discover_techno;
 pub(crate) use discovery::install_watcher;
 pub(crate) use discovery::leave_player_discovery;
 pub(crate) use discovery::leave_techno_discovery;

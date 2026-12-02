@@ -59,6 +59,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::LoadObjectLifecycle;
 use crate::sim::world::ObjectSubstrate;
@@ -937,47 +938,47 @@ impl Simulation {
     }
 }
 
-impl Simulation {
-    /// Ares 3.0 DamageArea_ChainReaction (10051000, hook 0x48964F): in
-    /// Apply_area_damage's cell spread walk, a cell whose `ChainReaction=yes`
-    /// overlay the blast may reduce (a Tiberium overlay needs a `Tiberium=yes`
-    /// warhead, and the call must affect tiberium) chain-reacts before its
-    /// Reduce_Tiberium. The spread cell is the impact cell plus `(dx, dy)`
-    /// through the same `MapClass::GetCellAt` lookup the walk uses; the
-    /// shared Dummy has no overlay. A non-tiberium overlay passes the hook
-    /// but CellChainReact ignores it.
-    pub(crate) fn ares_area_damage_chain_reaction(
-        &mut self,
-        impact: (u16, u16),
-        offset: (i16, i16),
-        warhead: &crate::rules::warhead_type::WarheadType,
-        affects_tiberium: bool,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        if !affects_tiberium || !warhead.tiberium {
-            return;
-        }
-        let requested = (
-            (impact.0 as i16).wrapping_add(offset.0),
-            (impact.1 as i16).wrapping_add(offset.1),
-        );
-        let cell = match self.map.resolved_terrain.as_ref() {
-            Some(terrain) => {
-                let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-                match cells.lookup(requested) {
-                    real @ crate::map::cell_index::NativeCellIdentity::Real(_) => {
-                        let coord = cells.coord(real);
-                        (coord.0 as u16, coord.1 as u16)
-                    }
-                    crate::map::cell_index::NativeCellIdentity::Dummy => return,
-                }
-            }
-            None => (requested.0 as u16, requested.1 as u16),
-        };
-        self.ares_cell_chain_react(cell, rules, registry, effects);
+/// Ares 3.0 DamageArea_ChainReaction (10051000, hook 0x48964F): in
+/// Apply_area_damage's cell spread walk, a cell whose `ChainReaction=yes`
+/// overlay the blast may reduce (a Tiberium overlay needs a `Tiberium=yes`
+/// warhead, and the call must affect tiberium) chain-reacts before its
+/// Reduce_Tiberium. The spread cell is the impact cell plus `(dx, dy)`
+/// through the same `MapClass::GetCellAt` lookup the walk uses; the
+/// shared Dummy has no overlay. A non-tiberium overlay passes the hook
+/// but CellChainReact ignores it. The reaction is the walk's last act
+/// here: it waits as [`CallFollowUp::ChainReact`] for the caller.
+///
+/// [`CallFollowUp::ChainReact`]: crate::sim::world::CallFollowUp::ChainReact
+pub(crate) fn ares_area_damage_chain_reaction(
+    call_follow_ups: &mut CallFollowUps,
+    map: &WorldMap,
+    impact: (u16, u16),
+    offset: (i16, i16),
+    warhead: &crate::rules::warhead_type::WarheadType,
+    affects_tiberium: bool,
+    registry: Option<&OverlayTypeRegistry>,
+) {
+    if !affects_tiberium || !warhead.tiberium || registry.is_none() {
+        return;
     }
+    let requested = (
+        (impact.0 as i16).wrapping_add(offset.0),
+        (impact.1 as i16).wrapping_add(offset.1),
+    );
+    let cell = match map.resolved_terrain.as_ref() {
+        Some(terrain) => {
+            let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+            match cells.lookup(requested) {
+                real @ crate::map::cell_index::NativeCellIdentity::Real(_) => {
+                    let coord = cells.coord(real);
+                    (coord.0 as u16, coord.1 as u16)
+                }
+                crate::map::cell_index::NativeCellIdentity::Dummy => return,
+            }
+        }
+        None => (requested.0 as u16, requested.1 as u16),
+    };
+    call_follow_ups.push(crate::sim::world::CallFollowUp::ChainReact { cell });
 }
 
 /// `CellClass::GetCoords` (`0x00486840`) of the cell `MapClass::GetCellAt`

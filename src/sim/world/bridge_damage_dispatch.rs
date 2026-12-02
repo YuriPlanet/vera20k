@@ -321,10 +321,12 @@ impl DamageHost for LiveDamage<'_> {
     }
 }
 
-/// Returns whether a driver collapsed a span.
-pub(super) fn run(
+/// Apply_area_damage's bridge blocks for one event
+/// ([`CallFollowUp::BridgeDamage`] applies it). Returns whether a driver
+/// collapsed a span.
+pub(super) fn dispatch_event(
     sim: &mut Simulation,
-    events: &[BridgeDamageEvent],
+    event: &BridgeDamageEvent,
     strength: i32,
     rules: &RuleSet,
     frame_effects: &mut FrameEffects<'_>,
@@ -332,27 +334,23 @@ pub(super) fn run(
     if sim.map.resolved_terrain.is_none() || sim.map.bridge_state.is_none() {
         return false;
     }
-    let mut collapsed = false;
-    for event in events {
-        let cell = sim
-            .map
-            .resolved_terrain
-            .as_ref()
-            .unwrap()
-            .native_cell_identity((event.rx as i16, event.ry as i16));
-        let mut host = LiveDamage {
-            drivers: BridgeDamageDrivers::new(sim, rules, frame_effects.reborrow()),
-            event,
-            strength,
-        };
-        damage_dispatch::dispatch(
-            &mut host,
-            cell,
-            event.damage,
-            event.impact_z_leptons,
-            event.is_ion_cannon,
-        );
-        collapsed |= host.drivers.collapsed;
-    }
-    collapsed
+    let cell = sim
+        .map
+        .resolved_terrain
+        .as_ref()
+        .unwrap()
+        .native_cell_identity((event.rx as i16, event.ry as i16));
+    let mut host = LiveDamage {
+        drivers: BridgeDamageDrivers::new(sim, rules, frame_effects.reborrow()),
+        event,
+        strength,
+    };
+    damage_dispatch::dispatch(
+        &mut host,
+        cell,
+        event.damage,
+        event.impact_z_leptons,
+        event.is_ion_cannon,
+    );
+    host.drivers.collapsed
 }
