@@ -575,9 +575,10 @@ pub(crate) enum CallFollowUp {
     /// Unit's destination setter (vt+0x480, `0x00741970`,
     /// [`Simulation::set_unit_destination`]) a Unit scatter made on `id` as
     /// its last act, a computer Unit's crush charge before the Move it
-    /// queues ([`CallFollowUp::QueueMission`]), or a computer Unit's factory
-    /// post before its Commence ([`CallFollowUp::Commence`]), whose answer
-    /// it did not read.
+    /// queues ([`CallFollowUp::QueueMission`]), a computer Unit's factory
+    /// post before its Commence ([`CallFollowUp::Commence`]), or
+    /// Mission_Harvest's FINDING_HOME staging cell (`0x0073EDB5`) before its
+    /// Rate epilogue, whose answer it did not read.
     UnitDestination {
         id: u64,
         target: NavTargetRef,

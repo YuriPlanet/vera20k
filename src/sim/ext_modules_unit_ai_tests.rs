@@ -167,8 +167,9 @@ fn idle_mission_replaces_what_an_arriving_unit_queues() {
     assert_eq!(mission, 0, "Sleep");
 }
 
-/// A harvester's search heads for the module's cell, three cells east
-/// (`HarvestCell` is asked right after the scan the search runs).
+/// A harvester's LOOKING search heads for the module's cell, three cells
+/// east: Mission_Harvest's driver asks `HarvestCell` right after the scan
+/// and the step goes on with the module's cell.
 #[test]
 #[ignore = "slow; CI runs it"]
 fn harvest_cell_sends_the_harvester_to_the_module_cell() {
@@ -188,35 +189,52 @@ fn harvest_cell_sends_the_harvester_to_the_module_cell() {
     let Some(harvester) = harvester else {
         return;
     };
+    // Mission_Harvest's dock gate (`0x0073E66D`): its owner holds one of the
+    // harvester's `Dock=` types, placed far off.
+    let dock = {
+        let runtime = &mut scene.runtime;
+        let rules = &runtime.resources.rules;
+        let sim = &mut runtime.simulation;
+        let kind = sim.entities().get(harvester).expect("harvester").type_ref();
+        let dock = sim
+            .interner
+            .object_type(kind, rules)
+            .and_then(|object| object.dock.first().cloned())
+            .expect("HARV names a Dock= type");
+        (20..120_u16)
+            .flat_map(|py| (20..120_u16).map(move |px| (px, py)))
+            .filter(|&(px, py)| px.abs_diff(x).max(py.abs_diff(y)) >= 16)
+            .find_map(|(px, py)| sim.spawn_object(&dock, "Americans", px, py, 0, rules))
+    };
+    assert!(dock.is_some(), "a refinery for the dock gate");
     let cell = super::cell_ref(x + 3, y);
     install(&mut scene, EVENT_HARVEST_CELL, harvester as i64, cell);
-    let found = {
+    let delay = {
         let runtime = &mut scene.runtime;
-        crate::sim::miner::ore_scan::search_for_tiberium_and_move_for_test(
+        crate::sim::miner::mission_harvest(
             &mut runtime.simulation,
             &runtime.resources.rules,
             Some(runtime.resources.rules.overlay_registry()),
             harvester,
-            8,
             &mut crate::sim::world::FrameEffects::default(),
         )
         .expect("the scan runs")
     };
-    assert!(!found, "not its own cell");
+    assert!(delay.is_some(), "a Harvest dispatch");
     let memory = memory(&scene);
     assert_eq!(
         i32::from_le_bytes(memory[516..520].try_into().unwrap()),
         EVENT_HARVEST_CELL
     );
-    assert!(
+    assert_eq!(
         scene
             .sim()
             .entities()
             .get(harvester)
             .expect("harvester")
             .navigation
-            .nav_com()
-            .is_some(),
+            .nav_com(),
+        Some(crate::sim::components::NavTargetRef::cell(x + 3, y)),
         "the module's cell became its destination"
     );
 }
