@@ -69,7 +69,7 @@ impl App {
 
     /// The Lose movie has returned: ask over the empty shell backdrop.
     pub(super) fn open_campaign_replay_prompt(
-        window: &winit::window::Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &crate::app::renderer_state::RendererState,
         frontend: &mut crate::app::frontend::state::FrontendState,
         process_assets: &crate::app::process_assets::ProcessAssets,

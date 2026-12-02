@@ -5,6 +5,7 @@ use crate::sim::house_state::HouseOutcomeKind;
 use crate::sim::team_script_vm::packed_cell_tests::{frame, reload, scene};
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn scripted_result_win_survives_restore_then_admits_normal_match_exit() {
     let Some((mut scene, team, member)) = scene("0=7,777", "E2", false, |_| {}) else {
         return;

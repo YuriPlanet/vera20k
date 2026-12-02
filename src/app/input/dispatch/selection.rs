@@ -78,7 +78,8 @@ pub(crate) fn is_shift_held(input: &MatchInputState) -> bool {
 }
 
 pub(crate) fn is_ctrl_held(input: &MatchInputState) -> bool {
-    input.hotkey_modifiers.control_key()
+    // The browser touch HUD's force-fire button holds it for one order.
+    input.hotkey_modifiers.control_key() || input.touch_force_fire
 }
 
 /// Return `true` if either Alt key is currently held.
@@ -476,6 +477,7 @@ pub(super) fn apply_selection_mutation(
     }
     match_state.input.selection_order = ordered.clone();
     match_state.input.selection_order_pending = true;
+    match_state.input.guard_zone.disarm();
     let Some(owner) = preferred_local_owner(match_state) else {
         return true;
     };

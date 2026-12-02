@@ -59,8 +59,11 @@ use super::control::{destination_ref, target_fields};
 use super::{ModuleEvent, Ref, cell_ref, decode_ref};
 use crate::rules::mission_data::MissionType;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::NavTargetRef;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::world::map_cell_in_bounds;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// `Mission` "none" (appendix 8.3).
@@ -126,7 +129,7 @@ impl Simulation {
             }),
             delay,
         };
-        let (other, cell) = target_fields(self, target);
+        let (other, cell) = target_fields(&self.substrate.entities, target);
         let event = ModuleEvent {
             other,
             cell,
@@ -141,7 +144,12 @@ impl Simulation {
             return (queue, delay);
         };
         if answer.target != native.target
-            && let Some(requested) = self.module_step_reference(answer.target)
+            && let Some(requested) = module_step_reference(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.entities,
+                answer.target,
+            )
         {
             let requested = requested.map(|at| match at {
                 NavTargetRef::Object { id: object } => TargetKind::Entity(object),
@@ -150,7 +158,12 @@ impl Simulation {
             let _ = self.assign_target_represented(id, requested, rules, effects);
         }
         if answer.destination != native.destination
-            && let Some(requested) = self.module_step_reference(answer.destination)
+            && let Some(requested) = module_step_reference(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.entities,
+                answer.destination,
+            )
         {
             let _ = self.assign_destination_represented(id, requested, rules, effects);
         }
@@ -175,20 +188,31 @@ impl Simulation {
         };
         (queue, delay)
     }
+}
 
-    /// A `MissionStepResult` target or destination: `Some(None)` for 0,
-    /// `Some(Some(_))` for a live object or an on-map cell, `None` for
-    /// anything else (the body's stands).
-    fn module_step_reference(&self, reference: i64) -> Option<Option<NavTargetRef>> {
-        match decode_ref(reference).ok()? {
-            None => Some(None),
-            Some(Ref::Object(object)) if self.entities().get(object).is_some() => {
-                Some(Some(NavTargetRef::object(object)))
-            }
-            Some(Ref::Cell { x, y }) if self.map_cell_in_bounds((x as i16, y as i16)) => {
-                Some(Some(NavTargetRef::cell(x, y)))
-            }
-            _ => None,
+/// A `MissionStepResult` target or destination: `Some(None)` for 0,
+/// `Some(Some(_))` for a live object or an on-map cell, `None` for
+/// anything else (the body's stands).
+fn module_step_reference(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    entities: &EntityStore,
+    reference: i64,
+) -> Option<Option<NavTargetRef>> {
+    match decode_ref(reference).ok()? {
+        None => Some(None),
+        Some(Ref::Object(object)) if entities.get(object).is_some() => {
+            Some(Some(NavTargetRef::object(object)))
         }
+        Some(Ref::Cell { x, y })
+            if map_cell_in_bounds(
+                playfield_bounds,
+                playfield_size_height,
+                (x as i16, y as i16),
+            ) =>
+        {
+            Some(Some(NavTargetRef::cell(x, y)))
+        }
+        _ => None,
     }
 }

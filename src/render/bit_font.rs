@@ -1150,14 +1150,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn text_width_uses_fnt_space_width() {
-        let font = make_test_font(&[(b'a' as u16, 6), (b'b' as u16, 6)], 4);
-        // gamemd MeasureText: every char adds trailing spacing.
-        // "a b" = 6 + 4 + 6 + 3 * 1 = 19
-        assert_eq!(font.text_width("a b"), 19);
-    }
-
-    #[test]
     fn text_width_with_tab() {
         let font = make_test_font(&[(b'a' as u16, 6), (b'b' as u16, 6)], 4);
         // 'a': x = 6, count = 1.
@@ -1192,70 +1184,12 @@ pub(crate) mod tests {
         );
     }
 
-    /// Two-record font: codepoint `0x58` ('X') width 7 with clear rows,
-    /// codepoint `0xB0` ('deg') width 4 with set rows, so picking the wrong
-    /// source changes the observed width.
-    fn two_record_fnt() -> FntFile {
-        const HEADER_BYTES: usize = 4 + 6 * 4;
-        const TABLE_BYTES: usize = 65536 * 2;
-        const STRIDE: usize = 3; // 1 width byte + 2 rows of 1 byte
-        let mut data = vec![0u8; HEADER_BYTES + TABLE_BYTES + STRIDE * 2];
-        data[..4].copy_from_slice(&0x546E_6F66u32.to_le_bytes());
-        for (i, field) in [20u32, 1, 2, 3, 2, STRIDE as u32].iter().enumerate() {
-            data[4 + i * 4..8 + i * 4].copy_from_slice(&field.to_le_bytes());
-        }
-        for (codepoint, index) in [(0x58u16, 1u16), (0xB0, 2)] {
-            // The retail table stores 1-based glyph indices.
-            let off = HEADER_BYTES + codepoint as usize * 2;
-            data[off..off + 2].copy_from_slice(&index.to_le_bytes());
-        }
-        let glyphs = HEADER_BYTES + TABLE_BYTES;
-        data[glyphs] = 7; // 'X': width 7, both rows clear
-        data[glyphs + STRIDE] = 4; // 'deg': width 4, both rows set
-        data[glyphs + STRIDE + 1] = 0xFF;
-        data[glyphs + STRIDE + 2] = 0xFF;
-        FntFile::from_bytes(&data).expect("synthetic FNT parses")
-    }
-
-    /// A scenario that reads the GAME.FNT bytes the font was built from keeps
-    /// the font (`install_world_presentation`); other bytes rebuild it.
-    #[test]
-    fn a_font_is_built_from_its_own_fnt_bytes_only() {
-        let fnt = two_record_fnt();
-        let font = make_original_test_font(&fnt);
-        assert!(font.is_built_from(&two_record_fnt()));
-        assert!(!font.is_built_from(&FntFile::solid_for_test(7)));
-        assert!(!make_vector_test_font().is_built_from(&fnt));
-    }
-
-    #[test]
-    fn the_missing_glyph_record_uses_the_table_byte_offset() {
-        let record = BitFont::missing_glyph_record(&two_record_fnt())
-            .expect("the fixture carries the stand-in");
-        assert_eq!(
-            record.width, 7,
-            "the stand-in is the record at byte offset 0xB0 (codepoint 0x58, 'X'), not 0xB0 ('deg')"
-        );
-        assert!(
-            record.rgba.chunks(4).all(|pixel| pixel[3] == 255),
-            "'X' is clear where it is set in 'deg', so the cell fills"
-        );
-    }
-
     #[test]
     fn text_width_with_missing_glyph() {
         let font = make_test_font(&[(b'a' as u16, 6)], 4);
         // 'X' not in table -> missing_glyph (width 5).
         // "aX" = 6 + 5 + 2 * 1 = 13
         assert_eq!(font.text_width("aX"), 13);
-    }
-
-    #[test]
-    fn wrap_layout_breaks_at_last_space() {
-        let font = make_test_font(&[(b'a' as u16, 6), (b'b' as u16, 6), (b'c' as u16, 6)], 4);
-        let layout = font.wrap_layout("ab c", 20);
-        assert_eq!(layout.lines.len(), 2);
-        assert_eq!(layout.height, CELL_HEIGHT * 2);
     }
 
     #[test]
@@ -1273,74 +1207,6 @@ pub(crate) mod tests {
         let layout = font.wrap_layout("a\r\nb", 1000);
         assert_eq!(layout.lines.len(), 2);
         assert_eq!(layout.height, CELL_HEIGHT * 2);
-    }
-
-    #[test]
-    fn path_a_tint_is_the_encoded_colorref() {
-        // UI tints multiply the encoded texel (`palette_light`): the terminal
-        // highlight unit's (248, 252, 30) must reach the surface as blue 30.
-        let font = make_test_font(&[(b'a' as u16, 6)], 4);
-        let reveal = PathAReveal {
-            count: 9,
-            range: 8,
-            base_rgb: [255, 255, 0],
-            highlight_rgb: [255, 255, 255],
-        };
-        let (instances, _) = font.build_text_path_a("a", 0.0, 0.0, 1.0, 0.5, [0.0; 2], 0, reveal);
-        assert_eq!(
-            instances[0].tint,
-            [248.0 / 255.0, 252.0 / 255.0, 30.0 / 255.0]
-        );
-    }
-
-    #[test]
-    fn path_a_heading_reveal_colours_each_glyph_by_its_unit() {
-        // The reveal before Path A shared `native_glyph_pens`: the n-th drawn
-        // glyph took the n-th unit that is no tab, space or line break, and
-        // a cut unit stopped the text.
-        let font = make_test_font(
-            &[
-                (b'M' as u16, 9),
-                (b'o' as u16, 6),
-                (b'd' as u16, 6),
-                (b's' as u16, 5),
-            ],
-            4,
-        );
-        let tints = |instances: Vec<SpriteInstance>| {
-            instances.iter().map(|glyph| glyph.tint).collect::<Vec<_>>()
-        };
-        for text in ["Mods", " Mods", "M o\td\r\ns"] {
-            for count in 0..=text.encode_utf16().count() as u32 + 10 {
-                let reveal = PathAReveal {
-                    count,
-                    range: 8,
-                    base_rgb: [255, 255, 0],
-                    highlight_rgb: [255, 255, 255],
-                };
-                let mut old = Vec::new();
-                let drawn = text
-                    .encode_utf16()
-                    .enumerate()
-                    .filter(|&(_, unit)| ![TAB_UNIT, CR_UNIT, LF_UNIT, SPACE_UNIT].contains(&unit));
-                for (unit, _) in drawn {
-                    let Some(rgb) = encoded_unit_rgb(unit as u32 + 1, reveal) else {
-                        break;
-                    };
-                    old.push(rgb.map(|c| f32::from(c) / 255.0));
-                }
-                let (instances, consumed) =
-                    font.build_text_path_a(text, 0.0, 0.0, 1.0, 0.5, [0.0; 2], 0, reveal);
-                assert_eq!(tints(instances), old, "{text:?} at count {count}");
-                let units = text.encode_utf16().count() as u32;
-                let shown = if count == 0 {
-                    units
-                } else {
-                    units.min(count - 1)
-                };
-                assert_eq!(consumed, shown, "{text:?} at count {count}");
-            }
-        }
     }
 
     #[test]

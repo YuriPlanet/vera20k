@@ -66,7 +66,9 @@ the lobby committed, reused with another payload, is refused with 409 `request_c
 refused request records nothing. Responses and
 `GET /v1/events?after=<cursor>` return `{events:[{sequence,kind,payload}],cursor}`.
 Sequences increase within a session. An event appears once logically even when
-responses are repeated. `GET /v1/channels?kind=0|41` returns `{kind,channels}`. The
+responses are repeated. `GET /v1/channels?kind=0|41` returns `{kind,channels}`, each
+channel with the lobby's `id` for its room, by which a running match names the room it
+is played in (`room_id`, [Watching](#watching)). The
 `kind=41` list leaves out game rooms whose host's game is on another version than the
 caller's ([sign-in headers](#sign-in-headers)). A game in the lobby asks for the
 `kind=41` list, and `GET /v1/matches` with it, every 5 seconds (30 before), and for
@@ -214,7 +216,14 @@ game then turns it off, says so and sends its options again, keeping the other r
 lobby from before the Building Production Queue refuses options that carry
 `building_production_queue`; since such a lobby may list matches, the host's game turns
 the queue off on any refusal of options that carry it, says so and sends its options
-again, before anything else. A
+again, before anything but No Harvester Auto-Attack.
+`launch.options.no_harvester_auto_attack`, VERA's
+[No Harvester Auto-Attack](no-harvester-auto-attack.md), is `true` or left out while it
+is off, and every player's match plays it. A lobby from before it refuses options that
+carry it; such a lobby may list matches too, so the host's game turns it off on any
+refusal of options that carry it, says so and sends its options again, before anything
+else. A Quick Match room refuses it, as it refuses `host_rules`, with 400 `invalid_options`:
+Quick Match plays the original game. A
 lobby from before the room's rules refuses them in the same way; the host's game then
 drops the room's rules, says so and sends its options again, before it stops queueing and
 then turns Teams Off if the lobby still refuses. `watching`, the room's Watching, is `off`,
@@ -721,9 +730,11 @@ build lines above, in red, as the CnCNet client shows its modified-files warning
 before it shows them as the lobby's other lines.
 
 Each `join` of the public channel gives the joining session one `chat` line from the
-notice sender after its `joined`. The line says how many players are online: in the
-public channel, in game rooms, playing, for sessions that play Quick Match searching on
-their version, and elsewhere. It also counts the game rooms the list leaves out for another
+notice sender after its `joined`. The line says how many players are online, each where
+the admin dashboard puts them: in the public channel, in game rooms, playing or starting
+a match, for sessions that play Quick Match searching on their version, and elsewhere
+(between screens, watching a match, or in Quick Match out of the session's sight). It
+also counts the game rooms the list leaves out for another
 version and, when the list holds none for the session, says how to start a game.
 
 ## Sign-in headers
@@ -750,8 +761,11 @@ not know.
   another theater suffix, or [RA2 Mode](ra2-mode.md) is on), `ares` (`on` or `off`, the player's Ares setting where it
   decides which game opens: On unless a selected mod mounts `ares.mix` anyway, Off only
   with such a mod or over rules that hold an Ares key) and `files` with `count` (up to 32 names of the game-folder files
-  that change the rules the network compares, of `count`), each left out when unchanged:
-  `{}` for the original game. Texts are 1–64 bytes of well-formed UTF-16 without control
+  that change the rules the network compares, then of the retail archives, such as
+  `expandmd01.mix`, that hold other rules than the original game's, of `count`), each left
+  out when unchanged: `{}` for the original game. A Yuri's Revenge without patch 1.001
+  names nothing here, so its rooms' lines say the installed game files differ
+  (`LobbyNoChangesNamed`), and the game says the rest itself. Texts are 1–64 bytes of well-formed UTF-16 without control
   or format characters (such as bidi overrides), `count` at most 65535 and the header at
   most 8192 characters; the lobby ignores a malformed one whole.
 - `Vera-Quick-Match: 1` ([Quick Match](#quick-match)), `Vera-Host-Handover: 1` (host
@@ -814,9 +828,9 @@ watcher is no part of the match: it has no source, sends nothing into it, and th
 players' games never learn it is there (relay README, "Watchers").
 
 `GET /v1/matches` returns
-`{matches:[{match_id,name,map,mode,players,observers,computers,since,names:[name],watchers,max_watchers,delay_seconds,room_summary?}]}`:
-the matches the caller may watch. These are matches in play between two or more humans,
-at least one of them playing (a watcher's game follows a player), or, to a caller that
+`{matches:[{match_id,name,room_id,map,mode,players,observers,computers,since,names:[name],watchers,max_watchers,delay_seconds,room_summary?}],running:[…]}`:
+in `matches`, the matches the caller may watch. These are matches in play between two
+or more humans, at least one of them playing (a watcher's game follows a player), or, to a caller that
 signed in with `Vera-Watch-AI: 1`, where only AI play while every human watches (a
 watcher's game then takes the first observer's seat), one human only when its
 certificate carries VO2C flags bit 1; with watching on, in a
@@ -827,7 +841,9 @@ that splits players by squad, comes from the host's map seed or from a stock co-
 campaign. A lobby that offers `campaign_rooms` may list an authored campaign match: its
 `watch_started` options keep the `campaign` record, which the watcher's game checks
 against its own installed series. `name`
-is the room's; `map`, `mode`, `players`, `observers`, `computers` and `since` (when play
+is the room's, and `room_id` the `id` by which `kind=41` lists the room once its match
+ends (`null` for a match the matchbot paired, whose players never go back to its room);
+`map`, `mode`, `players`, `observers`, `computers` and `since` (when play
 began, Unix seconds) are as the dashboard shows a match; `names` are the playing humans
 (none where only AI play);
 `watchers` counts who watches now, of at most `max_watchers` (10); and `delay_seconds` is
@@ -835,6 +851,16 @@ how far behind its players a watcher sees it: 120, or 0 when the host chose `liv
 Match and ranked games are always 120 seconds behind; other rooms follow the host's
 `watching`, and options without it leave watching off. A lobby from before watching
 answers 404 `not_found`, and the game lists no running matches.
+
+`running` lists the other matches in play on the caller's version that it plays no part
+in, so that the game list shows every game being played: each as in `matches` without
+`names`, `watchers`, `max_watchers` and `delay_seconds`, so never who plays, plus
+`keyed`, true for a room with a password. VERA's modern list shows them after the matches
+to watch, greyed and tagged Running, with a room's lock. Join on one waits for its room:
+the row is tagged Queued, and once `kind=41` lists a room with that `room_id`, the game
+joins it as Join on its row would; Join again stops waiting. A lobby from before
+`room_id` names no room, and a pick of its match says it can't be watched. A lobby from
+before `running` sends none, and the game lists the matches to watch alone.
 
 `watch` replies `watch_started`: what every player's game got at the start (`revision`,
 `version`, `rules_digest`, `seed`, `users` without `player_id`, and that revision's

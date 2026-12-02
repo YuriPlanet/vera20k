@@ -130,7 +130,16 @@ fn run_with_args(app_bundle: bool, args: impl IntoIterator<Item = OsString>) -> 
         use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
         builder.with_activation_policy(ActivationPolicy::Prohibited);
     }
+    #[cfg(all(target_os = "macos", feature = "video"))]
+    if matches!(&launch_mode, AppLaunchMode::ReplayVideo(_)) {
+        use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+        builder.with_activation_policy(ActivationPolicy::Prohibited);
+    }
     let event_loop: EventLoop<()> = builder.build()?;
+    // AppKit's default menu owns Cmd+Q; the monitor sees it first and only
+    // swallows it during a match (see `app::quit_guard`).
+    #[cfg(target_os = "macos")]
+    crate::app::quit_guard::install();
 
     run_with(launch_mode, app_bundle, event_loop, mod_switch)
 }
@@ -245,16 +254,12 @@ fn run_with(
         }
         AppLaunchMode::Spawn(options) => crate::app::App::new_spawn(options)?,
         AppLaunchMode::Replay(request) => crate::app::App::new_replay(request),
+        #[cfg(feature = "video")]
+        AppLaunchMode::ReplayVideo(request) => crate::app::App::new_replay_video(request),
         // A hidden map-picture run is desktop automation the menus start; it
         // watches its parent's lifetime and never reaches Android.
         AppLaunchMode::MapPicture(mut request) => {
-            if let Some(prepared) = request.prepared_mod.take() {
-                use crate::app::mods::ModSwitch;
-                let Some(ModSwitch::Use(folder)) = mod_switch.take() else {
-                    anyhow::bail!("--prepared-mod needs a selected mod");
-                };
-                mod_switch = Some(ModSwitch::Picture { folder, prepared });
-            }
+            mod_switch = request.take_mod_switch(mod_switch.take())?;
             crate::app::map_picture::watch_lifetime();
             crate::app::App::new_map_picture(request)
         }

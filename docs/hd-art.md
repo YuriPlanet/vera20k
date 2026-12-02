@@ -9,7 +9,9 @@ is off by default; off, or without a pack, the game draws the original
 picture, byte for byte.
 
 It only touches the battlefield and the sidebar. Health bars, timers,
-messages, tooltips, menus and the cursor stay as they are. It is
+messages, tooltips, menus and the cursor keep their original pictures; a
+unit's health bar stays over the zoomed unit and grows with it by whole
+steps, so it is twice its size at 200%, every pixel doubled. It is
 presentation only: nothing reaches the simulation, a save, a replay or the
 network, so players in one match can use different settings.
 
@@ -28,6 +30,7 @@ Mods/
         <hash>.png ...
         terrain/<hash>.png ...
         sidebar/<hash>.png ...
+        voxels/<hash>.png ...
 ```
 
 Pick it in the Mods menu, or import its ZIP with Add Mod. A gameplay mod can
@@ -118,6 +121,51 @@ palette, house ramp and light are the voxel draw's own. Posed pictures
 `render::unit_pose_cache`) are rasterized on the CPU while the camera zooms
 in (`vxl_raster::hd_poses`), so they get their HD picture too; at 100% or
 below they stay on the GPU raster. Voxel shadows stay native.
+
+## Voxel pictures
+
+A pack can also draw a voxel vehicle from pictures, one for each of the 32
+headings its parts turn through: `voxels/<hash>.png`. A vehicle without a
+turret has one such file; one with a turret has two, the body without its
+turret, and the turret with its barrel. The hash is FNV-1a 64 over the bytes
+of the body's VXL file, or of the turret's followed by the barrel's when it
+has one (`GTNKTUR.VXL`, then `GTNKBARL.VXL`), so a picture never replaces
+another model. While the camera zooms in with HD art on, the pictures draw in
+place of the voxel pictures. Off, or at 100% or below, the voxels draw.
+
+- An APNG (or an animated WebP, `.webp`) of exactly 32 whole frames. Frame 0
+  points straight up the screen, and each next frame is turned 11.25 degrees
+  clockwise. North is frame 4.
+- 4 pixels per game pixel: both sides are multiples of 4, up to 1024. The
+  middle of the picture is the point the voxel draws from (its model's
+  origin): for a turret, its pivot, which the game places by `TurretOffset=`.
+  A pixel at least half covered is drawn.
+- A turret's barrel is drawn at its rest pitch, the type's `FireAngle=` (8
+  unless set, one step of 11.25 degrees up). The voxel barrel starts level
+  when the vehicle appears, and each heading keeps the pitch it was first
+  drawn at, so a voxel can show a level barrel where the picture does not.
+- `<hash>.mask.png` beside it, the same size and frames, marks in red (128 or
+  more) the pixels that take the owner's colour by their brightness, and in
+  green the ones light leaves alone, as a `Picture=` mask does
+  (docs/picture-model-art.md).
+- No shadow: the game still draws the voxel's.
+- The draw blends the 4x picture and a 2x copy of it, so the zooms just above
+  100% stay sharp.
+
+It draws a level vehicle whose parts have one HVA frame each. On a slope,
+rocking, crashing or otherwise tilted the vehicle keeps its voxels, and so
+does every vehicle until all its pictures are read, off the render thread: a
+turret picture without the body's, or the reverse, is not drawn. A vehicle
+whose turret picks between models (an IFV) takes the picture of the one it
+shows. One with both a `TurretOffset=` and a separate barrel (a Flak Track)
+keeps its voxels, since that barrel also moves with the body's heading. The
+place, depth, light, cloaking and shadow are the voxel's, and nothing else
+changes: the type stays a voxel type in the simulation.
+
+The frames stream onto HD pages of their own (512 MiB at most) the way
+`Picture=` frames do (`render::hd_voxel`, `render::picture_stream`). When the
+pack has a `voxels` folder, the log names each drawn model it has no picture
+for, with the file name it looked for. Not in the browser build.
 
 ## HD terrain
 

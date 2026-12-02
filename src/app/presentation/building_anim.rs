@@ -66,7 +66,7 @@ pub(crate) fn refresh_coordinate_sound_gains(
     let sim = match_state
         .sim_runtime
         .presentation()
-        .map(|runtime| &runtime.simulation);
+        .map(|runtime| runtime.simulation.client_world());
     let local_owner = preferred_local_owner_name(match_state);
     let Some(catalog) = process_assets.audio_catalog() else {
         return;
@@ -102,7 +102,7 @@ pub(crate) struct SoundPlaybackInputs<'a> {
 struct SoundSpatialContext<'a> {
     registry: &'a crate::rules::sound_ini::SoundRegistry,
     listener: &'a crate::audio::sfx::SpatialListener,
-    sim: Option<&'a crate::sim::world::Simulation>,
+    sim: Option<crate::sim::world::ClientWorld<'a>>,
     local_owner_id: Option<crate::sim::intern::InternedId>,
 }
 
@@ -110,7 +110,7 @@ impl<'a> SoundSpatialContext<'a> {
     fn new(
         registry: &'a crate::rules::sound_ini::SoundRegistry,
         listener: &'a crate::audio::sfx::SpatialListener,
-        sim: Option<&'a crate::sim::world::Simulation>,
+        sim: Option<crate::sim::world::ClientWorld<'a>>,
         local_owner: Option<&str>,
     ) -> Self {
         Self {
@@ -159,7 +159,7 @@ impl<'a> SoundSpatialContext<'a> {
 impl SoundPlaybackInputs<'_> {
     fn spatial_context<'s>(
         &'s self,
-        sim: Option<&'s crate::sim::world::Simulation>,
+        sim: Option<crate::sim::world::ClientWorld<'s>>,
         local_owner: Option<&str>,
     ) -> SoundSpatialContext<'s> {
         SoundSpatialContext::new(self.catalog.sounds(), &self.listener, sim, local_owner)
@@ -170,7 +170,7 @@ impl SoundPlaybackInputs<'_> {
     pub(crate) fn update_looping_sound(
         &self,
         sfx: &mut crate::audio::sfx::SfxPlayer,
-        sim: &crate::sim::world::Simulation,
+        sim: crate::sim::world::ClientWorld<'_>,
         local_owner: Option<&str>,
         owner: u64,
         world: crate::sim::anim_class::AnimWorldCoord,
@@ -191,7 +191,7 @@ impl SoundPlaybackInputs<'_> {
         &self,
         sfx: &mut crate::audio::sfx::SfxPlayer,
         events: &[crate::audio::events::GameSoundEvent],
-        sim: Option<&crate::sim::world::Simulation>,
+        sim: Option<crate::sim::world::ClientWorld<'_>>,
         names: Option<&crate::rules::ruleset::SoundNames>,
         local_owner: Option<&str>,
     ) {
@@ -650,7 +650,7 @@ fn drain_sound_events_inner(
     // (`presentation::frame`).
     match_state.sim_runtime.ensure_frame();
     let runtime = match_state.sim_runtime.presentation();
-    let sim = runtime.map(|rt| &rt.simulation);
+    let sim = runtime.map(|rt| rt.simulation.client_world());
     // The queue's sounds name the match rules' table: every producer runs
     // in the match ([`crate::rules::ruleset::SoundNames`]).
     let names = runtime.map(|rt| rt.resources.rules.sound_names());

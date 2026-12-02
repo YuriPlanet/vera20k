@@ -2,7 +2,7 @@
 
 [English](0001-wasm-extension-modules-api.md)
 
-[RFC 0001](0001-wasm-extension-modules.zh-CN.md) 的参考附录，版本 0.2.0，与正文在同一次提交中修改，不一致时以正文为准；规则只在正文中陈述，版本 1 的清单见[第 9 节](#9-版本-1-清单)和各表的层级列。
+[RFC 0001](0001-wasm-extension-modules.zh-CN.md) 的参考附录，版本 0.3.0，与正文在同一次提交中修改，不一致时以正文为准；规则只在正文中陈述，版本 1 的清单见[第 9 节](#9-版本-1-清单)和各表的层级列。
 
 ## 目录
 
@@ -698,7 +698,7 @@ bytes: u32,               // 投递区的字节数
 
 | # | 事件 | 字段 | 决策点 | 绑定 | 结果槽 | 层级 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1031 | `ProductionAllowed` | `house`，`id` 类型 | 每帧每个所属方和每个绑定类型一次，在固定步骤；侧边栏和 AI 读缓存结果 | 类型 | 1 允许，0 不允许 | preview |
+| 1031 | `ProductionAllowed` | `house`，`id` 类型 | 每帧每个所属方和每个绑定类型一次，在固定步骤；侧边栏和 AI 读缓存结果 | 类型 | 1 允许，0 不允许，2 放行科技等级、国家和前提条件检查（0.3.0；房间禁用、`AllowType` 和建造上限仍然有效） | preview |
 | 1032 | `ProductionQueued` | `house`，`id` 类型，`subject` 0 | 玩家或 AI 把类型加入生产队列时；续造和强制重排不询问；拒绝电脑所属方时引擎让它重选 | 类型 | 1 允许，0 拒绝：拒绝的条目不入队，不花钱 | v1 |
 | 1033 | `Defeat` | `house` | 引擎的判负检查即将判定该所属方失败时；`EndFor` 和原版的胜负动作不经过它 | 全局 | 1 判负，0 否决：本次不判负，下次检查再问 | v1 |
 | 1034 | `CommandAllowed` | `subject`，`value` 指令（`Command`），`other` 目标对象，`cell` 目标格子 | 模拟执行绑定对象的每条玩家或 AI 指令时；光标预览不引发 | 对象 | 1 允许，0 拒绝 | preview |
@@ -719,7 +719,7 @@ bytes: u32,               // 投递区的字节数
 
 ### 4.6 客户端事件种类
 
-在 `client_on_events` 中按渲染帧成批到达（`ClientEventRecord`）；全部 `v1`（阶段 2）。
+在 `client_on_events` 中按渲染帧成批到达（`ClientEventRecord`）；全部 `v1`（阶段 2），`PlacementEnded` 为 preview（0.3.0）。
 
 | # | 种类 | 字段 | 何时 | 条件 |
 | --- | --- | --- | --- | --- |
@@ -731,6 +731,7 @@ bytes: u32,               // 投递区的字节数
 | 5 | `SelectionChanged` | — | 本地选择变化；用带 `Selected=1` 子句的 `client_find` 读取 | 总是 |
 | 6 | `Notify` | `source`，`id` 通知 ID，`data`、`data_len` | 发给本机的通知到达（[RFC 10](0001-wasm-extension-modules.zh-CN.md#10-客户端模块)） | 总是 |
 | 7 | `SimEvent` | `data`、`data_len`：投递区中的一条 `EventRecord` | 本方对象为主体的 `Commanded`、`OrderRefused`、`TakeDamage`、`Killed`、`Birth`、`AttackedBy`，以及发给本方的所属方事件；本玩家看不到的 `other` 填 0；追帧期间不投递（[RFC 10](0001-wasm-extension-modules.zh-CN.md#10-客户端模块)） | 总是 |
+| 8 | `PlacementEnded` | `id` 建筑的 TechnoType ID，`value` 已点击格子（指令已交给模拟）为 1，取消为 0 | 本地的建筑放置结束，无论由谁开始（0.3.0）；重试会再次进入、再次结束 | 总是 |
 
 ### 4.7 开局投递记录
 
@@ -922,7 +923,7 @@ Ares 动作（未启用 Ares 时为 `Unsupported`）：
 
 ### 5.3 原子动作
 
-编号是标识，只在末尾追加；1041 保留（`ApplyEffect`），1043、1044 保留（`AttachRoutine`、`DetachRoutine`，引擎侧微操例程，later）。“仅代码”动作通过 `action` 传变长数据。未注明返回句柄的动作值为 0，状态随调用返回。`Modify`、`RemoveModifiers` 在版本 1 中只对对象。
+编号是标识，只在末尾追加；1041 保留（`ApplyEffect`），1043、1044 保留（`AttachRoutine`、`DetachRoutine`，引擎侧微操例程，later）。“仅代码”动作通过 `action` 传变长数据。未注明返回句柄的动作值为 0，状态随调用返回。`Modify`、`RemoveModifiers` 对所属方属性（0.3.0：`BuildTimeMultiplier`）取所属方，其余取对象。
 
 | # | 名称 | 目标 | 参数 | 语义及非零返回值 | 随机数 | 层级 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -973,7 +974,7 @@ Ares 动作（未启用 Ares 时为 `Unsupported`）：
 
 ### 5.4 客户端动作种类
 
-用 `client_action(kind, target, params, len)` 执行，只影响本机，参数为 `ActionParams`；除 `HomeCamera` 为 `later` 外都是 `v1`（阶段 2）。
+用 `client_action(kind, target, params, len)` 执行，只影响本机，参数为 `ActionParams`；除 `HomeCamera` 为 `later`、`BeginPlacement` 为 preview（0.3.0）外都是 `v1`（阶段 2）。
 
 | # | 名称 | 目标 | 参数 | 语义 |
 | --- | --- | --- | --- | --- |
@@ -986,6 +987,7 @@ Ares 动作（未启用 Ares 时为 `Unsupported`）：
 | 6 | `FlashObject` | 对象 | `value` 帧数 | 对象在本机闪烁 |
 | 7 | `ShowMessage` | — | `text` CSF 条目名或文字，`value` 颜色 | 显示一行消息 |
 | 8 | `RegisterHotkey` | — | `text` 热键名，`extra` 默认按键（文字，如 `Ctrl+Alt+K`：修饰键加 `+` 加键名） | 注册热键；ID 用 `client_lookup(Hotkey, name)` 取；默认按键已绑定游戏热键时注册成功但不绑定按键，状态为 `Refused`；游戏热键始终优先 |
+| 9 | `BeginPlacement` | — | `id` 建筑 TechnoType | 让本玩家已造好的该类建筑进入游戏自己的放置模式，和点击它的图标一样（0.3.0）；没有该建筑或为观战者时 `Refused`，不是建筑类型时 `NotFound`；结束时到达 `PlacementEnded` |
 
 ## 6. AI 小队
 
@@ -1105,6 +1107,7 @@ AI 文档的读写层次见 [RFC 6d](0001-wasm-extension-modules.zh-CN.md#6d-ai)
 | 228 | 7.2 可修饰属性（0.0.23） | 228 `ROTMultiplier` |
 | 229 | 7.10 客户端节点（0.0.25） | 229 `Backdrop` |
 | 230 | 7.1 对象（0.2.0） | 230 `ImageOverride` |
+| 231..234 | 0.3.0：7.2 可修饰、7.5 所属方、7.7 类型 | 231 `BuildTimeMultiplier`, 232 `IgnorePrerequisites`, 233 `InstantProduction`, 234 `ProductionQueued` |
 
 `TargetArmor`（7.2，preview）没有 ID：0.1.0 未实现。
 
@@ -1202,6 +1205,7 @@ AI 文档的读写层次见 [RFC 6d](0001-wasm-extension-modules.zh-CN.md#6d-ai)
 | `TintIntensity` | fixed | 0 | 只能加，其他操作返回 `Refused` | 染色强度（1.0 为满），加到 Phobos 染色的强度上；客户端为 `seen` | `Tint.Intensity`、`Tint.Cumulative` | preview |
 | `LaserTrailType` | id | −1 | 覆盖 | 激光拖尾；客户端为 `seen` | `LaserTrail.Type` | later |
 | `PowerOutage` | bool | 0 | 覆盖 | 所属方断电（所属方属性，7.5） | — | later |
+| `BuildTimeMultiplier` | fixed | 1.0 | 加、乘、覆盖 | 所属方的建造时间（所属方属性，7.5）：缩放 `Time_To_Build`，向零截断；变化时该所属方正在进行的生产立即换成新速率。每帧一步（一次生产 54 帧）仍是最快；要瞬间完成用 `InstantProduction` | — | preview |
 
 附着动画、限时转换、推动和传送分别见 [5.3](#53-原子动作) 的 `AttachAnim`、`Convert`、`Push`、`Teleport`。
 
@@ -1267,6 +1271,9 @@ Phobos 键为 `—` 的属性随模块功能开启（[RFC 14](0001-wasm-extensio
 | `IsDefeated`、`IsHuman`、`IsCivilian` | bool | R | all | v1 | `IsCivilian` 0.1.0 未实现（返回 `Unsupported`） |
 | `Kills`、`Losses` | int | R | own | later | 统计 |
 | `AiTriggersActive` | bool | W | sim | later | 同原版动作 74、75 |
+| `IgnorePrerequisites` | bool | W | own | preview | 0.3.0：CanBuild 为该所属方跳过科技等级、国家和前提条件检查，和开发者训练器的科技全开一样；房间禁用、模块拒绝和建造上限仍然有效。变化时请求该所属方的科技树重查。每个所属方一个值，以最后写入的来源为准；存档、计入哈希 |
+| `InstantProduction` | mask（`Factory.<Kind>` 顺序：位 0 `Building` … 位 5 `Aircraft`） | W | own | preview | 0.3.0：该所属方这些种类正在进行的生产在工厂扫描中立即完成，每一步照常付钱；钱不够时像正常一步那样暂停，暂停或挂起的生产照常等待。存档、计入哈希 |
+| `BuildTimeMultiplier` | fixed | R | own | preview | 0.3.0：合成后的所属方修饰器（7.2），没有时为 1.0 |
 | `ControlDomains` | mask（`Domain`） | W | sim | v1 | 认领的领域（[RFC 6i](0001-wasm-extension-modules.zh-CN.md#6i-驱动所属方)）；对人类所属方、已战败所属方或被另一模块认领的位为 `Refused`；存档、计入哈希 |
 | `Factory.<Kind>.Type` | ref | R | own | v1 | `<Kind>` 为 `Building`、`Defense`、`Infantry`、`Vehicle`、`Naval`、`Aircraft`；正在生产的类型，没有为 0 |
 | `Factory.<Kind>.Progress` | int 0..100 | R | own | v1 |  |
@@ -1300,6 +1307,7 @@ Phobos 键为 `—` 的属性随模块功能开启（[RFC 14](0001-wasm-extensio
 | `Name` | string | 任意类型 | R |
 | `Category` | enum `Category` | TechnoType | R |
 | `Buildable` | bool | TechnoType | R（视点）：视点所属方的前提条件已满足 |
+| `ProductionQueued` | int | TechnoType | R（视点，0.3.0）：视点所属方该类工厂中这种类型的条目数，含正在生产的一个 |
 | `Enabled` | bool | AI 触发器 | W：启用或禁用 |
 
 下面两表中标了值类型的键也是同名属性，对局中都为 `R`；列表和字符串键没有属性，只用 `rules_get`、`rules_set`。
@@ -1312,7 +1320,7 @@ Phobos 键为 `—` 的属性随模块功能开启（[RFC 14](0001-wasm-extensio
 | Weapon | `Range` lepton | 同上 | 仅当抛射体 `ROT>0`；`ROT=0` 时仅限 `on_rules` |
 | Warhead | `Verses` | 同上 | 列表，只用 `rules_set` |
 | Warhead | `CellSpread` lepton、`PercentAtMax` fixed、`Wall`、`Wood`、`Sparky`、`Fire`、`Conventional`、`Rocker` bool、`InfDeath` int | 同上 | |
-| TechnoType | `BuildTime` 类倍率 fixed | 按需计算 | |
+| TechnoType | `BuildTime` 类倍率 fixed | 按需计算 | 0.3.0 开放 `BuildTimeMultiplier=` 和 `[General] BuildSpeed=`（[RFC 8](0001-wasm-extension-modules.zh-CN.md#8-修改规则)） |
 | TechnoType | `Speed` int（INI 值） | 按需换算 | 检查各移动方式自己的状态 |
 | TechnoType | `Soylent` int、`Selfhealing`、`Explodes` bool、`VeteranAbilities`、`EliteAbilities` | 同上 | 能力列表只用 `rules_set` |
 | TechnoType | `Power` int | 重新计算每个拥有它的所属方的电力 | |

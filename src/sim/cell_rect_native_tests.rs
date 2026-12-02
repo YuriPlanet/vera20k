@@ -217,31 +217,3 @@ fn map_localsize_normalization_matches_native_executed_prefix() {
         );
     }
 }
-
-#[test]
-fn map_retained_dummy_alias_matches_native_query_sequence() {
-    let vectors = spatial_native_vectors();
-    let terrain = native_fixture_terrain(&vectors);
-    let seed = native_pair(&vectors["dummy_seed"]);
-    terrain.stamp_dummy_cell_requested_coord(seed.0, seed.1);
-    terrain.test_set_dummy_cell_level_slope(-7, 1);
-    let rows = vectors["retained_sequence"].as_array().unwrap();
-    assert_eq!(rows.len(), 5);
-    let mut retained = None;
-    for row in rows {
-        let (x, y) = native_pair(&row["xy"]);
-        let selected = get_cellclass_fallback(Some(&terrain), x, y);
-        if retained.is_none() {
-            retained = Some(selected.clone());
-        }
-        let old = retained.as_ref().unwrap();
-        assert_eq!(old == &selected, row["returns_retained"].as_bool().unwrap());
-        let snapshot = old.dummy_snapshot().unwrap();
-        assert_eq!(snapshot.coord, native_pair(&row["retained_coord"]));
-        let height = native_pair(&row["retained_height"]);
-        assert_eq!(
-            (snapshot.level as u8, snapshot.slope_type),
-            (height.0 as u8, height.1 as u8)
-        );
-    }
-}

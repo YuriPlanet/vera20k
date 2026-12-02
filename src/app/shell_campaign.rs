@@ -19,7 +19,8 @@ use crate::audio::sfx::SfxPlayer;
 use crate::render::gpu::GpuContext;
 use crate::ui::campaign_shell::catalog;
 use crate::ui::campaign_shell::{
-    BACK_BUTTON, CAMPAIGN_DIALOG, CampaignShellState, CampaignSide, DIFFICULTY_SLIDER,
+    BACK_BUTTON, CAMPAIGN_DIALOG, CAMPAIGN_LIST, CampaignMenu, CampaignShellState,
+    DIFFICULTY_SLIDER, LOAD_BUTTON, emblem_slot,
 };
 use crate::ui::movies_credits_shell::{family_list_selected, find_family_list};
 use crate::ui::shell::controller::DialogController;
@@ -33,20 +34,63 @@ const CAMPAIGN_VOICE_OWNER: u64 = 0xFFFF_FFFF_0000_0094;
 
 #[derive(Clone, Copy)]
 enum Selection {
-    Emblem(CampaignSide),
+    /// The emblem in this slot.
+    Emblem(usize),
+    /// A client catalog's row.
     Listed(usize),
+    /// The registry index of the campaign Ares's list has selected.
+    AresListed(usize),
 }
 
 impl App {
-    /// State 8: create `0x94` after `0x100` is destroyed. Its proc starts the
-    /// slider at OptionsClass `Difficulty` (`0x0052F114`).
+    /// State 8: create `0x94` after `0x100` is destroyed, once an empty
+    /// campaign array has been read again (`0x0052DF25`). Its proc starts the
+    /// slider at OptionsClass `Difficulty` (`0x0052F114`). Residual: when the
+    /// array is still empty gamemd creates no `0x94` and goes back into its
+    /// menu loop (`0x0052DF34` -> `0x0052E092`); VERA opens the page anyway.
+    /// Only a game whose battle file lists no campaign reaches it.
     pub(super) fn open_campaign_page(
         frontend: &mut FrontendState,
         options_profile: &RetailOptionsProfile,
+        process_assets: &mut ProcessAssets,
     ) {
         Self::destroy_current_shell_dialog(frontend);
-        frontend.campaign = Some(CampaignShellState::open(options_profile.difficulty));
+        process_assets.refresh_empty_campaigns_if_available();
+        let menu = Self::campaign_menu(frontend.frontend_rules.as_ref(), process_assets);
+        frontend.campaign = Some(CampaignShellState::open(options_profile.difficulty, menu));
         Self::show_shell_page(frontend, ShellRoute::Campaign, CAMPAIGN_DIALOG);
+    }
+
+    /// What the dialog offers: when Ares plays in the front end, what
+    /// uimd.ini's `[UISettings]` asks for, which Ares reads at startup and
+    /// VERA as the page opens: its campaign list, or its campaign buttons;
+    /// the stock emblems otherwise, and under `-ra2`, whose campaign dialog
+    /// is original RA2's.
+    fn campaign_menu(
+        frontend_rules: Option<&crate::rules::ruleset::RuleSet>,
+        process_assets: &ProcessAssets,
+    ) -> CampaignMenu {
+        use crate::rules::ares_ui_settings::CampaignMenuSettings;
+        use crate::ui::campaign_shell::ares_list::AresCampaignList;
+        let ares = frontend_rules.is_some_and(crate::rules::ruleset::RuleSet::ares)
+            && !crate::util::ra2_launch::enabled()
+            // A client's mission catalog takes the whole page (`catalog`).
+            && process_assets.client_campaigns().is_none();
+        match process_assets.manager() {
+            Some(assets) if ares => {
+                let settings =
+                    CampaignMenuSettings::from_uimd_bytes(assets.get_ref("UIMD.INI"), |image| {
+                        assets.contains(image)
+                    });
+                if settings.list.list() {
+                    let campaigns = process_assets.campaigns();
+                    CampaignMenu::AresList(AresCampaignList::new(settings.list, campaigns))
+                } else {
+                    CampaignMenu::ares(settings.buttons)
+                }
+            }
+            _ => CampaignMenu::Stock,
+        }
     }
 
     /// Back's teardown has run: the art is freed (`0x0072DAA0`) and state 1
@@ -74,14 +118,32 @@ impl App {
         // always authors `0x94` at 800x600, so it takes the large set and the
         // trackbar frame of that control size.
         let small = shell_layout::art_key_screen_width(&renderer.gpu) == 640;
-        let layout = shell_layout::campaign_layout(&renderer.gpu);
-        let base = layout.scale.base_rect(layout.slider);
+        let layout = shell_layout::campaign_layout(&renderer.gpu, frontend.wide_menus);
+        let menu = frontend.campaign.as_ref().map(CampaignShellState::menu);
+        let slider = menu.map_or(layout.slider, |menu| layout.slider_rect(menu));
+        let base = layout.scale.base_rect(slider);
+        let ares = menu
+            .filter(|menu| matches!(menu, CampaignMenu::Ares { .. }))
+            .map(|menu| {
+                std::array::from_fn(|slot| {
+                    menu.ares_button(slot).map(|button| {
+                        crate::render::main_menu_shell_chrome::AresEmblemArt {
+                            image: button.image(),
+                            palette: button.palette(),
+                        }
+                    })
+                })
+            });
+        // Freed by Back and the mission's start, so it never outlives a
+        // change of `[VERA] WideMainMenu=`.
         frontend.campaign_art = crate::render::main_menu_shell_chrome::build_campaign_shell_art(
             &renderer.gpu,
             &renderer.batch_renderer,
             assets,
             small,
             (base.w as u32, base.h as u32),
+            ares,
+            frontend.wide_menus,
         );
         let ready = frontend.campaign_art.is_some();
         if !ready {
@@ -91,8 +153,9 @@ impl App {
     }
 
     /// One pointer message (`down`: `None` moves) on `0x94`'s nodes: Back,
-    /// the emblems and the difficulty slider, on the page's scale with the
-    /// slider at the dialog's position. Returns their events after the cues.
+    /// the emblems or Ares's list and Load, and the difficulty slider, on the
+    /// page's scale with the slider at the dialog's position. Returns their
+    /// events after the cues.
     fn campaign_pointer(
         gpu: &GpuContext,
         frontend: &mut FrontendState,
@@ -102,20 +165,25 @@ impl App {
         down: Option<bool>,
     ) -> Vec<PageEvent> {
         let difficulty = frontend.campaign.as_ref().map(|c| c.difficulty());
+        let wide = frontend.wide_menus;
         let controller = &mut frontend.shell_controller;
         if let Some(rows) = process_assets.client_campaigns() {
-            let layout = shell_layout::campaign_catalog_layout(gpu);
+            let layout = shell_layout::campaign_catalog_layout(gpu, wide);
             catalog::sync(controller, &layout, rows, difficulty.unwrap_or(1));
         } else {
-            let layout = shell_layout::campaign_layout(gpu);
+            let layout = shell_layout::campaign_layout(gpu, wide);
             controller.ensure_active(CAMPAIGN_DIALOG);
             controller.set_scale(layout.scale);
+            let stock = CampaignMenu::Stock;
+            let campaign = frontend.campaign.as_ref();
+            let menu = campaign.map_or(&stock, CampaignShellState::menu);
+            let enabled = campaign.and_then(CampaignShellState::enabled);
             crate::ui::shell::menu_page::sync_nodes(
                 controller,
                 CAMPAIGN_DIALOG,
-                crate::ui::campaign_shell::nodes,
-                |id| layout.control_rect(id),
-                &[],
+                || crate::ui::campaign_shell::nodes(menu),
+                |id| layout.control_rect(menu, id),
+                enabled.as_slice(),
             );
             if let (Some(root), Some(difficulty)) =
                 (controller.root_in(CAMPAIGN_DIALOG), difficulty)
@@ -156,6 +224,25 @@ impl App {
                         );
                     }
                 }
+                // Ares's list: a newly selected campaign's HoverSound, a
+                // registered sound only (VocClass::FindIndex), plays like
+                // PlayGlobal(sound, 0x2000, 1.0) (hook 0x52EC18).
+                PageEvent::Selected(CAMPAIGN_LIST, row) => {
+                    let selected = (frontend.campaign.as_mut())
+                        .and_then(|campaign| campaign.list_selected(row as usize));
+                    let sound = selected
+                        .and_then(|index| process_assets.campaigns()?.get(index))
+                        .map(crate::rules::campaigns::CampaignDefinition::hover_sound);
+                    if let (Some(sound), Some(sfx), Some(catalog)) =
+                        (sound, sfx_player.as_mut(), process_assets.audio_catalog())
+                    {
+                        sfx.play_registered_sound_spatial(
+                            sound,
+                            crate::audio::sfx::SpatialGain::CENTRED_FULL,
+                            catalog.sounds(),
+                        );
+                    }
+                }
                 event => rest.push(event),
             }
         }
@@ -167,9 +254,9 @@ impl App {
         menu_page::pressed_id(controller, CAMPAIGN_DIALOG)
     }
 
-    /// The emblem under the pointer.
-    fn campaign_emblem_hovered(controller: &DialogController) -> Option<CampaignSide> {
-        menu_page::hovered_id(controller, CAMPAIGN_DIALOG).and_then(CampaignSide::from_emblem)
+    /// The slot of the emblem under the pointer.
+    fn campaign_emblem_hovered(controller: &DialogController) -> Option<usize> {
+        menu_page::hovered_id(controller, CAMPAIGN_DIALOG).and_then(emblem_slot)
     }
 
     /// A move: the slider holding the mouse follows it, and no control sees
@@ -244,16 +331,17 @@ impl App {
                     });
                     return;
                 }
-                PageEvent::Activated(catalog::START) => {
+                // The catalog's Start, or Ares's Load.
+                PageEvent::Activated(LOAD_BUTTON) => {
                     Self::start_selected_mission(state);
                     return;
                 }
                 PageEvent::Activated(id) => {
-                    if let Some(side) = CampaignSide::from_emblem(id) {
+                    if let Some(slot) = emblem_slot(id) {
                         if let Some(campaign) = state.frontend.campaign.as_mut() {
                             campaign.select();
                         }
-                        Self::select_campaign(state, Selection::Emblem(side));
+                        Self::select_campaign(state, Selection::Emblem(slot));
                         return;
                     }
                 }
@@ -264,26 +352,33 @@ impl App {
         // press holds its capture, or over the background and the emblems.
         // Back and the slider are windows of their own and receive it
         // themselves.
-        let emblem_capture = captured.and_then(CampaignSide::from_emblem).is_some();
+        let emblem_capture = captured.and_then(emblem_slot).is_some();
         let over_child = matches!(hovered, Some(BACK_BUTTON | DIFFICULTY_SLIDER));
         if emblem_capture || (captured != Some(BACK_BUTTON) && !over_child) {
-            let under = hovered.and_then(CampaignSide::from_emblem);
+            let under = hovered.and_then(emblem_slot);
             if let Some(campaign) = state.frontend.campaign.as_mut() {
                 campaign.pointer_up(under, Instant::now());
             }
         }
     }
 
+    /// The selected row's campaign: a catalog's enabled row, or what Ares's
+    /// list holds for it (its item data, hook 0x52ED21).
     fn start_selected_mission(state: &mut AppState) {
         let selected = family_list_selected(&state.frontend.shell_controller, CAMPAIGN_DIALOG);
-        if let Some(index) = selected
-            && state
-                .process_assets
-                .client_campaigns()
-                .and_then(|rows| rows.get(index))
-                .is_some_and(|row| row.enabled)
-        {
-            Self::select_campaign(state, Selection::Listed(index));
+        let Some(row) = selected else {
+            return;
+        };
+        if let Some(rows) = state.process_assets.client_campaigns() {
+            if rows.get(row).is_some_and(|row| row.enabled) {
+                Self::select_campaign(state, Selection::Listed(row));
+            }
+            return;
+        }
+        let listed = (state.frontend.campaign.as_ref())
+            .and_then(|campaign| campaign.menu().list()?.campaign(row));
+        if let Some(index) = listed {
+            Self::select_campaign(state, Selection::AresListed(index));
         }
     }
 
@@ -297,7 +392,10 @@ impl App {
         let controller = &mut state.frontend.shell_controller;
         catalog::sync(
             controller,
-            &shell_layout::campaign_catalog_layout(&state.renderer.gpu),
+            &shell_layout::campaign_catalog_layout(
+                &state.renderer.gpu,
+                state.frontend.wide_menus,
+            ),
             rows,
             campaign.difficulty(),
         );
@@ -339,17 +437,27 @@ impl App {
     /// OptionsClass `Difficulty` and plays the queued voice at once
     /// (`0x0052F2A5..0x0052F347`). PrepareSession state8 tears the dialog
     /// down and waits for that voice before starting the selected campaign.
+    /// Load on Ares's list (`0x0052ECF1`) stores the slider too, but plays
+    /// no voice and leaves the initial save alone.
     fn select_campaign(state: &mut AppState, selection: Selection) {
         let Some(campaign) = state.frontend.campaign.as_mut() else {
             return;
         };
         let difficulty = campaign.difficulty();
-        let voice = campaign.take_selection_voice();
-        // CampaignDialog52F28B rearms the process's initial-save attempt.
-        state.persistence.arm_initial_campaign_save();
+        let loaded = matches!(selection, Selection::AresListed(_));
+        let voice = campaign.take_selection_voice().filter(|_| !loaded);
+        if !loaded {
+            // CampaignDialog52F28B rearms the process's initial-save attempt.
+            state.persistence.arm_initial_campaign_save();
+        }
         state.persistence.options_profile.difficulty = difficulty;
-        if let Some(voice) = voice {
-            Self::play_campaign_voice(&state.process_assets, &mut state.audio.sfx_player, voice);
+        if let Some(slot) = voice {
+            Self::play_campaign_voice(
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                campaign.menu(),
+                slot,
+            );
         }
         Self::leave_shell_dialog(state, ShellSlideKind::Campaign, move |state| {
             App::commit_campaign_start(state, selection)
@@ -357,14 +465,30 @@ impl App {
     }
 
     fn commit_campaign_start(state: &mut AppState, selection: Selection) {
-        state.process_assets.refresh_empty_campaigns_if_available();
         let mut clock = crate::app::match_bootstrap::OrdinaryMatchSeedClock;
         let startup = state.process_assets.campaigns().and_then(|campaigns| {
             use crate::app::match_bootstrap::CampaignLaunchOptions;
             let profile = &state.persistence.options_profile;
             let (index, difficulty, options) = match selection {
-                Selection::Emblem(side) => (
-                    campaigns.find_index(side.campaign_name())?,
+                // Ares hook 0x52F232 looks the slot's Battle up instead.
+                Selection::Emblem(slot) => (
+                    campaigns.find_index(
+                        state
+                            .frontend
+                            .campaign
+                            .as_ref()?
+                            .menu()
+                            .campaign(slot)?
+                            .battle,
+                    )?,
+                    profile.difficulty,
+                    CampaignLaunchOptions::for_speed_control(
+                        state.frontend.campaign_speed_control,
+                        profile.game_speed,
+                    ),
+                ),
+                Selection::AresListed(index) => (
+                    index,
                     profile.difficulty,
                     CampaignLaunchOptions::for_speed_control(
                         state.frontend.campaign_speed_control,
@@ -467,17 +591,22 @@ impl App {
         }
     }
 
+    /// The hover voice of the emblem in `slot` ([`CampaignMenu::voice`]).
     fn play_campaign_voice(
         process_assets: &ProcessAssets,
         sfx_player: &mut Option<SfxPlayer>,
-        side: CampaignSide,
+        menu: &CampaignMenu,
+        slot: usize,
     ) {
         let (Some(sfx), Some(catalog)) = (sfx_player, process_assets.audio_catalog()) else {
             return;
         };
+        let Some(voice) = menu.voice(slot, process_assets.campaigns()) else {
+            return;
+        };
         sfx.play_animation_sound_spatial(
             CAMPAIGN_VOICE_OWNER,
-            side.voice(),
+            voice,
             crate::audio::sfx::SpatialGain::CENTRED_FULL,
             catalog.sounds(),
         );
@@ -508,8 +637,8 @@ impl App {
         let voice = campaign.take_due_voice(now);
         campaign.advance_emblems(now, frame_counts);
         let deadline = campaign.next_deadline();
-        if let Some(voice) = voice {
-            Self::play_campaign_voice(process_assets, sfx_player, voice);
+        if let Some(slot) = voice {
+            Self::play_campaign_voice(process_assets, sfx_player, campaign.menu(), slot);
         }
         deadline
     }

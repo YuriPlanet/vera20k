@@ -80,6 +80,14 @@ pub(crate) struct FrontendState {
     /// Set by each status-screen draw and taken by the frame's cursor owner:
     /// the card has no retail art, so the window's own cursor shows over it.
     pub(crate) status_screen_drawn: bool,
+    /// `[VERA] WideMainMenu=` as this frame and the input up to the next one
+    /// have it, which the pages that take no profile paint and hit-test
+    /// with (Campaign, Load Saved Game, Keyboard, Mods, the LAN lobby).
+    pub(crate) wide_menus: bool,
+    /// VERA: the pictures behind a match's menus, read as the match starts
+    /// and released as it retires
+    /// (`skirmish_shell_render::prepare_in_game_pictures`).
+    pub(crate) in_game_pictures: crate::render::movie_backdrop::PlayerPictures,
     /// Active shell first-paint controls-reveal slide (presentation only). gamemd
     /// plays this on the first paint of every shell dialog (menu / single-player /
     /// skirmish); the wave swaps each owner-draw button's SDBTNANM frame index.

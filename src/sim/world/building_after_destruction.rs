@@ -50,6 +50,7 @@ use std::collections::BTreeSet;
 use crate::sim::intern::InternedId;
 
 use super::{FrameEffects, Simulation};
+use crate::sim::world::sim_navigation_rebuild::publish_cell_and_assign_orphaned_zone;
 
 impl Simulation {
     /// `BuildingClass::AfterDestruction @ 0x00441F60` for a building of
@@ -83,12 +84,32 @@ impl Simulation {
                 .crate_beneath_is_money
                 .then_some(crate::rules::powerups::POWERUP_MONEY as u8);
             if let Err(error) = crate::sim::crates::place_crate(
-                self,
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &self.debug_tools,
+                &mut self.object_placement_scope,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.load_objects,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.lighting_sources,
+                &mut self.projectiles,
+                &mut self.waves,
+                &self.houses,
+                &mut self.map,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
                 rules,
                 registry,
                 (origin.0 as i16, origin.1 as i16),
                 powerup,
-                effects,
             ) {
                 log::error!("CrateBeneath placement failed: {error}");
             }
@@ -110,13 +131,13 @@ impl Simulation {
         // The building is already unmarked, so presence cannot change between
         // cells. Before the first navigation build there is nothing to publish
         // or repair ([`Simulation::publish_recalculated_cells`]).
-        let navigation_installed = self.path_grid.is_some() || self.zone_grid.is_some();
+        let navigation_installed = self.map.path_grid.is_some() || self.map.zone_grid.is_some();
         let blocked = if navigation_installed {
             super::navigation::structure_blocked_among(
                 &self.substrate.entities,
                 &self.interner,
                 rules,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 &cells,
             )
         } else {
@@ -125,9 +146,10 @@ impl Simulation {
         for cell in cells {
             self.dirty_cells.mark_radar([cell]);
             self.dirty_cells.mark_tactical(cell);
-            let (Some(grid), Some(terrain)) =
-                (self.overlay_grid.as_mut(), self.resolved_terrain.as_mut())
-            else {
+            let (Some(grid), Some(terrain)) = (
+                self.map.overlay_grid.as_mut(),
+                self.map.resolved_terrain.as_mut(),
+            ) else {
                 break;
             };
             if !grid.write_rubble_fields(terrain, registry, cell.0, cell.1) {
@@ -135,11 +157,24 @@ impl Simulation {
             }
             grid.recalculate_runtime_cell(terrain, registry, cell);
             if navigation_installed {
-                self.publish_cell_and_assign_orphaned_zone(rules, cell, Some(&blocked));
+                publish_cell_and_assign_orphaned_zone(
+                    self.playfield_bounds(),
+                    &self.substrate.entities,
+                    &self.interner,
+                    &mut self.map.zone_grid,
+                    &mut self.map.path_grid,
+                    &mut self.map.structure_navigation_cells,
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.bridge_state.as_ref(),
+                    self.map.overlay_grid.as_ref(),
+                    rules,
+                    cell,
+                    Some(&blocked),
+                );
             }
             self.stop_all_targeting_cell(cell.0, cell.1, rules, effects);
         }
-        if let Some(grid) = self.overlay_grid.as_mut() {
+        if let Some(grid) = self.map.overlay_grid.as_mut() {
             grid.set_rubble_building_type(origin.0, origin.1, type_id);
         }
     }

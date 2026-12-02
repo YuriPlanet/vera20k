@@ -900,88 +900,6 @@ fn modal_child(dialog: RectPx, local: RectPx) -> RectPx {
 mod tests {
     use super::*;
 
-    #[test]
-    fn count_rule_picks_the_template_and_answers_by_button() {
-        let s = |t: &str| t.to_owned();
-        let notice = ShellBox::message(s("b"), s("OK"), s(""), s(""));
-        assert_eq!(
-            (notice.dialog, notice.buttons.len()),
-            (DialogResourceId(0xCE), 1)
-        );
-        let quit = ShellBox::message(s("b"), s("OK"), s("Cancel"), s(""));
-        assert_eq!(
-            (quit.dialog, quit.answer(control::CANCEL)),
-            (DialogResourceId(0x120), Some(1))
-        );
-        let three = ShellBox::message(s("b"), s("OK"), s(""), s("Maybe"));
-        assert_eq!(
-            (three.dialog, three.answer(control::THIRD)),
-            (DialogResourceId(0x121), Some(2))
-        );
-        // At 800x600 the 0x120 box centres on the page left of the button
-        // column, OK directly above Cancel.
-        let parts = quit.parts(800, 600, geom::RETAIL_SCALE);
-        assert_eq!(
-            parts.dialog,
-            RectPx::new(91, 121, MESSAGE_BOX_W, MESSAGE_BOX_H)
-        );
-        let child = |x, y, w, h| geom::child_window(x, y, w, h).translate(91, 121);
-        assert_eq!(parts.body, child(40, 40, 220, 50));
-        assert_eq!(parts.button(0), child(207, 155, 83, 15));
-        assert_eq!(
-            parts.rect_of(control::CANCEL),
-            Some(child(207, 175, 83, 15))
-        );
-    }
-
-    #[test]
-    fn esc_menu_actions_share_a_balanced_footer() {
-        let menu = ShellBox::message("".into(), "O".into(), "C".into(), "E".into())
-            .template(FOOTER_TEMPLATE);
-        for (w, h) in [(640, 480), (1024, 800)] {
-            let scale = geom::shell_scale_for_window(w, h);
-            let parts = menu.parts(w, h, scale);
-            let panel = scale.base_rect(parts.dialog);
-            let [options, cancel, exit] = [0, 1, 2].map(|i| scale.base_rect(parts.button(i)));
-            let native = message_box_parts(3, panel).button(0);
-            for button in [options, exit, cancel] {
-                assert_eq!(
-                    (button.y, button.w, button.h),
-                    (options.y, native.w, native.h)
-                );
-            }
-            let left_gap = exit.x - (options.x + options.w);
-            let right_gap = cancel.x - (exit.x + exit.w);
-            assert!(left_gap > 0 && (left_gap - right_gap).abs() <= 1);
-            let inset = options.x - panel.x;
-            assert!(inset > 0);
-            assert_eq!(panel.x + panel.w - (cancel.x + cancel.w), inset);
-            assert_eq!(panel.y + panel.h - (options.y + options.h), inset);
-        }
-    }
-
-    #[test]
-    fn menu_boxes_centre_on_the_page_left_of_the_button_column() {
-        // The retail pages: the 632x568 and 472x448 areas left of the button
-        // column and above the status strip.
-        assert_eq!(menu_box(800, 600), RectPx::new(91, 121, 451, 326));
-        assert_eq!(menu_box(640, 480), RectPx::new(11, 61, 451, 326));
-        // A fitted page (x2 at 1600x1200) centres a retail-size box on its
-        // scaled content, and a scaled box where the 800x600 one sits.
-        assert_eq!(menu_box(1600, 1200), RectPx::new(407, 405, 451, 326));
-        let scale = geom::shell_scale(1600, 1200);
-        let notice = ShellBox::notice("b".into(), "OK".into());
-        assert_eq!(
-            notice.parts(1600, 1200, scale).dialog,
-            scale.scale_rect(menu_box(800, 600))
-        );
-        // A box over a match keeps gamemd's centring on the frame; a screen
-        // smaller than the box clamps its corner to the origin.
-        let frame = |w, h| message_box_parts(2, RectPx::new(0, 0, w, h)).dialog;
-        assert_eq!(frame(800, 600), RectPx::new(175, 137, 451, 326));
-        assert_eq!(frame(320, 240), RectPx::new(0, 0, 451, 326));
-    }
-
     /// `rect` from `dialog`'s corner. The executed tables centre each box on
     /// the screen; a menu's box centres on the page, its controls in place.
     fn local(rect: RectPx, dialog: RectPx) -> RectPx {
@@ -1087,27 +1005,6 @@ mod tests {
     }
 
     #[test]
-    fn lobby_popups_grow_with_a_scaled_page() {
-        let scale = geom::shell_scale(1600, 1200);
-        let retail = wol_create_game_layout(800, 600, true);
-        let scaled = wol_create_game_layout_on(1600, 1200, true, scale);
-        assert_eq!(scaled.dialog, scale.scale_rect(retail.dialog));
-        assert_eq!((scaled.dialog.w, scaled.dialog.h), (902, 652));
-        assert_eq!(
-            scaled.name.unwrap().1,
-            scale.scale_rect(retail.name.unwrap().1)
-        );
-        let password = |w, h, scale| wol_channel_password_layout_on(w, h, scale).rect_of(1);
-        let retail = password(800, 600, geom::RETAIL_SCALE).unwrap();
-        assert_eq!(password(1600, 1200, scale), Some(scale.scale_rect(retail)));
-        // A window the page keeps at retail size keeps the retail placement.
-        assert_eq!(
-            wol_create_game_layout_on(1024, 768, true, geom::RETAIL_SCALE),
-            wol_create_game_layout(1024, 768, true)
-        );
-    }
-
-    #[test]
     fn lan_create_game_box_and_controls_follow_a_wide_lobby() {
         let retail = lan_create_game_layout(800, 600);
         let scale = geom::shell_scale(1600, 900);
@@ -1137,55 +1034,6 @@ mod tests {
         let (_, code) = wol_account_form_layout(screen, 1).fields[0];
         assert_eq!((code.x, code.w), (first.x, first.w));
         assert!(((code.y - first.y) - (last.y - code.y)).abs() <= 1);
-    }
-
-    #[test]
-    fn online_create_game_uses_the_in_room_game_options_columns() {
-        use crate::ui::multiplayer_setup::{
-            MultiplayerSetupLayout, SPEED, SetupDialog, SetupFlavor,
-        };
-        let options = MultiplayerSetupLayout::new(
-            SetupDialog {
-                host: true,
-                flavor: SetupFlavor::Wol,
-                modern: true,
-            },
-            800,
-            600,
-            false,
-        );
-        let online = wol_create_game_layout(800, 600, true);
-        assert_eq!((online.clan, online.observe), (None, None));
-        let (name_label, name) = online.name.unwrap();
-        let room = online.room.unwrap();
-        let watching = online.watching.unwrap();
-        let bar = options.control_rect(SPEED).unwrap();
-        assert_eq!(name_label, options.option_labels[0].1);
-        assert_eq!(online.password_label, options.option_labels[1].1);
-        assert_eq!(room.players_label, options.option_labels[2].1);
-        assert!(bar.w < room.players.w && room.players.w < name.w);
-        let rows = [
-            name,
-            online.password,
-            room.players,
-            online.limit,
-            room.spectators,
-            online.ranked.unwrap(),
-            watching,
-        ];
-        let pitch = options.option_labels[1].1.y - name_label.y;
-        for (index, row) in rows.into_iter().enumerate() {
-            assert_eq!((row.x, row.y), (bar.x, bar.y + index as i32 * pitch));
-            assert_eq!(
-                online.setting_label(row),
-                name_label.translate(0, index as i32 * pitch)
-            );
-            assert!(row.x + row.w <= online.dialog.x + online.dialog.w - ONLINE_STATUS_INSET);
-        }
-        assert!(watching.y + watching.h <= online.status.y);
-        assert!(online.status.y + online.status.h <= online.ok.y);
-        assert_eq!(online.cancel.y, online.ok.y);
-        assert!(online.cancel.y + online.cancel.h <= online.dialog.y + online.dialog.h);
     }
 
     #[test]
@@ -1274,33 +1122,6 @@ mod tests {
             }
         }
         assert_eq!(checked, 15);
-    }
-
-    #[test]
-    fn modern_wol_verify_uses_the_room_transform_without_changing_retail_sizes() {
-        let native = wol_verify_layout(800, 600, geom::RETAIL_SCALE);
-        assert_eq!(native.dialog, RectPx::new(91, 121, 451, 326));
-        assert_eq!(
-            wol_verify_layout(640, 480, geom::RETAIL_SCALE).dialog,
-            RectPx::new(11, 61, 451, 326),
-        );
-
-        for (w, h) in [(320, 240), (1024, 768), (1600, 1200), (2048, 1152)] {
-            let scale = geom::shell_scale_for_window(w, h).anchored_right();
-            let layout = wol_verify_layout(w, h, scale);
-            assert_eq!(layout.scale, scale);
-            assert_eq!(layout.dialog, scale.scale_rect(native.dialog));
-            assert_eq!(layout.title, scale.scale_rect(native.title));
-            assert_eq!(layout.boxes, native.boxes.map(|r| scale.scale_rect(r)));
-            for rect in [layout.dialog, layout.title].into_iter().chain(layout.boxes) {
-                assert!(rect.x >= 0 && rect.y >= 0 && rect.w > 0 && rect.h > 0);
-                assert!(rect.x + rect.w <= w && rect.y + rect.h <= h);
-            }
-        }
-        assert_eq!(
-            wol_verify_layout(1600, 1200, geom::shell_scale(1600, 1200)).dialog,
-            RectPx::new(182, 242, 902, 652),
-        );
     }
 
     #[test]

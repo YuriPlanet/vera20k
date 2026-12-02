@@ -42,9 +42,14 @@ pub(crate) struct WolOptionsPage {
 
 pub(crate) fn layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolOptionsLayout {
     if modern(wol) {
-        shell_layout::on(gpu, |width, height, _| {
-            WolOptionsLayout::modern(width, height)
-        })
+        let (w, h) = shell_layout::shell_screen_size(gpu);
+        let (w, h) = (w as i32, h as i32);
+        let wide = super::wide_pages(wol)
+            .then(|| crate::ui::shell::menu_page::wide_scale(w, h));
+        match wide.flatten() {
+            Some(scale) => WolOptionsLayout::modern_on(w, h, scale).widened(),
+            None => WolOptionsLayout::modern(w, h),
+        }
     } else {
         shell_layout::on(gpu, WolOptionsLayout::new)
     }

@@ -138,6 +138,37 @@ impl Default for AudioMasterGroups {
 /// `FUN_00407000` (`DAT_0087E728 != 0`) alongside Theme initialization
 /// `DAT_00A8EC74 != 0` and startup suppression `DAT_00A8ED64 == 0`.
 impl AppAudioRuntime {
+    /// Replay-video-only: move both live players onto offline mixers and hand
+    /// their pull sides to the frame recorder. The game keeps dispatching the
+    /// very same sounds; only their destination changes. `None` means no
+    /// output existed at startup, and the video stays silent.
+    #[cfg(feature = "video")]
+    pub(crate) fn capture_for_video(
+        &mut self,
+        channels: std::num::NonZero<u16>,
+        rate: std::num::NonZero<u32>,
+    ) -> Option<crate::app::diagnostics::replay_video::audio::ReplayAudioCapture> {
+        let sfx = self
+            .sfx_player
+            .as_mut()
+            .map(|player| player.switch_to_offline(channels, rate));
+        let music = self
+            .music_player
+            .as_mut()
+            .map(|player| player.switch_to_offline(channels, rate));
+        if sfx.is_none() && music.is_none() {
+            return None;
+        }
+        Some(
+            crate::app::diagnostics::replay_video::audio::ReplayAudioCapture::new(
+                sfx,
+                music,
+                channels.get(),
+                rate.get(),
+            ),
+        )
+    }
+
     pub(crate) fn movie_mixer(&self) -> Option<&rodio::mixer::Mixer> {
         self.music_player
             .as_ref()
@@ -281,6 +312,23 @@ impl AppAudioRuntime {
         self.theme.set_score_volume(value);
     }
 
+    /// VERA's Options pick (`[VERA] AudioOutput=`, blank for the system
+    /// default): both outputs move to it at their next service pass. The
+    /// browser build plays on the browser's own output.
+    pub(crate) fn set_output_device(&mut self, saved: &str) {
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        {
+            let choice = crate::audio::output_health::parse_choice(saved);
+            if let Some(player) = self.music_player.as_mut() {
+                player.set_output_choice(choice.clone());
+            }
+            if let Some(player) = self.sfx_player.as_mut() {
+                player.set_output_choice(choice);
+            }
+        }
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let _ = saved;
+    }
     fn theme_gates(&self) -> ThemeGates {
         ThemeGates {
             launcher_audio_available: self.launcher_audio_available,

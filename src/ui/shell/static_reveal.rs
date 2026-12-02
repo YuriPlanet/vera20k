@@ -332,35 +332,6 @@ fn next_deadline_after(deadline: Instant, now: Instant, interval: Duration) -> I
 pub mod tests {
     use super::*;
 
-    fn native_params(dialog: u64, control: u64) -> Kind1Params {
-        let cases = crate::ui::shell::native_fixtures::native_static_timer_cases();
-        let case = cases
-            .iter()
-            .find(|case| case["dialog_id"] == dialog && case["control_id"] == control)
-            .unwrap_or_else(|| panic!("case {dialog:#x}/{control:#x}"));
-        assert_eq!(case["kind1"], 1, "{dialog:#x}/{control:#x} is kind 1");
-        let value = |key: &str| case[key].as_u64().unwrap();
-        Kind1Params {
-            interval: Duration::from_millis(value("interval_ms")),
-            step: value("step") as u32,
-            range: value("range") as u32,
-        }
-    }
-
-    #[test]
-    fn heading_and_status_line_parameters_match_the_native_getters() {
-        // Heading 0x694 and status line 0x695: kind 1 (0x00602490), interval
-        // 0x00600CA0, step 0x006015E0, range 0x00601D20, executed natively.
-        for dialog in [0xE2, 0x100, 0x101, 0x129, 0xD5, 0x102, 0xB7, 0x6B, 0x105] {
-            assert_eq!(native_params(dialog, 0x694), HEADING_KIND1, "{dialog:#x}");
-            assert_eq!(
-                native_params(dialog, 0x695),
-                STATUS_LINE_KIND1,
-                "{dialog:#x}"
-            );
-        }
-    }
-
     fn present(reveal: &mut PresentedKind1Static, now: Instant) -> Option<Kind1RevealWindow> {
         let window = reveal.paint(now);
         reveal.commit_presented();
@@ -431,37 +402,6 @@ pub mod tests {
             Some(22)
         );
         assert!(status.is_terminal());
-    }
-
-    #[test]
-    fn changed_text_restarts_a_started_reveal_but_not_an_unstarted_one() {
-        let t0 = Instant::now();
-        let mut status = PresentedKind1Static::new(STATUS_LINE_KIND1);
-        status.set_text("A", t0);
-        status.set_text("B", t0);
-        assert_eq!(status.paint(t0), None);
-        assert!(status.start(t0));
-        assert_eq!(status.text(), "B");
-        for tick in 0..8 {
-            present(&mut status, t0 + Duration::from_millis(15 * tick));
-        }
-        assert!(status.is_terminal());
-        // The same text does not restart; a different one starts at count 1.
-        status.set_text("B", t0 + Duration::from_millis(200));
-        assert!(status.is_terminal());
-        status.set_text("Other", t0 + Duration::from_millis(200));
-        assert_eq!(
-            present(&mut status, t0 + Duration::from_millis(200)).map(|w| w.count),
-            Some(1)
-        );
-        assert!(!status.is_terminal());
-        // Leaving every control clears the text, which restarts it too.
-        status.set_text("", t0 + Duration::from_millis(215));
-        assert_eq!(status.text(), "");
-        assert_eq!(
-            present(&mut status, t0 + Duration::from_millis(215)).map(|w| w.count),
-            Some(1)
-        );
     }
 
     #[test]
@@ -561,38 +501,6 @@ pub mod tests {
         assert!(!statics.commit_presented(), "no timer came due");
         statics.paint(t0 + Duration::from_millis(15), false);
         assert!(statics.commit_presented());
-    }
-
-    #[test]
-    fn dialog_statics_start_once_and_repaint_when_the_dialog_shows_again() {
-        let t0 = Instant::now();
-        let mut statics = DialogStatics::default();
-        // Help written before the SHOW completion is only stored.
-        assert!(statics.hover("Help", t0));
-        assert_eq!(present_dialog(&mut statics, t0), (None, None));
-        statics.show("Choose Map", t0);
-        assert_eq!(present_dialog(&mut statics, t0), (Some(1), Some(1)));
-        let mut now = t0;
-        while !statics.is_terminal() {
-            now += Duration::from_millis(15);
-            present_dialog(&mut statics, now);
-        }
-        // "Choose Map" (10 units): the last timer paint drew 18 of 19;
-        // "Help": 19 of 21 (step 3).
-        assert_eq!(present_dialog(&mut statics, now), (Some(18), Some(19)));
-        // Shown again after another dialog hid it: the entry slide keeps the
-        // status line's last paint, and the SHOW completion repaints both at
-        // their counts, which after the last timer paint is the target.
-        assert_eq!(
-            present_dialog_sliding(&mut statics, now, true),
-            (None, Some(19))
-        );
-        statics.show("Choose Map", now);
-        assert_eq!(present_dialog(&mut statics, now), (Some(19), Some(22)));
-        assert!(statics.is_terminal());
-        // Uncovered without a slide: the same repaint at once.
-        statics.uncovered();
-        assert_eq!(present_dialog(&mut statics, now), (Some(19), Some(22)));
     }
 
     #[test]

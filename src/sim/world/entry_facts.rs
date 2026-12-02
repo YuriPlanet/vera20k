@@ -29,15 +29,20 @@ use crate::map::cell_index::NativeCellIdentity as Cell;
 use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::SpeedType;
 use crate::rules::terrain_rules::SpeedCostProfile;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::DriveCoord;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::Code2Chain;
 use crate::sim::movement::bump_crush::CrushTarget;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellKey;
+use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayCell;
-use crate::sim::world::Simulation;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::cell_content::cell_overlay;
 
 /// Set in every kept [`EntryFacts::code2_chain`] word, so 0 is "not walked
 /// yet". Below the two flags the word holds the walk's
@@ -303,19 +308,23 @@ pub(super) struct CellFacts {
 impl CellFacts {
     /// Real cell `index` as the world holds it now. Reads no lookup, so it
     /// never stamps the shared Dummy.
-    pub(super) fn of(sim: &Simulation, index: usize) -> Self {
-        let terrain = sim
-            .resolved_terrain
-            .as_ref()
-            .expect("live cell-entry terrain");
+    pub(super) fn of(
+        playfield_bounds: Option<PlayfieldBounds>,
+        occupancy: &OccupancyGrid,
+        raw_occupation: &RawCellOccupationGrid,
+        terrain_objects: &TerrainObjectStore,
+        resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        overlays: Option<&OverlayGrid>,
+        index: usize,
+    ) -> Self {
+        let terrain = resolved_terrain.expect("live cell-entry terrain");
         let cell = Cell::Real(index);
         let c = &terrain.cells()[index];
         let key = RawCellKey::from_native(terrain, cell);
-        let raw = &sim.substrate.raw_cell_occupation;
-        let terrain_object = sim.terrain_objects.cell_index().get(&(c.rx, c.ry)).copied();
+        let raw = raw_occupation;
+        let terrain_object = terrain_objects.cell_index().get(&(c.rx, c.ry)).copied();
         let listed = |layer| {
-            sim.substrate
-                .occupancy
+            occupancy
                 .cell_objects(c.rx, c.ry, layer, terrain_object)
                 .next()
                 .is_some()
@@ -329,10 +338,10 @@ impl CellFacts {
             deck: raw.occupant_at(key, MovementLayer::Bridge),
             in_playfield: crate::sim::cell_rect::retained_cell_is_in_playfield(
                 cell,
-                *sim.playfield_bounds,
+                playfield_bounds,
                 &crate::map::resolved_terrain::NativeCellQuery::canonical(terrain),
             ),
-            overlay: sim.cell_overlay(cell),
+            overlay: cell_overlay(resolved_terrain, overlays, cell),
             terrain_object: terrain_object.is_some(),
             ground_listed: listed(MovementLayer::Ground),
             deck_listed: listed(MovementLayer::Bridge),
@@ -524,7 +533,7 @@ blocker_facts! { |b, frame|
     nav_com: bool = b.navigation.nav_com().is_some(),
     rotating: bool = b.body_facing.is_rotating(frame),
     warped_out: bool = b.is_warped_out(),
-    fully_cloaked: bool = b.cloak.as_ref().is_some_and(|s| s.is_fully_cloaked()),
+    fully_cloaked: bool = b.cloak().is_some_and(|s| s.is_fully_cloaked()),
     disguised: bool = b.seldom.disguise.as_ref().is_some_and(|s| s.is_disguised()),
     open_gate: bool = b.is_open_gate(),
     bunker_occupied: bool = b.bunker.occupant().is_some(),
@@ -536,30 +545,15 @@ blocker_facts! { |b, frame|
 #[cfg(any(test, feature = "test-support"))]
 impl EntryFacts {
     /// An empty table fitted to `sim`, as a batch starts.
-    pub(crate) fn fitted(sim: &Simulation) -> Self {
+    pub(crate) fn fitted(
+        entities: &crate::sim::entity_store::EntityStore,
+        resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    ) -> Self {
         let mut facts = Self::default();
-        let cells = sim
-            .resolved_terrain
-            .as_ref()
-            .map_or(0, |terrain| terrain.cells().len());
-        facts.reset(cells, sim.substrate.entities.slot_count());
+        let cells = resolved_terrain.map_or(0, |terrain| terrain.cells().len());
+        facts.reset(cells, entities.slot_count());
         facts.reset_chains(cells);
         facts
-    }
-}
-
-#[cfg(test)]
-impl EntryFacts {
-    /// Whether no ask has kept a fact since the last reset.
-    pub(crate) fn is_empty(&self) -> bool {
-        [
-            &self.cells_claimed,
-            &self.plain_kept,
-            &self.blockers_claimed,
-            &self.chains_kept,
-        ]
-        .iter()
-        .all(|kept| kept.0.iter().all(|word| word.load(Ordering::Relaxed) == 0))
     }
 }
 

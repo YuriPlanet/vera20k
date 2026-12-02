@@ -11,6 +11,7 @@ use vera20k_wasm_ext::triggers::EVENT_FIRE;
 use super::ModuleSource;
 use super::projectiles::{MAX_STEP, tests_support};
 use crate::headless_scenario::HeadlessScenario;
+use crate::sim::world::trigger_chemical_strike;
 
 /// Handler keys: answer an empty plan; double the native plan entry; a
 /// `ProjectileStep` setting velocity (0, 0, 64) and `Data0` 0x1234; a
@@ -121,15 +122,26 @@ fn requests(scene: &HeadlessScenario) -> i32 {
 /// An empty plan: the GI keeps shooting (it is asked again and again) and
 /// the target is never hit. The first link saw the native entry.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn an_empty_fire_plan_launches_nothing() {
     use crate::sim::command::{Command, CommandEnvelope};
     let Some((mut scene, attacker, target)) = super::tests::gi_duel() else {
         return;
     };
     install(&mut scene, EVENT_FIRE, EMPTY, attacker as i64);
-    let full = scene.sim().entities().get(target).expect("target").health.current();
+    let full = scene
+        .sim()
+        .entities()
+        .get(target)
+        .expect("target")
+        .health
+        .current();
     let order = CommandEnvelope::new(
-        scene.sim().interner.get("Americans").expect("Americans house"),
+        scene
+            .sim()
+            .interner
+            .get("Americans")
+            .expect("Americans house"),
         scene.sim().session.tick() + 1,
         Command::clicked_mission(
             attacker,
@@ -150,7 +162,13 @@ fn an_empty_fire_plan_launches_nothing() {
             .expect("frame advances");
     }
     assert!(requests(&scene) >= 2, "the GI fired more than once");
-    let now = scene.sim().entities().get(target).expect("target").health.current();
+    let now = scene
+        .sim()
+        .entities()
+        .get(target)
+        .expect("target")
+        .health
+        .current();
     assert_eq!(now, full, "no bullet, no hit");
     let record = &memory(&scene)[512..672];
     assert_eq!(i32_at(record, 4), EVENT_FIRE);
@@ -166,6 +184,7 @@ fn an_empty_fire_plan_launches_nothing() {
 /// enters the logic list behind the walk (as a second native bullet would)
 /// and lands within the next frames; a native shot lands once.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_doubled_native_entry_hits_twice() {
     let Some((mut plain, attacker, target)) = super::tests::gi_duel() else {
         return;
@@ -183,7 +202,13 @@ fn a_doubled_native_entry_hits_twice() {
 /// next two frames (the GI's rearm is longer than that).
 fn hits_after_first(scene: &mut HeadlessScenario, attacker: u64, target: u64) -> u32 {
     let health = |scene: &HeadlessScenario| {
-        scene.sim().entities().get(target).expect("target lives").health.current()
+        scene
+            .sim()
+            .entities()
+            .get(target)
+            .expect("target lives")
+            .health
+            .current()
     };
     super::tests::first_hit(scene, attacker, target, |_| {});
     let mut hits = 1;
@@ -210,11 +235,21 @@ fn chem_missile(scene: &mut HeadlessScenario) -> Option<(u64, u32)> {
     let waypoint = (0..100).find(|&w| scene.sim().session.waypoint_cell(w).is_some())?;
     let before: Vec<u64> = scene.sim().projectiles.iter().map(|(id, _)| *id).collect();
     let runtime = &mut scene.runtime;
-    assert!(
-        runtime
-            .simulation
-            .trigger_chemical_strike(&runtime.resources.rules, waypoint)
-    );
+    assert!(trigger_chemical_strike(
+        runtime.simulation.playfield_bounds(),
+        &mut runtime.simulation.substrate,
+        &mut runtime.simulation.interner,
+        &runtime.simulation.terrain_objects,
+        &runtime.simulation.session,
+        &mut runtime.simulation.native_unique_ids,
+        runtime.simulation.map.resolved_terrain.as_ref(),
+        &runtime.simulation.map.shared_cell_dummy,
+        &runtime.resources.rules,
+        waypoint
+    ));
+    runtime
+        .simulation
+        .apply_call_follow_ups_for_test(&runtime.resources.rules);
     let bullet = scene
         .sim()
         .projectiles
@@ -235,6 +270,7 @@ fn chem_type(scene: &HeadlessScenario) -> Option<u32> {
 /// `ProjectileFrame`: the step's velocity replaces the guided flight and
 /// its module data stays with the bullet.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_projectile_frame_step_moves_the_bullet_and_keeps_its_data() {
     let Some(mut scene) = super::tests::scenario() else {
         return;
@@ -245,7 +281,12 @@ fn a_projectile_frame_step_moves_the_bullet_and_keeps_its_data() {
     let target = super::type_ref(NAME_PROJECTILE, type_id);
     install(&mut scene, EVENT_PROJECTILE_FRAME, STEP, target);
     let (bullet, _) = chem_missile(&mut scene).expect("the strike launches");
-    let start = scene.sim().projectiles.get(bullet).expect("bullet").position();
+    let start = scene
+        .sim()
+        .projectiles
+        .get(bullet)
+        .expect("bullet")
+        .position();
     scene.tick();
     let bullet_now = scene.sim().projectiles.get(bullet).expect("still flying");
     let at = bullet_now.position();
@@ -264,6 +305,7 @@ fn a_projectile_frame_step_moves_the_bullet_and_keeps_its_data() {
 /// `Launch`: a one-point `Waypoints` path at 128 leptons a frame steers the
 /// bullet east and up, and its end is an impact.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_launch_path_steers_the_bullet_to_its_end() {
     let Some(mut scene) = super::tests::scenario() else {
         return;
@@ -276,9 +318,19 @@ fn a_launch_path_steers_the_bullet_to_its_end() {
     let (bullet, _) = chem_missile(&mut scene).expect("the strike launches");
     assert_eq!(requests(&scene), 1, "asked once, at launch");
     assert_eq!(i64_at(&memory(&scene)[512..672], 48), bullet as i64);
-    let start = scene.sim().projectiles.get(bullet).expect("bullet").position();
+    let start = scene
+        .sim()
+        .projectiles
+        .get(bullet)
+        .expect("bullet")
+        .position();
     scene.tick();
-    let at = scene.sim().projectiles.get(bullet).expect("on its path").position();
+    let at = scene
+        .sim()
+        .projectiles
+        .get(bullet)
+        .expect("on its path")
+        .position();
     let expected = tests_support::waypoint_step(
         [start.x, start.y, start.z],
         [start.x + 1024, start.y, start.z + 512],

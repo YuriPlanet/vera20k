@@ -157,7 +157,7 @@ fn cues_from(language: Option<&[u8]>, game: Option<&[u8]>, movie: &str) -> Optio
 /// The cues `0x006C9F10` collects for `movie` (the movie file's name without
 /// directory or extension, compared case-insensitively); `None` when the file
 /// names no such movie or the movie has no cue.
-fn movie_subtitles(file: &[u8], movie: &str) -> Option<Vec<Subtitle>> {
+pub(crate) fn movie_subtitles(file: &[u8], movie: &str) -> Option<Vec<Subtitle>> {
     // mbstowcs(name, fname, 0x20)
     let movie: Vec<u16> = movie.encode_utf16().take(0x20).collect();
     let (begin, end) = (wide("BeginMovie"), wide("EndMovie"));

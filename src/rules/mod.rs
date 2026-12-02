@@ -162,14 +162,14 @@ pub mod phobos_sw_sidebar;
 pub mod phobos_warhead_anim;
 pub mod phobos_radiation;
 pub mod phobos_shields;
-/// Whether this binary compiles all the supported Phobos extensions. Whether
+/// False in every build: `phobos` is no Cargo feature, so the unported Phobos
+/// code still behind `cfg(feature = "phobos")` is compiled by no build. Whether
 /// Phobos plays in a game is the per-game switch [`ruleset::RuleSet::phobos`],
-/// decided from the game's data by [`phobos_switch`], which a build with this
-/// feature turns on in every game; this gates the `cfg(feature = "phobos")`
-/// sites not yet moved to that switch, and launch and network identity.
+/// decided from the game's data by [`phobos_switch`]; this marks the sites not
+/// yet moved to that switch, and launch and network identity.
 pub const PHOBOS_ENABLED: bool = cfg!(feature = "phobos");
-/// Whether this binary includes VERA20K's own extension behaviors. INIs cannot
-/// change it; builds without the feature keep every stock path.
+/// False in every build: `verax` is no Cargo feature, so VERA20K's own
+/// extension code still behind `cfg(feature = "verax")` is compiled by no build.
 pub const VERAX_ENABLED: bool = cfg!(feature = "verax");
 pub mod ares_switch;
 pub(crate) mod ares_prerequisites;
@@ -192,6 +192,7 @@ pub(crate) mod ares_firestorm;
 pub(crate) mod ares_prism_forwarding;
 pub mod ares_cloak_power;
 pub mod ares_mouse_cursor;
+pub mod ares_ui_settings;
 pub(crate) mod ares_veterancy;
 pub(crate) mod ares_production;
 pub(crate) mod ares_techno_type;

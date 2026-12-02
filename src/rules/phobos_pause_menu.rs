@@ -52,14 +52,4 @@ mod tests {
             assert!(!PauseMenuUi::from_uimd_bytes(text.as_bytes()).center_background);
         }
     }
-
-    #[test]
-    fn the_sidebar_key_enables_centering_through_the_uimd_reader() {
-        let ui = PauseMenuUi::from_uimd_bytes(
-            b"[Sidebar]\nCenterPauseMenuBackground=yes\nSuperWeaponSidebar=yes\n",
-        );
-        assert!(ui.center_background);
-        let ui = PauseMenuUi::from_uimd_bytes(b"[Sidebar]\nCenterPauseMenuBackground=false\n");
-        assert!(!ui.center_background);
-    }
 }

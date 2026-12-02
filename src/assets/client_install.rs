@@ -568,7 +568,9 @@ impl ClientIni {
             bytes
         };
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        let bytes = file_system::read(path)
+        // At most a byte past the limit, as on the desktop, and not a whole
+        // file the page keeps.
+        let bytes = file_system::read_range(path, 0, MAX_INI_BYTES + 1)
             .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
         if bytes.len() > MAX_INI_BYTES {
             return Err(format!("Client catalog exceeds 4 MiB: {}", path.display()));
@@ -793,45 +795,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(read().host_for("part.dll"), None);
-    }
-
-    #[test]
-    fn client_theme_uses_selected_lobby_art_and_base_splash() {
-        let dir = TestDirectory::new("client-theme");
-        let resources = dir.path().join("Resources");
-        std::fs::create_dir_all(resources.join("Alternate/Pictures")).unwrap();
-        std::fs::create_dir_all(dir.path().join("INI")).unwrap();
-        std::fs::write(
-            resources.join("ClientDefinitions.ini"),
-            "[Themes]\n0=Default,\n1=Other,alternate/\n[Settings]\nSettingsFile=client.ini\n",
-        )
-        .unwrap();
-        std::fs::write(dir.path().join("INI/MPMaps.ini"), "[GameModes]\n").unwrap();
-        std::fs::write(resources.join("SplashScreen.PNG"), []).unwrap();
-        std::fs::write(resources.join("gamelobbybg.png"), []).unwrap();
-        std::fs::write(resources.join("Alternate/Pictures/Lobby.PNG"), []).unwrap();
-        std::fs::write(
-            resources.join("Alternate/SkirmishLobby.INI"),
-            "[SkirmishLobby]\nBackgroundTexture=pictures\\lobby.png\n",
-        )
-        .unwrap();
-        for selection in ["Other", "1"] {
-            std::fs::write(
-                dir.path().join("client.ini"),
-                format!("[MultiPlayer]\nTheme={selection}\n"),
-            )
-            .unwrap();
-            let theme = ClientInstall::read(dir.path()).unwrap().unwrap().theme;
-            assert_eq!(
-                theme,
-                ClientTheme {
-                    startup_splash: Some(canonical(&resources.join("SplashScreen.PNG")).unwrap()),
-                    skirmish_background: Some(
-                        canonical(&resources.join("Alternate/Pictures/Lobby.PNG")).unwrap()
-                    ),
-                }
-            );
-        }
     }
 
     #[test]

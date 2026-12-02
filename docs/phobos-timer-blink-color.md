@@ -1,7 +1,7 @@
 # Optional Phobos timer blink colour
 
-Build with `--features phobos` to choose the colour a superweapon timer blinks
-in once its countdown has finished.
+This Phobos feature is not ported yet, so no build has it. Once ported, it will
+choose the colour a superweapon timer blinks in once its countdown has finished.
 
 ```ini
 [AudioVisual]                  ; rulesmd.ini

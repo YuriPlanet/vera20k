@@ -84,6 +84,14 @@ impl TileAtlas {
         });
     }
 
+    /// VERA-only, experimental: a number that changes whenever the HD
+    /// twin's art changes under `zdepth_bind_group` (`RgbaTwin::generation`).
+    pub(crate) fn hd_generation(&self) -> u64 {
+        self.hd
+            .as_ref()
+            .map_or(0, crate::render::hd_terrain::RgbaTwin::generation)
+    }
+
     /// Look up UV and rendering data for a tile. Returns None if not in the atlas.
     pub fn get_uv(&self, key: TileKey) -> Option<TileUV> {
         self.uv_map.get(&key).copied()

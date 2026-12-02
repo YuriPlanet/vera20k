@@ -7,8 +7,13 @@ use crate::rules::{ini_parser::IniFile, locomotor_type::LocomotorKind};
 use crate::sim::components::DriveCoord;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::DriveLocomotionRuntime;
+use crate::sim::movement::force_track;
 use crate::sim::movement::{drive_track, locomotor::LocomotorState};
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::set_next_stable_object_id_for_test;
 use crate::util::fixed_math::{SIM_ONE, SimFixed};
 
 fn rules(speed: u32) -> RuleSet {
@@ -61,18 +66,24 @@ fn fixture(selector: i32) -> Simulation {
             .install_drive_state_for_test(Some(DriveLocomotionRuntime::default()))
     );
     sim.substrate.entities.insert(entity);
-    sim.set_next_stable_object_id_for_test(2);
+    set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 2);
     assert!(matches!(
         sim.reveal(1),
         super::super::RevealOutcome::Revealed { .. }
     ));
-    assert!(sim.force_track(
+    assert!(force_track(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
         1,
         selector,
         head,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        &mut crate::sim::world::FrameEffects::default()
+        None
     ));
     sim.substrate
         .entities
@@ -95,13 +106,25 @@ fn tick(sim: &mut Simulation, rules: &RuleSet, frame: u32) -> movement::Movement
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn every_bunker_selector_restores_before_first_point_midcurve_and_paid_sentinel() {
     let rules = rules(1);
     assert!(rules.object("MTNK").unwrap().move_sound.is_empty());
     for selector in 0x43..=0x47 {
         let mut sim = fixture(selector);
         crate::sim::arena_fixture::supply_native_map(&mut sim);
-        assert!(sim.rebuild_dynamic_navigation(&rules));
+        assert!(rebuild_dynamic_navigation(
+            sim.playfield_bounds(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &mut sim.map.zone_grid,
+            &mut sim.map.path_grid,
+            &mut sim.map.structure_navigation_cells,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.bridge_state.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            &rules
+        ));
         let count = drive_track::raw_track_points(
             drive_track::turn_track_at(selector as usize)
                 .unwrap()
@@ -166,12 +189,30 @@ fn every_bunker_selector_restores_before_first_point_midcurve_and_paid_sentinel(
                     probe.substrate.restore_move_sound_state_after_load(1);
                     *probe.scenario_rng = crate::sim::rng::SimRng::new(0);
                 }
-                restored.rebuild_caches_after_load(
-                    sim.resolved_terrain.as_ref().unwrap().clone(),
+                rebuild_caches_after_load(
+                    &mut restored.interner,
+                    &restored.terrain_objects,
+                    &mut restored.map.resolved_terrain,
+                    &restored.map.shared_cell_dummy,
+                    &mut restored.bridge_explosions,
+                    &mut restored.metallic_debris,
+                    &mut restored.terrain_speed_config,
+                    sim.map.resolved_terrain.as_ref().unwrap().clone(),
                     (*sim.terrain_speed_config).clone(),
                     &rules,
                 );
-                assert!(restored.rebuild_dynamic_navigation(&rules));
+                assert!(rebuild_dynamic_navigation(
+                    restored.playfield_bounds(),
+                    &restored.substrate.entities,
+                    &restored.interner,
+                    &mut restored.map.zone_grid,
+                    &mut restored.map.path_grid,
+                    &mut restored.map.structure_navigation_cells,
+                    restored.map.resolved_terrain.as_ref(),
+                    restored.map.bridge_state.as_ref(),
+                    restored.map.overlay_grid.as_ref(),
+                    &rules
+                ));
                 assert_eq!(
                     restored.state_hash(),
                     sim.state_hash(),

@@ -1,10 +1,10 @@
 //! VERA's Game Options box on the skirmish page (`0x102`). OK, Enter or Esc
 //! closes the box: VERA's own settings go under `[VERA]`, and the session
 //! options gamemd keeps but YR's page never shows (Tech Level, Bases, Fog of
-//! War, Multi-Engineer and Harvester Truce) back to the page, which keeps
-//! them with its other options. Superweapon Limit and Terrain Deformation
-//! also seed a host's network room. Allow cheat codes applies only to typed
-//! commands during offline skirmish.
+//! War, Multi-Engineer and Harvester Truce), with VERA's No Harvester
+//! Auto-Attack, back to the page, which keeps them with its other options.
+//! Superweapon Limit and Terrain Deformation also seed a host's network room.
+//! Allow cheat codes applies only to typed commands during offline skirmish.
 
 use vera20k_gui::{NodeId, NodeKind, NodeSpec, Prop, Value};
 
@@ -44,6 +44,9 @@ pub const MULTI_ENGINEER_LABEL: &str = "VERA:MultiEngineer";
 pub const MULTI_ENGINEER_HELP: &str = "VERA:MultiEngineerHelp";
 pub const HARVESTER_TRUCE_LABEL: &str = "VERA:HarvesterTruce";
 pub const HARVESTER_TRUCE_HELP: &str = "VERA:HarvesterTruceHelp";
+/// VERA's own match option beside them; `docs/no-harvester-auto-attack.md`.
+pub const NO_HARVESTER_AUTO_ATTACK_LABEL: &str = "VERA:NoHarvesterAutoAttack";
+pub const NO_HARVESTER_AUTO_ATTACK_HELP: &str = "VERA:NoHarvesterAutoAttackHelp";
 
 /// The Tech Level slider of this box and of the room's Game Options, over
 /// the levels `[MultiplayerDialogSettings] TechLevel` holds in retail (10)
@@ -94,6 +97,9 @@ impl MatchRules {
             GameOptionsControl::FogOfWar => Some(&mut self.session.fog_of_war),
             GameOptionsControl::MultiEngineer => Some(&mut self.session.multi_engineer),
             GameOptionsControl::HarvesterTruce => Some(&mut self.session.harvester_truce),
+            GameOptionsControl::NoHarvesterAutoAttack => {
+                Some(&mut self.session.no_harvester_auto_attack)
+            }
             GameOptionsControl::TerrainDeformation => Some(&mut self.terrain_deformation),
             GameOptionsControl::SkirmishCheats => Some(&mut self.skirmish_cheats),
             GameOptionsControl::Slider(_) | GameOptionsControl::Ok => None,
@@ -132,19 +138,21 @@ pub enum GameOptionsControl {
     FogOfWar,
     MultiEngineer,
     HarvesterTruce,
+    NoHarvesterAutoAttack,
     TerrainDeformation,
     SkirmishCheats,
     Ok,
 }
 
 /// Every control in paint order: the sliders, the checkboxes, then OK.
-const CONTROLS: [GameOptionsControl; 9] = [
+const CONTROLS: [GameOptionsControl; 10] = [
     GameOptionsControl::Slider(GameOptionsSlider::SuperweaponLimit),
     GameOptionsControl::Slider(GameOptionsSlider::TechLevel),
     GameOptionsControl::Bases,
     GameOptionsControl::FogOfWar,
     GameOptionsControl::MultiEngineer,
     GameOptionsControl::HarvesterTruce,
+    GameOptionsControl::NoHarvesterAutoAttack,
     GameOptionsControl::TerrainDeformation,
     GameOptionsControl::SkirmishCheats,
     GameOptionsControl::Ok,
@@ -171,6 +179,7 @@ impl GameOptionsControl {
             Self::FogOfWar => 8,
             Self::MultiEngineer => 9,
             Self::HarvesterTruce => 10,
+            Self::NoHarvesterAutoAttack => 12,
         }
     }
 
@@ -184,11 +193,12 @@ impl GameOptionsControl {
     }
 
     /// The checkboxes, in the order the box lays them out.
-    pub const CHECKBOXES: [Self; 6] = [
+    pub const CHECKBOXES: [Self; 7] = [
         Self::Bases,
         Self::FogOfWar,
         Self::MultiEngineer,
         Self::HarvesterTruce,
+        Self::NoHarvesterAutoAttack,
         Self::TerrainDeformation,
         Self::SkirmishCheats,
     ];
@@ -202,6 +212,7 @@ impl GameOptionsControl {
             Self::FogOfWar => FOG_OF_WAR_LABEL,
             Self::MultiEngineer => MULTI_ENGINEER_LABEL,
             Self::HarvesterTruce => HARVESTER_TRUCE_LABEL,
+            Self::NoHarvesterAutoAttack => NO_HARVESTER_AUTO_ATTACK_LABEL,
             Self::TerrainDeformation => TERRAIN_DEFORMATION_LABEL,
             Self::SkirmishCheats => SKIRMISH_CHEATS_LABEL,
             Self::Ok => return None,
@@ -218,6 +229,7 @@ impl GameOptionsControl {
             Self::FogOfWar => FOG_OF_WAR_HELP,
             Self::MultiEngineer => MULTI_ENGINEER_HELP,
             Self::HarvesterTruce => HARVESTER_TRUCE_HELP,
+            Self::NoHarvesterAutoAttack => NO_HARVESTER_AUTO_ATTACK_HELP,
             Self::TerrainDeformation => TERRAIN_DEFORMATION_HELP,
             Self::SkirmishCheats => SKIRMISH_CHEATS_HELP,
             Self::Ok => return None,
@@ -471,7 +483,7 @@ pub struct GameOptionsLayout {
     pub tech_level_label: RectPx,
     pub tech_level: RectPx,
     /// [`GameOptionsControl::CHECKBOXES`]' rects, in that order.
-    pub checkboxes: [RectPx; 6],
+    pub checkboxes: [RectPx; 7],
     pub ok: RectPx,
     pub scale: ShellScale,
 }
@@ -481,10 +493,11 @@ impl GameOptionsLayout {
     /// Game Options (`MultiplayerSetupLayout::move_options_into_popup`): the
     /// shell's 451x326 menu box on the page's content, the sliders' labels
     /// and sliders in the room's two columns, gamemd's session checkboxes
-    /// under them on the left, VERA's own on the right, and OK in the room's
-    /// place.
+    /// under them on the left, VERA's own on the right (No Harvester
+    /// Auto-Attack first, in the wider column its label needs), and OK in the
+    /// room's place.
     pub fn over(page: &SkirmishShellLayout) -> Self {
-        let scale = page.scale;
+        let scale = page.content_scale();
         // The retail page sits in its own window; a fitted one is the
         // 800x600 page, scaled.
         let menu = if scale.is_unscaled() {
@@ -504,7 +517,15 @@ impl GameOptionsLayout {
             superweapon_limit: popup(215, 30, 129, 21),
             tech_level_label: popup(24, 62, 185, 17),
             tech_level: popup(215, 60, 129, 21),
-            checkboxes: [left(0), left(1), left(2), left(3), right(0), right(1)],
+            checkboxes: [
+                left(0),
+                left(1),
+                left(2),
+                left(3),
+                right(0),
+                right(1),
+                right(2),
+            ],
             ok: popup(276, 292, 124, 24),
             scale,
         }
@@ -639,7 +660,7 @@ mod tests {
         open.mouse_up(bar.x + 1, row);
         assert_eq!(open.rules().session.tech_level, 1);
         assert_eq!(open.rules().superweapon_limit, 0);
-        for (control, rect) in layout.checkboxes().take(4) {
+        for (control, rect) in layout.checkboxes().take(5) {
             let check = checkbox_icon_rect(rect, layout.scale);
             let before = open.rules().checked(control);
             open.mouse_down(check.x + 2, check.y + 2);
@@ -648,7 +669,7 @@ mod tests {
         }
         let session = open.rules().session;
         assert!(!session.bases && session.fog_of_war && session.multi_engineer);
-        assert!(session.harvester_truce);
+        assert!(session.harvester_truce && session.no_harvester_auto_attack);
         assert!(!open.rules().short_game);
     }
 

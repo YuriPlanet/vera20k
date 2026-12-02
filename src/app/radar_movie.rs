@@ -866,6 +866,7 @@ mod tests {
     /// lifts that under the clip's PauseEVA (`0x005BF580`): a line asked for
     /// during the clip waits, and starts once the hold lifts (`0x005BF530`).
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn a_transmission_refuses_eva_in_its_prelude_and_holds_it_through_the_clip() {
         let Some((_root, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;

@@ -102,7 +102,7 @@ fn bitmap(pixels: &image::RgbaImage, size: NSSize) -> Option<Retained<NSBitmapIm
 /// rectangle is blank while the window hides the arrow, and AppKit applies it
 /// whenever the pointer enters the window, so it would blank the game's image
 /// until the next draw put it back: for as long as a slow frame takes.
-pub(crate) fn set_cursor_rects_enabled(window: &Window, enabled: bool) {
+pub(crate) fn set_cursor_rects_enabled(window: &crate::app::state::PlatformWindow, enabled: bool) {
     let Some(ns_window) = content_view(window).and_then(|view| view.window()) else {
         return;
     };
@@ -113,8 +113,15 @@ pub(crate) fn set_cursor_rects_enabled(window: &Window, enabled: bool) {
     }
 }
 
-/// winit's content view of `window`, on the main thread only.
-pub(crate) fn content_view(window: &Window) -> Option<&NSView> {
+/// winit's content view of `window`, on the main thread only. A hidden run
+/// has no window and so no view.
+pub(crate) fn content_view(window: &crate::app::state::PlatformWindow) -> Option<&NSView> {
+    winit_content_view(window.as_winit()?)
+}
+
+/// [`content_view`] of the winit window itself, for the launch code that
+/// styles it before the game wraps it.
+pub(crate) fn winit_content_view(window: &Window) -> Option<&NSView> {
     MainThreadMarker::new()?;
     let handle = window.window_handle().ok()?;
     let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
@@ -156,7 +163,7 @@ impl ViewPointer {
 
 /// Where the pointer is now relative to the window's client area, wherever
 /// it is on the desktop.
-pub(crate) fn pointer_in_view(window: &Window) -> Option<ViewPointer> {
+pub(crate) fn pointer_in_view(window: &crate::app::state::PlatformWindow) -> Option<ViewPointer> {
     let view = content_view(window)?;
     let ns_window = view.window()?;
     // winit's view is flipped, so view points run from its top-left corner.
@@ -174,8 +181,8 @@ pub(crate) fn pointer_in_view(window: &Window) -> Option<ViewPointer> {
 /// is full screen, in logical points. On a screen with a camera housing macOS
 /// keeps a full-screen window below the housing and leaves the strip beside it
 /// black. On any other screen the window reaches the top and this is zero.
-pub(crate) fn strip_above_full_screen(window: &Window) -> f64 {
-    let (Some(_), Some(screen), Ok(corner)) = (
+pub(crate) fn strip_above_full_screen(window: &crate::app::state::PlatformWindow) -> f64 {
+    let (Some(_), Some(screen), Some(corner)) = (
         window.fullscreen(),
         window.current_monitor(),
         window.inner_position(),

@@ -1,7 +1,7 @@
 <img src="docs/images/new-conscirpt-hero-image.png" alt="الصورة الرئيسية لمشروع VERA20K" width="100%">
 
 <p align="center" dir="ltr">
-  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.sv.md" lang="sv">Svenska</a> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <strong lang="ar" dir="rtl">العربية</strong> · <a href="README.es.md" lang="es">Español</a> · <a href="README.ja.md" lang="ja">日本語</a> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="README.md" lang="en">English</a>
+  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.sv.md" lang="sv">Svenska</a> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <strong lang="ar" dir="rtl">العربية</strong> · <a href="README.es.md" lang="es">Español</a> · <a href="README.ja.md" lang="ja">日本語</a> · <a href="README.ko.md" lang="ko">한국어</a> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="README.md" lang="en">English</a>
 </p>
 <p align="center" dir="ltr">
   <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml?query=branch%3Amain" title="آخر تشغيل لاختبارات المكتبة على Linux (تُشغّل يدويًا)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml/badge.svg?branch=main" alt="اختبارات المكتبة على Linux" height="23" align="middle"></a>
@@ -31,12 +31,11 @@ VERA20K محرك جديد للعبة Red Alert 2: Yuri's Revenge. يُلعب م�
 
 هل واجهتك مشكلة؟ راجع [صفحة المساعدة](https://vera20k.org/ar/help).
 
-## أهداف المشروع
+هل تلعب على Nintendo Switch؟ جرّب [نسخة homebrew غير رسمية](https://gitee.com/chumenzuoguai/vera20k-switch/releases) من chumenzuoguai.
 
-1. الحفاظ على أسلوب اللعب والمظهر والأجواء في لعبة Red Alert 2: Yuri's Revenge الأصلية.
-2. دعم معارك أكبر على خرائط بحجم 500×500 تضم حتى **20,000 وحدة**، مع ما يصل إلى **120 خانة للاعبين** في المناوشات دون اتصال و**30 خانة** عبر الشبكة المحلية أو الإنترنت.
-3. إضافة ميزات معروفة من ألعاب الاستراتيجية في الوقت الحقيقي (RTS)، وأخرى لم يسبق لها مثيل.
-4. عميل مدمج للعب متعدد اللاعبين
+## الحالة
+
+يعمل طور المناوشات ومباريات الشبكة المحلية والإنترنت، وفي VERA20K بالفعل ميزات لم تكن في اللعبة الأصلية، مثل أوامر التشكيل وتشوّه التضاريس ووضع RA2. ويمكن للتعديلات والخرائط أيضًا إضافة شيفرتها الخاصة عبر [وحدات Wasm](docs/wasm-modules/guide.md). أما الحملات فلم تكتمل بعد. نريد بعد ذلك إكمالها، وجعل المعارك الكبيرة تعمل جيدًا على الأجهزة الأقدم، وإضافة أطوار لعب وميزات جديدة. ونريد أيضًا إصلاح الأخطاء، وتحسين مولّد الخرائط العشوائية، وتطوير الواجهة، خاصةً للعب الجماعي.
 
 ## المساهمة
 
@@ -109,8 +108,8 @@ cargo run --release --bin vera20k
 
 يمكن لإعدادات الردهة والتعديلات والخرائط تغيير قواعد المباراة. ويمكن للتعديلات والخرائط استخدام
 ملفات INI لتفعيل ميزات [Ares](docs/ares.md) و[Phobos](docs/phobos.md) و[Kratos](docs/kratos.md) التي يدعمها VERA20K.
-كما يمكن للتعديل تفعيل Ares بتضمين ملف `ares.mix`. ولا تزال بعض ميزات Phobos تتطلب نسخة
-من اللعبة مبنية بخيار `--features phobos`.
+كما يمكن للتعديل تفعيل Ares بتضمين ملف `ares.mix`. ولا تزال بعض ميزات Phobos غير متوفرة
+في اللعبة لأنها لم تُنقل بعد.
 
 لإنشاء تعديل خاص بك، ابدأ بقراءة [دليل التعديلات](docs/modding.md).
 
@@ -143,9 +142,21 @@ cargo run --release --bin vera20k
 ## محررات الخرائط
 
 <p>
-  <a href="https://github.com/996666925/ra2-map-editor"><img src="https://avatars.githubusercontent.com/u/52450772?s=128" width="64" height="64" align="left" alt="996666925"></a>
+  <a href="https://github.com/996666925/ra2-map-editor"><img src="https://ra2.diy/favicon.svg" width="64" height="64" align="left" alt="YR Map Editor"></a>
   <a href="https://github.com/996666925/ra2-map-editor">YR Map Editor</a><br>
   أنشئ خرائط Yuri’s Revenge وجرّب اللعب بها في VERA20K.<br clear="all">
+</p>
+
+<p>
+  <a href="https://play.thaira2.com/fa2/"><img src="https://play.thaira2.com/fa2/assets/fa2/logo.png" width="64" height="64" align="left" alt="RA2:YR web map editor"></a>
+  <a href="https://play.thaira2.com/fa2/">RA2:YR web map editor</a> من THAI RA2 LOVERS<br>
+  أنشئ خرائط Yuri’s Revenge في متصفحك باستخدام ملفات لعبتك.<br clear="all">
+</p>
+
+<p>
+  <a href="https://github.com/handama/FA2sp/releases"><img src="https://avatars.githubusercontent.com/u/55939089?s=128" width="64" height="64" align="left" alt="handama"></a>
+  <a href="https://github.com/handama/FA2sp/releases">FA2sp HDM Edition</a> من handama<br>
+  أنشئ خرائط Yuri’s Revenge على Windows مع أدوات وإصلاحات إضافية كثيرة.<br clear="all">
 </p>
 
 ## شكر ومعلومات قانونية

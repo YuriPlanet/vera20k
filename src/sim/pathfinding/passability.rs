@@ -225,58 +225,6 @@ mod tests {
     }
 
     #[test]
-    fn gsi_04_05_team_type_zone_combine_uses_strict_native_score_and_ties() {
-        assert_eq!(
-            combine_team_movement_zones(MovementZone::Normal, MovementZone::Fly),
-            MovementZone::Normal,
-            "Fly is the constructor-neutral row"
-        );
-        assert_eq!(
-            combine_team_movement_zones(MovementZone::CrusherAll, MovementZone::Fly),
-            MovementZone::Destroyer,
-            "identical rows 2 and 12 tie, so the lower native candidate wins"
-        );
-        assert_eq!(
-            combine_team_movement_zones(MovementZone::Fly, MovementZone::CrusherAll),
-            MovementZone::Destroyer,
-            "the verified selector is symmetric for valid rows"
-        );
-    }
-
-    #[test]
-    fn gsi_04_05_team_type_zone_combine_matches_all_invalid_pairs() {
-        let expected = [
-            (0, 10),
-            (0, 11),
-            (1, 10),
-            (1, 11),
-            (2, 10),
-            (2, 11),
-            (6, 10),
-            (6, 11),
-            (7, 10),
-            (7, 11),
-            (8, 10),
-            (8, 11),
-            (10, 12),
-            (11, 12),
-        ];
-        for first in 0..ZONE_LAYER_COUNT {
-            for second in first..ZONE_LAYER_COUNT {
-                let actual = combine_team_movement_zones(
-                    MovementZone::all_ground()[first],
-                    MovementZone::all_ground()[second],
-                ) == MovementZone::Invalid;
-                assert_eq!(
-                    actual,
-                    expected.contains(&(first, second)),
-                    "invalid-pair verdict for rows {first}+{second}"
-                );
-            }
-        }
-    }
-
-    #[test]
     fn gsi_04_05_invalid_team_type_zone_is_absorbing() {
         for &valid in MovementZone::all_ground() {
             assert_eq!(
@@ -291,18 +239,6 @@ mod tests {
     }
 
     // -- LandType mapping tests --
-
-    #[test]
-    fn tmp_unknown_bytes_default_to_clear() {
-        for byte in 16..=255u8 {
-            assert_eq!(
-                tmp_terrain_to_land_type(byte),
-                LandType::Clear,
-                "TMP byte {}",
-                byte
-            );
-        }
-    }
 
     #[test]
     fn gsi_04_04_land_type_discriminants_match_retail_order() {

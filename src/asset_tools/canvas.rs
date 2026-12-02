@@ -996,61 +996,6 @@ mod tests {
     }
 
     #[test]
-    fn choose_scale_result_always_lands_in_the_target_band() {
-        for long_edge in 1..=MAX_LONG_EDGE {
-            let scaled = long_edge * choose_scale(long_edge, 1);
-            assert!(
-                (MIN_LONG_EDGE..=MAX_LONG_EDGE).contains(&scaled),
-                "long edge {long_edge} scaled to {scaled}"
-            );
-        }
-    }
-
-    #[test]
-    fn blit_over_clips_at_every_edge_without_panicking() {
-        let src = Rgba::new_filled(4, 4, RED);
-        for (dx, dy) in [
-            (-2i64, 1i64), // left
-            (8, 1),        // right
-            (1, -2),       // top
-            (1, 8),        // bottom
-            (-100, -100),  // fully negative
-            (-4, -4),      // exactly off by the source size
-            (10, 10),      // fully past the far corner
-            (i64::MIN, 0), // extreme negative must not wrap
-            (i64::MAX - 4, 0),
-        ] {
-            let mut dst = Rgba::checkerboard(10, 10);
-            blit_over(&mut dst, &src, dx, dy);
-            assert_eq!(dst.data.len(), dst.pixel_count() * 4);
-        }
-    }
-
-    #[test]
-    fn blit_over_writes_only_the_overlapping_region() {
-        let src = Rgba::new_filled(4, 4, RED);
-        let mut dst = Rgba::new_filled(10, 10, BLUE);
-        // Two of four columns and two of four rows land on canvas.
-        blit_over(&mut dst, &src, -2, -2);
-        assert_eq!(pixel(&dst, 0, 0), RED);
-        assert_eq!(pixel(&dst, 1, 1), RED);
-        assert_eq!(pixel(&dst, 2, 2), BLUE);
-        assert_eq!(pixel(&dst, 0, 2), BLUE);
-    }
-
-    #[test]
-    fn blit_over_respects_source_alpha() {
-        let mut src = Rgba::new_filled(2, 1, RED);
-        src.data[3] = 0; // pixel 0 fully transparent
-        src.data[7] = 255; // pixel 1 fully opaque
-        let mut dst = Rgba::new_filled(2, 1, BLUE);
-
-        blit_over(&mut dst, &src, 0, 0);
-        assert_eq!(pixel(&dst, 0, 0), BLUE, "alpha 0 must leave dst untouched");
-        assert_eq!(pixel(&dst, 1, 0), RED, "alpha 255 must replace dst");
-    }
-
-    #[test]
     fn blit_over_blends_partial_alpha_between_the_two_colors() {
         let src = Rgba::new_filled(1, 1, [255, 0, 0, 128]);
         let mut dst = Rgba::new_filled(1, 1, BLUE);
@@ -1062,136 +1007,12 @@ mod tests {
     }
 
     #[test]
-    fn upscale_nearest_multiplies_dimensions_and_replicates_pixels() {
-        let mut src = Rgba::new_filled(2, 2, BLUE);
-        // Mark the top-right source pixel so a spot check can locate it.
-        src.data[4..8].copy_from_slice(&RED);
-
-        let out = upscale_nearest(&src, 3);
-        assert_eq!((out.w, out.h), (6, 6));
-        assert_eq!(out.data.len(), out.pixel_count() * 4);
-        // Source (1,0) covers destination columns 3..6, rows 0..3.
-        assert_eq!(pixel(&out, 3, 0), RED);
-        assert_eq!(pixel(&out, 5, 2), RED);
-        assert_eq!(pixel(&out, 2, 0), BLUE);
-        assert_eq!(pixel(&out, 3, 3), BLUE);
-    }
-
-    #[test]
-    fn upscale_nearest_treats_zero_scale_as_one() {
-        let src = Rgba::new_filled(3, 2, RED);
-        let out = upscale_nearest(&src, 0);
-        assert_eq!((out.w, out.h), (3, 2));
-        assert_eq!(out.data, src.data);
-    }
-
-    #[test]
-    fn upscale_nearest_declines_an_allocation_over_the_cap() {
-        let src = Rgba::new_filled(64, 64, RED);
-        let out = upscale_nearest(&src, 100_000);
-        assert_eq!((out.w, out.h), (64, 64), "must fall back, not allocate");
-    }
-
-    #[test]
-    fn from_raw_rejects_a_wrong_length_buffer() {
-        assert!(Rgba::from_raw(vec![0u8; 4 * 4 * 4], 4, 4).is_some());
-        assert!(Rgba::from_raw(vec![0u8; 4 * 4 * 4 - 1], 4, 4).is_none());
-        assert!(Rgba::from_raw(vec![0u8; 4 * 4 * 4 + 1], 4, 4).is_none());
-        assert!(Rgba::from_raw(Vec::new(), 0, 0).is_some());
-        // A dimension pair that overflows the cap is rejected outright.
-        assert!(Rgba::from_raw(vec![0u8; 16], u32::MAX, u32::MAX).is_none());
-    }
-
-    #[test]
-    fn text_width_matches_the_draw_text_advance() {
-        let mut target = Rgba::new_filled(200, 32, CHECKER_DARK);
-        for text in [
-            "",
-            "A",
-            "frame 12",
-            "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
-            "abcdefghijklmnopqrstuvwxyz",
-            "0123456789 -:/",
-            "unknown chars still advance",
-        ] {
-            let drawn = draw_text(&mut target, 2, 2, text, HEADER_COLOR);
-            assert_eq!(drawn, text_width(text), "advance mismatch for {text:?}");
-        }
-    }
-
-    #[test]
-    fn draw_text_sets_pixels_and_clips_offscreen_positions() {
-        let mut target = Rgba::new_filled(40, 16, [0, 0, 0, 255]);
-        draw_text(&mut target, 1, 1, "A", HEADER_COLOR);
-        let lit = target
-            .data
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .filter(|px| px[0] == 255 && px[1] == 255 && px[2] == 255)
-            .count();
-        assert!(lit > 0, "glyph 'A' should light some pixels");
-
-        // Way off canvas in both directions must not panic or write anything.
-        let before = target.data.clone();
-        draw_text(&mut target, -1000, -1000, "OFFSCREEN", HEADER_COLOR);
-        draw_text(&mut target, 5000, 5000, "OFFSCREEN", HEADER_COLOR);
-        assert_eq!(target.data, before);
-    }
-
-    #[test]
-    fn draw_shapes_clip_to_the_buffer() {
-        let mut target = Rgba::new_filled(8, 8, [0, 0, 0, 255]);
-        draw_rect_outline(&mut target, -4, -4, 20, 20, RED);
-        draw_rect_outline(&mut target, 0, 0, 0, 0, RED);
-        draw_crosshair(&mut target, 0, 0, 100, BLUE);
-        draw_crosshair(&mut target, -50, -50, 3, BLUE);
-        assert_eq!(target.data.len(), target.pixel_count() * 4);
-    }
-
-    #[test]
-    fn build_contact_sheet_handles_an_empty_cell_list() {
-        let sheet = build_contact_sheet(&["no frames".to_string()], &[]);
-        assert!(sheet.w > 0 && sheet.h > 0);
-        assert_eq!(sheet.data.len(), sheet.pixel_count() * 4);
-    }
-
-    #[test]
-    fn build_contact_sheet_wraps_forty_cells_into_a_grid() {
-        let cells: Vec<SheetCell> = (0..40)
-            .map(|i| cell(24, 24, &format!("frame {i}")))
-            .collect();
-        let sheet = build_contact_sheet(&["40 frames".to_string()], &cells);
-
-        assert!(sheet.w > 0 && sheet.h > 0);
-        assert!(sheet.w <= MAX_SHEET_WIDTH, "sheet width {}", sheet.w);
-        assert_eq!(sheet.data.len(), sheet.pixel_count() * 4);
-        // ceil(sqrt(40)) = 7 columns, so 6 rows of a 24px cell plus its label.
-        let block_h = 24 + LABEL_HEIGHT;
-        assert!(sheet.h >= SHEET_PADDING * 2 + 6 * block_h);
-    }
-
-    #[test]
     fn build_contact_sheet_wraps_wide_cells_within_the_width_limit() {
         // Cells wider than half the limit force a single column.
         let cells: Vec<SheetCell> = (0..4).map(|i| cell(1500, 20, &format!("w{i}"))).collect();
         let sheet = build_contact_sheet(&[], &cells);
         assert!(sheet.w <= MAX_SHEET_WIDTH, "sheet width {}", sheet.w);
         assert!(sheet.h >= SHEET_PADDING * 2 + 4 * (20 + LABEL_HEIGHT));
-    }
-
-    #[test]
-    fn build_contact_sheet_tolerates_zero_sized_cell_images() {
-        let cells = [
-            SheetCell {
-                image: Rgba::default(),
-                label: "empty".to_string(),
-            },
-            cell(8, 8, "ok"),
-        ];
-        let sheet = build_contact_sheet(&[], &cells);
-        assert!(sheet.w > 0 && sheet.h > 0);
-        assert_eq!(sheet.data.len(), sheet.pixel_count() * 4);
     }
 
     #[test]

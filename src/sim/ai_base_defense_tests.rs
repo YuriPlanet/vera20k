@@ -442,8 +442,16 @@ fn production_state_feeds_the_choice_as_native() {
         height,
     );
 
-    let choice = DefenseChoice::of_house(&sim, &rules, owner, int(&row["index"]) as usize)
-        .expect("the house's choice");
+    let choice = DefenseChoice::of_house(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.houses,
+        &rules,
+        owner,
+        int(&row["index"]) as usize,
+    )
+    .expect("the house's choice");
     assert_eq!(choice.buildings.len(), 9, "every building is the house's");
     assert!(check_choice(row, &choice, row_nodes(row)));
 }

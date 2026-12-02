@@ -13,6 +13,7 @@ use crate::sim::projectile::{
     TargetExpiryPolicy,
 };
 use crate::sim::rng::SimRng;
+use crate::sim::world::sim_object_admission::admit_projectile;
 use crate::util::save_codec;
 use serde_json::{Value, json};
 
@@ -185,7 +186,20 @@ fn scene(row: &Value, terminal: bool, rules: &RuleSet) -> (Simulation, u64) {
         collision: ProjectileCollisionPolicy::NONE,
     };
     let id = sim.substrate.allocate_stable_id();
-    sim.admit_projectile(id, spawn);
+    admit_projectile(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_outputs,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        sim.map.smudge_grid.as_ref(),
+        sim.session.binary_frame(),
+        id,
+        spawn,
+    );
     (sim, id)
 }
 
@@ -552,6 +566,7 @@ fn scalable_unit_target_and_direct_share_enrollment_but_failed_launch_does_not()
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn scalable_uninit_self_callback_removes_before_drain_and_keeps_type_override() {
     let Some((mut sim, rules, _, _)) = scalable_unit_scene(1) else {
         return;
@@ -599,6 +614,7 @@ fn scalable_uninit_self_callback_removes_before_drain_and_keeps_type_override() 
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn scalable_snapshot_mechanical_state_and_native_load_have_distinct_membership() {
     let Some((mut sim, rules, _, _)) = scalable_unit_scene(8) else {
         return;

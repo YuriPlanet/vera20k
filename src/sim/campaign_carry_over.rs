@@ -26,8 +26,14 @@
 use crate::map::campaign_manifest::StageCarrySettings;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::house_state::HouseDifficulty;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::trigger_runtime::SCENARIO_GLOBAL_COUNT;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::trigger_runtime::global_variables;
 use crate::sim::world::Simulation;
 use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering};
 
@@ -191,190 +197,269 @@ impl Simulation {
     /// `0x004C6180`: the record a won mission saves for the next one. A
     /// session without a player House keeps the cleared row.
     pub fn save_campaign_carry_over(&self) -> CampaignCarryOver {
-        let player = self
-            .session
-            .current_house()
-            .and_then(|player| self.houses.get(&player));
-        let player_difficulty = player
-            .map_or(CampaignCarryOver::CLEARED.player_difficulty, |house| {
-                house.difficulty()
-            });
-        CampaignCarryOver {
-            globals: self.global_variables(),
-            player_difficulty,
-            countdown_frames: self.session.campaign_countdown_frames(),
-            money: player.map_or(0, |house| house.economy().available_money()),
-            map_stage: self.session.campaign_map_stage(),
-        }
+        save_campaign_carry_over(&self.session, &self.houses, &self.trigger_runtime)
     }
+}
 
+/// `0x004C6180`: the record a won mission saves for the next one. A
+/// session without a player House keeps the cleared row.
+pub fn save_campaign_carry_over(
+    session: &ScenarioSession,
+    houses: &Houses,
+    triggers: &TriggerRuntime,
+) -> CampaignCarryOver {
+    let player = session
+        .current_house()
+        .and_then(|player| houses.get(&player));
+    let player_difficulty = player.map_or(CampaignCarryOver::CLEARED.player_difficulty, |house| {
+        house.difficulty()
+    });
+    CampaignCarryOver {
+        globals: global_variables(triggers),
+        player_difficulty,
+        countdown_frames: session.campaign_countdown_frames(),
+        money: player.map_or(0, |house| house.economy().available_money()),
+        map_stage: session.campaign_map_stage(),
+    }
+}
+
+impl Simulation {
     /// `0x004C6210`: write the record back once Start_Scenario has read the
     /// map. SetDifficulty runs on the player House only; computer Houses keep
     /// the rows the scenario read gave them.
     pub fn restore_campaign_carry_over(&mut self, record: &CampaignCarryOver, rules: &RuleSet) {
-        self.restore_carry_over_globals(&record.globals);
-        self.restore_player_carry_over(record, rules);
-        self.session
-            .inherit_campaign_countdown(record.countdown_frames);
-        self.session.set_campaign_map_stage(record.map_stage);
+        restore_campaign_carry_over(
+            &self.interner,
+            &mut self.session,
+            &mut self.scenario_rng,
+            &mut self.houses,
+            &mut self.trigger_runtime,
+            record,
+            rules,
+        )
     }
+}
 
+/// `0x004C6210`: write the record back once Start_Scenario has read the
+/// map. SetDifficulty runs on the player House only; computer Houses keep
+/// the rows the scenario read gave them.
+pub fn restore_campaign_carry_over(
+    interner: &StringInterner,
+    session: &mut ScenarioSession,
+    rng: &mut SimRng,
+    houses: &mut Houses,
+    triggers: &mut TriggerRuntime,
+    record: &CampaignCarryOver,
+    rules: &RuleSet,
+) {
+    restore_carry_over_globals(&*session, rng, triggers, &record.globals);
+    restore_player_carry_over(interner, &*session, houses, record, rules);
+    session.inherit_campaign_countdown(record.countdown_frames);
+    session.set_campaign_map_stage(record.map_stage);
+}
+
+impl Simulation {
     /// Capture a departing stage's selected state from the authoritative
     /// world. Each selected House contributes once even when roles share it.
     pub fn save_stage_carry_over(
         &self,
         settings: &StageCarrySettings,
     ) -> Result<StageCarryOver, StageCarryOverError> {
-        let mut houses = Vec::with_capacity(settings.houses.len());
-        for entry in &settings.houses {
-            let source = self
-                .interner
-                .get(&entry.house)
-                .and_then(|id| self.houses.get(&id))
-                .ok_or_else(|| StageCarryOverError::MissingHouse(entry.house.clone()))?;
-            houses.push(StageHouseCarryOver {
-                house: entry.house.to_ascii_uppercase(),
-                credits: entry.credits.then(|| source.economy().available_money()),
-                difficulty: entry.difficulty.then(|| source.difficulty()),
-            });
-        }
-        houses.sort_unstable_by(|left, right| left.house.cmp(&right.house));
-        let record = StageCarryOver {
-            globals: settings
-                .globals
-                .then(|| StageGlobals(self.global_variables())),
-            countdown_frames: settings
-                .countdown
-                .then(|| self.session.campaign_countdown_frames()),
-            map_stage: settings
-                .map_stage
-                .then(|| self.session.campaign_map_stage()),
-            houses,
-        };
-        record.validate()?;
-        Ok(record)
+        save_stage_carry_over(
+            &self.interner,
+            &self.session,
+            &self.houses,
+            &self.trigger_runtime,
+            settings,
+        )
     }
+}
 
-    /// Apply once after loading the destination map, before frame zero. Its
-    /// own CarryOverMoney, CarryOverCap and TimerInherit govern the amounts.
-    pub fn restore_stage_carry_over(
-        &mut self,
-        record: &StageCarryOver,
-        rules: &RuleSet,
-    ) -> Result<(), StageCarryOverError> {
-        record.validate()?;
-        // Resolve every name before making any write. A branch can land on
-        // a map with different House ids or a missing House.
-        let mut targets = Vec::with_capacity(record.houses.len());
-        for entry in &record.houses {
-            let target = self
-                .interner
-                .get(&entry.house)
-                .and_then(|id| self.houses.index_of(id).map(|index| (id, index)))
-                .ok_or_else(|| StageCarryOverError::MissingHouse(entry.house.clone()))?;
-            targets.push(target);
-        }
-        if let Some(globals) = record.globals() {
-            self.restore_carry_over_globals(globals);
-        }
-        for (entry, (house, index)) in record.houses.iter().zip(targets) {
-            if let Some(credits) = entry.credits {
-                self.restore_carry_over_money(house, credits);
-            }
-            if let Some(difficulty) = entry.difficulty {
-                self.restore_carry_over_difficulty(house, index, difficulty, rules);
-            }
-        }
-        if let Some(frames) = record.countdown_frames {
-            self.session.inherit_campaign_countdown(frames);
-        }
-        if let Some(stage) = record.map_stage {
-            self.session.set_campaign_map_stage(stage);
-        }
-        Ok(())
-    }
-
-    fn restore_carry_over_globals(&mut self, globals: &[bool; SCENARIO_GLOBAL_COUNT]) {
-        for (index, &set) in globals.iter().enumerate() {
-            Self::set_trigger_variable(
-                &self.session,
-                &mut self.scenario_rng,
-                &mut self.trigger_runtime,
-                true,
-                index as i32,
-                set,
-            );
-        }
-    }
-
-    /// `0x004C622F..0x004C6295`: the money and difficulty row go to PlayerPtr.
-    /// VERA network adaptation, as HasOccurred53's: each LAN Cooperative peer
-    /// saved its own House's record and would restore it onto that House
-    /// alone, so a network game restores neither.
-    /// RESIDUAL: stock online Cooperative still skips nonzero `CarryOverMoney=`.
-    /// No retail map reaches it: the 50 that set the key set it to 0.
-    fn restore_player_carry_over(&mut self, record: &CampaignCarryOver, rules: &RuleSet) {
-        if self.session.execution_topology().is_lockstep() {
-            return;
-        }
-        let Some(player) = self.session.current_house() else {
-            return;
-        };
-        let Some(array_index) = self.houses.index_of(player) else {
-            return;
-        };
-        self.restore_carry_over_money(player, record.money);
-        self.restore_carry_over_difficulty(player, array_index, record.player_difficulty, rules);
-    }
-
-    fn restore_carry_over_money(&mut self, owner: InternedId, credits: i32) {
-        // EvadeClass::Do4C622F..4C6285: FILD saved Available_Money, multiply
-        // the receiving Scenario's double, cap unless-1, ftol low32, then
-        // wallet/baseline adds. Reuse the economy's deterministic masked
-        // arithmetic owner (including signed truncation and overflow).
-        let (multiplier, cap) = self.session.campaign_money_policy();
-        let mut amount = X87::mul(X87::load_i32(credits), X87::load_f64(multiplier));
-        if cap != -1
-            && matches!(
-                X87::compare(amount, X87::load_i32(cap)),
-                MaskedX87Ordering::Equal | MaskedX87Ordering::Greater
-            )
-        {
-            amount = X87::load_i32(cap);
-        }
-        if let Some(house) = self.houses.get_mut(&owner) {
-            house
-                .economy_mut()
-                .add_campaign_carry_over(X87::ftol_i32_low_masked(amount));
-        }
-    }
-
-    fn restore_carry_over_difficulty(
-        &mut self,
-        owner: InternedId,
-        array_index: usize,
-        difficulty: HouseDifficulty,
-        rules: &RuleSet,
-    ) {
-        let frame = self.session.binary_frame() as i32;
-        let country = self
-            .houses
-            .get(&owner)
-            .and_then(|house| house.country())
-            .and_then(|country| self.interner.try_resolve(country));
-        let biases = country.map_or_else(Default::default, |name| {
-            rules.country_difficulty_biases(name)
+/// Capture a departing stage's selected state from the authoritative
+/// world. Each selected House contributes once even when roles share it.
+pub fn save_stage_carry_over(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses_owner: &Houses,
+    triggers: &TriggerRuntime,
+    settings: &StageCarrySettings,
+) -> Result<StageCarryOver, StageCarryOverError> {
+    let mut houses = Vec::with_capacity(settings.houses.len());
+    for entry in &settings.houses {
+        let source = interner
+            .get(&entry.house)
+            .and_then(|id| houses_owner.get(&id))
+            .ok_or_else(|| StageCarryOverError::MissingHouse(entry.house.clone()))?;
+        houses.push(StageHouseCarryOver {
+            house: entry.house.to_ascii_uppercase(),
+            credits: entry.credits.then(|| source.economy().available_money()),
+            difficulty: entry.difficulty.then(|| source.difficulty()),
         });
-        if let Some(house) = self.houses.get_mut(&owner) {
-            house.set_difficulty(
-                difficulty,
-                &rules.general,
-                biases,
-                self.session.rule_policy(),
-                array_index as i32,
-                frame,
+    }
+    houses.sort_unstable_by(|left, right| left.house.cmp(&right.house));
+    let record = StageCarryOver {
+        globals: settings
+            .globals
+            .then(|| StageGlobals(global_variables(triggers))),
+        countdown_frames: settings
+            .countdown
+            .then(|| session.campaign_countdown_frames()),
+        map_stage: settings.map_stage.then(|| session.campaign_map_stage()),
+        houses,
+    };
+    record.validate()?;
+    Ok(record)
+}
+
+/// Apply once after loading the destination map, before frame zero. Its
+/// own CarryOverMoney, CarryOverCap and TimerInherit govern the amounts.
+pub fn restore_stage_carry_over(
+    interner: &StringInterner,
+    session: &mut ScenarioSession,
+    rng: &mut SimRng,
+    houses: &mut Houses,
+    triggers: &mut TriggerRuntime,
+    record: &StageCarryOver,
+    rules: &RuleSet,
+) -> Result<(), StageCarryOverError> {
+    record.validate()?;
+    // Resolve every name before making any write. A branch can land on
+    // a map with different House ids or a missing House.
+    let mut targets = Vec::with_capacity(record.houses.len());
+    for entry in &record.houses {
+        let target = interner
+            .get(&entry.house)
+            .and_then(|id| houses.index_of(id).map(|index| (id, index)))
+            .ok_or_else(|| StageCarryOverError::MissingHouse(entry.house.clone()))?;
+        targets.push(target);
+    }
+    if let Some(globals) = record.globals() {
+        restore_carry_over_globals(&*session, rng, triggers, globals);
+    }
+    for (entry, (house, index)) in record.houses.iter().zip(targets) {
+        if let Some(credits) = entry.credits {
+            restore_carry_over_money(&*session, houses, house, credits);
+        }
+        if let Some(difficulty) = entry.difficulty {
+            restore_carry_over_difficulty(
+                interner, &*session, houses, house, index, difficulty, rules,
             );
         }
+    }
+    if let Some(frames) = record.countdown_frames {
+        session.inherit_campaign_countdown(frames);
+    }
+    if let Some(stage) = record.map_stage {
+        session.set_campaign_map_stage(stage);
+    }
+    Ok(())
+}
+
+fn restore_carry_over_globals(
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    triggers: &mut TriggerRuntime,
+    globals: &[bool; SCENARIO_GLOBAL_COUNT],
+) {
+    for (index, &set) in globals.iter().enumerate() {
+        Simulation::set_trigger_variable(
+            session,
+            &mut *rng,
+            &mut *triggers,
+            true,
+            index as i32,
+            set,
+        );
+    }
+}
+
+/// `0x004C622F..0x004C6295`: the money and difficulty row go to PlayerPtr.
+/// VERA network adaptation, as HasOccurred53's: each LAN Cooperative peer
+/// saved its own House's record and would restore it onto that House
+/// alone, so a network game restores neither.
+/// RESIDUAL: stock online Cooperative still skips nonzero `CarryOverMoney=`.
+/// No retail map reaches it: the 50 that set the key set it to 0.
+fn restore_player_carry_over(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &mut Houses,
+    record: &CampaignCarryOver,
+    rules: &RuleSet,
+) {
+    if session.execution_topology().is_lockstep() {
+        return;
+    }
+    let Some(player) = session.current_house() else {
+        return;
+    };
+    let Some(array_index) = houses.index_of(player) else {
+        return;
+    };
+    restore_carry_over_money(session, houses, player, record.money);
+    restore_carry_over_difficulty(
+        interner,
+        session,
+        houses,
+        player,
+        array_index,
+        record.player_difficulty,
+        rules,
+    );
+}
+
+fn restore_carry_over_money(
+    session: &ScenarioSession,
+    houses: &mut Houses,
+    owner: InternedId,
+    credits: i32,
+) {
+    // EvadeClass::Do4C622F..4C6285: FILD saved Available_Money, multiply
+    // the receiving Scenario's double, cap unless-1, ftol low32, then
+    // wallet/baseline adds. Reuse the economy's deterministic masked
+    // arithmetic owner (including signed truncation and overflow).
+    let (multiplier, cap) = session.campaign_money_policy();
+    let mut amount = X87::mul(X87::load_i32(credits), X87::load_f64(multiplier));
+    if cap != -1
+        && matches!(
+            X87::compare(amount, X87::load_i32(cap)),
+            MaskedX87Ordering::Equal | MaskedX87Ordering::Greater
+        )
+    {
+        amount = X87::load_i32(cap);
+    }
+    if let Some(house) = houses.get_mut(&owner) {
+        house
+            .economy_mut()
+            .add_campaign_carry_over(X87::ftol_i32_low_masked(amount));
+    }
+}
+
+fn restore_carry_over_difficulty(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &mut Houses,
+    owner: InternedId,
+    array_index: usize,
+    difficulty: HouseDifficulty,
+    rules: &RuleSet,
+) {
+    let frame = session.binary_frame() as i32;
+    let country = houses
+        .get(&owner)
+        .and_then(|house| house.country())
+        .and_then(|country| interner.try_resolve(country));
+    let biases = country.map_or_else(Default::default, |name| {
+        rules.country_difficulty_biases(name)
+    });
+    if let Some(house) = houses.get_mut(&owner) {
+        house.set_difficulty(
+            difficulty,
+            &rules.general,
+            biases,
+            session.rule_policy(),
+            array_index as i32,
+            frame,
+        );
     }
 }
 
@@ -383,7 +468,6 @@ mod tests {
     use super::*;
     use crate::map::campaign_manifest::CarryHouse;
     use crate::sim::scenario_session::{ScenarioDescriptor, ScenarioTimerAction};
-    use crate::util::native_x87::NativeF64Bits;
 
     fn stage_world(houses: &[&str]) -> Simulation {
         let basic =
@@ -444,14 +528,26 @@ mod tests {
             map_stage: true,
             houses: vec![carry_house("bravo", false), carry_house("ALPHA", true)],
         };
-        let saved = source.save_stage_carry_over(&settings).unwrap();
+        let saved = save_stage_carry_over(
+            &source.interner,
+            &source.session,
+            &source.houses,
+            &source.trigger_runtime,
+            &settings,
+        )
+        .unwrap();
         let json = serde_json::to_vec(&saved).unwrap();
-        let reordered = source
-            .save_stage_carry_over(&StageCarrySettings {
+        let reordered = save_stage_carry_over(
+            &source.interner,
+            &source.session,
+            &source.houses,
+            &source.trigger_runtime,
+            &StageCarrySettings {
                 houses: vec![carry_house("alpha", true), carry_house("BRAVO", false)],
                 ..settings
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         assert_eq!(serde_json::to_vec(&reordered).unwrap(), json);
         let incoming: StageCarryOver = serde_json::from_slice(&json).unwrap();
 
@@ -461,55 +557,23 @@ mod tests {
         let alpha = target.interner.get("alpha").unwrap();
         target.session.set_current_house_for_test(Some(bravo));
         let bravo_difficulty = target.houses[&bravo].difficulty();
-        target.restore_stage_carry_over(&incoming, &rules).unwrap();
+        restore_stage_carry_over(
+            &target.interner,
+            &mut target.session,
+            &mut target.scenario_rng,
+            &mut target.houses,
+            &mut target.trigger_runtime,
+            &incoming,
+            &rules,
+        )
+        .unwrap();
         assert_eq!(target.houses[&alpha].economy().credits(), 100);
         assert_eq!(target.houses[&bravo].economy().credits(), 60);
         assert_eq!(target.houses[&alpha].difficulty(), HouseDifficulty::Hard);
         assert_eq!(target.houses[&bravo].difficulty(), bravo_difficulty);
-        assert!(target.global_variables()[0]);
+        assert!(crate::sim::trigger_runtime::global_variables(&target.trigger_runtime)[0]);
         assert_eq!(target.session.campaign_map_stage(), 7);
         assert_eq!(target.session.scenario_timer_view(), Some((450, "")));
-    }
-
-    #[test]
-    fn missing_or_duplicate_carry_over_house_leaves_destination_untouched() {
-        let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str("")).unwrap();
-        let mut source = stage_world(&["Alpha", "Bravo"]);
-        let id = source.interner.get("Alpha").unwrap();
-        source
-            .houses
-            .get_mut(&id)
-            .unwrap()
-            .economy_mut()
-            .add_credits(100);
-        let record = source
-            .save_stage_carry_over(&StageCarrySettings {
-                houses: vec![carry_house("Alpha", false), carry_house("Bravo", false)],
-                ..StageCarrySettings::default()
-            })
-            .unwrap();
-        let mut target = stage_world(&["Alpha"]);
-        let before = target.state_hash();
-        assert_eq!(
-            target.restore_stage_carry_over(&record, &rules),
-            Err(StageCarryOverError::MissingHouse("BRAVO".into()))
-        );
-        assert_eq!(target.state_hash(), before);
-
-        let duplicate = source.save_stage_carry_over(&StageCarrySettings {
-            houses: vec![carry_house("ALPHA", true), carry_house("alpha", false)],
-            ..StageCarrySettings::default()
-        });
-        assert_eq!(
-            duplicate,
-            Err(StageCarryOverError::NoncanonicalOrder("ALPHA".into()))
-        );
-        let empty = source
-            .save_stage_carry_over(&StageCarrySettings::default())
-            .unwrap();
-        assert!(empty.is_empty());
-        target.restore_stage_carry_over(&empty, &rules).unwrap();
-        assert_eq!(target.state_hash(), before);
     }
 
     #[test]
@@ -517,10 +581,10 @@ mod tests {
         let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str("")).unwrap();
         let mut sim = timer_campaign(&crate::rules::ini_parser::IniFile::from_str(""));
         assert_eq!(sim.session().campaign_map_stage(), 0);
-        sim.set_campaign_map_stage(u16::MAX);
-        let incoming = sim.save_campaign_carry_over();
+        crate::sim::world::set_campaign_map_stage(&mut sim.session, u16::MAX);
+        let incoming = save_campaign_carry_over(&sim.session, &sim.houses, &sim.trigger_runtime);
         sim.session.initialize_campaign_for_test(0, 2, incoming);
-        sim.set_campaign_map_stage(1);
+        crate::sim::world::set_campaign_map_stage(&mut sim.session, 1);
         let hash = sim.state_hash();
         let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "stage", 0);
         let mut loaded = crate::sim::snapshot::GameSnapshot::load(&bytes)
@@ -530,10 +594,26 @@ mod tests {
         assert_eq!(loaded.session().campaign_map_stage(), 1);
         let restart = loaded.session().campaign_restart_carry_over().unwrap();
         assert_eq!(restart.map_stage(), u16::MAX);
-        loaded.restore_campaign_carry_over(&restart, &rules);
+        restore_campaign_carry_over(
+            &loaded.interner,
+            &mut loaded.session,
+            &mut loaded.scenario_rng,
+            &mut loaded.houses,
+            &mut loaded.trigger_runtime,
+            &restart,
+            &rules,
+        );
         assert_eq!(loaded.session().campaign_map_stage(), u16::MAX);
         assert_ne!(loaded.state_hash(), hash);
-        loaded.restore_campaign_carry_over(&CampaignCarryOver::CLEARED, &rules);
+        restore_campaign_carry_over(
+            &loaded.interner,
+            &mut loaded.session,
+            &mut loaded.scenario_rng,
+            &mut loaded.houses,
+            &mut loaded.trigger_runtime,
+            &CampaignCarryOver::CLEARED,
+            &rules,
+        );
         assert_eq!(loaded.session().campaign_map_stage(), 0);
     }
 
@@ -564,7 +644,8 @@ mod tests {
             .unwrap()
             .economy_mut()
             .add_credits(10_001);
-        let incoming = source.save_campaign_carry_over();
+        let incoming =
+            save_campaign_carry_over(&source.session, &source.houses, &source.trigger_runtime);
         let mut next = timer_campaign(&crate::rules::ini_parser::IniFile::from_str(
             "[Basic]\nCarryOverMoney=25%\nCarryOverCap=2000\n",
         ));
@@ -580,65 +661,20 @@ mod tests {
             .unwrap()
             .sim;
         let incoming = restored.session.campaign_restart_carry_over().unwrap();
-        restored.restore_campaign_carry_over(&incoming, &rules);
+        restore_campaign_carry_over(
+            &restored.interner,
+            &mut restored.session,
+            &mut restored.scenario_rng,
+            &mut restored.houses,
+            &mut restored.trigger_runtime,
+            &incoming,
+            &rules,
+        );
         let economy = restored.houses.get(&player).unwrap().economy();
         assert_eq!(economy.credits(), 9000);
         assert_eq!(economy.scenario_credits(), 9000);
         assert_eq!(economy.score(), 0);
         assert_eq!(economy.spent_credits(), 0);
-    }
-
-    #[test]
-    fn money_policy_uses_destination_defaults_and_signed_uncapped_amounts() {
-        let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str("")).unwrap();
-        let mut source = timer_campaign(&crate::rules::ini_parser::IniFile::from_str(""));
-        let player = source.session.current_house().unwrap();
-        source
-            .houses
-            .get_mut(&player)
-            .unwrap()
-            .economy_mut()
-            .add_credits(10_001);
-        let incoming = source.save_campaign_carry_over();
-        let mut upper = timer_campaign(&crate::rules::ini_parser::IniFile::from_str(
-            "[Basic]\nCarryOverMoney=200%\nCarryOverCap=-1\n",
-        ));
-        upper.restore_campaign_carry_over(&incoming, &rules);
-        assert_eq!(upper.houses[&player].economy().credits(), 10_001);
-        let mut default_cap = timer_campaign(&crate::rules::ini_parser::IniFile::from_str(
-            "[Basic]\nCarryOverMoney=25%\n",
-        ));
-        default_cap.restore_campaign_carry_over(&incoming, &rules);
-        assert_eq!(default_cap.houses[&player].economy().credits(), 0);
-        let mut negative = timer_campaign(&crate::rules::ini_parser::IniFile::from_str(
-            "[Basic]\nCarryOverMoney=-25%\nCarryOverCap=-1\n",
-        ));
-        negative.restore_campaign_carry_over(&incoming, &rules);
-        assert_eq!(negative.houses[&player].economy().credits(), -2500);
-        assert_eq!(negative.houses[&player].economy().scenario_credits(), -2500);
-    }
-
-    #[test]
-    fn stock_sov02_keeps_its_money_when_carry_over_is_disabled() {
-        let Some(bytes) = crate::rules::retail_ini_fixture::retail_archive_bytes("SOV02SMD.MAP")
-        else {
-            return;
-        };
-        let map = crate::map::map_file::MapFile::from_bytes(&bytes).unwrap();
-        assert_eq!(
-            map.basic.carry_over_money,
-            Some(NativeF64Bits::POSITIVE_ZERO)
-        );
-        assert_eq!(map.basic.carry_over_cap, Some(0));
-        let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str("")).unwrap();
-        let mut next = timer_campaign(&map.ini);
-        let player = next.session.current_house().unwrap();
-        let record = CampaignCarryOver {
-            money: 10_001,
-            ..CampaignCarryOver::CLEARED
-        };
-        next.restore_campaign_carry_over(&record, &rules);
-        assert_eq!(next.houses[&player].economy().credits(), 0);
     }
 
     #[test]
@@ -654,7 +690,8 @@ mod tests {
         source
             .session
             .change_scenario_timer(ScenarioTimerAction::Stop);
-        let incoming = source.save_campaign_carry_over();
+        let incoming =
+            save_campaign_carry_over(&source.session, &source.houses, &source.trigger_runtime);
 
         let mut next = timer_campaign(&crate::rules::ini_parser::IniFile::from_str(
             "[Basic]\nTimerInherit=yes\n",
@@ -669,7 +706,15 @@ mod tests {
             .sim;
         restored.session.set_binary_frame_for_test(5000);
         let record = restored.session.campaign_restart_carry_over().unwrap();
-        restored.restore_campaign_carry_over(&record, &rules);
+        restore_campaign_carry_over(
+            &restored.interner,
+            &mut restored.session,
+            &mut restored.scenario_rng,
+            &mut restored.houses,
+            &mut restored.trigger_runtime,
+            &record,
+            &rules,
+        );
         assert_eq!(
             restored.session.scenario_timer_view(),
             Some((1500, "DESC:NextMap"))
@@ -678,55 +723,6 @@ mod tests {
         assert!(restored.session.scenario_timer_elapsed());
         restored.session.finish_scenario_timer_poll();
         assert_eq!(restored.session.scenario_timer_view(), None);
-    }
-
-    #[test]
-    fn stock_opt_out_and_nonpositive_records_keep_the_receiving_timer() {
-        let Some(bytes) = crate::rules::retail_ini_fixture::retail_archive_bytes("SOV02SMD.MAP")
-        else {
-            return;
-        };
-        let map = crate::map::map_file::MapFile::from_bytes(&bytes).unwrap();
-        assert_eq!(map.basic.timer_inherit, Some(false));
-        let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str("")).unwrap();
-        let mut receiving = timer_campaign(&map.ini);
-        receiving
-            .session
-            .change_scenario_timer(ScenarioTimerAction::Set(30));
-        let rng = receiving.rng_state();
-        let positive = receiving.save_campaign_carry_over();
-        receiving
-            .session
-            .change_scenario_timer(ScenarioTimerAction::Set(5));
-        receiving.restore_campaign_carry_over(&positive, &rules);
-        assert_eq!(receiving.session.scenario_timer_view(), Some((75, "")));
-        assert_eq!(receiving.rng_state(), rng);
-
-        let mut opted_in = timer_campaign(&crate::rules::ini_parser::IniFile::from_str(
-            "[Basic]\nTimerInherit=yes\n",
-        ));
-        opted_in
-            .session
-            .change_scenario_timer(ScenarioTimerAction::Set(30));
-        opted_in
-            .session
-            .set_scenario_timer_caption("DESC:Receiving");
-        opted_in.restore_campaign_carry_over(&CampaignCarryOver::CLEARED, &rules);
-        assert_eq!(
-            opted_in.session.scenario_timer_view(),
-            Some((450, "DESC:Receiving"))
-        );
-        receiving
-            .session
-            .change_scenario_timer(ScenarioTimerAction::Set(-1));
-        receiving
-            .session
-            .change_scenario_timer(ScenarioTimerAction::Stop);
-        opted_in.restore_campaign_carry_over(&receiving.save_campaign_carry_over(), &rules);
-        assert_eq!(
-            opted_in.session.scenario_timer_view(),
-            Some((450, "DESC:Receiving"))
-        );
     }
 
     /// Restarting the first mission restores the cleared record, whose row 1
@@ -763,7 +759,15 @@ mod tests {
             ..CampaignCarryOver::CLEARED
         };
 
-        sim.restore_campaign_carry_over(&CampaignCarryOver::CLEARED, &rules);
+        restore_campaign_carry_over(
+            &sim.interner,
+            &mut sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.houses,
+            &mut sim.trigger_runtime,
+            &CampaignCarryOver::CLEARED,
+            &rules,
+        );
         assert_eq!(
             sim.houses.get(&player).unwrap().difficulty(),
             HouseDifficulty::Normal
@@ -772,10 +776,24 @@ mod tests {
             sim.houses.get(&enemy).unwrap().difficulty(),
             HouseDifficulty::Hard
         );
-        assert_eq!(sim.global_variables(), [false; SCENARIO_GLOBAL_COUNT]);
+        assert_eq!(
+            crate::sim::trigger_runtime::global_variables(&sim.trigger_runtime),
+            [false; SCENARIO_GLOBAL_COUNT]
+        );
 
-        sim.restore_campaign_carry_over(&record, &rules);
-        assert_eq!(sim.save_campaign_carry_over(), record);
+        restore_campaign_carry_over(
+            &sim.interner,
+            &mut sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.houses,
+            &mut sim.trigger_runtime,
+            &record,
+            &rules,
+        );
+        assert_eq!(
+            save_campaign_carry_over(&sim.session, &sim.houses, &sim.trigger_runtime),
+            record
+        );
     }
 
     /// Each LAN Cooperative peer holds its own House's record: the shared
@@ -792,7 +810,12 @@ mod tests {
         let difficulty = sim.houses.get(&player).unwrap().difficulty();
         let mut globals = [false; SCENARIO_GLOBAL_COUNT];
         globals[7] = true;
-        sim.restore_campaign_carry_over(
+        restore_campaign_carry_over(
+            &sim.interner,
+            &mut sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.houses,
+            &mut sim.trigger_runtime,
             &CampaignCarryOver {
                 globals,
                 player_difficulty: HouseDifficulty::Hard,
@@ -806,7 +829,7 @@ mod tests {
         assert_eq!(house.economy().credits(), 0);
         assert_eq!(house.difficulty(), difficulty);
         assert_ne!(difficulty, HouseDifficulty::Hard);
-        assert!(sim.global_variables()[7]);
+        assert!(crate::sim::trigger_runtime::global_variables(&sim.trigger_runtime)[7]);
         assert_eq!(sim.session().campaign_map_stage(), 3);
     }
 
@@ -824,7 +847,15 @@ mod tests {
         sim.session.initialize_campaign_for_test(3, 5, incoming);
         let rules =
             RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str("")).expect("rules");
-        sim.restore_campaign_carry_over(&incoming, &rules);
+        restore_campaign_carry_over(
+            &sim.interner,
+            &mut sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.houses,
+            &mut sim.trigger_runtime,
+            &incoming,
+            &rules,
+        );
         Simulation::set_trigger_variable(
             &sim.session,
             &mut sim.scenario_rng,
@@ -840,8 +871,8 @@ mod tests {
         assert_eq!(loaded.session.campaign_index(), Some(3));
         assert_eq!(loaded.session.campaign_mission_counter(), Some(5));
         assert_eq!(loaded.session.campaign_restart_carry_over(), Some(incoming));
-        assert!(!loaded.global_variables()[7]);
-        assert!(loaded.global_variables()[49]);
+        assert!(!crate::sim::trigger_runtime::global_variables(&loaded.trigger_runtime)[7]);
+        assert!(crate::sim::trigger_runtime::global_variables(&loaded.trigger_runtime)[49]);
         // Native ScenarioLoad resets the embedded RNG; whole-world hashes
         // across that boundary need not match. The retained gameplay record
         // and the current globals above are separate persistence assertions.

@@ -4,6 +4,8 @@
 
 use crate::rules::{ini_parser::IniFile, retail_ini_fixture};
 use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
 
 #[test]
 fn map_degenerates_reduces_live_bullet_damage_before_impact() {
@@ -19,8 +21,8 @@ fn map_degenerates_reduces_live_bullet_damage_before_impact() {
         assert_eq!(rules.projectile("Cannon").unwrap().degenerates, enabled);
         assert_eq!(rules.warhead("AP").unwrap().verses_f64[5], 1.0);
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 31);
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
         let source = sim
             .spawn_object("MTNK", "Americans", 8, 12, 64, &rules)
             .unwrap();

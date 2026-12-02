@@ -36,6 +36,7 @@ mod ordinary_publication;
 
 pub(crate) use ordinary_publication::{damage_ordinary, repair_from_engineer};
 
+use crate::sim::world::cell_content::cell_overlay;
 #[cfg(test)]
 pub(in crate::sim::world) use ordinary_publication::tests::{
     ready_engineer, ready_repair_fixture, repair_frame,
@@ -75,6 +76,7 @@ pub(super) fn run_state_machine(
     frame_effects: &mut FrameEffects<'_>,
 ) -> BodyResult {
     let terrain = sim
+        .map
         .resolved_terrain
         .as_ref()
         .expect("bridge damage terrain");
@@ -100,7 +102,12 @@ pub(super) fn run_state_machine(
             None => return BodyResult::no_change(),
         }
     };
-    let overlay = sim.cell_overlay(anchor).overlay_id;
+    let overlay = cell_overlay(
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        anchor,
+    )
+    .overlay_id;
     // Residual: ApplyDamageToCell 0x00587180 also admits a state machine by
     // a middle tile, and neither driver tests the anchor overlay before its
     // +11E switch. This gate keeps the pre-existing concrete behavior for
@@ -156,6 +163,7 @@ struct LivePublication<'a> {
 impl LivePublication<'_> {
     fn terrain(&self) -> &ResolvedTerrainGrid {
         self.sim
+            .map
             .resolved_terrain
             .as_ref()
             .expect("live bridge terrain")
@@ -175,16 +183,23 @@ impl LivePublication<'_> {
     /// snapshot that could overwrite a later recursive receiver's writes.
     fn retain_real_write(&mut self, cell: Cell) {
         let Cell::Real(index) = cell else { return };
-        let terrain = self.sim.resolved_terrain.as_ref().expect("live terrain");
-        if !terrain.bridge_flag_authority_matches_shape(&self.sim.real_cell_bridge_flags_0x1180) {
-            *self.sim.real_cell_bridge_flags_0x1180 =
+        let terrain = self
+            .sim
+            .map
+            .resolved_terrain
+            .as_ref()
+            .expect("live terrain");
+        if !terrain.bridge_flag_authority_matches_shape(&self.sim.map.real_cell_bridge_flags_0x1180)
+        {
+            *self.sim.map.real_cell_bridge_flags_0x1180 =
                 terrain.capture_real_cell_bridge_flags_0x1180();
         }
         let resolved = &terrain.cells()[index];
         self.sim
+            .map
             .real_cell_bridge_flags_0x1180
             .set_allocated_cell(index, resolved.bridge_facts.raw_flags);
-        self.sim.dynamic_terrain_cells.record(resolved);
+        self.sim.map.dynamic_terrain_cells.record(resolved);
     }
 }
 
@@ -201,10 +216,16 @@ impl BridgePublicationHost for LivePublication<'_> {
         self.terrain().native_cell_flags(cell)
     }
     fn state(&self, cell: Cell) -> u8 {
-        self.sim.cell_overlay(cell).overlay_data
+        cell_overlay(
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.map.overlay_grid.as_ref(),
+            cell,
+        )
+        .overlay_data
     }
     fn write_flags(&mut self, cell: Cell, flags: u32) {
         self.sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -214,7 +235,7 @@ impl BridgePublicationHost for LivePublication<'_> {
     fn write_state(&mut self, cell: Cell, state: u8) {
         match self.real_coord(cell) {
             Some((x, y)) => {
-                if let Some(grid) = self.sim.overlay_grid.as_mut() {
+                if let Some(grid) = self.sim.map.overlay_grid.as_mut() {
                     grid.write_literal_bridge_state(x, y, state);
                 }
             }
@@ -227,6 +248,7 @@ impl BridgePublicationHost for LivePublication<'_> {
     }
     fn write_anchor(&mut self, cell: Cell, anchor: Option<Cell>) {
         self.sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -236,7 +258,7 @@ impl BridgePublicationHost for LivePublication<'_> {
     fn clear_overlay(&mut self, cell: Cell) {
         match self.real_coord(cell) {
             Some((x, y)) => {
-                if let Some(grid) = self.sim.overlay_grid.as_mut() {
+                if let Some(grid) = self.sim.map.overlay_grid.as_mut() {
                     grid.clear_literal_overlay_identity(x, y);
                 }
             }
@@ -318,11 +340,22 @@ impl BridgePublicationHost for LivePublication<'_> {
     }
     fn zones(&mut self, query: CellCoord) {
         let _ = invalidate_bridge_zones(
-            &self.sim.resolved_terrain,
-            &mut self.sim.bridge_state,
+            &self.sim.map.resolved_terrain,
+            &mut self.sim.map.bridge_state,
             query,
         );
-        publish_bridge_navigation(self.sim, self.rules);
+        publish_bridge_navigation(
+            self.sim.playfield_bounds(),
+            &self.sim.substrate.entities,
+            &self.sim.interner,
+            &mut self.sim.map.zone_grid,
+            &mut self.sim.map.path_grid,
+            &mut self.sim.map.structure_navigation_cells,
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.map.bridge_state.as_ref(),
+            self.sim.map.overlay_grid.as_ref(),
+            self.rules,
+        );
     }
     fn tile(&self, cell: Cell) -> i32 {
         LivePublication::tile(self, cell)

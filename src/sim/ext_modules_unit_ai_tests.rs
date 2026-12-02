@@ -9,6 +9,10 @@ use vera20k_wasm_ext::decide::{EVENT_HARVEST_CELL, EVENT_IDLE_MISSION, EVENT_MIS
 
 use super::ModuleSource;
 use crate::headless_scenario::HeadlessScenario;
+#[cfg(test)]
+use crate::sim::ext_modules::claims::claim_for_test;
+#[cfg(test)]
+use crate::sim::world::infantry_idle_guard_pick_for_test;
 
 /// A `TriggerDef`: house 0, repeating, every difficulty, decision handler
 /// key 1, one event of `kind`, no actions.
@@ -114,6 +118,7 @@ fn advance(scene: &mut HeadlessScenario, orders: Vec<crate::sim::command::Comman
 /// A GI that arrives from a move idles into Sleep (mission 0) when the
 /// module answers so, where it would queue Guard or Area Guard.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn idle_mission_replaces_what_an_arriving_unit_queues() {
     use crate::sim::command::{Command, CommandEnvelope};
     let Some((mut scene, attacker, _)) = super::tests::gi_duel() else {
@@ -125,7 +130,11 @@ fn idle_mission_replaces_what_an_arriving_unit_queues() {
         (at.rx(), at.ry())
     };
     let walk = CommandEnvelope::new(
-        scene.sim().interner.get("Americans").expect("Americans house"),
+        scene
+            .sim()
+            .interner
+            .get("Americans")
+            .expect("Americans house"),
         scene.sim().session.tick() + 1,
         Command::Move {
             entity_id: attacker,
@@ -143,7 +152,10 @@ fn idle_mission_replaces_what_an_arriving_unit_queues() {
     let kind = i32::from_le_bytes(memory[516..520].try_into().unwrap());
     assert_eq!(kind, EVENT_IDLE_MISSION);
     let native = i64::from_le_bytes(memory[632..640].try_into().unwrap());
-    assert!(native == 5 || native == 11, "Guard or Area Guard natively, {native}");
+    assert!(
+        native == 5 || native == 11,
+        "Guard or Area Guard natively, {native}"
+    );
     let mission = scene
         .sim()
         .entities()
@@ -158,6 +170,7 @@ fn idle_mission_replaces_what_an_arriving_unit_queues() {
 /// A harvester's search heads for the module's cell, three cells east
 /// (`HarvestCell` is asked in the scan the search runs).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn harvest_cell_sends_the_harvester_to_the_module_cell() {
     let Some((mut scene, attacker, _)) = super::tests::gi_duel() else {
         return;
@@ -232,7 +245,18 @@ fn claimed_forces_leave_the_idle_stance_to_the_unit() {
     };
     let name = sim.interner.resolve(owner).to_owned();
     assert_eq!(
-        sim.claim_for_test(&name, vera20k_wasm_ext::DOMAIN_FORCES as u8, rules),
+        claim_for_test(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            &mut sim.ext_modules,
+            sim.session.binary_frame(),
+            &name,
+            vera20k_wasm_ext::DOMAIN_FORCES as u8,
+            rules
+        ),
         vera20k_wasm_ext::Status::Ok
     );
     let Some(gi) = (20..120_u16)
@@ -242,7 +266,16 @@ fn claimed_forces_leave_the_idle_stance_to_the_unit() {
         return;
     };
     assert_eq!(
-        sim.infantry_idle_guard_pick_for_test(gi, rules),
+        infantry_idle_guard_pick_for_test(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.team_script_vm,
+            &sim.houses,
+            &sim.ext_modules,
+            gi,
+            rules
+        ),
         crate::sim::mission::MissionType::Guard
     );
 }
@@ -302,6 +335,7 @@ fn second_enemy(scene: &mut HeadlessScenario, enemy: u64) -> Option<u64> {
 /// A guarding GI walks to the module's cell: `MissionStep` answers a
 /// destination one cell south-west where the Guard body leaves none.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn mission_step_sends_a_guarding_gi_to_the_module_cell() {
     let Some((mut scene, attacker, _)) = super::tests::gi_duel() else {
         return;
@@ -343,6 +377,7 @@ fn mission_step_sends_a_guarding_gi_to_the_module_cell() {
 /// A GI ordered to attack one Soviet GI fights the module's pick, a second
 /// one: `MissionStep` answers the target after the Attack body.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn mission_step_picks_the_target_of_an_attacking_gi() {
     use crate::sim::command::{Command, CommandEnvelope};
     let Some((mut scene, attacker, enemy)) = super::tests::gi_duel() else {
@@ -395,6 +430,7 @@ fn mission_step_picks_the_target_of_an_attacking_gi() {
 
 /// A hunting GI takes the module's pick over its own Greatest_Threat scan.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn mission_step_picks_the_target_of_a_hunting_gi() {
     let Some((mut scene, attacker, enemy)) = super::tests::gi_duel() else {
         return;

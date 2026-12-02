@@ -49,7 +49,7 @@ impl App {
         let map = maps.get(frontend.skirmish_shell_state.selected_map_idx);
         let map_name = map.map(|map| map.display_name.trim()).unwrap_or_default();
         let empty = process_assets.csf_label("TXT_EMPTY_SLOT", "[EMPTY SLOT]");
-        let visible_rows = saved_browser_rows(&setups_layout(renderer, &frontend.screen));
+        let visible_rows = saved_browser_rows(&setups_layout(renderer, frontend));
         let mut browser = SavedSeedBrowserState::open_rows(
             SavedSeedMode::Save,
             rows,
@@ -71,6 +71,16 @@ impl App {
 
     fn close_skirmish_setups(skirmish_shell: &mut SkirmishShellState) {
         skirmish_shell.setups_browser = None;
+    }
+
+    /// Android: BACK on a setup prompt dismisses the box and stays on the page.
+    /// The box's own button keeps its flow (the Saved notice leaves there); a
+    /// confirmation answers No, so BACK never saves or deletes by itself.
+    pub(super) fn dismiss_skirmish_setups_prompt(state: &mut AppState) {
+        if let Some(browser) = state.frontend.skirmish_shell_state.setups_browser.as_mut() {
+            let _ = browser.take_prompt();
+        }
+        state.platform.window.request_redraw();
     }
 
     fn show_setups_prompt(
@@ -208,7 +218,7 @@ impl App {
                 Self::save_skirmish_setup(frontend, process_assets, &file_name);
             }
             SetupPurpose::Delete { file_name } if affirmative => {
-                let rows = saved_browser_rows(&setups_layout(renderer, &frontend.screen));
+                let rows = saved_browser_rows(&setups_layout(renderer, frontend));
                 (frontend.multiplayer_shell_runtime).delete_named_setup(&file_name);
                 if let Some(browser) = frontend.skirmish_shell_state.setups_browser.as_mut() {
                     browser.remove_entry(&file_name, rows);
@@ -219,7 +229,7 @@ impl App {
     }
 
     fn apply_skirmish_setups_input(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,
@@ -244,7 +254,7 @@ impl App {
     }
 
     pub(super) fn handle_skirmish_setups_key(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,
@@ -281,7 +291,7 @@ impl App {
     /// Each frame, and on a pointer move: the scroll repeat, a held thumb
     /// and the edit's scroll.
     pub(super) fn update_skirmish_setups_scroll(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,
@@ -300,7 +310,7 @@ impl App {
                 None,
             );
         }
-        let layout = setups_layout(renderer, &frontend.screen);
+        let layout = setups_layout(renderer, frontend);
         let extent = (
             renderer.render_width(&frontend.screen),
             renderer.render_height(&frontend.screen),
@@ -312,7 +322,7 @@ impl App {
     }
 
     pub(super) fn skirmish_setups_pointer(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,
@@ -320,7 +330,7 @@ impl App {
         sfx_player: &mut Option<SfxPlayer>,
         down: Option<bool>,
     ) {
-        let layout = setups_layout(renderer, &frontend.screen);
+        let layout = setups_layout(renderer, frontend);
         let extent = (
             renderer.render_width(&frontend.screen),
             renderer.render_height(&frontend.screen),

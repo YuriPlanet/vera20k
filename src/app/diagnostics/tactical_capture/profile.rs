@@ -611,6 +611,7 @@ impl TacticalOptions {
             tiberium_grows: self.tiberium_grows,
             multi_engineer: self.multi_engineer,
             harvester_truce: self.harvester_truce,
+            no_harvester_auto_attack: false,
             ally_change_allowed: self.ally_change_allowed,
             bans: Default::default(),
             teams: None,

@@ -102,6 +102,12 @@ fn draw_sidebar_surface(
     encoder: &mut wgpu::CommandEncoder,
     data: &DrawPassData<'_>,
 ) {
+    // A replay video asked for a HUD-free picture still runs the ordinary
+    // presentation frame; only its surface copies are withheld.
+    #[cfg(feature = "video")]
+    if renderer.video_hide_ui {
+        return;
+    }
     encode_radar_pictures(renderer, &mut match_state.match_presentation, encoder);
     // The column's text draws here only where its pixels are the window's.
     let text_in_surface = matches!(
@@ -388,6 +394,10 @@ pub(super) fn dispatch_draw_passes(
     view: &wgpu::TextureView,
     data: &DrawPassData<'_>,
 ) {
+    #[cfg(feature = "video")]
+    let replay_hide_ui = renderer.video_hide_ui;
+    #[cfg(not(feature = "video"))]
+    let replay_hide_ui = false;
     // The voxel pictures this frame drew on first use, and the posed voxel
     // images the world draws sample.
     if let Some(atlas) = match_state.match_presentation.unit_atlas.as_mut() {
@@ -485,6 +495,13 @@ pub(super) fn dispatch_draw_passes(
                     .bridge_atlas
                     .as_ref()
                     .map(|atlas| atlas.texture.bind_group.clone()),
+            ],
+            twin_art: [
+                presentation
+                    .tile_atlas
+                    .as_ref()
+                    .map_or(0, |atlas| atlas.hd_generation()),
+                overlay_atlas.map_or(0, |atlas| atlas.hd_generation()),
             ],
             targets: [view.texture().clone(), world_depth.texture().clone()],
         };
@@ -1296,6 +1313,12 @@ pub(super) fn dispatch_draw_passes(
             .round() as u32
         }),
     );
+    // Screen-fixed chrome is withheld as a whole for a HUD-free replay video:
+    // the sidebar copy, messages, tooltips and window-level text all follow
+    // here. Tactical drawing above is untouched.
+    if replay_hide_ui {
+        return;
+    }
     let (surrender_draw, surrender_texts) =
         crate::app::frontend::skirmish_shell_render::surrender_draw(
             &platform.ime,
@@ -1319,11 +1342,34 @@ pub(super) fn dispatch_draw_passes(
     // size. The copies scissor themselves.
     let (target_width, target_height) = renderer.composition_size(&frontend.screen);
     if let Some(surface) = renderer.sidebar_surface.as_ref() {
-        surface.composite(
-            &mut pass,
-            renderer.frame_scale(&frontend.screen),
-            (target_width, target_height),
-        );
+        // The touch HUD's floating column shows only its radar.
+        #[cfg(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        ))]
+        let hud_area = crate::app::mobile_hud::column_copy_area(match_state, surface.frame());
+        #[cfg(not(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        )))]
+        let hud_area: Option<(u32, u32, u32, u32)> = None;
+        match hud_area {
+            #[cfg(any(
+                target_os = "android",
+                all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+            ))]
+            Some(area) => surface.composite_area(
+                &mut pass,
+                renderer.frame_scale(&frontend.screen),
+                (target_width, target_height),
+                area,
+            ),
+            _ => surface.composite(
+                &mut pass,
+                renderer.frame_scale(&frontend.screen),
+                (target_width, target_height),
+            ),
+        }
     }
     // The column's text, where its copy would resample it, over the copy
     // within the column (`sidebar_surface::column_text`).

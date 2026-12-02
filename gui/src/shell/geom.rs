@@ -55,6 +55,30 @@ impl RectPx {
         let bottom = self.y.saturating_add(self.h).min(other.y.saturating_add(other.h));
         Self::new(x, y, right.saturating_sub(x).max(0), bottom.saturating_sub(y).max(0))
     }
+
+    /// The smallest rect holding both.
+    pub fn union(self, other: Self) -> Self {
+        let (x, y) = (self.x.min(other.x), self.y.min(other.y));
+        let right = self
+            .x
+            .saturating_add(self.w)
+            .max(other.x.saturating_add(other.w));
+        let bottom = self
+            .y
+            .saturating_add(self.h)
+            .max(other.y.saturating_add(other.h));
+        Self::new(x, y, right.saturating_sub(x), bottom.saturating_sub(y))
+    }
+
+    /// The smallest rect holding all of `rects`; none without any.
+    pub fn around(rects: impl IntoIterator<Item = Self>) -> Option<Self> {
+        rects.into_iter().reduce(Self::union)
+    }
+
+    /// Larger by `by` on every side.
+    pub const fn outset(self, by: i32) -> Self {
+        Self::new(self.x - by, self.y - by, self.w + 2 * by, self.h + 2 * by)
+    }
 }
 
 /// Corner-rounded uniform mapping from a layout authored at a base size
@@ -126,6 +150,12 @@ impl ShellScale {
             right: false,
             ..self
         }
+    }
+
+    /// Whether the scaled layout stands at the window's right edge
+    /// ([`Self::anchored_right`]).
+    pub fn is_anchored_right(self) -> bool {
+        self.right
     }
 
     /// The one factor both axes scale by: the largest at which the base

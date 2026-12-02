@@ -976,6 +976,23 @@ impl LanUdpTransport {
         })
     }
 
+    /// VERA: asks the relay to run the match at `frames_per_second`; ID 0
+    /// with rate 0 only advertises support (relay README "Speed").
+    pub fn control_ordering_speed(
+        &mut self,
+        request_id: u64,
+        frames_per_second: u16,
+    ) -> io::Result<()> {
+        self.send_ordering(|route, now_ms| {
+            route.session.control_ordering_speed_at(
+                request_id,
+                frames_per_second,
+                now_ms,
+                &mut route.encoded,
+            )
+        })
+    }
+
     pub fn leave_ordering(&mut self) -> io::Result<()> {
         self.send_ordering(|route, now_ms| {
             route.session.leave_ordering_at(now_ms, &mut route.encoded)

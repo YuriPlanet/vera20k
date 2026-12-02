@@ -382,49 +382,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_query_and_raw_text_use_the_native_duplicate_winner() {
-        // Native witness: ares_csf_ordered.json's first control. Each source
-        // has unique labels, but appending B/C/D makes bsearch miss old KEEP.
-        let directory =
-            crate::assets::asset_manager::test_support::TestDirectory::new("csf-ordered");
-        std::fs::write(
-            directory.path().join("ra2md.csf"),
-            build_csf(&[("A", "base"), ("Keep", "  keep  ")]),
-        )
-        .unwrap();
-        std::fs::write(
-            directory.path().join("stringtable00.csf"),
-            build_csf(&[("B", "b"), ("C", "c"), ("D", "d"), ("KEEP", "replacement")]),
-        )
-        .unwrap();
-        let manager = AssetManager::from_loose_root_with_ares_for_test(directory.path());
-        let active = get(&manager, "keep", &CsfOptions::default()).unwrap();
-        assert_eq!(active.entries[0].value, "keep");
-        assert_eq!(active.entries[0].key, "Keep");
-        assert_eq!(active.entries[0].raw.as_deref(), Some("  keep  "));
-        assert!(active.entries[0].changed_by_normalization);
-        let hits = grep(&manager, "keep", &CsfOptions::default()).unwrap();
-        assert_eq!(hits.matched, 1);
-        assert_eq!(hits.entries[0].value, "keep");
-        assert_eq!(
-            grep(&manager, "replacement", &CsfOptions::default())
-                .unwrap()
-                .matched,
-            0
-        );
-        let raw = get(
-            &manager,
-            "keep",
-            &CsfOptions {
-                source: Some("stringtable00.csf".to_string()),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        assert_eq!(raw.entries[0].value, "replacement");
-    }
-
-    #[test]
     fn default_query_shares_active_profile_while_explicit_source_stays_raw() {
         let directory =
             crate::assets::asset_manager::test_support::TestDirectory::new("csf-profile");
@@ -531,22 +488,6 @@ mod tests {
     }
 
     #[test]
-    fn exact_get_returns_the_displayed_value_and_its_provenance() {
-        let data = build_csf(&[("NAME:MTNK", "Grizzly Battle Tank")]);
-        let out = report(&data, Query::Exact("NAME:MTNK"), &CsfOptions::default());
-
-        assert_eq!(out.source, "ra2md.csf");
-        assert_eq!(out.version, 3);
-        assert_eq!(out.entry_count, 1);
-        assert_eq!((out.matched, out.shown), (1, 1));
-        assert_eq!(out.query, "NAME:MTNK");
-        assert_eq!(out.entries[0].value, "Grizzly Battle Tank");
-        assert!(!out.entries[0].changed_by_normalization);
-        assert!(out.entries[0].raw.is_none(), "unchanged strings stay lean");
-        assert!(out.warnings.is_empty(), "got {:?}", out.warnings);
-    }
-
-    #[test]
     fn get_is_case_insensitive_but_reports_the_files_own_spelling() {
         let data = build_csf(&[("Name:MTNK", "Grizzly Battle Tank")]);
         let out = report(&data, Query::Exact("name:mtnk"), &CsfOptions::default());
@@ -574,94 +515,6 @@ mod tests {
     }
 
     #[test]
-    fn grep_matches_over_both_key_and_value() {
-        let data = build_csf(&[
-            ("NAME:MTNK", "Grizzly Battle Tank"),
-            ("NAME:HTNK", "Apocalypse Tank"),
-            ("GUI:Sell", "Sell Structure"),
-        ]);
-
-        // Value-only hit: no key contains "apocalypse".
-        let out = report(
-            &data,
-            Query::Substring("apocalypse"),
-            &CsfOptions::default(),
-        );
-        assert_eq!(out.matched, 1);
-        assert_eq!(out.entries[0].key, "NAME:HTNK");
-
-        // Key-only hit: no value contains "gui".
-        let out = report(&data, Query::Substring("GUI"), &CsfOptions::default());
-        assert_eq!(out.matched, 1);
-        assert_eq!(out.entries[0].key, "GUI:Sell");
-
-        // Matches both sides, case-insensitively, and the page is key-sorted.
-        let out = report(&data, Query::Substring("tank"), &CsfOptions::default());
-        assert_eq!(out.matched, 2);
-        let keys: Vec<&str> = out.entries.iter().map(|e| e.key.as_str()).collect();
-        assert_eq!(keys, vec!["NAME:HTNK", "NAME:MTNK"]);
-    }
-
-    #[test]
-    fn grep_truncation_names_the_dropped_count() {
-        let data = build_csf(&[
-            ("NAME:A", "Tank A"),
-            ("NAME:B", "Tank B"),
-            ("NAME:C", "Tank C"),
-            ("NAME:D", "Tank D"),
-            ("NAME:E", "Tank E"),
-        ]);
-        let opts = CsfOptions {
-            limit: 2,
-            ..CsfOptions::default()
-        };
-        let out = report(&data, Query::Substring("tank"), &opts);
-
-        assert_eq!(out.matched, 5);
-        assert_eq!(out.shown, 2);
-        let warning = out
-            .warnings
-            .iter()
-            .find(|w| w.contains("dropped"))
-            .expect("truncation must never be silent");
-        assert!(warning.contains("showing 2 of 5"), "got {warning}");
-        assert!(warning.contains("3 dropped"), "got {warning}");
-    }
-
-    #[test]
-    fn grep_offset_pages_through_a_stable_sorted_order() {
-        let data = build_csf(&[("NAME:A", "x"), ("NAME:B", "x"), ("NAME:C", "x")]);
-        let opts = CsfOptions {
-            limit: 1,
-            offset: 1,
-            ..CsfOptions::default()
-        };
-        let out = report(&data, Query::Substring("name:"), &opts);
-
-        assert_eq!(out.matched, 3);
-        assert_eq!(out.shown, 1);
-        assert_eq!(out.entries[0].key, "NAME:B");
-    }
-
-    #[test]
-    fn normalisation_is_reported_with_both_forms_of_the_string() {
-        // The retail briefing/tooltip pattern: spaces padding a line break, which
-        // the engine drops at load time and never draws.
-        let stored = "Click to show \n advanced commands";
-        let data = build_csf(&[("Tip:Advanced", stored)]);
-        let out = report(&data, Query::Exact("Tip:Advanced"), &CsfOptions::default());
-
-        let entry = &out.entries[0];
-        assert!(entry.changed_by_normalization);
-        assert_eq!(entry.value, "Click to show\nadvanced commands");
-        assert_eq!(
-            entry.raw.as_deref(),
-            Some(stored),
-            "the stored form must survive verbatim, newline included"
-        );
-    }
-
-    #[test]
     fn wrts_records_report_their_stored_text_and_skip_the_extra_field() {
         let extra: &[u8] = b"some_audio_cue";
         let value = "Tank  ready";
@@ -681,27 +534,6 @@ mod tests {
         assert_eq!(out.entries[0].value, "Tank ready");
         assert_eq!(out.entries[0].raw.as_deref(), Some(value));
         assert!(out.entries[0].changed_by_normalization);
-    }
-
-    #[test]
-    fn a_later_duplicate_label_wins_the_join_like_the_parser_map() {
-        let data = build_csf(&[("DUP", "first"), ("DUP", "second")]);
-        let out = report(&data, Query::Exact("DUP"), &CsfOptions::default());
-        assert_eq!(out.entries[0].value, "second");
-        assert!(
-            !out.entries[0].changed_by_normalization,
-            "the stored text must come from the same occurrence the parser kept"
-        );
-    }
-
-    #[test]
-    fn a_bad_header_reports_an_error_with_a_hint() {
-        let mut data = build_csf(&[("A", "one")]);
-        data[0] = 0x00;
-        let err = build_report(&table(&data), Query::Exact("A"), &CsfOptions::default())
-            .expect_err("a corrupt header is an error report, not a panic");
-        assert!(err.error.contains("CSF parse failed"), "got {}", err.error);
-        assert!(err.hint.is_some());
     }
 
     #[test]

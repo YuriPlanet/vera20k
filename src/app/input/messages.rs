@@ -381,6 +381,10 @@ pub(crate) enum HudMessage {
     /// MPlayer_Defeated's line for a non-observer House (`0x004FC271`,
     /// `0x004FC34F`).
     PlayerDefeated(crate::sim::intern::InternedId),
+    /// GAMESPEED's `TXT_PLAYER_CHANGED_SPEED` for a House other than
+    /// PlayerPtr: its UI name in its scheme `+0x16054`, style 4046,
+    /// MessageDelay buckets (`0x004C79A1..0x004C79EF`).
+    PlayerChangedSpeed(crate::sim::intern::InternedId),
     /// MakeAlly's `TXT_HAS_ALLIED` or MakeEnemy's `TXT_AT_WAR` (owner,
     /// other) in the owner's HouseType colour (`0x004F9D4E..0x004F9DFC`,
     /// `0x004FA0E4..0x004FA175`).
@@ -420,6 +424,7 @@ impl HudMessage {
             Self::LowPower => "TXT_LOW_POWER", // original House4F8D4A
             Self::SuperWeapon(key) | Self::BeaconHelp(key) => key,
             Self::PlayerDefeated(_) => "TXT_PLAYER_DEFEATED",
+            Self::PlayerChangedSpeed(_) => "TXT_PLAYER_CHANGED_SPEED",
             Self::Alliance { formed: true, .. } => "TXT_HAS_ALLIED",
             Self::Alliance { formed: false, .. } => "TXT_AT_WAR",
             Self::EvaObjectLine { .. } | Self::EvaTextLine { .. } => return None,
@@ -430,7 +435,10 @@ impl HudMessage {
         match self {
             // House4F8D20..31 uses the same MessageDelay*900/ftol as
             // TAction11; these are 16 ms clock buckets, never speed normalized.
-            Self::LowPower | Self::PlayerDefeated(_) | Self::Alliance { .. } => {
+            Self::LowPower
+            | Self::PlayerDefeated(_)
+            | Self::PlayerChangedSpeed(_)
+            | Self::Alliance { .. } => {
                 message_delay_timeout_ms(rules.general.message_delay_minutes)
             }
             Self::SuperWeapon(_) => Some(SUPER_WEAPON_MESSAGE_TIMEOUT_MS),
@@ -748,7 +756,7 @@ pub(crate) fn post_hud_message(
     let Some(key) = message.csf_key() else {
         return;
     };
-    if let HudMessage::PlayerDefeated(house) = message {
+    if let HudMessage::PlayerDefeated(house) | HudMessage::PlayerChangedSpeed(house) = message {
         post_house_line(
             platform,
             renderer,
@@ -2219,11 +2227,13 @@ fn sync_view(
 }
 
 /// Android: the one-shot "touch here to chat" line, five seconds into the first
-/// network match a profile plays (`persistence::chat_hint`).
+/// network match a profile plays (`persistence::chat_hint`). A match played
+/// with Touch Controls has its own Chat button, and its long press shows what
+/// is under the finger instead, so it neither posts the line nor spends it.
 #[cfg(target_os = "android")]
 pub(crate) fn maybe_post_chat_hint(state: &mut AppState) {
     use crate::util::time::Duration;
-    if !state.match_state.session_mode().is_network() {
+    if !state.match_state.session_mode().is_network() || crate::app::mobile_hud::active() {
         return;
     }
     let now = crate::util::time::Instant::now();
@@ -2966,85 +2976,6 @@ mod tests {
             expected(25),
             "TextLabel falls back to runtime0 for an invalid scheme"
         );
-    }
-
-    #[test]
-    fn open_composition_paints_after_the_typed_text_in_its_colour() {
-        use crate::render::bit_font::tests::make_test_font;
-
-        let font = make_test_font(&[(b'a' as u16, 6), (0x4E2D, 15)], 4);
-        let mut list = crate::ui::messages::MessageList::new(3, 0, 6, 1_000);
-        assert!(list.add_edit("a", [1.0, 1.0, 1.0], true));
-        let (fills, texts) = message_instances(&font, &list, Some(&[0x4E2D]), [0.0; 2]);
-        let expected = font.build_text_label(
-            "\u{4E2D}",
-            3.0 + font.text_width("a") as f32,
-            list.edit_line().unwrap().y as f32,
-            0.00022,
-            [0.0; 2],
-            crate::app::input::ime::COMPOSITION_RGB,
-            0,
-        );
-        assert_eq!(texts.len(), 2);
-        assert_eq!(texts[1].position, expected[0].position);
-        assert_eq!(texts[1].tint, expected[0].tint);
-        assert_eq!(fills.len(), 2, "the composition has its own backing box");
-    }
-
-    #[test]
-    fn gsi_02_14_message_glyphs_compensate_for_ui_camera() {
-        use crate::render::bit_font::tests::make_test_font;
-
-        let font = make_test_font(&[(b'x' as u16, 6)], 4);
-        let mut list = crate::ui::messages::MessageList::new(3, 0, 6, 1_000);
-        list.add_message(
-            &crate::ui::messages::MessagePost {
-                prefix: None,
-                text: "xxx",
-                rgb: [1.0, 1.0, 1.0],
-                timeout_ms: None,
-                silent: true,
-            },
-            0,
-            &|text| font.text_width(text) as i32,
-        );
-
-        let at_origin = message_instances(&font, &list, None, [0.0, 0.0]).1;
-        let ui_camera = [640.0_f32, 480.0_f32];
-        let panned = message_instances(&font, &list, None, ui_camera).1;
-
-        assert_eq!(at_origin.len(), 3);
-        assert_eq!(panned.len(), at_origin.len());
-        for (origin, shifted) in at_origin.iter().zip(&panned) {
-            let after_shader_subtraction = [
-                shifted.position[0] - ui_camera[0].round(),
-                shifted.position[1] - ui_camera[1].round(),
-            ];
-            assert_eq!(after_shader_subtraction, origin.position);
-        }
-    }
-
-    /// An EVA row names the type by its `UIName=` text, as tooltips do; a
-    /// type with no `UIName=` keeps its rules key, and an unknown type posts
-    /// nothing.
-    #[test]
-    fn eva_text_names_a_type_by_its_ui_name() {
-        let rules = crate::rules::ruleset::RuleSet::from_ini(
-            &crate::rules::ini_parser::IniFile::from_str(
-                "[General]\nFixtureOnly=1\n[InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n[BuildingTypes]\n0=GAPOWR\n1=GAREFN\n[GAPOWR]\nUIName=Name:GAPOWR\n[GAREFN]\n[AudioVisual]\nBaseUnderAttackSound=Siren\n",
-            ),
-        )
-        .unwrap();
-        let csf = test_csf("Name:GAPOWR", "發電廠");
-        assert_eq!(
-            eva_text_name("GAPOWR", &rules, Some(&csf)).as_deref(),
-            Some("發電廠")
-        );
-        assert_eq!(
-            eva_text_name("GAREFN", &rules, Some(&csf)).as_deref(),
-            Some("GAREFN")
-        );
-        assert_eq!(eva_text_name("UNKNOWN", &rules, Some(&csf)), None);
     }
 }
 

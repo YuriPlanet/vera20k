@@ -4,12 +4,14 @@
 
 use serde_json::Value;
 
+use super::initialize_campaign_current_house;
+use super::initialize_map_roster_houses;
 use super::{
     AuthoredCampaignStart, FreshScenarioPrefix, FreshScenarioPrefixError, ScenarioBootstrapRng,
-    initialize_campaign_current_house, initialize_map_roster_houses,
 };
 use crate::map::campaign_manifest::{CampaignGrant, CampaignManifest, ManifestControlScope};
-use crate::map::houses::{HouseRoster, is_allied_with, parse_house_roster};
+use crate::map::houses::is_allied_with;
+use crate::map::houses::{HouseRoster, parse_house_roster};
 use crate::map::map_file::MapFile;
 use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
@@ -255,6 +257,7 @@ fn assert_houses(
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn campaign_house_segment_matches_six_stock_rows_and_nine_startup_controls() {
     let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;

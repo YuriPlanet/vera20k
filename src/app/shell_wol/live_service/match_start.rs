@@ -25,7 +25,6 @@ use crate::util::time::Instant;
 use anyhow::{Result, anyhow, ensure};
 use serde_json::json;
 use std::net::{Ipv4Addr, SocketAddrV4};
-use winit::window::Window;
 
 /// The agreed timing is known and the current grant is fresh: leave the online
 /// barriers for the loading that follows `Negotiated`.
@@ -342,7 +341,7 @@ pub(super) fn poll_watch(state: &mut AppState, service: &mut LiveService) -> Res
 /// any relay route close, and the lobby says why.
 pub(super) fn fail_watch(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     service: &mut LiveService,
@@ -354,7 +353,7 @@ pub(super) fn fail_watch(
 
 pub(super) fn cancel_watch_start(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     service: &mut LiveService,
 ) {

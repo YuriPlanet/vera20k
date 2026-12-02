@@ -7,6 +7,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::RulesLayerStack;
 use crate::rules::superweapon_type::SuperWeaponKind;
 use crate::sim::command::Command;
+use crate::sim::world::intern_rule_type_ids;
 
 fn rules() -> RuleSet {
     let ini = crate::sim::arena_fixture::clear_ground_ini(
@@ -63,12 +64,20 @@ fn a_firestorm_super_powers_the_walls_while_it_drains_and_hits_shorten_the_drain
             .radar_event()
     );
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x100715C0);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.get("Americans").unwrap();
     for house in ["Americans", "Russians"] {
         let house = sim.interner.get(house).unwrap();
-        construct_house_supers(&mut sim, &rules, house, false);
+        construct_house_supers(
+            &mut sim.interner,
+            &mut sim.native_unique_ids,
+            &mut sim.super_weapons,
+            sim.session.binary_frame(),
+            &rules,
+            house,
+            false,
+        );
     }
     let sw = sim.interner.get("Fire").unwrap();
     sim.session.set_binary_frame_for_test(100);

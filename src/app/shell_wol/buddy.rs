@@ -35,7 +35,6 @@ use crate::ui::wol_login::WolAccountGlobals;
 use crate::ui::wol_shell::WolMode;
 use vera20k_gui::NodeId;
 use winit::keyboard::KeyCode;
-use winit::window::Window;
 
 /// `SetTimer(dlg, 0, 1000)`.
 const TIMER_PERIOD: Duration = Duration::from_millis(1000);
@@ -121,7 +120,7 @@ fn present(frontend: &mut FrontendState, process_assets: &ProcessAssets, rendere
 /// welcome and `0x114` have none, so that wait is not modelled.
 pub(super) fn lobbies_listed(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
@@ -134,7 +133,7 @@ pub(super) fn lobbies_listed(
 /// runs. The rows wait for the buddy list.
 pub(super) fn open_dialog(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
@@ -175,7 +174,7 @@ pub(super) fn dialog_ended(frontend: &mut FrontendState) {
 /// no path here leaves one set.
 pub(crate) fn stopped(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
@@ -225,7 +224,7 @@ fn returned(
 #[must_use]
 pub(crate) fn commit_close(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
@@ -271,7 +270,7 @@ pub(crate) fn commit_close(
 #[must_use]
 fn join_selected(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
@@ -334,7 +333,7 @@ fn join_selected(
 #[must_use]
 pub(super) fn game_listed(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
@@ -392,7 +391,7 @@ fn texts(wol: Option<&WolVisit>, process_assets: &ProcessAssets) -> BuddyTexts {
 /// after the buddy list Refresh is enabled again (`KillTimer(0x704)`).
 pub(super) fn buddies_changed(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
     list_arrived: bool,
@@ -461,7 +460,7 @@ fn enables(frontend: &mut FrontendState, process_assets: &ProcessAssets) {
 /// The ladder sink while `0x116` is open: `0x0079C040`.
 pub(super) fn stats_changed(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
 ) {
@@ -634,7 +633,7 @@ fn add_open(wol: Option<&WolVisit>) -> bool {
 
 pub(super) fn cursor_moved(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
@@ -768,7 +767,7 @@ pub(super) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
 /// hold) and the list's scroll repeats.
 pub(super) fn poll(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
 ) -> Option<Instant> {

@@ -40,8 +40,8 @@ pub(crate) mod crit;
 mod crit_tests;
 pub(crate) mod damage;
 mod damage_incoming;
-pub(crate) mod destruction_effects;
 mod death_plan;
+pub(crate) mod destruction_effects;
 pub(crate) mod detonation_anim;
 mod effects;
 pub mod electric_bolt;
@@ -117,6 +117,8 @@ mod fireat_launch_tests;
 mod garrison_oracle_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod homing_shipyard_tests;
+#[cfg(all(test, tests_sim_combat_d_z))]
+mod kratos_warhead_money_tests;
 // Phobos `ROF.RandomDelay` (`0x006FD0B5`) redraws the full-rearm jitter, so
 // this stock golden only holds without the capability.
 #[cfg(all(test, tests_sim_combat_d_z, not(feature = "phobos")))]
@@ -137,9 +139,9 @@ mod prone_damage_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod radiation_beam_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
-mod record_kill_tests;
-#[cfg(all(test, tests_sim_combat_d_z))]
 mod railgun_tests;
+#[cfg(all(test, tests_sim_combat_d_z))]
+mod record_kill_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod screen_shake_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
@@ -151,8 +153,8 @@ mod unit_damage_response_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod walk_attack_tests;
 
-pub use attack_target::{TarCom, TargetKind};
 pub use attack_target::object_distance_to;
+pub use attack_target::{TarCom, TargetKind};
 pub(crate) use attack_target::{resolve_target_coords, target_present};
 pub(crate) use combat_targeting::build_attacker_snapshot;
 pub(crate) use detonation_anim::projectile_impact_cell;
@@ -275,6 +277,9 @@ use crate::util::native_x87::{NativeF32Bits, NativeF64Bits, X87Chop53};
 use super::game_entity::GameEntity;
 #[cfg(any(test, feature = "test-support"))]
 use super::occupancy::OccupancyGrid;
+pub(crate) use projectile_delivery::ares_inviso_obstacle;
+pub(crate) use projectile_delivery::ares_shrapnel_flak_placement;
+pub(crate) use techno_death::building_death_announcement;
 
 /// One Unit's post-Foot Facing slot output for this tick — the write half of
 /// `UnitClass::Facing_Update @ 0x00736990` plus the `Fire_At_Target @

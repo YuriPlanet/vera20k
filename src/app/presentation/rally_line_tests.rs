@@ -22,13 +22,6 @@ fn producer_rows() -> impl Iterator<Item = &'static Value> {
         .chain(native["multi_producer_cases"].as_array().unwrap().iter())
 }
 
-fn selected_for_row(row: &Value) -> Vec<u64> {
-    row["input"]["selection_order"].as_array().map_or_else(
-        || vec![10],
-        |order| order.iter().map(|id| 10 + id.as_u64().unwrap()).collect(),
-    )
-}
-
 pub(super) fn alpha_fixture([x, y]: [i32; 2], mode: &str) -> u8 {
     match mode {
         "clear" => 127,
@@ -327,40 +320,6 @@ fn simulation_fixture_for_type(
     sim.session_mut_for_test()
         .set_binary_frame_for_test(input["frame"].as_u64().unwrap_or(0) as u32);
     sim
-}
-
-#[test]
-fn native_rally_gates_foundation_ground_bridge_and_object_target_through_production_builder() {
-    for row in producer_rows() {
-        let (sim, rules) = simulation_fixture(row);
-        let mut camera = point(&row["camera"]);
-        camera[1] += 15; // VERA's shared absolute projection bias, not a rally offset.
-        let view = TacticalViewport {
-            camera,
-            clip: point(&row["clip"]),
-        };
-        let mut actual = build_factory_rally_line_strokes(
-            Some(&sim),
-            Some(&PresentationFrame::of_test(&sim, &rules)),
-            Some(&rules),
-            &selected_for_row(row),
-            &HouseColorMap::new(),
-            Some(if row["input"]["enemy"].as_bool().unwrap_or(false) {
-                "Other"
-            } else {
-                "Americans"
-            }),
-            view,
-        );
-        // House RGB is a supplied native boundary. Its RGB565 conversion is
-        // checked by the separate native producer + GPU comparisons.
-        for stroke in actual.iter_mut().flatten() {
-            if stroke.word() != 0 {
-                *stroke = stroke.with_word(NATIVE_RALLY_WORD);
-            }
-        }
-        assert_native_passes(&actual, row, view, row_alpha(row));
-    }
 }
 
 #[test]

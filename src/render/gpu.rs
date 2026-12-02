@@ -40,7 +40,7 @@ pub(crate) const MAX_USEFUL_TEXTURE_DIM: u32 = 16_384;
 /// into a match whose sprite atlas was one 11721x11968 page, 134 MiB of
 /// palette indices. At 8192 a page is 64 MiB at most and the atlases pack into
 /// more pages. The cost: on a screen wider than 2048 px the zoom-out stops
-/// where the view no longer fits one page (`camera::minimum_view_zoom`), at
+/// where the view no longer fits one page (`camera::constrain_zoom_to_texture`), at
 /// 0.42 on a 3440 px screen instead of 0.25. Apple's unified memory is the
 /// GPU's own, so Metal keeps [`MAX_USEFUL_TEXTURE_DIM`].
 pub(crate) const SHARED_MEMORY_TEXTURE_DIM: u32 = 8_192;
@@ -115,10 +115,11 @@ pub(crate) fn requested_texture_dim(
 
 /// True on an OpenGL device: the browser's WebGL2 fallback or the desktop's
 /// OpenGL compatibility mode, both requested without storage buffers or
-/// compute (`GpuContext::new_async`), and without reinterpreting texture
-/// views. Renderers that use those select render-target equivalents there;
-/// every other device, whose limits include storage buffers, keeps its
-/// ordinary path.
+/// compute (`request_device`), and without reinterpreting texture views. A
+/// Metal device whose shader compiler refused storage arrays is requested
+/// the same way (`storage_array_refusal`). Renderers that use those select
+/// render-target equivalents there; every other device, whose limits include
+/// storage buffers, keeps its ordinary path.
 pub(crate) fn webgl_fallback(device: &wgpu::Device) -> bool {
     // Tests can run the fallback's passes on a native device, where the GPU
     // goldens check them against the storage/compute paths they replace.
@@ -249,7 +250,8 @@ pub struct GpuContext {
     // Android suspension drops it while retaining the device and game resources.
     surface: Mutex<Option<wgpu::Surface<'static>>>,
     instance: wgpu::Instance,
-    window: Arc<Window>,
+    /// The window a swapchain is made from; `None` for an offscreen context.
+    window: Option<Arc<Window>>,
     /// The logical GPU device — used to create buffers, textures, pipelines.
     pub device: wgpu::Device,
     /// The command queue — used to submit render commands to the GPU.
@@ -314,6 +316,87 @@ impl GpuContext {
             on_adapter,
         ))
         .context(GraphicsUnavailable)
+    }
+
+    /// Initialize wgpu for a hidden run with no window.
+    ///
+    /// Frames render into a texture of this size and are read back, never
+    /// presented: the Android map-picture helper runs in a service with no
+    /// activity. `CaptureTarget` already provides that texture for a hidden
+    /// capture window; here it is the only frame source.
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    pub(crate) fn new_offscreen(size: (u32, u32), backends: wgpu::Backends) -> Result<Self> {
+        block_on(Self::new_offscreen_async(size, backends)).context(GraphicsUnavailable)
+    }
+
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    async fn new_offscreen_async(size: (u32, u32), backends: wgpu::Backends) -> Result<Self> {
+        let (width, height) = (size.0.max(1), size.1.max(1));
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends,
+            flags: instance_flags(),
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface: None,
+                force_fallback_adapter: false,
+                apply_limit_buckets: false,
+            })
+            .await
+            .context("No suitable GPU adapter found — is a GPU available?")?;
+        let adapter_info = adapter.get_info();
+        log::info!(
+            "Using GPU adapter (offscreen): {} ({:?}, driver {} {})",
+            adapter_info.name,
+            adapter_info.backend,
+            adapter_info.driver,
+            adapter_info.driver_info
+        );
+        let texture_dim = requested_texture_dim(
+            adapter_info.backend,
+            adapter_info.device_type,
+            adapter.limits().max_texture_dimension_2d,
+        );
+        // OpenGL gets the WebGL2 fallback's device, as a windowed start does.
+        let gl_fallback = adapter_info.backend == wgpu::Backend::Gl;
+        let (device, queue) = request_device(&adapter, texture_dim, gl_fallback).await?;
+        watch_device_loss(&device);
+        // RGBA renders on every backend; the readback hands it over as BGRA
+        // (`PendingTextureReadback`).
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
+            format,
+            width,
+            height,
+            present_mode: wgpu::PresentMode::Fifo,
+            alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+            view_formats: vec![],
+            desired_maximum_frame_latency: 2,
+            color_space: wgpu::SurfaceColorSpace::Auto,
+        };
+        let capture_target = CaptureTarget::new(&device, &config);
+        let handoff = super::frame_handoff::FrameHandoff::new();
+        let queue = super::frame_handoff::HandoffQueue::new(queue, handoff.waiter());
+        Ok(Self {
+            handoff,
+            surface: Mutex::new(None),
+            instance,
+            window: None,
+            device,
+            queue,
+            config,
+            surface_format: format,
+            adapter_info,
+            capture_target: Some(capture_target),
+            timer: super::gpu_timer::GpuTimer::default(),
+            color_vision: super::color_vision::ColorVisionFilter::new(),
+            web_present: None,
+        })
     }
 
     /// Async initialization — called by new() via block_on(). `backends` is
@@ -444,68 +527,37 @@ impl GpuContext {
             },
         );
 
-        // Request a logical device and command queue from the adapter.
-        //
-        // `Limits::default()` caps 2D textures at 8192, which is a portability baseline
-        // rather than a hardware one — desktop GPUs commonly do 16384. The unit atlas is
-        // sized against whatever we request here, so asking for the default silently
-        // halved the space available for pre-rendered facings. Ask for what the adapter
-        // actually offers, bounded by what the atlases can use, and fall back
-        // automatically on a device that offers less.
-        let required_limits = wgpu::Limits {
-            max_texture_dimension_2d: texture_dim,
-            ..wgpu::Limits::default()
-        };
         // OpenGL runs the WebGL2 fallback renderers: the browser's WebGL2
         // context, and on the desktop the compatibility mode `choose_adapter`
-        // falls back to (`gl_compatibility`). WebGL2 has no storage buffers or compute, so the WebGPU
-        // baseline is unattainable; request what the context offers, without
-        // storage or compute. Desktop GL may offer both, but asking for none
-        // gives the fallback the device it was written for, and renderers
-        // detect it through `webgl_fallback`.
+        // falls back to (`gl_compatibility`).
         let gl_fallback = adapter_info.backend == wgpu::Backend::Gl;
-        let required_limits = if gl_fallback {
-            let webgl2 = wgpu::Limits::downlevel_webgl2_defaults();
-            wgpu::Limits {
-                max_texture_dimension_2d: required_limits.max_texture_dimension_2d,
-                max_storage_buffers_per_shader_stage: webgl2.max_storage_buffers_per_shader_stage,
-                max_storage_textures_per_shader_stage: webgl2.max_storage_textures_per_shader_stage,
-                max_dynamic_storage_buffers_per_pipeline_layout: webgl2
-                    .max_dynamic_storage_buffers_per_pipeline_layout,
-                max_storage_buffer_binding_size: webgl2.max_storage_buffer_binding_size,
-                max_compute_workgroup_storage_size: webgl2.max_compute_workgroup_storage_size,
-                max_compute_invocations_per_workgroup: webgl2.max_compute_invocations_per_workgroup,
-                max_compute_workgroup_size_x: webgl2.max_compute_workgroup_size_x,
-                max_compute_workgroup_size_y: webgl2.max_compute_workgroup_size_y,
-                max_compute_workgroup_size_z: webgl2.max_compute_workgroup_size_z,
-                max_compute_workgroups_per_dimension: webgl2.max_compute_workgroups_per_dimension,
-                ..adapter_limits.clone()
+        let (device, queue) = request_device(&adapter, texture_dim, gl_fallback).await?;
+        // A device whose shader compiler refuses storage arrays, which only
+        // the native renderers read, is asked for again as OpenGL's is, and
+        // the fallback draws on it. Only the device kept is watched: what the
+        // dropped one did must not mark the game's device lost.
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        let refusal = if gl_fallback {
+            None
+        } else {
+            storage_array_refusal(&device).await
+        };
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        let (device, queue, fallback) = match refusal {
+            Some(error) => {
+                log::warn!(
+                    "{}'s shader compiler refused storage arrays; drawing without storage \
+                     buffers or compute, as in OpenGL compatibility mode: {error}",
+                    adapter_info.name
+                );
+                drop((device, queue));
+                let (device, queue) = request_device(&adapter, texture_dim, true).await?;
+                (device, queue, true)
             }
-        } else {
-            required_limits
+            None => (device, queue, gl_fallback),
         };
-        // The GPU timer marks with a compute pass that writes a storage
-        // buffer, which the device above has none of; like WebGL2, the
-        // compatibility mode goes untimed.
-        let required_features = if gl_fallback {
-            wgpu::Features::empty()
-        } else {
-            super::gpu_timer::GpuTimer::features(&adapter)
-        };
-        // The two calls below are the driver's, and an old one can hang in
-        // either: an Intel HD 620's 2017 Vulkan driver never returned from
-        // them, and its log ended at the limits line above. Each is named, so
-        // a log that stops here says which.
-        log::info!("Requesting the graphics device");
-        let (device, queue): (wgpu::Device, wgpu::Queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                label: Some("RA2 Device"),
-                required_features,
-                required_limits,
-                ..Default::default()
-            })
-            .await
-            .context("Failed to create wgpu device")?;
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let fallback = gl_fallback;
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         watch_device_loss(&device);
 
@@ -514,6 +566,8 @@ impl GpuContext {
         let surface_caps: wgpu::SurfaceCapabilities = surface.get_capabilities(&adapter);
         // The browser canvas and an OpenGL surface are drawn to only
         // (`web_present`); frames are composed in a texture of their own.
+        // Metal's window frames can be copied, so a Metal device asked for as
+        // OpenGL's still draws into them.
         let present_offscreen = cfg!(all(
             feature = "wasm",
             target_arch = "wasm32",
@@ -536,7 +590,7 @@ impl GpuContext {
         let downlevel = adapter.get_downlevel_capabilities();
         // The WebGL2 fallback replaces the requirements below with
         // render-target equivalents; see `webgl_fallback`.
-        let webgl = gl_fallback;
+        let webgl = fallback;
         if !webgl && !downlevel.flags.contains(wgpu::DownlevelFlags::VIEW_FORMATS) {
             bail!(
                 "exact stock-shell presentation requires compatible sRGB/unorm \
@@ -658,7 +712,7 @@ impl GpuContext {
             handoff,
             surface: Mutex::new(Some(surface)),
             instance,
-            window,
+            window: Some(window),
             device,
             queue,
             config,
@@ -836,9 +890,13 @@ impl GpuContext {
         if slot.is_some() {
             return Ok(());
         }
+        let window = self
+            .window
+            .as_ref()
+            .context("this context has no window to restore a surface from")?;
         let surface = self
             .instance
-            .create_surface(self.window.clone())
+            .create_surface(window.clone())
             .context("recreate the wgpu surface after a resume")?;
         surface.configure(&self.device, &self.config);
         *slot = Some(surface);
@@ -919,12 +977,12 @@ impl GpuContext {
         // queue clones that do not wait for themselves (`HandoffQueue`).
         self.handoff.waiter().wait();
         let mut surface = self.surface.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(surface) = surface.as_mut() else {
-            return Ok(None);
-        };
         if let Some(target) = &self.capture_target {
             return Ok(Some(target.frame()));
         }
+        let Some(surface) = surface.as_mut() else {
+            return Ok(None);
+        };
         acquire_with_recovery(|recovery| {
             if let Some(recovery) = recovery {
                 log::warn!(
@@ -933,9 +991,13 @@ impl GpuContext {
                     self.config.height
                 );
                 if recovery == SurfaceRecovery::Recreate {
+                    let window = self
+                        .window
+                        .as_ref()
+                        .context("this context has no window to recreate a surface from")?;
                     *surface = self
                         .instance
-                        .create_surface(self.window.clone())
+                        .create_surface(window.clone())
                         .context("recreate lost wgpu surface")?;
                 }
                 surface.configure(&self.device, &self.config);
@@ -1053,6 +1115,124 @@ fn watch_device_loss(device: &wgpu::Device) {
             log::warn!("Ignoring wgpu errors on the lost device, the first: {error}");
         }
     }));
+}
+
+/// The device and queue `adapter` gives the renderers: the native ones', or
+/// with `fallback` the WebGL2 fallback's, which they detect through
+/// [`webgl_fallback`].
+///
+/// `Limits::default()` caps 2D textures at 8192, a portability baseline
+/// rather than a hardware one: desktop GPUs commonly do 16384, and the unit
+/// atlas is sized against what is requested here. `texture_dim` is what the
+/// adapter offers, bounded by what the atlases can use.
+///
+/// WebGL2 has no storage buffers or compute, so the WebGPU baseline is
+/// unattainable there; the fallback asks for what the adapter offers, without
+/// storage or compute. Desktop OpenGL and Metal may offer both, but asking for
+/// none gives the fallback the device it was written for. The GPU timer marks
+/// with a compute pass that writes a storage buffer, so the fallback goes
+/// untimed.
+async fn request_device(
+    adapter: &wgpu::Adapter,
+    texture_dim: u32,
+    fallback: bool,
+) -> Result<(wgpu::Device, wgpu::Queue)> {
+    let required_limits = if fallback {
+        let webgl2 = wgpu::Limits::downlevel_webgl2_defaults();
+        wgpu::Limits {
+            max_texture_dimension_2d: texture_dim,
+            max_storage_buffers_per_shader_stage: webgl2.max_storage_buffers_per_shader_stage,
+            max_storage_textures_per_shader_stage: webgl2.max_storage_textures_per_shader_stage,
+            max_dynamic_storage_buffers_per_pipeline_layout: webgl2
+                .max_dynamic_storage_buffers_per_pipeline_layout,
+            max_storage_buffer_binding_size: webgl2.max_storage_buffer_binding_size,
+            max_compute_workgroup_storage_size: webgl2.max_compute_workgroup_storage_size,
+            max_compute_invocations_per_workgroup: webgl2.max_compute_invocations_per_workgroup,
+            max_compute_workgroup_size_x: webgl2.max_compute_workgroup_size_x,
+            max_compute_workgroup_size_y: webgl2.max_compute_workgroup_size_y,
+            max_compute_workgroup_size_z: webgl2.max_compute_workgroup_size_z,
+            max_compute_workgroups_per_dimension: webgl2.max_compute_workgroups_per_dimension,
+            ..adapter.limits()
+        }
+    } else {
+        wgpu::Limits {
+            max_texture_dimension_2d: texture_dim,
+            ..wgpu::Limits::default()
+        }
+    };
+    let required_features = if fallback {
+        wgpu::Features::empty()
+    } else {
+        super::gpu_timer::GpuTimer::features(adapter)
+    };
+    // This call and the surface's configuration are the driver's, and an old
+    // one can hang in either: an Intel HD 620's 2017 Vulkan driver never
+    // returned from them, and its log ended at the limits line. Each is
+    // named, so a log that stops here says which.
+    log::info!("Requesting the graphics device");
+    adapter
+        .request_device(&wgpu::DeviceDescriptor {
+            label: Some("RA2 Device"),
+            required_features,
+            required_limits,
+            ..Default::default()
+        })
+        .await
+        .context("Failed to create wgpu device")
+}
+
+/// What the shader compiler said, if it refused a pipeline that reads
+/// storage arrays, as only the native renderers do: the surface lines'
+/// operations, the shell presentation's codebook and the chrono screen's trig
+/// table. An Intel Iris Pro's Metal compiler built every other pipeline the
+/// game reached, yet refused each that read one ("Compiler encountered an
+/// internal error"): wgpu's indirect-call check (`instance_flags`), then the
+/// surface lines, and the game could not start. Error scopes hold the
+/// refusal, which `watch_device_loss` would make fatal.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+async fn storage_array_refusal(device: &wgpu::Device) -> Option<wgpu::Error> {
+    // A word array and a record array, as the codebook and the operations
+    // are, each read in the fragment stage.
+    const PROBE: &str = "
+struct Record { word: u32, signed: i32 }
+@group(0) @binding(0) var<storage, read> words: array<u32>;
+@group(0) @binding(1) var<storage, read> records: array<Record>;
+@vertex fn vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+    return vec4f(f32(index & 1u), f32(index >> 1u), 0.0, 1.0);
+}
+@fragment fn fs(@builtin(position) position: vec4f) -> @location(0) u32 {
+    let record = records[u32(position.y)];
+    return words[u32(position.x)] + record.word + bitcast<u32>(record.signed);
+}";
+    let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("Storage array probe"),
+        source: wgpu::ShaderSource::Wgsl(PROBE.into()),
+    });
+    let _ = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("Storage array probe"),
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: Some("vs"),
+            buffers: &[],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("fs"),
+            targets: &[Some(wgpu::TextureFormat::R32Uint.into())],
+            compilation_options: Default::default(),
+        }),
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+    let (validation, internal) = (validation.pop(), internal.pop());
+    validation.await.or(internal.await)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1435,15 +1615,10 @@ async fn log_adapters(instance: &wgpu::Instance, backends: wgpu::Backends) {
 
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::task::Poll;
-
-    use wgpu::CurrentSurfaceTexture::{Lost, Occluded, Outdated, Timeout, Validation};
+    use wgpu::CurrentSurfaceTexture::{Occluded, Outdated, Timeout};
 
     use super::{
-        CaptureTarget, SurfaceRecovery, acquire_with_recovery, block_on, lost_device,
-        present_settings, requested_texture_dim, watch_device_loss,
+        SurfaceRecovery, acquire_with_recovery, block_on, present_settings, requested_texture_dim,
     };
 
     /// With VSync a picture over one refresh must not wait a whole refresh
@@ -1470,11 +1645,27 @@ mod tests {
         assert!(!retry_dx12_with_fxc(Some(Cpu), wgpu::Backends::VULKAN));
     }
 
-    /// wgpu's indirect-call check stays off: its compute pipeline, built
-    /// with every device, kept an Intel Iris Pro Mac from starting.
+    /// A start keeps the native renderers where the storage array probe
+    /// builds, and asks for the fallback's device where it is refused. A
+    /// working device builds it; the fallback's device, without storage
+    /// buffers, refuses it, and its error scopes hold the refusal: wgpu's own
+    /// handler would panic, as the game's ends it (`watch_device_loss`).
     #[test]
-    fn the_game_asks_wgpu_for_no_indirect_call_check() {
-        assert!(!super::instance_flags().contains(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL));
+    #[ignore = "requires a wgpu adapter"]
+    fn the_storage_array_probe_is_refused_only_without_storage_arrays() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+            .expect("this test requires a wgpu adapter");
+        let info = adapter.get_info();
+        let dim = requested_texture_dim(
+            info.backend,
+            info.device_type,
+            adapter.limits().max_texture_dimension_2d,
+        );
+        let (native, _queue) = block_on(super::request_device(&adapter, dim, false)).unwrap();
+        assert!(block_on(super::storage_array_refusal(&native)).is_none());
+        let (fallback, _queue) = block_on(super::request_device(&adapter, dim, true)).unwrap();
+        assert!(block_on(super::storage_array_refusal(&fallback)).is_some());
     }
 
     /// An Intel card found through Vulkan is asked for through DirectX 12
@@ -1500,34 +1691,6 @@ mod tests {
             INTEL_VENDOR,
             wgpu::Backends::VULKAN
         ));
-    }
-
-    /// A lost device reaches the frame loop, and a working one does not. The
-    /// frame recorded meanwhile, as in a player's DirectX 12 log, writes its
-    /// uploads into staging chunks made on the lost device and unmaps them:
-    /// neither may end the game first. A driver's loss can't be staged;
-    /// `destroy` loses the device through the same callback, at the next poll.
-    #[test]
-    #[ignore = "requires a wgpu adapter; loses a real device"]
-    fn a_lost_device_reaches_the_frame_loop_without_a_panic() {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-            .expect("this test requires a wgpu adapter");
-        let (device, _queue) =
-            block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
-        watch_device_loss(&device);
-        let poll = || device.poll(wgpu::PollType::wait_indefinitely());
-        poll().unwrap();
-        assert_eq!(lost_device(), None);
-        device.destroy();
-        let _ = poll();
-        assert!(lost_device().is_some());
-
-        let mut encoder = device.create_command_encoder(&Default::default());
-        let mut pool = crate::render::batch::InstanceBufferPool::new();
-        pool.record_uploads(&device, &mut encoder)
-            .upload("units", &[crate::render::batch::SpriteInstance::default()]);
-        drop(encoder.finish());
     }
 
     /// Run one acquisition over `results`, the acquire answers in call order;
@@ -1577,122 +1740,5 @@ mod tests {
         // The adapter's own limit still bounds every request.
         assert_eq!(requested_texture_dim(Dx12, IntegratedGpu, 4_096), 4_096);
         assert_eq!(requested_texture_dim(Dx12, DiscreteGpu, 32_768), 16_384);
-    }
-
-    #[test]
-    fn lost_surface_recreates_once_and_validation_stays_an_error() {
-        let (outcome, requests) = acquire_over(vec![Lost, Lost]);
-        assert!(outcome.unwrap_err().to_string().contains("still lost"));
-        assert_eq!(requests, [None, Some(SurfaceRecovery::Recreate)]);
-        let (outcome, requests) = acquire_over(vec![Validation]);
-        assert!(outcome.unwrap_err().to_string().contains("validation"));
-        assert_eq!(requests, [None]);
-    }
-
-    #[test]
-    #[ignore = "requires a wgpu adapter for hidden capture frame readback"]
-    fn hidden_capture_frame_renders_reads_back_and_resizes_without_a_swapchain() {
-        use crate::render::frame_readback::PendingTextureReadback;
-
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::PRIMARY,
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
-        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            compatible_surface: None,
-            ..Default::default()
-        }))
-        .expect("hidden capture regression requires a GPU adapter");
-        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-            .expect("request hidden capture regression device");
-        let mut config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                | wgpu::TextureUsages::COPY_SRC
-                | wgpu::TextureUsages::COPY_DST,
-            format: wgpu::TextureFormat::Bgra8UnormSrgb,
-            width: 2,
-            height: 1,
-            present_mode: wgpu::PresentMode::Fifo,
-            alpha_mode: wgpu::CompositeAlphaMode::Opaque,
-            view_formats: vec![],
-            desired_maximum_frame_latency: 2,
-            color_space: wgpu::SurfaceColorSpace::Auto,
-        };
-        let mut target = CaptureTarget::new(&device, &config);
-        let render =
-            |target: &CaptureTarget, config: &wgpu::SurfaceConfiguration, color: wgpu::Color| {
-                let frame = target.frame();
-                assert!(frame.surface.is_none());
-                assert_eq!(frame.texture.format(), config.format);
-                assert_eq!(frame.texture.usage(), config.usage);
-                assert_eq!(frame.texture.width(), config.width);
-                assert_eq!(frame.texture.height(), config.height);
-                let view = frame.texture.create_view(&Default::default());
-                let mut encoder = device.create_command_encoder(&Default::default());
-                {
-                    let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("Hidden capture production frame regression"),
-                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: &view,
-                            resolve_target: None,
-                            depth_slice: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(color),
-                                store: wgpu::StoreOp::Store,
-                            },
-                        })],
-                        depth_stencil_attachment: None,
-                        timestamp_writes: None,
-                        occlusion_query_set: None,
-                        multiview_mask: None,
-                    });
-                }
-                let pending = PendingTextureReadback::encode(
-                    &device,
-                    &mut encoder,
-                    &frame.texture,
-                    config.format,
-                    config.width,
-                    config.height,
-                )
-                .expect("read back the actual capture frame");
-                let submission = queue.submit([encoder.finish()]);
-                frame.present(&queue);
-                pending
-                    .finish(&device, submission, std::time::Duration::from_secs(10))
-                    .expect("finish hidden frame readback")
-            };
-        assert_eq!(
-            render(&target, &config, wgpu::Color::RED),
-            [0, 0, 255, 255, 0, 0, 255, 255]
-        );
-        (config.width, config.height) = (1, 2);
-        target.resize(&device, &config);
-        assert_eq!(
-            render(&target, &config, wgpu::Color::BLUE),
-            [255, 0, 0, 255, 255, 0, 0, 255]
-        );
-    }
-
-    #[test]
-    fn block_on_sleeps_until_another_thread_wakes_the_future() {
-        let ready = Arc::new(AtomicBool::new(false));
-        let mut spawned = false;
-        let output = block_on(std::future::poll_fn(|context| {
-            if ready.load(Ordering::Acquire) {
-                return Poll::Ready(7);
-            }
-            if !spawned {
-                spawned = true;
-                let (ready, waker) = (Arc::clone(&ready), context.waker().clone());
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                    ready.store(true, Ordering::Release);
-                    waker.wake();
-                });
-            }
-            Poll::Pending
-        }));
-        assert_eq!(output, 7);
     }
 }

@@ -50,8 +50,6 @@ use super::helpers::{
 pub use super::helpers::{OverlayClassification, default_minimap_rect};
 use super::helpers::{OverlayPixel, TerrainPixels};
 pub(crate) use super::helpers::{minimap_overlay_datum, overlay_classification};
-#[cfg(test)]
-use super::projection::minimap_screen_point_to_camera_top_left;
 use super::projection::{MinimapPlayfieldProjection, aperture_pixel, generated_primary_copy_frame};
 use super::terrain::NativeRadarTerrainSurface;
 use super::terrain_updates::{
@@ -913,6 +911,18 @@ impl MinimapRenderer {
         self.radar_events.remember_event_cell(cell);
     }
 
+    /// The newest live attack event's cell ([`ClientRadarEvents::newest_attack_cell`]).
+    #[cfg_attr(
+        not(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        )),
+        expect(dead_code, reason = "only the touch HUD reads it")
+    )]
+    pub(crate) fn newest_attack_cell(&self) -> Option<(u16, u16)> {
+        self.radar_events.newest_attack_cell()
+    }
+
     /// Spacebar review of the eight most recent accepted event cells.
     pub(crate) fn cycle_radar_event(
         &mut self,
@@ -1016,14 +1026,6 @@ fn install_base_picture(
     }
     compositor.set_visibility(device, queue, RadarVisibility::Revealed);
     compositor.set_stores(device, queue, &[]);
-}
-
-#[cfg(test)]
-fn minimap_entity_in_playfield(
-    playfield_authority_configured: bool,
-    entity: &crate::sim::game_entity::GameEntity,
-) -> bool {
-    !playfield_authority_configured || entity.in_playfield()
 }
 
 /// Create a 2x2 solid white texture for drawing lines and rectangles.

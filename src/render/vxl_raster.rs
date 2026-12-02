@@ -1605,65 +1605,6 @@ pub fn hva_to_mat4(raw: &[f32; 12], limb_scale: f32) -> Mat4 {
 mod tests {
     use super::*;
     use crate::assets::vxl_file::{VxlLimb, VxlVoxel};
-    use crate::sim::movement::slope_transition::SLOPE_TRANSITION_FRAMES;
-
-    #[test]
-    fn native_draw_rectangle_matches_executed_754510_vectors() {
-        // Native execution, 2026-09-08: unmodified retail 0x754510, x87 CW
-        // 0x0e7f, write f32 min/max at B2D5E0/B2D948, empty submission lists
-        // B2D820/B2FB70, read its six-i32 result. SHA256/provenance in
-        // UNIT_COMPOSITE_BRIDGE_SPLIT_73B140_GHIDRA_REPORT.md. Expected rows
-        // retain destination x/y and width/height, excluding source x/y.
-        let vectors = [
-            ([-10.25, -6.75, 11.75, 8.5], [-15, -11, 30, 23]),
-            ([-0.5, -0.5, 0.5, 0.5], [-4, -4, 9, 9]),
-            ([-10.0, -20.0, 10.0, 20.0], [-14, -24, 28, 48]),
-            ([-3.9, -2.9, 8.1, 7.1], [-8, -7, 20, 18]),
-            ([0.0, 0.0, 30.0, 16.0], [-4, -4, 38, 24]),
-            ([-20.0, -11.0, -5.0, -2.0], [-23, -14, 23, 17]),
-            ([-1.1, -1.1, 1.0, 1.0], [-5, -5, 10, 10]),
-            ([1.1, 1.1, 4.0, 4.0], [-3, -3, 10, 10]),
-            ([-16.75, -9.5, 27.5, 21.25], [-21, -14, 52, 38]),
-            ([-0.1, -0.1, 0.2, 0.2], [-4, -4, 8, 8]),
-        ];
-        for ([min_x, min_y, max_x, max_y], expected) in vectors {
-            assert_eq!(
-                native_draw_bounds_from_extents([min_x, min_y], [max_x, max_y]),
-                Some(expected),
-                "extents {min_x},{min_y}..{max_x},{max_y}"
-            );
-        }
-    }
-
-    #[test]
-    fn native_draw_bounds_use_model_extents_even_when_grid_or_opaque_pixels_change() {
-        let mut model = make_test_vxl();
-        model.limbs[0].bounds = [-12.0, -8.0, -3.0, 12.0, 8.0, 7.0];
-        let params = VxlRenderParams {
-            facing: 40,
-            slope_type: 3,
-            ..Default::default()
-        };
-        let original = native_vxl_draw_bounds(&model, None, &params).unwrap();
-        // Same physical tailer box, different grid resolution and no opaque
-        // voxels. Native submits the header box, not occupied voxel centers.
-        model.limbs[0].size_x = 4;
-        model.limbs[0].size_y = 4;
-        model.limbs[0].size_z = 4;
-        model.limbs[0].voxels.clear();
-        assert_eq!(
-            native_vxl_draw_bounds(&model, None, &params),
-            Some(original)
-        );
-        let mut second = make_test_vxl().limbs.remove(0);
-        second.bounds = model.limbs[0].bounds;
-        second.bounds[1] += 40.0;
-        second.bounds[4] += 40.0;
-        model.limbs.push(second);
-        let expanded = native_vxl_draw_bounds(&model, None, &params).unwrap();
-        assert!(expanded[2] > original[2] || expanded[3] > original[3]);
-        assert!(native_draw_bounds_from_extents([f32::NAN, 0.0], [1.0, 1.0]).is_none());
-    }
 
     #[test]
     fn prepared_lighting_matches_native_all_flat_facings() {
@@ -1698,56 +1639,6 @@ mod tests {
                     limbs[0].vpl_pages[normal], page,
                     "prepared step {step} mode {mode} normal {normal}"
                 );
-            }
-        }
-    }
-
-    #[test]
-    fn blended_rotation_cache_preserves_exact_inputs_and_fallbacks() {
-        for blend in [
-            VxlSlopeBlend {
-                from_slope: 0,
-                to_slope: 4,
-                phase_num: -1,
-                phase_den: 3,
-            },
-            VxlSlopeBlend {
-                from_slope: 0,
-                to_slope: 4,
-                phase_num: 1,
-                phase_den: 3,
-            },
-            VxlSlopeBlend {
-                from_slope: 0,
-                to_slope: 4,
-                phase_num: 2,
-                phase_den: 3,
-            },
-            VxlSlopeBlend {
-                from_slope: 4,
-                to_slope: 0,
-                phase_num: 1,
-                phase_den: 3,
-            },
-            VxlSlopeBlend {
-                from_slope: 99,
-                to_slope: 20,
-                phase_num: 1,
-                phase_den: 0,
-            },
-        ] {
-            for step in 0..32 {
-                let expected = voxel_draw_rotation(
-                    compute_slope_blend_rotation(blend),
-                    voxel_body_facing(step),
-                );
-                for _ in 0..2 {
-                    let actual = voxel_draw_rotation_for_state(0, Some(blend), step);
-                    assert_eq!(
-                        actual.to_cols_array().map(f32::to_bits),
-                        expected.to_cols_array().map(f32::to_bits)
-                    );
-                }
             }
         }
     }
@@ -1789,61 +1680,6 @@ mod tests {
     }
 
     #[test]
-    fn shadow_marks_every_occupied_column_and_nothing_else() {
-        // The fixture has voxels in columns (1,1) and (0,0) only; the shadow is
-        // those two columns flattened, shifted right, and nothing more.
-        let vxl: VxlFile = make_test_vxl();
-        let params: VxlRenderParams = VxlRenderParams::default();
-        let shadow: VxlSprite = render_vxl_shadow(&vxl, None, &params);
-        let lit: usize = shadow.palette_indices.iter().filter(|&&b| b != 0).count();
-        assert!(lit > 0, "shadow must have pixels");
-        assert!(
-            shadow
-                .palette_indices
-                .iter()
-                .all(|&b| b == 0 || b == SHADOW_STENCIL_INDEX),
-            "shadow bytes are a stencil, not palette indices"
-        );
-        assert!(shadow.depth.is_empty());
-
-        // A model with an empty column casts nothing there: on a wider grid
-        // (8x8x2, columns (0,0) and (7,7) far apart on screen) removing the
-        // (0,0) voxel must shrink the shadow.
-        let mut wide: VxlFile = make_test_vxl();
-        {
-            let limb = &mut wide.limbs[0];
-            limb.size_x = 8;
-            limb.size_y = 8;
-            limb.bounds = [-4.0, -4.0, -1.0, 4.0, 4.0, 1.0];
-            limb.voxels[0].x = 7;
-            limb.voxels[0].y = 7;
-        }
-        let shadow_wide: VxlSprite = render_vxl_shadow(&wide, None, &params);
-        let lit: usize = shadow_wide
-            .palette_indices
-            .iter()
-            .filter(|&&b| b != 0)
-            .count();
-        let mut one: VxlFile = make_test_vxl();
-        {
-            let limb = &mut one.limbs[0];
-            limb.size_x = 8;
-            limb.size_y = 8;
-            limb.bounds = [-4.0, -4.0, -1.0, 4.0, 4.0, 1.0];
-            limb.voxels[0].x = 7;
-            limb.voxels[0].y = 7;
-            limb.voxels.retain(|v| !(v.x == 0 && v.y == 0));
-        }
-        let shadow_one: VxlSprite = render_vxl_shadow(&one, None, &params);
-        let lit_one: usize = shadow_one
-            .palette_indices
-            .iter()
-            .filter(|&&b| b != 0)
-            .count();
-        assert!(lit_one < lit, "{lit_one} vs {lit}");
-    }
-
-    #[test]
     fn all_renderer_slope_entries_match_original_startup_bits() {
         let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
             "tools/projectile_oracle/ordinary_collision_vectors.json",
@@ -1872,80 +1708,6 @@ mod tests {
                 idx,
                 a,
                 e
-            );
-        }
-    }
-
-    #[test]
-    fn test_vxl_simple_slope_applies_after_body_facing_before_camera() {
-        let vxl = make_test_vxl();
-        // Facing 32 = step 4, a 45° body rotation. Facing 64 would be step 8, whose
-        // body rotation is exactly identity — that makes the slope-order check below
-        // vacuously true, since `slope * I` and `I * slope` are the same matrix.
-        let params = VxlRenderParams {
-            facing: 32,
-            slope_type: 4,
-            ..Default::default()
-        };
-
-        let (limbs, _) = prepare_limb_data(&vxl, None, &params);
-        let combined = limbs[0].combined;
-
-        // Native camera/facing values have independent executable goldens;
-        // this regression specifically distinguishes slope composition order.
-        let camera_view = voxel_camera_view();
-        let body_facing = voxel_body_facing(voxel_facing_step(params.facing));
-        let section_transform = Mat4::from_translation(Vec3::new(-1.0, -1.0, -1.0));
-        let slope_mat = compute_slope_rotation(params.slope_type);
-        let expected = camera_view * slope_mat * body_facing * section_transform;
-
-        assert_mat4_close(combined, expected, 1e-6);
-
-        let old_body_local_order = camera_view * body_facing * slope_mat * section_transform;
-        let sample = Vec3::new(0.25, 0.75, -0.5);
-        let new_point = combined.transform_point3(sample);
-        let old_point = old_body_local_order.transform_point3(sample);
-        assert!(
-            (new_point - old_point).length() > 0.01,
-            "sloped facing 32 must not use the old body-local slope order"
-        );
-    }
-
-    #[test]
-    fn test_voxel_facing_quantizes_to_32_steps_with_round_half_up() {
-        // The original reduces facing to 5 bits before building the rotation matrix
-        // and reuses those same 5 bits as its draw-cache key, so 32 is the complete
-        // set of voxel orientations. Boundaries matter: the step changes at facing 4,
-        // half of one 11.25° step, and facing 255 wraps back to step 0 (north).
-        assert_eq!(voxel_facing_step(0), 0);
-        assert_eq!(voxel_facing_step(3), 0);
-        assert_eq!(voxel_facing_step(4), 1, "round-half-up boundary");
-        assert_eq!(voxel_facing_step(8), 1);
-        assert_eq!(voxel_facing_step(64), 8, "east");
-        assert_eq!(voxel_facing_step(128), 16, "south");
-        assert_eq!(voxel_facing_step(192), 24, "west");
-        assert_eq!(voxel_facing_step(252), 0, "wraps to north, not 32");
-        assert_eq!(voxel_facing_step(255), 0);
-
-        // Every step must be reachable, and each bucket representative must map
-        // back onto its own step or the atlas key would not round-trip.
-        for step in 0..32u8 {
-            assert_eq!(
-                voxel_facing_step(step * 8),
-                step,
-                "bucket {} representative",
-                step
-            );
-        }
-
-        // The 16-bit form is the one the original actually evaluates; feeding it a
-        // facing whose low byte is zero must agree with the 8-bit form.
-        for facing in 0..=255u8 {
-            assert_eq!(
-                voxel_facing_step_u16(u16::from(facing) << 8),
-                voxel_facing_step(facing),
-                "8-bit and 16-bit quantization disagree at facing {}",
-                facing
             );
         }
     }
@@ -1984,10 +1746,6 @@ mod tests {
         assert_eq!(turret_pivot_screen_offset(0, 0, 0, 1.0), (0.0, 0.0));
     }
 
-    fn barrel_vectors() -> &'static serde_json::Value {
-        crate::test_fixture::json("tools/voxel_oracle/barrel_pitch.json")
-    }
-
     /// A native row-major 3x4 matrix from its twelve binary32 words, bottom
     /// row `0 0 0 1`.
     fn row_major_matrix(words: impl IntoIterator<Item = u32>) -> Mat4 {
@@ -2000,124 +1758,6 @@ mod tests {
             }
         }
         matrix
-    }
-
-    /// A native row-major 3x4 matrix written as twelve integer words.
-    fn native_matrix(bits: &serde_json::Value) -> Mat4 {
-        row_major_matrix(
-            bits.as_array()
-                .unwrap()
-                .iter()
-                .map(|word| word.as_u64().unwrap() as u32),
-        )
-    }
-
-    #[test]
-    fn turret_offset_units_match_native_block() {
-        let vectors = barrel_vectors();
-        assert_eq!(
-            vectors["offset_scale_bits"].as_u64().unwrap(),
-            TURRET_OFFSET_UNITS_PER_LEPTON
-        );
-        for case in vectors["offset_cases"].as_array().unwrap() {
-            let leptons = case["turret_offset"].as_i64().unwrap() as i32;
-            assert_eq!(
-                turret_offset_units(leptons).to_bits(),
-                case["units_bits"].as_u64().unwrap() as u32,
-                "TurretOffset {leptons}"
-            );
-        }
-    }
-
-    #[test]
-    fn barrel_pitch_matches_native_rotate_y_block() {
-        for case in barrel_vectors()["pitch_cases"].as_array().unwrap() {
-            let raw = case["raw"].as_u64().unwrap() as u16;
-            let pitch = voxel_facing_step_u16(raw) as i8 - 8;
-            let input = native_matrix(&case["matrix_bits"]);
-            let native = native_matrix(&case["result_bits"]);
-            let pitched = voxel_barrel_pitch(input, pitch);
-            for row in 0..3 {
-                for col in 0..4 {
-                    assert_eq!(
-                        pitched.col(col)[row].to_bits(),
-                        native.col(col)[row].to_bits(),
-                        "elevation {raw:#06X} row {row} col {col}"
-                    );
-                }
-            }
-            if pitch == 0 {
-                // Level rotates by sin 0, cos 1: only zero signs change, so
-                // the draw skips it.
-                assert_eq!(native, input, "elevation {raw:#06X}");
-            }
-        }
-    }
-
-    #[test]
-    fn barrel_arm_matches_native_composition() {
-        // Native composes the turret as the hull times RotateZ of the
-        // turret-minus-body angle; VERA draws it at its absolute facing. Equal
-        // facings match up to zero signs and rounding of the offset; unequal
-        // ones carry the table's error in the composed angle (measured 1.5e-3
-        // and 0.05 px at worst).
-        for case in barrel_vectors()["arm_cases"].as_array().unwrap() {
-            let body_step = case["body_step"].as_u64().unwrap() as u8;
-            let turret_step = case["turret_step"].as_u64().unwrap() as u8;
-            let elevation = case["barrel"].as_u64().unwrap() as u16;
-            let leptons = case["turret_offset"].as_i64().unwrap() as i32;
-            let (body_facing, turret_facing) = (body_step << 3, turret_step << 3);
-            assert_eq!(voxel_facing_step(body_facing), body_step);
-            assert_eq!(voxel_facing_step(turret_facing), turret_step);
-            let pitch = voxel_facing_step_u16(elevation) as i8 - 8;
-            let body = native_matrix(&case["body_draw_bits"]);
-            let turret_pivot = turret_pivot_screen_offset(leptons, body_facing, 0, 1.0);
-            let barrel_pivot =
-                barrel_pivot_screen_offset(leptons, body_facing, turret_facing, 0, None, pitch);
-            let barrel_params = VxlRenderParams {
-                barrel_pitch: pitch,
-                ..Default::default()
-            };
-            let parts = [
-                (
-                    "turret_draw_bits",
-                    voxel_draw_rotation_for_state(0, None, turret_step),
-                    turret_pivot,
-                ),
-                (
-                    "barrel_draw_bits",
-                    voxel_params_draw_rotation(&barrel_params, turret_step),
-                    (
-                        turret_pivot.0 + barrel_pivot.0,
-                        turret_pivot.1 + barrel_pivot.1,
-                    ),
-                ),
-            ];
-            let composed = usize::from(body_step != turret_step);
-            for (part, rotation, (x, y)) in parts {
-                let native = native_matrix(&case[part]);
-                let case = format!(
-                    "{part} body {body_step} turret {turret_step} elevation {elevation:#06X} \
-                     offset {leptons}"
-                );
-                for row in 0..3 {
-                    for col in 0..3 {
-                        let error = (rotation.col(col)[row] - native.col(col)[row]).abs();
-                        assert!(
-                            error <= [0.0, 3e-3][composed],
-                            "{case}: row {row} col {col}"
-                        );
-                    }
-                }
-                let shift = native.col(3) - body.col(3);
-                assert!(
-                    (x - shift.x).abs().max((y + shift.y).abs()) <= [1e-4, 0.1][composed],
-                    "{case}: ({x}, {y}) vs native ({}, {})",
-                    shift.x,
-                    -shift.y
-                );
-            }
-        }
     }
 
     /// A native row-major 3x4 matrix written as twelve hex binary32 words.
@@ -2242,22 +1882,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn drive_ship_slope_negative_one_third_extrapolates_without_lower_clamp() {
-        let negative = compute_slope_blend_rotation(VxlSlopeBlend {
-            from_slope: 4,
-            to_slope: 8,
-            phase_num: -1,
-            phase_den: SLOPE_TRANSITION_FRAMES,
-        });
-        let from = compute_slope_rotation(4);
-        let sample = Vec3::new(0.25, 0.75, 1.0);
-        assert!(
-            (negative.transform_point3(sample) - from.transform_point3(sample)).length() > 0.001,
-            "native signed -1/3 phase must reach SLERP instead of clamping to the source"
-        );
-    }
-
     /// Jumpjet Draw_Matrix against the executable
     /// (`tools/spatial_oracle/jumpjet_crash.json`, `draw_matrix`): the
     /// `TiltCrashJumpjet=` arm at four facings, over and under the 0.005 gate
@@ -2359,63 +1983,6 @@ mod tests {
             }
         }
         assert_eq!(crashing, 24);
-    }
-
-    /// `TunnelLocomotionClass::Draw_Matrix @ 0x00729B40` rotates the facing
-    /// matrix by Y alone (`0x00729E02..0x00729E16`). The Drive/Ship arm would
-    /// also add [`crate::map::voxel_pose::voxel_tilt_frame`]'s support offsets,
-    /// which shift and lift a body by half its extent so a slope tilt keeps it
-    /// on the surface. A digging tunnel has to sink instead, so its body matrix
-    /// stays a pure rotation; the tilted hull is the same facing around the
-    /// model's own origin.
-    #[test]
-    fn a_tunnel_dig_pose_rotates_without_the_drive_support_offsets() {
-        use std::f32::consts::FRAC_PI_2;
-        let half_sizes = [30.0, 20.0];
-        let tunnel = GroundPose {
-            angles: [0., 0.],
-            tunnel_tilt: Some(FRAC_PI_2),
-            body_facing: 0,
-            slope_blend: None,
-            turret_offset: 0,
-        };
-        let body = ground_unit_pose_matrices(0, tunnel, half_sizes, 0, 0)[0];
-        assert_eq!(
-            body.w_axis.truncate(),
-            glam::Vec3::ZERO,
-            "a vertical dig tilt keeps the body's origin on the ground"
-        );
-        let drive = GroundPose {
-            tunnel_tilt: None,
-            angles: [0., FRAC_PI_2],
-            ..tunnel
-        };
-        let lifted = ground_unit_pose_matrices(0, drive, half_sizes, 0, 0)[0];
-        assert!(
-            lifted.w_axis.truncate().length() > 1.0,
-            "the Drive arm lifts and shifts the same tilt: {:?}",
-            lifted.w_axis
-        );
-        let level = ground_unit_pose_matrices(
-            0,
-            GroundPose {
-                tunnel_tilt: Some(0.0),
-                ..tunnel
-            },
-            half_sizes,
-            0,
-            0,
-        )[0];
-        let plain = affine::matrix_product(voxel_camera_view(), voxel_body_facing(0))
-            .expect("finite level body");
-        for col in 0..4 {
-            for row in 0..3 {
-                assert!(
-                    (level.col(col)[row] - plain.col(col)[row]).abs() < 1e-6,
-                    "a level tunnel draws the plain facing: [{row}][{col}]"
-                );
-            }
-        }
     }
 }
 

@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use winit::window::{Icon, Window, WindowAttributes};
+use winit::window::{Icon, WindowAttributes};
 
 /// Retail executables carrying the red star, in order of preference.
 const ICON_SOURCES: [&str; 2] = ["GAME.EXE", "RA2.EXE"];
@@ -108,10 +108,10 @@ impl WindowIcon {
 
     /// [`Self::apply`] and [`Self::set_dock_icon`] for a window that is already
     /// open: the VERA Icon box changes the icon at once.
-    pub(super) fn show_on(&self, window: &Window) {
+    pub(super) fn show_on(&self, window: &crate::app::state::PlatformWindow) {
         if let Some(icon) = self.icon() {
             #[cfg(windows)]
-            {
+            if let Some(window) = window.as_winit() {
                 use winit::platform::windows::WindowExtWindows;
                 window.set_taskbar_icon(Some(icon.clone()));
             }

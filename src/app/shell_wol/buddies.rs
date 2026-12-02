@@ -21,7 +21,6 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::ui::wol_lobby::{GAME_CHANNEL, WolChannel};
-use winit::window::Window;
 
 /// The statuses the find sink stores (`0xB76990`); 6 has no writer.
 pub(crate) const FIND_DISABLED: i32 = 1;
@@ -284,7 +283,7 @@ pub(super) fn remove(frontend: &mut FrontendState, name: &str) {
 /// its rows and enables Refresh again.
 pub(super) fn buddy_list_received(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
     result: Result<Vec<String>, u32>,
@@ -308,7 +307,7 @@ pub(super) fn buddy_list_received(
 /// name is located at once. False when no buddy locate is pending.
 pub(super) fn located(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
     result: &Result<WolChannel, u32>,
@@ -338,7 +337,7 @@ const LADDER_TABLE_LIMIT: usize = 2000;
 /// not ported.
 pub(super) fn ladder_received(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
     records: Vec<WolLadderRecord>,

@@ -79,7 +79,7 @@ fn capture(
 }
 
 fn present(
-    window: &winit::window::Window,
+    window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
     session: &super::session::MatchSession,

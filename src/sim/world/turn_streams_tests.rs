@@ -5,6 +5,15 @@ use super::Simulation;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::rng::{SimRng, trace_draws};
 use crate::sim::scenario_session::ScenarioGameMode;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::idle_sleep::check_idle_sleep;
+use crate::sim::world::idle_sleep::idle_sleep_counts;
+use crate::sim::world::idle_sleep::sleep_idle_objects;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_object_admission::set_logic_order_for_test;
+use crate::sim::world::turn_streams::separate_turn_streams;
 use std::collections::BTreeMap;
 
 /// A skirmish of two human houses, each with a power plant, and `count`
@@ -18,8 +27,8 @@ fn standing_gis(rules: &RuleSet, count: u16, streams: bool) -> Simulation {
         .get_mut(&russians)
         .expect("the arena's computer house")
         .set_is_human_for_test(true);
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     sim.session_mut_for_test()
         .set_game_mode(ScenarioGameMode::Skirmish);
     // A house left without buildings loses on the first frame.
@@ -31,12 +40,12 @@ fn standing_gis(rules: &RuleSet, count: u16, streams: bool) -> Simulation {
         sim.spawn_object("E1", "Americans", 8 + 3 * n, 16, 0, rules)
             .expect("a GI spawns");
     }
-    sim.separate_turn_streams(streams);
+    separate_turn_streams(&mut sim.turn_streams, streams);
     sim
 }
 
 fn frame(sim: &mut Simulation, rules: &RuleSet) {
-    let commands = sim.take_due_commands();
+    let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
     sim.advance_app_frame(
         &commands,
         rules,
@@ -65,6 +74,9 @@ fn table_draws(before: &SimRng, after: &SimRng) -> usize {
 /// its own object's stream, the same values on the same frames with the
 /// Logic vector reversed; and idle sleep's check, which compares the stream
 /// as a sleeper's turn begins and ends, still finds those turns draw nothing.
+/// The check hashes the whole world twice a turn, so only the forward run
+/// with streams makes it; every run sleeps, and the reversed one must match
+/// the checked one draw for draw.
 #[test]
 fn turns_draw_their_own_streams_in_any_logic_order() {
     let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
@@ -76,10 +88,17 @@ fn turns_draw_their_own_streams_in_any_logic_order() {
         if reversed {
             let mut order = sim.logic_order().to_vec();
             order.reverse();
-            sim.set_logic_order_for_test(order);
+            set_logic_order_for_test(
+                &mut sim.substrate,
+                &mut sim.terrain_objects,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                sim.map.smudge_grid.as_ref(),
+                order,
+            );
         }
-        sim.sleep_idle_objects(true);
-        sim.check_idle_sleep(true);
+        sleep_idle_objects(&mut sim.substrate.entities, &mut sim.idle_sleep, true);
+        check_idle_sleep(&mut sim.idle_sleep, streams && !reversed);
         let mut by_object = BTreeMap::<u64, Vec<(u32, u64)>>::new();
         for n in 0..200 {
             let at = sim.session.binary_frame();
@@ -121,8 +140,8 @@ fn turns_draw_their_own_streams_in_any_logic_order() {
                 by_object.entry(object).or_default().push((at, value));
             }
         }
-        let (_, checked) = sim.idle_sleep_counts();
-        assert!(checked > 50, "{checked} sleeping turns were checked");
+        let (_, slept) = idle_sleep_counts(&sim.substrate.entities, &sim.idle_sleep);
+        assert!(slept > 50, "{slept} turns were slept or checked");
         by_object
     };
     let forward = run(true, false);

@@ -7,6 +7,7 @@
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::sim::components::DriveCoord;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::world::Simulation;
 
@@ -97,56 +98,64 @@ pub(super) fn navigation_coordinate(
     }
 }
 
+/// `FootClass::ShouldBeOnBridge @ 0x004DDC40` with false: in a Tube the
+/// Location itself, otherwise the navigation coordinate (vt+0x4C)
+/// against the Location ([`super::ground_pose::navigation_should_be_on_bridge`]).
+pub(crate) fn foot_should_be_on_bridge(
+    entities: &EntityStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+) -> Result<bool, String> {
+    let entity = entities.get(id).ok_or("Foot bridge owner disappeared")?;
+    let terrain = resolved_terrain.ok_or("ShouldBeOnBridge requires map cells")?;
+    let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+    let current = super::ground_pose::position_world_coord(&entity.position);
+    let in_tube = entity.active_tube().is_some();
+    let navigation = if in_tube {
+        current
+    } else {
+        foot_navigation_coordinate(entities, resolved_terrain, id)?
+    };
+    super::ground_pose::navigation_should_be_on_bridge(
+        &cells,
+        navigation,
+        current,
+        entity.on_bridge(),
+        in_tube,
+    )
+}
+
 impl Simulation {
-    /// `FootClass::ShouldBeOnBridge @ 0x004DDC40` with false: in a Tube the
-    /// Location itself, otherwise the navigation coordinate (vt+0x4C)
-    /// against the Location ([`super::ground_pose::navigation_should_be_on_bridge`]).
-    pub(crate) fn foot_should_be_on_bridge(&self, id: u64) -> Result<bool, String> {
-        let entity = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("Foot bridge owner disappeared")?;
-        let terrain = self
-            .resolved_terrain
-            .as_ref()
-            .ok_or("ShouldBeOnBridge requires map cells")?;
-        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-        let current = super::ground_pose::position_world_coord(&entity.position);
-        let in_tube = entity.active_tube().is_some();
-        let navigation = if in_tube {
-            current
-        } else {
-            self.foot_navigation_coordinate(id)?
-        };
-        super::ground_pose::navigation_should_be_on_bridge(
-            &cells,
-            navigation,
-            current,
-            entity.on_bridge(),
-            in_tube,
+    pub fn foot_navigation_coordinate(&self, id: u64) -> Result<DriveCoord, String> {
+        foot_navigation_coordinate(
+            &self.substrate.entities,
+            self.map.resolved_terrain.as_ref(),
+            id,
         )
     }
+}
 
-    pub fn foot_navigation_coordinate(&self, id: u64) -> Result<DriveCoord, String> {
-        let entity = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("Foot coordinate owner disappeared")?;
-        navigation_coordinate(entity, self.resolved_terrain.as_ref())
-    }
+pub fn foot_navigation_coordinate(
+    entities: &EntityStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+) -> Result<DriveCoord, String> {
+    let entity = entities
+        .get(id)
+        .ok_or("Foot coordinate owner disappeared")?;
+    navigation_coordinate(entity, terrain)
+}
 
-    /// The object's own coordinate ([`current_coordinate`]), altitude
-    /// included.
-    pub(crate) fn foot_current_coordinate(&self, id: u64) -> Result<DriveCoord, String> {
-        let entity = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("Foot coordinate owner disappeared")?;
-        Ok(current_coordinate(entity))
-    }
+/// The object's own coordinate ([`current_coordinate`]), altitude
+/// included.
+pub(crate) fn foot_current_coordinate(
+    entities: &EntityStore,
+    id: u64,
+) -> Result<DriveCoord, String> {
+    let entity = entities
+        .get(id)
+        .ok_or("Foot coordinate owner disappeared")?;
+    Ok(current_coordinate(entity))
 }
 
 #[cfg(all(test, tests_sim_movement))]

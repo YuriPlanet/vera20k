@@ -6,11 +6,19 @@ use super::{FrameEffects, Simulation, TickLane};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::combat::combat_weapon::WeaponSlot;
+use crate::sim::combat::parasite::parasite_can_infect;
 use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::world::command_schedule::queue_command;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_rule_animation_lists;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use crate::util::fixed_math::SimFixed;
 
 fn ordinary_frame(sim: &mut Simulation, rules: &RuleSet) -> Vec<super::SimFireEvent> {
-    let commands = sim.take_due_commands();
+    let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
     let output = sim
         .advance_app_frame(
             &commands,
@@ -74,9 +82,14 @@ impl DroneScene {
                 serde_json::from_value(input["lighting"]["normal_profile"].clone()).unwrap(),
             );
         }
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
-        sim.resolve_rule_animation_lists(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+        resolve_rule_animation_lists(
+            &mut sim.interner,
+            &mut sim.bridge_explosions,
+            &mut sim.metallic_debris,
+            &rules,
+        );
         let mut actors = Vec::new();
         for (index, (name, house, cell)) in [
             ("DRON", "Americans", (24, 24)),
@@ -127,14 +140,22 @@ impl DroneScene {
         sim.fog.mark_visible_for_owner(owner, 25, 24);
         sim.fog.mark_visible_for_owner(opponent, 24, 24);
         if native.is_none() {
-            sim.queue_command(CommandEnvelope::new(
-                owner,
-                1,
-                Command::Attack {
-                    attacker_id: drone,
-                    target_id: tank,
-                },
-            ));
+            queue_command(
+                &sim.session,
+                &mut sim.pending_commands,
+                &sim.local_commands,
+                &sim.dispatch_reserved_slots,
+                &mut sim.frame_command_admissions,
+                *sim.replaying_recorded_commands,
+                CommandEnvelope::new(
+                    owner,
+                    1,
+                    Command::Attack {
+                        attacker_id: drone,
+                        target_id: tank,
+                    },
+                ),
+            );
         }
 
         Some(Self {
@@ -572,13 +593,31 @@ fn stock_terror_drone_internal_restore_keeps_rock_and_restarts_its_bite_timer() 
     *loaded.main_rng = (*scene.sim.main_rng).clone();
     *loaded.mapgen_rng = (*scene.sim.mapgen_rng).clone();
     loaded.restore_after_snapshot_load().unwrap();
-    loaded.rebuild_caches_after_load(
-        (*scene.sim.resolved_terrain).clone().unwrap(),
+    rebuild_caches_after_load(
+        &mut loaded.interner,
+        &loaded.terrain_objects,
+        &mut loaded.map.resolved_terrain,
+        &loaded.map.shared_cell_dummy,
+        &mut loaded.bridge_explosions,
+        &mut loaded.metallic_debris,
+        &mut loaded.terrain_speed_config,
+        (*scene.sim.map.resolved_terrain).clone().unwrap(),
         (*scene.sim.terrain_speed_config).clone(),
         &scene.rules,
     );
-    loaded.resolve_type_handles(&scene.rules);
-    assert!(loaded.rebuild_dynamic_navigation(&scene.rules));
+    resolve_type_handles(&mut loaded.interner, &mut loaded.rule_handles, &scene.rules);
+    assert!(rebuild_dynamic_navigation(
+        loaded.playfield_bounds(),
+        &loaded.substrate.entities,
+        &loaded.interner,
+        &mut loaded.map.zone_grid,
+        &mut loaded.map.path_grid,
+        &mut loaded.map.structure_navigation_cells,
+        loaded.map.resolved_terrain.as_ref(),
+        loaded.map.bridge_state.as_ref(),
+        loaded.map.overlay_grid.as_ref(),
+        &scene.rules
+    ));
     scene.sim = loaded;
     assert_eq!(scene.rates(), rates);
     assert_eq!(scene.angles(), angles);
@@ -874,11 +913,14 @@ fn stock_drone_monotonic_bites_match_native_state_rng_spark_births_and_flh() {
             &initial["attach_entry"][index],
         );
     }
-    assert!(
-        scene
-            .sim
-            .parasite_can_infect(scene.drone, Some(scene.tank), &scene.rules)
-    );
+    assert!(parasite_can_infect(
+        &scene.sim.substrate.entities,
+        &scene.sim.interner,
+        scene.sim.map.resolved_terrain.as_ref(),
+        scene.drone,
+        Some(scene.tank),
+        &scene.rules
+    ));
     scene.sim.parasite_attach(
         scene.drone,
         Some(scene.tank),
@@ -1006,7 +1048,11 @@ fn stock_drone_monotonic_bites_match_native_state_rng_spark_births_and_flh() {
             }
             let target = scene.sim.substrate.entities.get(scene.tank).unwrap();
             let flh = crate::sim::combat::fire_coord::fire_coordinate(
-                &scene.sim,
+                &scene.sim.substrate.entities,
+                &scene.sim.interner,
+                &scene.sim.terrain_objects,
+                scene.sim.map.resolved_terrain.as_ref(),
+                scene.sim.session.binary_frame(),
                 &scene.rules,
                 &crate::sim::combat::fire_coord::FireSource::of_entity(target),
                 scene.rules.object("MTNK").unwrap(),

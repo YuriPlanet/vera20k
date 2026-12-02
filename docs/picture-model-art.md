@@ -176,6 +176,22 @@ images in a `.glb` model stay PNG only.
   operations APNG tools write; the engine composites them.
 - Straight RGBA. A pixel at least half covered is drawn.
 
+### Pictures a game folder declares
+
+A picture pack, such as miniHD, declares its pictures in the game folder's
+`artmd.ini` and leaves out the SHPs they replace. A mod that brings its own
+`artmd.ini`, written for the original SHPs, and RA2 Mode, which reads RA2's
+art, would then draw nothing for those sections. So, when the game's art is
+not the game folder's own `artmd.ini`, every art section that declares no
+`Picture=` and whose SHP is found in neither the mod nor the game folder (the
+names its load tries: `Image=` or the section name, with `Theater=`,
+`NewTheater=` and the generic `G` retry) takes the `Picture=` and
+`PictureSize=` that the game folder's art root, then its `artmd.ini`, declare
+for the same section, when that picture is found. A section only the game folder's art has comes in with
+only those keys, so the simulation never finds it. A mod that ships an SHP, or
+declares its own picture, keeps it. The startup log names how many sections
+took a game folder's picture (`ArtRegistry::adopt_game_folder_pictures`).
+
 ### Mask: `NAME.mask.png`
 
 Beside the picture (same folder or archive), same size and frame count. Red at

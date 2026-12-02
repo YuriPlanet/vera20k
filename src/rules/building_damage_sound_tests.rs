@@ -10,6 +10,7 @@ use crate::rules::sound_ini::SoundRegistry;
 use std::sync::Arc;
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn damage_sound_global_reference_retention_matches_whole_native_reader_passes() {
     let Some((root, art)) = crate::rules::retail_ini_fixture::retail_rules_and_art() else {
         return;

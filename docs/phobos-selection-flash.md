@@ -1,7 +1,7 @@
 # Optional Phobos selection flash
 
-Build with `--features phobos` to flash a unit briefly when the local player
-selects it.
+This Phobos feature is not ported yet, so no build has it. Once ported, it will
+flash a unit briefly when the local player selects it.
 
 ```ini
 [AudioVisual]                  ; rulesmd.ini

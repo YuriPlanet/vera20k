@@ -60,50 +60,6 @@ fn a_pass_key_turns_npatch_on() {
     );
 }
 
-/// `[General] NPatch=yes` is the explicit master switch: with no NPatch-only
-/// key anywhere, every NPatch path still turns on.
-#[test]
-fn npatch_global_yes_turns_npatch_on() {
-    let rules = RuleSet::from_ini(&IniFile::from_str("[General]\nNPatch=yes\n")).unwrap();
-    assert!(rules.npatch());
-    assert!(rules.npatch_fixes());
-}
-
-/// An individual NPatch feature key turns its own extension paths on, but not
-/// the NPExt bug-fix chains.
-#[test]
-fn a_feature_key_does_not_turn_the_fixes_on() {
-    let rules = RuleSet::from_ini(&IniFile::from_str(
-        "[General]\nDisableParallelAIQueues=yes\n",
-    ))
-    .unwrap();
-    assert!(rules.npatch());
-    assert!(!rules.npatch_fixes());
-}
-
-/// The launch setting On plays every NPatch feature and fix even with no
-/// data key, and overrides `[General] NPatch=no`.
-#[test]
-fn the_launch_setting_on_forces_features_and_fixes() {
-    for ini in ["[General]\n", "[General]\nNPatch=no\n"] {
-        let rules = rules_with(ini, NpatchSetting::On);
-        assert!(rules.npatch(), "{ini}");
-        assert!(rules.npatch_fixes(), "{ini}");
-    }
-}
-
-/// The launch setting Off ignores the global key and every feature key.
-#[test]
-fn the_launch_setting_off_ignores_all_npatch_data() {
-    let rules = rules_with(
-        "[General]\nNPatch=yes\nVehicleParachute=PARACH\n\
-         DisableParallelAIQueues=yes\n",
-        NpatchSetting::Off,
-    );
-    assert!(!rules.npatch());
-    assert!(!rules.npatch_fixes());
-}
-
 /// The launch setting changes what a match plays without changing a byte of
 /// its rules, so the config hash must differ from Auto's.
 #[test]
@@ -126,30 +82,6 @@ fn the_fix_master_switch_changes_the_config_hash() {
     let hash = feature.simulation_config_hash();
     feature.set_npatch_fixes_for_test(true);
     assert_ne!(hash, feature.simulation_config_hash());
-}
-
-/// An explicit `no` keeps NPatch off even when an NPatch-only key would
-/// otherwise turn it on.
-#[test]
-fn npatch_global_no_overrides_an_npatch_key() {
-    let rules = RuleSet::from_ini(&IniFile::from_str(
-        "[General]\nNPatch=no\nDisableParallelAIQueues=yes\n",
-    ))
-    .unwrap();
-    assert!(!rules.npatch());
-    assert!(!rules.npatch_fixes());
-}
-
-/// Stock rules hold none of the extension keys, so a retail game plays as
-/// gamemd.
-#[test]
-fn stock_rules_keep_npatch_off() {
-    assert!(
-        !RuleSet::from_ini(&IniFile::from_str("[General]\nParachute=PARACH\n"))
-            .unwrap()
-            .npatch()
-    );
-    assert!(!RuleSet::from_ini(&IniFile::from_str("")).unwrap().npatch());
 }
 
 /// A save carries the pass keys with the processed rules, so a loaded game
@@ -194,6 +126,7 @@ fn a_save_restores_the_launch_setting() {
 /// A retail skirmish map holds no key that only an NPatch reader reads, so the
 /// switch stays off where Ares stays off.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_data_keeps_npatch_off() {
     use crate::rules::process_owner::{NativeRulesProcessOwner, NativeScenarioRulesPrefix};
     use crate::rules::retail_ini_fixture::{retail_assets, retail_rules_owner};

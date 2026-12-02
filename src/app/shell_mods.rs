@@ -32,7 +32,6 @@ use crate::ui::movies_credits_shell::{
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::modal::ShellBox;
 use crate::util::config::GameConfig;
-use winit::window::Window;
 
 impl App {
     fn installed_mods(game_config: Option<&GameConfig>) -> Vec<crate::app::mods::Listed> {
@@ -126,7 +125,7 @@ impl App {
     /// new instance builds with the row in use selected and in view (a hover
     /// target for status help, never a button press); the layout.
     fn mods_sync(gpu: &GpuContext, frontend: &mut FrontendState) -> ModsLayout {
-        let layout = mods_layout(gpu);
+        let layout = mods_layout(gpu, frontend.wide_menus);
         let mods = &frontend.mods;
         let in_use = mods.page.as_ref().map(|rows| {
             let selected = rows.iter().position(|row| mods.in_use(row));
@@ -367,7 +366,7 @@ impl App {
     /// Android: what a Mods page action came to, with OK, over the page.
     #[cfg(target_os = "android")]
     fn mods_notice(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -392,7 +391,7 @@ impl App {
     /// Android: Delete Mod asks first, over the page.
     #[cfg(target_os = "android")]
     fn ask_delete_picked_mod(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -474,7 +473,7 @@ impl App {
     /// Android: Export Mod asks whether to pack a ZIP or copy the folder.
     #[cfg(target_os = "android")]
     fn ask_export_picked_mod(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -505,7 +504,7 @@ impl App {
     /// Android: the Export Mod box's answer: ZIP, a folder copy or cancel.
     #[cfg(target_os = "android")]
     pub(crate) fn answer_mod_export(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -594,7 +593,7 @@ impl App {
 
     /// One of the page's boxes, in place of the one before it.
     fn open_mods_box(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -621,7 +620,7 @@ impl App {
 
     /// What Check Files found, or what came of writing the list, with OK.
     fn open_mod_files_found(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -645,7 +644,7 @@ impl App {
 
     /// Says where `folder` is, where no file manager starts.
     fn show_folder_is_here(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -721,7 +720,7 @@ impl App {
     /// write the folder's files as the mod's list. Returns when to look
     /// again.
     pub(super) fn poll_mod_files(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -819,7 +818,7 @@ impl App {
     /// stops the reading; the offer's first button writes the folder's files
     /// as the mod's list, and says what came of it.
     pub(super) fn answer_mod_files(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -1029,7 +1028,7 @@ impl App {
         target_os = "android"
     ))]
     fn ask_add_or_append(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -1223,7 +1222,7 @@ impl App {
         let Some(atlas) = frontend.skirmish_shell_chrome.as_ref() else {
             return;
         };
-        let scale = mods_layout(&renderer.gpu).page.scale;
+        let scale = mods_layout(&renderer.gpu, frontend.wide_menus).page.scale;
         let parts = Self::name_dialog_parts(&renderer.gpu, frontend);
         let mut sprites = Vec::new();
         if let Some(art) = atlas.ra2_dialog_background {
@@ -1368,7 +1367,7 @@ impl App {
     /// New Mod's box: Open Folder shows the new mod's folder, or says where it
     /// is when no file manager starts.
     pub(super) fn answer_mod_made(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,

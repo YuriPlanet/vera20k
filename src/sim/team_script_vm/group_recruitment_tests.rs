@@ -10,6 +10,9 @@ use crate::rules::rule_policy::RulePolicy;
 use crate::rules::team_ai_ini::TeamAiIniRegistry;
 use crate::sim::campaign_carry_over::CampaignCarryOver;
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::trigger_runtime::install_team_ai_registry;
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
 #[test]
@@ -36,7 +39,7 @@ fn sov07_discovery_recruits_the_nine_authored_group_members_after_reload() {
         crate::map::houses::parse_house_roster(&map.ini, &rules.color_schemes, Some(&rules));
     let mut sim = Simulation::with_seed(0x6EAA90);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session
         .initialize_campaign_startup(1, 7, None, 0, CampaignCarryOver::CLEARED, None)
@@ -52,8 +55,22 @@ fn sov07_discovery_recruits_the_nine_authored_group_members_after_reload() {
         &mut sim.houses,
         &map.ini,
     );
-    sim.install_team_ai_registry(&teams, &rules);
-    sim.initialize_trigger_definitions(&map, &teams, None, None, None);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &teams,
+        &rules,
+    );
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &map,
+        &teams,
+        None,
+        None,
+        None,
+    );
     // The arena exercises the attached discovery Tag. Its nine original
     // MapEntity records retain health, missions, recruitment bytes and Group;
     // only their coordinates are clustered to bound formation and movement.

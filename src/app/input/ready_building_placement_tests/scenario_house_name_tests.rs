@@ -10,6 +10,7 @@ use crate::headless_scenario::{battle_session, load_session};
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition};
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn authored_computer_barracks_is_captured_and_delivers_paid_e2() {
     let Some((root, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;

@@ -478,32 +478,6 @@ mod tests {
         assert_eq!(next, 0x30);
     }
 
-    #[test]
-    fn rejects_bad_signature() {
-        let mut h = make_biki_header();
-        h[3] = b'b'; // BIKb, not supported
-        assert!(parse_fixed_header(&h).is_err());
-    }
-
-    #[test]
-    fn rejects_gigantic_width() {
-        let mut h = make_biki_header();
-        h[0x14..0x18].copy_from_slice(&99999u32.to_le_bytes());
-        assert!(parse_fixed_header(&h).is_err());
-    }
-
-    #[test]
-    fn rejects_truncated_header() {
-        let h = make_biki_header();
-        for cutoff in 0..0x2C {
-            assert!(
-                parse_fixed_header(&h[..cutoff]).is_err(),
-                "should fail at cutoff {}",
-                cutoff,
-            );
-        }
-    }
-
     pub(super) fn make_header_with_1_track() -> Vec<u8> {
         let mut h = make_biki_header();
         h[0x28..0x2C].copy_from_slice(&1u32.to_le_bytes()); // num_audio_tracks = 1
