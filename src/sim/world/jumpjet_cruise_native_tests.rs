@@ -25,16 +25,19 @@ use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::house_state::HouseState;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId};
+use crate::sim::movement::air_movement::AirMovementTickStats;
 use crate::sim::movement::facing_class::FacingClass;
 use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::movement::jumpjet_movement::jumpjet_flight;
 use crate::sim::movement::jumpjet_movement::jumpjet_move_to;
+use crate::sim::movement::jumpjet_movement::reinstall_jumpjet_runtime;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::timer::CdTimer;
+use crate::sim::world::FrameAdvanceError;
 use crate::sim::world::Simulation;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
@@ -738,6 +741,29 @@ fn assert_world_boundary(
     }
 }
 
+/// Process54AEC0 as the air movement visit runs it
+/// (`Simulation::tick_air_movement_with_cell_lists_one`): the admission's
+/// working copy, [`super::cruise_process`], then the copy back, on an error
+/// too. `None` when the admission refuses.
+fn cruise_process_visit(
+    sim: &mut Simulation,
+    id: u64,
+    rules: &RuleSet,
+) -> Result<Option<AirMovementTickStats>, FrameAdvanceError> {
+    let Some(mut runtime) = sim.jumpjet_cruise_runtime(id) else {
+        return Ok(None);
+    };
+    let stats = super::cruise_process(
+        sim,
+        &mut runtime,
+        id,
+        rules,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    reinstall_jumpjet_runtime(&mut sim.substrate.entities, id, runtime);
+    stats.map(Some)
+}
+
 /// Replay the caller selected by the native fixture. Supplemental writes are
 /// declared inputs between calls, never inferred from the following state.
 fn execute_step(
@@ -853,13 +879,7 @@ fn execute_step(
             .unwrap();
         }
         process if process.starts_with("process_") => {
-            sim.tick_jumpjet_cruise_one(
-                actor,
-                rules,
-                &mut crate::sim::world::FrameEffects::default(),
-            )
-            .unwrap()
-            .unwrap();
+            cruise_process_visit(sim, actor, rules).unwrap().unwrap();
         }
         unknown => panic!("unrepresented native command {unknown}"),
     }
@@ -925,13 +945,9 @@ fn stock_shad_state1_scatter_publishes_before_following_translate() {
             );
         } else {
             assert!(
-                sim.tick_jumpjet_cruise_one(
-                    id,
-                    &retail.rules,
-                    &mut crate::sim::world::FrameEffects::default(),
-                )
-                .unwrap()
-                .is_some()
+                cruise_process_visit(&mut sim, id, &retail.rules)
+                    .unwrap()
+                    .is_some()
             );
         }
         assert_motion_boundary(&sim, id, control, after);

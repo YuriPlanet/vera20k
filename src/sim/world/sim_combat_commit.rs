@@ -218,13 +218,47 @@ impl Simulation {
                         )
                     });
                 self.uninit_with_context(stable_id, uninit_context.reborrow());
-                if let Some((type_id, origin)) = destroyed_building {
-                    self.building_after_destruction(
+                // AfterDestruction's rubble arm, then its crate tail.
+                if let Some((type_id, origin)) = destroyed_building
+                    && let Some(after) =
+                        self.building_after_destruction(rules, uninit_context.registry(), type_id)
+                {
+                    if let Some(foundation) = after.rubble {
+                        self.leave_building_rubble(
+                            rules,
+                            after.registry,
+                            type_id,
+                            foundation,
+                            origin,
+                            uninit_context.effects(),
+                        );
+                    }
+                    super::building_after_destruction::place_crate_beneath(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &mut self.terrain_objects,
+                        &self.ore_growth_config,
+                        &mut self.ore_growth_state,
+                        &self.session,
+                        &self.debug_tools,
+                        &mut self.object_placement_scope,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                        &mut self.load_objects,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &mut self.lighting_sources,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &self.houses,
+                        &mut self.map,
+                        &mut self.dirty_cells,
+                        &mut self.alpha_shapes,
                         rules,
-                        uninit_context.registry(),
-                        type_id,
+                        &after,
                         origin,
-                        uninit_context.effects(),
                     );
                 }
             }

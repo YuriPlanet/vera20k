@@ -1064,7 +1064,14 @@ impl Simulation {
                         .substrate
                         .set_manager_state(master, ManagerState::Ready, now),
                     Some(cell) => {
-                        self.send_slave_master(master, cell, rules, frame_effects);
+                        let routed = self.set_unit_destination(
+                            master,
+                            crate::sim::components::NavTargetRef::cell(cell.0, cell.1),
+                            rules,
+                            true,
+                            frame_effects,
+                        );
+                        self.send_slave_master(master, cell, routed);
                         self.substrate.set_manager_state(
                             master,
                             ManagerState::Travelling,
@@ -1080,15 +1087,16 @@ impl Simulation {
                 if !unit {
                     self.substrate
                         .set_manager_state(master, ManagerState::Ready, now);
-                } else if !driving
-                    && !self.slave_master_deploys(master, rules, registry, frame_effects)
-                {
-                    self.substrate
-                        .set_manager_state(master, ManagerState::Deploying, i32::MAX);
-                    if self.substrate.slave_manager(master).is_some() {
-                        self.substrate.update_slave_manager(master, |manager| {
-                            manager.ai_timer.start(now, 30)
-                        });
+                } else if !driving {
+                    self.presume_master_deployed(master);
+                    if !self.deploy_mcv(master, rules, registry, frame_effects) {
+                        self.substrate
+                            .set_manager_state(master, ManagerState::Deploying, i32::MAX);
+                        if self.substrate.slave_manager(master).is_some() {
+                            self.substrate.update_slave_manager(master, |manager| {
+                                manager.ai_timer.start(now, 30)
+                            });
+                        }
                     }
                 }
             }
@@ -1098,9 +1106,12 @@ impl Simulation {
                 if !unit {
                     self.substrate
                         .set_manager_state(master, ManagerState::Ready, now);
-                } else if !self.slave_master_deploys(master, rules, registry, frame_effects) {
-                    self.substrate
-                        .set_manager_state(master, ManagerState::Scanning, i32::MAX);
+                } else {
+                    self.presume_master_deployed(master);
+                    if !self.deploy_mcv(master, rules, registry, frame_effects) {
+                        self.substrate
+                            .set_manager_state(master, ManagerState::Scanning, i32::MAX);
+                    }
                 }
             }
             ManagerState::Deployed => {
@@ -1252,23 +1263,17 @@ impl Simulation {
         Ok(())
     }
 
-    /// `UnitClass::Deploy` (`deploy_mcv`) from states 2 and 3, which write
-    /// state 4 (frame MAX) to the manager when it answers yes
+    /// States 2 and 3's write of state 4 (frame MAX) ahead of
+    /// `UnitClass::Deploy` (`deploy_mcv`), which the caller runs right after.
+    /// Natively they write it to the manager when Deploy answers yes
     /// (`0x006AFF02`, `0x006AFF7A`). A deploy that converts moves the manager
     /// to the refinery during the call (0x00739956), and native writes the
     /// same manager afterwards; VERA's manager travels with the conversion,
     /// so state 4 is written first and a refusal overwrites it. The
     /// hand-off inside acts only on state 0, so it sees no difference.
-    fn slave_master_deploys(
-        &mut self,
-        master: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    fn presume_master_deployed(&mut self, master: u64) {
         self.substrate
             .set_manager_state(master, ManagerState::Deployed, i32::MAX);
-        self.deploy_mcv(master, rules, registry, frame_effects)
     }
 }
 
@@ -1389,22 +1394,12 @@ fn relocate_refinery(
 }
 
 impl Simulation {
-    /// The Slave Miner's class setter (`vt+0x480(cell, 1)`, the Unit setter
-    /// `0x00741970`) then `Queue_Mission(Move, 0)`.
-    fn send_slave_master(
-        &mut self,
-        master: u64,
-        cell: (u16, u16),
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        if !self.set_unit_destination(
-            master,
-            crate::sim::components::NavTargetRef::cell(cell.0, cell.1),
-            rules,
-            true,
-            frame_effects,
-        ) {
+    /// `Queue_Mission(Move, 0)` after the Slave Miner's class setter
+    /// (`vt+0x480(cell, 1)`, the Unit setter `0x00741970`), which the caller
+    /// runs right before (`set_unit_destination` to `cell`, clearing the
+    /// queue); `routed` is its answer.
+    fn send_slave_master(&mut self, master: u64, cell: (u16, u16), routed: bool) {
+        if !routed {
             log::debug!("slave master {master} has no Unit setter for {cell:?}");
         }
         self.substrate
@@ -1685,7 +1680,14 @@ impl Simulation {
                     self.substrate
                         .set_manager_state(master, ManagerState::PackingUp, i32::MAX);
                 } else {
-                    self.send_slave_master(master, cell, rules, frame_effects);
+                    let routed = self.set_unit_destination(
+                        master,
+                        crate::sim::components::NavTargetRef::cell(cell.0, cell.1),
+                        rules,
+                        true,
+                        frame_effects,
+                    );
+                    self.send_slave_master(master, cell, routed);
                     self.substrate
                         .set_manager_state(master, ManagerState::Travelling, i32::MAX);
                 }

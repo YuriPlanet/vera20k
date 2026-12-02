@@ -18,6 +18,7 @@ use std::collections::BTreeSet;
 mod damage_dispatch;
 pub(crate) use damage_dispatch::BridgeDamageDrivers;
 pub(super) use damage_dispatch::PendingBridgeCells;
+pub(super) use damage_dispatch::dispatch_event;
 use damage_dispatch::{LiveCells, PendingBridgeCell};
 
 #[path = "bridge_moving_collapse.rs"]
@@ -129,8 +130,8 @@ pub fn apply_bridge_damage_events(
 /// rest of Apply_area_damage reads the cells. The notes apply in order, so
 /// each event's callbacks finish before another event can enter the live
 /// body driver: otherwise its immediate fallout would overtake an earlier
-/// event's still-pending direct/head fallout. A collapse tells the frame's
-/// end ([`apply_bridge_damage_note`]).
+/// event's still-pending direct/head fallout. A collapse ([`dispatch_event`]
+/// answers it) tells the frame's end.
 ///
 /// [`CallFollowUp::BridgeDamage`]: crate::sim::world::CallFollowUp::BridgeDamage
 pub(crate) fn apply_bridge_damage_events_with_overlay_registry(
@@ -140,22 +141,6 @@ pub(crate) fn apply_bridge_damage_events_with_overlay_registry(
 ) {
     for event in events {
         apply_one_bridge_damage_event(call_follow_ups, map, event);
-    }
-}
-
-/// One event's bridge blocks, which [`CallFollowUp::BridgeDamage`] left: a
-/// collapse tells the frame's end to rebuild the bridge projection.
-///
-/// [`CallFollowUp::BridgeDamage`]: crate::sim::world::CallFollowUp::BridgeDamage
-pub(super) fn apply_bridge_damage_note(
-    sim: &mut Simulation,
-    event: &BridgeDamageEvent,
-    strength: i32,
-    rules: &RuleSet,
-    frame_effects: &mut FrameEffects<'_>,
-) {
-    if damage_dispatch::dispatch_event(sim, event, strength, rules, frame_effects) {
-        sim.navigation_requests.bridge_changed();
     }
 }
 
@@ -262,8 +247,8 @@ pub(crate) fn dispatch_bridge_collapse_from_hut(
 ///
 /// A bridge cell that collapsed, or a fallback that found an anchor (after
 /// which native always rebuilds zones), tells the frame's end to rebuild
-/// the bridge projection, as [`apply_bridge_damage_note`] does: the native
-/// callers read no result. Returns whether it did.
+/// the bridge projection, as an area damage collapse ([`dispatch_event`])
+/// does: the native callers read no result. Returns whether it did.
 ///
 /// Caller ensures the hut itself is not damaged — the hut survives the
 /// collapse, mirroring the original game's `BridgeRepairHut` death branch.
@@ -313,7 +298,17 @@ pub(crate) fn dispatch_bridge_collapse_from_hut_with_overlay_registry(
         run_hut_fallback(&mut host, family, hut_center)
     };
     let collapsed = host.collapsed;
-    let changed = finish_hut_fallback(sim, rules, fallback, frame_effects) || collapsed;
+    // The fallback's rim refresh precedes its zone rebuild.
+    let rim_collapsed = fallback.rim_cell.is_some_and(|ramp| {
+        live_publication::update_adjacent_bridges(
+            sim,
+            rules,
+            ramp,
+            HutBridgeFamily::High,
+            frame_effects,
+        )
+    });
+    let changed = finish_hut_fallback(sim, rules, fallback, rim_collapsed) || collapsed;
     if changed {
         sim.navigation_requests.bridge_changed();
     }
@@ -408,24 +403,18 @@ fn canonicalize_hut_destroy_seed(
     }
 }
 
-/// The CABHUT fallback's own cascade after its damage retries: the ramp's
-/// rim refresh through the concrete 576770 (0x005745B4, 0x005751D0) and the
-/// unconditional 56C510 (0x005745CC). Returns whether it asked for either.
+/// The end of the CABHUT fallback's own cascade after its damage retries:
+/// the unconditional 56C510 (0x005745CC). Its caller first runs the ramp's
+/// rim refresh through the concrete 576770 (0x005745B4, 0x005751D0,
+/// [`live_publication::update_adjacent_bridges`]) and passes whether that
+/// collapsed a cell as `rim_collapsed`. Returns whether the fallback asked
+/// for either.
 fn finish_hut_fallback(
     sim: &mut Simulation,
     rules: &RuleSet,
     extra: HutFallbackExecution,
-    frame_effects: &mut FrameEffects<'_>,
+    rim_collapsed: bool,
 ) -> bool {
-    let rim_collapsed = extra.rim_cell.is_some_and(|ramp| {
-        live_publication::update_adjacent_bridges(
-            sim,
-            rules,
-            ramp,
-            HutBridgeFamily::High,
-            frame_effects,
-        )
-    });
     if extra.zones_dirty {
         publish_bridge_navigation(
             sim.playfield_bounds(),
@@ -528,7 +517,9 @@ fn bridge_overlay_at(
 ///    tile base (0x00574551), call ApplyDamageToCell up to three times on the
 ///    cell one step back toward the ramp. Leaving the rectangle skips this.
 /// 4. UpdateAdjacentBridges_High (576770) at the ramp (0x005745B4), then the
-///    zone rebuild (0x005745CC), both in [`finish_bridge_damage`].
+///    zone rebuild (0x005745CC): the caller runs both after this returns, the
+///    rim refresh ([`live_publication::update_adjacent_bridges`]) and then
+///    [`finish_hut_fallback`].
 fn run_hut_fallback(
     host: &mut BridgeDamageDrivers<'_>,
     family: HutBridgeFamily,
@@ -902,7 +893,9 @@ fn step_axis_by(pos: (u16, u16), axis: Axis, delta: i32) -> Option<(u16, u16)> {
     }
 }
 
-/// Test entry for an already-cleared cell using the ordinary probe.
+/// Test entry for an already-cleared cell using the ordinary probe: the
+/// ground receivers, then the rest of the fallout, as
+/// `LivePublication::fallout` runs them.
 #[cfg(test)]
 pub(super) fn blow_up_bridge_cell_fallout(
     sim: &mut Simulation,
@@ -912,6 +905,7 @@ pub(super) fn blow_up_bridge_cell_fallout(
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
 ) {
+    kill_ground_occupants_at(sim, rules, rx, ry, overlay_registry, frame_effects);
     publish_bridge_cell_fallout(
         sim,
         rules,
@@ -919,21 +913,20 @@ pub(super) fn blow_up_bridge_cell_fallout(
             point: (rx as i16, ry as i16),
             corrected_deck_level: None,
         },
-        overlay_registry,
         frame_effects,
     );
 }
 
-/// Complete ground receivers before the deck pass and debris RNG.
+/// The deck pass and debris RNG of a collapsed cell's fallout, after its
+/// ground receivers: the caller runs [`kill_ground_occupants_at`] at the
+/// same cell right before this.
 fn publish_bridge_cell_fallout(
     sim: &mut Simulation,
     rules: &RuleSet,
     collapse: PendingBridgeCell,
-    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
 ) {
     let (rx, ry) = (collapse.point.0 as u16, collapse.point.1 as u16);
-    kill_ground_occupants_at(sim, rules, rx, ry, overlay_registry, frame_effects);
     drop_in_bridge_deck_entities(
         sim.playfield_bounds(),
         sim.object_placement_scope_depth(),

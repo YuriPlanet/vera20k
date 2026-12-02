@@ -214,17 +214,6 @@ pub enum TeleportPhase {
     ChronoDelay,
 }
 
-/// Per-frame result returned by the special locomotor Process adapters.
-///
-/// The native Process vtable slot owns the completion return; callers read
-/// completion from it, not from other state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SpecialMovementOutcome {
-    Continue,
-    Complete,
-    Abort,
-}
-
 /// State for an in-progress teleport.
 ///
 /// Set by `teleport_move_to()` and cleared when the chrono delay
@@ -1787,30 +1776,25 @@ impl crate::sim::world::Simulation {
     /// Teleport Process (`0x007192F0`)'s own state for one owner, which the
     /// object turn admits with Teleport as its active locomotor: Relocate moves
     /// the owner in one frame (`0x00719631..0x007196B2`); ChronoDelay then checks
-    /// its global-frame epoch until the teleport completes. `None`
-    /// when the owner has no warp armed or warping in.
-    pub(crate) fn process_teleport(
-        &mut self,
-        id: u64,
-        rules: &crate::rules::ruleset::RuleSet,
-        ctx: &mut crate::sim::world::ObjectAiCtx<'_>,
-    ) -> Option<SpecialMovementOutcome> {
-        let phase = self
+    /// its global-frame epoch until the teleport completes. Answers true for a
+    /// ChronoDelay warp, whose check ([`Self::teleport_timer_check`]) the
+    /// caller makes next; false after a Relocate step and when the owner has
+    /// no warp armed or warping in.
+    #[must_use = "run TimerCheck when true (teleport_timer_check)"]
+    pub(crate) fn process_teleport(&mut self, id: u64) -> bool {
+        let Some(phase) = self
             .substrate
             .entities
-            .get(id)?
-            .locomotor
-            .as_ref()?
-            .teleport_runtime()?
-            .warp
-            .as_ref()?
-            .phase;
+            .get(id)
+            .and_then(|entity| entity.locomotor.as_ref())
+            .and_then(|locomotor| locomotor.teleport_runtime())
+            .and_then(|runtime| runtime.warp.as_ref())
+            .map(|warp| warp.phase)
+        else {
+            return false;
+        };
         if phase == TeleportPhase::ChronoDelay {
-            return Some(if self.teleport_timer_check(id, rules, ctx) {
-                SpecialMovementOutcome::Complete
-            } else {
-                SpecialMovementOutcome::Continue
-            });
+            return true;
         }
         let frame = self.session.binary_frame() as i32;
         let terrain = self.map.resolved_terrain.as_ref();
@@ -1819,17 +1803,20 @@ impl crate::sim::world::Simulation {
             .entities
             .get(id)
             .is_some_and(|entity| warp_destination_reached(entity, terrain));
-        let entity = self.substrate.entities.get_mut(id)?;
+        let Some(entity) = self.substrate.entities.get_mut(id) else {
+            return false;
+        };
         // Temporarily take the same owned warp while committing Object coordinates.
         // The persistent resolver coordinate remains in the complete payload.
-        let mut teleport = entity
+        let Some(mut teleport) = entity
             .locomotor
-            .as_mut()?
-            .teleport_runtime_mut()?
-            .warp
-            .take()?;
+            .as_mut()
+            .and_then(|locomotor| locomotor.teleport_runtime_mut())
+            .and_then(|runtime| runtime.warp.take())
+        else {
+            return false;
+        };
         let mut finished = false;
-        let outcome;
 
         // Track phase before processing to detect transitions.
         let phase_before = teleport.phase;
@@ -1838,7 +1825,6 @@ impl crate::sim::world::Simulation {
             // 0x007197AF: Stop_Moving only; the caller runs the NULL assign.
             TeleportPhase::Relocate if reached => {
                 finished = true;
-                outcome = SpecialMovementOutcome::Abort;
             }
             TeleportPhase::Relocate => {
                 teleport
@@ -1890,16 +1876,20 @@ impl crate::sim::world::Simulation {
                 // frame (cleanup runs at end of this frame) — no post-warp lock.
                 if teleport.delay_timer.duration() == 0 {
                     finished = true;
-                    outcome = SpecialMovementOutcome::Complete;
                 } else {
                     teleport.phase = TeleportPhase::ChronoDelay;
-                    outcome = SpecialMovementOutcome::Continue;
                 }
             }
             TeleportPhase::ChronoDelay => unreachable!("delay handled by the shared TimerCheck"),
         }
 
-        let runtime = entity.locomotor.as_mut()?.teleport_runtime_mut()?;
+        let Some(runtime) = entity
+            .locomotor
+            .as_mut()
+            .and_then(|locomotor| locomotor.teleport_runtime_mut())
+        else {
+            return false;
+        };
         if phase_before == TeleportPhase::Relocate && reached {
             // 0x007197BD: Stop_Moving retires the request of a warp already on
             // its destination. A relocation's Stop (`0x00719725`) follows the
@@ -1908,7 +1898,7 @@ impl crate::sim::world::Simulation {
             runtime.requested = false;
         }
         runtime.warp = (!finished).then_some(teleport);
-        Some(outcome)
+        false
     }
 }
 
@@ -1933,6 +1923,18 @@ mod tests {
 
     fn default_rules() -> GeneralRules {
         GeneralRules::default()
+    }
+
+    /// Process as the object turn runs it: a ChronoDelay warp's TimerCheck
+    /// follows.
+    fn process(sim: &mut crate::sim::world::Simulation, id: u64) {
+        if sim.process_teleport(id) {
+            sim.teleport_timer_check(
+                id,
+                crate::rules::ruleset::RuleSet::empty_for_test(),
+                &mut crate::sim::world::ObjectAiCtx::default(),
+            );
+        }
     }
 
     #[test]
@@ -2028,11 +2030,7 @@ mod tests {
             &rules,
             false
         ));
-        sim.process_teleport(
-            1,
-            crate::rules::ruleset::RuleSet::empty_for_test(),
-            &mut crate::sim::world::ObjectAiCtx::default(),
-        );
+        process(&mut sim, 1);
         let owner = sim.substrate.entities.get_mut(1).unwrap();
         assert!(owner.is_warping_in());
         teleport_stop_moving(owner);
@@ -2097,11 +2095,7 @@ mod tests {
         ));
 
         // Single frame: position snaps, then cleanup runs because the configured delay is zero.
-        sim.process_teleport(
-            1,
-            crate::rules::ruleset::RuleSet::empty_for_test(),
-            &mut crate::sim::world::ObjectAiCtx::default(),
-        );
+        process(&mut sim, 1);
 
         let entity = sim.substrate.entities.get(1).expect("should exist");
         assert_eq!(entity.position.rx(), 20);
@@ -2143,11 +2137,7 @@ mod tests {
             true
         ));
 
-        sim.process_teleport(
-            1,
-            crate::rules::ruleset::RuleSet::empty_for_test(),
-            &mut crate::sim::world::ObjectAiCtx::default(),
-        );
+        process(&mut sim, 1);
 
         let entity = sim.substrate.entities.get(1).unwrap();
         assert_eq!((entity.position.rx(), entity.position.ry()), (10, 9));
@@ -2184,11 +2174,7 @@ mod tests {
         );
 
         // Frame 1: Relocate snaps position and transitions to ChronoDelay (NOT cleanup).
-        sim.process_teleport(
-            1,
-            crate::rules::ruleset::RuleSet::empty_for_test(),
-            &mut crate::sim::world::ObjectAiCtx::default(),
-        );
+        process(&mut sim, 1);
         let ts = sim
             .substrate
             .entities

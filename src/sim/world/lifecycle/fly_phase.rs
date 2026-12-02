@@ -9,10 +9,12 @@ use crate::sim::intern::StringInterner;
 use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::ground_pose::set_object_height;
+use crate::sim::movement::jumpjet_movement::reinstall_jumpjet_runtime;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::display_registry::entity_display_layer;
 use crate::sim::world::fly_landing::finish_fly_layer_transition;
 use crate::sim::world::fly_landing::foot_land_zone_clear;
+use crate::sim::world::jumpjet_cruise::cruise_process;
 use crate::sim::world::{FrameEffects, ObjectSubstrate, Simulation};
 
 impl Simulation {
@@ -70,12 +72,21 @@ impl Simulation {
                 )
             });
         // A cruising Jumpjet runs the native Update/State3 body
-        // (`world::jumpjet_cruise`).
-        let stats = match self.tick_jumpjet_cruise_one(stable_id, rules, effects)? {
-            // State 5's impact notice UnInits the wreck, so `Process`'s layer
-            // tail finds it dead (`0x0054B16C`); the object turn commits it.
-            Some(stats) if stats.impact => return Ok(stats),
-            Some(stats) => stats,
+        // (`world::jumpjet_cruise`) on the working copy of its instance, which
+        // goes back whatever Process answers.
+        let stats = match self.jumpjet_cruise_runtime(stable_id) {
+            Some(mut runtime) => {
+                let stats = cruise_process(self, &mut runtime, stable_id, rules, effects);
+                reinstall_jumpjet_runtime(&mut self.substrate.entities, stable_id, runtime);
+                let stats = stats?;
+                // State 5's impact notice UnInits the wreck, so `Process`'s
+                // layer tail finds it dead (`0x0054B16C`); the object turn
+                // commits it.
+                if stats.impact {
+                    return Ok(stats);
+                }
+                stats
+            }
             None => crate::sim::movement::air_movement::AirMovementTickStats::default(),
         };
         if let Some(before) = jumpjet_layer_before {

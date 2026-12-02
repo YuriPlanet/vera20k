@@ -711,7 +711,9 @@ impl Simulation {
                 rules,
             );
         }
-        sim.process_teleport(stable_id, rules, ctx);
+        if sim.process_teleport(stable_id) {
+            sim.teleport_timer_check(stable_id, rules, ctx);
+        }
         if teleport_relocating {
             foot_mark_put(
                 sim.playfield_bounds(),

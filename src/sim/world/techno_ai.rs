@@ -1068,7 +1068,15 @@ impl Simulation {
 
         // Building43FB20 samples its operational edge before delayed Health0
         // cleanup. A live dying-animation diversion must not skip that edge.
-        self.visit_building_operational(id, rules, ctx.overlay_registry, &mut ctx.effects);
+        // An edge runs the4549B0 dispatcher, then43FBEF stores the sample.
+        if let Some(operational) = self.visit_building_operational(id, rules, &mut ctx.effects) {
+            self.dispatch_building_operational(id, rules, ctx.overlay_registry, &mut ctx.effects);
+            super::gap_generator::store_last_operational(
+                &mut self.substrate.entities,
+                id,
+                operational,
+            );
+        }
         // `BuildingClass_AI_Radiation @ 0x43FB23` follows that edge sample and
         // runs for every live building each frame. Phobos owns the branch;
         // retail leaves buildings untouched by radiation.

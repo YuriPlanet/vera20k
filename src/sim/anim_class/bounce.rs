@@ -14,6 +14,7 @@ use crate::sim::bounce::{BounceOutcome, BounceState};
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::houses::Houses;
+use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::light_sources::LightingSources;
 use crate::sim::movement::ground_pose::deck_surface_z;
@@ -233,14 +234,16 @@ impl Simulation {
         }
         let mut bridge_state_changed = false;
         if outcome == BounceOutcome::Bounced {
-            bridge_state_changed |= self.anim_bounce_contact(
-                id,
-                config,
-                rules,
-                overlay_registry,
-                position,
-                frame_effects,
-            );
+            if let Some((damage, warhead_ref)) = self.anim_bounce_contact(id, config, rules) {
+                bridge_state_changed |= self.apply_bounce_contact_damage(
+                    position,
+                    config.damage_radius,
+                    crate::sim::world::BounceContactDamage::Anim(damage),
+                    warhead_ref,
+                    rules,
+                    frame_effects,
+                );
+            }
         } else {
             // Stopped (`0x00423976`).
             destroy_anim(
@@ -310,16 +313,17 @@ impl Simulation {
     /// 0x00423A88`): `BounceAnim=` at GetCoords, then a direct
     /// `ReceiveDamage(ftol(Damage=), AdjustForZ(distance), Warhead=)` on each
     /// object of the landing cell's FirstObject list within `DamageRadius=`,
-    /// measured `|dx| + |dy|` from the body to the object's GetCoords.
+    /// measured `|dx| + |dy|` from the body to the object's GetCoords. Makes
+    /// the anim (and the sound below) and answers `ftol(Damage=)` and the
+    /// `Warhead=` of that damage, which the caller deals next
+    /// ([`Self::apply_bounce_contact_damage`]); `None` damages nothing.
+    #[must_use = "deal the contact damage (apply_bounce_contact_damage)"]
     pub(super) fn anim_bounce_contact(
         &mut self,
         id: AnimId,
         config: &AnimTypeRuntimeConfig,
         rules: &RuleSet,
-        _overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        position: glam::IVec3,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) -> Option<(i32, Option<InternedId>)> {
         let coord = anim_absolute_coord(
             &self.substrate.entities,
             &self.substrate.anims,
@@ -367,25 +371,18 @@ impl Simulation {
         }
         let damage = match X87Chop53::load_f64(config.damage).and_then(X87Chop53::ftol_i64) {
             Ok(damage) => damage as i32,
-            Err(_) => return false,
+            Err(_) => return None,
         };
         // Ares 3.0 AnimClass_UpdateBounce_Damage (1005C410, hook 0x4239F0):
         // a negative DamageRadius or a Damage of zero damages nothing.
         if rules.ares() && (config.damage_radius < 0 || damage == 0 || config.warhead.is_none()) {
-            return false;
+            return None;
         }
         let warhead_ref = config
             .warhead
             .as_deref()
             .map(|name| self.interner.intern(name));
-        self.apply_bounce_contact_damage(
-            position,
-            config.damage_radius,
-            crate::sim::world::BounceContactDamage::Anim(damage),
-            warhead_ref,
-            rules,
-            frame_effects,
-        )
+        Some((damage, warhead_ref))
     }
 
     /// The landing arm proper (`0x00423C4A..0x00423EF8`); see

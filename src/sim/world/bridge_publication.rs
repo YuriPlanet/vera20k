@@ -277,6 +277,15 @@ impl BridgePublicationHost for LivePublication<'_> {
     fn fallout(&mut self, cell: Cell, corrected_deck_level: Option<i16>) {
         self.collapsed = true;
         let point = self.coord(cell);
+        // The ground receivers complete before the deck pass and debris RNG.
+        kill_ground_occupants_at(
+            self.sim,
+            self.rules,
+            point.0 as u16,
+            point.1 as u16,
+            Some(self.rules.overlay_registry()),
+            &mut self.frame_effects,
+        );
         publish_bridge_cell_fallout(
             self.sim,
             self.rules,
@@ -284,7 +293,6 @@ impl BridgePublicationHost for LivePublication<'_> {
                 point,
                 corrected_deck_level,
             },
-            Some(self.rules.overlay_registry()),
             &mut self.frame_effects,
         );
     }

@@ -377,7 +377,12 @@ pub(super) fn process(
     // machine (10070BA0) runs in its place. On the switch like the Ares
     // launch and AbortFire in `fire.rs` that start this state.
     if rules.ares_form() {
-        return ares_process(sim, rules, overlay_registry, frame_effects);
+        let Some(sw) = ares_process(sim, rules) else {
+            return false;
+        };
+        let changed = ares_fire(sim, rules, sw, overlay_registry, frame_effects);
+        sim.psychic_dominator.status = Status::Struck;
+        return changed;
     }
     match sim.psychic_dominator.status {
         Status::Idle => {}
@@ -754,38 +759,34 @@ pub(super) fn ares_abort_fire(
 ///   restarts for one frame and UpdateLighting runs;
 /// - 2: once the anim has shown `frames * Dominator.FireAtPercentage / 100`
 ///   (integer; else `DominatorFireAtPercentage=`) frames, PsyDom::Fire
-///   ([`ares_fire`]) and status 3;
+///   ([`ares_fire`]) and status 3, which the caller ([`process`]) runs on
+///   this step's answer;
 /// - 3: within 10 frames of the anim's last, status 4;
 /// - 4: within 1 frame, status 5, the cell empty, no anim, UpdateLighting;
 /// - 5: once the ambient reaches its target, no CurrentPsyDom, status 0,
 ///   UpdateLighting, and the machine ends.
 ///
-/// A missing anim passes each wait. Returns whether Fire changed a bridge.
-fn ares_process(
+/// A missing anim passes each wait. Answers CurrentPsyDom's type when status
+/// 2 fires, else `None`.
+#[must_use = "a fired step owes `ares_fire` with the answered type, then status 3"]
+fn ares_process<'r>(
     sim: &mut Simulation,
-    rules: &RuleSet,
-    overlay_registry: Option<&OverlayTypeRegistry>,
-    frame_effects: &mut FrameEffects<'_>,
-) -> bool {
+    rules: &'r RuleSet,
+) -> Option<&'r crate::rules::superweapon_type::SuperWeaponType> {
     if !sim.psychic_dominator.ares_machine {
-        return false;
+        return None;
     }
     let state = &mut sim.psychic_dominator;
     if state.ares_deferment > 0 {
         state.ares_deferment -= 1;
         if state.ares_deferment != 0 {
-            return false;
+            return None;
         }
     }
-    let Some(sw) = state
+    let sw = state
         .ares_super
-        .and_then(|typ| rules.super_weapon(sim.interner.resolve(typ)))
-    else {
-        return false;
-    };
-    let Some(metadata) = rules.super_weapon_metadata(&sw.id) else {
-        return false;
-    };
+        .and_then(|typ| rules.super_weapon(sim.interner.resolve(typ)))?;
+    let metadata = rules.super_weapon_metadata(&sw.id)?;
     let dominator = metadata.launch().dominator();
     let general = &rules.general;
     match sim.psychic_dominator.status {
@@ -879,12 +880,10 @@ fn ares_process(
                     .fire_at_percentage
                     .unwrap_or(general.dominator_fire_at_percentage);
                 if frames.wrapping_mul(percent) / 100 > stage {
-                    return false;
+                    return None;
                 }
             }
-            let changed = ares_fire(sim, rules, sw, overlay_registry, frame_effects);
-            sim.psychic_dominator.status = Status::Struck;
-            return changed;
+            return Some(sw);
         }
         Status::Struck => {
             let (stage, frames) = anim_progress(
@@ -934,7 +933,7 @@ fn ares_process(
         }
         Status::Idle => {}
     }
-    false
+    None
 }
 
 /// The PsyDom_Fire hook (Ares 3.0 `10037840`, hook 53B080) that replaces

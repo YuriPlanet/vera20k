@@ -3863,19 +3863,16 @@ fn emit_detonation_receivers<'r>(
             }
         }
         //10053851 reads the Bullet's live Target (+0x10C) after the effects;
-        // a permanent capture returns 0x469AA4 past every vanilla arm.
+        // a permanent capture (TechnoExt::ApplyPermaMC answering true) returns
+        // 0x469AA4 past every vanilla arm.
         let target = match world.projectiles.current_detonation(*detonation).target {
             ProjectileTarget::Entity(id) => Some(id),
             _ => None,
         };
-        if world.apply_ares_perma_mc_detonation(
-            target,
-            source_house,
-            warhead,
-            rules,
-            overlay_registry,
-            run.effects(),
-        ) {
+        if let Some((target, house)) =
+            world.ares_perma_mc_detonation_target(target, source_house, warhead)
+            && world.ares_apply_perma_mc(target, house, rules, overlay_registry, run.effects())
+        {
             return (None, false);
         }
     }

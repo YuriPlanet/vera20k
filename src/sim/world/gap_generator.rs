@@ -291,34 +291,46 @@ pub(super) fn gap_operational_state(
         .and_then(|(state, radius)| state.map(|state| (state, radius)))
 }
 
+/// `0x0043FBEF`: Building43FB20 stores the sample an edge of
+/// [`Simulation::visit_building_operational`] answered in `+0x6C8`
+/// ([`LastOperational`]) after the dispatcher returns, independently of the
+/// dispatcher's fresh vt350 read. Action36 also calls4549B0 but does not
+/// store6C8.
+pub(super) fn store_last_operational(entities: &mut EntityStore, id: u64, operational: bool) {
+    if let Some(entity) = entities.get_mut(id) {
+        entity.building.building_last_operational.operational = operational;
+    }
+}
+
 impl Simulation {
-    ///43FB20 visits all Buildings, not just gap generators. The4549B0 dispatcher
-    /// publishes gap changes before slot power changes, then43FBEF stores6C8.
+    ///43FB20 visits all Buildings, not just gap generators. On an operational
+    /// edge it plays the working sound and answers the new sample; its caller
+    /// then runs the4549B0 dispatcher ([`Self::dispatch_building_operational`]),
+    /// which publishes gap changes before slot power changes, and then43FBEF
+    /// stores6C8 ([`store_last_operational`]). No edge answers `None`.
+    #[must_use = "an edge owes dispatch_building_operational, then store_last_operational"]
     pub(crate) fn visit_building_operational(
         &mut self,
         id: u64,
         rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
-    ) {
+    ) -> Option<bool> {
         if self
             .substrate
             .entities
             .get(id)
             .is_none_or(|entity| !entity.lifecycle.object_alive() || entity.lifecycle.in_limbo())
         {
-            return;
+            return None;
         }
-        let Some(operational) = building_operational_state(
+        let operational = building_operational_state(
             &self.substrate.entities,
             &self.interner,
             &self.power_states,
             self.session.binary_frame(),
             id,
             rules,
-        ) else {
-            return;
-        };
+        )?;
         if self
             .substrate
             .entities
@@ -343,7 +355,7 @@ impl Simulation {
                 rules,
                 frame_effects,
             );
-            return;
+            return None;
         }
         // `0x0043FB6D..0x0043FBE3`: the working sound precedes the dispatcher.
         building_working_sound_edge(
@@ -361,11 +373,23 @@ impl Simulation {
             rules,
             frame_effects,
         );
-        self.dispatch_building_operational(id, rules, registry, frame_effects);
-        //43FBEF stores the caller's sample, independently of the dispatcher's
-        //fresh vt350 read. Action36 also calls4549B0 but does not store6C8.
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.building.building_last_operational.operational = operational;
+        Some(operational)
+    }
+
+    /// For a test: [`Self::visit_building_operational`] and, on an edge, the
+    /// dispatcher and the `0x0043FBEF` store, as its Logic caller
+    /// (`object_ai_visit_one_with_effects`) runs them.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn visit_building_operational_for_test(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        if let Some(operational) = self.visit_building_operational(id, rules, frame_effects) {
+            self.dispatch_building_operational(id, rules, registry, frame_effects);
+            store_last_operational(&mut self.substrate.entities, id, operational);
         }
     }
 

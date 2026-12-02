@@ -1907,7 +1907,9 @@ impl Simulation {
                 // Process even in Limbo. Its71930C..719322 early arm calls the
                 // existing TimerCheck owner; FootAI's later Limbo gate remains.
                 // Native execution: infantry_teleport_prologue.json (Steam gamemd).
-                self.process_teleport(id, rules, ctx);
+                if self.process_teleport(id) {
+                    self.teleport_timer_check(id, rules, ctx);
+                }
             }
             if self
                 .substrate

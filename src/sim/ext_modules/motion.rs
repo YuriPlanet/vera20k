@@ -49,9 +49,9 @@
 //! height above the ground (SetHeight), marks it again (Mark(DOWN), which
 //! discovers the new cell for the owner), and, when the cell changed, ends
 //! the path queue (`Path[0] = -1`: the next native Process asks Find_Path
-//! from the new cell) and runs `Per_Cell_Process(2)` (crates, tiberium,
-//! mines and cell tags, the arrival arms; the Infantry form's bridge answer
-//! is passed on).
+//! from the new cell); then its caller ([`Simulation::module_locomotor_frame`])
+//! runs `Per_Cell_Process(2)` (crates, tiberium, mines and cell tags, the
+//! arrival arms; the Infantry form's bridge answer is passed on).
 //!
 //! `Push` (100035, code 1035): `cell` the direction (from the object toward
 //! that cell's center), `value` the distance in leptons (negative pushes
@@ -233,7 +233,9 @@ pub(crate) struct ModuleFrame {
 struct Stepped {
     /// The mover moved (or held still on a zero step).
     moved: bool,
-    frame: ModuleFrame,
+    /// The step entered a new cell, whose `Per_Cell_Process(2)` the caller
+    /// runs next.
+    crossed: bool,
 }
 
 /// Whether [`Self::module_locomotor_frame`] can take any frame: a push
@@ -285,76 +287,90 @@ impl Simulation {
             rules,
         );
         self.apply_call_follow_ups(rules, effects);
-        if pushing {
+        let delta = if pushing {
             let Some(delta) = self.ext_modules.motions.next_push_step(id) else {
                 return Ok(None);
             };
-            let stepped = self.module_ground_step(id, delta, rules, registry, effects)?;
-            if !stepped.moved {
-                self.ext_modules.motions.end_push(id);
+            delta
+        } else {
+            let event = ModuleEvent {
+                other,
+                cell,
+                value: i64::from(moving),
+                at_subject: true,
+                ..ModuleEvent::new(EVENT_MOVE_FRAME, id)
+            };
+            let ask =
+                DecideAsk::new(event, 0, Some).with_area(MoveStep::default().to_bytes().to_vec());
+            let decided = self.decide(rules, ask);
+            if decided.answer.is_none() {
+                return Ok(None);
             }
-            return Ok(Some(stepped.frame));
-        }
-        let event = ModuleEvent {
-            other,
-            cell,
-            value: i64::from(moving),
-            at_subject: true,
-            ..ModuleEvent::new(EVENT_MOVE_FRAME, id)
+            let Some(step) = MoveStep::from_bytes(&decided.area) else {
+                return Ok(None);
+            };
+            if step.flags & MoveStep::STOP != 0 {
+                assign_null_destination(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.ares_tunnels,
+                    &self.trigger_runtime,
+                    id,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, effects);
+            }
+            if step.flags & MoveStep::FACING != 0
+                && let Ok(facing) = u8::try_from(step.facing)
+            {
+                module_turn(
+                    &mut self.substrate.entities,
+                    self.session.binary_frame(),
+                    id,
+                    facing,
+                );
+            }
+            if step.flags & MoveStep::MOVE == 0 {
+                return Ok(None);
+            }
+            step.displacement
         };
-        let ask = DecideAsk::new(event, 0, Some).with_area(MoveStep::default().to_bytes().to_vec());
-        let decided = self.decide(rules, ask);
-        if decided.answer.is_none() {
-            return Ok(None);
-        }
-        let Some(step) = MoveStep::from_bytes(&decided.area) else {
-            return Ok(None);
-        };
-        if step.flags & MoveStep::STOP != 0 {
-            assign_null_destination(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &self.team_script_vm,
-                &self.houses,
-                self.map.zone_grid.as_ref(),
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                self.map.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                &self.ares_tunnels,
-                &self.trigger_runtime,
+        let stepped = self.module_ground_step(id, delta, rules, registry);
+        let mut frame = ModuleFrame::default();
+        if stepped.crossed {
+            frame.bridge_state_changed = self.per_cell_process(
                 id,
+                crate::sim::movement::PerCellReason::Arrival,
                 rules,
-            );
-            self.apply_call_follow_ups(rules, effects);
+                registry,
+                effects,
+            )?;
+            frame.per_cell_ran = true;
         }
-        if step.flags & MoveStep::FACING != 0
-            && let Ok(facing) = u8::try_from(step.facing)
-        {
-            module_turn(
-                &mut self.substrate.entities,
-                self.session.binary_frame(),
-                id,
-                facing,
-            );
+        // A step that stayed put (and so crossed nothing) ends the push.
+        if pushing && !stepped.moved {
+            self.ext_modules.motions.end_push(id);
         }
-        if step.flags & MoveStep::MOVE == 0 {
-            return Ok(None);
-        }
-        let stepped = self.module_ground_step(id, step.displacement, rules, registry, effects)?;
-        Ok(Some(stepped.frame))
+        Ok(Some(frame))
     }
 }
 
@@ -368,31 +384,33 @@ fn module_turn(entities: &mut EntityStore, binary_frame: u32, id: u64, facing: u
 }
 
 impl Simulation {
-    /// One module step of mover `id` by `delta` (module docs).
+    /// One module step of mover `id` by `delta` (module docs), up to the
+    /// path queue's end; a step into another cell answers `crossed`, and the
+    /// caller runs its `Per_Cell_Process(2)`.
+    #[must_use = "run Per_Cell_Process(2) when crossed (per_cell_process)"]
     fn module_ground_step(
         &mut self,
         id: u64,
         delta: [i32; 2],
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> Result<Stepped, FrameAdvanceError> {
+    ) -> Stepped {
         let stay = Stepped {
             moved: false,
-            frame: ModuleFrame::default(),
+            crossed: false,
         };
         let [dx, dy] = delta.map(|d| d.clamp(-MAX_STEP, MAX_STEP));
         let Ok(from) = foot_current_coordinate(&self.substrate.entities, id) else {
-            return Ok(stay);
+            return stay;
         };
         let Some(entity) = self.substrate.entities.get(id) else {
-            return Ok(stay);
+            return stay;
         };
         if dx == 0 && dy == 0 {
-            return Ok(Stepped {
+            return Stepped {
                 moved: true,
-                frame: ModuleFrame::default(),
-            });
+                crossed: false,
+            };
         }
         let height =
             crate::sim::movement::air_movement::current_fly_height(entity, self.resolved_terrain());
@@ -413,7 +431,7 @@ impl Simulation {
                         .is_some_and(|terrain| terrain.cell(x, y).is_some())
                 });
             if !on_map || on_bridge {
-                return Ok(stay);
+                return stay;
             }
             let entry = mover_can_enter(
                 self.playfield_bounds(),
@@ -439,7 +457,7 @@ impl Simulation {
                 rules,
             );
             if entry != Ok(0) {
-                return Ok(stay);
+                return stay;
             }
         }
         if marked {
@@ -493,21 +511,13 @@ impl Simulation {
                 registry,
             );
         }
-        let mut frame = ModuleFrame::default();
-        if crossing {
-            if let Some(entity) = self.substrate.entities.get_mut(id) {
-                entity.navigation.path_replay_mut().exhaust();
-            }
-            frame.bridge_state_changed = self.per_cell_process(
-                id,
-                crate::sim::movement::PerCellReason::Arrival,
-                rules,
-                registry,
-                effects,
-            )?;
-            frame.per_cell_ran = true;
+        if crossing && let Some(entity) = self.substrate.entities.get_mut(id) {
+            entity.navigation.path_replay_mut().exhaust();
         }
-        Ok(Stepped { moved: true, frame })
+        Stepped {
+            moved: true,
+            crossed: crossing,
+        }
     }
 }
 

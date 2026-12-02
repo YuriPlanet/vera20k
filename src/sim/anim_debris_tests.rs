@@ -76,17 +76,20 @@ fn debris_contact_matches_original_tree_damage_gates_radius_and_retirement() {
             5248,
             208,
         );
-        assert!(
-            !sim.anim_bounce_contact(
-                0,
-                &config,
-                &rules,
-                None,
+        // The Bounced arm's contact, then its damage, as the bounce step runs
+        // them.
+        let mut bridge_state_changed = false;
+        if let Some((damage, warhead_ref)) = sim.anim_bounce_contact(0, &config, &rules) {
+            bridge_state_changed = sim.apply_bounce_contact_damage(
                 position,
-                &mut crate::sim::world::FrameEffects::default()
-            ),
-            "{label}"
-        );
+                config.damage_radius,
+                crate::sim::world::BounceContactDamage::Anim(damage),
+                warhead_ref,
+                &rules,
+                &mut crate::sim::world::FrameEffects::default(),
+            );
+        }
+        assert!(!bridge_state_changed, "{label}");
         let tree = &sim.terrain_objects.objects()[&id];
         assert_eq!(
             tree.health(),
