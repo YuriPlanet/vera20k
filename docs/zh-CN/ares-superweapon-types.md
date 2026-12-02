@@ -221,7 +221,7 @@ DropPod.Veterancy=1.0
 
 CreateWithDroppod 提供了 Foot gamemd 的 DropPod 运动，搭载在它自己的之上（VERA 将 pod 保持为 Foot 的 `DropPodFlight`；当它设置时，FootClass::AI 的 Process 是 pod 的），将单位发布为 NavCom，排队 Guard 并面向北方。 pod 的 Move_To (`0x004B6040`) 将 Foot `DropPodHeight=` (1500) 置于地面之上，沿着 `DropPodAngle=`（pi/2，读取夹入 [pi/8, 3pi/8]）向 +X 运行，或者当该点离开运动场时向 -X 运行，并显示 `AtmosphereEntry=`。其进程 (`0x004B5B70`) 将 Foot `max(height / 10 + 2, DropPodSpeed=)` (40) 沿角度移动一帧；每第三帧，`DropPodWeapon=` 都会扫射单位附近的一个点，造成两倍的伤害，除非有盟友站在那里。在地面上，Foot 再次在其位置与`DropPodPuff=`和`DropPod=`项目0（远端入口的项目1）离开边缘，闲置，开始其任务并分散；被拒绝的 Unlimbo 吹了 100 `C4Warhead=` 并使其陷入困境。普通RulesClass键仅保留在Ares游戏中：没有普通路径安装DropPodLocomotor。
 
-电脑之家通过 Ares AI 的 DropPod 模式（PickTarget `10038640`，情况 0x13）发射它：一个场景 `RandomRanged(1, 4)` 选择一个区域（北、东、南、西），`HouseClass::PickRandomCellInZone @ 0x00501AC0` 中的一个随机单位（`RandomRanged(radius, 2 * radius)` 轻子离开底座，半径夹在 0x300..0x800 中，沿着面对区域 0x2000 范围内的原始平局，夹入游戏场），并且附近的 Foot 单位（`Find_Nearby_Passable_Cell`，1x1，允许桥）是目标，除非它是空的或 CanFireAt 拒绝它。同一端口的区域 0 是基地返回搜索 (House500200) 使用的区域。
+电脑之家通过 Ares AI 的 DropPod 模式（PickTarget `10038640`，情况 0x13）发射它：一个场景 `RandomRanged(1, 4)` 选择一个区域（北、东、南、西），`HouseClass::PickRandomCellInZone @ 0x00501AC0` 中的一个随机单位（`RandomRanged(radius, 2 * radius)` 轻子离开底座，半径夹在 0x300..0x800 中，沿着面对区域 0x2000 范围内的原始抽签，夹入游戏场），并且附近的 Foot 单位（`Find_Nearby_Passable_Cell`，1x1，允许桥）是目标，除非它是空的或 CanFireAt 拒绝它。同一端口的区域 0 是基地返回搜索 (House500200) 使用的区域。
 
 | gamemd 钩子 | Ares.dll | 名称 |处置 |
 |---|---|---|---|

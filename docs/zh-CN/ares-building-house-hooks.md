@@ -127,7 +127,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 | `505B58` | HouseClass_GenerateAIBuildList_SkipManualCopy | `10023BD0` | 移植：整个列表副本（`recalc_base_plan`） |
 | `505C34` | HouseClass_GenerateAIBuildList_FullAutoCopy | `10023B10` | 移植：从索引 0 开始的整个列表副本 |
 | `505C95` | HouseClass_GenerateAIBuildList_CountExtra | `10023940` | 较早移植 |
-| `505CF1` | HouseClass_GenerateAIBuildList_PadWithN1 | `10023B30` | 移植：用防御节点填充的简短计划，无平局 |
+| `505CF1` | HouseClass_GenerateAIBuildList_PadWithN1 | `10023B30` | 移植：用防御节点填充的简短计划，无抽签 |
 | `50610E` | HouseClass_FindPositionForBuilding_FixShipyard | `100238A0` | 等效：没有造船厂回答空单元格 (`naval_base_placement`) |
 | `506306` | HouseClass_FindPlaceToBuild_Evaluate | `10023860` | ported: `AIInnerBase` picks the inner-base key (`ai_base_site::SiteKey::InnerBase`) |
 | `5D705E` | MPGameMode_SpawnBaseUnit_BaseUnit | `10023C80` | 等效：没有基本单位跳过构建 (`scenario_bootstrap`) |

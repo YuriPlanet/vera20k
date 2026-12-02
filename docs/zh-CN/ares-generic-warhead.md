@@ -74,7 +74,7 @@ SuperWeapon=ExampleStrike
 - 纯内核保留来自源的每个启动器范围覆盖，但 GenericWarhead 没有每个启动器覆盖生成器。 EMPulse 武器射程后备、测试射程合成发射器和其他Ares可用性规则未移植到此 PR 中。启动站点使用 VERA 现有的提供商所有者，包括本机 `AuxBuilding` 先决条件。
 - ra2-mono 的延迟支持效果状态和自定义扩展不会被复制：此启动与 Ares GenericWarhead 中一样是同步的。消息来源更广泛的管道并不是声称 VERA 现在实现了 AttachEffect/EMP。
 
-- 目标掩码接受类型和阵营均符合条件的任何居住者。这与Ares在混合居住单位中的单一 `Cell.GetContent()` 选择不同。进攻选择器使用VERA的稳定实体顺序；确切的Ares建造平局顺序和 RNG 平局等价性尚未得到证实。
+- 目标掩码接受类型和阵营均符合条件的任何居住者。这与Ares在混合居住单位中的单一 `Cell.GetContent()` 选择不同。进攻选择器使用VERA的稳定实体顺序；确切的Ares建筑并列顺序和 RNG 抽签等价性尚未得到证实。
 
 ## 兼容边界
 

@@ -50,4 +50,4 @@ Sight=10         ; the later Sight wins
 - 包含文件未终止的最后一行上的标头将其基本集保留为下一个加载的第一个标头；维拉把它扔掉了。
 - 每个包含文件的 `[#include]` 条目都会加入根列表，并且一次遍历会接着读取它们（`CCINIClass_ReadCCFile2` `10064660`；请参阅[INI directives](ini-directives.md)）。替换正在遍历的条目的文件通过释放的内存发送本机。 VERA 读取替换条目及其后面的根条目。
 
-不涉及 RNG 平局、计时器或分离。
+不涉及 RNG 抽签、计时器或分离。
