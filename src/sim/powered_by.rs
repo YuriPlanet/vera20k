@@ -26,8 +26,22 @@
 
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::building_art::set_building_stuff_enabled;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::game_entity::recover_ares_emp_foot_mission;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::power_system::PowerStates;
+use crate::sim::slave_manager::SlaveManager;
+use crate::sim::team_script_vm::leave_team;
+use crate::sim::vehicle_theft::ares_is_operated;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::DamageNote;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::building_operational_state;
+use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// Ares TechnoExt+1C PoweredUnitClass: LastScan and Powered ("a building
@@ -69,14 +83,12 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) -> bool {
         let Some(entity) = self.substrate.entities.get(id) else {
             return false;
         };
-        if self
-            .entity_object_type(entity, rules)
+        if entity_object_type(&self.interner, entity, rules)
             .is_none_or(|object| object.cloak_power().powered_by().is_empty())
         {
             return true;
@@ -84,116 +96,134 @@ impl Simulation {
         if self.ares_powered_by_update(id, rules, effects) {
             return true;
         }
-        self.ares_techno_destroy(id, None, rules, overlay_registry, effects);
+        ares_techno_destroy(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &mut self.interner,
+            id,
+            None,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, effects);
         false
     }
+}
 
-    /// TechnoExt::Destroy (10044300) with no House or warhead:
-    /// ReceiveDamage(Health, 0, C4Warhead, killer, ignore defenses, no
-    /// passenger escape prevention, the killer's House or NULL).
-    pub(crate) fn ares_techno_destroy(
-        &mut self,
-        id: u64,
-        killer: Option<u64>,
-        rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: FrameEffects<'_>,
-    ) {
-        let Some(health) = self
-            .substrate
-            .entities
-            .get(id)
-            .map(|entity| entity.health.current())
-        else {
-            return;
-        };
-        let killer_house = killer
-            .and_then(|killer| self.substrate.entities.get(killer))
-            .map(|killer| killer.owner());
-        let c4 = self.interner.intern(&rules.bridge_warheads.c4_name);
-        let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
-            id,
-            health,
-            0,
-            killer.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
-            killer_house,
-            c4,
-            crate::sim::combat::ReceiverCallFlags {
-                ignore_defenses: true,
-                arg6: false,
-            },
+/// TechnoExt::Destroy (10044300) with no House or warhead:
+/// ReceiveDamage(Health, 0, C4Warhead, killer, ignore defenses, no
+/// passenger escape prevention, the killer's House or NULL), left for the
+/// world caller ([`DamageNote`]).
+pub(crate) fn ares_techno_destroy(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &mut StringInterner,
+    id: u64,
+    killer: Option<u64>,
+    rules: &RuleSet,
+) {
+    let Some(health) = entities.get(id).map(|entity| entity.health.current()) else {
+        return;
+    };
+    let killer_house = killer
+        .and_then(|killer| entities.get(killer))
+        .map(|killer| killer.owner());
+    let c4 = interner.intern(&rules.bridge_warheads.c4_name);
+    let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
+        id,
+        health,
+        0,
+        killer.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
+        killer_house,
+        c4,
+        crate::sim::combat::ReceiverCallFlags {
+            ignore_defenses: true,
+            arg6: false,
+        },
+    );
+    call_follow_ups.damage(DamageNote::Object(event));
+}
+
+/// Ares EMPulse::updateSpawnManager 10063070, which both PoweredBy
+/// effect bodies call with a NULL Source and the EMP's enableEMPEffect
+/// (10062B40, `sim::game_entity::emp`) with its firer: while the spawner
+/// is under EMP (Techno+0x504 above 0) each rocket node (`+0x14` set)
+/// with a Unit in states 1..4 is destroyed (TechnoExt::Destroy, the
+/// Source as killer when it is a Techno), then the SpawnTimer (`+0x5C`)
+/// and the UpdateTimer (`+0x50`) pause; otherwise both resume from a -1
+/// start.
+pub(crate) fn ares_update_spawn_manager(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    binary_frame: u32,
+    id: u64,
+    source: Option<u64>,
+    rules: &RuleSet,
+) {
+    use crate::sim::spawn_manager::SpawnSlotState;
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    let Some(manager) = entity.spawn_manager() else {
+        return;
+    };
+    let under_emp = entity.emp_remaining() > 0;
+    let rockets: Vec<u64> = if under_emp {
+        manager
+            .slots()
+            .iter()
+            .filter(|slot| {
+                slot.is_missile_spawn()
+                    && matches!(
+                        slot.state(),
+                        SpawnSlotState::KamikazeWait
+                            | SpawnSlotState::InFlight
+                            | SpawnSlotState::Attacking
+                            | SpawnSlotState::ComingHome
+                    )
+            })
+            .filter_map(|slot| slot.spawn())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    for rocket in rockets {
+        ares_techno_destroy(
+            &substrate.entities,
+            &mut substrate.call_follow_ups,
+            &mut *interner,
+            rocket,
+            source,
+            rules,
         );
-        self.commit_direct_damage_receiver(rules, overlay_registry, event, effects);
     }
+    // Sim-scale deviation (notes wait for the world caller): every
+    // rocket's Destroy reads its Health before any of them dies, where
+    // 10063070 kills each in turn. Residual: Damage notes take no dead rule,
+    // so a rocket another rocket's death killed still takes its Destroy, at
+    // Health 0, which the receiver's exact-zero arm (0x0070202E) may take as
+    // a death again. Trigger: an EMP or a lost PoweredBy source on an Ares
+    // spawner whose rocket's death kills another of its rockets; Ares only.
+    let frame = binary_frame as i32;
+    substrate.update_spawn_manager(id, |manager| manager.ares_hold_timers(under_emp, frame));
+}
 
-    /// Ares EMPulse::updateSpawnManager 10063070, which both PoweredBy
-    /// effect bodies call with a NULL Source and the EMP's enableEMPEffect
-    /// (10062B40, `sim::game_entity::emp`) with its firer: while the spawner
-    /// is under EMP (Techno+0x504 above 0) each rocket node (`+0x14` set)
-    /// with a Unit in states 1..4 is destroyed (TechnoExt::Destroy, the
-    /// Source as killer when it is a Techno), then the SpawnTimer (`+0x5C`)
-    /// and the UpdateTimer (`+0x50`) pause; otherwise both resume from a -1
-    /// start.
-    pub(crate) fn ares_update_spawn_manager(
-        &mut self,
-        id: u64,
-        source: Option<u64>,
-        rules: &RuleSet,
-        effects: FrameEffects<'_>,
-    ) {
-        use crate::sim::spawn_manager::SpawnSlotState;
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let Some(manager) = entity.spawn_manager.as_ref() else {
-            return;
-        };
-        let under_emp = entity.emp_remaining() > 0;
-        let rockets: Vec<u64> = if under_emp {
-            manager
-                .slots()
-                .iter()
-                .filter(|slot| {
-                    slot.is_missile_spawn()
-                        && matches!(
-                            slot.state(),
-                            SpawnSlotState::KamikazeWait
-                                | SpawnSlotState::InFlight
-                                | SpawnSlotState::Attacking
-                                | SpawnSlotState::ComingHome
-                        )
-                })
-                .filter_map(|slot| slot.spawn())
-                .collect()
-        } else {
-            Vec::new()
-        };
-        for rocket in rockets {
-            self.ares_techno_destroy(rocket, source, rules, effects.overlay_registry(), effects);
-        }
-        let frame = self.session.binary_frame() as i32;
-        if let Some(manager) = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .and_then(|entity| entity.spawn_manager.as_mut())
-        {
-            manager.ares_hold_timers(under_emp, frame);
-        }
-    }
-
+impl Simulation {
     /// PoweredUnitClass::Update1006A6F0. True keeps the object alive.
     fn ares_powered_by_update(
         &mut self,
         id: u64,
         rules: &RuleSet,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) -> bool {
         let frame = self.session.binary_frame() as i32;
         let Some(entity) = self.substrate.entities.get_mut(id) else {
             return true;
         };
-        let state = entity.ares.powered_by.get_or_insert(PoweredBySource::new());
+        let state = entity
+            .seldom
+            .ares
+            .powered_by
+            .get_or_insert(PoweredBySource::new());
         if frame.wrapping_sub(state.last_scan) < SCAN_INTERVAL {
             return true;
         }
@@ -203,6 +233,7 @@ impl Simulation {
             return true;
         }
         entity
+            .seldom
             .ares
             .powered_by
             .as_mut()
@@ -216,9 +247,19 @@ impl Simulation {
             )
         };
         let busy = busy(entity.mission.current().known()) || busy(entity.mission.queued().known());
-        let has_power = busy || self.powered_by_source_online(id, rules);
+        let has_power = busy
+            || powered_by_source_online(
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                &self.power_states,
+                self.session.binary_frame(),
+                id,
+                rules,
+            );
         let entity = self.substrate.entities.get_mut(id).expect("same object");
         entity
+            .seldom
             .ares
             .powered_by
             .as_mut()
@@ -229,7 +270,10 @@ impl Simulation {
         if has_power {
             // PowerUp: restore an offline object that EMP and its operator
             // do not hold down.
-            if offline && entity.emp_remaining() <= 0 && self.ares_is_operated(id, rules) {
+            if offline
+                && entity.emp_remaining() <= 0
+                && ares_is_operated(&self.substrate.entities, &self.interner, id, rules)
+            {
                 self.ares_disable_emp_effect2(id, rules, effects);
             }
             return true;
@@ -263,91 +307,114 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(id) else {
             return true;
         };
-        let threshold = self
-            .entity_object_type(entity, rules)
+        let threshold = entity_object_type(&self.interner, entity, rules)
             .and_then(|object| object.emp_rules())
             .map_or(0, |emp| emp.threshold());
         !(threshold != 0
             && crate::sim::movement::air_movement::is_high_flying(
                 entity,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 Some((rules, &self.interner)),
             ))
     }
+}
 
-    /// PoweredUnitClass::IsPoweredBy, inlined in Update1006A6F0: the owner's
-    /// building vector (House+6C order) holds a listed type that is not
-    /// warping out (+270), not under EMP, operated and online (vt+0x350, the
-    /// shared4555D0 adapter). A listed but unusable building only ends that
-    /// building's list search.
-    fn powered_by_source_online(&self, id: u64, rules: &RuleSet) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        let Some(object) = self.entity_object_type(entity, rules) else {
-            return false;
-        };
-        let powered_by = object.cloak_power().powered_by();
-        let Some(house) = self.houses.get(&entity.owner()) else {
-            return false;
-        };
-        house.base_projection().buildings().iter().any(|&building| {
-            self.substrate.entities.get(building).is_some_and(|source| {
-                let name = self.interner.resolve(source.type_ref());
-                powered_by
-                    .iter()
-                    .any(|listed| listed.eq_ignore_ascii_case(name))
-                    && !source.is_warped_out()
-                    && source.emp_remaining() <= 0
-                    && self.ares_is_operated(building, rules)
-                    && self.building_operational_state(building, rules) == Some(true)
+/// PoweredUnitClass::IsPoweredBy, inlined in Update1006A6F0: the owner's
+/// building vector (House+6C order) holds a listed type that is not
+/// warping out (+270), not under EMP, operated and online (vt+0x350, the
+/// shared4555D0 adapter). A listed but unusable building only ends that
+/// building's list search.
+fn powered_by_source_online(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    power_states: &PowerStates,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(entity) = entities.get(id) else {
+        return false;
+    };
+    let Some(object) = entity_object_type(interner, entity, rules) else {
+        return false;
+    };
+    let powered_by = object.cloak_power().powered_by();
+    let Some(house) = houses.get(&entity.owner()) else {
+        return false;
+    };
+    house.base_projection().buildings().iter().any(|&building| {
+        entities.get(building).is_some_and(|source| {
+            let name = interner.resolve(source.type_ref());
+            powered_by
+                .iter()
+                .any(|listed| listed.eq_ignore_ascii_case(name))
+                && !source.is_warped_out()
+                && source.emp_remaining() <= 0
+                && ares_is_operated(entities, interner, building, rules)
+                && building_operational_state(
+                    entities,
+                    interner,
+                    power_states,
+                    binary_frame,
+                    building,
+                    rules,
+                ) == Some(true)
+        })
+    })
+}
+
+/// Installed TechnoExt::IsPowered100454F0: a `PoweredUnit=` type needs a
+/// counted (+662) `PowersUnit=` center of its house without EMP, in the
+/// House+6C building order; otherwise a PoweredBy object answers its
+/// last scan, and everything else is powered.
+pub(crate) fn ares_is_powered(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(entity) = entities.get(id) else {
+        return true;
+    };
+    if !interner
+        .object_type(entity.type_ref(), rules)
+        .is_some_and(|object| object.powered_unit)
+    {
+        return entity
+            .seldom
+            .ares
+            .powered_by
+            .is_none_or(PoweredBySource::powered);
+    }
+    // No second building registry: the existing House+6C order.
+    houses.get(&entity.owner()).is_some_and(|house| {
+        house.base_projection().buildings().iter().any(|building| {
+            entities.get(*building).is_some_and(|center| {
+                center.building.building_powered_center.is_counted()
+                    && center.emp_remaining() <= 0
+                    && interner
+                        .object_type(center.type_ref(), rules)
+                        .and_then(|object| object.powers_unit.as_deref())
+                        .is_some_and(|name| {
+                            interner
+                                .resolve(entity.type_ref())
+                                .eq_ignore_ascii_case(name)
+                        })
             })
         })
-    }
+    })
+}
 
-    /// Installed TechnoExt::IsPowered100454F0: a `PoweredUnit=` type needs a
-    /// counted (+662) `PowersUnit=` center of its house without EMP, in the
-    /// House+6C building order; otherwise a PoweredBy object answers its
-    /// last scan, and everything else is powered.
-    pub(crate) fn ares_is_powered(&self, id: u64, rules: &RuleSet) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return true;
-        };
-        if !self
-            .object_type(entity.type_ref(), rules)
-            .is_some_and(|object| object.powered_unit)
-        {
-            return entity.ares.powered_by.is_none_or(PoweredBySource::powered);
-        }
-        // No second building registry: the existing House+6C order.
-        self.houses.get(&entity.owner()).is_some_and(|house| {
-            house.base_projection().buildings().iter().any(|building| {
-                self.substrate
-                    .entities
-                    .get(*building)
-                    .is_some_and(|center| {
-                        center.building.building_powered_center.is_counted()
-                            && center.emp_remaining() <= 0
-                            && self
-                                .object_type(center.type_ref(), rules)
-                                .and_then(|object| object.powers_unit.as_deref())
-                                .is_some_and(|name| {
-                                    self.interner
-                                        .resolve(entity.type_ref())
-                                        .eq_ignore_ascii_case(name)
-                                })
-                    })
-            })
-        })
-    }
-
+impl Simulation {
     /// Installed EMPulse::EnableEMPEffect2 10062980 for a lost power source.
     /// Returns true when a flying Aircraft must be destroyed instead.
     fn ares_enable_emp_effect2(
         &mut self,
         id: u64,
         rules: &RuleSet,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) -> bool {
         let Some(entity) = self.substrate.entities.get(id) else {
             return false;
@@ -365,7 +432,22 @@ impl Simulation {
                     house.request_tech_recheck();
                 }
                 Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, false);
-                self.set_building_stuff_enabled(id, false, rules);
+                set_building_stuff_enabled(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_outputs,
+                    &mut self.lighting_sources,
+                    &self.houses,
+                    &self.map.resolved_terrain,
+                    &self.power_states,
+                    id,
+                    false,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, effects);
                 if radar_provider {
                     self.power_states.house_mut(owner).recheck_radar();
                 }
@@ -374,7 +456,7 @@ impl Simulation {
                 // A flying aircraft crashes unless a Magnetron holds it.
                 if crate::sim::movement::air_movement::current_fly_height(
                     entity,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                 ) > 0
                     && !entity.lift.may_end()
                     && !entity.lift.swap_active()
@@ -405,36 +487,24 @@ impl Simulation {
             .get(id)
             .is_some_and(|entity| entity.lift.target().is_some())
         {
-            self.release_locomotor(id, true, rules, None, effects);
+            self.release_locomotor(id, true, rules, Some(rules.overlay_registry()), effects);
         }
         // A Foot in a team leaves it (LiberateMember(this, -1, false)).
         if category.is_foot() {
-            self.leave_team(id, false, rules, effects);
+            leave_team(
+                self.object_placement_scope_depth(),
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.session,
+                &mut self.team_script_vm,
+                &self.houses,
+                &mut self.trigger_runtime,
+                id,
+                false,
+            );
+            self.apply_call_follow_ups(rules, effects);
         }
-        let selected = self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.selection.is_selected());
-        // A Building's Focus survives the shared Deactivate's Guard reset.
-        let focus = (category == EntityCategory::Structure).then(|| {
-            self.substrate
-                .entities
-                .get(id)
-                .expect("same object")
-                .archive_target()
-        });
-        self.techno_deactivate(id, rules, effects);
-        // Deactivate deselects; a selected victim is selected again with
-        // the move feedback off (no voice).
-        if selected && let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.selection.select();
-        }
-        if let Some(focus) = focus
-            && let Some(entity) = self.substrate.entities.get_mut(id)
-        {
-            entity.set_archive_target(focus);
-        }
+        self.ares_deactivate_with_reselection(id, rules, effects);
         if category.is_foot() {
             let _ = self.mission_queue_exact(
                 id,
@@ -448,25 +518,32 @@ impl Simulation {
             .substrate
             .entities
             .get(id)
-            .is_some_and(|entity| entity.capture_manager.is_some())
+            .is_some_and(|entity| entity.capture_manager().is_some())
         {
-            self.free_all_captures(id, rules, None, effects);
+            self.free_all_captures(id, rules, Some(rules.overlay_registry()), effects);
         }
-        self.ares_update_spawn_manager(id, None, rules, effects);
-        if let Some(manager) = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .and_then(|entity| entity.slave_manager.as_mut())
-        {
-            manager.suspend_work();
-        }
+        ares_update_spawn_manager(
+            &mut self.substrate,
+            &mut self.interner,
+            self.session.binary_frame(),
+            id,
+            None,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, effects);
+        self.substrate
+            .update_slave_manager(id, SlaveManager::suspend_work);
         false
     }
 
     /// Installed EMPulse::DisableEMPEffect2 10062650 for a returned power
     /// source.
-    fn ares_disable_emp_effect2(&mut self, id: u64, rules: &RuleSet, effects: FrameEffects<'_>) {
+    fn ares_disable_emp_effect2(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
@@ -475,15 +552,45 @@ impl Simulation {
         let radar_provider = self
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| object.radar || object.spy_sat);
-        let mut has_power = self.ares_is_powered(id, rules) && self.ares_is_operated(id, rules);
+        let mut has_power =
+            ares_is_powered(
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                id,
+                rules,
+            ) && ares_is_operated(&self.substrate.entities, &self.interner, id, rules);
         if category == EntityCategory::Structure {
-            has_power = has_power && self.building_operational_state(id, rules) == Some(true);
+            has_power = has_power
+                && building_operational_state(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.power_states,
+                    self.session.binary_frame(),
+                    id,
+                    rules,
+                ) == Some(true);
             if let Some(house) = self.houses.get_mut(&owner) {
                 house.request_tech_recheck();
             }
             Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, false);
             if has_power {
-                self.set_building_stuff_enabled(id, true, rules);
+                set_building_stuff_enabled(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_outputs,
+                    &mut self.lighting_sources,
+                    &self.houses,
+                    &self.map.resolved_terrain,
+                    &self.power_states,
+                    id,
+                    true,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, effects);
             }
             if radar_provider {
                 self.power_states.house_mut(owner).recheck_radar();
@@ -511,19 +618,31 @@ impl Simulation {
         {
             entity.set_archive_target(focus);
         }
-        self.ares_update_spawn_manager(id, None, rules, effects);
+        ares_update_spawn_manager(
+            &mut self.substrate,
+            &mut self.interner,
+            self.session.binary_frame(),
+            id,
+            None,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, effects);
         let frame = self.session.binary_frame() as i32;
-        if let Some(manager) = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .and_then(|entity| entity.slave_manager.as_mut())
-        {
-            manager.resume_work(frame);
-        }
+        self.substrate
+            .update_slave_manager(id, |manager| manager.resume_work(frame));
         // Driverless units go Harmless; harvesters resume their saved
         // mission (Enter for Guard); AI units Hunt.
-        self.recover_ares_emp_foot_mission(id, MissionType::Hunt, rules);
+        recover_ares_emp_foot_mission(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            id,
+            MissionType::Hunt,
+            rules,
+        );
     }
 }
 

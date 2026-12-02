@@ -41,7 +41,13 @@ fn an_erased_double_thick_building_draws_at_seventy_five_percent() {
     let viewer = sim.interner().get("Americans");
     let selector = |sim: &Simulation, id: u64| {
         let building = sim.entities().get(id).unwrap();
-        let observer = observer_draw_context(sim, building, Some("Americans"), viewer, Some(rules));
+        let observer = observer_draw_context(
+            sim.client_world(),
+            building,
+            Some("Americans"),
+            viewer,
+            Some(rules),
+        );
         let decision = DrawState::for_entity(
             &ObjectRecord::of_test_sim(sim, rules, id),
             sim.session().binary_frame(),
@@ -53,8 +59,7 @@ fn an_erased_double_thick_building_draws_at_seventy_five_percent() {
     };
     assert_eq!((selector(&sim, vats), selector(&sim, reactor)), (0, 0));
     for id in [vats, reactor] {
-        sim.entities_mut_for_test()
-            .get_mut(id)
+        sim.entity_mut_for_test(id)
             .unwrap()
             .set_temporal_for_test(crate::sim::temporal::TemporalState::warped_by_for_test(id));
     }

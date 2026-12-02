@@ -60,7 +60,7 @@ fn action(sim: &mut Simulation, kind: i32, value: i32) {
         &mut Vec::new(),
         crate::rules::ruleset::RuleSet::empty_for_test(),
         None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     ));
 }
 
@@ -90,13 +90,13 @@ fn kill(
                 arg6: true,
             },
         ),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     previous_rng
 }
 
 fn crate_count(sim: &Simulation) -> usize {
-    sim.crate_authority
+    sim.crate_authority()
         .slots()
         .iter()
         .filter(|slot| !slot.is_empty())
@@ -218,7 +218,7 @@ fn live_house_trigger_enables_train_cargo_before_fatal_receiver_and_pickup() {
     let owner = sim.interner.get("Americans").unwrap();
     sim.session.set_binary_frame_for_test(16);
     let previous_rng = rng(&sim);
-    sim.raise_house_tags(owner, &rules, Some(&registry), FrameEffects::default());
+    sim.raise_house_tags(owner, &rules, Some(&registry), &mut FrameEffects::default());
     assert!(sim.session.train_crate());
     assert!(sim.trigger_runtime.locals_set.contains(&9));
     assert_eq!(rng(&sim), previous_rng);
@@ -232,14 +232,15 @@ fn live_house_trigger_enables_train_cargo_before_fatal_receiver_and_pickup() {
     assert_eq!(rng(&sim)[0], death_rng[0]);
     assert_eq!(rng(&sim)[2], death_rng[2]);
     let slot = *sim
-        .crate_authority
+        .crate_authority()
         .slots()
         .iter()
         .find(|slot| !slot.is_empty())
         .unwrap();
     let cell = (slot.cell_x as u16, slot.cell_y as u16);
     assert_eq!(
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_ref()
             .unwrap()
             .cell(cell.0, cell.1)
@@ -258,13 +259,14 @@ fn live_house_trigger_enables_train_cargo_before_fatal_receiver_and_pickup() {
         (slot.cell_x, slot.cell_y),
         &rules,
         Some(&registry),
-        FrameEffects::default()
+        &mut FrameEffects::default()
     ));
     // Native56C020's solo arm removes the overlay without clearing slots;
     // retain the already-established crate owner and its timer semantics.
     assert_eq!(crate_count(&sim), 1);
     assert!(
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_ref()
             .unwrap()
             .cell(cell.0, cell.1)
@@ -291,7 +293,7 @@ fn train_and_truck_flags_are_independent_and_empty_types_drop_nothing() {
     ] {
         let (mut sim, rules, registry) = fixture();
         // Use the same descriptor handoff as both map-loading roots.
-        sim.session =
+        *sim.session =
             crate::sim::scenario_session::ScenarioSession::from_descriptor(&ScenarioDescriptor {
                 train_crate: train,
                 truck_crate: truck,
@@ -372,6 +374,7 @@ fn carries_crate_uses_unit_defaults_layers_and_retained_process_state() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_truck_b_retains_cargo_and_map_override_reaches_the_same_reader() {
     use crate::rules::retail_ini_fixture;
     let assert_retail = |rules: &RuleSet| {

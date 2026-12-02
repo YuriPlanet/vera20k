@@ -1,8 +1,9 @@
 # Optional Phobos custom radiation types
 
-Build with `--features phobos` to register `[RadiationTypes]`, bind object
-weapons with `RadType=`, and read the per-type radiation keys. Default builds
-retain the original single global `[Radiation]` configuration.
+This Phobos feature is not ported yet, so no build has it. Once ported, it will
+register `[RadiationTypes]`, bind object weapons with `RadType=`, and read the
+per-type radiation keys. Default builds retain the original single global
+`[Radiation]` configuration.
 
 Each weapon's `RadType=` names a `[RadiationTypes]` entry; an absent, empty or
 unknown name binds the default `Radiation` entry, which reads the vanilla

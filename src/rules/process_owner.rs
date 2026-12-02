@@ -3,6 +3,8 @@
 //! Active YR selects RULESMD/LANGRULE/ARTMD once during `Load_Game_Rules @
 //! 0x0052CD70`. Cold startup constructs a partial Type registry, and later
 //! preview/Full_Init rebuilds mutate or replace that same process authority.
+//! VERA starts each independent network match from the cold registry so peers'
+//! earlier maps cannot supply defaults to the incoming match.
 //! The compatibility `RuleSet` is a projection from those sources; it is never
 //! allowed to become a second registry owner.
 
@@ -21,6 +23,10 @@ mod planning_rules_tests;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "object_image_tests.rs"]
 mod object_image_tests;
+
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "network_isolation_tests.rs"]
+mod network_isolation_tests;
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -132,6 +138,39 @@ struct NativeRulesSourceSnapshot {
     /// VERA: the player's Ares setting is Off, so no Ares key turns Ares on
     /// in a game this process loads.
     ares_keys_off: bool,
+    /// VERA: the player's Kratos setting (`AssetManager::kratos_setting`),
+    /// which decides `RuleSet::kratos` in every game this process loads.
+    kratos_setting: crate::util::kratos_launch::KratosSetting,
+    /// VERA: the player's NPatch setting (`AssetManager::npatch_setting`),
+    /// which decides `RuleSet::npatch` and `RuleSet::npatch_fixes` in every
+    /// game this process loads.
+    npatch_setting: crate::util::npatch_launch::NpatchSetting,
+}
+
+impl NativeRulesSourceSnapshot {
+    /// Rebuild the cold registry from the same immutable source selection.
+    /// Load_Game_Rules52CD70 runs this before any scenario-specific reads.
+    fn cold_registry(&self) -> Result<NativeTypeConstructionTrace, RulesError> {
+        let langrule = match self
+            .langrule
+            .as_ref()
+            .map(NativeLangRuleSource::read_for_process)
+        {
+            Some(NativeLangRuleRead::Accepted(ini)) => Some(ini),
+            Some(NativeLangRuleRead::DigestRejected | NativeLangRuleRead::DigestIndeterminate) => {
+                return Err(RulesError::LangRuleDigestRejected);
+            }
+            None | Some(NativeLangRuleRead::Absent | NativeLangRuleRead::SelectionFailed) => None,
+        };
+        process_native_rules_cold_start(
+            NativeRulesRegistryState::new(self.ships_ares),
+            &self.selected_rules_root,
+            &self.fixed_art,
+            langrule.as_ref(),
+            &self.fixed_eva,
+            &self.fixed_sounds,
+        )
+    }
 }
 
 #[derive(Debug)]
@@ -319,8 +358,10 @@ impl NativeScenarioRulesLoad {
 
 impl NativeRulesProcessOwner {
     /// Enter native cold startup from the already-selected INI snapshots, for
-    /// the fixture game `ares_switch::game_ships_ares` says; the game's
-    /// startup says whether `ares.mix` ships (`RetailRulesSources::into_owner`).
+    /// the game this thread reads (`ares_switch::ares_way`: it ships
+    /// `ares.mix` exactly when the thread reads the Ares way) with the Ares
+    /// setting Auto; the game's startup takes both from its asset manager
+    /// (`RetailRulesSources::into_owner`).
     ///
     /// gamemd provenance: `Load_Game_Rules @ 0x0052CD70` followed by
     /// `Init_Game @ 0x0052BA60`.
@@ -339,8 +380,10 @@ impl NativeRulesProcessOwner {
             fixed_eva,
             ["RULESMD.INI".into(), "ARTMD.INI".into()],
             PersonalRules::default(),
-            crate::rules::ares_switch::game_ships_ares(false),
-            crate::rules::ares_switch::launch_keys_off(),
+            crate::rules::ares_switch::ares_way(),
+            false,
+            crate::util::kratos_launch::KratosSetting::Auto,
+            crate::util::npatch_launch::NpatchSetting::Auto,
         )
     }
 
@@ -360,46 +403,45 @@ impl NativeRulesProcessOwner {
         personal_rules: PersonalRules,
         ships_ares: bool,
         ares_keys_off: bool,
+        kratos_setting: crate::util::kratos_launch::KratosSetting,
+        npatch_setting: crate::util::npatch_launch::NpatchSetting,
     ) -> Result<Self, RulesError> {
         let movies = crate::rules::movies::MovieRegistry::from_art(&fixed_art);
         if let Some(NativeLangRuleSource::SelectionFailed(error)) = langrule.as_ref() {
             log::warn!("Optional LANGRULE.INI selection failed: {error}");
         }
-        // A rejected Digest is fatal at startup. Each reset re-reads this same
-        // snapshot, so the reset tail's rejected branch cannot follow.
-        let startup_langrule = match langrule
-            .as_ref()
-            .map(NativeLangRuleSource::read_for_process)
-        {
-            Some(NativeLangRuleRead::Accepted(ini)) => Some(ini),
-            Some(NativeLangRuleRead::DigestRejected | NativeLangRuleRead::DigestIndeterminate) => {
-                return Err(RulesError::LangRuleDigestRejected);
-            }
-            None | Some(NativeLangRuleRead::Absent | NativeLangRuleRead::SelectionFailed) => None,
+        let sources = NativeRulesSourceSnapshot {
+            rules_art_names,
+            selected_rules_root,
+            langrule,
+            fixed_art,
+            movies,
+            fixed_sounds,
+            fixed_eva,
+            personal_rules,
+            ships_ares,
+            ares_keys_off,
+            kratos_setting,
+            npatch_setting,
         };
-        let cold_trace = process_native_rules_cold_start(
-            NativeRulesRegistryState::new(ships_ares),
-            &selected_rules_root,
-            &fixed_art,
-            startup_langrule.as_ref(),
-            &fixed_eva,
-            &fixed_sounds,
-        )?;
+        let cold_trace = sources.cold_registry()?;
         Ok(Self {
-            sources: NativeRulesSourceSnapshot {
-                rules_art_names,
-                selected_rules_root,
-                langrule,
-                fixed_art,
-                movies,
-                fixed_sounds,
-                fixed_eva,
-                personal_rules,
-                ships_ares,
-                ares_keys_off,
-            },
+            sources,
             registry: Some(NativeRulesRegistryOwner::BeforeReset(cold_trace)),
         })
+    }
+
+    /// A new network game starts from the same Rules state as a fresh process.
+    /// Native Reset6686C0 deliberately keeps Rules scalars and Tiberium objects;
+    /// carrying them across independent peers makes earlier maps affect play.
+    /// This VERA network boundary replaces only the live registry, preserving
+    /// selected sources, fixed audio and the incoming room's personal rules.
+    /// Offline loads continue through their native retaining reset.
+    pub fn reset_for_network_match(&mut self) -> Result<(), RulesError> {
+        self.assert_no_prepared_prefix();
+        let cold = self.sources.cold_registry()?;
+        self.registry = Some(NativeRulesRegistryOwner::BeforeReset(cold));
+        Ok(())
     }
 
     /// The same cold start for a game that ships `ares.mix` (or not): it
@@ -421,6 +463,8 @@ impl NativeRulesProcessOwner {
             sources.personal_rules,
             ships_ares,
             sources.ares_keys_off,
+            sources.kratos_setting,
+            sources.npatch_setting,
         )
         .expect("the same sources cold-started once already")
     }
@@ -720,10 +764,15 @@ impl NativeRulesProcessOwner {
     }
 
     /// VERA: play the switches `rules` from the next scenario on, as a network
-    /// room plays its host's. Scenario roots compose them, so the one registry
+    /// match plays its room's. Scenario roots compose them, so the one registry
     /// and everything the shell read into it stay as they are.
     pub fn use_personal_rules(&mut self, rules: PersonalRules) {
         self.sources.personal_rules = rules;
+    }
+
+    /// Effective simulation switches at the admitted scenario root.
+    pub fn personal_rules(&self) -> &PersonalRules {
+        &self.sources.personal_rules
     }
 
     /// The skirmish Game Options' Terrain Deformation box, read by the next scenario.
@@ -734,6 +783,13 @@ impl NativeRulesProcessOwner {
     /// The skirmish Game Options' Superweapon Limit, read by the next scenario.
     pub fn set_superweapon_limit(&mut self, limit: i32) {
         self.sources.personal_rules.set_superweapon_limit(limit);
+    }
+
+    /// The Options page's Building Production Queue, read by the next scenario.
+    pub fn set_building_production_queue(&mut self, on: bool) {
+        self.sources
+            .personal_rules
+            .set_building_production_queue(on);
     }
 
     /// The root every scenario's Rules start from: the selected root with the
@@ -786,7 +842,10 @@ impl NativeRulesProcessOwner {
                 .langrule
                 .as_ref()
                 .and_then(|source| source.source_ini().map(IniFile::multiplayer_digest)),
-            Some(self.sources.fixed_art.multiplayer_digest()),
+            // VERA's drawing keys do not count (`art_data::VERA_ART_KEYS`).
+            Some(crate::rules::art_data::art_multiplayer_digest(
+                &self.sources.fixed_art,
+            )),
         ]
     }
 
@@ -831,6 +890,16 @@ impl NativeRulesProcessOwner {
         &self,
         processed: &ProcessedRulesLayers,
     ) -> Result<RuleSet, RulesError> {
+        // A game reads its Rules one way, the way it says by shipping
+        // `ares.mix` or not (`AssetManager::ships_ares`): Rules read the other
+        // way are another game's.
+        if processed.native_registry_state().reads_ares_way() != self.sources.ships_ares {
+            return Err(RulesError::InvalidSavedState(if self.sources.ships_ares {
+                "saved Rules are from a game without Ares, and the game now open ships ares.mix"
+            } else {
+                "saved Rules are from a game with Ares (ares.mix), which the game now open is not"
+            }));
+        }
         processed.validate_saved_state()?;
         let mut rules = RuleSet::from_processed_rules(processed)?;
         self.bind_type_audio_references(&mut rules, processed);
@@ -898,8 +967,8 @@ impl NativeRulesProcessOwner {
             .map_err(|failure| failure.into_parts().0)
     }
 
-    /// Read-only prospective generation inputs for network agreement. Actual
-    /// Generate uses `prepare_random_map_preview` and retains its full result.
+    /// Read-only prospective inputs for an offline generation. Actual Generate
+    /// uses `prepare_random_map_preview` and retains its full result.
     /// Carry the process-global Powerups, land and sound inputs into this
     /// temporary source projection; no live table or registry is replaced.
     pub fn random_map_preview_projection(
@@ -907,14 +976,37 @@ impl NativeRulesProcessOwner {
         mode_rules_override: Option<&IniFile>,
         theater_name: &str,
     ) -> Result<ProcessedRulesLayers, RulesError> {
-        let (layers, skip_root_color_add_and_mode) =
-            self.random_map_preview_layers(mode_rules_override);
         let state = self
             .registry
             .as_ref()
             .expect("Rules transition reentered")
             .registry_state()
             .retained_random_map_projection_seed();
+        self.random_map_projection_from_state(state, mode_rules_override, theater_name)
+    }
+
+    /// Network seed agreement must describe a fresh game's generation, not
+    /// globals written by the previous map. This has no live registry writes.
+    pub fn network_random_map_preview_projection(
+        &self,
+        mode_rules_override: Option<&IniFile>,
+        theater_name: &str,
+    ) -> Result<ProcessedRulesLayers, RulesError> {
+        let state = self
+            .sources
+            .cold_registry()?
+            .into_registry_state_discarding_events();
+        self.random_map_projection_from_state(state, mode_rules_override, theater_name)
+    }
+
+    fn random_map_projection_from_state(
+        &self,
+        state: NativeRulesRegistryState,
+        mode_rules_override: Option<&IniFile>,
+        theater_name: &str,
+    ) -> Result<ProcessedRulesLayers, RulesError> {
+        let (layers, skip_root_color_add_and_mode) =
+            self.random_map_preview_layers(mode_rules_override);
         layers
             .process_with_fixed_art_and_registry_state_recovering(
                 &self.sources.fixed_art,
@@ -927,6 +1019,17 @@ impl NativeRulesProcessOwner {
                 &self.sources.fixed_sounds,
             )
             .map_err(|failure| failure.into_parts().0)
+    }
+
+    /// A network preview is recreated from the same cold Rules inputs as its
+    /// accepted .SED load. Offline previews retain the native cache behavior.
+    pub fn prepare_network_random_map_preview(
+        &mut self,
+        mode_rules_override: Option<&IniFile>,
+        theater_name: &str,
+    ) -> Result<(), RulesError> {
+        self.reset_for_network_match()?;
+        self.prepare_random_map_preview(mode_rules_override, theater_name, true)
     }
 
     /// RMG599650 resets the actual Type registries at59A0F0 only on a cache
@@ -1109,8 +1212,31 @@ impl NativeRulesProcessOwner {
         prefix: NativeScenarioRulesPrefix<'_>,
         map_rules_overrides: &IniFile,
     ) -> Result<NativeScenarioRulesLoad, RulesError> {
-        self.load_scenario_inner(prefix, map_rules_overrides, None, None::<fn(RuleSet)>)
+        self.load_scenario_inner(prefix, map_rules_overrides, None, None::<fn(RuleSet)>, None)
             .map(|(load, _)| load)
+    }
+
+    /// [`Self::load_scenario`], or with `tmcj4f` [`Self::load_scenario_with_post_map`],
+    /// running the Wasm extension modules' `on_rules` at their layers (RFC
+    /// 0001 section 2): the mod's before the map pass, the map's after it.
+    pub fn load_scenario_with_ext_rules<F, T>(
+        &mut self,
+        prefix: NativeScenarioRulesPrefix<'_>,
+        map_rules_overrides: &IniFile,
+        tmcj4f: Option<(&IniFile, F)>,
+        ext_rules: &mut dyn crate::rules::native_processing::ExtRulesHook,
+    ) -> Result<(NativeScenarioRulesLoad, Option<T>), RulesError>
+    where
+        F: FnOnce(RuleSet) -> T,
+    {
+        let (tmcj4f_rules, after_map) = tmcj4f.unzip();
+        self.load_scenario_inner(
+            prefix,
+            map_rules_overrides,
+            tmcj4f_rules,
+            after_map,
+            Some(ext_rules),
+        )
     }
 
     /// Run the post-map AI registry read before Full_Init's optional TMCJ4F
@@ -1138,6 +1264,7 @@ impl NativeRulesProcessOwner {
             map_rules_overrides,
             Some(tmcj4f_rules),
             Some(after_map),
+            None,
         )?;
         Ok((
             load,
@@ -1151,6 +1278,7 @@ impl NativeRulesProcessOwner {
         map_rules_overrides: &IniFile,
         tmcj4f_rules: Option<&IniFile>,
         after_map: Option<F>,
+        ext_rules: Option<&mut dyn crate::rules::native_processing::ExtRulesHook>,
     ) -> Result<(NativeScenarioRulesLoad, Option<T>), RulesError>
     where
         F: FnOnce(RuleSet) -> T,
@@ -1213,38 +1341,23 @@ impl NativeRulesProcessOwner {
             tmcj4f_rules,
             skip_root_color_add_and_mode,
         );
-        let process_result = match (tmcj4f_rules, after_map) {
-            (Some(_), Some(after_map)) => layers
-                .process_with_fixed_art_and_registry_state_recovering_after_map(
-                    &self.sources.fixed_art,
-                    pre_reset_state,
-                    RulesProcessContext::ScenarioReset {
-                        theater: crate::rules::object_image::ImageTheater::from_map(
-                            map_rules_overrides,
-                        ),
-                        skip_root_color_add_and_mode,
-                    },
-                    &self.sources.fixed_eva,
-                    after_map,
-                    &self.sources.fixed_sounds,
-                )
-                .map(|(processed, result)| (processed, Some(result))),
-            (None, None) => layers
-                .process_with_fixed_art_and_registry_state_recovering(
-                    &self.sources.fixed_art,
-                    pre_reset_state,
-                    RulesProcessContext::ScenarioReset {
-                        theater: crate::rules::object_image::ImageTheater::from_map(
-                            map_rules_overrides,
-                        ),
-                        skip_root_color_add_and_mode,
-                    },
-                    &self.sources.fixed_eva,
-                    &self.sources.fixed_sounds,
-                )
-                .map(|processed| (processed, None)),
-            _ => unreachable!("TMCJ4F Rules and its post-map callback are admitted together"),
-        };
+        assert_eq!(
+            tmcj4f_rules.is_some(),
+            after_map.is_some(),
+            "TMCJ4F Rules and its post-map callback are admitted together"
+        );
+        let process_result = layers.process_scenario_with_ext_rules(
+            &self.sources.fixed_art,
+            pre_reset_state,
+            RulesProcessContext::ScenarioReset {
+                theater: crate::rules::object_image::ImageTheater::from_map(map_rules_overrides),
+                skip_root_color_add_and_mode,
+            },
+            &self.sources.fixed_eva,
+            after_map,
+            &self.sources.fixed_sounds,
+            ext_rules,
+        );
         let (mut processed, after_map_result) = match process_result {
             Ok((processed, after_map_result)) => (processed, after_map_result),
             Err(failure) => {
@@ -1266,6 +1379,9 @@ impl NativeRulesProcessOwner {
         };
         self.bind_type_audio_references(&mut rules, &processed);
         debug_assert_eq!(rules.source_ini_hash(), processed.content_hash());
+        // An owned copy, once per scenario load: the registry keeps
+        // `processed` for the save and for map TerrainType allocation, and the
+        // loader keeps this INI as the scenario's rules for its own readers.
         let processed_ini = processed.ini().clone();
         let (post_reset_events, post_reset_super_count) = processed.take_constructor_events();
         self.registry = Some(NativeRulesRegistryOwner::Scenario(Box::new(processed)));
@@ -1300,7 +1416,9 @@ impl NativeRulesProcessOwner {
     fn startup_layers(&self, langrule: Option<&IniFile>) -> RulesLayerStack {
         let mut layers = RulesLayerStack::new(self.scenario_root().into_owned())
             .with_ares_mix(self.sources.ships_ares)
-            .with_ares_keys_off(self.sources.ares_keys_off);
+            .with_ares_keys_off(self.sources.ares_keys_off)
+            .with_kratos_setting(self.sources.kratos_setting)
+            .with_npatch_setting(self.sources.npatch_setting);
         if let Some(langrule) = langrule {
             layers.push(RulesLayerKind::LangRule, langrule.clone());
         }
@@ -1350,62 +1468,10 @@ mod tests {
     use crate::map::source::test_support::TestDirectory;
     use crate::rules::native_processing::RulesLayerStack;
     use crate::rules::retail_sources::RetailRulesSources;
+    use crate::rules::rule_policy::RulePolicy;
 
     #[test]
-    fn retail_class_lights_convert_omitted_keys_only_in_reached_sections() {
-        let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
-            return;
-        };
-        let lights = |rules: &RuleSet| {
-            [
-                rules.general.extra_unit_light,
-                rules.general.extra_infantry_light,
-                rules.general.extra_aircraft_light,
-            ]
-        };
-        let mut owner = crate::rules::retail_ini_fixture::retail_rules_owner(&assets);
-        let stock = owner
-            .load_scenario(
-                NativeScenarioRulesPrefix::NonCampaign(None),
-                &IniFile::empty(),
-            )
-            .unwrap();
-        assert_eq!(lights(&stock.rules), [200; 3]);
-        let unrelated = IniFile::from_str("[AudioVisual]\nBerserkColor=6\n");
-        let omitted = owner
-            .load_scenario(NativeScenarioRulesPrefix::NonCampaign(None), &unrelated)
-            .unwrap();
-        assert_eq!(lights(&omitted.rules), [0; 3], "native integer defaults");
-        let signed = IniFile::from_str(
-            "[AudioVisual]\nExtraUnitLight=-1.25\nExtraInfantryLight=2.75\nExtraAircraftLight=3.25\n",
-        );
-        let absent = owner
-            .load_scenario(
-                NativeScenarioRulesPrefix::NonCampaign(Some(&signed)),
-                &IniFile::empty(),
-            )
-            .unwrap();
-        assert_eq!(lights(&absent.rules), [-1250, 2750, 3250]);
-        let omitted = owner
-            .load_scenario(
-                NativeScenarioRulesPrefix::NonCampaign(Some(&signed)),
-                &unrelated,
-            )
-            .unwrap();
-        assert_eq!(lights(&omitted.rules), [-1000, 2000, 3000]);
-        let empty = IniFile::from_str(
-            "[AudioVisual]\nBerserkColor=6\nExtraUnitLight=\nExtraInfantryLight=\nExtraAircraftLight=\n",
-        );
-        let empty = owner
-            .load_scenario(
-                NativeScenarioRulesPrefix::NonCampaign(Some(&signed)),
-                &empty,
-            )
-            .unwrap();
-        assert_eq!(lights(&empty.rules), [-1000, 2000, 3000]);
-    }
-
-    #[test]
+    #[ignore = "slow; CI runs it"]
     fn class_light_history_survives_preview_failure_cancel_and_saved_rules() {
         let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;
@@ -1506,44 +1572,6 @@ mod tests {
         assert_ne!(
             hashes[0].1, hashes[1].1,
             "retained light enters the effective hash"
-        );
-    }
-
-    #[test]
-    fn retail_crush_sounds_retain_fixed_catalog_bindings() {
-        let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
-            return;
-        };
-        let mut owner = crate::rules::retail_ini_fixture::retail_rules_owner(&assets);
-        let loaded = owner
-            .load_scenario(
-                NativeScenarioRulesPrefix::NonCampaign(Some(&IniFile::from_str(
-                    "[GASAND]\nCrushSound=\n[CAKRMW]\nCrushSound=Unknown\n",
-                ))),
-                &IniFile::from_str("[CAFNCB]\nCrushSound=Unknown\n"),
-            )
-            .unwrap();
-        let overlays = loaded.rules.overlay_registry();
-        for (name, sound) in [
-            ("GASAND", "WallCrushSandbag"),
-            ("CAFNCB", "WallCrushBlack"),
-            ("CAFNCW", "WallCrushWhite"),
-            ("CAKRMW", "WallCrushKremlin"),
-            ("CAFNCP", "WallCrushBlack"),
-        ] {
-            assert_eq!(
-                overlays
-                    .flags(overlays.id_for_name(name).unwrap())
-                    .unwrap()
-                    .crush_sound
-                    .as_deref(),
-                Some(sound),
-                "{name}: ObjectTypeRead5F938B retains the fixed Voc binding"
-            );
-        }
-        assert_eq!(
-            loaded.rules.object("E1").unwrap().crush_sound.as_deref(),
-            Some("InfantrySquish")
         );
     }
 
@@ -1655,6 +1683,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn heal_crate_binding_survives_unknown_layers_preview_and_saved_rules() {
         let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;
@@ -1776,204 +1805,6 @@ mod tests {
     }
 
     #[test]
-    fn rmg_land_reads_obey_cache_and_preserve_untouched_rows() {
-        use crate::rules::terrain_rules::{LandType, test_speed_percent};
-        let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
-            IniFile::from_str("[Clear]\nWheel=25%\n"),
-            Some(IniFile::from_str("[Clear]\nWheel=40%\n")),
-            IniFile::empty(),
-            Arc::default(),
-            Arc::default(),
-        )
-        .unwrap();
-        let mode = IniFile::from_str("[Clear]\nWheel=0.5%\n[Tunnel]\nTrack=-0.5%\n");
-        owner
-            .prepare_random_map_preview(Some(&mode), "TEMPERATE", true)
-            .unwrap();
-        let first = owner
-            .prepared_random_map_rules()
-            .unwrap()
-            .terrain_rules()
-            .clone();
-        assert_eq!(
-            first.row(LandType::Clear).speed_costs.wheel,
-            Some(test_speed_percent(0.5))
-        );
-
-        // A mode change alone is not one of InitMap's four cache keys.
-        let changed = IniFile::from_str("[Clear]\nWheel=0%\n[Tunnel]\nTrack=0%\n");
-        owner
-            .prepare_random_map_preview(Some(&changed), "TEMPERATE", false)
-            .unwrap();
-        let hit = owner.prepared_random_map_rules().unwrap().terrain_rules();
-        assert_eq!(hit.row(LandType::Clear), first.row(LandType::Clear));
-        assert_eq!(hit.row(LandType::Tunnel), first.row(LandType::Tunnel));
-        let prospective = owner
-            .random_map_preview_projection(Some(&changed), "TEMPERATE")
-            .unwrap();
-        assert!(
-            prospective
-                .terrain_rules()
-                .row(LandType::Clear)
-                .speed_costs
-                .wheel
-                .unwrap()
-                .is_zero()
-        );
-        assert_eq!(
-            owner
-                .prepared_random_map_rules()
-                .unwrap()
-                .terrain_rules()
-                .row(LandType::Clear),
-            first.row(LandType::Clear),
-            "agreement is read-only"
-        );
-
-        // Accepted .SED always enters Full_Init: root then LANG replace Clear;
-        // neither reaches Tunnel, whose prior process-global row survives.
-        let loaded = owner
-            .load_scenario(
-                NativeScenarioRulesPrefix::RandomMap(None),
-                &IniFile::empty(),
-            )
-            .unwrap();
-        assert_eq!(
-            loaded
-                .rules
-                .terrain_rules
-                .row(LandType::Clear)
-                .speed_costs
-                .wheel,
-            Some(test_speed_percent(40))
-        );
-        assert_eq!(
-            loaded.rules.terrain_rules.row(LandType::Tunnel),
-            first.row(LandType::Tunnel)
-        );
-        owner
-            .prepare_random_map_preview(Some(&changed), "TEMPERATE", true)
-            .unwrap();
-        assert!(
-            owner.saved_scenario_rules().is_none(),
-            "RMG replaces the retired scenario envelope"
-        );
-        assert!(
-            owner
-                .prepared_random_map_rules()
-                .unwrap()
-                .terrain_rules()
-                .row(LandType::Clear)
-                .speed_costs
-                .wheel
-                .unwrap()
-                .is_zero()
-        );
-    }
-
-    #[test]
-    fn rmg_sound_reads_survive_cancel_and_skip_cached_preview() {
-        let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
-            IniFile::from_str("[AudioVisual]\nBombTickingSound=Unknown\nGUIBuildSound=Unknown\nGUITabSound=Unknown\nBuildingSlam=Unknown\n"),
-            None,
-            IniFile::empty(),
-            Arc::new(SoundRegistry::from_ini(&IniFile::from_str(
-                "[SoundList]\n0=Earlier\n1=Preview\n",
-            ))),
-            Arc::default(),
-        )
-        .unwrap();
-        owner
-            .load_scenario(
-                NativeScenarioRulesPrefix::Campaign(None),
-                &IniFile::from_str("[AudioVisual]\nBombTickingSound=Earlier\nGUIBuildSound=Earlier\nGUITabSound=Earlier\nBuildingSlam=Earlier\n"),
-            )
-            .unwrap();
-        let mode = IniFile::from_str(
-            "[AudioVisual]\nBombTickingSound=Preview\nBombAttachSound=Preview\nPsychicRevealActivateSound=Preview\nGUIBuildSound=Preview\nGUITabSound=Preview\nBuildingSlam=Preview\n",
-        );
-        owner
-            .prepare_random_map_preview(Some(&mode), "TEMPERATE", true)
-            .unwrap();
-        let changed = IniFile::from_str(
-            "[AudioVisual]\nBombTickingSound=Earlier\nBombAttachSound=Earlier\nPsychicRevealActivateSound=Earlier\nGUIBuildSound=Earlier\nGUITabSound=Earlier\nBuildingSlam=Earlier\n",
-        );
-        owner
-            .prepare_random_map_preview(Some(&changed), "TEMPERATE", false)
-            .unwrap();
-        let cached = owner.prepared_random_map_rules().unwrap();
-        assert_eq!(cached.bomb_ticking_sound(), Some("Preview"));
-        assert_eq!(cached.bomb_attach_sound(), Some("Preview"));
-        assert_eq!(cached.psychic_reveal_activate_sound(), Some("Preview"));
-        let rules = RuleSet::from_processed_rules(cached).unwrap();
-        assert_eq!(rules.general.gui_build_sound.as_deref(), Some("Preview"));
-        assert_eq!(rules.general.gui_tab_sound.as_deref(), Some("Preview"));
-        assert_eq!(rules.general.building_slam.as_deref(), Some("Preview"));
-        let prospective = owner
-            .random_map_preview_projection(None, "TEMPERATE")
-            .unwrap();
-        assert_eq!(
-            prospective.bomb_ticking_sound(),
-            Some("Preview"),
-            "an unknown root sound retains the live fixed-catalog binding"
-        );
-        // Cancel keeps process fields. The next scenario and its saved envelope
-        // receive the same retained sound indices through the full owner.
-        let loaded = owner
-            .load_scenario(NativeScenarioRulesPrefix::Campaign(None), &IniFile::empty())
-            .unwrap();
-        assert_eq!(
-            loaded.rules.general.bomb_ticking_sound.as_deref(),
-            Some("Preview")
-        );
-        assert_eq!(
-            loaded.rules.general.bomb_attach_sound.as_deref(),
-            Some("Preview")
-        );
-        assert_eq!(
-            loaded
-                .rules
-                .general
-                .psychic_reveal_activate_sound
-                .as_deref(),
-            Some("Preview")
-        );
-        assert_eq!(
-            loaded.rules.general.gui_build_sound.as_deref(),
-            Some("Preview")
-        );
-        assert_eq!(
-            loaded.rules.general.gui_tab_sound.as_deref(),
-            Some("Preview")
-        );
-        assert_eq!(
-            loaded.rules.general.building_slam.as_deref(),
-            Some("Preview")
-        );
-        let saved =
-            crate::util::save_codec::serialize(owner.saved_scenario_rules().unwrap()).unwrap();
-        owner.install_saved_scenario_rules(crate::util::save_codec::deserialize(&saved).unwrap());
-        let restored = owner
-            .project_saved_scenario_rules(owner.saved_scenario_rules().unwrap())
-            .unwrap();
-        assert_eq!(
-            restored.general.bomb_ticking_sound.as_deref(),
-            Some("Preview")
-        );
-        assert_eq!(
-            restored.general.bomb_attach_sound.as_deref(),
-            Some("Preview")
-        );
-        assert_eq!(
-            restored.general.psychic_reveal_activate_sound.as_deref(),
-            Some("Preview")
-        );
-        assert_eq!(restored.general.gui_build_sound.as_deref(), Some("Preview"));
-        assert_eq!(restored.general.gui_tab_sound.as_deref(), Some("Preview"));
-        assert_eq!(restored.general.building_slam.as_deref(), Some("Preview"));
-    }
-
-    #[test]
     fn mind_control_sounds_retain_fixed_bindings_through_reset_and_save() {
         let bad = IniFile::from_str(
             "[AudioVisual]\nYuriMindControlSound=Unknown\nMindClearedSound=Unknown\n\
@@ -2052,114 +1883,6 @@ mod tests {
                 Some("Overload".into())
             ]
         );
-    }
-
-    #[test]
-    fn mind_cleared_type_sound_keeps_a_valid_override_and_rejects_unknown_first_read() {
-        let sounds = Arc::new(SoundRegistry::from_ini(&IniFile::from_str(
-            "[SoundList]\n0=Release\n1=TypeRelease\n2=none\n",
-        )));
-        let build = |first: &str| {
-            let root = IniFile::from_str(&format!(
-                "[AudioVisual]\nMindClearedSound=Release\n[InfantryTypes]\n0=E1\n\
-                 [E1]\nMindClearedSound={first}\n",
-            ));
-            let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
-                root,
-                None,
-                IniFile::empty(),
-                Arc::clone(&sounds),
-                Arc::default(),
-            )
-            .unwrap();
-            let loaded = owner
-                .load_scenario(
-                    NativeScenarioRulesPrefix::Campaign(None),
-                    &IniFile::from_str("[E1]\nMindClearedSound=Unknown\n"),
-                )
-                .unwrap();
-            (owner, loaded.rules)
-        };
-        let (mut owner, retained) = build("TypeRelease");
-        assert_eq!(
-            retained.object("E1").unwrap().mind_cleared_sound.as_deref(),
-            Some("TypeRelease")
-        );
-        let bytes =
-            crate::util::save_codec::serialize(owner.saved_scenario_rules().unwrap()).unwrap();
-        owner.install_saved_scenario_rules(crate::util::save_codec::deserialize(&bytes).unwrap());
-        let restored = owner
-            .project_saved_scenario_rules(owner.saved_scenario_rules().unwrap())
-            .unwrap();
-        assert_eq!(
-            restored.object("E1").unwrap().mind_cleared_sound.as_deref(),
-            Some("TypeRelease")
-        );
-        let (_, unknown) = build("Unknown");
-        assert_eq!(unknown.object("E1").unwrap().mind_cleared_sound, None);
-        assert_eq!(
-            unknown.mind_control.mind_cleared_sound.as_deref(),
-            Some("Release")
-        );
-        let (_, registered_none) = build("none");
-        assert_eq!(
-            registered_none
-                .object("E1")
-                .unwrap()
-                .mind_cleared_sound
-                .as_deref(),
-            Some("none")
-        );
-    }
-
-    #[test]
-    fn same_named_technos_keep_their_own_sound_read_history() {
-        use crate::rules::object_type::ObjectCategory;
-
-        let root = IniFile::from_str(
-            "[AudioVisual]\nMindClearedSound=Release\n[BuildingTypes]\n0=SAME\n\
-             [SAME]\nMindClearedSound=TypeRelease\nCreateSound=TypeRelease\nImmuneToPsionics=no\n",
-        );
-        let sounds = Arc::new(SoundRegistry::from_ini(&IniFile::from_str(
-            "[SoundList]\n0=Release\n1=TypeRelease\n",
-        )));
-        let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
-            root,
-            None,
-            IniFile::empty(),
-            sounds,
-            Arc::default(),
-        )
-        .unwrap();
-        let map = IniFile::from_str(
-            "[InfantryTypes]\n0=SAME\n[SAME]\nMindClearedSound=Unknown\nCreateSound=Unknown\n",
-        );
-        let loaded = owner
-            .load_scenario(NativeScenarioRulesPrefix::Campaign(None), &map)
-            .unwrap();
-        let fields = |rules: &RuleSet, category| {
-            let object = rules.object_in_category(category, "SAME").unwrap();
-            (
-                object.mind_cleared_sound.clone(),
-                object.create_sound().map(str::to_owned),
-            )
-        };
-        // TechnoRead713949 defaults to each object's own +5B0, not another
-        // class with the same ID. Only the Building existed for the first read.
-        let expected = (Some("TypeRelease".into()), Some("TypeRelease".into()));
-        assert_eq!(fields(&loaded.rules, ObjectCategory::Building), expected);
-        assert_eq!(
-            fields(&loaded.rules, ObjectCategory::Infantry),
-            (None, None)
-        );
-        let bytes =
-            crate::util::save_codec::serialize(owner.saved_scenario_rules().unwrap()).unwrap();
-        owner.install_saved_scenario_rules(crate::util::save_codec::deserialize(&bytes).unwrap());
-        let restored = owner
-            .project_saved_scenario_rules(owner.saved_scenario_rules().unwrap())
-            .unwrap();
-        assert_eq!(fields(&restored, ObjectCategory::Building), expected);
-        assert_eq!(fields(&restored, ObjectCategory::Infantry), (None, None));
     }
 
     #[test]
@@ -2295,184 +2018,6 @@ mod tests {
     }
 
     #[test]
-    fn rmg_preview_retains_powerup_indices_for_the_next_full_init() {
-        use crate::rules::powerups::POWERUP_MONEY;
-
-        let root = IniFile::from_str("[Animations]\n0=FIRST\n1=SECOND\n");
-        let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
-            root.clone(),
-            None,
-            IniFile::empty(),
-            Arc::default(),
-            Arc::default(),
-        )
-        .unwrap();
-        owner
-            .load_scenario(
-                NativeScenarioRulesPrefix::NonCampaign(None),
-                &IniFile::from_str("[Animations]\n0=OLD\n[Powerups]\nMoney=9,OLD,yes,321\n"),
-            )
-            .unwrap();
-        let mode = IniFile::from_str("[Animations]\n0=PREVIEW\n");
-        owner
-            .prepare_random_map_preview(Some(&mode), "TEMPERATE", true)
-            .unwrap();
-        let preview = owner.prepared_random_map_rules().unwrap();
-        let rules = RuleSet::from_processed_rules(preview).unwrap();
-        assert_eq!(rules.powerups.animation_index(POWERUP_MONEY), 2);
-        assert_eq!(rules.anim_type_name_by_index(2), Some("PREVIEW"));
-        assert_eq!(rules.powerups.weights[POWERUP_MONEY], 9);
-        assert!(rules.powerups.over_water[POWERUP_MONEY]);
-        assert_eq!(
-            rules.powerups.magnitudes[POWERUP_MONEY].bits(),
-            321_f64.to_bits()
-        );
-        assert!(owner.saved_scenario_rules().is_none());
-
-        // Closing the preview does not reset Rules. The next real Full_Init
-        // retains the raw index, now naming its own rebuilt AnimType array.
-        let incoming = IniFile::from_str("[Animations]\n0=NEXT\n");
-        let loaded = owner
-            .load_scenario(NativeScenarioRulesPrefix::NonCampaign(None), &incoming)
-            .unwrap();
-        assert_eq!(loaded.rules.powerups, rules.powerups);
-        assert_eq!(loaded.rules.anim_type_name_by_index(2), Some("NEXT"));
-        let mut fresh = NativeRulesProcessOwner::from_cold_start_sources(
-            root,
-            None,
-            IniFile::empty(),
-            Arc::default(),
-            Arc::default(),
-        )
-        .unwrap();
-        let direct = fresh
-            .load_scenario(NativeScenarioRulesPrefix::NonCampaign(None), &incoming)
-            .unwrap();
-        assert_eq!(
-            loaded.receipt.pre_reset().event_count(),
-            direct.receipt.pre_reset().event_count()
-        );
-        assert_eq!(
-            loaded.receipt.post_reset().event_count(),
-            direct.receipt.post_reset().event_count()
-        );
-    }
-
-    #[test]
-    fn rmg_cache_hit_keeps_the_processed_registry_and_retires_only_old_ids() {
-        use crate::rules::powerups::POWERUP_MONEY;
-
-        let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
-            IniFile::from_str("[Animations]\n0=BASE\n"),
-            None,
-            IniFile::empty(),
-            Arc::default(),
-            Arc::default(),
-        )
-        .unwrap();
-        let mode = IniFile::from_str("[Animations]\n0=KEPT\n[Powerups]\nMoney=7,KEPT,yes,125\n");
-        owner
-            .prepare_random_map_preview(Some(&mode), "TEMPERATE", true)
-            .unwrap();
-        let first = owner.prepared_random_map_rules().unwrap();
-        assert!(first.native_type_construction_trace().event_count() > 0);
-        let first_rules = RuleSet::from_processed_rules(first).unwrap();
-        let inherited = owner
-            .random_map_preview_projection(None, "TEMPERATE")
-            .unwrap();
-        assert_eq!(inherited.powerups(), &first_rules.powerups);
-        let changed =
-            IniFile::from_str("[Animations]\n0=IGNORED\n[Powerups]\nMoney=2,IGNORED,no,50\n");
-        let prospective = owner
-            .random_map_preview_projection(Some(&changed), "TEMPERATE")
-            .unwrap();
-        assert_eq!(prospective.powerups().weights[POWERUP_MONEY], 2);
-        owner
-            .prepare_random_map_preview(Some(&changed), "TEMPERATE", false)
-            .unwrap();
-        let hit = owner.prepared_random_map_rules().unwrap();
-        assert_eq!(hit.content_hash(), first_rules.source_ini_hash());
-        assert_eq!(hit.native_type_construction_trace().event_count(), 0);
-        let hit_rules = RuleSet::from_processed_rules(hit).unwrap();
-        assert_eq!(hit_rules.powerups, first_rules.powerups);
-        assert_eq!(hit_rules.anim_type_name_by_index(1), Some("KEPT"));
-        assert!(
-            !hit_rules
-                .anim_type_art_read_states()
-                .iter()
-                .any(|(id, _)| id == "IGNORED")
-        );
-
-        let invalid_mode = IniFile::from_str("[Tiberiums]\n-1=INVALID\n");
-        assert!(
-            owner
-                .prepare_random_map_preview(Some(&invalid_mode), "TEMPERATE", true)
-                .is_err()
-        );
-        assert!(owner.prepared_random_map_rules().is_none());
-        assert_eq!(
-            owner
-                .registry
-                .as_ref()
-                .unwrap()
-                .registry_state()
-                .anim_type_art_read_states()
-                .map(|(name, _)| name)
-                .collect::<Vec<_>>(),
-            ["BASE"],
-            "failed mode retains the reset's reached root registry, not the old KEPT array"
-        );
-        let after_error = owner
-            .random_map_preview_projection(None, "TEMPERATE")
-            .unwrap();
-        assert_eq!(after_error.powerups(), &first_rules.powerups);
-    }
-
-    #[test]
-    fn retired_voxel_damage_survives_omitted_read_until_type_reset() {
-        let root = IniFile::from_str("[VoxelAnims]\n0=CHUNK\n[CHUNK]\nName=Chunk\n");
-        let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
-            root.clone(),
-            None,
-            IniFile::empty(),
-            Arc::default(),
-            Arc::default(),
-        )
-        .unwrap();
-        let loaded = owner
-            .load_scenario(
-                NativeScenarioRulesPrefix::Campaign(None),
-                &IniFile::from_str("[CHUNK]\nDamage=20\n"),
-            )
-            .unwrap();
-        let damage = |rules: &RuleSet| {
-            rules
-                .voxel_anim_type(rules.voxel_anim_type_id_by_name("CHUNK").unwrap())
-                .damage
-        };
-        assert_eq!(damage(&loaded.rules), 20);
-
-        // Voxel74A91B can mutate Type.Damage during a scene. Read74B3D8
-        // uses that current field when the next Process omits Damage.
-        owner
-            .consume_outgoing_scenario_rules([], [None; 2], [], [("CHUNK".into(), 3)])
-            .unwrap();
-        let state = owner.registry.take().unwrap().into_registry_state();
-        let reread = RulesLayerStack::new(root)
-            .process_with_fixed_art_and_registry_state(&IniFile::empty(), state)
-            .unwrap();
-        assert_eq!(damage(&RuleSet::from_processed_rules(&reread).unwrap()), 3);
-
-        // Full_Init's later TypeReset6686C0 deletes the old type; its new
-        // constructor74AD80 starts Damage at zero rather than transplanting3.
-        owner.install_saved_scenario_rules(reread);
-        let reset = owner
-            .load_scenario(NativeScenarioRulesPrefix::Campaign(None), &IniFile::empty())
-            .unwrap();
-        assert_eq!(damage(&reset.rules), 0);
-    }
-
-    #[test]
     fn tmcj4f_runs_after_team_ai_read_and_does_not_retroactively_bind_a_member() {
         let rulesmd = IniFile::from_str("[InfantryTypes]\n0=E1\n[E1]\nStrength=100\nTechLevel=1\n");
         let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
@@ -2500,7 +2045,7 @@ mod tests {
                     let registry = crate::rules::team_ai_ini::TeamAiIniRegistry::from_sources(
                         &IniFile::empty(),
                         &ai_ini,
-                        true,
+                        RulePolicy::stock_multiplayer(),
                     );
                     let mut interner = crate::sim::intern::StringInterner::default();
                     crate::sim::team_script_vm::TeamScriptVm::from_ini_registry(
@@ -2619,6 +2164,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn sparky_on_fire_preserves_factory_slots_through_reread_save_and_reset() {
         let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;

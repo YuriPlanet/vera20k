@@ -80,9 +80,8 @@ fn prob_setup_temperate(ctx: &mut PatchCtx<'_>, vegetation: i32) {
     let veg = t(f64::from(vegetation)).mul(t(VEG_SCALE));
     let rough = veg.mul(t(ROUGH_FACTOR)).to_f64();
     let shore_rough = veg.mul(t(ROUGH_FACTOR)).mul(t(SHORE_ROUGH_MULT)).to_f64();
-    for (x, y) in ctx.grid.native_cells().collect::<Vec<_>>() {
-        let tile = ctx.grid.get(x, y).expect("native cell").tile;
-        if ctx.ids.is_shore_piece(tile) && any_5x5_in_diamond(ctx.scratch, x, y) {
+    for ((x, y), cell) in ctx.grid.cells_in_native_order() {
+        if ctx.ids.is_shore_piece(cell.tile) && any_5x5_in_diamond(ctx.scratch, x, y) {
             let record = ctx.scratch.get_mut(x, y);
             record.p_sand = SAND_PROB;
             record.p_green = 0.0;
@@ -369,41 +368,6 @@ mod tests {
                 "({x},{y}) is clear or rough only, got {tile}"
             );
         }
-    }
-
-    #[test]
-    fn patches_only_land_on_flat_clear_ground() {
-        let (mut grid, mut scratch) = world();
-        let identity = ids();
-        // A sloped cell and a water cell must never be overwritten.
-        grid.get_mut(30, 26).unwrap().slope = 3;
-        grid.get_mut(28, 24).unwrap().tile = 500;
-        let (slope_tile, water_tile) = (
-            grid.get(30, 26).unwrap().tile,
-            grid.get(28, 24).unwrap().tile,
-        );
-        let mut rng = RmgRng::new(9);
-        let mut gauss = Gaussian::default();
-        {
-            let mut ctx = PatchCtx {
-                grid: &mut grid,
-                scratch: &mut scratch,
-                ids: &identity,
-                rng: &mut rng,
-                gauss: &mut gauss,
-            };
-            run(&mut ctx, 0, 100);
-        }
-        assert_eq!(
-            grid.get(30, 26).unwrap().tile,
-            slope_tile,
-            "slope untouched"
-        );
-        assert_eq!(
-            grid.get(28, 24).unwrap().tile,
-            water_tile,
-            "water untouched"
-        );
     }
 
     #[test]

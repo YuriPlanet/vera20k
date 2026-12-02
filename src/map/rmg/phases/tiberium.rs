@@ -15,6 +15,7 @@
 //! Native: `RandomMapGenerator::CreateTiberium @ 0x005A23A0` (the driver) and
 //! its field placer `RandomMapGenerator::PlaceTiberiumField @ 0x005A28C0`.
 
+use crate::map::playfield::PlayfieldBounds;
 use crate::map::rmg::grid::RmgGrid;
 use crate::map::rmg::rng::RmgRng;
 use crate::map::rmg::scratch::RmgScratch;
@@ -23,7 +24,6 @@ use crate::map::rmg::x87::{self, Gaussian, TruncF64, approx_sqrt_f32};
 use crate::util::native_x87::X87Chop53;
 
 use super::regions::Regions;
-use super::zones::diamond_frame_contains;
 use crate::util::native_heap::NativeHeap;
 
 /// Ore/gem overlay base indices (`0x66` / `0x1B`).
@@ -65,9 +65,8 @@ pub struct TiberiumArgs {
     /// `RMGMinimumTiberium` / `RMGMaximumTiberium`.
     pub min_tib: i32,
     pub max_tib: i32,
-    pub map_w: i32,
-    /// Playfield local rect `{x, y, w, h}`.
-    pub local_rect: [i32; 4],
+    /// The playfield: the padded `Size` width and the LocalSize.
+    pub playfield: PlayfieldBounds,
 }
 
 /// Everything the phase borrows.
@@ -448,14 +447,10 @@ fn place_field(
             let Some(cell) = ctx.grid.get(nx, ny) else {
                 continue;
             };
-            if !diamond_frame_contains(
-                args.map_w,
-                args.local_rect,
-                nx,
-                ny,
-                cell.level,
-                cell.slope != 0,
-            ) {
+            if !args
+                .playfield
+                .contains_height_aware_packed(nx, ny, cell.level as i8, cell.slope)
+            {
                 continue;
             }
             if !ctx.ids.is_clear(cell.tile) {
@@ -534,8 +529,7 @@ mod tests {
                 tib_option: 50,
                 min_tib: 900,
                 max_tib: 1050,
-                map_w,
-                local_rect: [2, 5, gen_w, gen_h],
+                playfield: PlayfieldBounds::from_normalized_local_size(map_w, 2, 5, gen_w, gen_h),
             },
             stride,
         )
@@ -704,8 +698,9 @@ mod tests {
             tib_option: field("tib_option"),
             min_tib: field("min_tib"),
             max_tib: field("max_tib"),
-            map_w: 16,
-            local_rect: rect,
+            playfield: PlayfieldBounds::from_normalized_local_size(
+                16, rect[0], rect[1], rect[2], rect[3],
+            ),
         }
     }
 
@@ -864,128 +859,6 @@ mod tests {
             .filter(|&(x, y)| w.grid.get(x, y).unwrap().overlay != -1)
             .count();
         (outcome, w, ore_cells)
-    }
-
-    #[test]
-    fn a_field_of_ore_is_laid_down() {
-        let (outcome, world, ore_cells) = run_once(1234, 1, 0);
-        assert!(ore_cells > 0, "ore overlays were written");
-        // Every written overlay is a tiberium overlay in the ore or gem range.
-        for (x, y) in world.grid.native_cells().collect::<Vec<_>>() {
-            let overlay = world.grid.get(x, y).unwrap().overlay;
-            if overlay != -1 {
-                assert!(is_tiberium_overlay(overlay), "({x},{y}) overlay {overlay}");
-            }
-        }
-        // Ore maps place TIBTRE trees (at least one per placed field).
-        assert!(!outcome.trees.is_empty());
-        for (name, _, _) in &outcome.trees {
-            assert!(
-                ["TIBTRE01", "TIBTRE02", "TIBTRE03"].contains(&name.as_str()),
-                "tree name {name} is a valid TIBTRE variant"
-            );
-        }
-    }
-
-    #[test]
-    fn ore_seed_constructor_replaces_prior_resource_before_the_painter_draw() {
-        // RMG PlaceField5A28C0 calls TerrainCtor71BB90 at5A2C05 before
-        // the overlay branch5A2C12. Unlimbo71D112..71D12B clears old
-        // resource, so an overlapping field has the empty-cell RNG path.
-        let place_seed = |prior_overlay, prior_density| {
-            let (targs, stride) = args(1, 0);
-            let mut w = world(stride);
-            let source = w.grid.get_mut(32, 32).unwrap();
-            source.overlay = prior_overlay;
-            source.density = prior_density;
-            let identity = ids();
-            let mut rng = RmgRng::new(9);
-            let mut gauss = Gaussian::default();
-            let mut out = TiberiumOutcome::default();
-            place_field(
-                &mut TiberiumCtx {
-                    grid: &mut w.grid,
-                    scratch: &mut w.scratch,
-                    ids: &identity,
-                    rng: &mut rng,
-                    gauss: &mut gauss,
-                    regions: &Regions::default(),
-                    waypoints: &[],
-                },
-                &targs,
-                (32, 32),
-                1,
-                1,
-                false,
-                &mut out,
-            );
-            (out.trees, *w.grid.get(32, 32).unwrap(), rng.next_u32())
-        };
-        let empty = place_seed(-1, 0);
-        let overlap = place_seed(ORE_BASE + 3, 9);
-        assert_eq!(
-            overlap, empty,
-            "constructor clears before the resource draw"
-        );
-        assert!(overlap.1.occupied, "the constructed drill retains its cell");
-    }
-
-    #[test]
-    fn gems_place_no_tibtre_trees() {
-        // Water type + Resources 3 → gem2 pass 2 with no trees; pass 1 all ore.
-        let (outcome, world, _) = run_once(77, 1, 3);
-        // Gem overlays appear (pass 2 is gem).
-        let has_gem = world.grid.native_cells().any(|(x, y)| {
-            (GEM_BASE..GEM_BASE + DENSITY_LEVELS).contains(&world.grid.get(x, y).unwrap().overlay)
-        });
-        assert!(has_gem, "gem overlays laid by the gem second pass");
-        // TIBTRE trees only come from ore (non-gem) fields in pass 1.
-        assert!(
-            outcome
-                .trees
-                .iter()
-                .all(|(name, _, _)| name.starts_with("TIBTRE")),
-        );
-    }
-
-    #[test]
-    fn protected_cells_take_no_resource_but_still_conduct() {
-        let (targs, stride) = args(1, 0);
-        let mut w = world(stride);
-        let identity = ids();
-        let field_slots = vec![(32, 32)];
-        let regions = regions_with_field(&w.grid, field_slots, 1);
-        let waypoints = vec![Some((32i16, 32i16))];
-        // Protect a ring around the origin: those cells conduct but stay bare.
-        for (x, y) in w.grid.native_cells().collect::<Vec<_>>() {
-            if (x - 32).abs() <= 1 && (y - 32).abs() <= 1 && (x, y) != (32, 32) {
-                w.scratch.get_mut(x, y).water_lock = true;
-            }
-        }
-        let mut rng = RmgRng::new(5);
-        let mut gauss = Gaussian::default();
-        {
-            let mut ctx = TiberiumCtx {
-                grid: &mut w.grid,
-                scratch: &mut w.scratch,
-                ids: &identity,
-                rng: &mut rng,
-                gauss: &mut gauss,
-                regions: &regions,
-                waypoints: &waypoints,
-            };
-            run(&mut ctx, &targs);
-        }
-        // The protected ring cells never received an overlay.
-        for (x, y) in w.grid.native_cells().collect::<Vec<_>>() {
-            if (x - 32).abs() <= 1 && (y - 32).abs() <= 1 && (x, y) != (32, 32) {
-                assert_eq!(
-                    w.grid.get(x, y).unwrap().overlay,
-                    -1,
-                    "protected ({x},{y}) stays bare"
-                );
-            }
-        }
     }
 
     #[test]

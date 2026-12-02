@@ -9,6 +9,10 @@ use crate::sim::intern::test_interner;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::Simulation;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_logic_order_for_test;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_next_stable_object_id_for_test;
 use crate::util::fixed_math::SimFixed;
 use serde_json::Value;
 
@@ -93,6 +97,7 @@ fn fixture(row: &Value) -> (Simulation, RuleSet) {
             );
             if building {
                 target
+                    .seldom
                     .type_facts
                     .set_foundation_for_test(foundation.name.to_owned().into());
                 assert_eq!(
@@ -110,9 +115,16 @@ fn fixture(row: &Value) -> (Simulation, RuleSet) {
         TargetKind::Cell(x, y) => TargetKind::Cell(x, y),
     }));
     sim.substrate.entities.insert(source);
-    sim.interner = test_interner();
-    sim.set_next_stable_object_id_for_test(3);
-    sim.set_logic_order_for_test(vec![1]);
+    *sim.interner = test_interner();
+    set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 3);
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.map.smudge_grid.as_ref(),
+        vec![1],
+    );
     (sim, rules)
 }
 
@@ -136,6 +148,7 @@ fn assert_native_in_range_result(sim: &Simulation, row: &Value) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn selected_strafe_range_branch_matches_native_and_dispatches_when_in_range() {
     let rows = native_rows();
     assert_eq!(rows.len(), 235);
@@ -143,8 +156,15 @@ fn selected_strafe_range_branch_matches_native_and_dispatches_when_in_range() {
         let (mut sim, rules) = fixture(&row);
         let aircraft = sim.substrate.entities.get(1).unwrap();
         let target = aircraft.attack_target.target().unwrap();
-        let distance =
-            crate::sim::combat::object_distance_to(aircraft.stable_id(), &target, &sim).unwrap();
+        let distance = crate::sim::combat::object_distance_to(
+            aircraft.stable_id(),
+            &target,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            &sim.projectiles,
+            sim.map.resolved_terrain.as_ref(),
+        )
+        .unwrap();
         assert_eq!(distance, row["distance"].as_i64().unwrap() as i32, "{row}");
         let weapon = crate::sim::combat::combat_weapon::primary_for_tier(
             rules.object("ORCA").unwrap(),

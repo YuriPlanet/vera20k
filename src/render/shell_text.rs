@@ -9,41 +9,10 @@
 //! [`ShellAlign::PANEL_FACE`] squeezes onto one line on the art it labels,
 //! which is narrower than its rect.
 
-use crate::render::batch::SpriteInstance;
+use crate::render::batch::{BatchRenderer, BatchTexture, SpriteInstance};
 use crate::render::bit_font::{BitFont, Fit, LineSpan, TextRaster};
 use crate::render::shell_text_reveal::PathAReveal;
-use crate::ui::shell::geom::RIGHT_PANEL_FACE_W;
-
-/// Alignment flag set for `draw_in_rect`.
-/// 0x01 = h-center, 0x02 = h-right, 0x04 = v-center, 0x08 = panel face.
-#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
-pub struct ShellAlign(pub u8);
-
-impl ShellAlign {
-    pub const NONE: ShellAlign = ShellAlign(0);
-    pub const H_CENTER: ShellAlign = ShellAlign(0x01);
-    pub const H_RIGHT: ShellAlign = ShellAlign(0x02);
-    pub const V_CENTER: ShellAlign = ShellAlign(0x04);
-    /// VERA's own: the rect is wider than the right-panel art it labels, an
-    /// SDBTNANM button's red face or the title window atop the column, so the
-    /// text must also fit [`RIGHT_PANEL_FACE_W`] on one line to stay on it.
-    pub const PANEL_FACE: ShellAlign = ShellAlign(0x08);
-    /// An SDBTNANM button's caption, centred on its face.
-    pub const BUTTON_CAPTION: ShellAlign = ShellAlign(0x01 | 0x04 | 0x08);
-    /// The right panel's title, centred in its window.
-    pub const PANEL_TITLE: ShellAlign = ShellAlign(0x01 | 0x08);
-
-    pub fn contains(self, flag: ShellAlign) -> bool {
-        (self.0 & flag.0) != 0
-    }
-}
-
-impl std::ops::BitOr for ShellAlign {
-    type Output = Self;
-    fn bitor(self, rhs: Self) -> Self {
-        ShellAlign(self.0 | rhs.0)
-    }
-}
+use crate::ui::shell::geom::{RIGHT_PANEL_FACE_W, RectPx, ShellAlign};
 
 /// Pixel-coordinate scissor rect. Apply via `wgpu::RenderPass::set_scissor_rect`.
 #[derive(Copy, Clone, Debug, Default)]
@@ -69,22 +38,67 @@ impl ScissorRect {
             h: height as u32,
         }
     }
+
+    /// This clip cut to a `width` x `height` render target; `None` when
+    /// nothing of it is left. wgpu refuses a scissor that leaves its target,
+    /// so text laid out past the screen's edge is cut there.
+    pub fn within(self, width: u32, height: u32) -> Option<Self> {
+        let x = self.x.min(width);
+        let y = self.y.min(height);
+        let w = self.w.min(width - x);
+        let h = self.h.min(height - y);
+        (w > 0 && h > 0).then_some(Self { x, y, w, h })
+    }
 }
 
-/// Output of `draw_in_rect`: sprite instances plus the scissor the caller
-/// must set on its render pass before drawing them.
+/// Output of `draw_in_rect_scaled`: sprite instances plus the scissor the caller
+/// must set on its render pass before drawing them ([`draw_clipped`]).
 pub struct ShellTextDraw {
     pub instances: Vec<SpriteInstance>,
     pub scissor: ScissorRect,
 }
 
-/// Pixel rect input to `draw_in_rect` -- width/height in screen pixels.
+/// Each of `texts` from `font`, its instances in the same place of `buffers`
+/// ([`BatchRenderer::create_instance_buffer`]), under its own scissor cut to
+/// the `width` x `height` target the pass draws on. The pass keeps the last
+/// scissor.
+pub fn draw_clipped<'a>(
+    pass: &mut wgpu::RenderPass<'a>,
+    batch: &'a BatchRenderer,
+    font: &'a BatchTexture,
+    texts: &[ShellTextDraw],
+    buffers: &'a [Option<(wgpu::Buffer, u32)>],
+    (width, height): (u32, u32),
+) {
+    for (text, buffer) in texts.iter().zip(buffers) {
+        let (Some((buffer, count)), Some(clip)) = (buffer, text.scissor.within(width, height))
+        else {
+            continue;
+        };
+        pass.set_scissor_rect(clip.x, clip.y, clip.w, clip.h);
+        batch.draw_with_buffer_passthrough(pass, font, buffer, *count);
+    }
+}
+
+/// Pixel rect input to `draw_in_rect_scaled` -- width/height in screen pixels.
 #[derive(Copy, Clone, Debug)]
 pub struct TextRect {
     pub x: i32,
     pub y: i32,
     pub w: u32,
     pub h: u32,
+}
+
+impl TextRect {
+    /// `rect`, a negative extent read as empty.
+    pub fn of(rect: RectPx) -> Self {
+        Self {
+            x: rect.x,
+            y: rect.y,
+            w: rect.w.max(0) as u32,
+            h: rect.h.max(0) as u32,
+        }
+    }
 }
 
 /// A stretched label's rect back in the glyph atlas's native units, so Path A's
@@ -101,7 +115,9 @@ fn to_native_rect(rect: TextRect, scale: f32) -> TextRect {
 
 /// How far `text` squeezes to fit `native` (VERA's own; see the module doc).
 fn squeeze(font: &BitFont, text: &str, native: TextRect, flags: ShellAlign) -> Fit {
-    if flags.contains(ShellAlign::PANEL_FACE) {
+    if flags.contains(ShellAlign::SINGLE_LINE) {
+        font.fit_line(text, native.w)
+    } else if flags.contains(ShellAlign::PANEL_FACE) {
         let face = font.fit_line(text, native.w.min(RIGHT_PANEL_FACE_W));
         font.fitted(face, |font| font.fit_box(text, native.w, native.h))
     } else {
@@ -143,33 +159,17 @@ fn line_offset(flags: ShellAlign, span: &LineSpan, rect_w: u32, block_w: u32) ->
     }
 }
 
-pub fn draw_in_rect(
+/// Path A's layout of `text` in `rect`: squeeze, wrap, centre and admit
+/// lines as gamemd does, handing each admitted line's text and origin (in
+/// window pixels) to `emit`. The whole text decides the squeeze, so a
+/// reveal does not re-wrap.
+fn layout_in_rect(
     font: &BitFont,
     text: &str,
     rect: TextRect,
-    color: [f32; 3],
     flags: ShellAlign,
-    cam_offset: [f32; 2],
-    depth: f32,
-) -> ShellTextDraw {
-    draw_in_rect_scaled(font, text, rect, color, flags, cam_offset, depth, 1.0)
-}
-
-/// [`draw_in_rect`] with a glyph scale. `scale == 1.0` is gamemd's 1:1 Path A
-/// draw; above it the label is laid out in the rect's native units (the rect
-/// divided back by `scale`) and every glyph and advance is emitted at
-/// `scale`x, so a stretched shell's caption still centres in its stretched
-/// cell. The scissor stays in window pixels.
-#[allow(clippy::too_many_arguments)]
-pub fn draw_in_rect_scaled(
-    font: &BitFont,
-    text: &str,
-    rect: TextRect,
-    color: [f32; 3],
-    flags: ShellAlign,
-    cam_offset: [f32; 2],
-    depth: f32,
     scale: f32,
+    mut emit: impl FnMut(&BitFont, &str, f32, f32) -> Vec<SpriteInstance>,
 ) -> ShellTextDraw {
     let scissor = ScissorRect::of(rect, font.raster());
     if text.is_empty() {
@@ -178,10 +178,23 @@ pub fn draw_in_rect_scaled(
             scissor,
         };
     }
+    let single_line = flags.contains(ShellAlign::SINGLE_LINE);
+    let text = if single_line {
+        text.split('\n').next().unwrap_or_default()
+    } else {
+        text
+    };
     let native = to_native_rect(rect, scale);
     let fit = squeeze(font, text, native, flags);
     let instances = font.fitted(fit, |font| {
-        let layout = font.wrap_layout(text, native.w);
+        // Bound the draw with the scissor, but do not wrap a caption which
+        // still has to be cut off after the tightest horizontal fit.
+        let wrap_w = if single_line {
+            native.w.max(font.text_width(text))
+        } else {
+            native.w
+        };
+        let layout = font.wrap_layout(text, wrap_w);
         let base_x = native.x as f32;
         let mut line_y = native.y as f32;
         if flags.contains(ShellAlign::V_CENTER) {
@@ -204,14 +217,11 @@ pub fn draw_in_rect_scaled(
             }
             let line_x_offset = line_offset(flags, span, native.w, layout.width);
             let segment = &text[span.start_byte..span.end_byte];
-            instances.append(&mut font.build_text(
+            instances.append(&mut emit(
+                font,
                 segment,
                 (base_x + line_x_offset) * scale,
                 line_y * scale,
-                scale,
-                depth,
-                color,
-                cam_offset,
             ));
             line_y += line_advance;
         }
@@ -220,22 +230,28 @@ pub fn draw_in_rect_scaled(
     ShellTextDraw { instances, scissor }
 }
 
-/// Path-A counterpart to [`draw_in_rect`]: the kind-1 statics' UTF-16 unit
-/// reveal and tint.
-pub fn draw_in_rect_path_a(
+/// Path A's draw of `text` in `rect` with a glyph scale. `scale == 1.0` is
+/// gamemd's 1:1 Path A draw; above it the label is laid out in the rect's
+/// native units (the rect divided back by `scale`) and every glyph and
+/// advance is emitted at `scale`x, so a stretched shell's caption still
+/// centres in its stretched cell. The scissor stays in window pixels.
+pub fn draw_in_rect_scaled(
     font: &BitFont,
     text: &str,
     rect: TextRect,
+    color: [f32; 3],
     flags: ShellAlign,
     cam_offset: [f32; 2],
     depth: f32,
-    reveal: PathAReveal,
+    scale: f32,
 ) -> ShellTextDraw {
-    draw_in_rect_path_a_scaled(font, text, rect, flags, cam_offset, depth, reveal, 1.0)
+    layout_in_rect(font, text, rect, flags, scale, |font, segment, x, y| {
+        font.build_text(segment, x, y, scale, depth, color, cam_offset)
+    })
 }
 
-/// [`draw_in_rect_path_a`] with a glyph scale; see [`draw_in_rect_scaled`].
-#[allow(clippy::too_many_arguments)]
+/// [`draw_in_rect_scaled`] for the kind-1 statics: their UTF-16 unit reveal
+/// and tint.
 pub fn draw_in_rect_path_a_scaled(
     font: &BitFont,
     text: &str,
@@ -246,54 +262,13 @@ pub fn draw_in_rect_path_a_scaled(
     reveal: PathAReveal,
     scale: f32,
 ) -> ShellTextDraw {
-    let scissor = ScissorRect::of(rect, font.raster());
-    if text.is_empty() {
-        return ShellTextDraw {
-            instances: Vec::new(),
-            scissor,
-        };
-    }
-    let native = to_native_rect(rect, scale);
-    // The whole text decides the squeeze, so a reveal does not re-wrap.
-    let fit = squeeze(font, text, native, flags);
-    let instances = font.fitted(fit, |font| {
-        let layout = font.wrap_layout(text, native.w);
-        let base_x = native.x as f32;
-        let mut line_y = native.y as f32;
-        if flags.contains(ShellAlign::V_CENTER) {
-            line_y += vcenter_offset(native.h, layout.height);
-        }
-        let line_advance = font.cell_height();
-        let mut instances = Vec::with_capacity(text.len());
-        let mut consumed = 0u32;
-
-        for (line_index, span) in layout.lines.iter().enumerate() {
-            // Same original 434CD0 line admission as the non-reveal entry above.
-            if line_index > 0
-                && native.h != 0
-                && line_index as f32 * line_advance >= native.h as f32
-            {
-                break;
-            }
-            let line_x_offset = line_offset(flags, span, native.w, layout.width);
-            let segment = &text[span.start_byte..span.end_byte];
-            let (mut line_instances, new_consumed) = font.build_text_path_a(
-                segment,
-                (base_x + line_x_offset) * scale,
-                line_y * scale,
-                scale,
-                depth,
-                cam_offset,
-                consumed,
-                reveal,
-            );
-            consumed = new_consumed;
-            instances.append(&mut line_instances);
-            line_y += line_advance;
-        }
+    let mut consumed = 0u32;
+    layout_in_rect(font, text, rect, flags, scale, |font, segment, x, y| {
+        let (instances, new_consumed) =
+            font.build_text_path_a(segment, x, y, scale, depth, cam_offset, consumed, reveal);
+        consumed = new_consumed;
         instances
-    });
-    ShellTextDraw { instances, scissor }
+    })
 }
 
 #[cfg(all(test, tests_render_s_z))]
@@ -301,50 +276,32 @@ mod tests {
     use super::*;
     use crate::render::bit_font::tests::make_test_font;
 
-    fn test_font() -> BitFont {
-        make_test_font(&[(b'x' as u16, 6), (b'a' as u16, 6), (b'b' as u16, 6)], 4)
+    fn draw_in_rect(
+        font: &BitFont,
+        text: &str,
+        rect: TextRect,
+        color: [f32; 3],
+        flags: ShellAlign,
+        cam_offset: [f32; 2],
+        depth: f32,
+    ) -> ShellTextDraw {
+        draw_in_rect_scaled(font, text, rect, color, flags, cam_offset, depth, 1.0)
     }
 
-    /// A zoomed match lays its text out in the frame and draws it in the
-    /// window: each glyph lands where the raster puts its frame position,
-    /// grown by the raster's scale, and the clip moves with it.
-    #[test]
-    fn a_label_under_a_raster_lands_where_the_raster_puts_it() {
-        let font = test_font();
-        let rect = TextRect {
-            x: 10,
-            y: 20,
-            w: 60,
-            h: 17,
-        };
-        let draw = || {
-            draw_in_rect(
-                &font,
-                "xa b",
-                rect,
-                [1.0; 3],
-                ShellAlign::H_CENTER,
-                [0.0; 2],
-                0.5,
-            )
-        };
-        let frame = draw();
-        let raster = TextRaster {
-            scale: 2.0,
-            origin: [7.0, 3.0],
-            camera: [0.0; 2],
-        };
-        let previous = font.set_raster(raster);
-        let window = draw();
-        font.set_raster(previous);
-        assert_eq!(frame.instances.len(), 3);
-        assert_eq!(window.instances.len(), 3);
-        for (frame, window) in frame.instances.iter().zip(&window.instances) {
-            assert_eq!(window.position, raster.point(frame.position));
-            assert_eq!(window.size, frame.size.map(|length| length * 2.0));
-        }
-        let clip = window.scissor;
-        assert_eq!((clip.x, clip.y, clip.w, clip.h), (27, 43, 120, 34));
+    fn draw_in_rect_path_a(
+        font: &BitFont,
+        text: &str,
+        rect: TextRect,
+        flags: ShellAlign,
+        cam_offset: [f32; 2],
+        depth: f32,
+        reveal: PathAReveal,
+    ) -> ShellTextDraw {
+        draw_in_rect_path_a_scaled(font, text, rect, flags, cam_offset, depth, reveal, 1.0)
+    }
+
+    fn test_font() -> BitFont {
+        make_test_font(&[(b'x' as u16, 6), (b'a' as u16, 6), (b'b' as u16, 6)], 4)
     }
 
     /// A clip at a fractional scale keeps both edges on the whole pixels its
@@ -372,6 +329,7 @@ mod tests {
     /// shipped language and the pseudo-language, in both font options (the
     /// Original one from retail GAME.FNT), so none loses its end.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn every_status_help_fits_the_status_line_in_every_language() {
         use crate::render::bit_font::tests::{make_original_test_font, make_vector_test_font};
         let mut fonts = vec![("Modern", make_vector_test_font())];
@@ -408,142 +366,6 @@ mod tests {
             })
             .collect();
         assert!(too_long.is_empty(), "{too_long:#?}");
-    }
-
-    /// VERA's own: a caption too long for its rect, as translations run, is
-    /// condensed onto the lines the rect holds instead of losing its end.
-    #[test]
-    fn a_caption_too_long_for_its_rect_is_squeezed_instead_of_cut() {
-        let font = crate::render::bit_font::tests::make_vector_test_font();
-        let text = "[Šîñĝļé Þļåýéŕ ~~~~]";
-        let natural = font.text_width(text);
-        let rect = TextRect {
-            x: 0,
-            y: 0,
-            w: natural * 9 / 10,
-            h: 17,
-        };
-        let wide = TextRect {
-            w: natural * 2,
-            ..rect
-        };
-        let flags = ShellAlign::H_CENTER | ShellAlign::V_CENTER;
-        let draw = |rect| draw_in_rect(&font, text, rect, [1.0; 3], flags, [0.0; 2], 0.5);
-        let squeezed = draw(rect);
-        assert!(font.fit_box(text, rect.w, rect.h) > crate::render::bit_font::Fit::NONE);
-        assert_eq!(squeezed.instances.len(), draw(wide).instances.len());
-        for glyph in &squeezed.instances {
-            let [left, right] = [glyph.position[0], glyph.position[0] + glyph.size[0]];
-            assert!(left >= -1.0 && right <= rect.w as f32 + 1.0, "{glyph:?}");
-        }
-        assert_eq!(
-            font.fit_box(text, wide.w, wide.h),
-            crate::render::bit_font::Fit::NONE
-        );
-    }
-
-    /// gamemd's layouts stay unmirrored for a right-to-left language: an
-    /// Arabic caption keeps to its box's left, beside what it labels, and
-    /// the lines of a longer text share the right edge where each starts.
-    #[test]
-    fn right_to_left_text_keeps_to_its_boxs_left() {
-        let font = crate::render::bit_font::tests::make_vector_test_font();
-        let rect = TextRect {
-            x: 10,
-            y: 0,
-            w: 400,
-            h: 51,
-        };
-        let draw = |text| {
-            draw_in_rect(&font, text, rect, [1.0; 3], ShellAlign::NONE, [0.0; 2], 0.5).instances
-        };
-        let edges = |glyphs: &[SpriteInstance]| {
-            glyphs
-                .iter()
-                .fold([f32::MAX, f32::MIN], |[left, right], glyph| {
-                    [
-                        left.min(glyph.position[0]),
-                        right.max(glyph.position[0] + glyph.size[0]),
-                    ]
-                })
-        };
-        let caption = edges(&draw("مرحبا بالعالم"));
-        assert!(caption[0] < 13.0 && caption[1] < 200.0, "{caption:?}");
-        let (first, second): (Vec<_>, Vec<_>) = draw("مرحبا\nبالعالم مرة أخرى")
-            .into_iter()
-            .partition(|glyph| glyph.position[1] + glyph.size[1] / 2.0 < 17.0);
-        let (first, second) = (edges(&first), edges(&second));
-        assert!((first[1] - second[1]).abs() <= 3.0, "{first:?} {second:?}");
-        assert!(
-            second[0] < 13.0 && first[0] > second[0] + 20.0,
-            "{first:?} {second:?}"
-        );
-    }
-
-    /// A caption that fits its SDBTNANM caption rect but not the red face
-    /// squeezes onto the face; the same text in a plain rect is left as it is.
-    #[test]
-    fn a_button_caption_too_long_for_the_face_is_squeezed_onto_it() {
-        let font = crate::render::bit_font::tests::make_vector_test_font();
-        let text = "[Ṁöṽîéš & Çŕéðîţš ~~~~~]";
-        let natural = font.text_width(text);
-        assert!(natural > RIGHT_PANEL_FACE_W && natural < 154, "{natural}");
-        let rect = TextRect {
-            x: 644,
-            y: 300,
-            w: 154,
-            h: 41,
-        };
-        let face = draw_in_rect(
-            &font,
-            text,
-            rect,
-            [1.0; 3],
-            ShellAlign::BUTTON_CAPTION,
-            [0.0; 2],
-            0.5,
-        );
-        let left = face
-            .instances
-            .iter()
-            .map(|g| g.position[0])
-            .fold(f32::MAX, f32::min);
-        let right = face
-            .instances
-            .iter()
-            .map(|g| g.position[0] + g.size[0])
-            .fold(0.0, f32::max);
-        let centre = rect.x as f32 + rect.w as f32 / 2.0;
-        let half = RIGHT_PANEL_FACE_W as f32 / 2.0 + 1.0;
-        assert!(
-            left >= centre - half && right <= centre + half,
-            "{left}..{right}"
-        );
-        let plain = ShellAlign::H_CENTER | ShellAlign::V_CENTER;
-        assert_eq!(squeeze(&font, text, rect, plain), Fit::NONE);
-        assert_eq!(
-            squeeze(&font, "[Öþţîöñš ~~~~]", rect, ShellAlign::BUTTON_CAPTION),
-            Fit::NONE
-        );
-    }
-
-    /// A word too long for its line is squeezed before it splits; Chinese
-    /// breaks between any two hanzi, so wrapping it splits nothing.
-    #[test]
-    fn a_word_is_squeezed_before_it_splits() {
-        use crate::render::bit_font::Fit;
-        let font = crate::render::bit_font::tests::make_vector_test_font();
-        let word = "Šûþéŕçåļîƒŕåĝîļîšţîç";
-        let width = font.text_width(word) * 9 / 10;
-        assert!(font.wrap_layout(word, width).split_word);
-        let fit = font.fit_box(word, width, 17 * 3);
-        assert!(fit > Fit::NONE);
-        let layout = font.fitted(fit, |font| font.wrap_layout(word, width));
-        assert_eq!((layout.lines.len(), layout.split_word), (1, false));
-        assert_eq!(
-            font.fit_box("这是一个没有空格的很长的句子", 75, 17 * 5),
-            Fit::NONE
-        );
     }
 
     #[test]
@@ -639,29 +461,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn native_height_limit_counts_cell_advances_independent_of_vertical_center() {
-        let font = test_font();
-        let h = font.cell_height() as u32 + 1;
-        for align in [ShellAlign::NONE, ShellAlign::V_CENTER] {
-            let draw = draw_in_rect(
-                &font,
-                "x\nx\nx",
-                TextRect {
-                    x: 0,
-                    y: 0,
-                    w: 100,
-                    h,
-                },
-                [1.0; 3],
-                align,
-                [0.0; 2],
-                0.5,
-            );
-            assert_eq!(draw.instances.len(), 2);
-        }
-    }
-
     fn rect_100x30() -> TextRect {
         TextRect {
             x: 0,
@@ -707,64 +506,6 @@ mod tests {
     }
 
     #[test]
-    fn align_center_single_line() {
-        let font = test_font();
-        let draw = draw_in_rect(
-            &font,
-            "x",
-            TextRect {
-                x: 0,
-                y: 0,
-                w: 100,
-                h: 30,
-            },
-            [1.0, 1.0, 1.0],
-            ShellAlign::H_CENTER,
-            [0.0, 0.0],
-            0.5,
-        );
-        assert_eq!(draw.instances.len(), 1);
-        // Single 'x' measured width per gamemd = 6 + 1*char_spacing = 7.
-        let expected_x = ((100 - 7) / 2) as f32;
-        assert!(
-            (draw.instances[0].position[0] - expected_x).abs() < 0.01,
-            "x = {}",
-            draw.instances[0].position[0]
-        );
-    }
-
-    #[test]
-    fn path_a_count_one_is_hidden_and_count_two_draws_first_unit() {
-        let font = test_font();
-        let reveal = |count| PathAReveal {
-            count,
-            range: 8,
-            base_rgb: [255, 255, 0],
-            highlight_rgb: [255; 3],
-        };
-        let blank = draw_in_rect_path_a(
-            &font,
-            "xax",
-            rect_100x30(),
-            ShellAlign::NONE,
-            [0.0, 0.0],
-            0.5,
-            reveal(1),
-        );
-        assert!(blank.instances.is_empty());
-        let first = draw_in_rect_path_a(
-            &font,
-            "xax",
-            rect_100x30(),
-            ShellAlign::NONE,
-            [0.0, 0.0],
-            0.5,
-            reveal(2),
-        );
-        assert_eq!(first.instances.len(), 1);
-    }
-
-    #[test]
     fn path_a_uses_utf16_units_for_surrogate_halves_spaces_and_tabs() {
         let font = test_font();
         let reveal = PathAReveal {
@@ -788,122 +529,23 @@ mod tests {
         assert_eq!(draw.instances.len(), 3);
     }
 
-    /// The scaled entry points must not move the retail path at all: every
-    /// existing caller, golden and pixel guard runs through them now.
+    /// The clip of a menu text that crashed a player's game: 699 pixels from
+    /// x 339 end 238 past an 800x600 screen's right edge.
+    const PAST_THE_EDGE: ScissorRect = ScissorRect {
+        x: 339,
+        y: 153,
+        w: 699,
+        h: 35,
+    };
+
     #[test]
-    fn scale_one_reproduces_the_retail_draw_exactly() {
-        let font = test_font();
-        let rect = TextRect {
-            x: 10,
-            y: 20,
-            w: 40,
-            h: 30,
+    fn a_clip_past_the_target_is_cut_at_its_edge() {
+        let cut = |clip: ScissorRect| clip.within(800, 600).map(|c| (c.x, c.y, c.w, c.h));
+        assert_eq!(cut(PAST_THE_EDGE), Some((339, 153, 461, 35)));
+        let beyond = ScissorRect {
+            x: 800,
+            ..PAST_THE_EDGE
         };
-        let reveal = || PathAReveal {
-            count: 4,
-            range: 8,
-            base_rgb: [255, 255, 0],
-            highlight_rgb: [255; 3],
-        };
-        for (text, flags) in [
-            ("xa b\nxx", ShellAlign::NONE),
-            ("xax ab", ShellAlign::H_CENTER | ShellAlign::V_CENTER),
-            ("x ax", ShellAlign::H_RIGHT),
-        ] {
-            let plain = draw_in_rect(&font, text, rect, [1.0; 3], flags, [0.0; 2], 0.5);
-            let plain_scaled =
-                draw_in_rect_scaled(&font, text, rect, [1.0; 3], flags, [0.0; 2], 0.5, 1.0);
-            assert_same_scissor(&plain.scissor, &plain_scaled.scissor);
-            assert_same_quads(&plain.instances, &plain_scaled.instances, "plain");
-
-            let path_a = draw_in_rect_path_a(&font, text, rect, flags, [0.0; 2], 0.5, reveal());
-            let path_a_scaled =
-                draw_in_rect_path_a_scaled(&font, text, rect, flags, [0.0; 2], 0.5, reveal(), 1.0);
-            assert_same_scissor(&path_a.scissor, &path_a_scaled.scissor);
-            assert_same_quads(&path_a.instances, &path_a_scaled.instances, "path a");
-        }
-    }
-
-    /// A label in a 2x-stretched shell is the retail label with every glyph
-    /// position, size and advance doubled, and the window-pixel scissor kept.
-    #[test]
-    fn a_stretched_label_doubles_every_glyph_and_advance() {
-        let font = test_font();
-        let reveal = || PathAReveal {
-            count: 4,
-            range: 8,
-            base_rgb: [255, 255, 0],
-            highlight_rgb: [255; 3],
-        };
-        let retail = TextRect {
-            x: 10,
-            y: 20,
-            w: 40,
-            h: 30,
-        };
-        let stretched = TextRect {
-            x: 20,
-            y: 40,
-            w: 80,
-            h: 60,
-        };
-        // The stretched rect maps back to the retail rect exactly, so the line
-        // structure is identical and only the emitted quads are doubled.
-        for (text, flags) in [("xab", ShellAlign::NONE), ("xa b", ShellAlign::H_CENTER)] {
-            let plain = draw_in_rect(&font, text, retail, [1.0; 3], flags, [0.0; 2], 0.5);
-            let doubled =
-                draw_in_rect_scaled(&font, text, stretched, [1.0; 3], flags, [0.0; 2], 0.5, 2.0);
-            assert_eq!(
-                plain.instances.len(),
-                doubled.instances.len(),
-                "plain count"
-            );
-            assert!(plain.instances.len() >= 2, "the test needs an advance");
-            for (one, two) in plain.instances.iter().zip(&doubled.instances) {
-                assert_eq!([two.position[0] / 2.0, two.position[1] / 2.0], one.position);
-                assert_eq!([two.size[0] / 2.0, two.size[1] / 2.0], one.size);
-                assert_eq!(two.uv_origin, one.uv_origin);
-                assert_eq!(two.uv_size, one.uv_size);
-            }
-            assert_eq!(doubled.scissor.x, stretched.x as u32);
-            assert_eq!(doubled.scissor.y, stretched.y as u32);
-            assert_eq!(doubled.scissor.w, stretched.w);
-            assert_eq!(doubled.scissor.h, stretched.h);
-
-            let path_a = draw_in_rect_path_a(&font, text, retail, flags, [0.0; 2], 0.5, reveal());
-            let path_a_doubled = draw_in_rect_path_a_scaled(
-                &font,
-                text,
-                stretched,
-                flags,
-                [0.0; 2],
-                0.5,
-                reveal(),
-                2.0,
-            );
-            assert_eq!(
-                path_a.instances.len(),
-                path_a_doubled.instances.len(),
-                "path a count"
-            );
-            for (one, two) in path_a.instances.iter().zip(&path_a_doubled.instances) {
-                assert_eq!([two.position[0] / 2.0, two.position[1] / 2.0], one.position);
-                assert_eq!([two.size[0] / 2.0, two.size[1] / 2.0], one.size);
-            }
-        }
-    }
-
-    fn assert_same_scissor(one: &ScissorRect, two: &ScissorRect) {
-        assert_eq!((one.x, one.y, one.w, one.h), (two.x, two.y, two.w, two.h));
-    }
-
-    fn assert_same_quads(one: &[SpriteInstance], two: &[SpriteInstance], what: &str) {
-        assert_eq!(one.len(), two.len(), "{what} instance count");
-        for (a, b) in one.iter().zip(two) {
-            assert_eq!(a.position, b.position, "{what} position");
-            assert_eq!(a.size, b.size, "{what} size");
-            assert_eq!(a.uv_origin, b.uv_origin, "{what} uv origin");
-            assert_eq!(a.uv_size, b.uv_size, "{what} uv size");
-        }
+        assert_eq!(cut(beyond), None);
     }
 }

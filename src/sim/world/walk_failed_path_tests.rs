@@ -9,6 +9,7 @@ use crate::rules::mission_data::MissionType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::DriveCoord;
 use crate::sim::mission::MissionId;
+use crate::sim::movement::find_path_goal_for_answer;
 use crate::sim::world::Simulation;
 
 fn human_house(sim: &mut Simulation) {
@@ -40,7 +41,7 @@ fn order_walk(sim: &mut Simulation, rules: &RuleSet, id: u64, target: (u16, u16)
             crate::sim::components::NavTargetRef::cell(target.0, target.1),
             rules,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap()
     );
@@ -133,7 +134,7 @@ fn far_failure_stops_walk_clears_target_and_queues_guard_for_a_human_house() {
 
 #[test]
 fn obstructed_target_beyond_close_enough_redirects_only_when_the_nearby_cell_is_closer() {
-    let (mut sim, rules, registry) = fixture();
+    let (mut sim, rules, _registry) = fixture();
     human_house(&mut sim);
     let id = engineer_at(&mut sim, &rules, (10, 10));
     // A code-6 target is occupied (0x51C61F: an infantryman disguised to the
@@ -148,16 +149,31 @@ fn obstructed_target_beyond_close_enough_redirects_only_when_the_nearby_cell_is_
     // leptons from the target: closer than the actor (0x4D3C39), same zone
     // (EstimateZoneCost = Chebyshev), so SetDestination(cell, 1) retargets.
     order_walk(&mut sim, &rules, id, (13, 10));
-    let goal = sim
-        .find_path_goal_for_answer(
-            id,
-            DriveCoord::cell(13, 10, 0),
-            6,
-            &rules,
-            Some(&registry),
-            crate::sim::world::FrameEffects::default(),
-        )
-        .unwrap();
+    let goal = find_path_goal_for_answer(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        id,
+        DriveCoord::cell(13, 10, 0),
+        6,
+        &rules,
+    )
+    .unwrap();
+    sim.apply_call_follow_ups_for_test(&rules);
     assert_eq!((goal.x / 256, goal.y / 256), (12, 10));
     let e = sim.substrate.entities.get(id).unwrap();
     let destination = e.locomotor.as_ref().unwrap().walk_destination().unwrap();
@@ -168,39 +184,46 @@ fn obstructed_target_beyond_close_enough_redirects_only_when_the_nearby_cell_is_
     );
     // Within CloseEnough the obstructed target is searched unchanged.
     order_walk(&mut sim, &rules, id, (12, 10));
-    let goal = sim
-        .find_path_goal_for_answer(
-            id,
-            DriveCoord::cell(12, 10, 0),
-            6,
-            &rules,
-            Some(&registry),
-            crate::sim::world::FrameEffects::default(),
-        )
-        .unwrap();
+    let goal = find_path_goal_for_answer(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        id,
+        DriveCoord::cell(12, 10, 0),
+        6,
+        &rules,
+    )
+    .unwrap();
     assert_eq!((goal.x / 256, goal.y / 256), (12, 10));
 }
 
 #[test]
 fn near_failure_returns_before_the_null_setter_and_guard_queue() {
-    let (mut sim, rules, registry) = fixture();
+    let (mut sim, rules, _) = fixture();
     human_house(&mut sim);
     let id = engineer_at(&mut sim, &rules, (10, 10));
     order_walk(&mut sim, &rules, id, (11, 10));
-    sim.infantry_stop_driver(
-        id,
-        &rules,
-        Some(&registry),
-        crate::sim::world::FrameEffects::default(),
-    )
-    .unwrap();
+    sim.infantry_stop_driver(id, &rules).unwrap();
     // 0x4D40A6..0x4D40D4: Chebyshev 1 to a non-structural target returns.
     sim.finish_find_path_failure(
         id,
         DriveCoord::cell(11, 10, 0),
         &rules,
-        Some(&registry),
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     )
     .unwrap();
     let e = sim.substrate.entities.get(id).unwrap();
@@ -218,13 +241,14 @@ fn near_failure_returns_before_the_null_setter_and_guard_queue() {
 
 #[test]
 fn receiver_records_an_impassable_current_cell() {
-    let (mut sim, rules, registry) = fixture();
+    let (mut sim, rules, _) = fixture();
     human_house(&mut sim);
     let id = engineer_at(&mut sim, &rules, (10, 10));
     // The oracle's current_water rows: LandType 2 with Foot speed 0 makes the
     // current-cell Can_Enter_Cell answer 7, so 0x51DBBE stores 1.
     {
         let cell = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -236,13 +260,7 @@ fn receiver_records_an_impassable_current_cell() {
     }
     order_walk(&mut sim, &rules, id, (11, 10));
     let before = sim.state_hash();
-    sim.infantry_stop_driver(
-        id,
-        &rules,
-        Some(&registry),
-        crate::sim::world::FrameEffects::default(),
-    )
-    .unwrap();
+    sim.infantry_stop_driver(id, &rules).unwrap();
     let e = sim.substrate.entities.get(id).unwrap();
     assert!(e.infantry.as_ref().unwrap().cell_entry_blocked());
     assert!(e.locomotor.as_ref().unwrap().walk_destination().is_none());
@@ -288,6 +306,7 @@ fn jumpjet_infantry_damage_scatter_takes_the_infantry_setter() {
         None,
         &rules,
         Some(&registry),
+        &mut Vec::new(),
     );
     let e = sim.substrate.entities.get(victim).unwrap();
     assert!(e.health.current() < 125);
@@ -353,6 +372,7 @@ fn infantry_damage_scatter_reaches_the_ordinary_walk_process() {
         None,
         &rules,
         Some(&registry),
+        &mut Vec::new(),
     );
     let e = sim.substrate.entities.get(victim).unwrap();
     assert_eq!(e.health.current(), 65);

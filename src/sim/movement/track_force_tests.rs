@@ -214,7 +214,7 @@ fn fixture(case: &Value) -> Simulation {
             })
         })
         .collect();
-    sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(32, 32, cells));
+    *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(32, 32, cells));
     sim
 }
 
@@ -259,13 +259,19 @@ fn bunker_dispatch_matches_separate_native_force_then_owner_speed_write() {
         // First compare the production generic call against the captured
         // return boundary. No test-side setter stands in for the caller.
         let mut direct = fixture(case);
-        assert!(direct.force_track(
+        assert!(force_track(
+            direct.playfield_bounds(),
+            direct.playfield_size_height(),
+            &mut direct.substrate,
+            &direct.map.path_grid,
+            &direct.map.resolved_terrain,
+            &direct.map.shared_cell_dummy,
+            direct.map.overlay_grid.as_ref(),
             UNIT,
             selector,
             supplied(case),
             crate::rules::ruleset::RuleSet::empty_for_test(),
-            None,
-            crate::sim::world::FrameEffects::default()
+            None
         ));
         assert_eq!(
             mirrored_state(direct.substrate.entities.get(UNIT).unwrap()),
@@ -292,7 +298,7 @@ fn bunker_dispatch_matches_separate_native_force_then_owner_speed_write() {
             y: y * 256 + 128,
             z: 312,
         });
-        entity.radio_contacts.set_slot(0, 2);
+        entity.seldom.radio_contacts.set_slot(0, 2);
         let current = match selector {
             67 => 0x2000,
             68 => 0x6000,
@@ -318,14 +324,14 @@ fn bunker_dispatch_matches_separate_native_force_then_owner_speed_write() {
             runtime.set_state_for_test(BunkerState::TurnToBuilding);
             runtime
         });
-        building.radio_contacts.set_slot(0, UNIT);
+        building.seldom.radio_contacts.set_slot(0, UNIT);
         sim.substrate.entities.insert(building);
         update_bunker(
             &mut sim,
             &rules,
             None,
             2,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         let entity = sim.substrate.entities.get(UNIT).unwrap();
         assert_eq!(

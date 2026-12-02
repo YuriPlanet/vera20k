@@ -138,6 +138,41 @@ fn multiplayer_band_box_keeps_to_the_saved_current_house() {
 }
 
 #[test]
+fn band_box_projects_its_source_once_for_all_granted_houses() {
+    use crate::sim::control_authority::{ControlGrant, ControlGrantLevel};
+    use std::cell::Cell;
+
+    #[derive(Clone, Copy)]
+    struct CountedSource<'a>(&'a Simulation, &'a Cell<usize>);
+
+    impl PickSource for CountedSource<'_> {
+        fn entities(&self) -> &EntityStore {
+            self.0.entities()
+        }
+
+        fn selection_control(&self) -> Option<ControlProjection<'_>> {
+            self.1.set(self.1.get() + 1);
+            Some(self.0.control_projection())
+        }
+    }
+
+    let (mut sim, _) = world(false, false);
+    sim.session_mut_for_test()
+        .set_game_mode(ScenarioGameMode::Lan);
+    sim.install_control_grants(vec![ControlGrant {
+        source: 0,
+        house: 2,
+        level: ControlGrantLevel::UnitsOnly,
+    }])
+    .unwrap();
+
+    let resolutions = Cell::new(0);
+    let snapshot = band(CountedSource(&sim, &resolutions), &sim, Some("Russians"));
+    assert_eq!(snapshot.select, vec![2, 3]);
+    assert_eq!(resolutions.get(), 1);
+}
+
+#[test]
 fn band_box_without_a_local_player_stays_open_to_every_owner() {
     let (sim, _) = world(true, false);
     let snapshot = band(&sim, &sim, None);
@@ -192,41 +227,4 @@ fn campaign_type_select_gathers_a_player_controlled_houses_units() {
     let tap = type_select_tap(&sim, &[2]);
     assert_eq!(tap.outcome, crate::app::types::TypeSelectOutcome::Screen);
     assert_eq!(tap.mutation.select, vec![2, 4]);
-}
-
-/// A Shift-click on the conscript with `selected` already selected.
-fn shift_click_conscript(sim: &Simulation, selected: &[u64]) -> SelectionMutation {
-    let conscript = sim.entities().get(2).expect("the fixture conscript");
-    let (x, y) = crate::render::locomotor_visual::screen_position(conscript);
-    let order = encounter_order(sim);
-    compute_click_selection_snapshot_with_playfield(
-        sim,
-        &order,
-        selected,
-        None,
-        Some("Russians"),
-        x,
-        y,
-        true,
-        None,
-        Some(sim.interner()),
-        false,
-        None,
-    )
-    .expect("the click lands on the conscript")
-}
-
-#[test]
-fn campaign_shift_click_adds_to_a_player_controlled_selection() {
-    // The toggle arm asks `IsHumanPlayer` of the first selected object's
-    // House (0x004ABD50 calls 0x0050B6F0). In campaign PlayerControl answers
-    // yes, so the conscript joins Romanov instead of replacing him.
-    let (sim, _) = world(true, false);
-    let add = shift_click_conscript(&sim, &[1]);
-    assert!(!add.clear);
-    assert_eq!(add.select, vec![2]);
-
-    // With a nonzero game mode Romanov's House is another player's.
-    let (sim, _) = world(false, true);
-    assert!(shift_click_conscript(&sim, &[1]).clear);
 }

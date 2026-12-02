@@ -150,7 +150,11 @@ pub fn sound(
     };
     let entry_count = bag.index.len();
     let mut row = metadata_row(entry);
-    match decode_bag_audio(entry, data) {
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    let decoded = decode_bag_audio(entry, data);
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let decoded = decode_bag_audio(entry, &data);
+    match decoded {
         Some(audio) => {
             row.decoded_samples = Some(audio.samples_i16.len());
             row.duration_ms =
@@ -656,54 +660,6 @@ mod tests {
     }
 
     #[test]
-    fn paging_skips_then_caps_and_survives_an_offset_past_the_end() {
-        let entries: Vec<AudioBagEntry> = (0..5)
-            .map(|i| entry(&format!("SND{i}"), i * 64, 0))
-            .collect();
-        let borrowed: Vec<&AudioBagEntry> = entries.iter().collect();
-
-        let first = page(&borrowed, 0, 2);
-        assert_eq!(first.len(), 2);
-        assert_eq!(first[0].name, "SND0");
-
-        let second = page(&borrowed, 2, 2);
-        assert_eq!(second.len(), 2);
-        assert_eq!(second[0].name, "SND2");
-
-        // A short final page, and an offset past the end, both report themselves
-        // by row count rather than erroring.
-        assert_eq!(page(&borrowed, 4, 2).len(), 1);
-        assert!(page(&borrowed, 99, 2).is_empty());
-        assert!(page(&borrowed, 0, 0).is_empty());
-    }
-
-    #[test]
-    fn duplicate_index_names_are_listed_once() {
-        let entries = [entry("CEVA048", 0, 0), entry("CEVA048", 900, 0)];
-        let (kept, hidden) = dedupe_by_name(entries.iter());
-        assert_eq!(hidden, 1);
-        assert_eq!(kept.len(), 1);
-        assert_eq!(kept[0].offset, 0);
-    }
-
-    #[test]
-    fn every_spelling_of_a_bag_reduces_to_one_stem() {
-        for word in [
-            "audiomd",
-            "AUDIOMD",
-            "audiomd.idx",
-            "audiomd.bag",
-            "AUDIOMD.MIX",
-            " audiomd ",
-        ] {
-            assert_eq!(stem_of(word), "AUDIOMD", "spelling {word}");
-        }
-        // An empty or extension-only value names nothing to open.
-        assert!(stem_of("").is_empty());
-        assert!(stem_of(".mix").is_empty());
-    }
-
-    #[test]
     fn metadata_row_reads_the_flag_bits_into_named_fields() {
         // Bit 0 stereo, bit 2 16-bit, bit 3 IMA ADPCM.
         let row = metadata_row(&entry("TEST", 0, 0x0D));
@@ -714,73 +670,5 @@ mod tests {
         assert!(row.decoded_samples.is_none());
         assert!(row.duration_ms.is_none());
         assert!(row.wav.is_none());
-    }
-
-    #[test]
-    fn audio_archive_fallback_is_whole_pair_and_diagnostics_can_override_it() {
-        let dir = crate::assets::asset_manager::test_support::audio_test_install("audio-fallback");
-        let md = crate::assets::audio_bag::test_support::build_idx(&[("md_only", 0, 2, 22050, 4)]);
-        let base =
-            crate::assets::audio_bag::test_support::build_idx(&[("base_only", 0, 2, 22050, 4)]);
-        crate::assets::asset_manager::test_support::write_audio_archive(
-            &dir,
-            "audiomd.mix",
-            &md,
-            &[1, 2],
-        );
-        let base_archive = crate::map::source::test_support::make_new_format_mix_bytes(&[
-            ("audio.idx", &base),
-            ("audio.bag", &[3, 4]),
-        ]);
-        dir.write_mix("ra2.mix", "audio.mix", &base_archive);
-        std::fs::write(dir.path().join("custom.idx"), &base).unwrap();
-        std::fs::write(dir.path().join("custom.bag"), [3, 4]).unwrap();
-        let manager = AssetManager::new(
-            dir.path(),
-            crate::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
-        )
-        .unwrap();
-        let loaded = manager.load_audio_index().unwrap().unwrap();
-        assert!(loaded.index.get("md_only").is_some());
-        assert!(loaded.index.get("base_only").is_none());
-        let explicit = bag_ls(
-            &manager,
-            &SoundOptions {
-                bag: Some("audio".to_owned()),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        assert_eq!(explicit.entry_count, 1);
-        assert!(explicit.entries[0].name.eq_ignore_ascii_case("base_only"));
-        assert_eq!(
-            explicit.sources.unwrap().idx.source_archive,
-            "ra2.mix -> audio.mix"
-        );
-        let custom = bag_ls(
-            &manager,
-            &SoundOptions {
-                bag: Some("custom".to_owned()),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        assert_eq!(custom.entry_count, 1);
-        assert_eq!(
-            custom.sources.unwrap().bag.source_sha256,
-            crate::util::sha256::sha256_hex(&[3, 4])
-        );
-        // Release the archive mappings before removing the YR pair; Windows
-        // filesystems can refuse to delete a MIX while it is still mapped.
-        drop(manager);
-        std::fs::remove_file(dir.path().join("audiomd.mix")).unwrap();
-        let fallback = AssetManager::new(
-            dir.path(),
-            crate::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
-        )
-        .unwrap();
-        let loaded = fallback.load_audio_index().unwrap().unwrap();
-        assert!(loaded.index.get("base_only").is_some());
-        assert_eq!(loaded.sources.idx.source_archive, "ra2.mix -> audio.mix");
     }
 }

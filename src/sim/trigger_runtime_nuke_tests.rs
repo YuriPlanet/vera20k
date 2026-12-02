@@ -11,6 +11,7 @@ use crate::rules::process_owner::NativeScenarioRulesPrefix;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::RAD_NO_ATTACKER;
 use crate::sim::projectile::{ProjectileTarget, ProjectileTrajectory};
+use crate::sim::world::intern_rule_type_ids;
 use crate::util::sha256::sha256_hex;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -40,7 +41,7 @@ fn run(sim: &mut Simulation, rules: &RuleSet, entry: crate::map::actions::Action
         &mut Vec::new(),
         rules,
         None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
 }
 
@@ -69,7 +70,7 @@ fn nuke_strike_dispatch_matches_original_launch_controls() {
         // this is not a Speed= parser/postpass golden.
         rules.set_weapon_speed_for_test("NukePayload", speed);
         let mut sim = Simulation::with_seed(11);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let cell = (u16::try_from(x).unwrap(), u16::try_from(y).unwrap());
         let ground = integer(&input["ground"]);
@@ -176,6 +177,7 @@ fn nuke_strike_dispatch_matches_original_launch_controls() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn high_explosive_revenge_authored_strikes_launch_and_reach_damage() {
     let Some((root, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;
@@ -233,7 +235,7 @@ fn high_explosive_revenge_authored_strikes_launch_and_reach_damage() {
             .find(|event| event[0] == "fire")
             .unwrap()[1];
         let mut sim = Simulation::with_seed(11);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         sim.install_resolved_terrain_for_new_map(test_grid(180, 180, test_flat_cell));
         sim.session.install_waypoints(&map.waypoints);

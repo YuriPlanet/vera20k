@@ -184,7 +184,39 @@ pub struct CameraUniform {
     /// Tactical viewport origin in unscaled native row units. Dirty-clip
     /// rebasing cancels the dirty origin (005F4CD9..CED /00437C49..5C).
     pub native_z_origin_y: f32,
-    pub _native_z_pad: f32,
+    /// Rows the Z seed has panned ([`native_z::ZSeed`]): Z rows count from
+    /// the view's top row less this, the world row the seed's
+    /// `DEFAULT_Z` meets. Clips keep the view's own top.
+    ///
+    /// [`native_z::ZSeed`]: super::native_z::ZSeed
+    pub native_z_pan: f32,
+}
+
+impl CameraUniform {
+    /// The view's top world row, the Z buffer's row 0, as the shaders round
+    /// it (WGSL `round` ties to even).
+    pub fn view_top_row(&self) -> i32 {
+        (self.camera_pos[1] + self.native_z_origin_y).round_ties_even() as i32
+    }
+
+    /// The view's world rows `[top, bottom)` for a tactical view
+    /// `view_height` world pixels high (`DrawState::fx_params` w; 0 takes the
+    /// whole target), as the shaders round them (native_z.wgsl `view_rows`).
+    pub fn view_rows(&self, view_height: f32) -> [i32; 2] {
+        let top = self.view_top_row();
+        let height = if view_height > 0.0 {
+            view_height
+        } else {
+            self.screen_size[1] / self.zoom
+        };
+        [top, top.saturating_add(height.round_ties_even() as i32)]
+    }
+
+    /// The world row whose Z is the seed's `DEFAULT_Z`: Z rows count from it
+    /// (`native_z_origin_row` in native_z.wgsl).
+    pub fn native_z_origin_row(&self) -> i32 {
+        self.view_top_row().wrapping_sub(self.native_z_pan as i32)
+    }
 }
 
 /// Legacy normalized world/sort scalar: `1 - (row - origin_y) / world_height`.
@@ -337,6 +369,10 @@ pub struct BatchTexture {
     /// A palette-indexed SHP atlas page (`create_indexed_page`) has no colour
     /// texture: this is its R8Uint index view.
     pub view: wgpu::TextureView,
+    /// The palette-index plane bound beside `view` (a 1x1 placeholder for a
+    /// page without one). VERA-only, experimental (docs/picture-model-art.md):
+    /// the zoomed picture draw reads a page's own pixels through it.
+    pub source_indices: wgpu::TextureView,
     /// Texture width in pixels.
     pub width: u32,
     /// Texture height in pixels.
@@ -662,8 +698,21 @@ impl InstanceBufferPool {
                     wgpu::util::StagingBelt::new(device.clone(), UPLOAD_CHUNK_BYTES)
                 });
                 let size = wgpu::BufferSize::new(byte_data.len() as u64).expect("instances");
-                belt.write_buffer(encoder, &entry.buffer, 0, size)
-                    .copy_from_slice(byte_data);
+                // `StagingBelt::write_buffer` without its panic: a chunk made
+                // on a lost device can't be mapped, and the frame it belongs
+                // to never shows (`GpuContext::device_lost`).
+                let alignment = wgpu::BufferSize::new(wgpu::COPY_BUFFER_ALIGNMENT).expect("4");
+                let slice = belt.allocate(size, alignment);
+                encoder.copy_buffer_to_buffer(
+                    slice.buffer(),
+                    slice.offset(),
+                    &entry.buffer,
+                    0,
+                    size.get(),
+                );
+                if let Ok(mut view) = slice.get_mapped_range_mut() {
+                    view.copy_from_slice(byte_data);
+                }
             }
         }
     }
@@ -705,6 +754,7 @@ impl InstanceBufferPool {
 }
 
 /// Exact world and UI uniforms uploaded this frame, owned together.
+#[derive(Clone, Copy)]
 struct UploadedCameras {
     world: CameraUniform,
     ui: CameraUniform,
@@ -736,10 +786,15 @@ pub struct BatchRenderer {
     /// WebGL2, which has no such interval.
     zsprite_counted_pipelines: Option<[wgpu::RenderPipeline; 2]>,
     /// Bind group layout for the z-shape texture (group 2 of the zsprite
-    /// pipelines): one `R8Unorm` texture read with `textureLoad`.
+    /// pipelines): one `R8Unorm` texture read with `textureLoad`, and the
+    /// skip table beside it.
     zshape_bind_group_layout: wgpu::BindGroupLayout,
     /// 1x1 neutral z-shape used when no BUILDNGZ.SHA is loaded.
     default_zshape_bind_group: wgpu::BindGroup,
+    /// The skip table (`render::zshape_skips`), written once per picture and
+    /// bound at binding 1 of every z-shape group.
+    zshape_skips: wgpu::Texture,
+    zshape_skips_view: wgpu::TextureView,
     /// Render pipeline with per-pixel Z-depth (frag_depth output, LessEqual
     /// compare like `TMP_TileBlitter`'s `base + zdata <= zbuf`).
     /// Used for terrain tiles with TMP Z-data.
@@ -748,12 +803,19 @@ pub struct BatchRenderer {
     /// depth write OFF. Overlays draw unconditionally over terrain because
     /// tiles without Z-data skip Z-testing entirely.
     overlay_passthrough_pipeline: wgpu::RenderPipeline,
+    /// The same direct store with quads on the frame's own pixel lattice
+    /// (`vs_frame`), for the frame health strips a zoomed frame draws after
+    /// its world (`object_extras::defer_health_to_frame`).
+    frame_passthrough_pipeline: wgpu::RenderPipeline,
     /// The same direct store through VERA's smooth client (`fs_shell_smooth`).
     smooth_chrome_pipeline: wgpu::RenderPipeline,
     surface_store_pipeline: wgpu::RenderPipeline,
     /// [`SurfaceStroke`] points (`surface_strokes.wgsl`): depth compare
     /// Always, no write, the live A for gated strokes.
     stroke_pipeline: wgpu::RenderPipeline,
+    /// The same strokes as `zoom`-sized quads, one per walked pixel, for a
+    /// world camera whose zoom is not 1 (`docs/zoom-one-pass.md`).
+    stroke_block_pipeline: wgpu::RenderPipeline,
     /// Depth-only pipeline: colour target fully masked, depth write ON, Less
     /// compare. Stamps a sprite's opaque silhouette so a later depth-testing
     /// pass can be clipped by it, without disturbing colour compositing order.
@@ -767,6 +829,18 @@ pub struct BatchRenderer {
     /// Layout for texture bind groups (group 1).
     texture_bind_group_layout: wgpu::BindGroupLayout,
     default_source_indices: wgpu::TextureView,
+    /// VERA-only, experimental (`docs/zoom-one-pass.md`): what a page's
+    /// bind group holds at bindings 4 and 5 unless it is an RGBA HD page's
+    /// binding (`sprite_source.wgsl`): no house layer, and a 1x1 placeholder
+    /// for the house ramps, which tells the shader the page is not one.
+    default_source_house: wgpu::TextureView,
+    default_source_ramps: wgpu::TextureView,
+    /// VERA-only, experimental (`docs/picture-model-art.md`): the house ramps
+    /// every RGBA HD page binds at binding 5 (`picture_atlas::RAMP_STRIP`),
+    /// written by the sprite atlas when it adds pictures
+    /// ([`Self::write_picture_ramps`]); zero until then.
+    picture_ramps: wgpu::Texture,
+    picture_ramps_view: wgpu::TextureView,
     /// Layout for zdepth texture bind groups (group 1): color + sampler + R8 depth.
     zdepth_texture_bind_group_layout: wgpu::BindGroupLayout,
     /// Layout for the unit-atlas R8Uint texture (binding 0). Used by the voxel
@@ -789,8 +863,10 @@ pub struct BatchRenderer {
     // Exact bytes last written by the camera owner; scissor consumers read
     // this record instead of independently reconstructing scroll/zoom/origin.
     // It is what the two buffers hold, from their creation on, so a write of
-    // the same bytes is skipped.
-    uploaded_camera: std::sync::RwLock<UploadedCameras>,
+    // the same bytes is skipped. A `Cell`: every shell, loading and match
+    // pass writes the camera through the `&BatchRenderer` it draws with,
+    // beside textures it borrows from the same state; one thread only.
+    uploaded_camera: std::cell::Cell<UploadedCameras>,
     camera_buffer: wgpu::Buffer,
     /// World blitters use the shared A texture for source palette selection.
     camera_bind_group: wgpu::BindGroup,
@@ -901,10 +977,73 @@ impl BatchRenderer {
                         },
                         count: None,
                     },
+                    // VERA-only, experimental (`docs/zoom-one-pass.md`): an
+                    // RGBA HD page's binding adds its house layer and the
+                    // house ramps; every other page binds 1x1 placeholders
+                    // (`sprite_source.wgsl`).
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 4,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 5,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
                 ],
             });
 
         let default_source_indices = source_index_texture_on_device(device, queue, &[1], 1, 1);
+        let default_source_house = page_texture_on_device(
+            device,
+            queue,
+            &[0; 2],
+            [1, 1],
+            wgpu::TextureFormat::Rg8Unorm,
+        )
+        .create_view(&Default::default());
+        let default_source_ramps = page_texture_on_device(
+            device,
+            queue,
+            &[0; 4],
+            [1, 1],
+            wgpu::TextureFormat::Rgba8Unorm,
+        )
+        .create_view(&Default::default());
+        let [ramps_width, ramps_height] = crate::render::picture_atlas::RAMP_STRIP;
+        // sRGB, so the shader reads the ramp colours in light and encodes
+        // them as it does every RGBA page's colour.
+        let picture_ramps = device.create_texture_with_data(
+            queue,
+            &wgpu::TextureDescriptor {
+                label: Some("Picture house ramps"),
+                size: wgpu::Extent3d {
+                    width: ramps_width,
+                    height: ramps_height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            &vec![0; (ramps_width * ramps_height * 4) as usize],
+        );
+        let picture_ramps_view = picture_ramps.create_view(&Default::default());
 
         // Camera uniform buffer (initialized with default values).
         let camera_uniform: CameraUniform = CameraUniform {
@@ -916,7 +1055,7 @@ impl BatchRenderer {
             _pad: 0.0,
 
             native_z_origin_y: 0.0,
-            _native_z_pad: 0.0,
+            native_z_pan: 0.0,
         };
         let camera_buffer: wgpu::Buffer =
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1017,13 +1156,13 @@ impl BatchRenderer {
         // Tiles without embedded Z-data (flag 0x02 at cell header byte 36) skip
         // Z-testing entirely. Ore, gems, and terrain objects have no Z-data, so
         // they paint unconditionally over terrain.
-        let passthrough = |label, fragment| {
+        let passthrough = |label, vertex, fragment| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&pipeline_layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
-                    entry_point: Some("vs_main"),
+                    entry_point: Some(vertex),
                     buffers: &[Some(wgpu::VertexBufferLayout {
                         array_stride: INSTANCE_STRIDE,
                         step_mode: wgpu::VertexStepMode::Instance,
@@ -1058,13 +1197,25 @@ impl BatchRenderer {
             })
         };
         let overlay_passthrough_pipeline =
-            passthrough("Batch Pipeline (Overlay Passthrough)", "fs_main");
-        let smooth_chrome_pipeline =
-            passthrough("Batch Pipeline (Smooth Chrome)", "fs_shell_smooth");
+            passthrough("Batch Pipeline (Overlay Passthrough)", "vs_main", "fs_main");
+        let frame_passthrough_pipeline =
+            passthrough("Batch Pipeline (Frame Passthrough)", "vs_frame", "fs_main");
+        let smooth_chrome_pipeline = passthrough(
+            "Batch Pipeline (Smooth Chrome)",
+            "vs_main",
+            "fs_shell_smooth",
+        );
         // Surface stores at neutral A (the ground marks).
-        let surface_store_pipeline =
-            passthrough("Batch Pipeline (Surface Stores)", "fs_surface_store");
-        let stroke_pipeline = stroke_pipeline(device, &camera_bind_group_layout, surface_format);
+        let surface_store_pipeline = passthrough(
+            "Batch Pipeline (Surface Stores)",
+            "vs_main",
+            "fs_surface_store",
+        );
+        // The block pipeline first: the point one's binding shadows the fn.
+        let stroke_block_pipeline =
+            stroke_pipeline(device, &camera_bind_group_layout, surface_format, true);
+        let stroke_pipeline =
+            stroke_pipeline(device, &camera_bind_group_layout, surface_format, false);
 
         // Building bodies stamp their silhouette here so the post-shroud
         // selection-bracket redraw can be clipped by the art it stands behind.
@@ -1253,21 +1404,49 @@ impl BatchRenderer {
                 cache: None,
             });
 
-        // Z-shape bind group layout (group 2 of the zsprite pipelines).
+        // Z-shape bind group layout (group 2 of the zsprite pipelines): the
+        // z-shape and the skip table.
         let zshape_bind_group_layout: wgpu::BindGroupLayout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("ZShape BGL"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
                     },
-                    count: None,
-                }],
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Uint,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                ],
             });
+        let zshape_skips: wgpu::Texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("ZShape skip table"),
+            size: wgpu::Extent3d {
+                width: super::zshape_skips::SKIP_TABLE_ROWS,
+                height: super::zshape_skips::SKIP_TABLE_SLOTS,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let zshape_skips_view: wgpu::TextureView = zshape_skips.create_view(&Default::default());
         let default_zshape_view: wgpu::TextureView = create_r8_texture_view_on_device(
             device,
             queue,
@@ -1280,10 +1459,16 @@ impl BatchRenderer {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("Default ZShape BG"),
                 layout: &zshape_bind_group_layout,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&default_zshape_view),
-                }],
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&default_zshape_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&zshape_skips_view),
+                    },
+                ],
             });
 
         // Per-pixel Z-tested SHP pipelines: native row Z + optional z-shape.
@@ -1363,7 +1548,7 @@ impl BatchRenderer {
         );
         let zsprite_write_pipeline: wgpu::RenderPipeline = make_zsprite_pipeline(
             "ZSprite Pipeline (read + write)",
-            "fs_main",
+            "fs_write",
             &plain_target,
             true,
         );
@@ -1376,26 +1561,29 @@ impl BatchRenderer {
                     write_mask: wgpu::ColorWrites::ALL,
                 }),
             ];
-            [false, true].map(|write| {
-                make_zsprite_pipeline("ZSprite Pipeline (counted)", "fs_counted", &targets, write)
+            [("fs_counted", false), ("fs_counted_write", true)].map(|(fragment, write)| {
+                make_zsprite_pipeline("ZSprite Pipeline (counted)", fragment, &targets, write)
             })
         });
 
         // Bind group layout for the unit-atlas R8Uint texture (voxel sprite path).
-        // Single texture entry, no sampler — sampled via textureLoad with integer coords.
+        // No sampler — read via textureLoad with integer coords. Binding 1 is
+        // VERA's HD page beside it (`sprite_voxel_shader.wgsl` `voxel_byte_at`),
+        // a 1x1 placeholder on a page without one.
+        let unit_atlas_page_entry = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Uint,
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
         let unit_atlas_bind_group_layout: wgpu::BindGroupLayout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("unit_atlas_bgl"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Uint,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                }],
+                entries: &[unit_atlas_page_entry(0), unit_atlas_page_entry(1)],
             });
 
         // Bind group layout for the PaletteSet (palette texture + house_ramp
@@ -1478,7 +1666,10 @@ impl BatchRenderer {
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &voxel_shader,
-                    entry_point: Some("fs_main"),
+                    entry_point: Some(match depth_compare {
+                        wgpu::CompareFunction::Always => "fs_unread",
+                        _ => "fs_main",
+                    }),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: surface_format,
                         blend: Some(wgpu::BlendState::ALPHA_BLENDING),
@@ -1515,16 +1706,24 @@ impl BatchRenderer {
             zsprite_counted_pipelines,
             zshape_bind_group_layout,
             default_zshape_bind_group,
+            zshape_skips,
+            zshape_skips_view,
             zdepth_pipeline,
             overlay_passthrough_pipeline,
+            frame_passthrough_pipeline,
             smooth_chrome_pipeline,
             surface_store_pipeline,
             stroke_pipeline,
+            stroke_block_pipeline,
             #[cfg(test)]
             depth_stamp_pipeline,
             depth_test_pipeline,
             texture_bind_group_layout,
             default_source_indices,
+            default_source_house,
+            default_source_ramps,
+            picture_ramps,
+            picture_ramps_view,
             zdepth_texture_bind_group_layout,
             unit_atlas_bind_group_layout,
             voxel_palette_bind_group_layout,
@@ -1532,9 +1731,9 @@ impl BatchRenderer {
             voxel_passthrough_pipeline,
             camera_bind_group_layout,
             camera_buffer,
-            uploaded_camera: std::sync::RwLock::new(UploadedCameras {
+            uploaded_camera: std::cell::Cell::new(UploadedCameras {
                 world: camera_uniform,
-                ui: ui_camera(camera_uniform),
+                ui: ui_camera(camera_uniform, 1.0),
             }),
             camera_bind_group,
             surface_camera_bind_group,
@@ -1669,21 +1868,50 @@ impl BatchRenderer {
         });
 
         let view: wgpu::TextureView = texture.create_view(&Default::default());
-        let bind_group: wgpu::BindGroup = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("unit_atlas_bg"),
-            layout: &self.unit_atlas_bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&view),
-            }],
-        });
+        let bind_group = self.unit_atlas_bind_group(device, &view, &self.default_source_indices);
 
         BatchTexture {
             bind_group,
             view,
+            source_indices: self.default_source_indices.clone(),
             width,
             height,
         }
+    }
+
+    fn unit_atlas_bind_group(
+        &self,
+        device: &wgpu::Device,
+        view: &wgpu::TextureView,
+        hd: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("unit_atlas_bg"),
+            layout: &self.unit_atlas_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(hd),
+                },
+            ],
+        })
+    }
+
+    /// VERA-only, experimental (`docs/zoom-one-pass.md`): bind `hd`, a unit
+    /// page's pictures at twice the resolution (`vxl_raster::VxlHd`), beside
+    /// `page`, so the voxel blitters read it while the camera zooms in
+    /// (`sprite_voxel_shader.wgsl` `voxel_byte_at`).
+    pub(crate) fn bind_unit_atlas_hd(
+        &self,
+        device: &wgpu::Device,
+        page: &mut BatchTexture,
+        hd: &wgpu::TextureView,
+    ) {
+        page.bind_group = self.unit_atlas_bind_group(device, &page.view, hd);
     }
 
     /// Upload RGBA pixel data to the GPU as a batch-renderable texture.
@@ -1733,6 +1961,40 @@ impl BatchRenderer {
             wgpu::TextureFormat::Rgba8UnormSrgb,
         );
         self.batch_texture(device, &texture, source_indices, width, height)
+    }
+
+    /// VERA-only, experimental (`docs/picture-model-art.md`): an RGBA source
+    /// page with its palette-index plane, both of which a render pass can draw
+    /// into (`render::model_draw`), for the SHP blitters' RGBA source mode.
+    /// Returns the page and its colour and index textures.
+    pub(crate) fn create_render_target_page(
+        &self,
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+    ) -> (BatchTexture, wgpu::Texture, wgpu::Texture) {
+        let target = |label, format| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            })
+        };
+        let color = target("Model page colour", wgpu::TextureFormat::Rgba8UnormSrgb);
+        let indices = target("Model page indices", wgpu::TextureFormat::R8Uint);
+        let index_view = indices.create_view(&Default::default());
+        let page = self.batch_texture(device, &color, &index_view, width, height);
+        (page, color, indices)
     }
 
     /// A page shaders read as encoded colour, the palette bytes as they are,
@@ -1794,6 +2056,7 @@ impl BatchRenderer {
         (
             BatchTexture {
                 bind_group,
+                source_indices: view.clone(),
                 view,
                 width,
                 height,
@@ -1826,6 +2089,7 @@ impl BatchRenderer {
         BatchTexture {
             bind_group,
             view,
+            source_indices: source_indices.clone(),
             width,
             height,
         }
@@ -1860,6 +2124,122 @@ impl BatchRenderer {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::TextureView(source_indices),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&self.default_source_house),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&self.default_source_ramps),
+                },
+            ],
+        })
+    }
+
+    /// VERA-only, experimental (`docs/zoom-one-pass.md`): an RGBA HD page's
+    /// binding: a picture page's (`picture_zoom::PictureHdPage`), its only
+    /// one, or the overlay atlas's HD art twin (`hd_terrain::RgbaTwin`). Its
+    /// premultiplied encoded `color` with its mipmaps, sampled linearly
+    /// between levels; its level-0 `indices`; its house layer `house` (none:
+    /// no house colour); and the house ramps ([`Self::write_picture_ramps`],
+    /// `picture_house.wgsl`), whose presence at binding 5 tells
+    /// `sprite_source.wgsl` it reads such a page.
+    pub(crate) fn create_picture_hd_binding(
+        &self,
+        device: &wgpu::Device,
+        color: &wgpu::TextureView,
+        indices: &wgpu::TextureView,
+        house: Option<&wgpu::TextureView>,
+    ) -> wgpu::BindGroup {
+        self.hd_binding(
+            device,
+            "Picture HD binding",
+            color,
+            indices,
+            house.unwrap_or(&self.default_source_house),
+            &self.picture_ramps_view,
+        )
+    }
+
+    /// VERA-only, experimental (`docs/picture-model-art.md`): store `strip`,
+    /// every house colour's ramp ([`crate::render::picture_atlas::ramp_strip`]),
+    /// as the house ramps every picture page's binding reads.
+    pub(crate) fn write_picture_ramps(&self, queue: &wgpu::Queue, strip: &[u8]) {
+        let [width, height] = crate::render::picture_atlas::RAMP_STRIP;
+        queue.write_texture(
+            self.picture_ramps.as_image_copy(),
+            strip,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
+    /// VERA-only, experimental (`docs/zoom-one-pass.md`): an indexed SHP HD
+    /// page's binding (`hd_art::ShpHd`): the atlas's `palette_rows` and the
+    /// page's 1x `indices` as an ordinary indexed page binds them, and its
+    /// premultiplied mipmapped 2x `twin` in the house layer's place, sampled
+    /// linearly between levels; the house ramps stay the 1x1 placeholder,
+    /// which tells `sprite_source.wgsl` (`source_shp_hd`) the twin is an SHP
+    /// one.
+    pub(crate) fn create_shp_hd_binding(
+        &self,
+        device: &wgpu::Device,
+        palette_rows: &wgpu::TextureView,
+        indices: &wgpu::TextureView,
+        twin: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        self.hd_binding(
+            device,
+            "SHP HD binding",
+            palette_rows,
+            indices,
+            twin,
+            &self.default_source_ramps,
+        )
+    }
+
+    fn hd_binding(
+        &self,
+        device: &wgpu::Device,
+        label: &str,
+        color: &wgpu::TextureView,
+        indices: &wgpu::TextureView,
+        house: &wgpu::TextureView,
+        ramps: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        let sampler = hd_sampler(device);
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(label),
+            layout: &self.texture_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(color),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(indices),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(house),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(ramps),
                 },
             ],
         })
@@ -1926,6 +2306,45 @@ impl BatchRenderer {
         zoom: f32,
         depth_axis: DepthAxis,
     ) {
+        self.update_cameras(
+            queue,
+            [screen_width, screen_height],
+            [camera_x, camera_y],
+            zoom,
+            1.0,
+            depth_axis,
+        );
+    }
+
+    /// [`Self::update_camera`] for a match frame drawn at the window's pixels
+    /// (`docs/zoom-one-pass.md`): `screen` is the composition, the frame's
+    /// rect in the window; `zoom` is the wheel zoom times the Options scale
+    /// `frame_scale`, and the UI camera scales frame pixels by `frame_scale`
+    /// (whole frame pixels, as the world camera snaps world pixels). With no
+    /// Options zoom (`frame_scale` 1) this is `update_camera`.
+    pub(crate) fn update_match_camera(
+        &self,
+        queue: &wgpu::Queue,
+        screen: [f32; 2],
+        camera: [f32; 2],
+        zoom: f32,
+        frame_scale: f32,
+        depth_axis: DepthAxis,
+    ) {
+        self.update_cameras(queue, screen, camera, zoom, frame_scale, depth_axis);
+    }
+
+    /// Upload the world camera, and its UI camera at `ui_zoom` target pixels
+    /// per UI pixel.
+    fn update_cameras(
+        &self,
+        queue: &wgpu::Queue,
+        [screen_width, screen_height]: [f32; 2],
+        [camera_x, camera_y]: [f32; 2],
+        zoom: f32,
+        ui_zoom: f32,
+        depth_axis: DepthAxis,
+    ) {
         // Round camera to integer pixels — sub-pixel camera offsets cause
         // visible seams between adjacent terrain tiles.
         let cam = [camera_x.round(), camera_y.round()];
@@ -1948,54 +2367,41 @@ impl BatchRenderer {
             _pad: debug_depth_view,
 
             native_z_origin_y: 0.0,
-            _native_z_pad: 0.0,
+            native_z_pan: 0.0,
         };
-        self.write_camera(queue, uniform);
+        self.write_cameras(queue, uniform, ui_zoom);
     }
 
     /// Preserve the full tactical viewport origin separately from camera
-    /// scrolling. The argument uses unscaled native rows, not target pixels.
-    pub(crate) fn update_native_z_origin(&self, queue: &wgpu::Queue, origin_y: f32) {
-        let mut uploaded = self.uploaded_camera.write().expect("camera owner lock");
+    /// scrolling, with the rows the Z seed has panned. The origin uses
+    /// unscaled native rows, not target pixels.
+    pub(crate) fn update_native_z_origin(&self, queue: &wgpu::Queue, origin_y: f32, pan: i32) {
+        let mut uploaded = self.uploaded_camera.get();
+        let fields = [origin_y, pan as f32];
         // Each queue write costs a staging buffer, and a frame's origin is
         // usually the one `write_camera` already uploaded.
-        if [uploaded.world, uploaded.ui]
-            .iter()
-            .all(|camera| camera.native_z_origin_y.to_bits() == origin_y.to_bits())
-        {
+        if [uploaded.world, uploaded.ui].iter().all(|camera| {
+            bytemuck::bytes_of(&[camera.native_z_origin_y, camera.native_z_pan])
+                == bytemuck::bytes_of(&fields)
+        }) {
             return;
         }
-        uploaded.world.native_z_origin_y = origin_y;
-        uploaded.ui.native_z_origin_y = origin_y;
+        for camera in [&mut uploaded.world, &mut uploaded.ui] {
+            [camera.native_z_origin_y, camera.native_z_pan] = fields;
+        }
+        self.uploaded_camera.set(uploaded);
         let offset = std::mem::offset_of!(CameraUniform, native_z_origin_y) as u64;
-        queue.write_buffer(&self.camera_buffer, offset, bytemuck::bytes_of(&origin_y));
-        queue.write_buffer(
-            &self.ui_camera_buffer,
-            offset,
-            bytemuck::bytes_of(&origin_y),
-        );
+        queue.write_buffer(&self.camera_buffer, offset, bytemuck::bytes_of(&fields));
+        queue.write_buffer(&self.ui_camera_buffer, offset, bytemuck::bytes_of(&fields));
     }
 
     pub(crate) fn camera_uniform(&self) -> CameraUniform {
-        self.uploaded_camera
-            .read()
-            .expect("camera owner lock")
-            .world
+        self.uploaded_camera.get().world
     }
 
     /// The UI camera's exact uploaded viewport, independent of world resolution.
     pub(crate) fn ui_camera_uniform(&self) -> CameraUniform {
-        self.uploaded_camera.read().expect("camera owner lock").ui
-    }
-
-    /// Render the world at native texel resolution while UI keeps frame pixels.
-    /// These are distinct GPU buffers; no camera is rewritten between encoded
-    /// passes, since queue writes would otherwise affect every draw this frame.
-    pub(crate) fn set_native_world_resolution(&self, queue: &wgpu::Queue, size: [u32; 2]) {
-        let mut uploaded = self.uploaded_camera.write().expect("camera owner lock");
-        uploaded.world.screen_size = size.map(|v| v as f32);
-        uploaded.world.zoom = 1.0;
-        queue.write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&uploaded.world));
+        self.uploaded_camera.get().ui
     }
 
     /// A UI camera of its own, for drawing the UI into a surface of its own
@@ -2023,10 +2429,12 @@ impl BatchRenderer {
         (buffer, group)
     }
 
-    /// A frame-sized world projection for fixed-pixel status sprites after
-    /// wheel resampling. Separate bindings keep E00's live A lookup and 600's
-    /// neutral A; queue writes must not change the native-world camera used
-    /// by already encoded passes. Bind groups retain their uniform buffer.
+    /// A world projection at `zoom` (the world camera's) for the zoomed
+    /// frame's health strips (`docs/zoom-one-pass.md`), already placed on the
+    /// frame's pixel lattice; they draw through `vs_frame`, unsnapped.
+    /// Separate bindings keep E00's live A lookup and 600's neutral A; queue
+    /// writes must not change the camera used by already encoded passes. Bind
+    /// groups retain their uniform buffer.
     pub(crate) fn create_frame_world_cameras(
         &self,
         device: &wgpu::Device,
@@ -2064,10 +2472,18 @@ impl BatchRenderer {
         [world, neutral]
     }
 
+    /// Upload `uniform` as the world camera with a UI camera at zoom 1, for GPU
+    /// tests that draw one camera.
+    #[cfg(test)]
     pub(crate) fn write_camera(&self, queue: &wgpu::Queue, uniform: CameraUniform) {
-        let mut guard = self.uploaded_camera.write().expect("camera owner lock");
-        let uploaded = &mut *guard;
-        let ui = ui_camera(uniform);
+        self.write_cameras(queue, uniform, 1.0);
+    }
+
+    /// Upload `uniform` as the world camera, and its UI camera at `ui_zoom`
+    /// target pixels per UI pixel.
+    fn write_cameras(&self, queue: &wgpu::Queue, uniform: CameraUniform, ui_zoom: f32) {
+        let mut uploaded = self.uploaded_camera.get();
+        let ui = ui_camera(uniform, ui_zoom);
         // Each queue write costs a staging buffer; a camera that has not
         // moved is already in its buffer.
         for (buffer, held, camera) in [
@@ -2079,6 +2495,7 @@ impl BatchRenderer {
                 *held = camera;
             }
         }
+        self.uploaded_camera.set(uploaded);
     }
 
     /// Create a standalone instance buffer (not stored in the renderer).
@@ -2156,7 +2573,8 @@ impl BatchRenderer {
         &self.camera_bind_group_layout
     }
 
-    /// Access the UI camera bind group (zoom=1.0) for screen-fixed elements.
+    /// Access the UI camera bind group for screen-fixed elements: frame
+    /// pixels, scaled by the Options zoom in a match (`update_match_camera`).
     pub fn ui_camera_bind_group(&self) -> &wgpu::BindGroup {
         &self.ui_camera_bind_group
     }
@@ -2226,12 +2644,21 @@ impl BatchRenderer {
                     binding: 3,
                     resource: wgpu::BindingResource::TextureView(&self.default_source_indices),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&self.default_source_house),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&self.default_source_ramps),
+                },
             ],
         });
 
         let batch_tex = BatchTexture {
             bind_group,
             view,
+            source_indices: self.default_source_indices.clone(),
             width,
             height,
         };
@@ -2295,6 +2722,37 @@ impl BatchRenderer {
         })
     }
 
+    /// VERA-only, experimental (`docs/zoom-one-pass.md`): the tile atlas's
+    /// HD binding (`hd_terrain::RgbaTwin`): its premultiplied mipmapped 2x
+    /// `twin`, sampled linearly between levels, beside the 1x `depth_view`,
+    /// which `zdepth_shader.wgsl` reads by texel and tells the twin by.
+    pub(crate) fn create_zdepth_hd_bind_group(
+        &self,
+        device: &wgpu::Device,
+        twin: &wgpu::TextureView,
+        depth_view: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        let sampler = hd_sampler(device);
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ZDepth HD Bind Group"),
+            layout: &self.zdepth_texture_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(twin),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(depth_view),
+                },
+            ],
+        })
+    }
+
     /// Draw instances with the TMP Z-depth pipeline (per-pixel depth, LessEqual).
     ///
     /// Used for terrain tiles with TMP Z-data. The bind_group must be created via
@@ -2306,14 +2764,25 @@ impl BatchRenderer {
         buffer: &'a wgpu::Buffer,
         count: u32,
     ) {
-        if count == 0 {
+        self.draw_zdepth_range(render_pass, bind_group, buffer, 0..count);
+    }
+
+    /// [`Self::draw_with_buffer_zdepth`] for the instances in `range`.
+    pub fn draw_zdepth_range<'a>(
+        &'a self,
+        render_pass: &mut wgpu::RenderPass<'a>,
+        bind_group: &'a wgpu::BindGroup,
+        buffer: &'a wgpu::Buffer,
+        range: std::ops::Range<u32>,
+    ) {
+        if range.is_empty() {
             return;
         }
         render_pass.set_pipeline(&self.zdepth_pipeline);
         render_pass.set_bind_group(0, &self.camera_bind_group, &[]);
         render_pass.set_bind_group(1, bind_group, &[]);
         render_pass.set_vertex_buffer(0, buffer.slice(..));
-        render_pass.draw(0..6, 0..count);
+        render_pass.draw(0..6, range);
     }
 
     /// Direct surface/UI stores with neither A nor Z interaction. Native
@@ -2405,10 +2874,17 @@ impl BatchRenderer {
         if pieces == 0 {
             return;
         }
-        render_pass.set_pipeline(&self.stroke_pipeline);
         render_pass.set_bind_group(0, &self.camera_bind_group, &[]);
         render_pass.set_vertex_buffer(0, buffer.slice(..));
-        render_pass.draw(0..STROKE_PIECE_PIXELS, 0..pieces);
+        // A zoomed world camera (`docs/zoom-one-pass.md`) draws each walked
+        // pixel as its `zoom`-sized block; zoom 1 keeps the point draw.
+        if self.camera_uniform().zoom == 1.0 {
+            render_pass.set_pipeline(&self.stroke_pipeline);
+            render_pass.draw(0..STROKE_PIECE_PIXELS, 0..pieces);
+        } else {
+            render_pass.set_pipeline(&self.stroke_block_pipeline);
+            render_pass.draw(0..STROKE_PIECE_PIXELS * 6, 0..pieces);
+        }
     }
 
     /// Draw with depth bypassed AND the UI camera (zoom=1.0, screen-fixed).
@@ -2503,11 +2979,47 @@ impl BatchRenderer {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("ZShape BG"),
             layout: &self.zshape_bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(view),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&self.zshape_skips_view),
+                },
+            ],
         })
+    }
+
+    /// Write this picture's skip table: `rows` holds whole slots of
+    /// `SKIP_TABLE_ROWS` bytes (`ZShapeSkips::upload`). Slots past the ones
+    /// written keep stale rows, which no body of this picture names.
+    pub(crate) fn write_zshape_skips(&self, queue: &wgpu::Queue, rows: &[u8]) {
+        let per_slot = super::zshape_skips::SKIP_TABLE_ROWS;
+        let slots = (rows.len() / per_slot as usize) as u32;
+        if slots == 0 {
+            return;
+        }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.zshape_skips,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &rows[..(slots * per_slot) as usize],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(per_slot),
+                rows_per_image: Some(slots),
+            },
+            wgpu::Extent3d {
+                width: per_slot,
+                height: slots,
+                depth_or_array_layers: 1,
+            },
+        );
     }
 
     /// Neutral 1x1 z-shape for draws that carry no BUILDNGZ.
@@ -2601,6 +3113,27 @@ impl BatchRenderer {
         );
     }
 
+    /// [`Self::draw_passthrough_range_bound`] for instances already placed
+    /// on the frame's pixel lattice: their quads go where `camera` projects
+    /// them, not snapped to whole world pixels first.
+    pub(crate) fn draw_frame_passthrough_range<'a>(
+        &'a self,
+        render_pass: &mut wgpu::RenderPass<'a>,
+        texture: &'a BatchTexture,
+        buffer: &'a wgpu::Buffer,
+        camera: &'a wgpu::BindGroup,
+        instances: std::ops::Range<u32>,
+    ) {
+        if instances.is_empty() {
+            return;
+        }
+        render_pass.set_pipeline(&self.frame_passthrough_pipeline);
+        render_pass.set_bind_group(0, camera, &[]);
+        render_pass.set_bind_group(1, &texture.bind_group, &[]);
+        render_pass.set_vertex_buffer(0, buffer.slice(..));
+        render_pass.draw(0..6, instances);
+    }
+
     pub(crate) fn draw_passthrough_range_bound<'a>(
         &'a self,
         render_pass: &mut wgpu::RenderPass<'a>,
@@ -2640,20 +3173,40 @@ impl BatchRenderer {
 }
 
 /// The UI camera for a world camera: zoom 1, and never the debug depth view.
-fn ui_camera(world: CameraUniform) -> CameraUniform {
+/// The sampler of an HD twin (`docs/zoom-one-pass.md`): linear within and
+/// between its levels, clamped at its edges.
+fn hd_sampler(device: &wgpu::Device) -> wgpu::Sampler {
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("HD twin sampler"),
+        address_mode_u: wgpu::AddressMode::ClampToEdge,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        address_mode_w: wgpu::AddressMode::ClampToEdge,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        ..Default::default()
+    })
+}
+
+/// The UI camera for a world camera: `zoom` target pixels per UI pixel (1
+/// unless a match frame is drawn at the window's pixels,
+/// `update_match_camera`), and never the debug depth view.
+fn ui_camera(world: CameraUniform, zoom: f32) -> CameraUniform {
     CameraUniform {
-        zoom: 1.0,
+        zoom,
         _pad: 0.0,
         ..world
     }
 }
 
-/// The stroke draw: one point per walked pixel, stored over what is there
-/// without reading or writing Z, as the batch's surface stores are.
+/// The stroke draw: one point per walked pixel (or, `blocks`, one
+/// `zoom`-sized quad per walked pixel), stored over what is there without
+/// reading or writing Z, as the batch's surface stores are.
 fn stroke_pipeline(
     device: &wgpu::Device,
     camera_layout: &wgpu::BindGroupLayout,
     format: wgpu::TextureFormat,
+    blocks: bool,
 ) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("Surface strokes"),
@@ -2675,7 +3228,11 @@ fn stroke_pipeline(
         layout: Some(&layout),
         vertex: wgpu::VertexState {
             module: &shader,
-            entry_point: Some("vs_stroke"),
+            entry_point: Some(if blocks {
+                "vs_stroke_block"
+            } else {
+                "vs_stroke"
+            }),
             buffers: &[Some(wgpu::VertexBufferLayout {
                 array_stride: std::mem::size_of::<StrokePiece>() as u64,
                 step_mode: wgpu::VertexStepMode::Instance,
@@ -2694,7 +3251,11 @@ fn stroke_pipeline(
             compilation_options: Default::default(),
         }),
         primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::PointList,
+            topology: if blocks {
+                wgpu::PrimitiveTopology::TriangleList
+            } else {
+                wgpu::PrimitiveTopology::PointList
+            },
             ..Default::default()
         },
         depth_stencil: Some(wgpu::DepthStencilState {

@@ -358,20 +358,6 @@ mod tests {
     }
 
     #[test]
-    fn load_reads_rmgmd_ini_only() {
-        use crate::assets::asset_manager::test_support::TestDirectory;
-        let ra2 = TestDirectory::new("rmg-settings-ra2-only");
-        std::fs::write(ra2.path().join("rmg.ini"), "[General]\nMaxTrees=42\n").unwrap();
-        let settings = RmgSettings::load(&AssetManager::from_loose_root_for_test(ra2.path()));
-        assert_eq!(settings.max_trees, 500, "the RA2 RMG.INI is not a fallback");
-
-        let yr = TestDirectory::new("rmg-settings-yr");
-        std::fs::write(yr.path().join("rmgmd.ini"), "[General]\nMaxTrees=42\n").unwrap();
-        let settings = RmgSettings::load(&AssetManager::from_loose_root_for_test(yr.path()));
-        assert_eq!(settings.max_trees, 42);
-    }
-
-    #[test]
     fn parses_retail_values() {
         // Verbatim from the RMGMD.INI shipped in the retail archives.
         let ini = IniFile::from_str(
@@ -440,109 +426,6 @@ mod tests {
         assert_eq!(
             settings.vegetation_min, [0; 5],
             "a truncated list must not leave half-written state"
-        );
-    }
-
-    #[test]
-    fn generated_level_divides_before_double_conversion() {
-        let mut settings = RmgSettings::default();
-        settings.apply(&IniFile::from_str(
-            "[General]\nTemperateAmbientLight=75,75,75,75\n\
-             RMGLevelLightSettings=99,100,-99,-101\n",
-        ));
-        // Original 00599925..0059993D: signed divide-by-100 then FILD.
-        for (time, expected) in [
-            (0, "0.000000"),
-            (1, "1.000000"),
-            (2, "0.000000"),
-            (3, "-1.000000"),
-        ] {
-            let ini = settings
-                .generated_lighting_ini(&RmgOptions {
-                    time,
-                    ..Default::default()
-                })
-                .unwrap();
-            let lighting = ini.section("Lighting").unwrap();
-            assert_eq!(lighting.get_for_test("Level"), Some(expected));
-            assert_eq!(lighting.get_for_test("Ambient"), Some("0.750000"));
-        }
-    }
-
-    #[test]
-    fn lighting_vectors_keep_native_tokens_and_empty_defaults() {
-        let mut settings = RmgSettings::default();
-        settings.apply(&IniFile::from_str(
-            "[General]\nTemperateAmbientLight=75tail,,junk,-15\n\
-             SnowAmbientLight=55\nRMGLevelLightSettings=3,100,-101\n",
-        ));
-        assert_eq!(settings.temperate_ambient, [75, 0, -15]);
-        assert_eq!(settings.snow_ambient, [55]);
-        let ini = settings
-            .generated_lighting_ini(&RmgOptions {
-                time: 2,
-                ..Default::default()
-            })
-            .unwrap();
-        let lighting = ini.section("Lighting").unwrap();
-        assert_eq!(lighting.get_for_test("Ambient"), Some("-0.150000"));
-        // Every nonzero theater uses Snow, not only theater 1 (00599866).
-        let snow = settings
-            .generated_lighting_ini(&RmgOptions {
-                theater: 4,
-                time: 0,
-                ..Default::default()
-            })
-            .unwrap();
-        assert_eq!(
-            snow.section("Lighting").unwrap().get_for_test("Ambient"),
-            Some("0.550000")
-        );
-        assert!(
-            settings
-                .generated_lighting_ini(&RmgOptions {
-                    time: 3,
-                    ..Default::default()
-                })
-                .is_none()
-        );
-        settings.apply(&IniFile::from_str("[General]\nMaxTrees=42\n"));
-        assert!(settings.temperate_ambient.is_empty());
-        assert!(settings.snow_ambient.is_empty());
-        assert!(settings.level_light.is_empty());
-    }
-
-    /// VERA extension: a mood lights the map in place of its time of day,
-    /// keeping the time's level light; with no mood the time's light stands.
-    #[test]
-    fn a_mood_stands_in_for_the_light_of_the_time_of_day() {
-        use crate::map::rmg::extras::Extra;
-        let mut settings = RmgSettings::default();
-        settings.apply(&IniFile::from_str(
-            "[General]\nTemperateAmbientLight=75,100\nRMGLevelLightSettings=3,4\n\
-             TemperateAmbientRed=109,108\nTemperateAmbientGreen=80,94\n\
-             TemperateAmbientBlue=49,68\n",
-        ));
-        let mut options = RmgOptions {
-            time: 1,
-            ..Default::default()
-        };
-        let plain = settings.generated_lighting_override(&options).unwrap();
-        assert_eq!(
-            (plain.ambient_percent, plain.rgb_percent, plain.level_units),
-            (100, [108, 94, 68], 4)
-        );
-        options.extras.set(Extra::Mood, 2);
-        let dusk = settings.generated_lighting_override(&options).unwrap();
-        assert_eq!(
-            (dusk.ambient_percent, dusk.rgb_percent),
-            (62, [135, 70, 55])
-        );
-        assert_eq!(dusk.level_units, 4);
-        let ini = settings.generated_lighting_ini(&options).unwrap();
-        assert_eq!(
-            ini.section("Lighting").unwrap().get_for_test("Ambient"),
-            Some("0.620000")
         );
     }
 

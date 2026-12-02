@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::sim::power_system::{PowerState, assess_house_radar_projection};
+use crate::sim::world::intern_rule_type_ids;
 
 fn scene() -> (Simulation, RuleSet, u64, u64, u64) {
     let ini = crate::sim::arena_fixture::clear_ground_ini(
@@ -14,7 +15,7 @@ fn scene() -> (Simulation, RuleSet, u64, u64, u64) {
     );
     let rules = RuleSet::from_ini(&ini).unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 41);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     let near = sim
         .spawn_object("DOME", "Americans", 4, 4, 0, &rules)
         .unwrap();
@@ -33,6 +34,7 @@ fn registered(sim: &Simulation, building: u64) -> Vec<u64> {
         .entities
         .get(building)
         .unwrap()
+        .seldom
         .ares
         .radar_jam
         .registered_jammers()
@@ -67,7 +69,16 @@ fn ares_jammer_registers_with_enemy_radar_in_range_and_unjams_when_deactivated()
         .insert(americans, PowerState::settled_for_test());
     let scan = |sim: &mut Simulation, frame: u32| {
         sim.session.set_binary_frame_for_test(frame);
-        sim.update_ares_radar_jammer(jammer, &rules);
+        update_ares_radar_jammer(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.house_alliances,
+            sim.map.resolved_terrain.as_ref(),
+            &mut sim.power_states,
+            sim.session.binary_frame(),
+            jammer,
+            &rules,
+        );
     };
     // LastScan starts at 0: no scan before frame 30.
     scan(&mut sim, 29);

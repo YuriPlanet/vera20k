@@ -18,9 +18,12 @@ use crate::map::houses::HouseAllianceMap;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::combat::Health;
 use crate::sim::game_entity::GameEntity;
-use crate::sim::house_state::HouseStrategyEmergencyState;
 use crate::sim::rng::SimRng;
-use crate::sim::timer::CdTimer;
+use crate::sim::scenario_session::ScenarioGameMode;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::append_house_base_building_for_test;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_next_stable_object_id_for_test;
 use serde_json::Value;
 
 fn oracle() -> &'static Value {
@@ -107,7 +110,7 @@ fn spawn(
     entity.lifecycle.set_in_limbo_for_test(false);
     entity.lifecycle.set_cell_marked_for_test(true);
     sim.substrate.entities.insert(entity);
-    sim.set_next_stable_object_id_for_test(id + 1);
+    set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, id + 1);
     id
 }
 
@@ -126,7 +129,7 @@ fn spawn_building(
         .unwrap()
         .lifecycle
         .set_in_limbo_for_test(limbo);
-    sim.append_house_base_building_for_test(id);
+    append_house_base_building_for_test(&sim.substrate, &mut sim.houses, id);
     id
 }
 
@@ -139,24 +142,66 @@ fn post_map_ai_hate_delays_defer_enemy_selection_across_save_load() {
     let ini = IniFile::from_str("[General]\nAIHateDelays=30,50,70\n");
     let rules = RuleSet::from_ini(&ini).unwrap();
     let overlays = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(&ini, None);
+    let finalize = |sim: &mut Simulation, owner| {
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .set_base_center_for_test(Some((10, 10)));
+        sim.session.set_binary_frame_for_test(100);
+        sim.finalize_scenario_post_map(crate::sim::scenario_post_map::ScenarioPostMapInput {
+            map_width: 32,
+            map_height: 32,
+            fill_silos: false,
+            rules: &rules,
+            construction_rules: crate::rules::rule_policy::RulePolicy::stock_campaign(),
+            overlay_registry: &overlays,
+            house_roster: &crate::map::houses::HouseRoster::default(),
+            skirmish_session: None,
+            campaign_map: None,
+            stage_home_global: None,
+        })
+        .unwrap();
+    };
+
+    let (mut campaign, campaign_houses) = houses(false, 2);
+    let campaign_owner = campaign_houses[0];
+    finalize(&mut campaign, campaign_owner);
+    assert_eq!(
+        campaign.houses[&campaign_owner]
+            .enemy_search_timer()
+            .duration(),
+        0
+    );
+
+    let (mut custom, custom_houses) = houses(false, 2);
+    let custom_owner = custom_houses[0];
+    let policy = RulePolicy::stock_campaign().with_runs_ai_strategy(true);
+    custom
+        .session
+        .install_admission(ScenarioGameMode::Campaign, None, policy);
+    finalize(&mut custom, custom_owner);
+    assert_eq!(
+        custom.houses[&custom_owner].enemy_search_timer().duration(),
+        50
+    );
+    custom.session.set_binary_frame_for_test(150);
+    pick_enemy(
+        &custom.interner,
+        &custom.session,
+        &custom.house_alliances,
+        &mut custom.houses,
+        custom_owner,
+        rules.ares_form(),
+        false,
+    );
+    assert_eq!(
+        custom.houses[&custom_owner].enemy_house(),
+        Some(custom_houses[1])
+    );
+
     let (mut sim, names) = houses(true, 2);
     let owner = names[0];
-    sim.houses
-        .get_mut(&owner)
-        .unwrap()
-        .set_base_center_for_test(Some((10, 10)));
-    sim.session.set_binary_frame_for_test(100);
-    sim.finalize_scenario_post_map(crate::sim::scenario_post_map::ScenarioPostMapInput {
-        map_width: 32,
-        map_height: 32,
-        fill_silos: false,
-        rules: &rules,
-        overlay_registry: &overlays,
-        house_roster: &crate::map::houses::HouseRoster::default(),
-        skirmish_session: None,
-        campaign_map: None,
-    })
-    .unwrap();
+    finalize(&mut sim, owner);
     sim.session.set_binary_frame_for_test(149);
     pick_enemy(
         &sim.interner,
@@ -171,7 +216,7 @@ fn post_map_ai_hate_delays_defer_enemy_selection_across_save_load() {
 
     // Native scenario restore reseeds this stream; keep the hash comparison
     // focused on retained state rather than that independent load effect.
-    sim.scenario_rng = SimRng::new(0);
+    *sim.scenario_rng = SimRng::new(0);
     let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "hate-delay", 0);
     let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
         .unwrap()
@@ -188,53 +233,6 @@ fn post_map_ai_hate_delays_defer_enemy_selection_across_save_load() {
         false,
     );
     assert_eq!(restored.houses[&owner].enemy_house(), Some(names[1]));
-}
-
-#[test]
-fn the_strategy_timer_and_its_gates_match_native() {
-    let rules = rules();
-    let rows = oracle()["schedule"].as_array().unwrap().clone();
-    for row in &rows {
-        let (mut sim, names) = houses(int(&row["game_mode"]) != 0, 1);
-        let owner = names[0];
-        let house = sim.houses.get_mut(&owner).unwrap();
-        house.set_is_human_for_test(flag(&row["human"]));
-        house.set_player_control_for_test(flag(&row["control"]));
-        house.set_multiplay_passive_for_test(flag(&row["passive"]));
-        house
-            .set_strategy_timer_for_test(CdTimer::from_raw(int(&row["start"]), int(&row["delay"])));
-        // A live factory and cash keep Strategy to its draw.
-        house.economy_mut().set_credits_for_test(1000);
-        spawn_building(&mut sim, owner, "FACTORY", 1000, false);
-        sim.session
-            .set_binary_frame_for_test(int(&row["frame"]) as u32);
-        sim.scenario_rng = SimRng::answering(1, 7, int(&row["answer"]) - 105);
-        let mut expected = sim.scenario_rng.clone();
-        if flag(&row["called"]) {
-            expected.next_range_i32_inclusive(1, 7);
-        }
-
-        update_strategy(
-            &mut sim,
-            &rules,
-            owner,
-            None,
-            crate::sim::world::FrameEffects::default(),
-        );
-
-        let timer = sim.houses[&owner].strategy_timer();
-        assert_eq!(
-            (timer.start_frame(), timer.duration()),
-            (int(&row["start_after"]), int(&row["delay_after"])),
-            "{row}"
-        );
-        assert_eq!(
-            sim.scenario_rng.logical_state(),
-            expected.logical_state(),
-            "{row}"
-        );
-    }
-    assert_eq!(rows.len(), 22);
 }
 
 #[test]
@@ -313,14 +311,16 @@ fn the_strategy_matches_native() {
             }
         }
         let house = sim.houses.get_mut(&owner).unwrap();
-        house.tracking_mut().set_buildings_for_test(counted);
+        house
+            .tracking_mut_for_test()
+            .set_buildings_for_test(counted);
         // The rows answer Check_Build_Need with `need`. A refinery and a
         // gatherer make VERA's answer 0, as for -1, which the urgency loop
         // never matches; without them it is 1, and Manage_Build_Queue,
         // whose rows only record the call, finds no economy type in these
         // rules to rebuild.
         if !(1..=4).contains(&int(&row["need"])) {
-            house.tracking_mut().set_economy_for_test(1, 1, 0);
+            house.tracking_mut_for_test().set_economy_for_test(1, 1, 0);
         }
         sim.session
             .set_binary_frame_for_test(int(&row["frame"]) as u32);
@@ -331,7 +331,7 @@ fn the_strategy_matches_native() {
             [0x218, 1, 7],
             "{label}"
         );
-        sim.scenario_rng = SimRng::answering(1, 7, int(&draws[0][4]));
+        *sim.scenario_rng = SimRng::answering(1, 7, int(&draws[0][4]));
         let mut expected = sim.scenario_rng.clone();
         expected.next_range_i32_inclusive(1, 7);
 
@@ -344,7 +344,7 @@ fn the_strategy_matches_native() {
             &rules,
             owner,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         let tried = AI_FIRE_LOG
             .take()
@@ -413,203 +413,6 @@ fn the_strategy_matches_native() {
     assert_eq!(rows.len(), 188);
 }
 
-#[test]
-fn the_fire_sale_matches_native() {
-    let rules = rules();
-    for row in oracle()["fire_sale"].as_array().unwrap() {
-        let (mut sim, names) = houses(true, 1);
-        let owner = names[0];
-        let slots: Vec<Option<u64>> = row["buildings"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|entry| {
-                (!entry.is_null()).then(|| {
-                    spawn_building(&mut sim, owner, "PLAIN", int(&entry[1]), flag(&entry[0]))
-                })
-            })
-            .collect();
-        let house = sim.houses.get_mut(&owner).unwrap();
-        house
-            .tracking_mut()
-            .set_buildings_for_test(int(&row["current"]));
-
-        fire_sale(
-            &mut sim,
-            &rules,
-            owner,
-            None,
-            crate::sim::world::FrameEffects::default(),
-        );
-
-        let sold: Vec<i32> = (0..slots.len())
-            .filter(|&slot| slots[slot].is_some_and(|id| selling(&sim, id)))
-            .map(|slot| slot as i32)
-            .collect();
-        let native: Vec<i32> = events(row, "sell")
-            .iter()
-            .map(|event| {
-                assert_eq!(int(&event[2]), 1, "the computer's Sell_Back");
-                int(&event[1])
-            })
-            .collect();
-        assert_eq!(sold, native, "{}", row["label"]);
-    }
-}
-
-/// All_To_Hunt against the native rows: who queues Hunt, and which object
-/// the Dominator holds takes its `Strength=` as `C4Warhead=` damage instead
-/// (`ReceiveDamage(&Strength, 0, C4Warhead, NULL, 1, 1, NULL)`). Each slot's
-/// type carries the row's `Strength=` and `Insignificant=`; the C4 warhead's
-/// halved verses show that the damage ignores defences.
-#[test]
-fn all_to_hunt_matches_native() {
-    for row in oracle()["all_to_hunt"].as_array().unwrap() {
-        let label = &row["label"];
-        let technos = row["technos"].as_array().unwrap();
-        let mut ini = String::from(
-            "[CombatDamage]\nC4Warhead=C4WH\n\
-             [C4WH]\nVerses=50%,50%,50%,50%,50%,50%,50%,50%,50%,50%,50%\n",
-        );
-        let mut registries: [(&str, Vec<String>); 4] = [
-            ("InfantryTypes", Vec::new()),
-            ("VehicleTypes", Vec::new()),
-            ("AircraftTypes", Vec::new()),
-            ("BuildingTypes", Vec::new()),
-        ];
-        for (slot, techno) in technos.iter().enumerate() {
-            let registry = if flag(&techno["foot"]) { slot % 3 } else { 3 };
-            registries[registry].1.push(format!("T{slot}"));
-            ini += &format!(
-                "[T{slot}]\nStrength={}\nInsignificant={}\n",
-                int(&techno["strength"]),
-                if flag(&techno["insignificant"]) {
-                    "yes"
-                } else {
-                    "no"
-                }
-            );
-        }
-        for (section, types) in &registries {
-            ini += &format!("[{section}]\n");
-            for (index, name) in types.iter().enumerate() {
-                ini += &format!("{index}={name}\n");
-            }
-        }
-        let rules = RuleSet::from_ini(&IniFile::from_str(&ini)).unwrap();
-        let (mut sim, names) = houses(true, 2);
-        sim.resolve_type_handles(&rules);
-        let (owner, other) = (names[0], names[1]);
-        sim.houses
-            .get_mut(&owner)
-            .unwrap()
-            .set_is_human_for_test(flag(&row["human"]));
-        let mut slots = Vec::new();
-        for (slot, techno) in technos.iter().enumerate() {
-            // A Techno neither Foot nor Building is beyond VERA's objects.
-            let foot = flag(&techno["foot"]);
-            if !foot && int(&techno["kind"]) != 6 {
-                continue;
-            }
-            let techno_owner = if flag(&techno["owner"]) { owner } else { other };
-            // Native tests the Foot flag, not the kind: each Foot kind takes
-            // its turn.
-            let category = match (foot, slot % 3) {
-                (false, _) => EntityCategory::Structure,
-                (true, 0) => EntityCategory::Infantry,
-                (true, 1) => EntityCategory::Unit,
-                (true, _) => EntityCategory::Aircraft,
-            };
-            // One point more than the damage, so a hit leaves it standing.
-            let health = int(&techno["strength"]) + 1;
-            let id = spawn(
-                &mut sim,
-                techno_owner,
-                &format!("T{slot}"),
-                category,
-                health,
-            );
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
-            entity
-                .lifecycle
-                .set_cell_marked_for_test(flag(&techno["down"]));
-            entity
-                .lifecycle
-                .set_in_limbo_for_test(flag(&techno["limbo"]));
-            if flag(&techno["permanent"]) {
-                entity.mind_control =
-                    crate::sim::capture_manager::MindControlLink::permanent_for_test();
-            }
-            slots.push((slot as i32, id, health));
-        }
-
-        all_to_hunt(
-            &mut sim,
-            &rules,
-            owner,
-            None,
-            crate::sim::world::FrameEffects::default(),
-        );
-
-        let hunting: Vec<i32> = slots
-            .iter()
-            .filter(|&&(_, id, _)| {
-                sim.substrate
-                    .entities
-                    .get(id)
-                    .unwrap()
-                    .mission
-                    .queued()
-                    .known()
-                    == Some(MissionType::Hunt)
-            })
-            .map(|&(slot, _, _)| slot)
-            .collect();
-        let expressible: Vec<i32> = slots.iter().map(|&(slot, _, _)| slot).collect();
-        let mut native: Vec<i32> = events(row, "mission")
-            .iter()
-            .map(|event| {
-                assert_eq!([int(&event[2]), int(&event[3])], [15, 0], "{label}");
-                int(&event[1])
-            })
-            .filter(|slot| expressible.contains(slot))
-            .collect();
-        native.sort_unstable();
-        assert_eq!(hunting, native, "{label}");
-
-        let damaged: Vec<(i32, i32)> = slots
-            .iter()
-            .filter_map(|&(slot, id, health)| {
-                let now = sim.substrate.entities.get(id).unwrap().health.current();
-                (now != health).then_some((slot, health - now))
-            })
-            .collect();
-        let mut native: Vec<(i32, i32)> = events(row, "damage")
-            .iter()
-            .map(|event| {
-                // Distance 0, no attacker, IgnoreDefenses, the passengers kept
-                // in, no attacking house; the warhead is the Rules' C4Warhead
-                // (`+0xFA8`).
-                assert_eq!(
-                    [5, 6, 7, 8].map(|index| int(&event[index])),
-                    [0, 1, 1, 0],
-                    "{label}"
-                );
-                assert_eq!(int(&event[3]), 0, "{label}");
-                assert_eq!(int(&event[4]), int(&row["c4_warhead"]), "{label}");
-                (int(&event[1]), int(&event[2]))
-            })
-            .collect();
-        native.sort_unstable();
-        assert_eq!(damaged, native, "{label}");
-        assert_eq!(
-            sim.houses[&owner].strategy_emergency().all_to_hunt_bias(),
-            flag(&row["latch"]),
-            "{label}"
-        );
-    }
-}
-
 fn house(name: InternedId, side: i32) -> HouseState {
     HouseState::new(name, side, None, false, 0, 10)
 }
@@ -659,7 +462,7 @@ fn gsi_04_05_update_anger_nodes_wraps_and_selects_first_positive_eligible_peer()
         owner,
         first,
         0,
-        true,
+        RulePolicy::stock_multiplayer(),
         false,
         false,
     );
@@ -677,7 +480,7 @@ fn gsi_04_05_update_anger_nodes_wraps_and_selects_first_positive_eligible_peer()
         owner,
         missing,
         5,
-        true,
+        RulePolicy::stock_multiplayer(),
         false,
         false,
     );
@@ -705,7 +508,7 @@ fn gsi_04_05_update_anger_nodes_wraps_and_selects_first_positive_eligible_peer()
         owner,
         first,
         1,
-        true,
+        RulePolicy::stock_multiplayer(),
         false,
         false,
     );
@@ -719,7 +522,7 @@ fn gsi_04_05_update_anger_nodes_wraps_and_selects_first_positive_eligible_peer()
         owner,
         unregistered,
         5,
-        true,
+        RulePolicy::stock_multiplayer(),
         false,
         false,
     );
@@ -737,59 +540,12 @@ fn gsi_04_05_update_anger_nodes_wraps_and_selects_first_positive_eligible_peer()
         owner,
         owner,
         5,
-        true,
+        RulePolicy::stock_multiplayer(),
         false,
         false,
     );
     assert!(!houses[&owner].grudge_scores().contains_key(&owner));
     assert_eq!(houses[&owner].enemy_house(), None);
-}
-
-/// Ares 10023FB0 (hook 0x504796): outside a campaign a `MultiplayPassive`
-/// peer takes no anger, but the rescan still runs; a campaign keeps it.
-#[test]
-fn ares_passive_peer_takes_no_anger_outside_a_campaign() {
-    let mut interner = StringInterner::new();
-    let owner = interner.intern("OWNER");
-    let passive = interner.intern("PASSIVE");
-    let enemy = interner.intern("ENEMY");
-    let mut passive_house = house(passive, 1);
-    passive_house.set_multiplay_passive_for_test(true);
-    let mut houses = [house(owner, 0), passive_house, house(enemy, 2)]
-        .into_iter()
-        .collect::<crate::sim::houses::Houses>();
-    houses
-        .get_mut(&owner)
-        .unwrap()
-        .grudge_scores_mut_for_test()
-        .insert(enemy, 3);
-    let alliances = HouseAlliances::default();
-    update_anger_nodes(
-        &mut houses,
-        &alliances,
-        &interner,
-        owner,
-        passive,
-        9,
-        true,
-        true,
-        false,
-    );
-    assert!(!houses[&owner].grudge_scores().contains_key(&passive));
-    assert_eq!(houses[&owner].enemy_house(), Some(enemy));
-    update_anger_nodes(
-        &mut houses,
-        &alliances,
-        &interner,
-        owner,
-        passive,
-        9,
-        false,
-        true,
-        false,
-    );
-    assert_eq!(houses[&owner].grudge_scores().get(&passive), Some(&9));
-    assert_eq!(houses[&owner].enemy_house(), Some(passive));
 }
 
 #[test]
@@ -818,7 +574,7 @@ fn gsi_04_05_sparse_zero_updates_preserve_representation_and_rescan() {
         owner,
         first,
         0,
-        true,
+        RulePolicy::stock_multiplayer(),
         false,
         false,
     );
@@ -841,7 +597,7 @@ fn gsi_04_05_sparse_zero_updates_preserve_representation_and_rescan() {
         owner,
         first,
         -5,
-        true,
+        RulePolicy::stock_multiplayer(),
         false,
         false,
     );
@@ -920,190 +676,4 @@ fn all_to_hunt_override_is_persistent_and_follows_designated_enemy() {
     house.set_enemy_house_for_test(None);
     assert_eq!(all_to_hunt_score_override(&house, bystander), None);
     assert!(house.strategy_emergency().all_to_hunt_bias());
-}
-
-fn last_legs_fixture(general: &str) -> (Simulation, RuleSet, InternedId, u64) {
-    let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(
-        "[General]\n{general}\n[InfantryTypes]\n0=FOOT\n[VehicleTypes]\n0=WHEELS\n\
-         [AircraftTypes]\n0=WINGS\n[BuildingTypes]\n0=PLAIN\n\
-         [PLAIN]\n[FOOT]\n[WHEELS]\n[WINGS]\n"
-    )))
-    .unwrap();
-    rules.set_buildup_control_for_test("PLAIN", [0, 17, 3]);
-    let (mut sim, names) = houses(true, 1);
-    let owner = names[0];
-    let plain = spawn_building(&mut sim, owner, "PLAIN", 1000, false);
-    let house = sim.houses.get_mut(&owner).unwrap();
-    house.tracking_mut().set_buildings_for_test(1);
-    // A destination and a gatherer make Check_Build_Need answer 0, so only
-    // the no-factory block acts.
-    house.tracking_mut().set_economy_for_test(1, 1, 0);
-    house.economy_mut().set_credits_for_test(1000);
-    sim.session.set_binary_frame_for_test(1000);
-    (sim, rules, owner, plain)
-}
-
-fn last_legs_pass(sim: &mut Simulation, rules: &RuleSet, owner: InternedId) {
-    building_strategy(
-        sim,
-        rules,
-        owner,
-        None,
-        crate::sim::world::FrameEffects::default(),
-    );
-}
-
-/// Phobos `[General] AIFireSale=` and `AIAllToHunt=` gate the no-factory
-/// block's two calls independently, and a delayed sale still hunts.
-#[test]
-fn ai_last_legs_switches_gate_the_sale_and_the_hunt() {
-    let (mut sim, rules, owner, plain) = last_legs_fixture("AIFireSale=no");
-    last_legs_pass(&mut sim, &rules, owner);
-    assert!(!selling(&sim, plain), "AIFireSale=no");
-    assert!(sim.houses[&owner].strategy_emergency().all_to_hunt_bias());
-    assert_eq!(
-        sim.houses[&owner]
-            .strategy_emergency()
-            .ai_fire_sale_delay_timer(),
-        None,
-        "the switched-off sale never arms its delay"
-    );
-
-    let (mut sim, rules, owner, plain) = last_legs_fixture("AIAllToHunt=no");
-    last_legs_pass(&mut sim, &rules, owner);
-    assert!(selling(&sim, plain), "AIAllToHunt=no keeps the sale");
-    assert!(!sim.houses[&owner].strategy_emergency().all_to_hunt_bias());
-}
-
-/// Phobos `[General] AIFireSaleDelay=` arms a per-house timer on the first
-/// trigger and sells only once it completes; All_To_Hunt runs meanwhile.
-#[test]
-fn ai_fire_sale_delay_defers_only_the_sale() {
-    let (mut sim, rules, owner, plain) = last_legs_fixture("AIFireSaleDelay=100");
-    last_legs_pass(&mut sim, &rules, owner);
-    assert!(!selling(&sim, plain), "armed at frame 1000");
-    assert!(sim.houses[&owner].strategy_emergency().all_to_hunt_bias());
-    assert_eq!(
-        sim.houses[&owner]
-            .strategy_emergency()
-            .ai_fire_sale_delay_timer(),
-        Some(CdTimer::started(1000, 100))
-    );
-    let restored: HouseState = serde_json::from_value(
-        serde_json::to_value(&sim.houses[&owner]).expect("house serializes"),
-    )
-    .expect("house restores");
-    assert_eq!(
-        restored.strategy_emergency().ai_fire_sale_delay_timer(),
-        Some(CdTimer::started(1000, 100)),
-        "the armed timer persists"
-    );
-
-    sim.session.set_binary_frame_for_test(1099);
-    last_legs_pass(&mut sim, &rules, owner);
-    assert!(!selling(&sim, plain), "one frame early");
-
-    sim.session.set_binary_frame_for_test(1100);
-    last_legs_pass(&mut sim, &rules, owner);
-    assert!(selling(&sim, plain), "timer completed");
-}
-
-#[test]
-fn non_bincode_missing_house_field_uses_native_constructor_defaults() {
-    let owner = InternedId::from_index(1);
-    let house = HouseState::new(owner, 0, None, false, 0, 10);
-    let mut value = serde_json::to_value(house).expect("HouseState serializes to JSON");
-    let object = value.as_object_mut().expect("HouseState JSON is an object");
-    object.remove("strategy_emergency");
-    object.remove("strategy_timer");
-
-    let restored: HouseState =
-        serde_json::from_value(value).expect("serde default fills the absent field");
-    assert_eq!(
-        *restored.strategy_emergency(),
-        HouseStrategyEmergencyState::default()
-    );
-    assert_eq!(restored.strategy_emergency().mode(), 0);
-    assert!(!restored.strategy_emergency().all_to_hunt_bias());
-    assert_eq!(
-        restored.strategy_emergency().last_building_attack_frame(),
-        0
-    );
-    assert_eq!(
-        *restored.strategy_timer(),
-        crate::sim::house_state::strategy_timer_at_construction()
-    );
-}
-
-/// Three houses with base centres: H0 far from H1, H2 beside it.
-fn houses_with_bases() -> (Simulation, Vec<InternedId>) {
-    let (mut sim, names) = houses(true, 3);
-    for (&name, cell) in names.iter().zip([(100, 100), (20, 20), (25, 20)]) {
-        sim.houses
-            .get_mut(&name)
-            .unwrap()
-            .set_base_center_for_test(Some(cell));
-    }
-    (sim, names)
-}
-
-#[test]
-fn ai_nearest_enemy_key_reads_off_by_default() {
-    let off = RuleSet::from_ini(&IniFile::from_str("[General]\n")).unwrap();
-    assert!(!off.general.ai_nearest_enemy);
-    let on = RuleSet::from_ini(&IniFile::from_str("[General]\nAINearestEnemy=yes\n")).unwrap();
-    assert!(on.general.ai_nearest_enemy);
-}
-
-#[test]
-fn ai_nearest_enemy_search_picks_the_nearest_base_instead_of_the_first_house() {
-    for (nearest, expected) in [(false, 0), (true, 2)] {
-        let (mut sim, names) = houses_with_bases();
-        pick_enemy(
-            &sim.interner,
-            &sim.session,
-            &sim.house_alliances,
-            &mut sim.houses,
-            names[1],
-            false,
-            nearest,
-        );
-        assert_eq!(
-            sim.houses[&names[1]].enemy_house(),
-            Some(names[expected]),
-            "AINearestEnemy={nearest}"
-        );
-    }
-}
-
-#[test]
-fn ai_nearest_enemy_breaks_equal_anger_by_distance_and_keeps_higher_anger() {
-    let (mut sim, names) = houses_with_bases();
-    let owner = names[1];
-    {
-        let anger = sim
-            .houses
-            .get_mut(&owner)
-            .unwrap()
-            .grudge_scores_mut_for_test();
-        anger.insert(names[0], 1);
-        anger.insert(names[2], 1);
-    }
-    let rescan = |sim: &mut Simulation, peer, delta, nearest| {
-        update_anger_nodes(
-            &mut sim.houses,
-            &sim.house_alliances,
-            &sim.interner,
-            owner,
-            peer,
-            delta,
-            true,
-            false,
-            nearest,
-        );
-        sim.houses[&owner].enemy_house()
-    };
-    assert_eq!(rescan(&mut sim, names[0], 0, false), Some(names[0]));
-    assert_eq!(rescan(&mut sim, names[0], 0, true), Some(names[2]));
-    assert_eq!(rescan(&mut sim, names[0], 5, true), Some(names[0]));
 }

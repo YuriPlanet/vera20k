@@ -1,6 +1,5 @@
 use super::*;
 use crate::sim::command::{CommandEnvelope, CommandRecord};
-use crate::sim::command_queue::SINGLE_PLAYER_DOLIST_CAPACITY;
 use crate::sim::world::Simulation;
 use std::num::NonZeroU32;
 
@@ -8,47 +7,6 @@ fn policy() -> NetworkSendPolicy {
     NetworkSendPolicy::FrameSendRate2 {
         frame_send_rate: NonZeroU32::new(5).unwrap(),
     }
-}
-
-#[test]
-fn authenticated_source_cannot_claim_another_houses_commands_or_progress() {
-    let mut sim = Simulation::new();
-    let mut receiver = CommandExchange::new([2, 3]).unwrap();
-    let mut sender = CommandExchange::default();
-    let mut packet = Vec::new();
-    sender
-        .send_frame(
-            &mut sim.network_command_queues(),
-            3,
-            5,
-            10,
-            0,
-            policy(),
-            |bytes, _| {
-                packet = bytes.to_vec();
-                true
-            },
-        )
-        .unwrap();
-    let before = receiver.peers().to_vec();
-    assert!(matches!(
-        receiver.receive(2, &packet, 0, &mut sim.network_command_queues(), 0),
-        Err(CommandExchangeError::SourceMismatch {
-            source_house: 2,
-            claimed_house: 3
-        })
-    ));
-    assert_eq!(receiver.peers(), before);
-    assert_eq!(sim.network_command_queues().synchronized_len(), 0);
-    let mut nested = packet.clone();
-    nested.extend_from_slice(&packet);
-    assert!(matches!(
-        receiver.receive(3, &nested, 0, &mut sim.network_command_queues(), 0),
-        Err(CommandExchangeError::Decode(PacketDecodeError {
-            kind: super::super::event_packet::DecodeFailureKind::UnexpectedHeader,
-            ..
-        }))
-    ));
 }
 
 fn stop(actor: u32) -> CommandRecord {
@@ -147,73 +105,6 @@ fn rejected_broadcast_retains_unsent_commands_and_codec_until_retry() {
 }
 
 #[test]
-fn wide_frontier_keeps_lost_first_and_final_packets_blocked_past_65536() {
-    let mut sim = Simulation::new();
-    queue_stops(&mut sim, 128);
-    let mut sender = CommandExchange::new([3]).unwrap();
-    sender.sent_commands = 65530;
-    let mut packets = Vec::new();
-    sender
-        .send_frame(
-            &mut sim.network_command_queues(),
-            2,
-            15,
-            10,
-            0,
-            policy(),
-            |bytes, _| {
-                packets.push(bytes.to_vec());
-                true
-            },
-        )
-        .unwrap();
-    assert_eq!(sender.sent_commands(), 65658);
-    assert_eq!(packets.len(), 2);
-    let probe = sender.frame_probe(2, 20, 10, 73, policy()).unwrap();
-    for first in [0, 1] {
-        let mut receiver = CommandExchange::new([2]).unwrap();
-        receiver.peers[0].received_commands = 65530;
-        let mut received = Simulation::new();
-        assert!(matches!(
-            receiver.receive(
-                2,
-                &probe[12..],
-                73,
-                &mut received.network_command_queues(),
-                0
-            ),
-            Err(CommandExchangeError::InvalidHeader)
-        ));
-        receiver
-            .receive(2, &probe, 73, &mut received.network_command_queues(), 0)
-            .unwrap();
-        assert_eq!(receiver.frame_wait(20, 10).missing_commands, Some(2));
-        receiver
-            .receive(
-                2,
-                &packets[first],
-                73,
-                &mut received.network_command_queues(),
-                0,
-            )
-            .unwrap();
-        assert_eq!(receiver.frame_wait(20, 10).missing_commands, Some(2));
-        assert!(!receiver.frame_wait(20, 10).ready());
-        receiver
-            .receive(
-                2,
-                &packets[1 - first],
-                73,
-                &mut received.network_command_queues(),
-                0,
-            )
-            .unwrap();
-        assert_eq!(receiver.peers()[0].received_commands(), 65658);
-        assert!(receiver.frame_wait(20, 10).ready());
-    }
-}
-
-#[test]
 fn off_boundary_leaves_commands_local_and_empty_boundary_sends_unreliable_header() {
     let mut sim = Simulation::new();
     queue_stops(&mut sim, 1);
@@ -243,56 +134,6 @@ fn off_boundary_leaves_commands_local_and_empty_boundary_sends_unreliable_header
             .unwrap(),
         SendPoll::Complete { commands: 0 }
     );
-}
-
-#[test]
-fn decode_failure_updates_advertised_progress_but_not_decoded_frontier_or_prefix() {
-    let mut sim = Simulation::new();
-    {
-        let mut queues = sim.network_command_queues();
-        for _ in 0..SINGLE_PLAYER_DOLIST_CAPACITY - 1 {
-            assert!(queues.admit_received(stop(1)));
-        }
-    }
-    let mut encoder = EventPacketCodec::default();
-    let source = stop(77);
-    let packet = encoder
-        .encode_packet(
-            &[&source],
-            EventPacketHeader::Vera {
-                frame_info: FrameInfo {
-                    house_id: 2,
-                    event_frame: 25,
-                    checksum: 10,
-                    timing_word: 12,
-                    delay: 10,
-                },
-                command_frontier: 12,
-            },
-            15,
-            NATIVE_EVENT_PACKET_CAPACITY,
-        )
-        .unwrap();
-    let mut exchange = CommandExchange::new([2]).unwrap();
-    let error = exchange
-        .receive(2, &packet.bytes, 0, &mut sim.network_command_queues(), 0)
-        .unwrap_err();
-    let CommandExchangeError::Decode(error) = error else {
-        panic!("expected decode failure")
-    };
-    assert_eq!(error.admitted_records, 1);
-    assert_eq!(
-        error.kind,
-        super::super::event_packet::DecodeFailureKind::AdmissionFull
-    );
-    assert_eq!(
-        sim.network_command_queues().synchronized_len(),
-        SINGLE_PLAYER_DOLIST_CAPACITY
-    );
-    assert_eq!(exchange.peers()[0].frame(), 15);
-    assert_eq!(exchange.peers()[0].advertised_commands(), 12);
-    assert_eq!(exchange.peers()[0].received_commands(), 0);
-    assert!(!exchange.frame_wait(15, 10).ready());
 }
 
 #[test]

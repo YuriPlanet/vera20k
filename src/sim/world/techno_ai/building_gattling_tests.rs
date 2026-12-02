@@ -17,11 +17,16 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::combat::gattling::{GattlingState, gattling_sound_owner};
 use crate::sim::combat::receiver_fixture::with_building_fire_stub;
 use crate::sim::combat::veterancy::RANK_ELITE_U16;
-use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::command::Command;
+use crate::sim::command::CommandEnvelope;
 use crate::sim::mission::MissionDispatchTimer;
+use crate::sim::mission::authority::override_mission_on_damage_response;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::rng::SimRng;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
 /// The oracle weapons' ROF by slot (retail `[YAGGUN]`'s: the AA weapon of
 /// each stage fires faster than the last).
@@ -33,7 +38,7 @@ const ROF: [i32; 6] = [16, 16, 16, 8, 16, 4];
 #[test]
 fn retail_gattling_updates_its_loop_position_before_guard_releases_it() {
     use crate::sim::anim_class::AnimWorldCoord;
-    use crate::sim::world::{FrameEffects, SoundBoundary, TickLane};
+    use crate::sim::world::{ClientWorld, FrameEffects, SoundBoundary, TickLane};
     use std::cell::{Cell, RefCell};
 
     struct Heard {
@@ -42,7 +47,7 @@ fn retail_gattling_updates_its_loop_position_before_guard_releases_it() {
         calls: RefCell<Vec<(&'static str, Option<AnimWorldCoord>)>>,
     }
     impl SoundBoundary for Heard {
-        fn consume(&self, _: &Simulation, _: &RuleSet, events: &[SimSoundEvent]) {
+        fn consume(&mut self, _: ClientWorld<'_>, _: &RuleSet, events: &[SimSoundEvent]) {
             for event in &events[self.delivered.get()..] {
                 if matches!(event, SimSoundEvent::GattlingLoopRelease { owner } if *owner == self.owner)
                 {
@@ -54,7 +59,7 @@ fn retail_gattling_updates_its_loop_position_before_guard_releases_it() {
         fn delivered(&self) -> usize {
             self.delivered.get()
         }
-        fn update_looping_sound(&self, _: &Simulation, owner: u64, world: AnimWorldCoord) {
+        fn update_looping_sound(&mut self, _: ClientWorld<'_>, owner: u64, world: AnimWorldCoord) {
             if owner == self.owner {
                 self.calls.borrow_mut().push(("position", Some(world)));
             }
@@ -79,8 +84,8 @@ fn retail_gattling_updates_its_loop_position_before_guard_releases_it() {
         .bind_effect_assets(&assets, theater.extension, "TEMPERATE");
     let rules = retail.rules;
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x6f9ea8);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let cannon = sim
         .spawn_object("YAGGUN", "Americans", 12, 12, 0, &rules)
         .unwrap();
@@ -105,16 +110,15 @@ fn retail_gattling_updates_its_loop_position_before_guard_releases_it() {
             .advance_app_frame(
                 &[],
                 &rules,
-                None,
                 33,
                 TickLane::Ordinary,
-                FrameEffects::empty(),
+                &mut FrameEffects::empty(),
             )
             .unwrap();
         output.sound_events.iter().any(|event| {
             matches!(event,
             SimSoundEvent::GattlingLoop { owner, sound_id, .. }
-            if *owner == gattling_sound_owner(cannon) && sound_id == "GattlingGunAttackLoop1")
+            if *owner == gattling_sound_owner(cannon) && sound_id.name_in(&rules) == "GattlingGunAttackLoop1")
         })
     });
     assert!(
@@ -128,7 +132,7 @@ fn retail_gattling_updates_its_loop_position_before_guard_releases_it() {
         Some(&rules)
     ));
     let world = Simulation::movement_sound_world(sim.entities().get(cannon).unwrap());
-    let heard = Heard {
+    let mut heard = Heard {
         owner: gattling_sound_owner(cannon),
         delivered: Cell::new(0),
         calls: RefCell::new(Vec::new()),
@@ -139,10 +143,9 @@ fn retail_gattling_updates_its_loop_position_before_guard_releases_it() {
         sim.advance_app_frame(
             &[],
             &rules,
-            None,
             33,
             TickLane::Ordinary,
-            FrameEffects::for_sound(&heard),
+            &mut FrameEffects::for_sound(&mut heard),
         )
         .unwrap();
         heard
@@ -315,14 +318,14 @@ fn expected_sounds(events: &[Value], stage_up: bool) -> Vec<Sound> {
     sounds
 }
 
-fn sounds(sim: &Simulation, id: u64) -> Vec<Sound> {
+fn sounds(sim: &Simulation, rules: &RuleSet, id: u64) -> Vec<Sound> {
     let owner = gattling_sound_owner(id);
     sim.sound_events
         .iter()
         .filter_map(|event| match event {
             SimSoundEvent::GattlingLoop {
                 owner: o, sound_id, ..
-            } if *o == owner => Some(Sound::Loop(sound_id.clone())),
+            } if *o == owner => Some(Sound::Loop(sound_id.name_in(rules).to_string())),
             SimSoundEvent::GattlingLoopStop { owner: o } if *o == owner => Some(Sound::Stop),
             SimSoundEvent::GattlingLoopRelease { owner: o } if *o == owner => Some(Sound::Release),
             _ => None,
@@ -343,7 +346,7 @@ fn count(events: &[Value], name: &str, stream: Option<&str>) -> usize {
 fn with_draws(sim: &mut Simulation, row: &Value, call: impl FnOnce(&mut Simulation) -> i32) -> i32 {
     let name = &row["input"]["name"];
     let events = row["events"].as_array().unwrap();
-    let mut main = sim.main_rng.snapshot_for_test();
+    let mut main = sim.main_rng.clone();
     for _ in 0..count(events, "rng", Some("main")) {
         main.next_u32();
     }
@@ -367,7 +370,7 @@ fn with_draws(sim: &mut Simulation, row: &Value, call: impl FnOnce(&mut Simulati
 
 /// The row's recorded Gattling state, `+0xC4` and `+0x148`, and the loop
 /// events the calls made.
-fn assert_gattling(sim: &Simulation, id: u64, row: &Value, stage_before: i32) {
+fn assert_gattling(sim: &Simulation, rules: &RuleSet, id: u64, row: &Value, stage_before: i32) {
     let name = &row["input"]["name"];
     let native = &row["gattling"];
     let entity = sim.substrate.entities.get(id).unwrap();
@@ -398,7 +401,7 @@ fn assert_gattling(sim: &Simulation, id: u64, row: &Value, stage_before: i32) {
         "{name} +0x148"
     );
     assert_eq!(
-        sounds(sim, id),
+        sounds(sim, rules, id),
         expected_sounds(row["events"].as_array().unwrap(), stage > stage_before),
         "{name} loop"
     );
@@ -436,7 +439,20 @@ fn gattling_attack_matches_the_original() {
         let events = row["events"].as_array().unwrap();
         let (returns, fire_calls) = with_building_fire_stub(None, || {
             with_draws(&mut sim, row, |sim| {
-                let Some((target, weapon)) = attack_prelude(sim, building, &rules) else {
+                let prelude = attack_prelude(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.house_alliances,
+                    &sim.houses,
+                    &sim.map,
+                    &mut sim.planning,
+                    building,
+                    &rules,
+                );
+                sim.apply_call_follow_ups_for_test(&rules);
+                let Some((target, weapon)) = prelude else {
                     return 1;
                 };
                 let asked = events
@@ -456,7 +472,7 @@ fn gattling_attack_matches_the_original() {
                     target,
                     weapon,
                     code,
-                    ObjectAiCtx::default(),
+                    &mut ObjectAiCtx::default(),
                     &mut false,
                 )
             })
@@ -494,7 +510,7 @@ fn gattling_attack_matches_the_original() {
             }),
             "{name} FireAt"
         );
-        assert_gattling(&sim, building, row, stage_before);
+        assert_gattling(&sim, &rules, building, row, stage_before);
         if let Some(event) = fire_at {
             let elite = state_is_elite(input);
             // A second run uses the complete live receiver (no boundary
@@ -502,7 +518,20 @@ fn gattling_attack_matches_the_original() {
             let (mut live, firer, victim) = fixture(&rules, kind(input), (8, 5));
             prepare(&mut live, firer, input);
             aim_at(&mut live, firer, victim);
-            let (aimed, weapon) = attack_prelude(&mut live, firer, &rules).unwrap();
+            let (aimed, weapon) = attack_prelude(
+                &mut live.substrate,
+                &live.interner,
+                &live.terrain_objects,
+                &live.session,
+                &live.house_alliances,
+                &live.houses,
+                &live.map,
+                &mut live.planning,
+                firer,
+                &rules,
+            )
+            .unwrap();
+            live.apply_call_follow_ups_for_test(&rules);
             attack_arm(
                 &mut live,
                 firer,
@@ -510,7 +539,7 @@ fn gattling_attack_matches_the_original() {
                 aimed,
                 weapon,
                 FireError::Ok,
-                ObjectAiCtx::default(),
+                &mut ObjectAiCtx::default(),
                 &mut false,
             );
             let shot = live_shot(&live, firer);
@@ -557,7 +586,20 @@ fn building_fire_finishes_before_the_mission_returns() {
     let rules = rules(36, 50, true);
     let (mut sim, building, target) = fixture(&rules, "GAT", (8, 5));
     aim_at(&mut sim, building, target);
-    let (aimed, weapon) = attack_prelude(&mut sim, building, &rules).unwrap();
+    let (aimed, weapon) = attack_prelude(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
+        &mut sim.planning,
+        building,
+        &rules,
+    )
+    .unwrap();
+    sim.apply_call_follow_ups_for_test(&rules);
     attack_arm(
         &mut sim,
         building,
@@ -565,7 +607,7 @@ fn building_fire_finishes_before_the_mission_returns() {
         aimed,
         weapon,
         FireError::Ok,
-        ObjectAiCtx::default(),
+        &mut ObjectAiCtx::default(),
         &mut false,
     );
     assert!(
@@ -573,6 +615,7 @@ fn building_fire_finishes_before_the_mission_returns() {
             .entities
             .get(building)
             .unwrap()
+            .seldom
             .rearm_timer
             .remaining(FRAME as i32)
             > 0,
@@ -607,7 +650,7 @@ fn gattling_guard_matches_the_original() {
         }
         // An unseeded oracle row draws from the fixture's state, whose first
         // draw is 1 like seed 1's.
-        sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
+        *sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
         let stage_before = sim
             .substrate
             .entities
@@ -620,7 +663,7 @@ fn gattling_guard_matches_the_original() {
                 sim,
                 building,
                 &rules,
-                crate::sim::world::ObjectAiCtx::default(),
+                &mut crate::sim::world::ObjectAiCtx::default(),
             )
         });
         assert_eq!(
@@ -639,7 +682,7 @@ fn gattling_guard_matches_the_original() {
             row["status"].as_u64().unwrap(),
             "{name} status"
         );
-        assert_gattling(&sim, building, row, stage_before);
+        assert_gattling(&sim, &rules, building, row, stage_before);
     }
 }
 
@@ -682,7 +725,7 @@ fn gattling_idle_decay_matches_the_original() {
             );
             0
         });
-        assert_gattling(&sim, building, row, stage_before);
+        assert_gattling(&sim, &rules, building, row, stage_before);
     }
 }
 
@@ -729,7 +772,17 @@ fn gattling_cadence_matches_the_original() {
         assert_eq!(input["seed"], 1, "{name}");
         let rules = row_rules(input);
         let mut sim = Simulation::new();
-        sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(16));
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
+            test_flat_ground_grid(16),
+        );
         crate::sim::arena_fixture::supply_native_map(&mut sim);
         let building = sim
             .spawn_object("GAT", "Americans", 5, 5, 0, &rules)
@@ -755,7 +808,7 @@ fn gattling_cadence_matches_the_original() {
                 (event[0].as_u64().unwrap(), kind)
             })
             .collect();
-        sim.main_rng = SimRng::new(input["main_seed"].as_u64().unwrap_or(1)).into();
+        *sim.main_rng = SimRng::new(input["main_seed"].as_u64().unwrap_or(1));
         let mut scenario_draws = 0;
         // The object pass of the frame `advance_tick` commits as `start + k`
         // runs at `base + k`, the frame its timers record.
@@ -771,8 +824,7 @@ fn gattling_cadence_matches_the_original() {
                         building,
                         Some(TargetKind::Entity(target)),
                         &rules,
-                        None,
-                        crate::sim::world::FrameEffects::default(),
+                        &mut crate::sim::world::FrameEffects::default(),
                     )
                     .unwrap();
                 }
@@ -781,19 +833,26 @@ fn gattling_cadence_matches_the_original() {
                         building,
                         None,
                         &rules,
-                        None,
-                        crate::sim::world::FrameEffects::default(),
+                        &mut crate::sim::world::FrameEffects::default(),
                     )
                     .unwrap();
                 }
                 Some(Event::Override) => {
-                    assert!(sim.override_mission_on_damage_response(
+                    assert!(override_mission_on_damage_response(
+                        &mut sim.substrate.entities,
+                        &mut sim.substrate.call_follow_ups,
+                        &sim.substrate.voxel_anims,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.house_alliances,
+                        &sim.houses,
+                        &sim.map,
                         building,
                         target,
                         &rules,
-                        None,
-                        crate::sim::world::FrameEffects::default()
                     ));
+                    sim.apply_call_follow_ups_for_test(&rules);
                 }
                 Some(Event::OutOfRange) => aim_at(&mut sim, building, far),
                 None => {}
@@ -802,10 +861,10 @@ fn gattling_cadence_matches_the_original() {
             for _ in 0..scenario_draws {
                 scenario.next_range_u32_inclusive(0, 2);
             }
-            sim.scenario_rng = scenario;
+            *sim.scenario_rng = scenario;
             let native_events = frame["events"].as_array().unwrap();
             scenario_draws += count(native_events, "rng", Some("scenario_ranged"));
-            let mut main = sim.main_rng.snapshot_for_test();
+            let mut main = sim.main_rng.clone();
             for _ in 0..count(native_events, "rng", Some("main")) {
                 main.next_u32();
             }
@@ -859,6 +918,7 @@ fn gattling_cadence_matches_the_original() {
                     .entities
                     .get_mut(building)
                     .unwrap()
+                    .seldom
                     .rearm_timer
                     .start((base + k as i64) as i32, ROF[weapon]);
             }
@@ -868,7 +928,7 @@ fn gattling_cadence_matches_the_original() {
                 "gattling": native,
                 "events": native_events,
             });
-            assert_gattling(&sim, building, &frame_row, stage_before);
+            assert_gattling(&sim, &rules, building, &frame_row, stage_before);
             stage_before = native["stage"].as_i64().unwrap() as i32;
         }
     }
@@ -955,14 +1015,14 @@ fn retail_dustbowl_gattling_cannon_spins_up_and_winds_down() {
             entity.gattling.value(),
         )
     };
-    let loops = |output: &crate::sim::world::SimFrameOutput| {
+    let loops = |output: &crate::sim::world::SimFrameOutput, rules: &RuleSet| {
         output
             .sound_events
             .iter()
             .filter_map(|event| match event {
                 SimSoundEvent::GattlingLoop {
                     owner: o, sound_id, ..
-                } if *o == owner => Some(Sound::Loop(sound_id.clone())),
+                } if *o == owner => Some(Sound::Loop(sound_id.name_in(rules).to_string())),
                 SimSoundEvent::GattlingLoopStop { owner: o } if *o == owner => Some(Sound::Stop),
                 SimSoundEvent::GattlingLoopRelease { owner: o } if *o == owner => {
                     Some(Sound::Release)
@@ -1016,7 +1076,7 @@ fn retail_dustbowl_gattling_cannon_spins_up_and_winds_down() {
             );
             shots[stage_before as usize] += 1;
         }
-        sounds.extend(loops(&output));
+        sounds.extend(loops(&output, &scenario.runtime.resources.rules));
     }
     println!("YAGGUN: stage-ups at {stage_ups:?}, shots per stage {shots:?}");
     assert_eq!(stage_ups.len(), 2, "two stage-ups");
@@ -1052,11 +1112,11 @@ fn retail_dustbowl_gattling_cannon_spins_up_and_winds_down() {
             },
         )],
     );
-    let mut sounds = loops(&order);
+    let mut sounds = loops(&order, &scenario.runtime.resources.rules);
     let dropped = (0..600_u32)
         .find(|_| {
             let output = retail_frame(&mut scenario, Vec::new());
-            sounds.extend(loops(&output));
+            sounds.extend(loops(&output, &scenario.runtime.resources.rules));
             !state(&scenario).1
         })
         .expect("the cannon drops the MCV");
@@ -1066,7 +1126,7 @@ fn retail_dustbowl_gattling_cannon_spins_up_and_winds_down() {
     );
     let wound_down = (0..60_u32).find(|_| {
         let output = retail_frame(&mut scenario, Vec::new());
-        sounds.extend(loops(&output));
+        sounds.extend(loops(&output, &scenario.runtime.resources.rules));
         let (mission, _, stage, value) = state(&scenario);
         mission == Some(MissionType::Guard) && (stage, value) == (0, 0)
     });

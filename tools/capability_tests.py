@@ -9,10 +9,10 @@ coverage. `.github/workflows/capability-tests.yml` runs `check` daily and on dem
 
 Usage (from the checkout root, Python >= 3.12):
     python -m tools.capability_tests list
-    python -m tools.capability_tests build phobos
-    python -m tools.capability_tests test phobos
-    python -m tools.capability_tests test phobos -- --test-threads=8
-    python -m tools.capability_tests focus phobos
+    python -m tools.capability_tests build perf
+    python -m tools.capability_tests test perf
+    python -m tools.capability_tests test perf -- --test-threads=8
+    python -m tools.capability_tests focus perf
     python -m tools.capability_tests check
 
 `test <cap>` runs the whole library suite with the capability compiled in,
@@ -75,42 +75,13 @@ class Capability:
 
 # The single stated home of the capability list (see the module docstring).
 # `test=False` means no capability-specific suite exists yet: the capability is
-# compile-covered only, as `npatch` is until its first chain lands.
+# compile-covered only. Ares and NPatch are not capabilities: every build holds
+# them and a game's data switches them on (`rules::ares_switch`,
+# `rules::npatch_switch`). Phobos and VeraX are not either: the ported part of
+# Phobos is in every build behind `rules::phobos_switch`, and the code still
+# behind `cfg(feature = "phobos")` or `cfg(feature = "verax")` is unported and
+# no build compiles it.
 CAPABILITIES: tuple[Capability, ...] = (
-    Capability(
-        "phobos",
-        ("phobos",),
-        "Phobos extension behaviour: custom radiation types, superweapon "
-        "techno gates and the build description.",
-        focus=(
-            "phobos_radiation",
-            "phobos_techno_requirements",
-            "a_bound_radiation_type",
-            "build_text",
-        ),
-    ),
-    Capability(
-        "npatch",
-        ("npatch",),
-        "NPatch placeholder; no behaviour is compiled in yet, so compile "
-        "coverage is the whole job until the first chain lands.",
-        test=False,
-    ),
-    Capability(
-        "verax",
-        ("verax",),
-        "VERA20K's own first-party extension: the VeraX-gated autoload, "
-        "hotkey and skirmish chains.",
-        focus=("autoload",),
-    ),
-    Capability(
-        "npbug",
-        ("npbug",),
-        "VERA20K's opt-in NPBUG bug-fix extension: gameplay corrections "
-        "adopted from the NPExt changelog, deliberately deviating from "
-        "native behaviour only when compiled in.",
-        focus=("npbug_",),
-    ),
     Capability(
         "debug-tools",
         ("debug-tools",),
@@ -122,6 +93,20 @@ CAPABILITIES: tuple[Capability, ...] = (
         ("telemetry-dashboard",),
         "The optional read-only browser dashboard on its own, without the "
         "trainer/event hooks debug-tools adds.",
+    ),
+    Capability(
+        "perf",
+        ("perf",),
+        "Offline performance recording: a per-frame CSV of every SIM and "
+        "render phase and the path, process and GPU counters under perf/.",
+        focus=("perf_recorder",),
+    ),
+    Capability(
+        "video",
+        ("video",),
+        "Replay to MP4: the hidden --replay-video run, its ffmpeg encoder, "
+        "watermark and audio capture (docs/replay-video.md).",
+        focus=("replay_video",),
     ),
     Capability(
         "wasm",
@@ -153,18 +138,11 @@ CAPABILITIES: tuple[Capability, ...] = (
     ),
 )
 
-# The capability mixes #2797 declares meaningful: the extension flags are
-# orthogonal, so every pair of them is compiled, then all of them together, and
-# the diagnostic build over all of them. Ares needs no flag: it is in every
-# build and switches on from a game's data. Combinations are compile-covered;
-# each capability is tested on its own so the matrix stays bounded.
-COMBINATIONS: tuple[tuple[str, ...], ...] = (
-    ("phobos", "npatch"),
-    ("phobos", "npbug"),
-    ("npatch", "npbug"),
-    ("phobos", "npatch", "npbug"),
-    ("debug-tools", "phobos", "npatch", "npbug"),
-)
+# Capability mixes to compile together. The mixes #2797 declared paired the
+# extension flags with the diagnostic build; `phobos` and `verax` are no flags
+# now, so none is declared. Combinations are compile-covered; each capability is
+# tested on its own so the matrix stays bounded.
+COMBINATIONS: tuple[tuple[str, ...], ...] = ()
 
 BY_NAME = {capability.name: capability for capability in CAPABILITIES}
 

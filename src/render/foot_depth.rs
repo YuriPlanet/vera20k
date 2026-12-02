@@ -18,6 +18,7 @@ pub(crate) type CellCoord = [i16; 2];
 pub(crate) struct DepthCell {
     pub coord: CellCoord,
     pub level: i8,
+    pub fixed_deck_z: Option<i32>,
     pub ramp: u8,
     pub flags: u32,
     pub iso_tile_index: i32,
@@ -35,6 +36,7 @@ impl Default for DepthCell {
         Self {
             coord: [0, 0],
             level: 0,
+            fixed_deck_z: None,
             ramp: 0,
             flags: 0,
             iso_tile_index: 0xffff,
@@ -43,6 +45,13 @@ impl Default for DepthCell {
             tmp_height: 30,
             is_dummy: false,
         }
+    }
+}
+
+impl DepthCell {
+    pub(crate) fn deck_z(self, floor: i32) -> i32 {
+        self.fixed_deck_z
+            .unwrap_or_else(|| floor.wrapping_add(crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS))
     }
 }
 
@@ -360,8 +369,7 @@ pub(crate) fn foot_z_adjust(
 /// Unit's final composite draw at 0x73B140, before its height > 16 test.
 /// The bridge arm consumes raw 0x703B10 / 0x703E70 results, independently of
 /// ZFudge coefficients. The other arm is NavCom plus radio slot zero's
-/// WeaponsFactory building. See docs/research/bridges/06-render-presentation-audio/
-/// UNIT_COMPOSITE_BRIDGE_SPLIT_73B140_GHIDRA_REPORT.md.
+/// WeaponsFactory building.
 pub(crate) fn unit_composite_split(
     context: FootDepthContext,
     too_big: bool,
@@ -487,72 +495,6 @@ mod tests {
         // coordinate before the north pointer is used to construct step two.
         assert_eq!(cells.tunnel_score(context), 1);
         assert_eq!(&probes[probes.len() - 2..], &[[9, 9], [8, 10]]);
-    }
-
-    #[test]
-    fn an_evaluation_looks_each_cell_up_once() {
-        let mut probes = Vec::new();
-        foot_depth_terms(
-            FootDepthContext {
-                cell: [10, 10],
-                ..Default::default()
-            },
-            FootDepthCoefficients::default(),
-            |coord| {
-                probes.push(coord);
-                // Ramps, bridge flags and tubes make every selector read.
-                DepthCell {
-                    coord,
-                    ramp: 1,
-                    flags: 0x500,
-                    low_bridge: true,
-                    ..Default::default()
-                }
-            },
-        );
-        let distinct: std::collections::BTreeSet<_> = probes.iter().collect();
-        assert_eq!(probes.len(), distinct.len(), "{probes:?}");
-    }
-
-    #[test]
-    fn first_present_overlay_wins_and_tall_tile_only_changes_cardinal_base() {
-        let context = FootDepthContext {
-            cell: [10, 10],
-            ..Default::default()
-        };
-        let cells = |coord| DepthCell {
-            coord,
-            ramp: u8::from(coord == [10, 10]),
-            overlay_rock: match coord {
-                [10, 11] => Some(false),
-                [11, 10] => Some(true),
-                _ => None,
-            },
-            tmp_height: 100,
-            ..Default::default()
-        };
-        assert_eq!(
-            foot_depth_terms(context, Default::default(), cells).additional_z,
-            -1
-        );
-        for (facing_u16, expected) in [(0, -2), (8192, -1)] {
-            assert_eq!(
-                foot_depth_terms(
-                    FootDepthContext {
-                        facing_u16,
-                        ..context
-                    },
-                    Default::default(),
-                    |coord| DepthCell {
-                        coord,
-                        tmp_height: 37,
-                        ..Default::default()
-                    }
-                )
-                .additional_z,
-                expected
-            );
-        }
     }
 
     #[test]

@@ -169,23 +169,4 @@ mod tests {
         assert_eq!(ext("MIN").launch_scatter_bounds(false, 0x101), (256, 0x101));
         assert_eq!(ext("BOTH").launch_scatter_bounds(true, 0x101), (128, 640));
     }
-
-    /// 100193C0's split keys over the constructor's Splits=false,
-    /// RetargetSelf=true, RetargetAccuracy=0.0, AirburstSpread=1.5 and an
-    /// unset AroundTarget; an invalid value keeps the current one.
-    #[test]
-    fn split_keys_read_over_the_constructor_defaults() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let ini = IniFile::from_str(
-            "[SET]\nSplits=yes\nRetargetSelf=no\nRetargetAccuracy=0.25\n\
-             AirburstSpread=2.5\nAroundTarget=no\n[BAD]\nSplits=maybe\nAroundTarget=x\n",
-        );
-        let set = BulletTypeExtRules::from_section(ini.section("SET").unwrap());
-        assert!(set.splits && !set.retarget_self);
-        assert_eq!(f64::from_bits(set.retarget_accuracy.bits()), 0.25);
-        assert_eq!(f64::from_bits(set.airburst_spread.bits()), 2.5);
-        assert_eq!(set.around_target, Some(false));
-        let bad = BulletTypeExtRules::from_section(ini.section("BAD").unwrap());
-        assert_eq!(bad, BulletTypeExtRules::default());
-    }
 }

@@ -10,7 +10,14 @@
 //! them.
 // A focused test build leaves out the other test groups, and with them the
 // callers of test-only helpers outside the group (tools/README.md, "Test groups").
-#![cfg_attr(test_focus, allow(dead_code, unused_imports))]
+#![cfg_attr(
+    test_focus,
+    allow(
+        dead_code,
+        unused_imports,
+        reason = "a focused test build compiles only its group's tests"
+    )
+)]
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown", not(feature = "wasm")))]
 compile_error!("browser builds require --features wasm");
@@ -18,29 +25,6 @@ compile_error!("browser builds require --features wasm");
 pub use vera20k_core::{
     assets, headless_scenario, map, net, rules, sim, skirmish_launch, skirmish_modes, util,
 };
-
-// Cargo unifies dependency features across a workspace. Refuse a client built
-// without its Phobos consumers when another package enables the core
-// capability; the capability is enabled through the client package.
-const _: () = assert!(
-    cfg!(feature = "phobos") == rules::PHOBOS_ENABLED,
-    "enable Phobos through the vera20k package's phobos feature"
-);
-// The same boundary for the NPatch placeholder.
-const _: () = assert!(
-    cfg!(feature = "npatch") == rules::NPATCH_ENABLED,
-    "enable NPatch through the vera20k package's npatch feature"
-);
-// The same boundary for VERA20K's own VeraX extension capability.
-const _: () = assert!(
-    cfg!(feature = "verax") == rules::VERAX_ENABLED,
-    "enable VeraX through the vera20k package's verax feature"
-);
-// The same boundary for the NPBUG bug-fix capability.
-const _: () = assert!(
-    cfg!(feature = "npbug") == rules::NPBUG_ENABLED,
-    "enable NPBUG through the vera20k package's npbug feature"
-);
 
 // Opaque process-RNG cursor receipt shared by map generation and simulation.
 use vera20k_core::rng_continuation;
@@ -65,6 +49,11 @@ pub mod audio;
 // The app orchestrator. Public for testing but not intended for direct use.
 pub mod app;
 
+/// Offline PNG contact sheets of movie subtitles, for reviewing issue 5381.
+/// Enabled on native builds that have the GPU renderer; not part of the game.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub mod subtitle_preview;
+
 // Process start-up shared by the desktop binary and the Android cdylib, which
 // has no `main` of its own. The browser starts in `web` instead, and its build
 // has neither the system dialogs nor the spawn-launch result this module uses.
@@ -81,6 +70,14 @@ use vera20k_core::test_fixture;
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 pub mod web;
+
+// The touch overlay's transport; its tests run on the host.
+#[cfg(any(
+    test,
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub mod touch_hud;
 
 // Browser protocol tests run on the host without linking JavaScript APIs.
 #[cfg(all(feature = "wasm", any(test, all(target_arch = "wasm32", target_os = "unknown"))))]

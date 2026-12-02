@@ -30,7 +30,7 @@ fn a_loaded_alpha_image_glows_from_unlimbo_until_the_purge_after_expiry() {
     let mut sim = Simulation::with_seed(5);
     sim.session.set_map_width_for_test(10);
     sim.session.set_map_height_for_test(10);
-    sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds {
+    *sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds {
         base: 10,
         off_fc: 0,
         off_100: 0,
@@ -45,10 +45,7 @@ fn a_loaded_alpha_image_glows_from_unlimbo_until_the_purge_after_expiry() {
     assert_eq!(sim.spawn_from_map(&entities, Some(&rules)), 2);
     // GetCoords (1152,1152,0) projects to (0,135), plus VERA's 15-pixel row
     // bias, less half the 61x31 canvas.
-    assert_eq!(
-        sim.alpha_shapes().collect::<Vec<_>>(),
-        [([-30, 135], "GLOW")]
-    );
+    assert_eq!(glows(&sim, &rules), [([-30, 135], "GLOW")]);
 
     let lamp = sim
         .substrate
@@ -57,21 +54,36 @@ fn a_loaded_alpha_image_glows_from_unlimbo_until_the_purge_after_expiry() {
         .find(|entity| entity.position.rx() == 4)
         .unwrap()
         .stable_id();
-    sim.detach_all_pointer_expired(lamp, &rules, None, FrameEffects::default());
-    assert_eq!(sim.alpha_shapes().count(), 1);
+    sim.detach_all_pointer_expired(lamp, &rules, &mut FrameEffects::default());
+    assert_eq!(glows(&sim, &rules).len(), 1);
     sim.advance_tick(&[], Some(&rules), None, None, 33);
-    assert_eq!(sim.alpha_shapes().count(), 0);
+    assert!(glows(&sim, &rules).is_empty());
+}
+
+/// Each glow's origin and AlphaImage, as the A plane draws them.
+fn glows<'a>(sim: &'a Simulation, rules: &'a RuleSet) -> Vec<([i32; 2], &'a str)> {
+    alpha_shape_draws(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.alpha_shapes,
+        sim.session.binary_frame(),
+        rules,
+    )
+    .map(|draw| (draw.origin, draw.image))
+    .collect()
 }
 
 /// Ares 3.0 `UpdateAlphaShape` (hook `0x005F3E70`) re-places a glow from its
-/// object's live GetCoords, so a Super Thor's ring travels with the gunship.
-/// Stock keeps the Unlimbo spot.
+/// object's live GetCoords on an odd frame, so a Super Thor's ring travels
+/// with the gunship. Stock keeps the Unlimbo spot.
 #[test]
 fn ares_moves_a_glow_with_its_object() {
     let mut rules = RuleSet::from_ini(&IniFile::from_str(
-        "[VehicleTypes]\n0=ODIN\n[ODIN]\nAlphaImage=ODINSH\nStrength=100\nSpeed=6\n",
+        "[VehicleTypes]\n0=ODIN\n\
+         [ODIN]\nAlphaImage=ODINSH\nStrength=100\nSpeed=6\nImmuneToAbduction=yes\n",
     ))
     .unwrap();
+    assert!(rules.ares());
     rules.supply_alpha_image_for_test(
         "ODINSH",
         AlphaImage::for_test([60, 30], [0, 0, 1, 1], vec![254]),
@@ -83,7 +95,7 @@ fn ares_moves_a_glow_with_its_object() {
     let mut sim = Simulation::with_seed(5);
     sim.session.set_map_width_for_test(10);
     sim.session.set_map_height_for_test(10);
-    sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds {
+    *sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds {
         base: 10,
         off_fc: 0,
         off_100: 0,
@@ -97,7 +109,7 @@ fn ares_moves_a_glow_with_its_object() {
         ));
     assert_eq!(sim.spawn_from_map(&entities, Some(&rules)), 1);
     let unit = sim.substrate.entities.values().next().unwrap().stable_id();
-    let born = sim.alpha_shapes().next().expect("the type's glow").0;
+    let born = glows(&sim, &rules)[0].0;
 
     // Two cells east: the glow takes the same screen delta, not the Unlimbo
     // spot the stock implementation keeps.
@@ -113,8 +125,44 @@ fn ares_moves_a_glow_with_its_object() {
         &rules,
         &sim.interner,
     );
-    sim.update_alpha_shape_screens(&rules);
-    let after = sim.alpha_shapes().next().expect("still one glow").0;
+    sim.session.set_binary_frame_for_test(2);
+    update_alpha_shape(
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        &sim.substrate.voxel_anims,
+        &sim.substrate.particle_systems,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.projectiles,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        sim.session.binary_frame(),
+        unit,
+        ObjectKind::Entity,
+        &rules,
+    );
+    assert_eq!(glows(&sim, &rules)[0].0, born, "an even frame leaves it");
+    sim.session.set_binary_frame_for_test(3);
+    update_alpha_shape(
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        &sim.substrate.voxel_anims,
+        &sim.substrate.particle_systems,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.projectiles,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        sim.session.binary_frame(),
+        unit,
+        ObjectKind::Entity,
+        &rules,
+    );
+    let [(after, _)] = glows(&sim, &rules)[..] else {
+        panic!("one glow");
+    };
     let (x, y) = crate::util::lepton::absolute_leptons_to_screen(moved.x, moved.y, 0);
     assert_eq!(
         after,
@@ -122,4 +170,61 @@ fn ares_moves_a_glow_with_its_object() {
         "re-placed from GetCoords"
     );
     assert_ne!(after, born);
+}
+
+/// Unlimbo refuses 0,0,0 before its glow block (`0x005F4ECD`), so a Particle
+/// made there casts none.
+#[test]
+fn nothing_made_at_the_origin_casts_a_glow() {
+    use crate::sim::particles::Particle;
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Particles]\n0=SPARK\n[SPARK]\nAlphaImage=GLOW\n",
+    ))
+    .unwrap();
+    rules.supply_alpha_image_for_test(
+        "GLOW",
+        AlphaImage::for_test([61, 31], [0, 0, 1, 1], vec![254]),
+    );
+    let mut sim = Simulation::with_seed(5);
+    for coord in [glam::IVec3::ZERO, glam::IVec3::new(1152, 1152, 0)] {
+        let type_id = crate::rules::particle_type::ParticleTypeId(0);
+        let mut particle = Particle::test_fixture(type_id, coord);
+        particle.set_stable_id_for_test(sim.substrate.allocate_stable_id());
+        unlimbo_particle_alpha_shape(&mut sim.alpha_shapes, &particle, &rules);
+    }
+    assert_eq!(glows(&sim, &rules), [([-30, 135], "GLOW")]);
+}
+
+/// Deleting a system at once runs each particle's destructor, whose expiry
+/// (`0x0062D9C8`) disables the particle's glow for PurgeDisabled. Stock rules.
+#[test]
+fn a_particle_glow_goes_when_its_system_is_deleted_at_once() {
+    use crate::sim::particles::{Particle, ParticleSystem};
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Particles]\n0=SPARK\n[SPARK]\nAlphaImage=GLOW\n\
+         [ParticleSystems]\n0=SYS\n[SYS]\nHoldsWhat=SPARK\n",
+    ))
+    .unwrap();
+    rules.supply_alpha_image_for_test(
+        "GLOW",
+        AlphaImage::for_test([61, 31], [0, 0, 1, 1], vec![254]),
+    );
+    let type_id = crate::rules::particle_type::ParticleTypeId(0);
+    let mut sim = Simulation::with_seed(5);
+    let mut particle = Particle::test_fixture(type_id, glam::IVec3::new(1152, 1152, 0));
+    particle.set_stable_id_for_test(sim.substrate.allocate_stable_id());
+    unlimbo_particle_alpha_shape(&mut sim.alpha_shapes, &particle, &rules);
+    assert_eq!(glows(&sim, &rules), [([-30, 135], "GLOW")]);
+
+    let system_id = sim.substrate.allocate_stable_id();
+    let mut system = ParticleSystem::test_fixture(
+        system_id,
+        crate::rules::particle_system_type::ParticleSystemTypeId(0),
+        glam::IVec3::new(1152, 1152, 0),
+    );
+    system.set_particles_for_test(vec![particle]);
+    sim.substrate.particle_systems.insert(system);
+    sim.delete_particle_system_now(system_id, crate::sim::world::UninitContext::new(&rules));
+    sim.alpha_shapes.purge_disabled();
+    assert!(glows(&sim, &rules).is_empty());
 }

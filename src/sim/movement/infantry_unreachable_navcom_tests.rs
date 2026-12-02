@@ -7,6 +7,8 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
 use crate::sim::world::FrameEffects;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::path_grid_snapshot;
 
 /// Beyond the Water column, out of an infantryman's zone.
 const ACROSS: NavTargetRef = NavTargetRef::Cell { rx: 20, ry: 10 };
@@ -29,7 +31,7 @@ enum Case {
 fn visit(type_id: &str, nav: NavTargetRef, case: Case) -> Option<bool> {
     let rules: RuleSet = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art()?;
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     crate::sim::arena_fixture::flood(&mut sim, &rules, 32, (0..32).map(|y| (16, y)));
     let id = sim
@@ -53,7 +55,7 @@ fn visit(type_id: &str, nav: NavTargetRef, case: Case) -> Option<bool> {
             target_ry: 10,
         };
         assert!(sim.apply_command("Americans", &order, Some(&rules)));
-        let path = sim.path_grid_snapshot();
+        let path = path_grid_snapshot(&sim.map.path_grid);
         for _ in 0..30 {
             let walking = crate::sim::movement::motion_query::is_moving(
                 sim.substrate.entities.get(id).unwrap(),
@@ -77,7 +79,7 @@ fn visit(type_id: &str, nav: NavTargetRef, case: Case) -> Option<bool> {
             Some(true),
             "the Move got him walking"
         ),
-        Case::Tethered => man.tether.set_for_test(Some(partner)),
+        Case::Tethered => man.seldom.tether.set_for_test(Some(partner)),
         Case::OffPlayfield => man.set_in_playfield(false),
         Case::Entering => man.mission.apply_test_fixture(MissionTestFixture {
             current: MissionId::from_known(MissionType::Enter),
@@ -97,7 +99,7 @@ fn visit(type_id: &str, nav: NavTargetRef, case: Case) -> Option<bool> {
             "the stopped Move prefix stays out of these rows"
         );
     }
-    sim.infantry_movement_actions(id, &rules, None, FrameEffects::default());
+    sim.infantry_movement_actions(id, &rules, None, &mut FrameEffects::default());
     let after = sim.substrate.entities.get(id).unwrap().navigation.nav_com();
     assert!(
         after.is_none() || after == Some(nav),

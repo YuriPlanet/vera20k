@@ -9,7 +9,7 @@ not redirect these reads. A present name is lowercased and limited to 31 bytes.
 `none` and `<none>` are literal attempted filenames, not clear tokens.
 
 The existing asset manager and PCX decoder supply indexed pixels and their
-embedded palette. With `--features phobos`, a 3-plane 24-bit PCX loads too, its
+embedded palette. In the unported Phobos code, a 3-plane 24-bit PCX loads too, its
 colours used as stored: Phobos `RGB_PCX_Loader` (`0x6B9D9C`) keeps the 16-bit
 surface gamemd's decoder packs from it. Without Phobos, gamemd's palette
 conversion garbles such a file, and VERA keeps the SHP fallback instead. A
@@ -18,6 +18,12 @@ the normal PCX takes precedence over a promoted SHP. A failed PCX load falls
 back to the existing SHP path. Successfully loaded transparent PCXs stay
 selected. RGB565-packed magenta is transparent; black is opaque. The destination
 canvas is 60x48, while the source pixel extent is retained without stretching.
+
+Hooks: StripClass_Draw_DrawPCX (`0x6A9A43`, Ares.dll `1005E300`) blits the
+loaded PCX over the cameo cell (`render::sidebar_cameo_atlas`), and
+TechnoTypeClass_GetCameo (`0x712045`, `1005E480`) picks the promoted image when
+CameoIsElite (`1003D800`) answers for the player
+(`app::presentation::sidebar_render::shows_alt_cameo`).
 
 The atlas is derived presentation state. Object, promoted and superweapon
 entries have separate namespaces keyed by type identity. Two superweapons

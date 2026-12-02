@@ -1,6 +1,7 @@
 //! Original executable state continuations, separate from the ordinary shot test.
 
 use super::*;
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::Value;
 
 fn corpus() -> &'static Value {
@@ -33,6 +34,7 @@ fn context(input: &Value) -> WaveUpdateContext {
         target_position: Some(coord(&input["target_center"])),
         ares: None,
         target_is_unit: true,
+        magnetic_range_leptons: None,
     }
 }
 
@@ -127,6 +129,7 @@ fn assert_state(wave: &Wave, native: &Value, alive: bool) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_tele_and_mtnk_read_the_native_magnetic_and_lift_inputs() {
     let map = crate::test_fixture::checkout_root()
         .join("tools/procedural_drawing_oracle/magnetic_wave/ordinary-tele-magnetic.map");
@@ -239,7 +242,7 @@ fn original_shared_wave_geometry_in_all_octants_elevation_and_converged_xy() {
                 let rejected =
                     Wave::new(wave_type, coord(&input["source"]), coord(&input["target"]));
                 assert!(
-                    !rejected.constructor_distance_is_live(),
+                    !rejected.constructor_distance_is_live(false),
                     "original ctor rejects zero XY"
                 );
                 continue;
@@ -353,6 +356,7 @@ fn sonic_damage_request_uses_the_native_b4_bridge_plane() {
 
 // Ares CreateWave swaps the constructor's coordinates (ares_wave tests).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn original_fire_at_births_match_the_production_magnetic_commit() {
     // Each row is one original FireAt tail (0x006FF5F5..0x006FF656) for the
     // retained TELE/MTNK pose: the constructor (target coordinate first,
@@ -368,7 +372,7 @@ fn original_fire_at_births_match_the_production_magnetic_commit() {
     for row in corpus()["birth_rows"].as_array().unwrap() {
         let input = &row["input"];
         let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 0x1269, 64);
-        sim.intern_rule_type_ids(rules);
+        intern_rule_type_ids(&mut sim.interner, rules);
         sim.resolve_type_handles(rules);
         let source = sim
             .spawn_object("TELE", "Americans", 44, 48, 0, rules)
@@ -379,7 +383,7 @@ fn original_fire_at_births_match_the_production_magnetic_commit() {
         for (id, key) in [(source, "source"), (target, "target")] {
             let location = crate::sim::movement::ground_pose::object_location(
                 sim.substrate.entities.get(id).unwrap(),
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             );
             assert_eq!(
                 ProjectileCoord::new(location.x, location.y, location.z),
@@ -400,7 +404,11 @@ fn original_fire_at_births_match_the_production_magnetic_commit() {
         let firer = sim.substrate.entities.get(source).unwrap();
         let object = sim.interner.object_type(firer.type_ref(), rules).unwrap();
         let fire = crate::sim::combat::fire_coord::fire_coordinate(
-            &sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.map.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
             rules,
             &crate::sim::combat::fire_coord::FireSource::of_entity(firer),
             object,
@@ -412,7 +420,7 @@ fn original_fire_at_births_match_the_production_magnetic_commit() {
         let mut event = crate::sim::world::SimFireEvent::for_test(source);
         event.target = TargetKind::Entity(target);
         event.fire_coord = fire.coord;
-        sim.commit_fired_wave(rules, &event, 3, 0, None);
+        sim.commit_fired_wave(rules, &event, 3, 0);
         let wave = sim.waves.get(sim.active_wave_id(source).unwrap()).unwrap();
         assert_state(wave, &row["after"], true);
     }
@@ -445,7 +453,20 @@ fn original_update_reverses_only_a_unit_target() {
         target_position: Some(coord(&input["target_center"])),
         ares: None,
         target_is_unit: false,
+        magnetic_range_leptons: None,
     };
     let terminal = wave.initialize(context, Some(&terrain));
     assert_state(&wave, &row["after"], !terminal);
+}
+
+/// `75EA59`: `(46_341, 46_341)` wraps the native square to 9,266, so the
+/// constructor reads 96 leptons and rejects the wave; the true square is
+/// 65,536 and the wave is live.
+#[test]
+fn vera_only_wave_construction_uses_the_true_square() {
+    let source = ProjectileCoord::new(0, 0, 0);
+    let target = ProjectileCoord::new(46_341, 46_341, 0);
+    let wave = Wave::new(3, source, target);
+    assert!(!wave.constructor_distance_is_live(false));
+    assert!(wave.constructor_distance_is_live(true));
 }

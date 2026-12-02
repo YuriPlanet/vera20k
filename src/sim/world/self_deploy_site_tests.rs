@@ -4,12 +4,17 @@
 
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
+use crate::sim::movement::foot_mark::foot_mark_put;
+use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
 use crate::sim::world::Simulation;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::world_orders::unit_self_deploy_site_refused;
 
 fn arena(rules: &RuleSet) -> Simulation {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0x24);
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     sim
 }
 
@@ -26,11 +31,37 @@ fn an_mcv_offers_no_deploy_where_its_yard_cannot_stand() {
     let mcv = sim
         .spawn_object("AMCV", "Americans", 12, 12, 0, rules)
         .expect("mcv");
-    assert!(!sim.unit_self_deploy_site_refused(mcv, rules, None));
+    assert!(!unit_self_deploy_site_refused(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        mcv,
+        rules,
+        None
+    ));
     let yard = rules.object("GACNST").expect("yard");
     assert!(
         !crate::sim::build_site::can_place_building_at(
-            &sim,
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             rules,
             None,
             yard,
@@ -43,13 +74,29 @@ fn an_mcv_offers_no_deploy_where_its_yard_cannot_stand() {
     );
     sim.spawn_object("HTNK", "Russians", 14, 14, 0, rules)
         .expect("tank on the foundation's far corner");
-    assert!(sim.unit_self_deploy_site_refused(mcv, rules, None));
+    assert!(unit_self_deploy_site_refused(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        mcv,
+        rules,
+        None
+    ));
 }
 
 /// An Amphibious Transport (`[LCRF] SpeedType=Hover`) whose first passenger
 /// is a GI refuses below1% on Beach, but admits Clear just above1% and the
 /// explicit Water exception. The old integer-percent gate admitted0.5%.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_loaded_transport_on_a_beach_offers_no_deploy() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
         "XMP03T4.MAP",
@@ -72,7 +119,7 @@ fn a_loaded_transport_on_a_beach_offers_no_deploy() {
     sim.entities_mut_for_test()
         .get_mut(transport)
         .unwrap()
-        .passenger_role = crate::sim::passenger::PassengerRole::transport(cargo);
+        .set_passenger_role_for_test(crate::sim::passenger::PassengerRole::transport(cargo));
     let land = |sim: &mut Simulation, land: LandType| {
         sim.resolved_terrain_mut_for_test()
             .as_mut()
@@ -81,11 +128,56 @@ fn a_loaded_transport_on_a_beach_offers_no_deploy() {
             .unwrap()
             .land_type = land.as_index();
     };
-    assert!(!sim.unit_self_deploy_site_refused(transport, rules, None));
+    assert!(!unit_self_deploy_site_refused(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        transport,
+        rules,
+        None
+    ));
     land(&mut sim, LandType::Beach);
-    assert!(sim.unit_self_deploy_site_refused(transport, rules, None));
+    assert!(unit_self_deploy_site_refused(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        transport,
+        rules,
+        None
+    ));
     land(&mut sim, LandType::Water);
-    assert!(!sim.unit_self_deploy_site_refused(transport, rules, None));
+    assert!(!unit_self_deploy_site_refused(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        transport,
+        rules,
+        None
+    ));
 }
 
 /// A driving MCV's track holds the Cell ahead as well as its own, and the
@@ -108,7 +200,7 @@ fn a_driving_mcv_reads_its_lift_as_the_deploy_performs_it() {
         crate::sim::components::NavTargetRef::cell(18, 12),
         rules,
         true,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     ));
     let mut ahead_held = 0;
     for frame in 101..260 {
@@ -119,7 +211,7 @@ fn a_driving_mcv_reads_its_lift_as_the_deploy_performs_it() {
             .unwrap()
             .mission_leaf
             .set_foot_idle_entry_latch(0);
-        let grid = sim.path_grid.clone();
+        let grid = sim.map.path_grid.clone();
         sim.process_ground_locomotor_for_test(mcv, Some(rules), grid.as_deref(), None)
             .unwrap();
         let entity = sim.substrate.entities.get(mcv).unwrap();
@@ -142,15 +234,82 @@ fn a_driving_mcv_reads_its_lift_as_the_deploy_performs_it() {
             own.1,
             &yard.foundation,
         );
-        let read = !sim.unit_self_deploy_site_refused(mcv, rules, None);
-        let effects = crate::sim::world::FrameEffects::default;
-        assert!(sim.foot_mark_remove(mcv, rules, None, effects()));
-        sim.locomotor_mark_all_occupation_bits(mcv, false, rules.ares_form());
-        let lifted = crate::sim::build_site::can_place_building_at(
-            &sim, rules, None, yard, origin, None, None, None,
+        let read = !unit_self_deploy_site_refused(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            mcv,
+            rules,
+            None,
         );
-        sim.locomotor_mark_all_occupation_bits(mcv, true, rules.ares_form());
-        assert!(sim.foot_mark_put(mcv, rules, None, effects()));
+        assert!(sim.foot_mark_remove_for_test(mcv, rules, None));
+        locomotor_mark_all_occupation_bits(
+            &mut sim.substrate,
+            &mut sim.lifecycle_test_events,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            mcv,
+            false,
+            rules.ares_form(),
+        );
+        let lifted = crate::sim::build_site::can_place_building_at(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            rules,
+            None,
+            yard,
+            origin,
+            None,
+            None,
+            None,
+        );
+        locomotor_mark_all_occupation_bits(
+            &mut sim.substrate,
+            &mut sim.lifecycle_test_events,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            mcv,
+            true,
+            rules.ares_form(),
+        );
+        assert!(foot_mark_put(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.houses,
+            &mut sim.map.zone_grid,
+            &mut sim.map.path_grid,
+            &sim.map.structure_navigation_cells,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.overlay_grid,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            mcv,
+            rules,
+            None
+        ));
         assert_eq!(read, lifted, "frame {frame}");
         assert!(lifted, "frame {frame}: the arena admits the yard");
     }

@@ -313,9 +313,21 @@ impl BuildingUp {
 }
 
 /// Sale route bookkeeping; body, ready and mission state stay with their owners.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct BuildingDown {
     undeploy_order: bool,
+    // The admitted order may repack its AI-owned yard across later mission visits.
+    delegated_owner: Option<crate::sim::intern::InternedId>,
+}
+
+impl std::hash::Hash for BuildingDown {
+    fn hash<H: std::hash::Hasher>(&self, hasher: &mut H) {
+        self.undeploy_order.hash(hasher);
+        if let Some(owner) = self.delegated_owner {
+            b"delegated-redeploy".hash(hasher);
+            owner.hash(hasher);
+        }
+    }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PackUpFrame {
@@ -326,7 +338,20 @@ pub(crate) enum PackUpFrame {
 }
 impl BuildingDown {
     pub(crate) const fn commenced(_now: i32, undeploy_order: bool) -> Self {
-        Self { undeploy_order }
+        Self {
+            undeploy_order,
+            delegated_owner: None,
+        }
+    }
+    pub(crate) const fn with_delegated_owner(
+        mut self,
+        owner: crate::sim::intern::InternedId,
+    ) -> Self {
+        self.delegated_owner = Some(owner);
+        self
+    }
+    pub(crate) const fn delegated_owner(self) -> Option<crate::sim::intern::InternedId> {
+        self.delegated_owner
     }
     pub(crate) const fn undeploy_order(self) -> bool {
         self.undeploy_order
@@ -354,25 +379,6 @@ impl BuildingDown {
 #[cfg(test)] // shared by test groups
 pub(crate) mod native_route {
     use serde_json::Value;
-
-    /// The rows of one entry route (`player`, `computer`, `deploy`, `sale`).
-    pub(crate) fn rows(route: &str) -> Vec<Value> {
-        let corpus: Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/building_construction.json",
-        ))
-        .unwrap();
-        corpus["route"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|row| row["input"]["route"] == route)
-            .cloned()
-            .collect()
-    }
-
-    pub(crate) fn control(row: &Value) -> [i32; 3] {
-        serde_json::from_value(row["input"]["control"].clone()).unwrap()
-    }
 
     /// Compare the building after one frame's visit with that frame's row.
     /// Answers whether it has opened.

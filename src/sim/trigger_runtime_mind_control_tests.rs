@@ -4,6 +4,8 @@
 //! does not replay the Engineer acquisition/base-building campaign opening.
 
 use super::*;
+use crate::rules::rule_policy::RulePolicy;
+use crate::sim::world::intern_rule_type_ids;
 
 #[test]
 fn retail_all02_mind_control_attack_starts_the_authored_stallone_script() {
@@ -42,7 +44,7 @@ fn retail_all02_mind_control_attack_starts_the_authored_stallone_script() {
     let ai = crate::rules::retail_sources::select_ini(&assets, "AIMD.INI")
         .expect("retail AIMD parses")
         .ini;
-    let registry = TeamAiIniRegistry::from_sources(&ai, &map.ini, false);
+    let registry = TeamAiIniRegistry::from_sources(&ai, &map.ini, RulePolicy::stock_campaign());
     let discovered_actions = map.actions["065C3EDC"].entries();
     assert_eq!(
         discovered_actions
@@ -86,6 +88,7 @@ fn retail_all02_mind_control_attack_starts_the_authored_stallone_script() {
         .into_fresh_staged_simulation(
             &descriptor,
             FreshScenarioPrefix::Campaign {
+                network: None,
                 native_rules_receipt: receipt,
                 rules: &rules,
                 map_data: &map,
@@ -99,7 +102,7 @@ fn retail_all02_mind_control_attack_starts_the_authored_stallone_script() {
         )
         .unwrap();
     assert!(projection.is_none());
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let extent = (map.header.width + map.header.height) as u16;
     let clear = rules.terrain_rules.semantics_for_land_type(0).unwrap();
@@ -120,8 +123,16 @@ fn retail_all02_mind_control_attack_starts_the_authored_stallone_script() {
     sim.set_playfield_size_height_for_test(Some(map.header.height as i32));
     assert!(sim.rebuild_dynamic_navigation(&rules));
     sim.session.install_waypoints(&map.waypoints);
-    sim.install_team_ai_registry(&registry, &rules);
-    sim.initialize_trigger_definitions(
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
         &map,
         &registry,
         Some(audio.eva()),
@@ -151,7 +162,14 @@ fn retail_all02_mind_control_attack_starts_the_authored_stallone_script() {
         sim.spawn_from_map(&[tank.clone(), stallone.clone()], Some(&rules)),
         2
     );
-    sim.classify_map_triggers(&rules);
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
     let find_actor = |sim: &Simulation, type_name: &str| {
         sim.substrate
             .entities
@@ -208,7 +226,7 @@ fn retail_all02_mind_control_attack_starts_the_authored_stallone_script() {
             67,
             TickLane::Ordinary,
             true,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         )
         .expect("ordinary campaign fixture frame");
         heard_stallone |= sim.sound_events().iter().any(
@@ -234,7 +252,7 @@ fn retail_all02_mind_control_attack_starts_the_authored_stallone_script() {
         starting_hp,
         "MindControl does not damage the tank"
     );
-    assert_eq!(tank.mind_control.controller(), Some(controller));
+    assert_eq!(tank.seldom.mind_control.controller(), Some(controller));
     assert_eq!(tank.owner(), americans);
     assert!(
         sim.trigger_runtime

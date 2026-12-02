@@ -1,8 +1,9 @@
 # Optional Phobos type select for buildings
 
-Build with `--features phobos` to let type select pick buildings that the
-retail ID match refuses, in a game read the Ares way ([Ares](ares.md)), as a
-selected mod that ships `ares.mix` makes it.
+This Phobos feature is not ported yet, so no build has it. Once ported, it will
+let type select pick buildings that the retail ID match refuses, in a game read
+the Ares way ([Ares](ares.md)), as a selected mod that ships `ares.mix` makes
+it.
 
 ```ini
 [General]                       ; rulesmd.ini

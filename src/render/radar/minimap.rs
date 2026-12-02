@@ -35,6 +35,7 @@ use crate::rules::house_colors::HouseColorRamps;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;
 use crate::sim::vision::FogState;
+use crate::sim::world::ControlProjection;
 use std::collections::HashMap;
 
 use super::compose::{RadarCompositor, RadarStore, RadarVisibility};
@@ -49,8 +50,6 @@ use super::helpers::{
 pub use super::helpers::{OverlayClassification, default_minimap_rect};
 use super::helpers::{OverlayPixel, TerrainPixels};
 pub(crate) use super::helpers::{minimap_overlay_datum, overlay_classification};
-#[cfg(test)]
-use super::projection::minimap_screen_point_to_camera_top_left;
 use super::projection::{MinimapPlayfieldProjection, aperture_pixel, generated_primary_copy_frame};
 use super::terrain::NativeRadarTerrainSurface;
 use super::terrain_updates::{
@@ -59,11 +58,11 @@ use super::terrain_updates::{
 #[cfg(test)]
 use super::tracker::RadarTrackerEntry;
 use super::tracker::{
-    RadarProjectionFacts, RetainedRadarTracker, radar_combat_flash_inverts,
+    RadarObjectUpdate, RadarProjectionFacts, RetainedRadarTracker, radar_combat_flash_inverts,
     radar_entity_owner_color, radar_pixel_candidate_eligible,
 };
 use super::viewport::NativeRadarViewportState;
-use super::visibility::build_radar_object_update;
+use super::visibility::{build_radar_object_update, radar_object_update_is_dummy_free};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MinimapCellRadarSource {
@@ -97,6 +96,69 @@ fn playfield_authority_needs_reconcile(
     revision: u64,
 ) -> bool {
     installed != Some(PlayfieldAuthorityStamp { bounds, revision })
+}
+
+#[derive(Default)]
+struct RadarProjectionScratch<'a> {
+    cells: Option<crate::map::resolved_terrain::NativeCellQuery<'a>>,
+}
+
+impl Clone for RadarProjectionScratch<'_> {
+    fn clone(&self) -> Self {
+        // map_with clones its seed per worker; a query's Dummy must stay private.
+        Self::default()
+    }
+}
+
+fn prepare_logic_order_updates<'a>(
+    frame: &impl crate::render::snapshot::SnapshotObjects,
+    logic_order: &[u64],
+    local_owner: Option<InternedId>,
+    fog: &FogState,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    full_visibility: bool,
+    control: &ControlProjection<'_>,
+    rules: Option<&RuleSet>,
+    interner: Option<&crate::sim::intern::StringInterner>,
+    projection: RadarProjectionFacts,
+    playfield_bounds: Option<PlayfieldBounds>,
+    resolved_terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
+) -> Vec<Option<RadarObjectUpdate>> {
+    crate::sim::parallel::map_with(
+        logic_order,
+        RadarProjectionScratch::default(),
+        |scratch, stable_id| {
+            let entity = frame.object(*stable_id)?;
+            if !radar_object_update_is_dummy_free(
+                entity,
+                local_owner,
+                full_visibility,
+                projection,
+                playfield_bounds,
+                resolved_terrain,
+            ) {
+                return None;
+            }
+            let cells = resolved_terrain.map(|terrain| {
+                scratch.cells.get_or_insert_with(|| {
+                    crate::map::resolved_terrain::NativeCellQuery::isolated(terrain)
+                })
+            });
+            Some(build_radar_object_update(
+                entity,
+                local_owner,
+                fog,
+                alliances,
+                full_visibility,
+                control,
+                rules,
+                interner,
+                projection,
+                playfield_bounds,
+                cells.as_deref(),
+            ))
+        },
+    )
 }
 
 /// Minimap renderer — manages terrain image, unit overlay, and viewport rectangle.
@@ -432,11 +494,10 @@ impl MinimapRenderer {
         fog: &FogState,
         alliances: &crate::sim::house_diplomacy::HouseAlliances,
         full_visibility: bool,
-        game_mode_nonzero: bool,
+        control: ControlProjection<'_>,
         rules: Option<&RuleSet>,
         interner: Option<&crate::sim::intern::StringInterner>,
         overlay_grid: Option<&crate::sim::overlay_grid::OverlayGrid>,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         overlay_radar_colors: &HashMap<(u8, u8), [u8; 3]>,
         resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
         beacons: Option<(
@@ -477,7 +538,7 @@ impl MinimapRenderer {
                 native_terrain: &mut self.native_radar_terrain,
                 playfield: self.playfield_bounds,
             },
-            CurrentRadarCellAuthority::new(resolved_terrain, overlay_grid, overlay_registry, rules),
+            CurrentRadarCellAuthority::new(resolved_terrain, overlay_grid, rules),
             self.structural_bridge_radar_color,
             overlay_radar_colors,
             self.radar_terrain_backlog.cells(),
@@ -516,12 +577,11 @@ impl MinimapRenderer {
                 }
                 let update = build_radar_object_update(
                     entity,
-                    houses,
                     local_owner,
                     fog,
                     alliances,
                     full_visibility,
-                    game_mode_nonzero,
+                    &control,
                     rules,
                     interner,
                     projection,
@@ -533,24 +593,39 @@ impl MinimapRenderer {
                 }
             }
         }
-        for &stable_id in logic_order {
+        let prepared = prepare_logic_order_updates(
+            frame,
+            logic_order,
+            local_owner,
+            fog,
+            alliances,
+            full_visibility,
+            &control,
+            rules,
+            interner,
+            projection,
+            self.playfield_bounds,
+            resolved_terrain,
+        );
+        for (&stable_id, prepared) in logic_order.iter().zip(prepared) {
             let Some(entity) = frame.object(stable_id) else {
                 continue;
             };
-            let update = build_radar_object_update(
-                entity,
-                houses,
-                local_owner,
-                fog,
-                alliances,
-                full_visibility,
-                game_mode_nonzero,
-                rules,
-                interner,
-                projection,
-                self.playfield_bounds,
-                cells.as_ref(),
-            );
+            let update = prepared.unwrap_or_else(|| {
+                build_radar_object_update(
+                    entity,
+                    local_owner,
+                    fog,
+                    alliances,
+                    full_visibility,
+                    &control,
+                    rules,
+                    interner,
+                    projection,
+                    self.playfield_bounds,
+                    cells.as_ref(),
+                )
+            });
             if let Some(event) = self.radar_tracker.update_object(update, false) {
                 self.create_enemy_sensed_event(event, sim_tick, rules);
             }
@@ -585,7 +660,7 @@ impl MinimapRenderer {
                 fog,
                 alliances,
                 full_visibility,
-                game_mode_nonzero,
+                &control,
                 rules,
                 interner,
                 pixel_cell,
@@ -836,6 +911,18 @@ impl MinimapRenderer {
         self.radar_events.remember_event_cell(cell);
     }
 
+    /// The newest live attack event's cell ([`ClientRadarEvents::newest_attack_cell`]).
+    #[cfg_attr(
+        not(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        )),
+        expect(dead_code, reason = "only the touch HUD reads it")
+    )]
+    pub(crate) fn newest_attack_cell(&self) -> Option<(u16, u16)> {
+        self.radar_events.newest_attack_cell()
+    }
+
     /// Spacebar review of the eight most recent accepted event cells.
     pub(crate) fn cycle_radar_event(
         &mut self,
@@ -939,14 +1026,6 @@ fn install_base_picture(
     }
     compositor.set_visibility(device, queue, RadarVisibility::Revealed);
     compositor.set_stores(device, queue, &[]);
-}
-
-#[cfg(test)]
-fn minimap_entity_in_playfield(
-    playfield_authority_configured: bool,
-    entity: &crate::sim::game_entity::GameEntity,
-) -> bool {
-    !playfield_authority_configured || entity.in_playfield()
 }
 
 /// Create a 2x2 solid white texture for drawing lines and rectangles.

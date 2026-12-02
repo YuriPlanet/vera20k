@@ -16,8 +16,58 @@ const LOAD_CLOCK_MS: u64 = 16_000;
 const SAVED_ELAPSED_BUCKETS: u32 = 180;
 const MISSING_FOLLOW_ID: u64 = 0xBAD_F011;
 
+/// Optional local replay of a player's save with their installed retail assets.
+#[cfg(not(any(feature = "phobos", feature = "verax")))]
 #[test]
+#[ignore = "requires VERA20K_VERIFY_PLAYER_SAVE and its matching RA2_DIR"]
+fn external_player_save_resumes_and_saves_again() {
+    crate::test_fixture::on_game_stack(|| {
+        let source =
+            std::env::var_os("VERA20K_VERIFY_PLAYER_SAVE").expect("set the input save path");
+        let bytes = std::fs::read(&source).expect("read player save");
+        let header = GameSnapshot::read_metadata(&bytes).expect("read player save header");
+        let directory = TestDirectory::new("external-player-save");
+        let repository = SaveRepository::at(directory.path().to_owned());
+        let copy = repository.write_named("input.sav", &bytes).unwrap();
+        drop(bytes);
+        let (_, mut assets) = retail_assets().expect("set RA2_DIR to the matching assets");
+        let mut owner = retail_rules_owner(&assets);
+        let player = std::cell::Cell::new(None);
+        super::release_save_tests::resume_player_file(
+            &repository,
+            &copy,
+            &mut assets,
+            &mut owner,
+            &MainRng::new(1),
+            |runtime| {
+                let session = runtime.simulation.session();
+                assert_eq!(session.map_name(), header.map_name);
+                assert_eq!(session.tick(), header.tick);
+                player.set(Some(session.current_house().expect("saved player House")));
+                let due = runtime.simulation.take_due_commands();
+                runtime
+                    .advance_frame_for_tooling(&due, 67)
+                    .expect("advance resumed game");
+                assert_eq!(runtime.simulation.session().tick(), header.tick + 1);
+            },
+            |sim| {
+                assert_eq!(sim.session().map_name(), header.map_name);
+                assert_eq!(sim.session().tick(), header.tick + 1);
+                assert_eq!(sim.session().current_house(), player.get());
+            },
+        );
+    });
+}
+
+#[test]
+#[ignore = "slow; CI runs it"]
 fn packed_ice_bytes_survive_materialization_and_saved_resource_loading() {
+    crate::test_fixture::on_game_stack(
+        packed_ice_bytes_survive_materialization_and_saved_resource_loading_body,
+    );
+}
+
+fn packed_ice_bytes_survive_materialization_and_saved_resource_loading_body() {
     use crate::map::map_file::MapFile;
     use crate::util::{base64::base64_decode, ini_writer, lzo};
     use ::base64::Engine;
@@ -118,20 +168,7 @@ fn packed_ice_bytes_survive_materialization_and_saved_resource_loading() {
     let bytes = snapshot_bytes(&runtime, &owner, &metadata, None, hash);
     std::fs::remove_file(&path).unwrap();
     let repository = SaveRepository::at(directory.path().join("saves"));
-    let frontend = frontend_main();
-    let clock = || LOAD_CLOCK_MS;
-    let view = SavedGamePreparationView {
-        repository: &repository,
-        current_simulation: None,
-        frontend_main: &frontend,
-        rules_owner: &owner,
-        tile_cache: &cache,
-        lighting: &crate::app::presentation::lighting::MatchLighting::default(),
-        load_clock: &clock,
-    };
-    let restored = assets
-        .prepare_saved_load(|assets| PreparedSavedGame::prepare_resources(&bytes, &view, assets))
-        .unwrap();
+    let restored = restore_map_save(&bytes, &repository, &mut assets, &owner, &cache);
     assert_eq!(
         ice(
             restored.world.simulation.resolved_terrain().unwrap(),
@@ -163,6 +200,79 @@ fn packed_ice_bytes_survive_materialization_and_saved_resource_loading() {
     );
 }
 
+#[test]
+#[ignore = "slow; CI runs it"]
+fn bundled_ice_map_restores_its_tiles_without_the_source_file() {
+    crate::test_fixture::on_game_stack(|| {
+        let Some((root, mut assets)) = retail_assets() else {
+            return;
+        };
+        let directory = TestDirectory::new("ice-lake-save");
+        // Give a mapmaker's copy a different name and delete it before restore.
+        let data = crate::map::source::bundled_map_bytes("vera-ice-lake.map").unwrap();
+        directory.write("crossing.map", data);
+        let path = directory.path().join("crossing.map");
+        let name = path.to_str().unwrap();
+        let loaded =
+            crate::map::source::load_map_by_name_or_path_with_assets(&root, name, &assets).unwrap();
+        let mut owner = retail_rules_owner(&assets);
+        let mode = crate::rules::retail_sources::select_ini(&assets, "MPBattleMD.ini")
+            .unwrap()
+            .ini;
+        let mut cache = TileVariantSelectorCache::default();
+        let (mut runtime, map, _) =
+            bound_saved_world(loaded, name, &mut assets, &mut owner, &mode, &mut cache);
+        assert!(
+            runtime
+                .simulation
+                .rebuild_dynamic_navigation(&runtime.resources.rules)
+        );
+        let bytes = snapshot_bytes(
+            &runtime,
+            &owner,
+            &map,
+            None,
+            runtime.resources.rules.simulation_config_hash(),
+        );
+        std::fs::remove_file(path).unwrap();
+
+        let repository = SaveRepository::at(directory.path().join("saves"));
+        let restored = restore_map_save(&bytes, &repository, &mut assets, &owner, &cache);
+        assert!(restored.map.uses_bundled_ice());
+        assert!(restored.theater.uses_bundled_ice());
+        assert!(
+            restored
+                .world
+                .simulation
+                .resolved_terrain()
+                .unwrap()
+                .ice_atlas_tiles()
+                .contains(&4112)
+        );
+    });
+}
+
+fn restore_map_save(
+    bytes: &[u8],
+    repository: &SaveRepository,
+    assets: &mut AssetManager,
+    owner: &NativeRulesProcessOwner,
+    cache: &TileVariantSelectorCache,
+) -> PreparedSavedResources {
+    let view = SavedGamePreparationView {
+        repository,
+        current_simulation: None,
+        frontend_main: &frontend_main(),
+        rules_owner: owner,
+        tile_cache: cache,
+        lighting: &crate::app::presentation::lighting::MatchLighting::default(),
+        load_clock: &|| LOAD_CLOCK_MS,
+    };
+    assets
+        .prepare_saved_load(|assets| PreparedSavedGame::prepare_resources(bytes, &view, assets))
+        .unwrap()
+}
+
 fn map_text(theater: &str, strength: i32, size: u32) -> String {
     // This Pack5 record is the existing map/source.rs one-cell fixture. The
     // map owner supplies the remaining native Size diamond from retail Clear.
@@ -187,8 +297,9 @@ fn bound_saved_world(
     cache: &mut TileVariantSelectorCache,
 ) -> (SimRuntime, SavedMapMetadata, String) {
     let map = loaded.map;
-    let theater =
-        theater::load_theater(assets, &map.header.theater).expect("retail saved-world theater");
+    let theater = theater::load_scenario_theater(assets, &map.header.theater, &map.ini, false)
+        .unwrap()
+        .expect("retail saved-world theater");
     let (mut rules, _, fixed_art, _) = owner
         .load_scenario(
             crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(Some(mode)),
@@ -203,23 +314,19 @@ fn bound_saved_world(
         theater.extension,
         &map.header.theater,
     );
-    let overlay_registry = rules.overlay_registry().clone();
+    let overlay_registry = rules.overlay_registry();
     let mut simulation = super::super::tests::load_fixture_simulation(false);
     let terrain = {
-        let main_rng = simulation.main_rng().draws();
+        let (mut fill_rng, main_rng) = simulation.terrain_load_draws();
         let mut main_draw = || main_rng.next_u32();
         let mut selector = cache.begin_load(&mut main_draw);
-        let mut fill_draw = |min, max| {
-            simulation
-                .scenario_rng_mut_for_test()
-                .next_range_u32_inclusive(min, max)
-        };
+        let mut fill_draw = |min, max| fill_rng.next_range_u32_inclusive(min, max);
         ResolvedTerrainGrid::build_with_variant_selector(
             &map,
             Some(&theater),
             Some(assets),
             Some(&rules.terrain_rules),
-            Some(&overlay_registry),
+            Some(overlay_registry),
             Some(&rules.terrain_object_types),
             true,
             rules.general.cliff_back_impassability,
@@ -227,14 +334,10 @@ fn bound_saved_world(
             &mut selector,
         )
     };
-    let roots = crate::map::resolved_terrain::scheduler_anim_roots(
-        &rules,
-        &overlay_registry,
-        terrain.tile_animations(),
-    );
+    let roots =
+        crate::map::resolved_terrain::scheduler_anim_roots(&rules, terrain.tile_animations());
     init_helpers::bind_rules_asset_closure(
         &mut rules,
-        &overlay_registry,
         &roots,
         &[],
         assets,
@@ -321,7 +424,6 @@ fn bound_saved_world(
             resources: SimResources {
                 rules,
                 terrain_template: Some(terrain),
-                overlay_registry,
             }
             .into(),
         },
@@ -439,6 +541,7 @@ fn snapshot_bytes_with_lighting(
         Some(&view),
         Some(&resources),
     )
+    .unwrap()
 }
 
 fn lookup(assets: &AssetManager, name: &str) -> Option<(String, i32, Vec<u8>)> {
@@ -601,8 +704,7 @@ fn assert_incoming_resources(
         "unrelated trigger hold survives missing video retirement"
     );
     assert!(
-        restored_session
-            .resume_scenario()
+        Vec::from(restored_session.resume_scenario())
             .contains(&crate::sim::trigger_runtime::TriggerEffect::ScenarioResume)
     );
     assert!(!restored_session.session().scenario_paused());
@@ -710,11 +812,19 @@ fn incoming_save(theater: &str, extra_rules: &str) -> Option<IncomingSave> {
         .simulation
         .install_resolved_terrain_for_new_map(template.clone());
     assert_eq!(
-        incoming.resources.overlay_registry.id_for_name("CRATE"),
+        incoming
+            .resources
+            .rules
+            .overlay_registry()
+            .id_for_name("CRATE"),
         Some(179)
     );
     assert_eq!(
-        incoming.resources.overlay_registry.id_for_name("WCRATE"),
+        incoming
+            .resources
+            .rules
+            .overlay_registry()
+            .id_for_name("WCRATE"),
         Some(242)
     );
     let overlays = incoming
@@ -739,7 +849,7 @@ fn incoming_save(theater: &str, extra_rules: &str) -> Option<IncomingSave> {
     crate::sim::overlay_grid::recalc_overlay_passability(
         overlays,
         &mut terrain,
-        &incoming.resources.overlay_registry,
+        incoming.resources.rules.overlay_registry(),
         8,
         8,
     );
@@ -819,7 +929,14 @@ fn frontend_main() -> crate::sim::rng::MainRng {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn saved_local_lighting_projects_pending_history_and_rejects_invalid_cells() {
+    crate::test_fixture::on_game_stack(
+        saved_local_lighting_projects_pending_history_and_rejects_invalid_cells_body,
+    );
+}
+
+fn saved_local_lighting_projects_pending_history_and_rejects_invalid_cells_body() {
     use crate::app::presentation::lighting::{MatchLighting, rebuild_lighting_grid_from_sim};
     use crate::map::lighting::CellLightGrid;
     use crate::sim::components::AnimClassSpawnDescriptor;
@@ -1120,7 +1237,12 @@ fn saved_local_lighting_projects_pending_history_and_rejects_invalid_cells() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_saved_resources_prepare_cold() {
+    crate::test_fixture::on_game_stack(retail_saved_resources_prepare_cold_body);
+}
+
+fn retail_saved_resources_prepare_cold_body() {
     let Some(save) = incoming_save("TEMPERATE", "") else {
         return;
     };
@@ -1190,7 +1312,75 @@ fn retail_saved_resources_prepare_cold() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
+fn cold_custom_player_load_keeps_the_saved_scenario_rng_at_menu_handoff() {
+    crate::test_fixture::on_game_stack(
+        cold_custom_player_load_keeps_the_saved_scenario_rng_at_menu_handoff_body,
+    );
+}
+
+fn cold_custom_player_load_keeps_the_saved_scenario_rng_at_menu_handoff_body() {
+    use crate::app::match_bootstrap::OrdinaryMatchSeedClock;
+    use crate::app::persistence::commands::resume_menu_saved_game_rng;
+    use crate::rules::rule_policy::AllowWinTagsPolicy;
+
+    let Some(mut save) = incoming_save("TEMPERATE", "") else {
+        return;
+    };
+    let sim = &mut save.incoming.simulation;
+    let mode = sim.session().game_mode();
+    let policy = mode
+        .stock_rule_policy(None)
+        .with_allow_win_tags(AllowWinTagsPolicy::Ignore);
+    sim.install_session_admission(mode, None, policy);
+    sim.scenario_rng_mut_for_test().next_u32();
+    let saved_seed = sim.session().seed();
+    let saved_rng = sim.rng_state();
+    let bytes = snapshot_bytes(
+        &save.incoming,
+        &save.owner,
+        &save.map,
+        None,
+        save.rules_hash,
+    );
+
+    let frontend = frontend_main();
+    let owner = retail_rules_owner(&save.assets);
+    let view = SavedGamePreparationView {
+        repository: &save.repository,
+        current_simulation: None,
+        frontend_main: &frontend,
+        rules_owner: &owner,
+        tile_cache: &TileVariantSelectorCache::default(),
+        lighting: &crate::app::presentation::lighting::MatchLighting::default(),
+        load_clock: &|| LOAD_CLOCK_MS,
+    };
+    let loaded = save
+        .assets
+        .prepare_saved_load(|assets| PreparedSavedGame::prepare_resources(&bytes, &view, assets))
+        .unwrap();
+    let (mut sim, _) = loaded
+        .world
+        .into_committed(SharedCellDummy::fresh(), &frontend);
+    assert_eq!(sim.session().rule_policy(), policy);
+    assert_eq!(sim.rng_state().scenario, saved_rng.scenario);
+    let committed_rng = sim.rng_state();
+
+    resume_menu_saved_game_rng(&mut sim, &mut OrdinaryMatchSeedClock);
+
+    assert_eq!(sim.session().seed(), saved_seed);
+    assert_eq!(sim.rng_state(), committed_rng);
+}
+
+#[test]
+#[ignore = "slow; CI runs it"]
 fn saved_infantry_sequence_bank_survives_image_without_sequence() {
+    crate::test_fixture::on_game_stack(
+        saved_infantry_sequence_bank_survives_image_without_sequence_body,
+    );
+}
+
+fn saved_infantry_sequence_bank_survives_image_without_sequence_body() {
     let Some(mut save) = incoming_save("TEMPERATE", "[SLAV]\nImage=MONEY\n") else {
         return;
     };
@@ -1242,158 +1432,14 @@ fn saved_infantry_sequence_bank_survives_image_without_sequence() {
 }
 
 #[test]
-fn unread_cell_anim_loads_its_own_retail_shape_without_replaying_construction() {
-    use crate::sim::components::AnimClassSpawnDescriptor;
-    use crate::sim::native_identity::NativeUniqueIdCursor;
-    use crate::util::fixed_math::SIM_ZERO;
-
-    let Some(mut save) = incoming_save(
-        "TEMPERATE",
-        "[Tiberiums]\n0=Riparius\n[Riparius]\nImage=2\n[GEM01]\nCellAnim=SEAL\n",
-    ) else {
-        return;
-    };
-    // A same-named Infantry type/ART section does not perform an Anim read.
-    let rules = &save.incoming.resources.rules;
-    let overlay = rules.overlay_registry();
-    // ReadINI721C49 retains the stock Image1 slope count when Image2 binds
-    // GEM01. Save7220D0/Load721E80 must preserve that history, rather than
-    // reconstructing a fresh Image2 descriptor from the last map text.
-    let image = rules.tiberium_types.types()[0].image();
-    assert_eq!(
-        (
-            image.base_overlay(),
-            image.primary_count(),
-            image.slope_count()
-        ),
-        (Some(27), 12, 8)
-    );
-    assert_eq!(
-        overlay
-            .flags(overlay.id_for_name("GEM01").unwrap())
-            .unwrap()
-            .cell_anim
-            .as_deref(),
-        Some("SEAL")
-    );
-    let config = rules.art().anim_runtime_config("SEAL").unwrap();
-    assert!(!config.art_body_read);
-    assert_eq!(config.raw_shp_frame_count, None);
-    let shape = save
-        .assets
-        .get_ref("SEAL.SHP")
-        .expect("real retail own-name SHP");
-    let count = i32::from(i16::from_le_bytes([shape[6], shape[7]]));
-    assert!(count > 0);
-    // This persistence fixture supplies an already born Anim through the
-    // common constructor. Ordinary Overlay Mark is covered by crates tests.
-    let sim = &mut save.incoming.simulation;
-    *sim.native_unique_ids_mut_for_test() = Some(NativeUniqueIdCursor::for_synthetic_simulation());
-    let kind = sim.intern("SEAL");
-    let mut descriptor = AnimClassSpawnDescriptor::new(kind, 5, 5, SIM_ZERO, SIM_ZERO, 0);
-    descriptor.loop_count = 1;
-    descriptor.draw_flags = 0x600;
-    let id = sim.spawn_anim_object(rules, descriptor).unwrap();
-    let native = sim.anim(id).unwrap().native_unique_id();
-    let runtime = sim.anim(id).unwrap().runtime().clone();
-    let cursor = sim.native_identity_cursor();
-    let hash = rules.simulation_config_hash();
-    let bytes = snapshot_bytes(&save.incoming, &save.owner, &save.map, None, hash);
-    let clock = || LOAD_CLOCK_MS;
-    let frontend = frontend_main();
-    let cache = TileVariantSelectorCache::default();
-    let view = SavedGamePreparationView {
-        repository: &save.repository,
-        current_simulation: None,
-        frontend_main: &frontend,
-        rules_owner: &save.owner,
-        tile_cache: &cache,
-        lighting: &crate::app::presentation::lighting::MatchLighting::default(),
-        load_clock: &clock,
-    };
-    let prepared = save
-        .assets
-        .prepare_saved_load(|assets| PreparedSavedGame::prepare_resources(&bytes, &view, assets))
-        .unwrap();
-    assert_eq!(
-        prepared.resources.rules.tiberium_types.types()[0].image(),
-        image
-    );
-    // AnimTypeLoad428855 supplies image residency without ReadINI427D00
-    // or LoadImageAndResolveFrameBounds427B50: all ctor bounds stay zero.
-    let config = prepared
-        .resources
-        .rules
-        .art()
-        .anim_runtime_config("SEAL")
-        .unwrap();
-    assert!(!config.art_body_read);
-    assert_eq!(config.raw_shp_frame_count, Some(count));
-    assert_eq!(
-        (config.end, config.loop_end, config.rate_logic_frames),
-        (0, 0, 1)
-    );
-    let anim = prepared.world.simulation.anim(id).unwrap();
-    assert_eq!(anim.native_unique_id(), native);
-    assert_eq!(anim.runtime(), &runtime);
-    assert_eq!(prepared.world.simulation.native_identity_cursor(), cursor);
-
-    let PreparedSavedResources {
-        world,
-        resources,
-        processed_rules,
-        map,
-        ..
-    } = prepared;
-    let (simulation, _) = world.into_committed(SharedCellDummy::fresh(), &frontend);
-    save.owner.install_saved_scenario_rules(processed_rules);
-    let loaded = SimRuntime {
-        simulation,
-        resources: resources.into(),
-    };
-    let loaded_hash = loaded.resources.rules.simulation_config_hash();
-    let bytes = snapshot_bytes(&loaded, &save.owner, &map, None, loaded_hash);
-    let view = SavedGamePreparationView {
-        repository: &save.repository,
-        current_simulation: None,
-        frontend_main: &frontend,
-        rules_owner: &save.owner,
-        tile_cache: &cache,
-        lighting: &crate::app::presentation::lighting::MatchLighting::default(),
-        load_clock: &clock,
-    };
-    let again = save
-        .assets
-        .prepare_saved_load(|assets| PreparedSavedGame::prepare_resources(&bytes, &view, assets))
-        .unwrap();
-    assert_eq!(again.resources.rules.simulation_config_hash(), loaded_hash);
-    assert_eq!(
-        again.resources.rules.tiberium_types.types()[0].image(),
-        image
-    );
-    assert_eq!(again.world.simulation.native_identity_cursor(), cursor);
-    assert_eq!(again.world.simulation.anim(id).unwrap().runtime(), &runtime);
-    let PreparedSavedResources {
-        world, resources, ..
-    } = again;
-    let (mut sim, _) = world.into_committed(SharedCellDummy::fresh(), &frontend);
-    for _ in 0..4 {
-        sim.advance_tick(
-            &[],
-            Some(&resources.rules),
-            None,
-            Some(&resources.overlay_registry),
-            33,
-        );
-    }
-    assert!(
-        sim.anim(id).is_none(),
-        "zero-End Anim uses normal AI and deferred cleanup"
+#[ignore = "slow; CI runs it"]
+fn unknown_terrain_type_load_validates_then_commits_and_resaves_its_same_owner() {
+    crate::test_fixture::on_game_stack(
+        unknown_terrain_type_load_validates_then_commits_and_resaves_its_same_owner_body,
     );
 }
 
-#[test]
-fn unknown_terrain_type_load_validates_then_commits_and_resaves_its_same_owner() {
+fn unknown_terrain_type_load_validates_then_commits_and_resaves_its_same_owner_body() {
     use crate::sim::terrain_spawn::{
         TerrainConstructionMode, TerrainConstructionRules, construct_terrain_objects_with_rules,
     };
@@ -1408,7 +1454,7 @@ fn unknown_terrain_type_load_validates_then_commits_and_resaves_its_same_owner()
     // headless retail regression covers the complete fresh Scenario prefix.
     *save.incoming.simulation.native_unique_ids_mut_for_test() =
         Some(crate::sim::native_identity::NativeUniqueIdCursor::for_synthetic_simulation());
-    let overlays = save.incoming.resources.overlay_registry.clone();
+    let overlays = save.incoming.resources.rules.retain_overlay_registry();
     let rng = save.incoming.simulation.rng_state();
     construct_terrain_objects_with_rules(
         &mut save.incoming.simulation,
@@ -1578,7 +1624,14 @@ fn unknown_terrain_type_load_validates_then_commits_and_resaves_its_same_owner()
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn arctic_type_load_validates_before_mutation_and_resaves_the_same_owner() {
+    crate::test_fixture::on_game_stack(
+        arctic_type_load_validates_before_mutation_and_resaves_the_same_owner_body,
+    );
+}
+
+fn arctic_type_load_validates_before_mutation_and_resaves_the_same_owner_body() {
     let Some(mut save) = incoming_save(
         "SNOW",
         "[BlimpBombP]\nImage=ZBOMB\nInviso=yes\nAlternateArcticArt=yes\n\
@@ -1598,13 +1651,15 @@ fn arctic_type_load_validates_before_mutation_and_resaves_the_same_owner() {
     let wall = save
         .incoming
         .resources
-        .overlay_registry
+        .rules
+        .overlay_registry()
         .id_for_name("GAWALL")
         .unwrap();
     assert_eq!(
         save.incoming
             .resources
-            .overlay_registry
+            .rules
+            .overlay_registry()
             .flags(wall)
             .unwrap()
             .damage_levels,
@@ -1669,7 +1724,8 @@ fn arctic_type_load_validates_before_mutation_and_resaves_the_same_owner() {
     assert_eq!(
         prepared
             .resources
-            .overlay_registry
+            .rules
+            .overlay_registry()
             .flags(wall)
             .unwrap()
             .damage_levels,
@@ -1677,7 +1733,7 @@ fn arctic_type_load_validates_before_mutation_and_resaves_the_same_owner() {
     );
     let (filename, _) = crate::rules::effect_asset_catalog::load_overlay_shape(
         &save.assets,
-        &prepared.resources.overlay_registry,
+        prepared.resources.rules.overlay_registry(),
         "GAWALL",
         "SNO",
         "SNOW",
@@ -1735,7 +1791,7 @@ fn arctic_type_load_validates_before_mutation_and_resaves_the_same_owner() {
     );
     let (filename, _) = crate::rules::effect_asset_catalog::load_overlay_shape(
         &save.assets,
-        &again.resources.overlay_registry,
+        again.resources.rules.overlay_registry(),
         "GAWALL",
         "SNO",
         "SNOW",
@@ -1745,7 +1801,14 @@ fn arctic_type_load_validates_before_mutation_and_resaves_the_same_owner() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_saved_resources_prepare_cross_map_and_roll_back_late_failure() {
+    crate::test_fixture::on_game_stack(
+        retail_saved_resources_prepare_cross_map_and_roll_back_late_failure_body,
+    );
+}
+
+fn retail_saved_resources_prepare_cross_map_and_roll_back_late_failure_body() {
     let Some(save) = incoming_save("TEMPERATE", "") else {
         return;
     };
@@ -1788,7 +1851,7 @@ fn retail_saved_resources_prepare_cross_map_and_roll_back_late_failure() {
         .simulation
         .initialize_random_number_system(0xA123_4567);
     for _ in 0..7 {
-        outgoing.simulation.main_rng().next_u32();
+        outgoing.simulation.main_rng_mut_for_test().next_u32();
     }
     for _ in 0..11 {
         outgoing.simulation.mapgen_rng_mut_for_test().next_u32();

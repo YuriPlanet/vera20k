@@ -42,7 +42,6 @@ use crate::sim::world::{FrameEffects, Simulation};
 ///   ([`Simulation::emp_cannon_detonate_self`]; nothing without a weapon).
 ///
 /// Always activates.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn launch(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -51,11 +50,11 @@ pub(super) fn launch(
     sw: &SuperWeaponType,
     cell: (u16, u16),
     overlays: Option<&OverlayTypeRegistry>,
-    effects: FrameEffects<'_>,
+    effects: &mut FrameEffects<'_>,
 ) -> bool {
     let Some(emp) = rules
         .super_weapon_metadata(&sw.id)
-        .map(|metadata| metadata.launch().emp_pulse().clone())
+        .map(|metadata| metadata.launch().emp_pulse())
     else {
         return true;
     };
@@ -66,6 +65,7 @@ pub(super) fn launch(
     let ignore_range = emp.linked || emp.target_self;
     let target = (i32::from(cell.0), i32::from(cell.1));
     let super_target = sim
+        .map
         .resolved_terrain
         .as_ref()
         .and_then(|terrain| terrain.cell(cell.0, cell.1))
@@ -73,6 +73,8 @@ pub(super) fn launch(
     let firing_type = rules
         .super_weapon_index(&sw.id)
         .map_or(-1, |index| index as i32);
+    // A copy, as the launch began: a cannon that fires at itself detonates
+    // through the whole simulation, which can destroy listed buildings.
     let buildings = sim
         .houses
         .get(&owner)
@@ -84,7 +86,19 @@ pub(super) fn launch(
             break;
         }
         // The walk asks each building as it reaches it.
-        let Some(site) = super::targeting::launch_site(sim, rules, owner, sw, id) else {
+        let Some(site) = super::targeting::launch_site(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.power_states,
+            &sim.super_weapons,
+            rules,
+            owner,
+            sw,
+            id,
+        ) else {
             continue;
         };
         let eligible = if ignore_range {
@@ -112,7 +126,16 @@ pub(super) fn launch(
                 .mission_leaf
                 .set_building_firing_super_weapon(firing_type);
         }
-        crate::sim::world::queue_and_commence(sim, id, MissionType::Missile, rules);
+        crate::sim::world::queue_and_commence(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            id,
+            MissionType::Missile,
+            rules,
+        );
     }
     true
 }

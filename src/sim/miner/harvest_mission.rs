@@ -28,7 +28,7 @@ pub(crate) fn mission_harvest(
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
     id: u64,
-    frame_effects: FrameEffects<'_>,
+    frame_effects: &mut FrameEffects<'_>,
 ) -> Result<Option<i32>, TiberiumImageError> {
     let Some(entity) = sim.substrate.entities.get(id) else {
         return Ok(None);
@@ -38,7 +38,7 @@ pub(crate) fn mission_harvest(
     }
     // The slave-master arm precedes the real-harvester gate in original
     //73E5E9..73E62F. A Slave Miner component is only an order marker.
-    let slave_master = entity.slave_manager.is_some()
+    let slave_master = entity.slave_manager().is_some()
         && sim
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| object.resource_destination && object.resource_gatherer);
@@ -55,7 +55,7 @@ pub(crate) fn mission_harvest(
     if !entity.is_harvester() {
         return Ok(Some(450));
     }
-    let Some(mut snap) = build_miner_snapshot(sim, id) else {
+    let Some(mut snap) = build_miner_snapshot(&sim.substrate.entities, id) else {
         return Ok(None);
     };
     let result = harvest_mission_step(sim, rules, overlay_registry, &mut snap, frame_effects);
@@ -72,7 +72,7 @@ fn harvest_mission_step(
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
     snap: &mut MinerSnapshot,
-    frame_effects: FrameEffects<'_>,
+    frame_effects: &mut FrameEffects<'_>,
 ) -> Result<(), TiberiumImageError> {
     // Cursor sanity (debug-only, never hashed): the working cursor must have
     // decoded from the entity's handler state — pins the cursor round-trip the

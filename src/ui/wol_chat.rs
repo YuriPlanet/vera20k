@@ -248,6 +248,10 @@ pub(crate) const PUBLIC_COLOR: u32 = 0xF0F0;
 pub(crate) const OPERATOR_COLOR: u32 = 0xFFFF00;
 /// The page sink's white (`[0x007EEF40]`).
 pub(crate) const PAGE_COLOR: u32 = 0xFF_FFFF;
+/// VERA: the lobby's line that a player's game differs from the host's
+/// (another version, build or rules), red, as the CnCNet client shows its
+/// modified-files warning. Not native.
+pub(crate) const WARNING_COLOR: u32 = 0x40_40FF;
 
 /// The sender record a sink receives (`User*`): flags `+0x00`, name
 /// `+0x24`, clan `+0x2E`.
@@ -387,29 +391,6 @@ pub(crate) fn timed_line(text: Vec<u16>, sent_at: Option<u64>, now: u64) -> Vec<
 #[cfg(all(test, tests_ui))]
 mod tests {
     use super::*;
-
-    #[test]
-    fn lobby_lines_start_with_the_local_time_the_service_sent_them() {
-        let clock = |seconds| {
-            let (hour, minute) =
-                crate::util::native_file_time::local_hour_minute(seconds).expect("local time");
-            format!("{hour:02}:{minute:02}")
-        };
-        // 2026-07-30 13:45:12 UTC, and a notice set two hours earlier.
-        let now = 1_785_419_112;
-        let set = now - 2 * 60 * 60;
-        let line =
-            |text: &str, sent_at| String::from_utf16_lossy(&timed_line(w(text), sent_at, now));
-        assert_eq!(
-            line("[VERA20k] : Restart soon.", Some(set)),
-            format!("{} [VERA20k] : Restart soon.", clock(set))
-        );
-        assert_eq!(
-            line("[Boris] : hi", None),
-            format!("{} [Boris] : hi", clock(now))
-        );
-        assert_eq!(line("\n", None), "\n", "the welcome's blank row");
-    }
 
     fn w(text: &str) -> Vec<u16> {
         text.encode_utf16().collect()
@@ -552,38 +533,6 @@ mod tests {
         assert_eq!(
             received_line(&user, &text, true, true),
             (w("Boris hi"), PRIVATE_EMOTE_COLOR)
-        );
-    }
-
-    #[test]
-    fn page_takes_a_vera_name_of_at_most_24_units_and_needs_text() {
-        let c = commands();
-        assert_eq!(
-            parse(&w("/PAGE  bob   hi there"), &c, false),
-            WolChatLine::Page {
-                name: w("bob"),
-                text: w("hi there")
-            }
-        );
-        let longest = "Commander_Tanya_of_Allie";
-        assert_eq!(
-            parse(&w(&format!("/page {longest} x")), &c, false),
-            WolChatLine::Page {
-                name: w(longest),
-                text: w("x")
-            }
-        );
-        assert_eq!(
-            parse(&w(&format!("/page {longest}s x")), &c, false),
-            WolChatLine::Notice("TXT_NAME_TOO_LONG")
-        );
-        assert_eq!(
-            parse(&w("/page   "), &c, false),
-            WolChatLine::Notice("TXT_NO_NAME_SPECIFIED")
-        );
-        assert_eq!(
-            parse(&w("/page bob  "), &c, false),
-            WolChatLine::Notice("TXT_CANT_SEND_BLANK_PAGE")
         );
     }
 

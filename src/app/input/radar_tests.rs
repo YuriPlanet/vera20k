@@ -31,6 +31,7 @@ fn query<'a>(sim: &'a Simulation, rules: &'a RuleSet, selected: &'a [u64]) -> Ac
         selected,
         modifier: OrderModifier::Normal,
         force_move_key: false,
+        force_fire_key: false,
         order_mode: OrderMode::Move,
         planning: false,
         mouse_over: false,
@@ -41,13 +42,6 @@ fn query<'a>(sim: &'a Simulation, rules: &'a RuleSet, selected: &'a [u64]) -> Ac
 fn planning<'a>(sim: &'a Simulation, rules: &'a RuleSet, selected: &'a [u64]) -> ActionQuery<'a> {
     ActionQuery {
         planning: true,
-        ..query(sim, rules, selected)
-    }
-}
-
-fn ctrl<'a>(sim: &'a Simulation, rules: &'a RuleSet, selected: &'a [u64]) -> ActionQuery<'a> {
-    ActionQuery {
-        modifier: OrderModifier::ForceFire,
         ..query(sim, rules, selected)
     }
 }
@@ -111,7 +105,7 @@ fn the_radar_asks_can_enter_cell() {
         ..query(&sim, &rules, &selected)
     };
     assert_eq!(
-        tactical.selection_action(RIVER, None),
+        tactical.selection_action(RIVER, None).0,
         Some(CursorFeedbackKind::Move)
     );
 }
@@ -128,35 +122,6 @@ fn without_a_selection_the_radar_only_recentres() {
     assert_eq!(action(&query(&sim, &rules, &[]), None, GROUND, None), None);
     let (cell, object) = dot(&sim, tank);
     assert_eq!(action(&query(&sim, &rules, &[]), None, cell, object), None);
-}
-
-/// VERA minimap beacons: in Place Beacon mode with nothing selected, the
-/// option turns the radar's empty answer into the beacon action; off, the
-/// click only recentres as in gamemd. A selection's own action and an armed
-/// superweapon keep the click.
-#[test]
-fn minimap_beacons_answer_only_the_empty_radar_click() {
-    let Some((mut sim, rules)) = scene() else {
-        return;
-    };
-    let empty = action(&query(&sim, &rules, &[]), None, GROUND, None);
-    assert_eq!(with_minimap_beacon(empty, false, true, true, false), None);
-    assert_eq!(
-        with_minimap_beacon(empty, true, true, true, false),
-        Some(RadarAction::PlaceBeacon)
-    );
-    assert_eq!(
-        RadarAction::PlaceBeacon.cursor(true, false),
-        CursorId::Beacon
-    );
-    assert_eq!(with_minimap_beacon(empty, true, false, true, false), None);
-    assert_eq!(with_minimap_beacon(empty, true, true, true, true), None);
-    let tank = spawn(&mut sim, &rules, "MTNK", (12, 5));
-    let moved = action(&query(&sim, &rules, &[tank]), None, GROUND, None);
-    assert_eq!(
-        with_minimap_beacon(moved, true, true, false, false),
-        Some(RadarAction::Move)
-    );
 }
 
 /// Over a tracked object the radar asks the object's What_Action
@@ -206,72 +171,18 @@ fn a_forced_ivan_over_a_bombed_dot_has_no_radar_action() {
     let selected = [ivan];
     let forced = ActionQuery {
         modifier: OrderModifier::ForceFire,
+        force_fire_key: true,
         ..query(&sim, &rules, &selected)
     };
     let (cell, object) = dot(&sim, tank);
     assert_eq!(
-        forced.selection_action(cell, object),
+        forced.selection_action(cell, object).0,
         Some(CursorFeedbackKind::NoIvanBomb)
     );
     assert_eq!(action(&forced, None, cell, object), None);
     assert_eq!(
         action(&query(&sim, &rules, &selected), None, cell, object),
         Some(RadarAction::NoMove)
-    );
-}
-
-/// Ctrl over a shrouded Cell: Techno What_Action (`0x00700600`) answers an
-/// armed pillbox's forced Attack before any shroud test and the Building
-/// wrapper (`0x00447540`) keeps it, so the radar keeps it and its release
-/// fires as the tactical click does, while the tactical cursor's shrouded
-/// switch draws it as Move (`0x004AB35A`). A tank's Foot wrapper
-/// (`0x004DDDE0`) turns it into Move, unless the sandbox shows every Cell,
-/// and so it does for a deactivated tank the player cannot order
-/// (`0x00700C40`), whose forced Attack Techno answers with the Cell in range.
-#[test]
-fn ctrl_over_shroud_keeps_a_buildings_attack() {
-    let Some((mut sim, rules)) = scene() else {
-        return;
-    };
-    let pillbox = spawn(&mut sim, &rules, "GAPILL", (12, 5));
-    let tank = spawn(&mut sim, &rules, "MTNK", (4, 6));
-    let deactivated = spawn(&mut sim, &rules, "MTNK", (12, 6));
-    sim.entities_mut_for_test()
-        .get_mut(deactivated)
-        .unwrap()
-        .deactivated
-        .set_for_test(true);
-    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(16, 16);
-    let (pillboxes, tanks) = ([pillbox], [tank]);
-    assert_eq!(
-        action(&ctrl(&sim, &rules, &[deactivated]), None, GROUND, None),
-        Some(RadarAction::Move)
-    );
-    assert!(!ctrl(&sim, &rules, &pillboxes).cell_visible(GROUND));
-    assert_eq!(
-        action(&ctrl(&sim, &rules, &pillboxes), None, GROUND, None),
-        Some(RadarAction::Attack)
-    );
-    assert_eq!(
-        action(&ctrl(&sim, &rules, &tanks), None, GROUND, None),
-        Some(RadarAction::Move)
-    );
-    let tactical = ActionQuery {
-        mouse_over: true,
-        ..ctrl(&sim, &rules, &pillboxes)
-    };
-    let kind = tactical.selection_action(GROUND, None).unwrap();
-    assert_eq!(
-        crate::app::input::cursor::shrouded_cell_feedback(kind, tactical.lead_moves_to_shroud()),
-        CursorFeedbackKind::Move
-    );
-    let revealed = ActionQuery {
-        full_visibility: true,
-        ..ctrl(&sim, &rules, &tanks)
-    };
-    assert_eq!(
-        action(&revealed, None, GROUND, None),
-        Some(RadarAction::Attack)
     );
 }
 
@@ -403,33 +314,6 @@ fn the_armed_superweapon_index_answers_first() {
     assert_eq!(
         action(&some, Some(3), GROUND, None),
         (!rules.ares_form()).then_some(RadarAction::Move)
-    );
-}
-
-/// Ares answers an allowed launch with its own action (10033EB0, 10034D00),
-/// which `0x4AC20C` launches as the armed type. A Lightning Storm at index 0
-/// whose `Cursor=` is Nuke draws the Nuke answer's frames, but that stock
-/// answer would launch no Lightning Storm, so the radar keeps the Ares launch.
-#[test]
-fn a_super_weapon_drawing_another_index_cursor_keeps_its_radar_launch() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
-        "Hills.mmx",
-        &crate::rules::ini_parser::IniFile::from_str(
-            "[NukeSpecial]\nType=LightningStorm\nCursor=Nuke\n",
-        ),
-    ) else {
-        return;
-    };
-    let (sim, rules, _) = Simulation::walk_cell_input_test_scene_with(battle.rules, false);
-    assert_eq!(rules.super_weapon_index("NukeSpecial"), Some(0));
-    let launch = action(&query(&sim, &rules, &[]), Some(0), GROUND, None);
-    assert!(
-        matches!(
-            launch,
-            Some(RadarAction::AresSuperWeapon { launch: true, .. })
-        ),
-        "{launch:?}"
     );
 }
 

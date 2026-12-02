@@ -23,10 +23,14 @@
 use glam::IVec3;
 
 use super::helpers::{TacticalAdmission, projection_admitted};
-use crate::app::AppState;
+use crate::app::match_runtime::state::MatchState;
+use crate::app::persistence::PersistenceState;
 use crate::app::presentation::render::draw_plan_lowering::{
-    NativeDisplayOrder, ObjectPieceInstance, ObjectTexture, PlannedObjectInstance,
+    NativeDisplayOrder, ObjectPieceInstance, ObjectTexture, PlannedObjects,
 };
+use crate::app::process_assets::ProcessAssets;
+use crate::app::renderer_state::RendererState;
+use crate::app::state::PlatformState;
 use crate::map::houses::HouseColorMap;
 use crate::map::lighting::CellLightGrid;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -40,12 +44,15 @@ use crate::rules::house_colors::NO_REMAP;
 use crate::rules::voxel_anim_type::VoxelAnimType;
 use crate::sim::voxel_anim::VoxelAnimObject;
 use crate::sim::world::Simulation;
-use crate::util::lepton::{BRIDGE_DECK_HEIGHT_LEPTONS, absolute_leptons_to_screen};
+use crate::ui::game_screen::GameScreen;
+use crate::util::lepton::absolute_leptons_to_screen;
 use crate::util::native_x87::adjust_for_z_standard;
 
-/// Both blits walk the voxel blitter's vertical gradient: DrawIt blits through
-/// `0x004AF2A0`, as TechnoClass's voxel body and uncached shadow do.
-const VOXEL_Z_GRADIENT: u32 = pack_z_gradient(ZGradient::Vertical, false);
+/// Both blits walk gradient 0. DrawIt hands `0x004AF2A0` a literal 0 for
+/// the shadow (`0x00749D24`) and the body (`0x00749E9C`), unlike
+/// TechnoClass's voxel body, which passes its own GetZGradient. Row Z is then
+/// independent of the piece's rectangle.
+const VOXEL_Z_GRADIENT: u32 = pack_z_gradient(ZGradient::Flat, false);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct PieceGeometry {
@@ -66,9 +73,8 @@ struct DebrisGeometry {
 /// is `-4 - AdjustForZ(surface)` (`0x00749D2A..0x00749D36`) and the body's
 /// `-2 - AdjustForZ(GetCoordZ)` (`0x00749EA4..0x00749EB6`); the body point is
 /// ObjectClass::DrawIfVisible's projection of the Location.
-fn geometry(location: IVec3, ground_z: i32, bridge: bool) -> DebrisGeometry {
-    let deck = ground_z.wrapping_add(BRIDGE_DECK_HEIGHT_LEPTONS);
-    let (shadow_z, surface_z) = if bridge && location.z >= deck {
+fn geometry(location: IVec3, ground_z: i32, deck: Option<i32>) -> DebrisGeometry {
+    let (shadow_z, surface_z) = if let Some(deck) = deck.filter(|deck| location.z >= *deck) {
         (deck.wrapping_add(1), deck)
     } else {
         (ground_z, ground_z)
@@ -144,12 +150,17 @@ impl DebrisView<'_> {
 /// One Display member's piece, if `id` names one that draws. The caller
 /// visits the members in Display order.
 pub(crate) fn voxel_anim_visitor<'a>(
-    state: &'a AppState,
+    platform: &'a PlatformState,
+    renderer: &'a RendererState,
+    screen: &'a GameScreen,
+    match_state: &'a MatchState,
+    process_assets: &'a ProcessAssets,
+    persistence: &'a PersistenceState,
     order: &'a NativeDisplayOrder,
-) -> Option<impl FnMut(&mut Vec<PlannedObjectInstance>, u64) + 'a> {
+) -> Option<impl FnMut(&mut PlannedObjects, u64) + 'a> {
     let (Some(rt), Some(assets)) = (
-        state.match_state.sim_runtime.presentation(),
-        state.process_assets.manager(),
+        match_state.sim_runtime.presentation(),
+        process_assets.manager(),
     ) else {
         return None;
     };
@@ -161,17 +172,61 @@ pub(crate) fn voxel_anim_visitor<'a>(
     let rules = &rt.resources.rules;
     let view = DebrisView {
         terrain,
-        admission: TacticalAdmission::of_state(state),
-        axis: super::helpers::depth_axis(state),
+        admission: TacticalAdmission::of_state(
+            platform,
+            renderer,
+            screen,
+            match_state,
+            persistence,
+        ),
+        axis: super::helpers::depth_axis(&match_state.match_presentation),
     };
-    let presentation = &state.match_state.match_presentation;
-    Some(move |objects: &mut Vec<PlannedObjectInstance>, id: u64| {
+    let presentation = &match_state.match_presentation;
+    Some(move |objects: &mut PlannedObjects, id: u64| {
         // A piece off the view is passed by before its type, palette and
         // floor are looked up.
         let Some(piece) = sim.voxel_anims().get(id).filter(|piece| view.admits(piece)) else {
             return;
         };
         let kind = rules.voxel_anim_type(piece.type_id());
+        // VERA-only, experimental (docs/picture-model-art.md): a type whose
+        // own `Image=` art declares `Model=`, or that shares a part of a
+        // type whose art does, draws the model and its shadow and has no
+        // VXL; a refused model draws nothing.
+        if let Some(debris) = rules.voxel_anim_declared_model(piece.type_id()) {
+            let Some(declared) = debris.model.as_ref() else {
+                return;
+            };
+            let palette = piece_palette(
+                piece,
+                kind,
+                sim,
+                presentation.effective_house_color_map(),
+                presentation.lighting.grid(),
+            );
+            let remap_row = palette.0;
+            voxel_anim_draw_instance(
+                id,
+                piece,
+                kind,
+                palette,
+                &view,
+                order,
+                objects,
+                |section, matrix| {
+                    super::model_art::voxel_anim_model_entry(
+                        &renderer.model_frame,
+                        rules,
+                        declared,
+                        debris.shared,
+                        section,
+                        matrix,
+                        remap_row,
+                    )
+                },
+            );
+            return;
+        }
         let Some(model) = rules.voxel_anim_model(piece.type_id()) else {
             return;
         };
@@ -182,26 +237,28 @@ pub(crate) fn voxel_anim_visitor<'a>(
             presentation.effective_house_color_map(),
             presentation.lighting.grid(),
         );
-        if let Some(object) = voxel_anim_draw_instance(
+        voxel_anim_draw_instance(
             id,
             piece,
             kind,
             palette,
             &view,
             order,
+            objects,
             // VoxelAnimClass draws uncached in the style 0xB43180 holds: its
             // shadow renders, then its body (`0x00749CBE`, `0x00749DA8`).
             |section, matrix| {
                 let mut images = presentation.voxel_images.borrow_mut();
-                let mut cache = state.renderer.vxl_pose_frame_cache.borrow_mut();
+                let mut cache = renderer.vxl_pose_frame_cache.borrow_mut();
                 let depth_tested = images.part_style(false);
                 let (body, shadow) =
                     cache.render_tumble(assets, model, section, matrix, depth_tested, None)?;
                 if let Some(shadow) = shadow {
                     images.render_shadow(None, false, 0, shadow.native_size());
                 }
+                let page = |entry: UnitSpriteEntry| (ObjectTexture::UnitPosePage(entry.page), entry);
                 if !images.render_part(false, body.native_size()).stale {
-                    return Some((body, shadow));
+                    return Some((page(body), shadow.map(page)));
                 }
                 let (body, _) = cache.render_tumble(
                     assets,
@@ -211,18 +268,19 @@ pub(crate) fn voxel_anim_visitor<'a>(
                     true,
                     Some(images.depth_map()),
                 )?;
-                Some((body, shadow))
+                Some((page(body), shadow.map(page)))
             },
-        ) {
-            objects.push(object);
-        }
+        );
     })
 }
 
 /// One admitted piece's draw ([`DebrisView::admits`]). Display membership is
 /// admission: storage alone never draws a piece. `render` rasterizes the
 /// bound physical model at the drawing matrix and places its body and shadow
-/// on the pose page.
+/// on a texture of its choosing: the pose page for a VXL, the model page for
+/// a declared model (`docs/picture-model-art.md`), which samples its RGBA
+/// texels (`source_palette` 0). Plans the draw into `objects`; `None` when it
+/// draws nothing.
 fn voxel_anim_draw_instance(
     id: u64,
     piece: &VoxelAnimObject,
@@ -230,12 +288,13 @@ fn voxel_anim_draw_instance(
     (remap_row, source_palette, palette_light): (u32, u32, PaletteLight),
     view: &DebrisView<'_>,
     order: &NativeDisplayOrder,
-    render: impl FnOnce(i32, glam::Mat4) -> Option<(UnitSpriteEntry, Option<UnitSpriteEntry>)>,
-) -> Option<PlannedObjectInstance> {
+    objects: &mut PlannedObjects,
+    render: impl FnOnce(i32, glam::Mat4) -> Option<(PieceImage, Option<PieceImage>)>,
+) -> Option<()> {
     let parent = order.object_draw(id, SpriteEncoding::Voxel)?;
     let location = piece.world_coord();
-    let (ground_z, bridge) = super::foot_depth::floor_probe(view.terrain, location.x, location.y)?;
-    let geometry = geometry(location, ground_z, bridge);
+    let (ground_z, deck) = super::foot_depth::floor_probe(view.terrain, location.x, location.y)?;
+    let geometry = geometry(location, ground_z, deck);
     let matrix = piece.bounce().drawing_matrix().ok().map(|matrix| {
         crate::render::vxl_raster::hva_to_mat4(&matrix.map(|v| f32::from_bits(v.bits())), 1.)
     })?;
@@ -245,22 +304,26 @@ fn voxel_anim_draw_instance(
         view.axis.origin_y,
         view.axis.world_height,
     );
-    let mut pieces = Vec::with_capacity(2);
-    if let Some(shadow) = shadow {
-        // `0x2001`: the shadow blitter darkens what lies beneath.
-        let draw_state = DrawState {
-            fx_flags: FX_SHADOW,
-            ..DrawState::default()
+    let shadow = shadow.map(|shadow| {
+        // `0x2001`: the shadow blitter darkens what lies beneath. A model's
+        // shadow mask is an SHP shadow edit, whose darkening is its target's
+        // (docs/picture-model-art.md).
+        let draw_state = match shadow.0 {
+            ObjectTexture::SpriteAtlasEdit(..) => DrawState::default(),
+            _ => DrawState {
+                fx_flags: FX_SHADOW,
+                ..DrawState::default()
+            },
         };
-        pieces.push(pose_piece(
+        pose_piece(
             shadow,
             geometry.shadow,
             depth,
             draw_state,
             PaletteLight::default(),
             source_palette,
-        ));
-    }
+        )
+    });
     // `0x2800`, or `0x2804` for a `Translucent=` type (`0x00749DEB..0x00749E00`).
     let draw_state = if kind.translucent {
         DrawState::translucent(remap_row)
@@ -270,27 +333,36 @@ fn voxel_anim_draw_instance(
             ..DrawState::default()
         }
     };
-    pieces.push(pose_piece(
+    let body = pose_piece(
         body,
         geometry.body,
         depth,
         draw_state,
         palette_light,
         source_palette,
-    ));
-    Some(PlannedObjectInstance::object(parent, pieces))
+    );
+    objects.object(parent, shadow.into_iter().chain([body]));
+    Some(())
 }
 
+/// A body (and shadow) image on the texture it was placed on.
+type PieceImage = super::model_art::DebrisImage;
+
 fn pose_piece(
-    entry: UnitSpriteEntry,
+    (target, entry): PieceImage,
     at: PieceGeometry,
     depth: f32,
     draw_state: DrawState,
     palette_light: PaletteLight,
     source_palette: u32,
 ) -> ObjectPieceInstance {
+    // A model page is RGBA: the blitters' RGBA source mode reads it.
+    let source_palette = match target {
+        ObjectTexture::ShpPage(_) | ObjectTexture::SpriteAtlasEdit(..) => 0,
+        _ => source_palette,
+    };
     ObjectPieceInstance {
-        target: ObjectTexture::UnitPosePage(entry.page),
+        target,
         render_z: RenderZPolicy::ReadOnly,
         instance: SpriteInstance {
             position: [at.point[0] + entry.offset_x, at.point[1] + entry.offset_y],

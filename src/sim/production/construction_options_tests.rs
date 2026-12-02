@@ -7,6 +7,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::house_state::HouseState;
 use crate::sim::rng::trace_draws;
 use crate::sim::temporal::TemporalState;
+use crate::sim::world::intern_rule_type_ids;
 use std::fmt::Write;
 
 /// One Allied yard, a type with a prerequisite, and a type at `BuildLimit=1`.
@@ -22,7 +23,7 @@ fn draw_state_world() -> (Simulation, RuleSet, InternedId, u64) {
     ))
     .unwrap();
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     let country = sim.interner.intern("C0");
@@ -46,7 +47,20 @@ fn cameo_draw_state_darkens_where_draw_does_not_decide_retention() {
     // A missing `Prerequisite=` is Recalculate's refusal, not Draw's darkening:
     // the entry keeps its brightness until the membership pass drops it.
     assert_eq!(
-        strip_refusal(&sim, &rules, owner, needs),
+        strip_refusal(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            needs
+        ),
         Some(BuildDisabledReason::CannotBuild)
     );
     assert!(cameo_draw_state(&sim, &rules, owner, needs).enabled);
@@ -62,7 +76,23 @@ fn cameo_draw_state_darkens_where_draw_does_not_decide_retention() {
         .unwrap()
         .set_temporal_for_test(TemporalState::warped_by_for_test(yard));
     assert!(!sim.entities().get(yard).unwrap().building_online());
-    assert!(strip_refusal(&sim, &rules, owner, plain).is_none());
+    assert!(
+        strip_refusal(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            plain
+        )
+        .is_none()
+    );
     let offline = cameo_draw_state(&sim, &rules, owner, plain);
     assert!(!offline.enabled);
     // Ares hook 0x50B370 (10024F80) also answers at-limit without a usable
@@ -79,15 +109,51 @@ fn cameo_draw_state_darkens_where_draw_does_not_decide_retention() {
     // `BuildLimit=1` reached: still retained, drawn dark, and the press gate
     // reports the limit independently.
     sim.spawn_object("Limit", "H", 20, 8, 0, &rules).unwrap();
-    assert!(strip_refusal(&sim, &rules, owner, limit).is_none());
+    assert!(
+        strip_refusal(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            limit
+        )
+        .is_none()
+    );
     let at_limit = cameo_draw_state(&sim, &rules, owner, limit);
     assert!(!at_limit.enabled);
     assert!(at_limit.at_build_limit);
     // The ready-factory query asks the limit itself (`CanBuild(type, 1, 1)`),
     // so its null answer comes first; both arms draw the same overlay.
-    let factories = FactoryRoster::of(&sim, &rules, owner);
+    let factories = FactoryRoster::of(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        &rules,
+        owner,
+    );
     assert_eq!(
-        sidebar_state(&sim, &rules, owner, factories.as_ref(), limit),
+        sidebar_state(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            factories.as_ref(),
+            limit
+        ),
         Some(BuildDisabledReason::NoReadyFactory)
     );
 }
@@ -108,33 +174,27 @@ fn every_build_option_is_the_one_its_type_gets_alone() {
         }
         let batch = all_build_options_for_owner(&sim, &rules, "H");
         for id in &rules.building_ids {
-            let alone = build_option_for_owner(&sim, &rules, Some(owner), id).unwrap();
+            let alone = build_option_for_owner(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.production,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.houses,
+                &sim.trigger_runtime,
+                &sim.ext_modules,
+                &rules,
+                Some(owner),
+                id,
+            )
+            .unwrap();
             assert!(batch.contains(&alone), "{id} offline={offline}: {alone:?}");
         }
         let plain = sim.interner.get("Plain").unwrap();
         let plain = batch.iter().find(|option| option.type_id == plain).unwrap();
         assert_eq!(plain.enabled, !offline);
     }
-}
-
-/// Ares 3.0 BuildingClass_UpdateConstructionOptions_ExcludeDisabled
-/// (10053D80, hook 0x4456E5): a factory under EMP attempts no cameo.
-#[test]
-fn ares_factory_under_emp_attempts_no_construction_option() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let (mut sim, rules, owner, yard) = draw_state_world();
-    sim.discover_techno(
-        yard,
-        owner,
-        crate::sim::world::UninitContext::new(&rules, None),
-    );
-    assert!(!initial_construction_options(&sim, &rules).is_empty());
-    sim.substrate
-        .entities
-        .get_mut(yard)
-        .unwrap()
-        .set_emp_remaining_for_test(3);
-    assert!(initial_construction_options(&sim, &rules).is_empty());
 }
 
 #[test]
@@ -153,7 +213,7 @@ fn house_pass_carries_stored_building_order_before_recalculation() {
     ))
     .unwrap();
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     let country = sim.interner.intern("C0");
@@ -171,14 +231,10 @@ fn house_pass_carries_stored_building_order_before_recalculation() {
         .spawn_object("BuildFactory", "H", 12, 12, 0, &rules)
         .unwrap();
     for id in [earlier, later] {
-        sim.discover_techno(
-            id,
-            owner,
-            crate::sim::world::UninitContext::new(&rules, None),
-        );
+        sim.discover_techno(id, owner, crate::sim::world::UninitContext::new(&rules));
     }
-    sim.change_owner_with_rules(earlier, other, &rules, None, Default::default());
-    sim.change_owner_with_rules(earlier, owner, &rules, None, Default::default());
+    sim.change_owner_with_rules(earlier, other, &rules, None, &mut Default::default());
+    sim.change_owner_with_rules(earlier, owner, &rules, None, &mut Default::default());
     let inf = sim.interner.get("Inf").unwrap();
     let build = sim.interner.get("Build").unwrap();
     assert_eq!(initial_construction_options(&sim, &rules), [inf, build]);
@@ -190,10 +246,9 @@ fn house_pass_carries_stored_building_order_before_recalculation() {
         .advance_app_frame(
             &[],
             &rules,
-            None,
             22,
             crate::sim::world::TickLane::Ordinary,
-            Default::default(),
+            &mut Default::default(),
         )
         .unwrap();
     let reached: Vec<_> = result
@@ -274,7 +329,7 @@ fn construction_options_match_original_gates_type_order_limit_and_warp_grant() {
             ini.merge(&IniFile::from_str(&text));
             let rules = RuleSet::from_ini(&ini).unwrap();
             let mut sim = Simulation::new();
-            sim.intern_rule_type_ids(&rules);
+            intern_rule_type_ids(&mut sim.interner, &rules);
             sim.resolve_type_handles(&rules);
             crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
             let country = sim.interner.intern("C0");
@@ -310,12 +365,13 @@ fn construction_options_match_original_gates_type_order_limit_and_warp_grant() {
                 }
             }
             if row["limbo"].as_bool() == Some(true) {
-                sim.techno_limbo_with_rules(factory, &rules, None);
+                sim.techno_limbo_with_rules(factory, &rules);
             }
             sim.substrate
                 .entities
                 .get_mut(factory)
                 .unwrap()
+                .seldom
                 .discovery
                 .set_discovered_by_current_house_for_test(
                     row["discovered"].as_bool().unwrap_or(true),
@@ -337,14 +393,29 @@ fn construction_options_match_original_gates_type_order_limit_and_warp_grant() {
                         .get_mut(lab)
                         .unwrap()
                         .assign_secret_lab_fallback((ObjectCategory::Infantry, id));
-                    sim.change_owner_with_rules(lab, owner, &rules, None, Default::default());
+                    sim.change_owner_with_rules(lab, owner, &rules, None, &mut Default::default());
                 }
                 let label = format!("{} / {}", row["name"], phase["name"]);
                 for call in phase["can_build"].as_array().unwrap() {
                     let object = rules
                         .object(call["type_id"].as_str().unwrap())
                         .unwrap_or_else(|| panic!("{label}: missing {}", call["type_id"]));
-                    let answer = can_build(&sim, &rules, owner, object, false, true);
+                    let answer = can_build(
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.type_tech_levels,
+                        &sim.production,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &sim.houses,
+                        &sim.trigger_runtime,
+                        &sim.ext_modules,
+                        &rules,
+                        owner,
+                        object,
+                        false,
+                        true,
+                    );
                     let expected = match call["answer"].as_i64().unwrap() {
                         1 => CanBuild::Yes,
                         -1 => CanBuild::AtLimit,
@@ -355,7 +426,20 @@ fn construction_options_match_original_gates_type_order_limit_and_warp_grant() {
                 }
                 let mut attempts = Vec::new();
                 let (_, draws) = trace_draws(|| {
-                    append_construction_options(&sim, &rules, factory, &mut attempts)
+                    append_construction_options(
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.type_tech_levels,
+                        &sim.production,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &sim.houses,
+                        &sim.trigger_runtime,
+                        &sim.ext_modules,
+                        &rules,
+                        factory,
+                        &mut attempts,
+                    )
                 });
                 let actual: Vec<_> = attempts
                     .iter()

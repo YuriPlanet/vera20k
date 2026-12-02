@@ -2,12 +2,14 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::RulesLayerStack;
 use crate::rules::retail_ini_fixture::{art_registry, retail_assets, retail_rules_and_art};
+use crate::sim::anim_class::lifecycle::set_anim_owner_object;
 use crate::sim::overlay_grid::OverlayGrid;
 
 /// AnimAI4243BC..424427 checks the shifted virtual coordinate after the
 /// first-AI/delay gates, sets inactive on a mismatch, and still runs this
 /// visit's frame work. The next visit retires it through ordinary UnInit.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn animated_tiberium_checks_live_cell_identity_after_delay_without_cutting_the_visit() {
     let Some((mut root, mut art)) = retail_rules_and_art() else {
         return;
@@ -44,34 +46,60 @@ fn animated_tiberium_checks_live_cell_identity_after_delay_without_cutting_the_v
     );
 
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 31);
-    sim.install_overlay_grid_for_load(OverlayGrid::new(32, 32));
+    *sim.overlay_grid_mut_for_test() = Some(OverlayGrid::new(32, 32));
     let owner = sim
         .spawn_object_at_height("E1", "Americans", 12, 12, 0, 0, &rules)
         .unwrap();
     let type_name = sim.interner.intern("TIBLIVE");
-    let id = sim
-        .spawn_anim_at_world(
-            &rules,
-            AnimClassSpawnDescriptor {
-                delay: 1,
-                ..AnimClassSpawnDescriptor::new(type_name, 1, 17, SimFixed::ZERO, SimFixed::ZERO, 0)
-            },
-            // After -384, X is -1: Map565730 truncates it to cell0, not-1.
-            AnimWorldCoord {
-                x: 383,
-                y: 16 * 256 + 384,
-                z: 777,
-            },
-        )
-        .unwrap();
-    assert!(sim.set_anim_owner_object(id, Some(owner), &rules));
+    let id = spawn_anim_at_world(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        AnimClassSpawnDescriptor {
+            delay: 1,
+            ..AnimClassSpawnDescriptor::new(type_name, 1, 17, SimFixed::ZERO, SimFixed::ZERO, 0)
+        },
+        // After -384, X is -1: Map565730 truncates it to cell0, not-1.
+        AnimWorldCoord {
+            x: 383,
+            y: 16 * 256 + 384,
+            z: 777,
+        },
+    )
+    .unwrap();
+    assert!(set_anim_owner_object(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        sim.map.resolved_terrain.as_ref(),
+        id,
+        Some(owner),
+        &rules
+    ));
     assert!(
         sim.anim(id).unwrap().world_coord.x < 0,
         "stored and virtual coordinates differ"
     );
     let visit = |sim: &mut Simulation, frame| {
         sim.session.set_binary_frame_for_test(frame);
-        sim.visit_anim(id, &rules, Some(&overlays), FrameEffects::default())
+        sim.visit_anim(id, &rules, Some(&overlays), &mut FrameEffects::default())
             .unwrap();
     };
     visit(&mut sim, 0);
@@ -157,7 +185,26 @@ fn inactive_tiberium_anim_lands_before_retirement_without_an_ordinary_trailer() 
     let mut sim = super::meteor_tests::formed_sim(1, 0);
     let spawn = |sim: &mut Simulation, name| {
         let type_name = sim.interner.intern(name);
-        sim.spawn_anim_at_world(
+        spawn_anim_at_world(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
             &rules,
             AnimClassSpawnDescriptor::new(type_name, 0, 0, SimFixed::ZERO, SimFixed::ZERO, 0),
             coord(before),
@@ -168,7 +215,7 @@ fn inactive_tiberium_anim_lands_before_retirement_without_an_ordinary_trailer() 
     let marker = spawn(&mut sim, "MARK");
     let visit = |sim: &mut Simulation, id, frame| {
         sim.session.set_binary_frame_for_test(frame);
-        sim.visit_anim(id, &rules, Some(&overlays), FrameEffects::default())
+        sim.visit_anim(id, &rules, Some(&overlays), &mut FrameEffects::default())
             .unwrap();
     };
     visit(&mut sim, chunk, 1001);

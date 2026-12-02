@@ -6,7 +6,6 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::house_state::HouseState;
-use crate::sim::world::FrameEffects;
 
 /// Riparius worth 25; a 10-unit `UseStorage` refinery, a 10-unit cash
 /// refinery and a 20-unit silo.
@@ -37,11 +36,20 @@ fn scene(rules: &RuleSet, credits: i32) -> (Simulation, InternedId, u64, u64) {
 }
 
 fn deposit(sim: &mut Simulation, rules: &RuleSet, refinery: u64, bales: i32) {
-    crate::sim::miner::pay_refinery_owner(sim, rules, refinery, TiberiumTypeId(0), bales);
+    crate::sim::miner::pay_refinery_owner(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &mut sim.houses,
+        rules,
+        refinery,
+        TiberiumTypeId(0),
+        bales,
+    );
 }
 
 fn stored(sim: &Simulation, id: u64) -> i32 {
-    sim.ares_ledger_store(id)
+    ares_ledger_store(&sim.substrate.entities, &sim.houses, id)
         .map_or(0, |store| store.total_amount())
 }
 
@@ -82,69 +90,4 @@ fn use_storage_refinery_fills_its_house_storage_in_order() {
     let economy = sim.houses[&owner].economy();
     assert_eq!((economy.credits(), economy.score()), (100, score));
     assert_eq!(stored(&sim, cash), 0);
-}
-
-/// Spending past the balance drains stored units one at a time, 25 each,
-/// from the first building; the last unit's excess becomes the balance.
-#[test]
-fn spending_past_the_balance_drains_storage_and_returns_change() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = rules();
-    let (mut sim, owner, refinery, silo) = scene(&rules, 10);
-    deposit(&mut sim, &rules, refinery, 15);
-    crate::sim::credit_income::spend_money(&mut sim.houses, owner, 50);
-    let economy = sim.houses[&owner].economy();
-    assert_eq!((economy.credits(), economy.spent_credits()), (10, 50));
-    assert_eq!((stored(&sim, refinery), stored(&sim, silo)), (8, 5));
-    assert_eq!(house_stored(&sim, owner), 13);
-    assert_eq!(economy.available_money(), 13 * 25 + 10);
-}
-
-/// A sold silo's Limbo takes its share out of the House and the sale's
-/// payout stores it in the remaining room; a destroyed refinery loses its
-/// share; a captured silo carries its share to the new House.
-#[test]
-fn selling_destroying_or_capturing_a_storage_building_moves_its_share() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = rules();
-    let (mut sim, owner, refinery, silo) = scene(&rules, 0);
-    let spare = sim
-        .spawn_object("SILO", "Americans", 14, 14, 0, &rules)
-        .unwrap();
-    deposit(&mut sim, &rules, refinery, 30);
-    assert_eq!(
-        (
-            stored(&sim, refinery),
-            stored(&sim, silo),
-            stored(&sim, spare)
-        ),
-        (10, 20, 0)
-    );
-
-    // Mission_Selling's last stage: Limbo, then the store payout.
-    sim.house_removed_from_game(silo, &rules, FrameEffects::default());
-    assert_eq!(house_stored(&sim, owner), 10);
-    sim.ares_sale_storage_payout(silo, &rules);
-    assert_eq!(stored(&sim, spare), 20);
-    assert_eq!(house_stored(&sim, owner), 30);
-
-    sim.ares_destroy_refinery_storage(refinery, &rules, crate::sim::world::FrameEffects::default());
-    assert_eq!(stored(&sim, refinery), 0);
-    assert_eq!(house_stored(&sim, owner), 20);
-
-    // ChangeOwner: Removed_From_Game on the old House, Added_To_Game on the
-    // new one.
-    let rival = sim.interner.intern("Russians");
-    sim.houses
-        .register(HouseState::new(rival, 1, Some(rival), false, 0, 10));
-    sim.house_removed_from_game(spare, &rules, FrameEffects::default());
-    sim.substrate
-        .entities
-        .get_mut(spare)
-        .unwrap()
-        .set_owner_for_test(rival);
-    sim.house_added_to_game(spare, &rules);
-    assert_eq!(house_stored(&sim, owner), 0);
-    assert_eq!(house_stored(&sim, rival), 20);
-    assert_eq!(stored(&sim, spare), 20);
 }

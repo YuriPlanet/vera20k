@@ -49,8 +49,7 @@ fn approach(sim: &mut Simulation, rules: &RuleSet, actor: u64, target: u64) {
         actor,
         Some(NavTargetRef::object(target)),
         rules,
-        None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
     .unwrap();
 }
@@ -59,7 +58,7 @@ fn approach(sim: &mut Simulation, rules: &RuleSet, actor: u64, target: u64) {
 /// Ready/Commence and Fear, and successful capture consumes that continuation.
 #[test]
 fn thief_capture_normal_ai_changes_owner_and_retains_captor_type() {
-    let (mut sim, rules, overlays) = scene();
+    let (mut sim, rules, _overlays) = scene();
     let actor = spawn(&mut sim, &rules, "THIEF", "Americans", 15);
     let target = spawn(&mut sim, &rules, "CAR", "Russians", 16);
     // Keep both in their own marked cells, 70 leptons apart across the edge.
@@ -77,23 +76,23 @@ fn thief_capture_normal_ai_changes_owner_and_retains_captor_type() {
     approach(&mut sim, &rules, actor, target);
     let from = crate::sim::movement::ground_pose::object_get_coords(
         sim.substrate.entities.get(actor).unwrap(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     );
     let to = crate::sim::movement::ground_pose::object_get_coords(
         sim.substrate.entities.get(target).unwrap(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     );
     assert_eq!([to.x - from.x, to.y - from.y, to.z - from.z], [70, 0, 0]);
     let rng = sim.scenario_rng.state();
 
-    sim.infantry_action_turn(actor, &rules, None, FrameEffects::default())
+    sim.infantry_action_turn(actor, &rules, None, &mut FrameEffects::default())
         .unwrap();
 
     let car = sim.substrate.entities.get(target).unwrap();
     assert_eq!(sim.interner.resolve(car.owner()), "Americans");
     assert_eq!(car.health.current(), 300);
     assert_eq!(
-        car.capture_infantry_type_index.get(),
+        car.seldom.capture_infantry_type_index.get(),
         rules
             .type_array_index(crate::rules::object_type::ObjectCategory::Infantry, "THIEF",)
             .unwrap()
@@ -110,7 +109,7 @@ fn thief_capture_normal_ai_changes_owner_and_retains_captor_type() {
             .owned_count(EntityCategory::Infantry, thief),
         1
     );
-    sim.process_pending_delete_with(&rules, Some(&overlays), FrameEffects::default(), 1, true);
+    sim.process_pending_delete_with(&rules, &mut FrameEffects::default(), 1, true);
     assert!(!sim.substrate.entities.contains(actor));
     assert_eq!(
         sim.houses[&owner]
@@ -119,7 +118,15 @@ fn thief_capture_normal_ai_changes_owner_and_retains_captor_type() {
         0
     );
     assert!(super::check_build_limit(
-        &sim,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
         &rules,
         owner,
         rules.object("THIEF").unwrap(),
@@ -127,7 +134,8 @@ fn thief_capture_normal_ai_changes_owner_and_retains_captor_type() {
     if rules.ares_form() {
         assert_eq!(
             super::ares_owned_build_limit_count(
-                &sim,
+                &sim.substrate.entities,
+                &sim.interner,
                 &rules,
                 &sim.houses[&owner],
                 rules.object("THIEF").unwrap(),
@@ -137,7 +145,15 @@ fn thief_capture_normal_ai_changes_owner_and_retains_captor_type() {
     } else {
         assert_eq!(
             super::can_build(
-                &sim,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.production,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.houses,
+                &sim.trigger_runtime,
+                &sim.ext_modules,
                 &rules,
                 owner,
                 rules.object("THIEF").unwrap(),
@@ -148,17 +164,31 @@ fn thief_capture_normal_ai_changes_owner_and_retains_captor_type() {
         );
     }
     let other = sim.interner.get("Russians").unwrap();
-    sim.change_owner_with_rules(target, other, &rules, None, FrameEffects::default());
+    sim.change_owner_with_rules(target, other, &rules, None, &mut FrameEffects::default());
     // Under its limit again; Ares 10024F80 (hook 0x50B370) still wants a
     // usable factory, and this house owns none.
     assert_eq!(
-        super::check_build_limit(&sim, &rules, owner, rules.object("THIEF").unwrap()),
+        super::check_build_limit(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            rules.object("THIEF").unwrap()
+        ),
         rules.ares_form()
     );
     if rules.ares_form() {
         assert_eq!(
             super::ares_owned_build_limit_count(
-                &sim,
+                &sim.substrate.entities,
+                &sim.interner,
                 &rules,
                 &sim.houses[&owner],
                 rules.object("THIEF").unwrap(),
@@ -168,7 +198,15 @@ fn thief_capture_normal_ai_changes_owner_and_retains_captor_type() {
     } else {
         assert_eq!(
             super::can_build(
-                &sim,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.production,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.houses,
+                &sim.trigger_runtime,
+                &sim.ext_modules,
                 &rules,
                 owner,
                 rules.object("THIEF").unwrap(),
@@ -190,7 +228,7 @@ fn thief_capture_keeps_the_original_role_alliance_and_distance_gates() {
     let target = spawn(&mut sim, &rules, "CAR", "Russians", 16);
     approach(&mut sim, &rules, actor, target);
     assert!(
-        !sim.infantry_try_thief_capture(actor, &rules, None, FrameEffects::default())
+        !sim.infantry_try_thief_capture(actor, &rules, None, &mut FrameEffects::default())
             .unwrap()
             .consumed
     );
@@ -205,7 +243,7 @@ fn thief_capture_keeps_the_original_role_alliance_and_distance_gates() {
     let target = spawn(&mut sim, &rules, "CAR", "Americans", 16);
     approach(&mut sim, &rules, actor, target);
     assert!(
-        !sim.infantry_try_thief_capture(actor, &rules, None, FrameEffects::default())
+        !sim.infantry_try_thief_capture(actor, &rules, None, &mut FrameEffects::default())
             .unwrap()
             .consumed
     );
@@ -227,7 +265,7 @@ fn thief_capture_keeps_the_original_role_alliance_and_distance_gates() {
     approach(&mut sim, &rules, actor, target);
     let to = crate::sim::movement::ground_pose::object_get_coords(
         sim.substrate.entities.get(target).unwrap(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     );
     let retained = DriveCoord {
         x: to.x + 128,
@@ -258,7 +296,7 @@ fn thief_capture_keeps_the_original_role_alliance_and_distance_gates() {
         }));
     let rng = sim.scenario_rng.state();
     assert!(
-        !sim.infantry_try_thief_capture(actor, &rules, None, FrameEffects::default())
+        !sim.infantry_try_thief_capture(actor, &rules, None, &mut FrameEffects::default())
             .unwrap()
             .consumed
     );
@@ -279,7 +317,7 @@ fn thief_capture_keeps_the_original_role_alliance_and_distance_gates() {
         crate::sim::movement::motion_query::destination(actor),
         Some(crate::sim::movement::ground_pose::object_get_coords(
             actor,
-            sim.resolved_terrain.as_ref()
+            sim.map.resolved_terrain.as_ref()
         ),),
         "a stopped Teleport destination is Location, not NullCoord"
     );

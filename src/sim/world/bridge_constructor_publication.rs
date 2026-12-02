@@ -12,7 +12,11 @@ use crate::map::overlay_mark::{
     OverlayMarkRequest, mark_overlay,
 };
 use crate::rules::locomotor_type::SpeedType;
+use crate::sim::overlay_mark_host::tint_overlay_cell_anim;
+use crate::sim::world::cell_content::cell_overlay;
+use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::load_object_lifecycle::LoadOverlayHandle;
+use crate::sim::world::sim_map_services::map_cell_in_bounds;
 
 #[cfg(all(test, tests_sim_world_a_b))]
 #[path = "bridge_constructor_publication_tests.rs"]
@@ -30,9 +34,7 @@ impl LivePublication<'_> {
                 "bridge reconstruction requires native type24/25/237/238 and frame-1".into(),
             );
         }
-        let registry = self
-            .registry
-            .ok_or("missing live bridge OverlayType registry")?;
+        let registry = self.rules.overlay_registry();
         let flags = registry
             .flags(overlay)
             .ok_or("missing bridge OverlayType")?;
@@ -150,19 +152,38 @@ impl OverlayMarkHost for BridgeMarkHost<'_, '_> {
     }
 
     fn in_bounds(&mut self, coord: (i16, i16)) -> Result<bool, String> {
-        Ok(self.publication.sim.map_cell_in_bounds(coord))
+        Ok(map_cell_in_bounds(
+            self.publication.sim.playfield_bounds(),
+            self.publication.sim.playfield_size_height(),
+            coord,
+        ))
     }
 
     fn slope(&self, cell: Cell) -> u8 {
         self.publication.terrain().native_cell_ground_fields(cell).1
     }
 
-    fn identity(&self, cell: Cell) -> i32 {
+    fn admits_authored_bridge_grade(&self, anchor: Cell) -> bool {
+        let Cell::Real(index) = anchor else {
+            return false;
+        };
+        // Reuse the authored exception at Mark's 0x005FC5CD slope gate.
+        // A collapsed anchor keeps its fixed height after its flags are cleared.
         self.publication
-            .sim
-            .cell_overlay(cell)
-            .overlay_id
-            .map_or(NO_OVERLAY, i32::from)
+            .terrain()
+            .cells()
+            .get(index)
+            .is_some_and(|cell| cell.retained_high_bridge_base_level().is_some())
+    }
+
+    fn identity(&self, cell: Cell) -> i32 {
+        cell_overlay(
+            self.publication.sim.map.resolved_terrain.as_ref(),
+            self.publication.sim.map.overlay_grid.as_ref(),
+            cell,
+        )
+        .overlay_id
+        .map_or(NO_OVERLAY, i32::from)
     }
 
     fn data(&self, cell: Cell) -> u8 {
@@ -180,10 +201,17 @@ impl OverlayMarkHost for BridgeMarkHost<'_, '_> {
         };
         let sim = &mut *self.publication.sim;
         let grid = sim
+            .map
             .overlay_grid
             .as_mut()
             .ok_or("missing live bridge overlay grid")?;
-        if !grid.write_mark_identity(sim.resolved_terrain.as_mut(), registry, x, y, overlay_id) {
+        if !grid.write_mark_identity(
+            sim.map.resolved_terrain.as_mut(),
+            registry,
+            x,
+            y,
+            overlay_id,
+        ) {
             return Err("live bridge Mark could not publish its real overlay".into());
         }
         self.publication.retain_real_write(cell);
@@ -196,7 +224,7 @@ impl OverlayMarkHost for BridgeMarkHost<'_, '_> {
     }
 
     fn scenario_init(&self) -> bool {
-        self.publication.sim.object_placement_scope_active()
+        object_placement_scope_active(self.publication.sim.object_placement_scope.depth())
     }
 
     fn next_scenario_raw(&mut self) -> u32 {
@@ -205,7 +233,10 @@ impl OverlayMarkHost for BridgeMarkHost<'_, '_> {
 
     fn passable(&mut self, cell: Cell, speed: SpeedType, ignore: bool) -> Result<bool, String> {
         Ok(crate::sim::overlay_mark_host::mark_cell_passable(
-            self.publication.sim,
+            &self.publication.sim.substrate.raw_cell_occupation,
+            self.publication.sim.map.zone_grid.as_ref(),
+            self.publication.sim.map.resolved_terrain.as_ref(),
+            self.publication.sim.map.overlay_grid.as_ref(),
             cell,
             speed,
             ignore,
@@ -253,7 +284,6 @@ impl OverlayMarkHost for BridgeMarkHost<'_, '_> {
             request,
             ground,
             crate::sim::anim_class::AnimConstructorInput::Runtime,
-            self.publication.frame_effects,
         )
         .map_err(|error| error.to_string())
     }
@@ -263,9 +293,13 @@ impl OverlayMarkHost for BridgeMarkHost<'_, '_> {
         anim: Self::CellAnim,
         tiberium: crate::rules::tiberium_type::TiberiumTypeId,
     ) {
-        self.publication
-            .sim
-            .tint_overlay_cell_anim(self.publication.rules, anim, tiberium);
+        tint_overlay_cell_anim(
+            &mut self.publication.sim.substrate.anims,
+            &mut self.publication.sim.lighting_sources,
+            self.publication.rules,
+            anim,
+            tiberium,
+        );
     }
 
     fn recalc(&mut self, cell: Cell) -> Result<(), String> {

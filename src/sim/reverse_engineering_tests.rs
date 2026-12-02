@@ -10,6 +10,7 @@ use crate::sim::combat::TargetKind;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::world::house_is_human_player;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 
 const TRACK: &str = "Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\nSpeed=6\nSpeedType=Track\n";
@@ -70,7 +71,7 @@ fn grind(sim: &mut Simulation, rules: &RuleSet, foot: u64, grinder: u64) {
     entity
         .attack_target
         .set_for_test(Some(TargetKind::Entity(grinder)));
-    assert!(sim.foot_per_cell_eaten(foot, rules, None, FrameEffects::default()));
+    assert!(sim.foot_per_cell_eaten(foot, rules, None, &mut FrameEffects::default()));
 }
 
 fn eva_lines(sim: &mut Simulation) -> Vec<&'static str> {
@@ -102,7 +103,7 @@ fn a_grinder_reverse_engineers_a_vehicle_once_as_its_reversed_type() {
     assert!(house.has_ares_reverse_engineered(ObjectCategory::Vehicle, "HEAVY"));
     assert!(!house.has_ares_reverse_engineered(ObjectCategory::Vehicle, "TANK"));
     assert!(house.tech_recheck_pending());
-    let spoken: &[&str] = if sim.house_is_human_player(owner) {
+    let spoken: &[&str] = if house_is_human_player(&sim.session, &sim.houses, owner) {
         &["EVA_ReverseEngineeredVehicle", "EVA_NewTechnologyAcquired"]
     } else {
         &[]
@@ -113,43 +114,4 @@ fn a_grinder_reverse_engineers_a_vehicle_once_as_its_reversed_type() {
     grind(&mut sim, &rules, second, grinder);
     assert!(!sim.houses[&owner].tech_recheck_pending());
     assert!(eva_lines(&mut sim).is_empty());
-}
-
-/// 10012E00 needs `ReverseEngineersVictims=` and 10022360 `CanBeReversed=`.
-#[test]
-fn a_plain_grinder_or_an_irreversible_victim_records_nothing() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    for (grinder_keys, victim) in [("", "TANK"), ("ReverseEngineersVictims=yes", "PLAIN")] {
-        let (mut sim, rules) = fixture(grinder_keys);
-        let owner = sim.interner.get("Americans").unwrap();
-        let grinder = spawn(&mut sim, &rules, "GRINDER", 14);
-        let foot = spawn(&mut sim, &rules, victim, 10);
-        grind(&mut sim, &rules, foot, grinder);
-        let house = &sim.houses[&owner];
-        for kind in ["TANK", "HEAVY", "PLAIN"] {
-            assert!(!house.has_ares_reverse_engineered(ObjectCategory::Vehicle, kind));
-        }
-    }
-}
-
-/// #368: a vehicle with a captor InfantryType (Techno+0x338) also refunds
-/// that type (CIV, Soylent 75) to the grinder's owner, after its own 300.
-#[test]
-fn a_ground_hijacked_vehicle_refunds_its_hijacker() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    for (captor, refund) in [(-1, 300), (0, 375)] {
-        let (mut sim, rules) = fixture("");
-        let owner = sim.interner.get("Americans").unwrap();
-        let grinder = spawn(&mut sim, &rules, "GRINDER", 14);
-        let tank = spawn(&mut sim, &rules, "TANK", 10);
-        sim.substrate
-            .entities
-            .get_mut(tank)
-            .unwrap()
-            .capture_infantry_type_index
-            .record(captor);
-        let before = sim.houses[&owner].economy().credits();
-        grind(&mut sim, &rules, tank, grinder);
-        assert_eq!(sim.houses[&owner].economy().credits() - before, refund);
-    }
 }

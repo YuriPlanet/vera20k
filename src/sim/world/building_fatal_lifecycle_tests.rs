@@ -10,6 +10,7 @@ use super::{Simulation, entry_test_fixture};
 use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+use crate::sim::building_art::set_building_damage_state;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags, TargetKind};
 use crate::sim::components::DriveCoord;
 use crate::sim::house_state::{HouseState, MatchStatistics};
@@ -19,6 +20,8 @@ use crate::sim::movement::ground_pose;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::power_system::{self, PowerState};
 use crate::sim::rng::SimRng;
+use crate::sim::world::lifecycle::object_placement_scope_active;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use crate::util::save_codec;
 use serde_json::{Value, json};
 
@@ -189,7 +192,7 @@ impl Fixture {
             );
             let lookup =
                 crate::map::theater::parse_tileset_ini(theater_text.as_bytes(), "tem").unwrap();
-            let terrain = sim.resolved_terrain.as_mut().unwrap();
+            let terrain = sim.map.resolved_terrain.as_mut().unwrap();
             for y in 0..terrain.height() {
                 for x in 0..terrain.width() {
                     let cell = terrain.cell_mut_for_test(x, y).unwrap();
@@ -205,7 +208,7 @@ impl Fixture {
             rules.smudge_types = crate::rules::smudge_type::SmudgeTypeRegistry::default();
             assert_eq!(rules.smudge_types.iter_with_id().count(), 0);
         }
-        sim.smudge_grid = Some(crate::sim::smudge_grid::SmudgeGrid::new(33, 33));
+        *sim.map.smudge_grid = Some(crate::sim::smudge_grid::SmudgeGrid::new(33, 33));
         let mut sound_text = String::from("[SoundList]\n");
         for sound in corpus["selected_sounds"].as_array().unwrap() {
             sound_text.push_str(&format!(
@@ -251,16 +254,27 @@ impl Fixture {
                 .register(HouseState::new(house, 0, None, true, 5000, 10));
         }
         sim.session.set_current_house_for_test(Some(houses[0]));
-        sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds {
+        *sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds {
             base: 16,
             off_fc: 0,
             off_100: 0,
             off_104: 32,
             off_108: 32,
         });
-        assert!(sim.rebuild_dynamic_navigation(&rules));
+        assert!(rebuild_dynamic_navigation(
+            sim.playfield_bounds(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &mut sim.map.zone_grid,
+            &mut sim.map.path_grid,
+            &mut sim.map.structure_navigation_cells,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.bridge_state.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            &rules
+        ));
         // Both native routes retain the real full-constructor ID1.
-        sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
+        *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
             int(&prior["id"]).wrapping_sub(1) as u32,
         ));
         // Reuse the held-object constructor/reveal boundary, then restore
@@ -275,7 +289,7 @@ impl Fixture {
                 0,
                 0,
                 &rules,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         sim.reveal_constructed_object_at_height(
@@ -286,7 +300,7 @@ impl Fixture {
             0,
             super::PlacementEvidence::MarkSucceeded,
             &rules,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
         if prior.get("attacker").is_none() {
@@ -297,7 +311,7 @@ impl Fixture {
             for (rx, ry) in crate::sim::crew_survival::foundation_cells(
                 entity.position.rx(),
                 entity.position.ry(),
-                entity.type_facts.foundation(),
+                entity.seldom.type_facts.foundation(),
             ) {
                 sim.substrate.raw_cell_occupation.clear_ground(
                     rx,
@@ -335,17 +349,44 @@ impl Fixture {
             .iter()
             .find(|anim| anim["pointer"].as_u64() == Some(slot_pointer))
             .unwrap();
-        sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
+        *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
             int(&prior_anim["native_id"]).wrapping_sub(1) as u32,
         ));
-        sim.set_building_damage_state(building, true, &rules);
+        set_building_damage_state(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            building,
+            true,
+            &rules,
+        );
         sim.grand_opening(
             building,
             false,
             false,
             &rules,
             Some(&registry),
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         assert!(
             sim.substrate
@@ -364,8 +405,7 @@ impl Fixture {
                 unit,
                 Some(TargetKind::Entity(building)),
                 &rules,
-                None,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
             let actor = sim.substrate.entities.get_mut(unit).unwrap();
@@ -393,6 +433,7 @@ impl Fixture {
                     ),
                 });
             actor
+                .seldom
                 .rearm_timer
                 .set_for_test(crate::sim::timer::CdTimer::from_raw(
                     int(&attacker["rearm_timer"][0]),
@@ -402,7 +443,7 @@ impl Fixture {
                 .last_fire_frame
                 .set_for_test(i64::from(int(&attacker["last_fire_frame"])));
         }
-        sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(int(
+        *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(int(
             &prior["unique_id_cursor"],
         )
             as u32));
@@ -421,11 +462,11 @@ impl Fixture {
                 .map_mut_for_test()
                 .insert(*house, serde_json::from_value(power).unwrap());
         }
-        sim.scenario_rng =
+        *sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(prior["rng"]["scenario"].as_str().unwrap());
-        sim.main_rng =
-            SimRng::from_native_state_hex_for_test(prior["rng"]["main"].as_str().unwrap()).into();
-        sim.mapgen_rng =
+        *sim.main_rng =
+            SimRng::from_native_state_hex_for_test(prior["rng"]["main"].as_str().unwrap());
+        *sim.mapgen_rng =
             SimRng::from_native_state_hex_for_test(prior["rng"]["mapgen"].as_str().unwrap());
         Self {
             sim,
@@ -457,7 +498,7 @@ impl Fixture {
             &self.rules,
             Some(&self.registry),
             &[hit],
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
     }
 
@@ -729,8 +770,8 @@ impl Fixture {
         );
         assert_eq!(
             [
-                attacker.rearm_timer.start_frame(),
-                attacker.rearm_timer.duration()
+                attacker.seldom.rearm_timer.start_frame(),
+                attacker.seldom.rearm_timer.duration()
             ],
             [
                 int(&expected["rearm_timer"][0]),
@@ -744,7 +785,7 @@ impl Fixture {
             "{boundary}: firing timestamp"
         );
         assert_eq!(
-            attacker.weapon_burst.index(),
+            attacker.seldom.weapon_burst.index(),
             int(&expected["burst_index"]),
             "{boundary}: retained burst"
         );
@@ -803,7 +844,7 @@ impl Fixture {
             "{boundary}: pending retirement"
         );
         assert!(
-            !self.sim.object_placement_scope_active(),
+            !object_placement_scope_active(self.sim.object_placement_scope.depth()),
             "{boundary}: escape bracket cleared"
         );
         assert_eq!(
@@ -1054,6 +1095,7 @@ impl Fixture {
             .or_else(|| self.sim.projectiles.get(id).map(|p| p.native_unique_id()))
             .or_else(|| {
                 self.sim
+                    .map
                     .smudge_grid
                     .as_ref()?
                     .object(id)
@@ -1073,14 +1115,14 @@ impl Fixture {
         for (&id, _) in self.sim.projectiles.iter() {
             ids.insert(id, self.native_id(id));
         }
-        for (id, _) in self.sim.smudge_grid.as_ref().unwrap().objects() {
+        for (id, _) in self.sim.map.smudge_grid.as_ref().unwrap().objects() {
             ids.insert(id, self.native_id(id));
         }
         ids
     }
 
     fn assert_stock_marks(&self, native: &Value) {
-        let grid = self.sim.smudge_grid.as_ref().unwrap();
+        let grid = self.sim.map.smudge_grid.as_ref().unwrap();
         let mut actual: Vec<_> = grid
             .iter_occupied()
             .map(|(x, y, cell)| {
@@ -1161,7 +1203,7 @@ impl Fixture {
                 facing,
                 0,
                 &self.rules,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         assert_eq!(self.native_id(id), int(&native["constructor"]["native_id"]));
@@ -1179,7 +1221,7 @@ impl Fixture {
                 super::PlacementEvidence::MarkSucceeded,
                 &self.rules,
                 Some(&self.registry),
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             );
         assert_eq!(int(&native["unlimbo"]["result"]) & 255, 1);
         assert_eq!(
@@ -1293,7 +1335,7 @@ impl Fixture {
         );
         self.assert_stock_marks(&native["stock"]);
         assert_eq!(
-            self.sim.smudge_grid.as_ref().unwrap().object_count(),
+            self.sim.map.smudge_grid.as_ref().unwrap().object_count(),
             native["stock"]["smudge_object_count"].as_u64().unwrap() as usize,
             "{boundary}: transient Smudge count"
         );
@@ -1348,7 +1390,7 @@ impl Fixture {
         assert_eq!(door_phase, crate::sim::door::DoorPhase::Opening);
         let door_timer = actor.door_timer_fields();
         let mission = actor.mission.clone();
-        let grid = self.sim.smudge_grid.as_ref().unwrap();
+        let grid = self.sim.map.smudge_grid.as_ref().unwrap();
         assert_eq!(grid.object_count(), constructors.len());
         for ((id, object), native) in grid.objects().zip(constructors) {
             let expected = &native["constructed_object"];
@@ -1387,12 +1429,12 @@ impl Fixture {
         // lifetime authority and its hash contribution without overriding that
         // existing load behavior or claiming unchanged whole-world execution.
         assert_eq!(
-            save_codec::serialize(restored.smudge_grid.as_ref().unwrap()).unwrap(),
+            save_codec::serialize(restored.map.smudge_grid.as_ref().unwrap()).unwrap(),
             save_codec::serialize(grid).unwrap()
         );
         assert_eq!(
-            restored.substrate.pending_delete,
-            self.sim.substrate.pending_delete
+            *restored.substrate.pending_delete,
+            *self.sim.substrate.pending_delete
         );
         assert_eq!(
             restored.native_unique_ids.as_ref().unwrap().current_raw(),
@@ -1402,6 +1444,7 @@ impl Fixture {
         grid.fold_objects(&mut original_hash);
         let mut restored_hash = std::collections::hash_map::DefaultHasher::new();
         restored
+            .map
             .smudge_grid
             .as_ref()
             .unwrap()
@@ -1439,8 +1482,7 @@ impl Fixture {
 
         restored.process_pending_delete_with(
             &self.rules,
-            Some(&self.registry),
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
             1,
             false,
         );
@@ -1455,10 +1497,11 @@ impl Fixture {
             door_timer,
             "Door clock survives cleanup"
         );
-        assert_eq!(restored.smudge_grid.as_ref().unwrap().object_count(), 0);
+        assert_eq!(restored.map.smudge_grid.as_ref().unwrap().object_count(), 0);
         assert!(restored.substrate.pending_delete.is_empty());
         assert_eq!(
             restored
+                .map
                 .smudge_grid
                 .as_ref()
                 .unwrap()
@@ -1544,7 +1587,7 @@ impl Fixture {
                 );
             }
         }
-        let grid = self.sim.smudge_grid.as_ref().unwrap();
+        let grid = self.sim.map.smudge_grid.as_ref().unwrap();
         assert_eq!(
             grid.object_count(),
             int(&stock["final"]["smudge_object_count"]) as usize
@@ -1596,7 +1639,7 @@ fn assert_ready_fatal_routes(corpus: &Value) {
             },
             &fixture.rules,
             Some(&fixture.registry),
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         fixture.assert_live_frame(
             route,
@@ -1629,7 +1672,7 @@ fn assert_ready_fatal_routes(corpus: &Value) {
                 .advance_live_object_pass(
                     &fixture.rules,
                     Some(&fixture.registry),
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 )
                 .unwrap();
             fixture.assert_live_frame(
@@ -1646,14 +1689,11 @@ fn assert_ready_fatal_routes(corpus: &Value) {
             if frame["after_objects"]["alive"] == 0 {
                 break;
             }
-            fixture
-                .sim
-                .session
-                .set_binary_frame_for_test(fixture.sim.session.binary_frame().wrapping_add(1));
+            let session = &mut *fixture.sim.session;
+            session.set_binary_frame_for_test(session.binary_frame().wrapping_add(1));
             fixture.sim.process_pending_delete_with(
                 &fixture.rules,
-                Some(&fixture.registry),
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
                 1,
                 false,
             );
@@ -1675,8 +1715,7 @@ fn assert_ready_fatal_routes(corpus: &Value) {
             .set_binary_frame_for_test(int(&route["after_frame_increment"]["frame"]) as u32);
         fixture.sim.process_pending_delete_with(
             &fixture.rules,
-            Some(&fixture.registry),
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
             1,
             false,
         );
@@ -1777,8 +1816,7 @@ fn original_direct_ap_receivers_join_debris_crew_uninit_power_and_deferred_destr
         .set_binary_frame_for_test(int(&route["after_frame_increment"]["frame"]) as u32);
     fixture.sim.process_pending_delete_with(
         &fixture.rules,
-        Some(&fixture.registry),
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
         1,
         false,
     );

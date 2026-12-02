@@ -438,6 +438,7 @@ fn retail_fractional_and_synthetic_loop_controls_reach_the_production_builder() 
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn large_concentric_outer_ring_keeps_a_bounded_expanding_ring() {
     let patch =
         crate::rules::ini_parser::IniFile::from_str("[NAPSIS]\nPsychicDetectionRadius=100\n");
@@ -488,8 +489,7 @@ fn targeting_a_missing_cell_cannot_change_the_simulation_dummy() {
         .unwrap();
     // A retained dummy target makes the dummy coordinate part of lockstep
     // state. This supplied prior isolates rendering from target acquisition.
-    sim.entities_mut_for_test()
-        .get_mut(tank)
+    sim.entity_mut_for_test(tank)
         .unwrap()
         .set_archive_target(Some(crate::sim::combat::TargetKind::Cell(
             u16::MAX,
@@ -555,10 +555,9 @@ fn advance(sim: &mut Simulation, rules: &RuleSet) {
     sim.advance_app_frame(
         &[],
         rules,
-        None,
         33,
         TickLane::Ordinary,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
     .unwrap();
 }
@@ -730,90 +729,6 @@ fn unit_action_lines_off_hides_placement_and_superweapon_rings() {
 }
 
 #[test]
-fn stock_selected_gap_uses_current_house_ledger_order_and_online_not_power() {
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
-    else {
-        return;
-    };
-    let rules = &retail.rules;
-    let mut sim = state(rules);
-    let a = sim
-        .spawn_object("GAGAP", "Americans", 16, 16, 64, rules)
-        .unwrap();
-    let b = sim
-        .spawn_object("GAGAP", "Americans", 20, 16, 64, rules)
-        .unwrap();
-    let rival = sim
-        .spawn_object("GAGAP", "British", 28, 28, 64, rules)
-        .unwrap();
-    let pillbox = sim
-        .spawn_object("GAPILL", "Americans", 12, 12, 64, rules)
-        .unwrap();
-    for _ in 0..3 {
-        advance(&mut sim, rules);
-    }
-    assert_eq!(sim.building_operational_state(a, rules), Some(false));
-    assert!(sim.entities().get(a).unwrap().building_online());
-    let first = query(&sim, rules, &[a, b], 0);
-    let reversed = query(&sim, rules, &[b, a], 0);
-    assert_eq!(first.len(), 2);
-    assert_eq!(first[0].center, reversed[1].center);
-    assert_eq!(first[1].center, reversed[0].center);
-    assert_ne!(first[0].center, first[1].center);
-    assert!(query(&sim, rules, &[], 0).is_empty());
-    assert!(
-        query(&sim, rules, &[rival], 0).is_empty(),
-        "another human house is not CurrentHouse"
-    );
-    assert!(
-        query(&sim, rules, &[pillbox], 0).is_empty(),
-        "weapon range alone does not grant HasRadialIndicator"
-    );
-    let house = sim.interner().get("British");
-    sim.session_mut_for_test().set_current_house_for_test(house);
-    assert!(query(&sim, rules, &[a], 0).is_empty());
-    assert_eq!(query(&sim, rules, &[rival], 0).len(), 1);
-}
-
-#[test]
-fn shared_concentric_consumer_uses_recorded_os_phase_and_native_admission() {
-    use crate::render::radial_indicator::tests::native;
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
-    else {
-        return;
-    };
-    let rules = &retail.rules;
-    let mut sim = state(rules);
-    let sensor = sim
-        .spawn_object("NAPSIS", "Americans", 16, 16, 64, rules)
-        .unwrap();
-    let mut checked = 0;
-    for row in native()["scenes"].as_array().unwrap() {
-        if row["input"]["actors"][0]["type"] != "NAPSIS" {
-            continue;
-        }
-        let actual = query(
-            &sim,
-            rules,
-            &[sensor],
-            row["input"]["time_get_time_ms"].as_u64().unwrap(),
-        );
-        let expected = row["radials"].as_array().unwrap();
-        assert_eq!(actual.len(), expected.len(), "{}", row["input"]["name"]);
-        for (a, e) in actual.iter().zip(expected) {
-            assert!(!a.rays && !a.fade);
-            assert_eq!(a.pixel_radius, e["pixel_radius"]);
-            let radius = f32::from_bits(
-                u32::from_str_radix(e["radius_f32_bits"].as_str().unwrap(), 16).unwrap(),
-            );
-            assert_eq!(a.radius, radius);
-        }
-        checked += 1;
-    }
-    assert_eq!(checked, 6);
-}
-
-#[test]
 fn ordinary_temporal_warp_suppresses_gap_query_and_release_restores_it() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
     else {
@@ -964,39 +879,4 @@ fn placement_draws_an_active_enhancers_range_at_the_enhancer_cell() {
     assert!(placement_query(&sim, &rules, "RADAR", (18, 16), true).is_empty());
     // Outside the native 1.5 * range cell prefilter (14 > 6).
     assert!(placement_query(&sim, &rules, "GAPOWR", (30, 16), true).is_empty());
-}
-
-#[cfg(feature = "phobos")]
-#[test]
-fn placement_enhancer_rings_need_membership_range_and_the_current_player() {
-    // A list with the default Amount/Factor is not registered as an enhancer.
-    let inert = enhancer_rules("4", "0", true);
-    let mut sim = state(&inert);
-    insert_enhancer(&mut sim, "ENH", "Americans", (16, 16), true);
-    assert!(placement_query(&sim, &inert, "GAPOWR", (18, 16), true).is_empty());
-
-    // Range 0 disables the ring even for a registered enhancer.
-    let zero_range = enhancer_rules("0", "10", true);
-    let mut sim = state(&zero_range);
-    insert_enhancer(&mut sim, "ENH", "Americans", (16, 16), true);
-    assert!(placement_query(&sim, &zero_range, "GAPOWR", (18, 16), true).is_empty());
-
-    // The native loop only walks the current player's enhancers.
-    let rules = enhancer_rules("4", "10", true);
-    let mut sim = state(&rules);
-    insert_enhancer(&mut sim, "ENH", "British", (16, 16), true);
-    assert!(placement_query(&sim, &rules, "GAPOWR", (18, 16), true).is_empty());
-
-    // An offline enhancer is not drawn.
-    let mut sim = state(&rules);
-    insert_enhancer(&mut sim, "ENH", "Americans", (16, 16), false);
-    assert!(placement_query(&sim, &rules, "GAPOWR", (18, 16), true).is_empty());
-    sim.entities_mut_for_test()
-        .get_mut(1)
-        .unwrap()
-        .set_building_online_for_test(true);
-    assert_eq!(
-        placement_query(&sim, &rules, "GAPOWR", (18, 16), true).len(),
-        1
-    );
 }

@@ -1,4 +1,6 @@
 use super::CarryallTote;
+use crate::sim::aircraft::carryall::carryall_drawn_cargo;
+use crate::sim::aircraft::carryall::carryall_tote_action;
 use crate::sim::command::Command;
 use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse};
 use crate::sim::world::Simulation;
@@ -69,7 +71,7 @@ impl Fixture {
 
     /// Ticks until `done`, at most `frames`; whether it got there.
     fn run_until(&mut self, frames: u32, done: impl Fn(&Simulation) -> bool) -> bool {
-        let grid = self.sim.path_grid.clone();
+        let grid = self.sim.map.path_grid.clone();
         for _ in 0..frames {
             if done(&self.sim) {
                 return true;
@@ -90,7 +92,7 @@ fn carried(sim: &Simulation, carryall: u64, unit: u64) -> bool {
     sim.substrate
         .entities
         .get(carryall)
-        .and_then(|entity| entity.passenger_role.cargo())
+        .and_then(|entity| entity.passenger_role().cargo())
         .is_some_and(|hold| hold.passengers() == [unit])
 }
 
@@ -104,7 +106,17 @@ fn carryall_totes_an_allied_tank_and_sets_it_down() {
     let carryall = fx.spawn("CARRY", 15, 15);
     let tank = fx.spawn("TANK", 18, 15);
     assert_eq!(
-        fx.sim.carryall_tote_action(carryall, tank, &fx.rules),
+        carryall_tote_action(
+            &fx.sim.substrate.occupancy,
+            &fx.sim.substrate.entities,
+            &fx.sim.interner,
+            &fx.sim.session,
+            &fx.sim.house_alliances,
+            &fx.sim.houses,
+            carryall,
+            tank,
+            &fx.rules
+        ),
         Some(CarryallTote::Tote)
     );
     fx.order(Command::MoveToObject {
@@ -119,8 +131,24 @@ fn carryall_totes_an_allied_tank_and_sets_it_down() {
     assert!(cargo.lifecycle.in_limbo());
     assert!(cargo.is_on_carryall());
     // `AircraftClass::Draw_It` draws it under the Carryall (`0x0041461D`).
-    assert_eq!(fx.sim.carryall_drawn_cargo(carryall, &fx.rules), Some(tank));
-    assert_eq!(fx.sim.carryall_drawn_cargo(tank, &fx.rules), None);
+    assert_eq!(
+        carryall_drawn_cargo(
+            &fx.sim.substrate.entities,
+            &fx.sim.interner,
+            carryall,
+            &fx.rules
+        ),
+        Some(tank)
+    );
+    assert_eq!(
+        carryall_drawn_cargo(
+            &fx.sim.substrate.entities,
+            &fx.sim.interner,
+            tank,
+            &fx.rules
+        ),
+        None
+    );
 
     fx.order(Command::Move {
         entity_id: carryall,
@@ -140,7 +168,15 @@ fn carryall_totes_an_allied_tank_and_sets_it_down() {
     );
     let cargo = fx.sim.substrate.entities.get(tank).unwrap();
     assert!(!cargo.is_on_carryall());
-    assert_eq!(fx.sim.carryall_drawn_cargo(carryall, &fx.rules), None);
+    assert_eq!(
+        carryall_drawn_cargo(
+            &fx.sim.substrate.entities,
+            &fx.sim.interner,
+            carryall,
+            &fx.rules
+        ),
+        None
+    );
     assert!(
         cargo.position.rx().abs_diff(21) <= 1 && cargo.position.ry().abs_diff(15) <= 1,
         "set down at the Move's cell: {:?}",
@@ -152,7 +188,7 @@ fn carryall_totes_an_allied_tank_and_sets_it_down() {
             .entities
             .get(carryall)
             .unwrap()
-            .passenger_role
+            .passenger_role()
             .passenger_count(),
         0
     );
@@ -209,7 +245,7 @@ fn a_tethered_unit_refuses_want_ride() {
             RadioMessage::WantRide,
             RadioPayload::default(),
             &fx.rules,
-            Default::default(),
+            &mut Default::default(),
         )
     };
     assert_eq!(want_ride(&mut fx), RadioResponse::Roger);
@@ -218,6 +254,7 @@ fn a_tethered_unit_refuses_want_ride() {
         .entities
         .get_mut(tank)
         .unwrap()
+        .seldom
         .tether
         .set_for_test(Some(carryall));
     assert_eq!(want_ride(&mut fx), RadioResponse::Negatory);
@@ -234,18 +271,48 @@ fn ares_carryall_keys_gate_the_tote() {
     let tank = fx.spawn("TANK", 18, 15);
     let big = fx.spawn("BIGTANK", 18, 17);
     assert_eq!(
-        fx.sim.carryall_tote_action(carryall, tank, &fx.rules),
+        carryall_tote_action(
+            &fx.sim.substrate.occupancy,
+            &fx.sim.substrate.entities,
+            &fx.sim.interner,
+            &fx.sim.session,
+            &fx.sim.house_alliances,
+            &fx.sim.houses,
+            carryall,
+            tank,
+            &fx.rules
+        ),
         Some(CarryallTote::Tote)
     );
     assert_eq!(
-        fx.sim.carryall_tote_action(carryall, big, &fx.rules),
+        carryall_tote_action(
+            &fx.sim.substrate.occupancy,
+            &fx.sim.substrate.entities,
+            &fx.sim.interner,
+            &fx.sim.session,
+            &fx.sim.house_alliances,
+            &fx.sim.houses,
+            carryall,
+            big,
+            &fx.rules
+        ),
         Some(CarryallTote::Kept)
     );
     let mut fx = Fixture::new("", "Carryall.Allowed=no\n");
     let carryall = fx.spawn("CARRY", 15, 15);
     let tank = fx.spawn("TANK", 18, 15);
     assert_eq!(
-        fx.sim.carryall_tote_action(carryall, tank, &fx.rules),
+        carryall_tote_action(
+            &fx.sim.substrate.occupancy,
+            &fx.sim.substrate.entities,
+            &fx.sim.interner,
+            &fx.sim.session,
+            &fx.sim.house_alliances,
+            &fx.sim.houses,
+            carryall,
+            tank,
+            &fx.rules
+        ),
         Some(CarryallTote::Kept)
     );
 }

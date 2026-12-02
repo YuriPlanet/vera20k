@@ -5,12 +5,16 @@
 use super::*;
 use crate::map::resolved_terrain::test_flat_ground_grid;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::anim_class::anim_absolute_coord;
 use crate::sim::components::BuildingUp;
 use crate::sim::house_state::HouseState;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::radio::{RadioMessage, RadioPayload, transmit, transmit_to_contact};
 use crate::sim::rng::{SimRng, trace_draws};
 use crate::sim::world::PlacementEvidence;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_object_admission::set_logic_order_for_test;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use serde_json::{Value, json};
 
 fn corpus() -> &'static Value {
@@ -43,7 +47,7 @@ fn prior_building(sim: &mut Simulation, rules: &RuleSet, name: &str, x: u16, y: 
             0,
             PlacementEvidence::EvaluateMark,
             rules,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .is_some()
     );
@@ -58,7 +62,17 @@ fn joined_fixture(rules: &RuleSet, row: &Value) -> (Simulation, u64) {
     let mut sim = Simulation::new();
     // The joined original fixture stores3 at GameOptionsClass0xA8EB60.
     sim.session.game_options_mut_for_test().game_speed = 3;
-    sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(24));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
+        test_flat_ground_grid(24),
+    );
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     let owner = sim.interner.intern("Americans");
     let mut house = HouseState::new(owner, 0, Some(owner), route == "player", 5000, 10);
@@ -75,11 +89,18 @@ fn joined_fixture(rules: &RuleSet, row: &Value) -> (Simulation, u64) {
     // The original corpus supplies these already admitted actors, then starts
     // its Scenario ID cursor and streams before the entry under comparison.
     // Constructor/Unlimbo draws and full map admission are outside this join.
-    sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(0));
+    *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(0));
     let seed = input["seed"].as_u64().unwrap();
-    sim.main_rng = SimRng::new(seed).into();
-    sim.scenario_rng = SimRng::new(seed);
-    sim.set_logic_order_for_test(vec![id]);
+    *sim.main_rng = SimRng::new(seed);
+    *sim.scenario_rng = SimRng::new(seed);
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.map.smudge_grid.as_ref(),
+        vec![id],
+    );
     assert_eq!(sim.main_rng.native_state_hex(), row["rng_before"]["main"]);
     assert_eq!(
         sim.scenario_rng.native_state_hex(),
@@ -108,7 +129,7 @@ fn joined_fixture(rules: &RuleSet, row: &Value) -> (Simulation, u64) {
             RadioMessage::Hello,
             RadioPayload::default(),
             rules,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
     }
     sim.substrate
@@ -124,14 +145,14 @@ fn joined_fixture(rules: &RuleSet, row: &Value) -> (Simulation, u64) {
             RadioMessage::DockArrived,
             RadioPayload::default(),
             rules,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         transmit_to_contact(
             &mut sim,
             yard,
             RadioMessage::Break,
             rules,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
     }
     (sim, id)
@@ -236,7 +257,13 @@ fn assert_joined_frame(sim: &Simulation, id: u64, frame: &Value, context: &str) 
             expected["z_adjust"].as_i64().unwrap(),
             "{context}: Z adjustment"
         );
-        let coord = sim.anim_absolute_coord(anim.stable_id()).unwrap();
+        let coord = anim_absolute_coord(
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            sim.map.resolved_terrain.as_ref(),
+            anim.stable_id(),
+        )
+        .unwrap();
         assert_eq!(
             json!([coord.x, coord.y, coord.z]),
             expected["location"],
@@ -295,7 +322,7 @@ fn assert_joined_frame(sim: &Simulation, id: u64, frame: &Value, context: &str) 
         .collect();
     assert_eq!(json!(slots), frame["slots"], "{context}: retained slots");
     assert!(
-        entity.radio_contacts.slot(0).is_none(),
+        entity.seldom.radio_contacts.slot(0).is_none(),
         "{context}: contact cleanup"
     );
 }
@@ -458,7 +485,7 @@ fn stock_opening_matches_original_building_and_same_pass_anim_visits() {
                             stable_id,
                             rules,
                             None,
-                            crate::sim::world::FrameEffects::default(),
+                            &mut crate::sim::world::FrameEffects::default(),
                         )
                         .unwrap();
                     } else {
@@ -471,11 +498,42 @@ fn stock_opening_matches_original_building_and_same_pass_anim_visits() {
                             stable_id,
                             rules,
                             None,
-                            crate::sim::world::FrameEffects::default(),
+                            &mut crate::sim::world::FrameEffects::default(),
                         );
-                        update_animation(sim, stable_id, rules);
+                        update_animation(
+                            sim.object_placement_scope_depth(),
+                            &mut sim.substrate,
+                            &mut sim.interner,
+                            &sim.building_upgrade_art_names,
+                            &mut sim.terrain_objects,
+                            &sim.ore_growth_config,
+                            &mut sim.ore_growth_state,
+                            &sim.session,
+                            &mut sim.scenario_rng,
+                            &mut sim.native_unique_ids,
+                            &mut sim.fog,
+                            &mut sim.lifecycle_test_events,
+                            &mut sim.sound_events,
+                            &mut sim.projectiles,
+                            &mut sim.waves,
+                            &sim.houses,
+                            &mut sim.expiry_listeners,
+                            &mut sim.map,
+                            &mut sim.dirty_cells,
+                            &sim.power_states,
+                            &sim.super_weapons,
+                            &mut sim.alpha_shapes,
+                            stable_id,
+                            rules,
+                        );
                         ready_commence(&sim.session, &mut sim.substrate, stable_id, true);
-                        dispatch(sim, stable_id, rules, ObjectAiCtx::default(), &mut false);
+                        dispatch(
+                            sim,
+                            stable_id,
+                            rules,
+                            &mut ObjectAiCtx::default(),
+                            &mut false,
+                        );
                         ready_commence(&sim.session, &mut sim.substrate, stable_id, false);
                         apply_queued_body(&sim.session, &mut sim.substrate, stable_id);
                     }
@@ -547,7 +605,17 @@ fn place_selects_the_original_house_order_and_primary_factory() {
         )))
         .unwrap();
         let mut sim = Simulation::new();
-        sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(24));
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
+            test_flat_ground_grid(24),
+        );
         crate::sim::arena_fixture::supply_native_map(&mut sim);
         let owner = sim.interner.intern("Americans");
         sim.houses
@@ -603,7 +671,15 @@ fn place_selects_the_original_house_order_and_primary_factory() {
             .map(|index| ids[index]);
         assert_eq!(
             find_factory(
-                &sim,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.production,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.houses,
+                &sim.trigger_runtime,
+                &sim.ext_modules,
                 &rules,
                 owner,
                 rules.object("GAPOWR").unwrap(),
@@ -626,7 +702,15 @@ fn place_selects_the_original_house_order_and_primary_factory() {
         // 0x00448142..0x00448150 returns whether this building's own
         // +3D3 changed.
         let before = sim.production.is_primary_factory(ids[index]);
-        initialize_factory_primary(&mut sim, &rules, ids[index]);
+        initialize_factory_primary(
+            sim.playfield_bounds(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &mut sim.production,
+            &mut sim.houses,
+            &rules,
+            ids[index],
+        );
         let after = sim.production.is_primary_factory(ids[index]);
         assert_eq!(
             u8::from(before != after),

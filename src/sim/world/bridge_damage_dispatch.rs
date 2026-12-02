@@ -7,8 +7,17 @@ use crate::map::cell_index::NativeCellIdentity;
 use crate::sim::bridge_state::damage_dispatch::{self, CellFields, CellReader, DamageHost};
 use crate::sim::bridge_state::publication::CellCoord;
 use crate::sim::bridge_state::ramp_repair::{Family, HutCells};
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::cell_content::cell_overlay;
 use std::hash::{Hash, Hasher};
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(super) struct PendingBridgeCell {
+    pub(super) point: CellCoord,
+    /// VERA's live deck level before a destructive bridge callback, when corrected.
+    pub(super) corrected_deck_level: Option<i16>,
+}
 
 /// Map+D4's ordered packed-cell vector, independent of optional bridge geometry.
 /// Native5650E3/5651EB initializes it empty; MouseSave5BE8E1..927 and
@@ -16,11 +25,11 @@ use std::hash::{Hash, Hasher};
 /// Source: original587180..58740E and47DDD5..47DE2B (gamemd).
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(in crate::sim::world) struct PendingBridgeCells {
-    cells: Vec<(i16, i16)>,
+    cells: Vec<PendingBridgeCell>,
 }
 
 impl PendingBridgeCells {
-    pub(in crate::sim::world) fn append(&mut self, cell: (i16, i16)) {
+    pub(super) fn append(&mut self, cell: PendingBridgeCell) {
         // Native skips this append on allocation failure, then continues debris.
         if self.cells.try_reserve(1).is_ok() {
             self.cells.push(cell);
@@ -33,7 +42,7 @@ impl PendingBridgeCells {
         self.cells.clear();
     }
 
-    fn at(&self, index: usize) -> Option<(i16, i16)> {
+    fn at(&self, index: usize) -> Option<PendingBridgeCell> {
         self.cells.get(index).copied()
     }
 
@@ -53,19 +62,20 @@ mod moving_collapse_tests;
 /// The live cell reads behind a driver selection and the CABHUT fallback's
 /// anchor search.
 pub(super) struct LiveCells<'a> {
-    sim: &'a Simulation,
+    terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    overlays: Option<&'a OverlayGrid>,
 }
 
 impl<'a> LiveCells<'a> {
-    pub(super) fn new(sim: &'a Simulation) -> Self {
-        Self { sim }
+    pub(super) fn new(
+        terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        overlays: Option<&'a OverlayGrid>,
+    ) -> Self {
+        Self { terrain, overlays }
     }
 
     fn terrain(&self) -> &'a ResolvedTerrainGrid {
-        self.sim
-            .resolved_terrain
-            .as_ref()
-            .expect("bridge damage terrain")
+        self.terrain.expect("bridge damage terrain")
     }
 }
 
@@ -94,12 +104,13 @@ impl CellReader for LiveCells<'_> {
     fn fields(&self, cell: Self::Cell) -> CellFields {
         let terrain = self.terrain();
         // Every bridge writer publishes CellClass+44 synchronously.
-        let overlay = self.sim.cell_overlay(cell).overlay_id;
+        let overlay = cell_overlay(self.terrain, self.overlays, cell).overlay_id;
         CellFields {
             flags: terrain.native_cell_flags(cell),
             tile: terrain.native_cell_tile_index(cell),
             overlay: overlay.filter(|value| *value != 0xff).map_or(-1, i32::from),
             level: terrain.native_cell_ground_fields(cell).0,
+            fixed_deck_z: crate::sim::movement::ground_pose::corrected_deck_z(terrain, cell),
         }
     }
 
@@ -135,7 +146,6 @@ impl CellReader for LiveCells<'_> {
 pub(crate) struct BridgeDamageDrivers<'a> {
     pub(super) sim: &'a mut Simulation,
     pub(super) rules: &'a RuleSet,
-    registry: Option<&'a crate::rules::overlay_types::OverlayTypeRegistry>,
     /// A driver collapsed a span.
     pub(super) collapsed: bool,
     frame_effects: FrameEffects<'a>,
@@ -145,13 +155,11 @@ impl<'a> BridgeDamageDrivers<'a> {
     pub(crate) fn new(
         sim: &'a mut Simulation,
         rules: &'a RuleSet,
-        registry: Option<&'a crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: FrameEffects<'a>,
     ) -> Self {
         Self {
             sim,
             rules,
-            registry,
             collapsed: false,
             frame_effects,
         }
@@ -163,29 +171,36 @@ impl<'a> BridgeDamageDrivers<'a> {
     /// boundaries, including no-driver calls. Recursive damage uses this same
     /// owner: never take/copy the vector into a private activation's drain.
     pub(crate) fn apply_damage_to_cell(&mut self, input: (i16, i16)) -> bool {
-        self.sim.pending_bridge_collapses.clear();
+        self.sim.map.pending_bridge_collapses.clear();
         let cell = self
             .sim
+            .map
             .resolved_terrain
             .as_ref()
             .expect("bridge damage terrain")
             .native_cell_identity(input);
-        let returned = damage_dispatch::select_driver(&mut LiveCells::new(self.sim), cell)
-            .is_some_and(|path| self.run(input, path));
+        let returned = damage_dispatch::select_driver(
+            &mut LiveCells::new(
+                self.sim.map.resolved_terrain.as_ref(),
+                self.sim.map.overlay_grid.as_ref(),
+            ),
+            cell,
+        )
+        .is_some_and(|path| self.run(input, path));
         //587394 reloads the data and5873D4 reloads the live count after each
         //receiver: nested calls can clear this vector; callbacks can append.
         let mut index = 0;
-        while let Some(point) = self.sim.pending_bridge_collapses.at(index) {
+        while let Some(collapse) = self.sim.map.pending_bridge_collapses.at(index) {
             moving_collapse::apply(
                 self.sim,
                 self.rules,
-                self.registry,
-                point,
-                self.frame_effects,
+                Some(self.rules.overlay_registry()),
+                collapse,
+                &mut self.frame_effects,
             );
             index += 1;
         }
-        self.sim.pending_bridge_collapses.clear();
+        self.sim.map.pending_bridge_collapses.clear();
         returned
     }
 
@@ -208,19 +223,17 @@ impl<'a> BridgeDamageDrivers<'a> {
             live_publication::run_state_machine(
                 self.sim,
                 self.rules,
-                self.registry,
                 input,
                 family,
-                self.frame_effects,
+                &mut self.frame_effects,
             )
         } else {
             live_publication::damage_ordinary(
                 self.sim,
                 self.rules,
-                self.registry,
                 input,
                 family,
-                self.frame_effects,
+                &mut self.frame_effects,
             )
             .unwrap_or_else(|error| {
                 panic!("ordinary {family:?} bridge publication at {input:?}: {error}")
@@ -240,7 +253,10 @@ struct LiveDamage<'a> {
 
 impl LiveDamage<'_> {
     fn cells(&self) -> LiveCells<'_> {
-        LiveCells::new(self.drivers.sim)
+        LiveCells::new(
+            self.drivers.sim.map.resolved_terrain.as_ref(),
+            self.drivers.sim.map.overlay_grid.as_ref(),
+        )
     }
 }
 
@@ -291,8 +307,7 @@ impl DamageHost for LiveDamage<'_> {
             rx as u16,
             ry as u16,
             rules,
-            self.drivers.registry,
-            self.drivers.frame_effects,
+            &mut self.drivers.frame_effects,
         );
     }
 
@@ -312,21 +327,21 @@ pub(super) fn run(
     events: &[BridgeDamageEvent],
     strength: i32,
     rules: &RuleSet,
-    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    frame_effects: FrameEffects<'_>,
+    frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
-    if sim.resolved_terrain.is_none() || sim.bridge_state.is_none() {
+    if sim.map.resolved_terrain.is_none() || sim.map.bridge_state.is_none() {
         return false;
     }
     let mut collapsed = false;
     for event in events {
         let cell = sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
             .native_cell_identity((event.rx as i16, event.ry as i16));
         let mut host = LiveDamage {
-            drivers: BridgeDamageDrivers::new(sim, rules, registry, frame_effects),
+            drivers: BridgeDamageDrivers::new(sim, rules, frame_effects.reborrow()),
             event,
             strength,
         };

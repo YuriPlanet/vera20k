@@ -9,6 +9,10 @@ use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::runtime::{SimResources, SimRuntime};
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::trigger_runtime::classify_map_triggers;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::world::cost_of;
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{FrameEffects, Simulation, TickLane};
 use std::collections::BTreeSet;
 
@@ -28,7 +32,7 @@ fn scene() -> Option<(SimRuntime, InternedId)> {
     assert_eq!(rules.type_cost(rules.object("GAREFN").unwrap()), 600);
 
     let mut sim = Simulation::with_seed(0x4c9d_ed00);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     super::tests::install_infantry_delivery_fixture_map(&mut sim);
     let owner = sim.interner.intern(OWNER);
@@ -74,7 +78,7 @@ fn frame(runtime: &mut SimRuntime, owner: InternedId) {
             &[],
             67,
             TickLane::Ordinary,
-            FrameEffects::default().with_production_strip(&visits, &|_| {}),
+            &mut FrameEffects::default().with_production_strip(&visits),
         )
         .expect("ordinary bound-resource production frame");
 }
@@ -115,8 +119,23 @@ fn create_distinct_plants(runtime: &mut SimRuntime, owner: InternedId) {
     let map = crate::map::map_file::MapFile::from_bytes(text.as_bytes()).unwrap();
     let sim = &mut runtime.simulation;
     sim.session.install_waypoints(&map.waypoints);
-    sim.initialize_trigger_definitions(&map, &Default::default(), None, None, None);
-    sim.classify_map_triggers(&runtime.resources.rules);
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &map,
+        &Default::default(),
+        None,
+        None,
+        None,
+    );
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &runtime.resources.rules,
+    );
     frame(runtime, owner);
     // Removing the first one-shot Tag compacts the forward live walk. Let the
     // second ordinary visit reach the other Tag; no production state is forced.
@@ -144,7 +163,9 @@ fn create_distinct_plants(runtime: &mut SimRuntime, owner: InternedId) {
         plants
     );
     assert_eq!(
-        sim.cost_of(
+        cost_of(
+            &sim.interner,
+            &sim.houses,
             owner,
             runtime.resources.rules.object("GAREFN").unwrap(),
             &runtime.resources.rules
@@ -161,14 +182,17 @@ fn begin_refinery(runtime: &mut SimRuntime, owner: InternedId) -> u64 {
             .any(|option| option.type_id == type_id && option.enabled),
         "the admitted stock base meets the refinery's actual build prerequisites"
     );
-    assert!(enqueue_by_type(
-        &mut runtime.simulation,
-        &runtime.resources.rules,
-        OWNER,
-        "GAREFN",
-        FrameEffects::default(),
-        false,
-    ));
+    assert!(
+        enqueue_by_type(
+            &mut runtime.simulation,
+            &runtime.resources.rules,
+            OWNER,
+            "GAREFN",
+            &mut FrameEffects::default(),
+            false,
+        )
+        .is_ok()
+    );
     runtime
         .simulation
         .production
@@ -269,17 +293,20 @@ fn finish_history(start_before_plants: bool) {
         0
     );
     assert_eq!(sim.houses[&owner].economy().spent_credits(), price);
-    assert!(place_production_with_overlays(
-        &mut runtime.simulation,
-        &runtime.resources.rules,
-        OWNER,
-        ProductionPlacement::Building {
-            type_id: "GAREFN",
-            cell: (12, 13)
-        },
-        Some(&runtime.resources.overlay_registry),
-        FrameEffects::default(),
-    ));
+    assert!(
+        place_production_with_overlays(
+            &mut runtime.simulation,
+            &runtime.resources.rules,
+            OWNER,
+            ProductionPlacement::Building {
+                type_id: "GAREFN".into(),
+                cell: (12, 13)
+            },
+            Some(runtime.resources.rules.overlay_registry()),
+            &mut FrameEffects::default(),
+        )
+        .is_ok()
+    );
     for _ in 0..600 {
         if runtime
             .simulation
@@ -343,6 +370,7 @@ fn finish_history(start_before_plants: bool) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn stock_refinery_started_after_twenty_six_real_plants_suppresses_free_unit() {
     finish_history(false);
 }

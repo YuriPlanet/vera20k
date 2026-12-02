@@ -29,15 +29,20 @@ use crate::map::cell_index::NativeCellIdentity as Cell;
 use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::SpeedType;
 use crate::rules::terrain_rules::SpeedCostProfile;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::DriveCoord;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::Code2Chain;
 use crate::sim::movement::bump_crush::CrushTarget;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellKey;
+use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayCell;
-use crate::sim::world::Simulation;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::cell_content::cell_overlay;
 
 /// Set in every kept [`EntryFacts::code2_chain`] word, so 0 is "not walked
 /// yet". Below the two flags the word holds the walk's
@@ -303,19 +308,23 @@ pub(super) struct CellFacts {
 impl CellFacts {
     /// Real cell `index` as the world holds it now. Reads no lookup, so it
     /// never stamps the shared Dummy.
-    pub(super) fn of(sim: &Simulation, index: usize) -> Self {
-        let terrain = sim
-            .resolved_terrain
-            .as_ref()
-            .expect("live cell-entry terrain");
+    pub(super) fn of(
+        playfield_bounds: Option<PlayfieldBounds>,
+        occupancy: &OccupancyGrid,
+        raw_occupation: &RawCellOccupationGrid,
+        terrain_objects: &TerrainObjectStore,
+        resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        overlays: Option<&OverlayGrid>,
+        index: usize,
+    ) -> Self {
+        let terrain = resolved_terrain.expect("live cell-entry terrain");
         let cell = Cell::Real(index);
         let c = &terrain.cells()[index];
         let key = RawCellKey::from_native(terrain, cell);
-        let raw = &sim.substrate.raw_cell_occupation;
-        let terrain_object = sim.terrain_objects.cell_index().get(&(c.rx, c.ry)).copied();
+        let raw = raw_occupation;
+        let terrain_object = terrain_objects.cell_index().get(&(c.rx, c.ry)).copied();
         let listed = |layer| {
-            sim.substrate
-                .occupancy
+            occupancy
                 .cell_objects(c.rx, c.ry, layer, terrain_object)
                 .next()
                 .is_some()
@@ -329,10 +338,10 @@ impl CellFacts {
             deck: raw.occupant_at(key, MovementLayer::Bridge),
             in_playfield: crate::sim::cell_rect::retained_cell_is_in_playfield(
                 cell,
-                sim.playfield_bounds,
+                playfield_bounds,
                 &crate::map::resolved_terrain::NativeCellQuery::canonical(terrain),
             ),
-            overlay: sim.cell_overlay(cell),
+            overlay: cell_overlay(resolved_terrain, overlays, cell),
             terrain_object: terrain_object.is_some(),
             ground_listed: listed(MovementLayer::Ground),
             deck_listed: listed(MovementLayer::Bridge),
@@ -444,96 +453,107 @@ impl PlainCell {
     }
 }
 
-/// What Can_Enter_Cell reads of one blocker in a cell's object list, at one
-/// frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct BlockerFacts {
-    pub(super) owner: InternedId,
-    pub(super) type_ref: InternedId,
-    /// Its crush inputs, with its category and Iron Curtain.
-    pub(super) crush: CrushTarget,
-    /// Its world coordinate, its cell's x and its body facing.
-    pub(super) position: DriveCoord,
-    pub(super) rx: u16,
-    pub(super) facing: u16,
-    /// `motion_query::is_moving`, and whether it has a NavCom or turns.
-    pub(super) moving: Option<bool>,
-    pub(super) nav_com: bool,
-    pub(super) rotating: bool,
-    pub(super) warped_out: bool,
-    pub(super) fully_cloaked: bool,
-    pub(super) disguised: bool,
-    pub(super) open_gate: bool,
-    pub(super) bunker_occupied: bool,
-    pub(super) foot_occupation: bool,
-    pub(super) occupant_slot_a4: bool,
+/// One blocker in a cell's object list as Can_Enter_Cell reads it: a path
+/// search's kept [`BlockerFacts`], or the entity itself at a frame. An ask
+/// outside a search reads each fact only where its branch tests it, with the
+/// read [`BlockerFacts::of`] makes, so it answers as the copy would
+/// (VERA-only; every read is of the blocker's own record and stamps no
+/// Dummy).
+#[derive(Clone, Copy)]
+pub(super) enum Blocker<'a> {
+    Kept(BlockerFacts),
+    Live(&'a GameEntity, u32),
 }
 
-impl BlockerFacts {
-    /// VERA-only: a per-batch read-only copy of each blocker's category,
-    /// owner, type, cloak, crush target, motion, facing and position, with
-    /// its warp, disguise, gate, bunker, occupation and track-slot bits, for
-    /// classify_foot_entry (Infantry `0x0051BF90` / Unit `0x0073F0A0`); the
-    /// entity records are the source of truth, rebuilt every batch. An ask
-    /// outside a batch reads it fresh.
-    pub(super) fn of(b: &GameEntity, frame: u32) -> Self {
-        Self {
-            owner: b.owner(),
-            type_ref: b.type_ref(),
-            crush: CrushTarget::from_entity(b, frame),
-            position: crate::sim::movement::ground_pose::position_world_coord(&b.position),
-            rx: b.position.rx(),
-            facing: b.body_facing_current(frame),
-            moving: crate::sim::movement::motion_query::is_moving(b),
-            nav_com: b.navigation.nav_com().is_some(),
-            rotating: b.body_facing.is_rotating(frame),
-            warped_out: b.is_warped_out(),
-            fully_cloaked: b.cloak.as_ref().is_some_and(|s| s.is_fully_cloaked()),
-            disguised: b.disguise.as_ref().is_some_and(|s| s.is_disguised()),
-            open_gate: b.is_open_gate(),
-            bunker_occupied: b.bunker.occupant().is_some(),
-            foot_occupation: b.foot_occupation_enabled(),
-            occupant_slot_a4: crate::sim::movement::drive_track::occupant_slot_a4_answers_true(b),
-        }
-    }
-
+impl Blocker<'_> {
     pub(super) fn category(&self) -> EntityCategory {
-        self.crush.category
+        match *self {
+            Self::Kept(facts) => facts.crush.category,
+            Self::Live(b, _) => b.category(),
+        }
     }
 
     /// Iron Curtain or Force Shield at that frame.
     pub(super) fn invulnerable(&self) -> bool {
-        self.crush.iron_curtained
+        self.crush().iron_curtained
     }
+}
+
+/// [`BlockerFacts`] and the [`Blocker`] read of each of its facts, from one
+/// list of each fact's read of the blocker `$b` at frame `$frame`.
+macro_rules! blocker_facts {
+    (|$b:ident, $frame:ident| $($(#[$doc:meta])* $fact:ident: $ty:ty = $read:expr,)*) => {
+        /// What Can_Enter_Cell reads of one blocker in a cell's object list,
+        /// at one frame.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub(super) struct BlockerFacts {
+            $($(#[$doc])* pub(super) $fact: $ty,)*
+        }
+
+        impl BlockerFacts {
+            /// VERA-only: a per-batch read-only copy of each blocker's
+            /// category, owner, type, cloak, crush target, motion, facing and
+            /// position, with its warp, disguise, gate, bunker, occupation and
+            /// track-slot bits, for classify_foot_entry (Infantry
+            /// `0x0051BF90` / Unit `0x0073F0A0`); the entity records are the
+            /// source of truth, rebuilt every batch. An ask outside a batch
+            /// reads them fresh ([`Blocker::Live`]).
+            pub(super) fn of($b: &GameEntity, $frame: u32) -> Self {
+                Self { $($fact: $read,)* }
+            }
+        }
+
+        impl Blocker<'_> {
+            $(
+                // A read may leave the frame unused, and a fact only the
+                // copy's comparison reads (its type) has no live asker.
+                #[allow(dead_code, unused_variables)]
+                pub(super) fn $fact(&self) -> $ty {
+                    match *self {
+                        Self::Kept(facts) => facts.$fact,
+                        Self::Live($b, $frame) => $read,
+                    }
+                }
+            )*
+        }
+    };
+}
+
+blocker_facts! { |b, frame|
+    owner: InternedId = b.owner(),
+    type_ref: InternedId = b.type_ref(),
+    /// Its crush inputs, with its category and Iron Curtain.
+    crush: CrushTarget = CrushTarget::from_entity(b, frame),
+    /// Its world coordinate, its cell's x and its body facing.
+    position: DriveCoord = crate::sim::movement::ground_pose::position_world_coord(&b.position),
+    rx: u16 = b.position.rx(),
+    facing: u16 = b.body_facing_current(frame),
+    /// `motion_query::is_moving`, and whether it has a NavCom or turns.
+    moving: Option<bool> = crate::sim::movement::motion_query::is_moving(b),
+    nav_com: bool = b.navigation.nav_com().is_some(),
+    rotating: bool = b.body_facing.is_rotating(frame),
+    warped_out: bool = b.is_warped_out(),
+    fully_cloaked: bool = b.cloak().is_some_and(|s| s.is_fully_cloaked()),
+    disguised: bool = b.seldom.disguise.as_ref().is_some_and(|s| s.is_disguised()),
+    open_gate: bool = b.is_open_gate(),
+    bunker_occupied: bool = b.bunker.occupant().is_some(),
+    foot_occupation: bool = b.foot_occupation_enabled(),
+    occupant_slot_a4: bool =
+        crate::sim::movement::drive_track::occupant_slot_a4_answers_true(b),
 }
 
 #[cfg(any(test, feature = "test-support"))]
 impl EntryFacts {
     /// An empty table fitted to `sim`, as a batch starts.
-    pub(crate) fn fitted(sim: &Simulation) -> Self {
+    pub(crate) fn fitted(
+        entities: &crate::sim::entity_store::EntityStore,
+        resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    ) -> Self {
         let mut facts = Self::default();
-        let cells = sim
-            .resolved_terrain
-            .as_ref()
-            .map_or(0, |terrain| terrain.cells().len());
-        facts.reset(cells, sim.substrate.entities.slot_count());
+        let cells = resolved_terrain.map_or(0, |terrain| terrain.cells().len());
+        facts.reset(cells, entities.slot_count());
         facts.reset_chains(cells);
         facts
-    }
-}
-
-#[cfg(test)]
-impl EntryFacts {
-    /// Whether no ask has kept a fact since the last reset.
-    pub(crate) fn is_empty(&self) -> bool {
-        [
-            &self.cells_claimed,
-            &self.plain_kept,
-            &self.blockers_claimed,
-            &self.chains_kept,
-        ]
-        .iter()
-        .all(|kept| kept.0.iter().all(|word| word.load(Ordering::Relaxed) == 0))
     }
 }
 

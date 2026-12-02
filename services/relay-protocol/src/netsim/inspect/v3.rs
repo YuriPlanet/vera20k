@@ -19,13 +19,10 @@ pub const HEADER: usize = 9;
 pub const MAX_PAYLOAD: usize = 720;
 /// §5.3 rule 5, §5.4: the packing cap stays 681 B.
 pub const PACK_CAP: usize = 681;
-/// Fixed bytes of every v3 datagram, either way (§6.1, §13: 41 B with the
-/// 28 B IPv4/UDP header).
+/// Fixed bytes of every v3 datagram, either way (§6.1).
 pub const OVERHEAD: usize = HEADER + HOP_TAG_LEN;
-/// §6.3: only `CLIENT_DOMAIN` / `SERVER_DOMAIN` ("VERA20k relay client
-/// v2\0", services/relay-protocol/src/lib.rs) change their version to v3;
-/// the hop key stays `derive_packet_key`. The spec spells no bytes; this
-/// literal reading is reported.
+/// §6.3: only `CLIENT_DOMAIN` / `SERVER_DOMAIN` change their version to
+/// v3, with these exact bytes; the hop key stays `derive_packet_key`.
 pub const CLIENT_DOMAIN: &[u8] = b"VERA20k relay client v3\0";
 pub const SERVER_DOMAIN: &[u8] = b"VERA20k relay server v3\0";
 /// §3.1: `1 <= |P| <= 512` (`ORDERING_BATCH_CAPACITY`).
@@ -206,6 +203,14 @@ pub fn client_datagram(bytes: &[u8]) -> Result<Datagram, String> {
                 detail = Detail::Uplink(uplink(payload)?);
                 "UPLINK"
             }
+            // VERA: [9][request_id varint][fps u16] (relay README "Speed").
+            9 => {
+                let mut reader = Reader::new(payload, 1);
+                reader.varint("SPEED request_id")?;
+                reader.u16("SPEED fps")?;
+                reader.end("SPEED")?;
+                "SPEED"
+            }
             request => return Err(format!("v3 client request {request} length {length}")),
         },
         kind => {
@@ -217,9 +222,7 @@ pub fn client_datagram(bytes: &[u8]) -> Result<Datagram, String> {
     Ok(datagram(name, session, seq, length, detail))
 }
 
-/// UPLINK (§7.1) with the transport spec's §3.2 decoding rules 1-3, 5 and
-/// 6, and §3.1's batch bounds `1 <= len <= 512` in place of rule 4's
-/// opaque bounds (the §7.1 wording keeps rule 4; reported).
+/// UPLINK (§7.1) with the transport spec's §3.2 decoding rules 1-6.
 fn uplink(payload: &[u8]) -> Result<Uplink, String> {
     let fail = |rule: &str| Err(format!("UPLINK v3 {rule}"));
     let mut reader = Reader::new(payload, 1);
@@ -297,9 +300,8 @@ fn uplink(payload: &[u8]) -> Result<Uplink, String> {
     })
 }
 
-/// `[up_high varint][up_bits u64][echo_delay varint]` (§7.2, §7.3). The
-/// transport spec caps `echo_delay` at the u16 maximum (§3.3); §7 restates
-/// no cap, so the u16 range is assumed (reported).
+/// `[up_high varint][up_bits u64][echo_delay varint]` (§7.2, §7.3), with
+/// `echo_delay` within u16 (§7.1).
 fn feedback(reader: &mut Reader) -> Result<Feedback, String> {
     Ok(Feedback {
         high: reader.varint("up_high")?,
@@ -354,12 +356,17 @@ pub fn server_datagram(bytes: &[u8]) -> Result<Datagram, String> {
                     };
                     let feedback = feedback(&mut reader)?;
                     // A player's silent sources, absent while the relay
-                    // heard every player lately (relay README "Silence").
-                    let silent_sources = if reader.at == reader.bytes.len() {
-                        0
-                    } else {
-                        reader.u32("silent_sources")?
+                    // heard every player lately (relay README "Silence"),
+                    // then those behind, absent while all keep up ("Behind").
+                    let mut optional = |field: &str| {
+                        if reader.at == reader.bytes.len() {
+                            Ok(0)
+                        } else {
+                            reader.u32(field)
+                        }
                     };
+                    let silent_sources = optional("silent_sources")?;
+                    let behind_sources = optional("behind_sources")?;
                     reader.end("STATUS v3")?;
                     detail = Detail::Status {
                         head_frame,
@@ -371,6 +378,7 @@ pub fn server_datagram(bytes: &[u8]) -> Result<Datagram, String> {
                         started,
                         feedback,
                         silent_sources,
+                        behind_sources,
                     };
                     "STATUS"
                 }
@@ -408,6 +416,15 @@ pub fn server_datagram(bytes: &[u8]) -> Result<Datagram, String> {
                     reader.u32("frame")?;
                     reader.end("PAUSE_STATUS v3")?;
                     "PAUSE_STATUS"
+                }
+                // VERA: [16][supported u32][active u32][request_id varint]
+                // (relay README "Speed").
+                16 => {
+                    reader.u32("supported")?;
+                    reader.u32("active")?;
+                    reader.varint("request_id")?;
+                    reader.end("SPEED_STATUS")?;
+                    "SPEED_STATUS"
                 }
                 12 => {
                     let (base, count, records) = decode_pack(payload)?;
@@ -481,6 +498,8 @@ const DEPARTURE: u8 = 5;
 const PAUSE: u8 = 9;
 const RATE: u8 = 10;
 const DESYNC: u8 = 11;
+// VERA (relay README "Speed").
+const SPEED: u8 = 13;
 
 /// PACK v2 by §5.2 under every §5.3 rule (1-7, rule 6's four
 /// non-shortest forms included), each record rebuilt into its canonical
@@ -591,7 +610,7 @@ pub fn decode_pack(payload: &[u8]) -> Result<(u64, u8, Vec<PackRecord>), String>
                 canonical.push(paused);
                 canonical.push(reader.u8("source")?);
             }
-            RATE => {
+            RATE | SPEED => {
                 canonical.extend_from_slice(&reader.u16("fps")?.to_le_bytes());
                 canonical.push(reader.u8("source")?);
             }

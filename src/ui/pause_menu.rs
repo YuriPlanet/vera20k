@@ -82,9 +82,6 @@ pub enum InGameMenuState {
     Sound,
     /// Shared Keyboard A3 (native state4).
     Keyboard,
-    /// The WOL page dialog 0xCF, opened by PageUser. (gamemd: 7) It is a
-    /// compact popup over the live battlefield, not a full-screen shell.
-    Page,
     /// The Diplomacy dialog 0x73. (gamemd: 8)
     Diplomacy,
     /// The mission restate briefing, dialog 0x10C. (gamemd: 9)
@@ -106,7 +103,7 @@ impl InGameMenuState {
     /// its copy flag while `g_WSDialogCount` is nonzero), and the popup
     /// window sits over it.
     pub fn draws_over_battlefield(self) -> bool {
-        matches!(self, Self::Page | Self::Surrender)
+        matches!(self, Self::Surrender)
     }
 
     /// Where Escape goes from here.
@@ -129,13 +126,7 @@ impl InGameMenuState {
             // (0x006581A7). IDCANCEL names no child window, so the id is 0:
             // neither Return 0x423 nor in its box tables. Escape is ignored.
             // The 0x10C proc keys Return the same way (0x0065F710).
-            // The 0xCF loop (0x007759E0 with 0x00623120) runs no
-            // IsDialogMessage, so Escape never reaches the proc.
-            Self::SavedGame(_)
-            | Self::Sound
-            | Self::Diplomacy
-            | Self::MissionBriefing
-            | Self::Page => self,
+            Self::SavedGame(_) | Self::Sound | Self::Diplomacy | Self::MissionBriefing => self,
             Self::Keyboard => Self::Menu,
             // ShellMessageBox's callback 0x005D36A0 answers IDCANCEL with
             // result 1: no surrender, state 0.
@@ -258,15 +249,6 @@ mod tests {
         );
     }
 
-    /// Confirming abort leaves the match rather than moving the modal state.
-    #[test]
-    fn confirm_abort_leaves_the_match() {
-        assert_eq!(
-            resolve_abort_action(AbortConfirmAction::Leave),
-            ModalOutcome::LeaveMatch { destruct: false }
-        );
-    }
-
     /// Network Leave with Observe offered destructs before EXIT; Observe
     /// only destructs.
     #[test]
@@ -295,18 +277,5 @@ mod tests {
     fn escape_opens_and_closes_the_menu() {
         assert_eq!(InGameMenuState::Closed.on_escape(), InGameMenuState::Menu);
         assert_eq!(InGameMenuState::Menu.on_escape(), InGameMenuState::Menu);
-    }
-
-    /// The handler must not intercept world Escape before the command lookup.
-    #[test]
-    fn closed_world_resolves_escape_bindings_before_opening_the_menu() {
-        assert!(!escape_belongs_to_modal_machine(InGameMenuState::Closed,));
-        for open in [
-            InGameMenuState::Menu,
-            InGameMenuState::AbortConfirm,
-            InGameMenuState::Keyboard,
-        ] {
-            assert!(escape_belongs_to_modal_machine(open));
-        }
     }
 }

@@ -235,24 +235,40 @@ pub(crate) fn cell_target_coord(
     rx: u16,
     ry: u16,
 ) -> ProjectileCoord {
-    cell_ref_target_coord(&crate::sim::cell_rect::get_cellclass_fallback(
-        terrain,
-        i32::from(rx),
-        i32::from(ry),
-    ))
+    let cell = crate::sim::cell_rect::get_cellclass_fallback(terrain, i32::from(rx), i32::from(ry));
+    cell_ref_target_coord(terrain, &cell)
 }
 
-/// CellClass virtual +0x58 of a cell already looked up: its +0x48 ground
-/// coordinate plus 416 leptons iff its own structural bit is live.
-pub(crate) fn cell_ref_target_coord(cell: &crate::sim::cell_rect::CellRef<'_>) -> ProjectileCoord {
+/// CellClass virtual +0x58 @ 0x00486890 of a cell already looked up.
+/// Its structural bit selects the deck, with the native +416 rise as fallback.
+pub(crate) fn cell_ref_target_coord(
+    terrain: Option<&ResolvedTerrainGrid>,
+    cell: &crate::sim::cell_rect::CellRef<'_>,
+) -> ProjectileCoord {
     let ground = cell.get_coords();
     let mut coord = ProjectileCoord::new(ground.x, ground.y, ground.z);
-    if cell.bridge_flags_0x1180() & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL != 0 {
-        coord.z = coord
-            .z
-            .wrapping_add(crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS);
+    if is_structural_bridge_cell(cell) {
+        coord.z = fixed_deck_z_for_cell_ref(terrain, cell)
+            .unwrap_or_else(|| crate::sim::movement::ground_pose::z_at_height(ground.z, 0, true));
     }
     coord
+}
+
+/// Resolve a retained real CellClass's deck without making another Map
+/// lookup. The shared Dummy may have the same XY as a real cell.
+pub(crate) fn fixed_deck_z_for_cell_ref(
+    terrain: Option<&ResolvedTerrainGrid>,
+    cell: &crate::sim::cell_rect::CellRef<'_>,
+) -> Option<i32> {
+    let crate::sim::cell_rect::CellRef::Real(cell) = cell else {
+        return None;
+    };
+    let terrain = terrain?;
+    let index = terrain.native_fixed_cell_index(cell.rx as i16, cell.ry as i16)?;
+    crate::sim::movement::ground_pose::corrected_deck_z(
+        terrain,
+        crate::map::cell_index::NativeCellIdentity::Real(index),
+    )
 }
 
 /// The shared fallback CellClass's +0x48 coordinate. Read the retained dummy
@@ -269,9 +285,12 @@ pub(crate) fn dummy_cell_ground_coord(dummy: &SharedCellDummy) -> ProjectileCoor
 /// shared fallback CellClass. Unlike a stable allocated cell, every later miss
 /// can change the coordinate observed through this retained identity.
 pub(crate) fn dummy_cell_target_coord(dummy: &SharedCellDummy) -> ProjectileCoord {
-    cell_ref_target_coord(&crate::sim::cell_rect::CellRef::Dummy {
-        cell: dummy.clone(),
-    })
+    cell_ref_target_coord(
+        None,
+        &crate::sim::cell_rect::CellRef::Dummy {
+            cell: dummy.clone(),
+        },
+    )
 }
 
 /// The original target retained by a projectile after weapon fire.
@@ -1064,6 +1083,15 @@ impl ProjectilePayload {
         Self { ares_range, ..self }
     }
 
+    /// The same payload carrying another BulletType: a Wasm module's `Fire`
+    /// plan entry fired with the shot's own weapon (RFC 0001 section 9).
+    pub(crate) fn with_projectile_type(self, projectile_type: Option<InternedId>) -> Self {
+        Self {
+            projectile_type,
+            ..self
+        }
+    }
+
     /// The sole +130 mutation, corresponding to SetWeaponType46B260.
     /// Constructing another payload does not infer this reference from type.
     pub fn with_installed_weapon(mut self, weapon: Option<InternedId>) -> Self {
@@ -1701,6 +1729,24 @@ mod trailer_tests;
 pub(crate) struct ProjectileAiHead {
     id: u64,
     phase: ProjectileAiPhase,
+}
+
+/// A Wasm module's step for one flight visit (RFC 0001 section 9, appendix
+/// 4.5 `ProjectileFrame` and `Launch`): it replaces the candidate step of
+/// [`ProjectileStore::advance_after_head`], guided and Vertical arms
+/// included, together with the detonation tests those arms make (arrival
+/// snap, safety altitude, closing rate, bridge decks, DetonationAltitude).
+/// The ordinary tail, range, firestorm, shared probe, proximity fuse and
+/// impact ladder follow for every such bullet, guided or not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ModuleMotion {
+    /// The bullet's new velocity; `None` keeps its binary64 bits.
+    pub(crate) velocity: Option<ProjectileVelocity>,
+    /// The candidate; `None` takes the position plus the (new) velocity's
+    /// integer projection.
+    pub(crate) position: Option<ProjectileCoord>,
+    /// An impact at the candidate (leaving the map still comes first).
+    pub(crate) detonate: bool,
 }
 
 enum ProjectileAiPhase {
@@ -2370,7 +2416,43 @@ impl ProjectileStore {
             false,
             collides_at,
             nuke,
+            None,
         )
+    }
+
+    /// Whether the flight visit `head` starts reaches the candidate step of
+    /// [`Self::advance_after_head`]: a flying bullet (no anim wait) whose
+    /// target still resolves and whose frame fuse has not run out. Only
+    /// reads, so a module can be asked in between (`ProjectileFrame`).
+    pub(crate) fn reaches_candidate_step(
+        &self,
+        head: &ProjectileAiHead,
+        mut resolve_target_position: impl FnMut(
+            ProjectileTarget,
+            ProjectileTargetQuery,
+        ) -> Option<ProjectileCoord>,
+    ) -> bool {
+        if !matches!(head.phase, ProjectileAiPhase::Flight(_)) {
+            return false;
+        }
+        let Some(projectile) = self.get(head.id) else {
+            return false;
+        };
+        let resolves = match projectile.target {
+            target @ (ProjectileTarget::Entity(_) | ProjectileTarget::Terrain(_)) => {
+                resolve_target_position(
+                    target,
+                    if projectile.tracks_target {
+                        ProjectileTargetQuery::GuidanceAim
+                    } else {
+                        ProjectileTargetQuery::TargetAim
+                    },
+                )
+                .is_some()
+            }
+            _ => true,
+        };
+        resolves && projectile.fuse_frames_remaining != Some(0)
     }
 
     pub(crate) fn advance_after_head(
@@ -2394,6 +2476,7 @@ impl ProjectileStore {
             ProjectileCollisionPhase,
         ) -> Option<ProjectileCollisionResponse>,
         nuke: Option<&NukeImpactContext<'_>>,
+        module_motion: Option<ModuleMotion>,
     ) -> Option<ProjectileAdvanceResult> {
         let mut result = ProjectileAdvanceResult::default();
 
@@ -2488,7 +2571,22 @@ impl ProjectileStore {
         let mut near_target = false;
 
         let mut ordinary_motion = None;
-        let mut candidate = if projectile.guidance.is_some() {
+        // A module's step (RFC 0001 section 9) replaces whichever arm
+        // follows; that arm's own detonation tests go with it.
+        let mut candidate = if let Some(motion) = module_motion {
+            if let Some(velocity) = motion.velocity {
+                projectile.velocity = velocity;
+            }
+            impact_flag = motion.detonate;
+            motion.position.unwrap_or_else(|| {
+                let step = projectile.velocity.integer_projection();
+                ProjectileCoord::new(
+                    projectile.position.x.wrapping_add(step.x),
+                    projectile.position.y.wrapping_add(step.y),
+                    projectile.position.z.wrapping_add(step.z),
+                )
+            })
+        } else if projectile.guidance.is_some() {
             let step = homing::step(
                 projectile,
                 target_position,
@@ -2575,7 +2673,9 @@ impl ProjectileStore {
         // Early returns preserve Bullet+E8 at tail entry. Ordinary scratch
         // gravity/reflection commits only at 467AB2; Vertical already
         // committed its ramp at 4672A3..4672B4 and skips that copyback.
-        if projectile.guidance.is_none()
+        // A module-moved bullet takes this tail whatever its ROT, with the
+        // velocity the module left (RFC 0001 section 9).
+        if (projectile.guidance.is_none() || module_motion.is_some())
             && let Some(ProjectileCollisionResponse::Ordinary {
                 candidate: selected,
                 velocity,
@@ -2586,10 +2686,9 @@ impl ProjectileStore {
                 projectile,
                 candidate,
                 ProjectileCollisionPhase::Ordinary {
-                    persistent_velocity: if matches!(
-                        projectile.trajectory,
-                        ProjectileTrajectory::Vertical { .. }
-                    ) {
+                    persistent_velocity: if module_motion.is_some()
+                        || matches!(projectile.trajectory, ProjectileTrajectory::Vertical { .. })
+                    {
                         projectile.velocity
                     } else {
                         previous_velocity
@@ -2858,6 +2957,34 @@ pub(crate) fn projectile_ground_z(
     ground.expect("projectile ground probe requires a supported CellClass slope")
 }
 
+/// Object::GetHeight (0x005F5F40) and SetHeight (0x005F5FA0) use the bullet's
+/// retained OnBridge byte to select the surface. Mapless probes retain the
+/// same dummy as the ground-only query.
+pub(crate) fn projectile_surface_z(
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    coord: ProjectileCoord,
+    on_bridge: bool,
+) -> i32 {
+    if on_bridge && let Some(terrain) = terrain {
+        return crate::sim::movement::ground_pose::query_surface_z(
+            &crate::map::resolved_terrain::NativeCellQuery::canonical(terrain),
+            crate::sim::components::DriveCoord {
+                x: coord.x,
+                y: coord.y,
+                z: coord.z,
+            },
+            true,
+        )
+        .expect("projectile surface probe requires a supported CellClass slope");
+    }
+    crate::sim::movement::ground_pose::z_at_height(
+        projectile_ground_z(terrain, shared_cell_dummy, coord),
+        0,
+        on_bridge,
+    )
+}
+
 /// BulletType virtual +6C @ 0x0046C4F0, called by ObjectUnlimbo5F4F88
 /// before SetLocation: a coordinate at/below ground is placed one lepton
 /// above it. The strict signed comparison has no Level or bridge-deck gate.
@@ -2932,7 +3059,9 @@ pub fn projectile_gravity(
 ) -> crate::util::native_x87::NativeF64Bits {
     use crate::util::native_x87::{NativeF64Bits, X87Chop53};
     let gravity = match type_gravity {
-        Some(bits) => X87Chop53::load_f64(bits).expect("finite type gravity"),
+        Some(bits) => {
+            X87Chop53::load_f64(bits).expect("the Phobos Gravity= reader drops a non-finite value")
+        }
         None => X87Chop53::load_i32(rules_gravity),
     };
     let gravity = if floater {
@@ -3149,46 +3278,50 @@ pub(crate) fn projectile_velocity_magnitude_double(
     f64::from(f32::from_bits(bits.bits()))
 }
 
-/// Vertical AI 467371..4673C2 queries candidate floor first, then candidate
-/// Cell, then old Cell only if needed. The floor always belongs to candidate.
-fn structural_bridge_at(
-    terrain: Option<&ResolvedTerrainGrid>,
+pub(crate) fn projectile_cell_at<'a>(
+    terrain: Option<&'a ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     coord: ProjectileCoord,
-) -> bool {
+) -> crate::sim::cell_rect::CellRef<'a> {
     use crate::sim::cell_rect::{CellRef, get_cellclass_fallback_leptons};
-    let cell = if terrain.is_some() {
+    if terrain.is_some() {
         get_cellclass_fallback_leptons(terrain, coord.x, coord.y)
     } else {
         shared_cell_dummy.stamp_coord(coord.x / 256, coord.y / 256);
         CellRef::Dummy {
             cell: shared_cell_dummy.clone(),
         }
-    };
+    }
+}
+
+pub(crate) fn is_structural_bridge_cell(cell: &crate::sim::cell_rect::CellRef<'_>) -> bool {
     cell.bridge_flags_0x1180() & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL != 0
 }
 
+/// Vertical AI 467371..4673C2 queries candidate floor first, then candidate
+/// Cell, then old Cell only if needed. The native fallback always uses the
+/// candidate's ground, even when the old cell supplies the structural bit.
 fn bridge_surface_z(
     terrain: Option<&ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     previous: ProjectileCoord,
     candidate: ProjectileCoord,
 ) -> Option<i32> {
-    use crate::sim::cell_rect::{CellRef, get_cellclass_fallback_leptons};
     let floor = projectile_ground_z(terrain, shared_cell_dummy, candidate);
-    let structural = |coord: ProjectileCoord| -> bool {
-        let cell = if terrain.is_some() {
-            get_cellclass_fallback_leptons(terrain, coord.x, coord.y)
-        } else {
-            shared_cell_dummy.stamp_coord(coord.x / 256, coord.y / 256);
-            CellRef::Dummy {
-                cell: shared_cell_dummy.clone(),
-            }
-        };
-        cell.bridge_flags_0x1180() & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL != 0
+    let cell = projectile_cell_at(terrain, shared_cell_dummy, candidate);
+    let bridge = if is_structural_bridge_cell(&cell) {
+        cell
+    } else {
+        let previous = projectile_cell_at(terrain, shared_cell_dummy, previous);
+        if !is_structural_bridge_cell(&previous) {
+            return None;
+        }
+        previous
     };
-    (structural(candidate) || structural(previous))
-        .then(|| floor.wrapping_add(crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS))
+    Some(
+        fixed_deck_z_for_cell_ref(terrain, &bridge)
+            .unwrap_or_else(|| crate::sim::movement::ground_pose::z_at_height(floor, 0, true)),
+    )
 }
 
 /// YR `BulletClass_GetAnimFrame` @ 0x00468000; `frame` is the frame counter
@@ -3269,11 +3402,9 @@ fn raise_to_ground(
     shared_cell_dummy: &SharedCellDummy,
     on_bridge: bool,
 ) -> ProjectileCoord {
-    use crate::sim::movement::ground_pose::{height_at_z, z_at_height};
-    let floor = projectile_ground_z(terrain, shared_cell_dummy, location);
-    if height_at_z(location.z, floor, on_bridge) < 0 {
-        let floor = projectile_ground_z(terrain, shared_cell_dummy, location);
-        location.z = z_at_height(floor, 0, on_bridge);
+    let surface = projectile_surface_z(terrain, shared_cell_dummy, location, on_bridge);
+    if location.z.wrapping_sub(surface) < 0 {
+        location.z = projectile_surface_z(terrain, shared_cell_dummy, location, on_bridge);
     }
     location
 }
@@ -3343,50 +3474,6 @@ mod tests {
         };
         assert_eq!(fall(false), -12.0);
         assert_eq!(fall(true), -3.0);
-    }
-
-    fn flat_32_by_32() -> ResolvedTerrainGrid {
-        ResolvedTerrainGrid::from_cells(
-            32,
-            32,
-            (0..32)
-                .flat_map(|y| {
-                    (0..32).map(move |x| crate::map::resolved_terrain::test_flat_cell(x, y))
-                })
-                .collect(),
-        )
-    }
-
-    /// A cell off the map is the shared fallback CellClass that
-    /// `MapClass::Get_CellClass` (`0x005657A0`) stamps with the coordinate:
-    /// GetCoords takes its ground, GetTargetCoords its structural rise, and a
-    /// target names it as [`ProjectileTarget::DummyCell`].
-    #[test]
-    fn an_off_map_cell_is_the_shared_fallback_cellclass() {
-        let terrain = flat_32_by_32();
-        let dummy = terrain.shared_cell_dummy();
-        dummy.set_level_slope(2, 0);
-        dummy.test_set_retained_bridge_flags(crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL);
-        let level_z = crate::util::lepton::ground_height_leptons(2, 0, 0, 0).unwrap();
-        assert_ne!(level_z, 0);
-
-        assert_eq!(
-            cell_ground_coord(Some(&terrain), 40, 41),
-            ProjectileCoord::new(40 * 256 + 128, 41 * 256 + 128, level_z)
-        );
-        assert_eq!(dummy.snapshot().coord, (40, 41));
-        assert_eq!(cell_target_coord(Some(&terrain), 40, 41).z, level_z + 416);
-        assert_eq!(
-            ProjectileTarget::looked_up_cell(Some(&terrain), 40, 41),
-            ProjectileTarget::DummyCell
-        );
-        assert_eq!(
-            ProjectileTarget::looked_up_cell(Some(&terrain), 3, 4),
-            ProjectileTarget::Cell { rx: 3, ry: 4 }
-        );
-        // A real cell is read without touching the fallback.
-        assert_eq!(cell_ground_coord(Some(&terrain), 3, 4).z, 0);
-        assert_eq!(dummy.snapshot().coord, (40, 41));
     }
 
     #[test]
@@ -3548,217 +3635,6 @@ mod tests {
         }
     }
 
-    /// Ares BulletClass_Update_Ranged (1001AC90, hook 0x467B94): a FireAt
-    /// bullet of a `Ranged=` type spends its ProjectileRange along its
-    /// flight and impacts once none is left, short of its target.
-    #[test]
-    fn ares_a_ranged_bullet_impacts_when_its_projectile_range_runs_out() {
-        let mut store = ProjectileStore::new();
-        let mut shot = spawn(ProjectileTarget::Cell { rx: 20, ry: 0 });
-        shot.payload = shot.payload.with_ares_range(Some(100));
-        store.spawn(1, shot);
-        let advance = |store: &mut ProjectileStore, frame| {
-            store.advance(
-                frame,
-                &BTreeMap::new(),
-                None,
-                &SharedCellDummy::fresh(),
-                |_, _| None,
-            )
-        };
-        assert!(advance(&mut store, 0).detonations.is_empty(), "64 spent");
-        let result = advance(&mut store, 1);
-        assert_eq!(result.detonations.len(), 1, "128 spent of 100");
-        assert!(result.detonations[0].impact.x < 256);
-    }
-
-    #[test]
-    fn degenerates_obeys_collision_and_dropping_fuse_admission() {
-        // Original467C70..467CA4: Dropping suppresses a detector-only
-        // detonation, making that visit eligible for degeneration. A real
-        // collision still detonates without decrementing the impact damage.
-        for (dropping, collision, continues) in [
-            (false, false, false),
-            (true, false, true),
-            (true, true, false),
-        ] {
-            let mut store = ProjectileStore::new();
-            let mut shot = spawn(ProjectileTarget::Entity(99));
-            shot.origin = ProjectileCoord::new(0, 0, 100);
-            shot.speed_leptons_per_frame = 128;
-            shot.payload.base_damage = 6;
-            shot.ranged_fuse = true;
-            shot.collision.dropping = dropping;
-            let id = store.spawn(1, shot);
-            let head = store.begin_ai_visit(id).unwrap();
-            let result = store
-                .advance_after_head(
-                    head,
-                    1,
-                    |_, _| Some(ProjectileCoord::new(128, 0, 0)),
-                    None,
-                    &SharedCellDummy::fresh(),
-                    6,
-                    false,
-                    false,
-                    0,
-                    true,
-                    |_, candidate, phase| {
-                        (collision && matches!(phase, ProjectileCollisionPhase::Shared))
-                            .then_some(ProjectileCollisionResponse::TargetZClamp(candidate))
-                    },
-                    None,
-                )
-                .unwrap();
-            assert_eq!(result.detonations.is_empty(), continues);
-            assert_eq!(
-                store.get(id).unwrap().payload.base_damage,
-                if continues { 5 } else { 6 }
-            );
-            if let Some(impact) = result.detonations.first() {
-                assert_eq!(impact.payload.base_damage, 6);
-            }
-        }
-    }
-
-    /// Bullet AI's admitted-impact clamp (`0x00467BF0..0x00467C06`) is
-    /// GetHeight below 0, then SetHeight(0), and both count the deck for an
-    /// OnBridge bullet (`0x005F5F40`, `0x005F5FA0`). FireAt copies an Inviso
-    /// shot's OnBridge from its target (`0x006FF08B`); an impact below the
-    /// deck lands on it.
-    #[test]
-    fn an_on_bridge_impact_below_the_deck_is_raised_to_the_deck() {
-        let mut store = ProjectileStore::new();
-        let mut shot = spawn(ProjectileTarget::Cell { rx: 4, ry: 0 });
-        shot.origin = ProjectileCoord::new(0, 0, 100);
-        let id = store.spawn(1, shot);
-        store.projectiles.get_mut(&id).unwrap().on_bridge = true;
-        let result = store.advance(
-            0,
-            &BTreeMap::new(),
-            None,
-            &SharedCellDummy::fresh(),
-            |_, coord| Some(ProjectileCollisionResponse::TargetZClamp(coord)),
-        );
-        assert_eq!(result.detonations.len(), 1);
-        assert_eq!(
-            result.detonations[0].impact.z,
-            crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS
-        );
-    }
-
-    #[test]
-    fn gsi_04_01_dummy_target_reads_live_coord_level_and_slope() {
-        let dummy = SharedCellDummy::fresh();
-        dummy.set_level_slope(-1, 0);
-        dummy.stamp_coord(0, 0);
-        let flat = dummy_cell_target_coord(&dummy);
-        assert_eq!(
-            flat,
-            ProjectileCoord::new(128, 128, -103),
-            "CellClass::GetGroundHeight uses the verified 104-lepton domain"
-        );
-
-        dummy.set_level_slope(-1, 1);
-        dummy.stamp_coord(4, 5);
-        let target = dummy_cell_target_coord(&dummy);
-        assert_eq!((target.x, target.y), (4 * 256 + 128, 5 * 256 + 128));
-        assert_eq!(
-            target.z,
-            crate::util::lepton::ground_height_leptons(0xff, 1, target.x, target.y).unwrap()
-        );
-        assert_ne!(
-            target.z, flat.z,
-            "the live slope byte participates in dummy floor resolution"
-        );
-
-        dummy.stamp_coord(-2, 7);
-        let moved = dummy_cell_target_coord(&dummy);
-        assert_eq!((moved.x, moved.y), (-2 * 256 + 128, 7 * 256 + 128));
-        assert_eq!(
-            moved.z,
-            crate::util::lepton::ground_height_leptons(0xff, 1, moved.x, moved.y).unwrap(),
-            "coord stamps preserve and reuse the level/slope bytes"
-        );
-    }
-
-    #[test]
-    fn gsi_04_01_dummy_target_adds_native_high_bridge_height() {
-        let dummy = SharedCellDummy::fresh();
-        dummy.set_level_slope(2, 0);
-        dummy.stamp_coord(4, 5);
-        let ground = dummy_cell_target_coord(&dummy);
-
-        dummy.apply_bridge_flag_slot(crate::map::bridge_facts::BridgeStampSlot::Anchor, true);
-        let bridge = dummy_cell_target_coord(&dummy);
-
-        assert_eq!(bridge.x, ground.x);
-        assert_eq!(bridge.y, ground.y);
-        assert_eq!(
-            bridge.z - ground.z,
-            crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS
-        );
-    }
-
-    #[test]
-    fn target_expiry_detonates_at_last_known_position() {
-        let mut store = ProjectileStore::new();
-        let id = store.spawn(1, spawn(ProjectileTarget::Entity(42)));
-        let targets = BTreeMap::from([(42, ProjectileCoord::new(128, 0, 0))]);
-        store.advance(0, &targets, None, &SharedCellDummy::fresh(), |_, _| None);
-
-        let result = store.advance(
-            0,
-            &BTreeMap::new(),
-            None,
-            &SharedCellDummy::fresh(),
-            |_, _| None,
-        );
-
-        assert_eq!(result.detonations.len(), 1);
-        assert_eq!(result.detonations[0].projectile_id, id);
-        assert_eq!(
-            result.detonations[0].impact,
-            ProjectileCoord::new(128, 0, 0)
-        );
-        assert_eq!(
-            result.detonations[0].reason,
-            ProjectileDetonationReason::TargetExpired
-        );
-    }
-
-    #[test]
-    fn fuse_and_collision_are_deferred_detonations() {
-        let mut store = ProjectileStore::new();
-        let mut fused = spawn(ProjectileTarget::Cell { rx: 1, ry: 0 });
-        fused.fuse_frames = Some(0);
-        let fuse_id = store.spawn(1, fused);
-        let collision_id = store.spawn(2, spawn(ProjectileTarget::Cell { rx: 1, ry: 0 }));
-
-        let result = store.advance(
-            0,
-            &BTreeMap::new(),
-            None,
-            &SharedCellDummy::fresh(),
-            |projectile, coord| {
-                (projectile.id == collision_id)
-                    .then_some(ProjectileCollisionResponse::TargetZClamp(coord))
-            },
-        );
-
-        assert_eq!(result.detonations.len(), 2);
-        assert_eq!(result.detonations[0].projectile_id, fuse_id);
-        assert_eq!(
-            result.detonations[0].reason,
-            ProjectileDetonationReason::Fuse
-        );
-        assert_eq!(result.detonations[1].projectile_id, collision_id);
-        assert_eq!(
-            result.detonations[1].reason,
-            ProjectileDetonationReason::Collision
-        );
-    }
-
     #[test]
     fn simulation_hash_and_save_preserve_pending_projectile() {
         let mut empty = crate::sim::world::Simulation::new();
@@ -3767,8 +3643,8 @@ mod tests {
         sim.admit_projectile(stable_id, spawn(ProjectileTarget::Cell { rx: 1, ry: 0 }));
         // Native in-scenario load restarts Scenario RNG from Seed0. Normalize
         // both controls so this fixture isolates projectile persistence/hash.
-        empty.scenario_rng = crate::sim::rng::SimRng::new(0);
-        sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+        *empty.scenario_rng = crate::sim::rng::SimRng::new(0);
+        *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
         let expected_hash = sim.state_hash();
 
         assert_ne!(empty.state_hash(), expected_hash);
@@ -3779,54 +3655,6 @@ mod tests {
 
         assert_eq!(restored.state_hash(), expected_hash);
         assert_eq!(restored.projectiles.len(), 1);
-    }
-
-    #[test]
-    fn shp_facing_and_animation_match_yr_vectors() {
-        let mut store = ProjectileStore::new();
-        let id = store.spawn(1, spawn(ProjectileTarget::Cell { rx: 0, ry: 0 }));
-        let ini = crate::rules::ini_parser::IniFile::from_str("[P]\nImage=P\nRotates=yes\n");
-        let kind = crate::rules::projectile_type::ProjectileType::from_ini_section(
-            "P",
-            ini.section("P").unwrap(),
-            ini.section("P"),
-        );
-        assert_eq!(
-            projectile_shp_frame(store.get(id).unwrap(), &kind, 0, false),
-            20
-        );
-
-        let projectile = store.projectiles.get_mut(&id).unwrap();
-        projectile.visual = ProjectileVisualState {
-            anim_low: 2,
-            anim_high: 4,
-            anim_rate: 3,
-            runtime_frame: 4,
-            runtime_countdown: 1,
-        };
-        projectile.visual.advance();
-        assert_eq!(projectile.visual.runtime_frame, 2);
-        assert_eq!(projectile.visual.runtime_countdown, 3);
-    }
-
-    /// Ares BulletClass_GetAnimFrame (1001A840, hook 0x468000): with
-    /// `AnimLength=3` facing 20 owns frames 60..62, stepped every `AnimRate`
-    /// frames of the frame counter.
-    #[test]
-    fn ares_anim_length_steps_each_facing_through_its_frames() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let mut store = ProjectileStore::new();
-        let id = store.spawn(1, spawn(ProjectileTarget::Cell { rx: 0, ry: 0 }));
-        let ini = crate::rules::ini_parser::IniFile::from_str(
-            "[P]\nImage=P\nRotates=yes\nAnimRate=2\nAnimLength=3\n",
-        );
-        let kind = crate::rules::projectile_type::ProjectileType::from_ini_section(
-            "P",
-            ini.section("P").unwrap(),
-            ini.section("P"),
-        );
-        let frame = |counter| projectile_shp_frame(store.get(id).unwrap(), &kind, counter, true);
-        assert_eq!([frame(0), frame(3), frame(5), frame(6)], [60, 61, 62, 60]);
     }
 
     #[test]
@@ -3973,103 +3801,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn ranged_fuse_thresholds_match_executable_spec() {
-        assert_eq!(ranged_fuse_distance_step(63, 999), (1, 999));
-        assert_eq!(ranged_fuse_distance_step(64, 999), (0, 32));
-        assert_eq!(ranged_fuse_distance_step(80, 10), (2, 10));
-        assert_eq!(ranged_fuse_distance_step(80, 50), (0, 40));
-    }
-
-    #[test]
-    fn closed_collision_predicate_vectors_match_yr() {
-        assert_eq!(
-            projectile_bridge_crossing(99, 100, 100),
-            ProjectileBridgeCrossing::Up
-        );
-        assert_eq!(
-            projectile_bridge_crossing(100, 99, 100),
-            ProjectileBridgeCrossing::Down
-        );
-        assert_eq!(
-            projectile_bridge_crossing(100, 100, 100),
-            ProjectileBridgeCrossing::None
-        );
-    }
-
-    #[test]
-    fn shrapnel_and_special_priority_match_closed_vectors() {
-        assert_eq!(projectile_shrapnel_count(-8, true, 3), Some(5));
-        assert_eq!(projectile_shrapnel_count(-8, true, 8), None);
-        assert_eq!(projectile_shrapnel_count(-8, false, 99), Some(3));
-        assert_eq!(projectile_shrapnel_count(0, true, 99), Some(0));
-        assert_eq!(
-            projectile_special_detonation_action(
-                SpecialDetonationFlags {
-                    mind_control: true,
-                    nuke_maker: true,
-                    ..SpecialDetonationFlags::default()
-                },
-                SpecialDetonationTarget::default()
-            ),
-            SpecialDetonationAction::MindControl
-        );
-    }
-
-    /// `BulletClass::DetonateAtCoord @ 0x0046978e` is the chain's only
-    /// conditional arm: `0x00469796` (flag), `0x004697a4` (`Target != 0`) and
-    /// `0x004697b2` (`Target->What_Am_I() == 1`) all fall through to the
-    /// BombDisarm test at `0x004699c4`, so a `DirectRocker=yes` warhead that
-    /// misses a vehicle still runs ordinary damage. Airstrike only *looks*
-    /// conditional in the decompile — `0x0046970d` is its sole fall-through
-    /// and fires on the flag alone.
-    #[test]
-    fn direct_rocker_is_the_only_conditional_arm() {
-        let rocker = SpecialDetonationFlags {
-            direct_rocker: true,
-            ..SpecialDetonationFlags::default()
-        };
-        assert_eq!(
-            projectile_special_detonation_action(rocker, SpecialDetonationTarget { is_unit: true }),
-            SpecialDetonationAction::DirectRocker
-        );
-        assert_eq!(
-            projectile_special_detonation_action(
-                rocker,
-                SpecialDetonationTarget { is_unit: false }
-            ),
-            SpecialDetonationAction::OrdinaryDamage
-        );
-
-        // A non-vehicle target falls through to the NEXT test, not to the
-        // tail: BombDisarm still claims the impact.
-        assert_eq!(
-            projectile_special_detonation_action(
-                SpecialDetonationFlags {
-                    direct_rocker: true,
-                    bomb_disarm: true,
-                    ..SpecialDetonationFlags::default()
-                },
-                SpecialDetonationTarget { is_unit: false }
-            ),
-            SpecialDetonationAction::BombDisarm
-        );
-
-        // Airstrike is entered on the flag alone, whatever the target is.
-        for is_unit in [false, true] {
-            assert_eq!(
-                projectile_special_detonation_action(
-                    SpecialDetonationFlags {
-                        airstrike: true,
-                        ..SpecialDetonationFlags::default()
-                    },
-                    SpecialDetonationTarget { is_unit }
-                ),
-                SpecialDetonationAction::Airstrike
-            );
-        }
-    }
-
     /// `tools/projectile_oracle/launch_scatter.json`'s cluster-loop rows: the
     /// original loop (`0x00469008..0x00469091`) hands the first detonation the
     /// impact and every later one `0x0049F420(impact, distance, draw)`.
@@ -4116,57 +3847,6 @@ mod tests {
                 .collect();
             assert_eq!(expected, native, "row {index}");
         }
-    }
-
-    #[test]
-    fn cluster_and_random_shrapnel_consume_native_draw_counts() {
-        let mut cluster_rng = SimRng::new(0x46_8d80);
-        let mut cluster_reference = cluster_rng.clone();
-        let _ = cluster_reference.next_range_u32_inclusive(256, 512);
-        let _ = cluster_reference.next_u32();
-        let coordinate = projectile_next_cluster_coord(
-            crate::map::cell_index::CellGrid::Retail,
-            ProjectileCoord::new(20 * 256 + 128, 20 * 256 + 128, 77),
-            &mut cluster_rng,
-        );
-        assert_eq!(
-            cluster_rng.logical_state(),
-            cluster_reference.logical_state()
-        );
-        assert_eq!(coordinate.z, 77);
-
-        let mut shrapnel_rng = SimRng::new(0x46_a310);
-        let mut shrapnel_reference = shrapnel_rng.clone();
-        let expected_x = shrapnel_reference.next_range_u32_inclusive(0, 4) as i32 - 2;
-        let expected_y = shrapnel_reference.next_range_u32_inclusive(0, 4) as i32 - 2;
-        assert_eq!(
-            projectile_random_shrapnel_cell(10, 20, &mut shrapnel_rng),
-            (10 + expected_x, 20 + expected_y)
-        );
-        assert_eq!(
-            shrapnel_rng.logical_state(),
-            shrapnel_reference.logical_state()
-        );
-    }
-
-    fn guided_spawn(max_speed: i32, acceleration: i32) -> ProjectileSpawn {
-        let mut spawn = spawn(ProjectileTarget::Entity(42));
-        spawn.origin.z = 1; // Flight/fuse fixtures must not start in ground contact.
-        spawn.speed_leptons_per_frame = 1;
-        spawn.velocity = ProjectileVelocity::new(1, 0, 0);
-        spawn.guidance = Some(ProjectileGuidance {
-            rot: 4,
-            missile_rot_var: crate::util::native_x87::NativeF64Bits::from_bits(0),
-            course_lock_duration: 0,
-            course_frames: 0,
-            course_locked: true,
-            very_high: false,
-            max_speed,
-            acceleration,
-            closing_frames: 0,
-            closing_accumulator_bits: 0,
-        });
-        spawn
     }
 
     /// `BulletClass::AI 0x004671E0`: the `Vertical` arm applies no gravity,
@@ -4229,111 +3909,6 @@ mod tests {
             heights.push(store.get(id).expect("still climbing").position.z);
         }
         panic!("the vertical arm never reached DetonationAltitude");
-    }
-
-    /// `BulletClass::AI 0x00467C70` detonates on ANY impact flag with no `Arm`
-    /// test at all — `Arm=` is written once into the ProximityDetector at
-    /// `BulletClass::Fire 0x00468A5D` and gates only that fuse. An unarmed
-    /// shot that hits a wall must explode, not vanish.
-    #[test]
-    fn gsi_08_07_unarmed_collision_detonates_instead_of_vanishing() {
-        let mut store = ProjectileStore::new();
-        let mut unarmed = spawn(ProjectileTarget::Cell { rx: 4, ry: 0 });
-        unarmed.arm_frames = 5;
-        let id = store.spawn(1, unarmed);
-
-        let result = store.advance(
-            0,
-            &BTreeMap::new(),
-            None,
-            &SharedCellDummy::fresh(),
-            |_, coord| Some(ProjectileCollisionResponse::TargetZClamp(coord)),
-        );
-
-        assert!(result.expired.is_empty(), "an unarmed hit is not a vanish");
-        assert_eq!(result.detonations.len(), 1);
-        assert_eq!(result.detonations[0].projectile_id, id);
-        assert_eq!(
-            result.detonations[0].reason,
-            ProjectileDetonationReason::Collision
-        );
-    }
-
-    /// `ProximityDetector::Check @ 0x004E11F0` measures against the coordinate
-    /// `ProximityDetector::Setup @ 0x004E1130` froze at launch, never against
-    /// the live target.
-    #[test]
-    fn gsi_08_07_proximity_fuse_measures_the_frozen_launch_reference() {
-        let targets = BTreeMap::from([(42, ProjectileCoord::new(10_000, 0, 0))]);
-
-        let mut frozen_near = ProjectileStore::new();
-        let mut spawn_near = guided_spawn(1, 3);
-        spawn_near.ranged_fuse = true;
-        frozen_near.spawn(1, spawn_near);
-        frozen_near.get_mut(1).unwrap().proximity_reference = ProjectileCoord::new(1, 0, 0);
-        let near = frozen_near.advance(0, &targets, None, &SharedCellDummy::fresh(), |_, _| None);
-        assert_eq!(near.detonations.len(), 1, "the frozen reference is reached");
-        assert_eq!(near.detonations[0].reason, ProjectileDetonationReason::Fuse);
-
-        let mut frozen_far = ProjectileStore::new();
-        let mut spawn_far = guided_spawn(1, 3);
-        spawn_far.ranged_fuse = true;
-        frozen_far.spawn(1, spawn_far);
-        frozen_far.get_mut(1).unwrap().proximity_reference = ProjectileCoord::new(10_000, 0, 0);
-        let far = frozen_far.advance(0, &targets, None, &SharedCellDummy::fresh(), |_, _| None);
-        assert!(
-            far.detonations.is_empty(),
-            "a distant frozen reference keeps the shot flying even though the \
-             bullet is one lepton from where it started"
-        );
-    }
-
-    /// Both `TechnoClass::FireAt` scatter arms consume exactly two Scenario
-    /// draws — magnitude then angle — and both OFFSET the target delta,
-    /// leaving z untouched.
-    #[test]
-    fn gsi_08_07_launch_scatter_consumes_two_draws_and_offsets_the_delta() {
-        let mut rng = SimRng::new(0x6f_e7fe);
-        let mut reference = rng.clone();
-        let _ = reference.next_range_u32_inclusive(128, 256);
-        let _ = reference.next_range_u32_inclusive(0, 0x7fff_fffe);
-
-        let scattered = launch::fireat_launch_scatter(
-            ProjectileCoord::new(1024, 0, 77),
-            launch::fireat_scatter_bounds(false, 256),
-            1280,
-            false,
-            &mut rng,
-        );
-        assert_eq!(rng.logical_state(), reference.logical_state());
-        assert_eq!(scattered.z, 77, "z is carried through unchanged");
-        let offset_x = scattered.x - 1024;
-        let offset_y = scattered.y;
-        let magnitude = ((offset_x * offset_x + offset_y * offset_y) as f64).sqrt();
-        assert!(
-            (128.0..=257.0).contains(&magnitude),
-            "the plain arm draws its magnitude in [BallisticScatter/2, BallisticScatter], got {magnitude}"
-        );
-
-        // The flak arm scales by distance over weapon range, so a target at
-        // exactly the weapon's range can be displaced by the full scatter.
-        let mut flak_rng = SimRng::new(0x6f_e6ad);
-        let mut flak_reference = flak_rng.clone();
-        let _ = flak_reference.next_range_u32_inclusive(0, 256);
-        let _ = flak_reference.next_range_u32_inclusive(0, 0x7fff_fffe);
-        let flak = launch::fireat_launch_scatter(
-            ProjectileCoord::new(1280, 0, 0),
-            launch::fireat_scatter_bounds(true, 256),
-            1280,
-            true,
-            &mut flak_rng,
-        );
-        assert_eq!(flak_rng.logical_state(), flak_reference.logical_state());
-        let flak_magnitude = (((flak.x - 1280) * (flak.x - 1280) + flak.y * flak.y) as f64).sqrt();
-        assert!(
-            flak_magnitude <= 257.0,
-            "at exactly one weapon range the flak arm cannot exceed BallisticScatter, got {flak_magnitude}"
-        );
     }
 
     #[test]

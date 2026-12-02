@@ -1,0 +1,860 @@
+//! Damage retaliation: ShouldRetaliate gates, the receiver-synchronous
+//! retaliation order, grudges and the managers that block it.
+
+use super::*;
+use crate::sim::anim_class::present_effect_anims;
+
+/// One hit from `source` (an unarmed tank `source_cells` west of the victim)
+/// on a VICTIM tank, through the production receiver. Returns whether the
+/// victim turned on the source (`ShouldRetaliate 0x007087C0`, then
+/// `ReceiveDamage`'s reach gate `0x00702A58..0x00702B2F`).
+struct RetaliationCase {
+    human: bool,
+    mission: MissionType,
+    source_cells: u16,
+    /// The source's lepton offset inside its cell (128 is the centre).
+    source_sub_x: i32,
+    /// The source's health, of Strength=200.
+    source_health: i32,
+    range_cells: &'static str,
+    sight: i32,
+    damage: i32,
+    verses: &'static str,
+    player_return_fire: bool,
+    /// The source rides an open-topped transport (id 3, type SOURCE) in its
+    /// cell; the victim must then turn on whichever of the two the hook
+    /// under test names.
+    rider: bool,
+}
+
+impl Default for RetaliationCase {
+    fn default() -> Self {
+        Self {
+            human: true,
+            mission: MissionType::Guard,
+            source_cells: 2,
+            source_sub_x: 128,
+            source_health: 200,
+            range_cells: "8",
+            sight: 8,
+            damage: 1,
+            verses: "100%",
+            player_return_fire: false,
+            rider: false,
+        }
+    }
+}
+
+fn retaliates(case: RetaliationCase) -> bool {
+    let ini = IniFile::from_str(&format!(
+        "[InfantryTypes]\n\
+         [VehicleTypes]\n0=SOURCE\n1=VICTIM\n\
+         [AircraftTypes]\n\
+         [BuildingTypes]\n\
+         [Warheads]\n0=IncomingWH\n1=ReturnWH\n\
+         [General]\nFixtureOnly=1\n\
+         [CombatDamage]\nPlayerReturnFire={}\n\
+         [SOURCE]\nStrength=200\nArmor=heavy\n\
+         [VICTIM]\nStrength=100\nArmor=heavy\nSpeed=6\nSight={}\nPrimary=ReturnGun\nCanRetaliate=yes\n\
+         [ReturnGun]\nDamage={}\nROF=50\nRange={}\nWarhead=ReturnWH\n\
+         [IncomingWH]\nCellSpread=0\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [ReturnWH]\nCellSpread=0\nVerses={v},{v},{v},{v},{v},{v},{v},{v},{v},{v},{v}\n",
+        if case.player_return_fire { "yes" } else { "no" },
+        case.sight,
+        case.damage,
+        case.range_cells,
+        v = case.verses,
+    ));
+    let rules = RuleSet::from_ini(&ini).expect("retaliation gate fixture");
+    let mut interner = test_interner();
+    let source_owner = interner.intern("SourceHouse");
+    let victim_owner = interner.intern("VictimHouse");
+    let incoming_wh = interner.intern("IncomingWH");
+    let incoming_weapon = interner.intern("IncomingGun");
+    let (source_rx, victim_rx) = (20 - case.source_cells, 20);
+
+    let mut entities = EntityStore::new();
+    let mut source = make_entity(1, "SOURCE", source_rx, 5, case.source_health);
+    source.set_owner_for_test(source_owner);
+    source.set_type_ref_for_test(interner.intern("SOURCE"));
+    source
+        .position
+        .set_sub_x_for_test(crate::util::fixed_math::SimFixed::from_num(
+            case.source_sub_x,
+        ));
+    source.lifecycle.set_cell_marked_for_test(true);
+    if case.rider {
+        source.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::boarded_for_test(
+            3, true,
+        ));
+        let mut transport = make_entity(3, "SOURCE", source_rx, 5, case.source_health);
+        transport.set_owner_for_test(source_owner);
+        transport.set_type_ref_for_test(interner.intern("SOURCE"));
+        transport.lifecycle.set_cell_marked_for_test(true);
+        entities.insert(transport);
+    }
+    entities.insert(source);
+    let mut victim = make_entity(2, "VICTIM", victim_rx, 5, 100);
+    victim.set_owner_for_test(victim_owner);
+    victim.set_type_ref_for_test(interner.intern("VICTIM"));
+    victim.lifecycle.set_cell_marked_for_test(true);
+    set_mission(&mut victim, case.mission, MissionId::NONE);
+    victim.body_facing.snap(0xC000, 0);
+    entities.insert(victim);
+
+    let mut occupancy = OccupancyGrid::new();
+    for (id, rx) in [(1, source_rx), (2, victim_rx)] {
+        occupancy.add(
+            rx,
+            5,
+            id,
+            crate::sim::movement::locomotor::MovementLayer::Ground,
+            None,
+            crate::sim::occupancy::CellListInsertion::PrependNonBuilding,
+        );
+    }
+    let detonation = ProjectileDetonation {
+        projectile_id: 77,
+        source_id: 1,
+        target: ProjectileTarget::Entity(2),
+        impact: ProjectileCoord::new(i32::from(victim_rx) * 256 + 128, 5 * 256 + 128, 0),
+        payload: payload_from_weapon(10, incoming_wh, incoming_weapon, &rules, &mut interner),
+        reason: ProjectileDetonationReason::ReachedTarget,
+    };
+    let mut houses = crate::sim::houses::Houses::default();
+    houses.register(HouseState::new(victim_owner, 0, None, case.human, 0, 10));
+    houses.register(HouseState::new(source_owner, 1, None, false, 0, 10));
+    tick_detonations(
+        &mut entities,
+        &mut occupancy,
+        &rules,
+        &mut interner,
+        &mut houses,
+        &HouseAllianceMap::new(),
+        0,
+        &[2],
+        &[detonation],
+        &mut SimRng::new(11),
+        &mut SimRng::new(13),
+    );
+    let source = if case.rider { 3 } else { 1 };
+    entities
+        .get(2)
+        .and_then(|victim| victim.attack_target.target())
+        .is_some_and(|attack| attack == TargetKind::Entity(source))
+}
+
+/// Ares 3.0 TechnoClass_ReceiveDamage_OpenTopped (1004AD10, hook 0x702A38):
+/// a hit from a rider of an open-topped transport makes the victim
+/// retaliate against the transport.
+#[test]
+fn ares_retaliation_turns_on_an_open_topped_riders_transport() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    assert!(retaliates(RetaliationCase {
+        rider: true,
+        ..Default::default()
+    }));
+}
+
+const GATE_SOURCE: u64 = 1;
+const GATE_VICTIM: u64 = 2;
+
+/// A world for [`combat_targeting::should_retaliate`] alone: `source_type`
+/// (house Source, a computer) two cells west of `victim_type` (house Victim,
+/// on Guard).
+fn retaliation_gate_world(
+    victim_type: &str,
+    victim_category: EntityCategory,
+    source_type: &str,
+    source_category: EntityCategory,
+    human: bool,
+) -> (crate::sim::world::Simulation, RuleSet) {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[InfantryTypes]\n0=C4GUY\n1=E1\n\
+         [VehicleTypes]\n0=SOURCE\n1=VICTIM\n\
+         [AircraftTypes]\n\
+         [BuildingTypes]\n0=SRCBLDG\n1=EMPBLDG\n2=CAGAS\n\
+         [Warheads]\n0=ReturnWH\n\
+         [General]\nFixtureOnly=1\n\
+         [SOURCE]\nStrength=200\nArmor=heavy\n\
+         [SRCBLDG]\nStrength=200\nArmor=concrete\n\
+         [VICTIM]\nStrength=100\nArmor=heavy\nSpeed=6\nSight=8\nPrimary=ReturnGun\n\
+         [C4GUY]\nStrength=100\nArmor=none\nSpeed=4\nSight=8\nPrimary=ReturnGun\nC4=yes\n\
+         [E1]\nStrength=125\nArmor=flak\nSpeed=4\nPrimary=ReturnGun\nOccupyWeapon=ReturnGun\n\
+         [EMPBLDG]\nStrength=100\nArmor=concrete\nPrimary=ReturnGun\nEMPulseCannon=yes\n\
+         [CAGAS]\nStrength=800\nArmor=wood\nCanBeOccupied=yes\nCanOccupyFire=yes\nMaxNumberOccupants=5\n\
+         [ReturnGun]\nDamage=1\nROF=50\nRange=8\nWarhead=ReturnWH\n\
+         [ReturnWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .expect("retaliation gate fixture");
+    let mut sim = crate::sim::world::Simulation::new();
+    let victim_owner = sim.interner.intern("Victim");
+    let source_owner = sim.interner.intern("Source");
+    sim.houses
+        .register(HouseState::new(victim_owner, 0, None, human, 0, 10));
+    sim.houses
+        .register(HouseState::new(source_owner, 1, None, false, 0, 10));
+    for (id, type_name, category, owner, rx, health) in [
+        (
+            GATE_SOURCE,
+            source_type,
+            source_category,
+            source_owner,
+            18,
+            200,
+        ),
+        (
+            GATE_VICTIM,
+            victim_type,
+            victim_category,
+            victim_owner,
+            20,
+            100,
+        ),
+    ] {
+        let mut entity = GameEntity::test_default(id, type_name, "Test", rx, 5);
+        entity.set_owner_for_test(owner);
+        entity.set_type_ref_for_test(sim.interner.intern(type_name));
+        entity.set_category_for_test(category);
+        entity.health.set_for_test(health);
+        entity.lifecycle.set_in_limbo_for_test(false);
+        entity.lifecycle.set_cell_marked_for_test(true);
+        set_mission(&mut entity, MissionType::Guard, MissionId::NONE);
+        sim.substrate.entities.insert(entity);
+    }
+    (sim, rules)
+}
+
+/// A garrisoned building fights back with its occupant's weapon: GetWeapon
+/// (`BuildingClass::GetWeapon @ 0x004526F0`) answers the occupant's
+/// `OccupyWeapon=` for every slot, so `GetWeaponDamageValue(-1)`, SelectWeapon,
+/// GetFireError and the Verses test all read it. An empty civilian building
+/// has no weapon and does not.
+#[test]
+fn gsi_04_07_a_garrison_retaliates_with_its_occupants_weapon() {
+    let (mut sim, rules) = retaliation_gate_world(
+        "CAGAS",
+        EntityCategory::Structure,
+        "SOURCE",
+        EntityCategory::Unit,
+        false,
+    );
+    assert!(!combat_targeting::should_retaliate(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        &rules,
+        GATE_VICTIM,
+        GATE_SOURCE
+    ));
+    let occupant_id = 3;
+    let mut occupant = GameEntity::test_default(occupant_id, "E1", "Test", 20, 5);
+    occupant.set_owner_for_test(sim.substrate.entities.get(GATE_VICTIM).unwrap().owner());
+    occupant.set_type_ref_for_test(sim.interner.intern("E1"));
+    occupant.set_category_for_test(EntityCategory::Infantry);
+    occupant.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::inside_for_test(
+        GATE_VICTIM,
+        false,
+    ));
+    sim.substrate.entities.insert(occupant);
+    sim.substrate
+        .entities
+        .get_mut(GATE_VICTIM)
+        .unwrap()
+        .passenger_role_mut_for_test()
+        .occupants_mut()
+        .add_for_test(occupant_id);
+    assert!(combat_targeting::should_retaliate(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        &rules,
+        GATE_VICTIM,
+        GATE_SOURCE
+    ));
+}
+
+#[test]
+fn gsi_04_07_damage_retaliation_peek_rejects_limbo_attacker() {
+    fn run(attacker_in_limbo: bool) -> (i32, bool, MissionId, MissionId, Option<TargetKind>) {
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[InfantryTypes]\n\
+             [VehicleTypes]\n0=SOURCE\n1=VICTIM\n\
+             [AircraftTypes]\n\
+             [BuildingTypes]\n\
+             [Warheads]\n0=HitWH\n1=ReturnWH\n\
+             [SOURCE]\nStrength=200\nArmor=heavy\n\
+             [VICTIM]\nStrength=100\nArmor=heavy\nSpeed=6\nPrimary=ReturnGun\nCanRetaliate=yes\n\
+             [ReturnGun]\nDamage=1\nRange=8\nWarhead=ReturnWH\n\
+             [HitWH]\nCellSpread=0\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [ReturnWH]\nCellSpread=0\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        ))
+        .expect("retaliation peek fixture");
+        let mut interner = test_interner();
+        let source_owner = interner.intern("SourceHouse");
+        let victim_owner = interner.intern("VictimHouse");
+        let source_type = interner.intern("SOURCE");
+        let victim_type = interner.intern("VICTIM");
+        let hit_wh = interner.intern("HitWH");
+
+        let mut entities = EntityStore::new();
+        let mut source = make_entity(1, "SOURCE", 6, 5, 200);
+        source.set_owner_for_test(source_owner);
+        source.set_type_ref_for_test(source_type);
+        source.lifecycle.set_in_limbo_for_test(attacker_in_limbo);
+        source
+            .lifecycle
+            .set_cell_marked_for_test(!attacker_in_limbo);
+        entities.insert(source);
+
+        let mut victim = marked_entity(2, "VICTIM", 8, 5, 100, victim_owner, victim_type);
+        set_mission(&mut victim, MissionType::Guard, MissionId::NONE);
+        entities.insert(victim);
+
+        let event = EntityDamageEvent::area(2, 10, 0, 1, Some(source_owner), hit_wh);
+        commit_hits(
+            &[event],
+            &mut entities,
+            &rules,
+            &mut interner,
+            &mut crate::sim::houses::Houses::default(),
+            0,
+            None,
+        );
+        let victim = entities.get(2).expect("victim survives");
+        (
+            victim.health.current(),
+            victim.seldom.ai_sell_repair.was_attacked_by_enemy(),
+            victim.mission.current(),
+            victim.mission.suspended(),
+            victim.attack_target.target(),
+        )
+    }
+
+    let illegal = run(true);
+    assert_eq!(illegal.0, 90, "ReceiveDamage still commits before the peek");
+    assert!(illegal.1, "the surviving hostile-hit postlude still runs");
+    assert_eq!(illegal.2, MissionId::from_known(MissionType::Guard));
+    assert_eq!(illegal.3, MissionId::NONE);
+    assert_eq!(illegal.4, None, "FIRE_ILLEGAL suppresses Override");
+
+    let legal = run(false);
+    assert_eq!(legal.0, 90);
+    assert!(legal.1);
+    assert_eq!(legal.2, MissionId::from_known(MissionType::Attack));
+    assert_eq!(legal.3, MissionId::from_known(MissionType::Guard));
+    assert_eq!(legal.4, Some(TargetKind::Entity(1)));
+}
+
+#[test]
+fn gsi_04_07_damage_invulnerability_impact_precedes_warping_and_postlude() {
+    use crate::sim::movement::teleport_movement::{TeleportPhase, TeleportState};
+    use crate::sim::superweapon::invulnerability::{InvulnKind, InvulnerabilityState};
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[InfantryTypes]\n\
+         [VehicleTypes]\n0=SOURCE\n1=VICTIM\n\
+         [AircraftTypes]\n\
+         [BuildingTypes]\n\
+         [Warheads]\n0=HitWH\n\
+         [SOURCE]\nStrength=100\nArmor=heavy\nSpeed=6\n\
+         [VICTIM]\nStrength=100\nArmor=heavy\nSpeed=6\n\
+         [HitWH]\nCellSpread=0\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .expect("invulnerability impact fixture");
+    let mut sim = crate::sim::world::Simulation::new();
+    let source_id = sim
+        .spawn_object("SOURCE", "SourceHouse", 6, 5, 0, &rules)
+        .expect("source spawns");
+    let source_owner = sim.substrate.entities.get(source_id).unwrap().owner();
+    let protected = [
+        (8, InvulnKind::IronCurtain, false),
+        (9, InvulnKind::ForceShield, false),
+        (10, InvulnKind::IronCurtain, true),
+    ]
+    .map(|(rx, kind, warping)| {
+        let id = sim
+            .spawn_object("VICTIM", "VictimHouse", rx, 5, 0, &rules)
+            .expect("protected victim spawns");
+        let victim = sim.substrate.entities.get_mut(id).unwrap();
+        victim.invulnerability = Some(InvulnerabilityState::new(
+            crate::sim::timer::CdTimer::started(0, 100),
+            kind,
+        ));
+        if warping {
+            victim.install_teleport_state_for_test(Some(TeleportState::for_test(
+                TeleportPhase::Relocate,
+                20,
+                20,
+                1,
+            )));
+        }
+        id
+    });
+    let healing_id = sim
+        .spawn_object("VICTIM", "VictimHouse", 11, 5, 0, &rules)
+        .expect("healing control spawns");
+    let ignored_id = sim
+        .spawn_object("VICTIM", "VictimHouse", 12, 5, 0, &rules)
+        .expect("ignore-defenses control spawns");
+    for id in [healing_id, ignored_id] {
+        sim.substrate.entities.get_mut(id).unwrap().invulnerability =
+            Some(InvulnerabilityState::new(
+                crate::sim::timer::CdTimer::started(0, 100),
+                InvulnKind::IronCurtain,
+            ));
+    }
+    sim.substrate
+        .entities
+        .get_mut(healing_id)
+        .unwrap()
+        .health
+        .set_for_test(90);
+    let hit_wh = sim.interner.intern("HitWH");
+    let hits = vec![
+        EntityDamageEvent::area(protected[0], 10, 0, source_id, Some(source_owner), hit_wh),
+        EntityDamageEvent::area(protected[1], 20, 0, source_id, Some(source_owner), hit_wh),
+        EntityDamageEvent::area(protected[2], 30, 0, source_id, Some(source_owner), hit_wh),
+        EntityDamageEvent::area(healing_id, -10, 0, source_id, Some(source_owner), hit_wh),
+        EntityDamageEvent::direct_receiver(
+            ignored_id,
+            10,
+            0,
+            source_id,
+            Some(source_owner),
+            hit_wh,
+            ReceiverCallFlags {
+                ignore_defenses: true,
+                arg6: false,
+            },
+        ),
+    ];
+
+    sim.commit_noncombat_aoe_hits(
+        &rules,
+        None,
+        &hits,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+
+    for id in protected {
+        let victim = sim.substrate.entities.get(id).unwrap();
+        assert_eq!(victim.health.current(), 100);
+        assert!(!victim.seldom.ai_sell_repair.was_attacked_by_enemy());
+        assert_eq!(victim.seldom.damage_smoke_system_id.system(), None);
+    }
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(healing_id)
+            .unwrap()
+            .health
+            .current(),
+        100,
+        "negative healing bypasses IC without an impact"
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(ignored_id)
+            .unwrap()
+            .health
+            .current(),
+        90,
+        "ignoreDefenses bypasses IC without an impact"
+    );
+
+    let effects = &sim.combat_light_requests;
+    assert_eq!(effects.len(), 3);
+    for (index, effect) in effects.iter().enumerate() {
+        let CombatLightRequest::Impact {
+            target_id,
+            damage,
+            warhead_ref,
+            coord,
+            force_create,
+            flags,
+        } = effect
+        else {
+            panic!("receiver must produce an impact light");
+        };
+        assert_eq!(*target_id, Some(protected[index]), "receiver order");
+        assert_eq!(*damage, [20, 40, 60][index]);
+        assert_eq!(*flags, [1, 6, 1][index], "IC versus ForceShield");
+        assert_eq!(*warhead_ref, hit_wh);
+        assert!(*force_create);
+        assert_eq!(
+            *coord,
+            ProjectileCoord::new((8 + index as i32) * 256 + 128, 5 * 256 + 128, 0),
+            "the helper receives the protected target coordinate, not source/impact"
+        );
+    }
+}
+
+/// In a match (`Simulation::present_effect_anims`), a tank at 180 of 300
+/// whose `DamageParticleSystems=` smoke's particle has `particle_keys`, and an
+/// unarmed source: the rules, the world, the source and the tank. `HOTMTNK`
+/// is that tank with a smoke whose particle damages.
+fn smoke_receiver(particle_keys: &str) -> (RuleSet, crate::sim::world::Simulation, u64, u64) {
+    let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+        "[InfantryTypes]\n[VehicleTypes]\n0=SOURCE\n1=MTNK\n2=HOTMTNK\n[AircraftTypes]\n\
+         [BuildingTypes]\n[Warheads]\n0=HitWH\n[Particles]\n0=GreySmoke\n1=HotSmoke\n\
+         [ParticleSystems]\n0=SmallGreySSys\n1=HotSys\n\
+         [SOURCE]\nStrength=200\nArmor=heavy\n\
+         [MTNK]\nStrength=300\nArmor=heavy\nDamageParticleSystems=SmallGreySSys\n\
+         [HOTMTNK]\nStrength=300\nArmor=heavy\nDamageParticleSystems=HotSys\n\
+         [HitWH]\nCellSpread=0\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [SmallGreySSys]\nBehavesLike=Smoke\nHoldsWhat=GreySmoke\n\
+         [GreySmoke]\nBehavesLike=Smoke\n{particle_keys}\
+         [HotSys]\nBehavesLike=Smoke\nHoldsWhat=HotSmoke\n\
+         [HotSmoke]\nBehavesLike=Smoke\nDamage=5\n\
+         [AudioVisual]\nConditionYellow=50%\nConditionRed=25%\n",
+    )))
+    .expect("damage-Smoke receiver fixture");
+    let mut sim = crate::sim::world::Simulation::new();
+    present_effect_anims(&mut sim.effect_anims);
+    let source = sim
+        .spawn_object("SOURCE", "SourceHouse", 6, 5, 0, &rules)
+        .unwrap();
+    let victim = sim
+        .spawn_object("MTNK", "VictimHouse", 8, 5, 0, &rules)
+        .unwrap();
+    let owners = [source, victim].map(|id| sim.substrate.entities.get(id).unwrap().owner());
+    register_computer_houses(&mut sim.houses, &owners);
+    sim.substrate.entities.get_mut(victim).unwrap().health = Health::new(180);
+    (rules, sim, source, victim)
+}
+
+/// One `damage` hit from `source` on `victim` through the production receiver.
+fn smoke_hit(
+    rules: &RuleSet,
+    sim: &mut crate::sim::world::Simulation,
+    source: u64,
+    victim: u64,
+    damage: i32,
+) {
+    let owner = sim.substrate.entities.get(source).unwrap().owner();
+    let warhead = sim.interner.intern("HitWH");
+    sim.commit_noncombat_aoe_hits(
+        rules,
+        None,
+        &[EntityDamageEvent::area(
+            victim,
+            damage,
+            0,
+            source,
+            Some(owner),
+            warhead,
+        )],
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+}
+
+/// A save keeps no presentation smoke (docs/scale-benchmark.md): the loaded
+/// world has neither the smoke nor its link. A hit makes a smoke only when it
+/// takes the object into yellow or red (the result of
+/// `ObjectClass::ReceiveDamage @ 0x005F5390`), so the yellow tank smokes again
+/// from the hit that makes it red, not from one that keeps it yellow.
+#[test]
+fn a_load_drops_a_presentation_smoke_until_a_hit_makes_it_red() {
+    use crate::sim::snapshot::GameSnapshot;
+    let (rules, mut sim, source, victim) = smoke_receiver("");
+    smoke_hit(&rules, &mut sim, source, victim, 60);
+    assert!(
+        sim.particle_systems()
+            .presented_damage_smoke(victim)
+            .is_some()
+    );
+
+    let bytes = GameSnapshot::save(&sim, 0, 0, "test_map", 0);
+    let mut sim = GameSnapshot::load(&bytes).expect("load").sim;
+    let systems = sim.particle_systems();
+    assert_eq!(systems.presented_systems().count(), 0, "a save keeps none");
+    assert_eq!(systems.presented_damage_smoke(victim), None);
+    assert!(systems.is_empty());
+
+    smoke_hit(&rules, &mut sim, source, victim, 1);
+    assert_eq!(sim.particle_systems().presented_systems().count(), 0);
+    // 119 to 69 of 300, under ConditionRed's 75.
+    smoke_hit(&rules, &mut sim, source, victim, 50);
+    let systems = sim.particle_systems();
+    let smoke = systems
+        .presented_damage_smoke(victim)
+        .expect("the hit that makes it red smokes");
+    assert_eq!(systems.get(smoke).unwrap().owner_entity(), Some(victim));
+}
+
+#[test]
+fn gsi_04_07_damage_full_capture_manager_blocks_retaliation() {
+    struct Outcome {
+        health: i32,
+        mission: MissionId,
+        suspended: MissionId,
+        target: Option<TargetKind>,
+        links: Vec<u64>,
+    }
+
+    fn run(link_count: usize) -> Outcome {
+        let ini = IniFile::from_str(
+            "[InfantryTypes]\n\
+             [VehicleTypes]\n0=SOURCE\n1=LINK\n\
+             [AircraftTypes]\n\
+             [BuildingTypes]\n0=YAPSYT\n\
+             [Warheads]\n0=HitWH\n1=Controller\n\
+             [SOURCE]\nStrength=100\nArmor=heavy\n\
+             [LINK]\nStrength=100\nArmor=heavy\n\
+             [YAPSYT]\nStrength=100\nArmor=heavy\nPrimary=MultipleMindControlTower\n\
+             [MultipleMindControlTower]\nDamage=3\nRange=7\nWarhead=Controller\n\
+             [Controller]\nMindControl=yes\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [HitWH]\nCellSpread=0\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        );
+        let rules = RuleSet::from_ini(&ini).expect("Psychic Tower manager fixture");
+        let mut interner = test_interner();
+        let source_owner = interner.intern("SourceHouse");
+        let victim_owner = interner.intern("VictimHouse");
+        let source_type = interner.intern("SOURCE");
+        let victim_type = interner.intern("YAPSYT");
+        let link_type = interner.intern("LINK");
+        let hit_wh = interner.intern("HitWH");
+
+        let mut entities = EntityStore::new();
+        let source = marked_entity(1, "SOURCE", 6, 5, 100, source_owner, source_type);
+        entities.insert(source);
+
+        let mut victim = make_structure_entity(2, "YAPSYT", 8, 5, 100, 100);
+        victim.set_owner_for_test(victim_owner);
+        victim.set_type_ref_for_test(victim_type);
+        victim.lifecycle.set_in_limbo_for_test(false);
+        victim.lifecycle.set_cell_marked_for_test(true);
+        set_mission(&mut victim, MissionType::Guard, MissionId::NONE);
+        let links: Vec<u64> = (0..link_count).map(|offset| 10 + offset as u64).collect();
+        for (offset, &id) in links.iter().enumerate() {
+            let mut controlled = make_entity(id, "LINK", 10 + offset as u16, 5, 100);
+            controlled.set_owner_for_test(victim_owner);
+            controlled.set_type_ref_for_test(link_type);
+            controlled.seldom.mind_control =
+                crate::sim::capture_manager::MindControlLink::controlled_by_for_test(2);
+            controlled.lifecycle.set_in_limbo_for_test(false);
+            controlled.lifecycle.set_cell_marked_for_test(true);
+            entities.insert(controlled);
+        }
+        // The stock tower's link limit (`[MultipleMindControlTower] Damage=3`).
+        victim.install_capture_manager(Box::new(
+            crate::sim::capture_manager::CaptureManagerState::with_victims_for_test(
+                3, false, &links,
+            ),
+        ));
+        entities.insert(victim);
+
+        let event = EntityDamageEvent::area(2, 1, 0, 1, Some(source_owner), hit_wh);
+        commit_hits(
+            &[event],
+            &mut entities,
+            &rules,
+            &mut interner,
+            &mut crate::sim::houses::Houses::default(),
+            0,
+            None,
+        );
+
+        let victim = entities.get(2).expect("tower survives");
+        Outcome {
+            health: victim.health.current(),
+            mission: victim.mission.current(),
+            suspended: victim.mission.suspended(),
+            target: victim.attack_target.target(),
+            links: victim
+                .capture_manager()
+                .expect("manager retained")
+                .victims()
+                .collect(),
+        }
+    }
+
+    let full = run(3);
+    assert_eq!(full.health, 99, "receiver still commits the hostile hit");
+    // The full manager rejects the Override: the mission stays Guard.
+    assert_eq!(full.mission, MissionId::from_known(MissionType::Guard));
+    assert_eq!(full.suspended, MissionId::NONE);
+    // BuildingClass::ReceiveDamage's retaliation block then offers the
+    // computer's tower the in-range source (`0x00442A39`).
+    assert_eq!(full.target, Some(TargetKind::Entity(1)));
+    assert_eq!(full.links, vec![10, 11, 12]);
+
+    let below_capacity = run(2);
+    assert_eq!(below_capacity.health, 99);
+    assert_eq!(
+        below_capacity.mission,
+        MissionId::from_known(MissionType::Attack)
+    );
+    assert_eq!(
+        below_capacity.suspended,
+        MissionId::from_known(MissionType::Guard)
+    );
+    assert_eq!(below_capacity.target, Some(TargetKind::Entity(1)));
+    assert_eq!(below_capacity.links, vec![10, 11]);
+}
+
+#[test]
+fn gsi_04_07_damage_receiver_updates_grudge_before_retaliation() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nConditionRed=25%\n\
+         [VehicleTypes]\n0=TARGET\n1=ZERO\n2=SOURCE\n\
+         [Warheads]\n0=HitWH\n1=ZeroWH\n2=ReturnWH\n\
+         [TARGET]\nStrength=1000\nCost=700\nArmor=heavy\nPrimary=ReturnGun\nCanRetaliate=yes\n\
+         [ZERO]\nStrength=1000\nCost=700\nArmor=heavy\nPrimary=ReturnGun\nCanRetaliate=yes\n\
+         [SOURCE]\nStrength=1000\nCost=300\nArmor=heavy\n\
+         [HitWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [ZeroWH]\nVerses=100%,100%,100%,100%,100%,0%,100%,100%,100%,100%,100%\n\
+         [ReturnGun]\nDamage=1\nROF=1\nRange=8\nWarhead=ReturnWH\n\
+         [ReturnWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Guard]\nRetaliate=yes\n",
+    ))
+    .expect("anger feedback rules parse");
+    let mut entities = EntityStore::new();
+    let mut source = make_entity_owned(1, "SOURCE", 7, 5, 1000, "B");
+    source.lifecycle.set_in_limbo_for_test(false);
+    entities.insert(source);
+    let mut damaged = make_entity_owned(2, "TARGET", 5, 5, 1000, "A");
+    damaged.lifecycle.set_in_limbo_for_test(false);
+    entities.insert(damaged);
+    let mut zero = make_entity_owned(3, "ZERO", 6, 5, 1000, "A");
+    zero.lifecycle.set_in_limbo_for_test(false);
+    entities.insert(zero);
+
+    // `GameEntity::test_default` interns through the thread-local test
+    // registry. Clone it only after constructing the fixture so every entity
+    // type/owner ID resolves through the receiver's local registry too.
+    let mut interner = test_interner();
+    let victim_house = interner.intern("A");
+    let source_house = interner.intern("B");
+    let hit_wh = interner.intern("HitWH");
+    let zero_wh = interner.intern("ZeroWH");
+
+    let mut houses = computer_houses(&[victim_house, source_house]);
+    let threat_persistence = |houses: &crate::sim::houses::Houses| {
+        let victim = &houses[&victim_house];
+        let snapshot =
+            save_codec::serialize(&(victim.grudge_scores().clone(), victim.enemy_house()))
+                .expect("threat state serializes");
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        std::hash::Hash::hash(&victim.grudge_scores().len(), &mut hasher);
+        for (other, score) in victim.grudge_scores() {
+            std::hash::Hash::hash(other, &mut hasher);
+            std::hash::Hash::hash(score, &mut hasher);
+        }
+        std::hash::Hash::hash(&victim.enemy_house(), &mut hasher);
+        (snapshot, std::hash::Hasher::finish(&hasher))
+    };
+    let mut occupancy = OccupancyGrid::new();
+    let mut main_rng = SimRng::new(5);
+    let mut scenario_rng = SimRng::new(7);
+    let mut handled_deaths = Vec::new();
+    let mut fatal_lifecycle = None;
+    let mut sound_sink = None;
+    let threat_before_zero = threat_persistence(&houses);
+    let (zero_death, _) = commit_damage_events(
+        &[EntityDamageEvent::area(
+            3,
+            500,
+            0,
+            1,
+            Some(source_house),
+            zero_wh,
+        )],
+        &mut entities,
+        &mut occupancy,
+        &rules,
+        &mut interner,
+        &mut houses,
+        &HouseAllianceMap::new(),
+        &mut main_rng,
+        &mut scenario_rng,
+        &mut handled_deaths,
+        None,
+        None,
+        None,
+        0,
+        &mut fatal_lifecycle,
+        &mut sound_sink,
+    );
+    assert_eq!(entities.get(3).unwrap().health.current(), 1000);
+    assert_eq!(threat_persistence(&houses), threat_before_zero);
+    let victim = &houses[&victim_house];
+    assert!(!victim.grudge_scores().contains_key(&source_house));
+    assert_eq!(victim.enemy_house(), None);
+    assert_eq!(
+        zero_death.receiver_stage_trace,
+        [
+            ReceiverStageTrace::HouseThreat {
+                target_id: 3,
+                delta: 0,
+            },
+            ReceiverStageTrace::ShouldRetaliate { target_id: 3 },
+        ],
+        "fresh zero feedback rescans before retaliation without materializing a sparse node"
+    );
+
+    let (death, _) = commit_damage_events(
+        &[EntityDamageEvent::area(
+            2,
+            500,
+            0,
+            1,
+            Some(source_house),
+            hit_wh,
+        )],
+        &mut entities,
+        &mut occupancy,
+        &rules,
+        &mut interner,
+        &mut houses,
+        &HouseAllianceMap::new(),
+        &mut main_rng,
+        &mut scenario_rng,
+        &mut handled_deaths,
+        None,
+        None,
+        None,
+        0,
+        &mut fatal_lifecycle,
+        &mut sound_sink,
+    );
+    assert_eq!(entities.get(2).unwrap().health.current(), 500);
+    let victim = &houses[&victim_house];
+    assert_eq!(victim.grudge_scores().get(&source_house), Some(&350));
+    assert_eq!(victim.enemy_house(), Some(source_house));
+    assert_eq!(
+        death.receiver_stage_trace,
+        [
+            ReceiverStageTrace::HouseThreat {
+                target_id: 2,
+                delta: 350,
+            },
+            ReceiverStageTrace::ShouldRetaliate { target_id: 2 },
+        ],
+        "the first nonzero feedback materializes its sparse node before retaliation"
+    );
+}

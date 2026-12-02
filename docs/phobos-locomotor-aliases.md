@@ -1,7 +1,7 @@
 # Optional Phobos semantic locomotor aliases
 
-Build with `--features phobos` to let `Locomotor=` name a movement class in
-words instead of a braced CLSID.
+This Phobos feature is not ported yet, so no build has it. Once ported, it will
+let `Locomotor=` name a movement class in words instead of a braced CLSID.
 
 ```ini
 [TANK]                         ; rulesmd.ini / artmd.ini type sections
@@ -15,6 +15,7 @@ read uses (Phobos `Utilities/TemplateDef.h`, `read<CLSID>`):
 | Alias | Movement class |
 | --- | --- |
 | `Drive` | standard ground vehicles (the ground-mover baseline) |
+| `Mech` | ground movement with gradual turning and cell-center steps |
 | `Walk` | infantry ground movement |
 | `Hover` | hovering vehicles (Robot Tank, Hover MLRS) |
 | `Rocket` | spawned missiles (V3, Dreadnought) |
@@ -25,9 +26,7 @@ read uses (Phobos `Utilities/TemplateDef.h`, `read<CLSID>`):
 | `Tunnel` | subterranean movement (`TunnelLocomotionClass`, [ares-subterranean.md](ares-subterranean.md)) |
 
 Braced CLSIDs keep working unchanged, and a braced value is never treated as
-an alias. The dormant Tiberian Sun classes `Mech` and `DropPod` have no VERA
-movement kind, so their aliases resolve exactly like their CLSIDs — to
-nothing — rather than selecting a different system. `Chrono` is not an
+an alias. DropPod has no VERA movement kind, so its alias and CLSID both resolve to nothing. `Chrono` is not an
 alias; it keeps the Teleport constructor seed.
 
 ## Where VERA20K owns it

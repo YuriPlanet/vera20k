@@ -8,6 +8,9 @@ use crate::map::source::{
 use crate::sim::house_state::{HouseOutcomeKind, HouseState};
 use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::world::TickLane;
+use crate::sim::world::install_session_mode;
+use crate::sim::world::publish_scenario_started;
+use crate::sim::world::register_house;
 
 #[test]
 fn digest_checked_loose_map_uses_the_enabled_second_trigger_section() {
@@ -52,34 +55,61 @@ fn digest_checked_loose_map_uses_the_enabled_second_trigger_section() {
     // A source-to-frame regression: real file/map readers and live Trigger
     // owners, with flat terrain and no starting-force placement dependency.
     let mut sim = Simulation::new();
-    sim.install_session_mode(ScenarioGameMode::Skirmish);
-    sim.publish_scenario_started();
+    install_session_mode(
+        &mut sim.session,
+        &mut sim.mapgen_rng,
+        ScenarioGameMode::Skirmish,
+    );
+    publish_scenario_started(&mut sim.session);
     sim.session.set_map_width_for_test(32);
     sim.session.set_map_height_for_test(32);
     sim.install_resolved_terrain_for_new_map(test_grid(32, 32, test_clear_cell));
     let player = sim.interner.intern("Player");
     let country = sim.interner.intern("Russians");
-    sim.register_house(HouseState::new(
-        player,
-        rules.country_side_index_raw("Russians").unwrap(),
-        Some(country),
-        true,
-        0,
-        10,
-    ));
+    register_house(
+        &mut sim.houses,
+        HouseState::new(
+            player,
+            rules.country_side_index_raw("Russians").unwrap(),
+            Some(country),
+            true,
+            0,
+            10,
+        ),
+    );
     sim.session.set_current_house_for_test(Some(player));
-    sim.initialize_trigger_definitions(&loaded.map, &Default::default(), None, None, None);
-    sim.install_authored_cell_trigger_tags(&loaded.map);
-    sim.classify_map_triggers(&rules);
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &loaded.map,
+        &Default::default(),
+        None,
+        None,
+        None,
+    );
+    install_authored_cell_trigger_tags(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.map.resolved_terrain,
+        &mut sim.trigger_runtime,
+        &loaded.map,
+    );
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
 
     let frame = sim
         .advance_app_frame(
             &[],
             &rules,
-            None,
             67,
             TickLane::Ordinary,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         )
         .unwrap();
     assert_eq!(

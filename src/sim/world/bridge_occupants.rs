@@ -7,6 +7,9 @@ use crate::sim::combat::{
 };
 use crate::sim::movement::{at_coord::AtCoordQuery, locomotor::MovementLayer};
 use crate::sim::occupancy::CellObjectMember;
+use crate::sim::world::cell_content::cell_object_list_location;
+use crate::sim::world::cell_content::cell_objects;
+use crate::sim::world::cell_content::next_cell_object;
 
 #[path = "bridge_occupant_admission.rs"]
 mod admission;
@@ -35,7 +38,12 @@ impl Occupants<'_, '_> {
         p: CellCoord,
         layer: MovementLayer,
     ) -> impl Iterator<Item = CellObjectMember> + '_ {
-        self.live.sim.cell_objects((p.0 as u16, p.1 as u16), layer)
+        cell_objects(
+            &self.live.sim.substrate.occupancy,
+            &self.live.sim.terrain_objects,
+            (p.0 as u16, p.1 as u16),
+            layer,
+        )
     }
 }
 
@@ -64,14 +72,28 @@ impl BridgeOccupantHost for Occupants<'_, '_> {
     fn next_object(&self, member: Member) -> Option<Member> {
         // For an object moved by a synchronous receiver, its Next now belongs
         // to its new list. Removed/unmarked objects have no surviving link.
-        let (cell, _) = self.live.sim.cell_object_list_location(member.object)?;
-        self.live
-            .sim
-            .next_cell_object(member.object)
-            .map(|object| Member {
-                object,
-                list_cell: (cell.0 as i16, cell.1 as i16),
-            })
+        let (cell, _) = cell_object_list_location(
+            self.live.sim.playfield_bounds(),
+            self.live.sim.playfield_size_height(),
+            &self.live.sim.substrate.occupancy,
+            &self.live.sim.substrate.entities,
+            &self.live.sim.terrain_objects,
+            self.live.sim.map.resolved_terrain.as_ref(),
+            member.object,
+        )?;
+        next_cell_object(
+            self.live.sim.playfield_bounds(),
+            self.live.sim.playfield_size_height(),
+            &self.live.sim.substrate.occupancy,
+            &self.live.sim.substrate.entities,
+            &self.live.sim.terrain_objects,
+            self.live.sim.map.resolved_terrain.as_ref(),
+            member.object,
+        )
+        .map(|object| Member {
+            object,
+            list_cell: (cell.0 as i16, cell.1 as i16),
+        })
     }
 
     fn is_foot(&self, member: Member) -> bool {
@@ -167,9 +189,9 @@ impl BridgeOccupantHost for Occupants<'_, '_> {
                 );
                 self.live.sim.commit_direct_damage_receiver(
                     self.live.rules,
-                    self.live.registry,
+                    Some(self.live.rules.overlay_registry()),
                     event,
-                    self.live.frame_effects,
+                    &mut self.live.frame_effects,
                 );
             }
             CellObjectMember::Terrain(id) => {
@@ -185,10 +207,10 @@ impl BridgeOccupantHost for Occupants<'_, '_> {
                 };
                 self.live.sim.commit_direct_terrain_damage_receiver(
                     self.live.rules,
-                    self.live.registry,
+                    Some(self.live.rules.overlay_registry()),
                     event,
                     true,
-                    self.live.frame_effects,
+                    &mut self.live.frame_effects,
                 );
             }
         }

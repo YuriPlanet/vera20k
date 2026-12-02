@@ -37,10 +37,34 @@
 mod tests;
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::superweapon::SuperWeapons;
 use crate::sim::superweapon::invulnerability::{InvulnKind, techno_iron_curtain};
-use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::client_world;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::{FrameEffects, SimSoundEvent};
 
 /// The coordinates the walk skips (`0x006CD1C8..0x006CD1FF`): `0x00B0C020`,
 /// zeroed by its static initializer `0x006CADC0`, and `0x00B0C070`, which
@@ -50,29 +74,70 @@ const WALK_SENTINELS: [[i32; 3]; 2] = [[0, 0, 0], [128, 128, 0]];
 /// Launch the Force Shield at (target_rx, target_ry) for `owner`'s Super of
 /// type `sw_type`. ClickFire has admitted the charged Super (`+0x6F`,
 /// `0x006CD072`).
-pub fn launch(
-    sim: &mut Simulation,
+pub(crate) fn launch(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    super_weapons: &mut SuperWeapons,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     owner: InternedId,
     target_rx: u16,
     target_ry: u16,
     sw_type: InternedId,
-    frame_effects: FrameEffects<'_>,
+    frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
     let general = &rules.general;
-    let frame = sim.session.binary_frame();
+    let frame = session.binary_frame();
 
     // `0x006CD07D..0x006CD130`: the anim 5 leptons over the deck coordinate.
-    let deck @ [x, y, z] = super::deck_coords(sim, (target_rx, target_ry));
+    let deck @ [x, y, z] = super::deck_coords(resolved_terrain.as_ref(), (target_rx, target_ry));
     let _ = super::spawn_super_anim(
-        sim,
+        object_placement_scope_depth,
+        &mut *substrate,
+        &mut *interner,
+        &mut *terrain_objects,
+        ore_growth_config,
+        &mut *ore_growth_state,
+        session,
+        &mut *rng,
+        &mut *native_unique_ids_slot,
+        &mut *lifecycle_test_events,
+        &mut *sounds,
+        &mut *projectiles,
+        &mut *waves,
+        &mut *resolved_terrain,
+        shared_cell_dummy,
+        &mut *overlay_grid,
+        &mut *smudge_grid_slot,
+        &mut *dirty_cells,
+        &mut *alpha_shapes,
         rules,
         &general.force_shield_invoke_anim,
         [x, y, z.wrapping_add(super::INVOKE_ANIM_Z_LIFT_LEPTONS)],
     );
 
     // `0x006CD135..0x006CD162`: the countdown and where its sound plays.
-    if let Some(instance) = sim.super_weapons.instance_mut(&owner, &sw_type) {
+    if let Some(instance) = super_weapons.instance_mut(&owner, &sw_type) {
         instance.arm_fade(
             general
                 .force_shield_duration
@@ -84,39 +149,51 @@ pub fn launch(
     // Launch6CD16B..6CD176: StartSound at the original deck, before
     // blackout/curtain callbacks can change client listener admission.
     if rules
-        .super_weapon(sim.interner.resolve(sw_type))
+        .super_weapon(interner.resolve(sw_type))
         .is_some_and(|sw| sw.start_sound.is_some())
     {
-        sim.sound_events.emit(SimSoundEvent::SuperWeaponActivation {
+        sounds.emit(SimSoundEvent::SuperWeaponActivation {
             sw_type,
             world: crate::sim::anim_class::AnimWorldCoord { x, y, z },
         });
-        frame_effects.flush_sound(sim, rules);
+        frame_effects.flush_sound(
+            || {
+                client_world(
+                    session,
+                    &*interner,
+                    houses,
+                    alliances,
+                    fog,
+                    resolved_terrain.as_ref(),
+                    &substrate.entities,
+                    &*sounds,
+                    &*super_weapons,
+                )
+            },
+            rules,
+        );
     }
 
     // `0x006CD17B..0x006CD18B` calls the shared House50BC90 replacement
     // setter, even when its duration is shorter than the previous outage.
     // The native owner House already exists; Rust's derived power entry may
     // still be lazy. The setter takes the signed duration.
-    if sim.houses.contains_key(&owner) {
-        sim.power_states
+    if houses.contains_key(&owner) {
+        power_states
             .house_mut(owner)
             .start_blackout(frame, general.force_shield_blackout_duration);
     }
 
     // BuildingClass::Array holds the buildings in construction order.
-    let terrain = sim.resolved_terrain.as_ref();
+    let terrain = resolved_terrain.as_ref();
     let ground = crate::sim::projectile::cell_ground_coord(terrain, target_rx, target_ry);
     let centre = [ground.x, ground.y, ground.z];
-    let (ids, buildings): (Vec<u64>, Vec<(bool, [i32; 3])>) = sim
-        .substrate
+    let (ids, buildings): (Vec<u64>, Vec<(bool, [i32; 3])>) = substrate
         .entities
         .values()
         .filter(|building| building.category() == EntityCategory::Structure)
         .map(|building| {
-            let allied = sim
-                .house_alliances
-                .is_allied(&sim.interner, building.owner(), owner);
+            let allied = alliances.is_allied(&*interner, building.owner(), owner);
             let coords = crate::sim::movement::ground_pose::object_get_coords(building, terrain);
             (
                 building.stable_id(),
@@ -126,8 +203,8 @@ pub fn launch(
         .unzip();
     let shielded = walk(centre, general.force_shield_radius, &buildings);
     for &index in &shielded {
-        if let Some(building) = sim.substrate.entities.get_mut(ids[index]) {
-            let object = sim.interner.object_type(building.type_ref(), rules);
+        if let Some(building) = substrate.entities.get_mut(ids[index]) {
+            let object = interner.object_type(building.type_ref(), rules);
             techno_iron_curtain(
                 building,
                 object,
@@ -142,7 +219,7 @@ pub fn launch(
     // `StartSound=` (`0x006CD176`) plays at the deck coordinate
     // `0x006CD07D..0x006CD0D3` built.
     let [x, y, z] = deck;
-    sim.sound_events.emit(SimSoundEvent::SuperWeaponLaunched {
+    sounds.emit(SimSoundEvent::SuperWeaponLaunched {
         owner,
         sw_type,
         world: crate::sim::anim_class::AnimWorldCoord { x, y, z },
@@ -152,7 +229,7 @@ pub fn launch(
         "ForceShield launched at ({}, {}) by '{}', {} buildings shielded",
         target_rx,
         target_ry,
-        sim.interner.resolve(owner),
+        interner.resolve(owner),
         shielded.len()
     );
 

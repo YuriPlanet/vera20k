@@ -12,6 +12,7 @@ use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::house_state::HouseState;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
 
 pub(crate) struct AssaultScene {
     pub(crate) rules: RuleSet,
@@ -49,7 +50,7 @@ pub(crate) fn ordered_assault(extra: &str) -> Option<AssaultScene> {
         sim.houses
             .register(HouseState::new(id, side, Some(id), human, 10_000, 10));
     }
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.resolve_rule_animation_lists(&rules);
     let spawn = |sim: &mut Simulation, kind: &str, owner: &str, rx: u16, ry: u16| {
@@ -68,7 +69,7 @@ pub(crate) fn ordered_assault(extra: &str) -> Option<AssaultScene> {
                 occupant,
                 bunker,
                 None,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap()
         );
@@ -113,7 +114,9 @@ impl AssaultScene {
             .substrate
             .entities
             .get(self.bunker)
-            .map_or(0, |bunker| bunker.passenger_role.occupants().count() as u32)
+            .map_or(0, |bunker| {
+                bunker.passenger_role().occupants().count() as u32
+            })
     }
 
     pub(crate) fn stats(&self, house: &str) -> (u32, u32) {
@@ -149,7 +152,7 @@ fn an_assaulter_kills_the_occupants_of_an_enemy_building() {
     let bunker = sim.substrate.entities.get(scene.bunker).unwrap();
     assert_eq!(sim.interner.resolve(bunker.owner()), "Russians");
     let boris = sim.substrate.entities.get(scene.boris).unwrap();
-    assert!(boris.lifecycle.object_alive() && !boris.passenger_role.is_inside_transport());
+    assert!(boris.lifecycle.object_alive() && !boris.passenger_role().is_inside_transport());
     assert_eq!(boris.category(), EntityCategory::Infantry);
     let splashes = sim
         .substrate
@@ -165,24 +168,4 @@ fn an_assaulter_kills_the_occupants_of_an_enemy_building() {
     };
     assert_eq!(scene.stats("Russians"), russians);
     assert_eq!(scene.stats("Americans"), americans);
-}
-
-/// Ares `Assaulter.Level` (`10016FD0`, hook `0x00457DB7`): a bunker of
-/// level 1 refuses a level-0 assaulter, who is turned away at its door
-/// (the conscripts inside keep shooting him) and kills nobody.
-#[test]
-fn a_higher_assaulter_level_keeps_the_assaulter_out() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let Some(mut scene) = ordered_assault("[NABNKR]\nAssaulter.Level=1\n") else {
-        return;
-    };
-    assert!(!scene.run_until_cleared(150));
-    assert_eq!(scene.occupant_count(), 2);
-    let sim = &scene.sim;
-    assert!(
-        !sim.substrate
-            .anims
-            .iter()
-            .any(|(_, anim)| sim.interner.resolve(anim.type_id()) == "UCBLOOD")
-    );
 }

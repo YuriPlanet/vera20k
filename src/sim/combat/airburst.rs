@@ -2,8 +2,17 @@
 
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::projectile::{ProjectileDetonation, ProjectilePayload, ProjectileTarget};
+use crate::sim::rng::SimRng;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 
 /// The shared tail calls this after damage/debris, using live Bullet fields.
@@ -11,7 +20,10 @@ use crate::sim::world::Simulation;
 /// [`ares_emit`]), including when `Splits=` is false. Installed Phobos NOPs
 /// it and owns both `Airburst=` and `Splits=` (`phobos_airburst`), taking
 /// precedence over Ares; Phobos builds never call this.
-#[cfg_attr(feature = "phobos", allow(dead_code))]
+#[cfg_attr(
+    feature = "phobos",
+    expect(dead_code, reason = "Phobos owns Airburst=")
+)]
 pub(super) fn emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDetonation) {
     if rules.ares() {
         ares_emit(world, rules, detonation);
@@ -22,7 +34,10 @@ pub(super) fn emit(world: &mut Simulation, rules: &RuleSet, detonation: &Project
 
 /// Eight native compass neighbors followed by the retained center identity;
 /// Cluster controls neither this count nor a second parent detonation.
-#[cfg_attr(feature = "phobos", allow(dead_code))]
+#[cfg_attr(
+    feature = "phobos",
+    expect(dead_code, reason = "Phobos owns Airburst=")
+)]
 fn stock_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDetonation) {
     if crate::rules::PHOBOS_ENABLED {
         return;
@@ -54,13 +69,13 @@ fn stock_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDe
     let Some(warhead) = rules.weapon_warhead(weapon) else {
         return;
     };
-    let Some(terrain) = world.resolved_terrain.as_ref() else {
+    let Some(terrain) = world.map.resolved_terrain.as_ref() else {
         return;
     };
     let center = NativeCellQuery::canonical(terrain).lookup_world(location.x, location.y);
     for direction in 0..9 {
         let target = {
-            let cells = NativeCellQuery::canonical(world.resolved_terrain.as_ref().unwrap());
+            let cells = NativeCellQuery::canonical(world.map.resolved_terrain.as_ref().unwrap());
             let cell = cells.neighbor(center, direction);
             match cell {
                 NativeCellIdentity::Real(_) => {
@@ -77,7 +92,7 @@ fn stock_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDe
         // current_detonation follows the existing pointer-expiry authority;
         // do not retain a firing-side house or attacker snapshot here.
         let live = world.projectiles.current_detonation(*detonation);
-        let native_unique_id = world.next_native_runtime_id();
+        let native_unique_id = next_native_runtime_id(&mut world.native_unique_ids);
         let bullet_id = world.substrate.allocate_stable_id();
         let payload = ProjectilePayload::new(
             weapon.damage,
@@ -94,7 +109,11 @@ fn stock_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDe
             &mut world.scenario_rng,
         );
         if let Some(bullet) = super::FiredBullet::launched(
-            world,
+            &world.substrate.entities,
+            &world.interner,
+            &world.terrain_objects,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
             rules,
             native_unique_id,
             live.source_id,
@@ -135,7 +154,10 @@ fn stock_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDe
 ///
 /// [`ProjectileType::airburst_arm`]: crate::rules::projectile_type::ProjectileType::airburst_arm
 /// [`ares_airburst_launch_velocity`]: crate::sim::projectile::launch::ares_airburst_launch_velocity
-#[cfg_attr(feature = "phobos", allow(dead_code))]
+#[cfg_attr(
+    feature = "phobos",
+    expect(dead_code, reason = "Phobos owns Airburst=")
+)]
 fn ares_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDetonation) {
     let Some(parent) = world.projectiles.get(detonation.projectile_id) else {
         return;
@@ -177,7 +199,13 @@ fn ares_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDet
         .get(firer)
         .map(|entity| entity.owner());
     let destination = if ext.around_target.unwrap_or(splits) {
-        target_get_coords(world, live.target).unwrap_or(location)
+        target_get_coords(
+            &world.substrate.entities,
+            &world.terrain_objects,
+            world.map.resolved_terrain.as_ref(),
+            live.target,
+        )
+        .unwrap_or(location)
     } else {
         location
     };
@@ -185,12 +213,16 @@ fn ares_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDet
 
     let mut targets = Vec::new();
     let cluster = if !splits {
-        targets = cell_range(world, center, f64::from_bits(ext.airburst_spread.bits()));
+        targets = cell_range(
+            world.map.resolved_terrain.as_ref(),
+            center,
+            f64::from_bits(ext.airburst_spread.bits()),
+        );
         targets.len()
     } else {
         let defaults = crate::rules::ares_warhead::AresWarheadRules::default();
         let affects = warhead.ares_rules().unwrap_or(&defaults);
-        let terrain = world.resolved_terrain.as_ref();
+        let terrain = world.map.resolved_terrain.as_ref();
         for candidate in world.substrate.entities.values_sorted() {
             if !candidate.in_playfield()
                 || !candidate.lifecycle.cell_marked()
@@ -243,7 +275,10 @@ fn ares_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDet
                 (center.0 as i16).wrapping_add(x as i16),
                 (center.1 as i16).wrapping_add(y as i16),
             );
-            targets.push(map_cell_target(world, cell).unwrap_or(ProjectileTarget::DummyCell));
+            targets.push(
+                map_cell_target(world.map.resolved_terrain.as_ref(), cell)
+                    .unwrap_or(ProjectileTarget::DummyCell),
+            );
         }
         cluster
     };
@@ -270,17 +305,40 @@ fn ares_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDet
         };
         if target != ProjectileTarget::None {
             spawn_ares_child(
-                world, rules, weapon, child, warhead, firer, target, location,
+                &mut world.substrate,
+                &mut world.interner,
+                &world.terrain_objects,
+                &mut world.scenario_rng,
+                &mut world.native_unique_ids,
+                world.map.resolved_terrain.as_ref(),
+                &world.map.shared_cell_dummy,
+                rules,
+                weapon,
+                child,
+                warhead,
+                firer,
+                target,
+                location,
             );
+            // The child's Fire, before the next child's draws.
+            world.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::empty());
         }
     }
 }
 
 /// `BulletTypeExt::CreateBullet` then `BulletClass::MoveTo` for one child.
-#[cfg_attr(feature = "phobos", allow(dead_code))]
-#[allow(clippy::too_many_arguments)]
+#[cfg_attr(
+    feature = "phobos",
+    expect(dead_code, reason = "Phobos owns Airburst=")
+)]
 fn spawn_ares_child(
-    world: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
     rules: &RuleSet,
     weapon: &crate::rules::weapon_type::WeaponType,
     child: &crate::rules::projectile_type::ProjectileType,
@@ -289,12 +347,12 @@ fn spawn_ares_child(
     target: ProjectileTarget,
     location: crate::sim::projectile::ProjectileCoord,
 ) {
-    let native_unique_id = world.next_native_runtime_id();
-    let bullet_id = world.substrate.allocate_stable_id();
+    let native_unique_id = next_native_runtime_id(&mut *native_unique_ids_slot);
+    let bullet_id = substrate.allocate_stable_id();
     let payload = ProjectilePayload::new(
         weapon.damage,
-        world.interner.intern(&warhead.id),
-        Some(world.interner.intern(&child.id)),
+        interner.intern(&warhead.id),
+        Some(interner.intern(&child.id)),
         weapon.bright,
     );
     // CreateBullet sets Range to the weapon's ProjectileRange, which only a
@@ -306,12 +364,14 @@ fn spawn_ares_child(
         payload
     };
     // 1001A6B0: one Scenario draw after the constructor.
-    let velocity = crate::sim::projectile::launch::ares_airburst_launch_velocity(
-        weapon.speed,
-        &mut world.scenario_rng,
-    );
+    let velocity =
+        crate::sim::projectile::launch::ares_airburst_launch_velocity(weapon.speed, &mut *rng);
     if let Some(bullet) = super::FiredBullet::launched(
-        world,
+        &substrate.entities,
+        &*interner,
+        terrain_objects,
+        terrain,
+        shared_cell_dummy,
         rules,
         native_unique_id,
         firer,
@@ -321,23 +381,31 @@ fn spawn_ares_child(
         location,
         velocity,
     ) {
-        super::admit_fired_bullet(world, rules, weapon, bullet_id, bullet);
+        // Fire is this child's last act: left for the world caller
+        // ([`crate::sim::world::CallFollowUp::AdmitBullet`]), which makes it
+        // when its call returns.
+        substrate
+            .call_follow_ups
+            .admit_bullet(interner, weapon, bullet_id, bullet);
     }
 }
 
 /// The Target's GetCoords (vt+0x48); `None` without a Target.
-#[cfg_attr(feature = "phobos", allow(dead_code))]
+#[cfg_attr(
+    feature = "phobos",
+    expect(dead_code, reason = "Phobos owns Airburst=")
+)]
 fn target_get_coords(
-    world: &Simulation,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
     target: ProjectileTarget,
 ) -> Option<crate::sim::projectile::ProjectileCoord> {
-    let terrain = world.resolved_terrain.as_ref();
+    let terrain = resolved_terrain;
     match target {
         ProjectileTarget::Entity(id) => {
-            let at = crate::sim::movement::ground_pose::object_get_coords(
-                world.substrate.entities.get(id)?,
-                terrain,
-            );
+            let at =
+                crate::sim::movement::ground_pose::object_get_coords(entities.get(id)?, terrain);
             Some(crate::sim::projectile::ProjectileCoord::new(
                 at.x, at.y, at.z,
             ))
@@ -345,9 +413,7 @@ fn target_get_coords(
         ProjectileTarget::Cell { rx, ry } => {
             Some(crate::sim::projectile::cell_ground_coord(terrain, rx, ry))
         }
-        ProjectileTarget::Terrain(id) => {
-            Some(world.terrain_objects.objects().get(&id)?.world_coord())
-        }
+        ProjectileTarget::Terrain(id) => Some(terrain_objects.objects().get(&id)?.world_coord()),
         ProjectileTarget::DummyCell | ProjectileTarget::None => None,
     }
 }
@@ -356,20 +422,24 @@ fn target_get_coords(
 /// of `floor(radius + 0.99) * 2 + 1` cells from `center`, row-major, keeping
 /// the cells within `radius` that `TryGetCellAt` finds. The square is clipped
 /// to the map first, which yields the same cells.
-#[cfg_attr(feature = "phobos", allow(dead_code))]
-fn cell_range(world: &Simulation, center: (i32, i32), radius: f64) -> Vec<ProjectileTarget> {
+#[cfg_attr(
+    feature = "phobos",
+    expect(dead_code, reason = "Phobos owns Airburst=")
+)]
+fn cell_range(
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    center: (i32, i32),
+    radius: f64,
+) -> Vec<ProjectileTarget> {
     let half = (radius + 0.99).floor();
     if !half.is_finite() || half < 0.0 {
         return Vec::new();
     }
     let half = half.min(f64::from(0x200)) as i32;
     let range = half * 2 + 1;
-    let (width, height) = world
-        .resolved_terrain
-        .as_ref()
-        .map_or((0x200, 0x200), |terrain| {
-            (i32::from(terrain.width()), i32::from(terrain.height()))
-        });
+    let (width, height) = resolved_terrain.map_or((0x200, 0x200), |terrain| {
+        (i32::from(terrain.width()), i32::from(terrain.height()))
+    });
     let left = (center.0 - half).max(0);
     let top = (center.1 - half).max(0);
     let right = (center.0 - half + range).min(width - 1);
@@ -382,7 +452,7 @@ fn cell_range(world: &Simulation, center: (i32, i32), radius: f64) -> Vec<Projec
             if dx * dx + dy * dy > radius_squared {
                 continue;
             }
-            if let Some(target) = map_cell_target(world, (x as i16, y as i16)) {
+            if let Some(target) = map_cell_target(resolved_terrain, (x as i16, y as i16)) {
                 cells.push(target);
             }
         }
@@ -391,9 +461,15 @@ fn cell_range(world: &Simulation, center: (i32, i32), radius: f64) -> Vec<Projec
 }
 
 /// The map's real cell at `cell` as a target, or `None` off the map.
-#[cfg_attr(feature = "phobos", allow(dead_code))]
-fn map_cell_target(world: &Simulation, cell: (i16, i16)) -> Option<ProjectileTarget> {
-    let Some(terrain) = world.resolved_terrain.as_ref() else {
+#[cfg_attr(
+    feature = "phobos",
+    expect(dead_code, reason = "Phobos owns Airburst=")
+)]
+fn map_cell_target(
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    cell: (i16, i16),
+) -> Option<ProjectileTarget> {
+    let Some(terrain) = resolved_terrain else {
         return Some(ProjectileTarget::Cell {
             rx: cell.0 as u16,
             ry: cell.1 as u16,

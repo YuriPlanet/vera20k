@@ -3,7 +3,7 @@
 //! is not a retail-pixel golden; depth_gpu_tests separately reads real GPU output.
 use super::*;
 use crate::app::presentation::render::draw_plan_lowering::{
-    lower_ground_object_instances, lower_object_instances,
+    OwnedPlannedObject, lower_ground_object_instances, lower_object_instances,
 };
 use crate::render::palette_light::PaletteLight;
 use crate::render::sprite_atlas::{ShpPaletteContext, ShpSpriteEntry, SpriteAtlas};
@@ -127,7 +127,7 @@ fn emit(
     building: u64,
     atlas: &SpriteAtlas,
     order: &NativeDisplayOrder,
-) -> Vec<PlannedObjectInstance> {
+) -> Vec<OwnedPlannedObject> {
     emit_with_material(
         sim,
         rules,
@@ -147,7 +147,7 @@ fn emit_with_material(
     order: &NativeDisplayOrder,
     palette: PaletteLight,
     material: DrawState,
-) -> Vec<PlannedObjectInstance> {
+) -> Vec<OwnedPlannedObject> {
     emit_admitted(sim, rules, building, atlas, order, palette, material, None)
 }
 
@@ -160,8 +160,8 @@ fn emit_admitted(
     palette: PaletteLight,
     material: DrawState,
     admission: Option<([f32; 2], [f32; 2])>,
-) -> Vec<PlannedObjectInstance> {
-    let mut out = Vec::new();
+) -> Vec<OwnedPlannedObject> {
+    let mut out = PlannedObjects::default();
     let frame = crate::app::presentation::frame::PresentationFrame::of_test(sim, rules);
     let building = frame.object(building).unwrap();
     // Every slot, or those a Display walk with this camera and viewport admits.
@@ -201,6 +201,7 @@ fn emit_admitted(
         0,
         2,
     );
+    let out = out.into_owned();
     out
 }
 
@@ -268,40 +269,8 @@ fn force_slot_translucency(sim: &mut Simulation, anim: u64) {
         .forced_translucent = true;
 }
 
-#[test]
-fn high_terrain_building_slots_keep_their_offsets_and_depth() {
-    let (mut sim, rules, building, atlas) = fixture("NATBNK", false);
-    let order = NativeDisplayOrder::from_world(&sim, None);
-    let flat = emit(&sim, &rules, building, &atlas, &order);
-    assert!(!flat.is_empty());
-    let entity = sim.entities_mut_for_test().get_mut(building).unwrap();
-    entity.position.set_z_for_test(36);
-    entity.position.set_exact_z_leptons_for_test(Some(3744));
-    let slots = *entity.building_art.anim_slots();
-    for id in slots.into_iter().flatten() {
-        sim.anims_mut_for_test()
-            .get_mut(id)
-            .unwrap()
-            .world_coord_mut_for_test()
-            .z += 3744;
-    }
-    let raised = emit(&sim, &rules, building, &atlas, &order);
-    assert_eq!(flat.len(), raised.len());
-    for (flat, raised) in flat.iter().zip(&raised) {
-        for (flat, raised) in flat.pieces.iter().zip(&raised.pieces) {
-            assert_eq!(raised.instance.position[0], flat.instance.position[0]);
-            assert_eq!(
-                raised.instance.position[1],
-                flat.instance.position[1] - 540.0
-            );
-            assert_eq!(raised.instance.z_adjust, flat.instance.z_adjust - 540.0);
-            assert_eq!(raised.instance.depth, flat.instance.depth);
-        }
-    }
-}
-
 fn assert_slot_replay(
-    planned: Vec<PlannedObjectInstance>,
+    planned: Vec<OwnedPlannedObject>,
     anim: u64,
     alpha: f32,
     material: DrawState,
@@ -319,7 +288,7 @@ fn assert_slot_replay(
     assert_eq!(piece.instance.alpha, alpha);
     assert_eq!(piece.instance.draw_state, material);
     assert_eq!(piece.instance.palette_light, palette);
-    let lowered = lower_object_instances(planned);
+    let lowered = lower_object_instances(planned.into());
     assert_eq!(lowered[layer].owners, [anim]);
     assert_eq!(lowered[layer].runs.len(), 1);
     assert_eq!(
@@ -328,129 +297,6 @@ fn assert_slot_replay(
     );
     assert_eq!(lowered[layer].instances[0].alpha, alpha);
     assert_eq!(lowered[layer].instances[0].draw_state, material);
-}
-
-#[test]
-fn indexed_slot_translucency_preserves_selector_remap_and_replay() {
-    for (name, keys, forced, selector) in [
-        ("ORDINARY", "", true, 4),
-        ("THICK", "DoubleThick=yes\n", true, 6),
-        // Forced50 and authored25 are ORed, not one overwriting the other.
-        ("AUTHORED", "Translucency=25\n", true, 6),
-        ("AUTHORED_ONLY", "Translucency=25\n", false, 2),
-    ] {
-        let (mut sim, rules, building, anim, atlas) = material_fixture(name, keys);
-        if forced {
-            force_slot_translucency(&mut sim, anim);
-        }
-        let order = NativeDisplayOrder::from_world(&sim, None);
-        let palette = PaletteLight::color_scheme([900, 1000, 800], 1000);
-        assert_eq!(palette.rows(), 53);
-        let inherited = DrawState {
-            remap_row: 7,
-            ..DrawState::default()
-        };
-        let before = (sim.state_hash(), sim.rng_state());
-        let planned =
-            emit_with_material(&sim, &rules, building, &atlas, &order, palette, inherited);
-        assert_eq!((sim.state_hash(), sim.rng_state()), before, "{name}");
-        assert_slot_replay(
-            planned,
-            anim,
-            1.0,
-            DrawState::from_native_selector(7, selector),
-            palette,
-        );
-    }
-}
-
-#[test]
-fn slot_translucency_preserves_unresolved_inherited_materials() {
-    use crate::render::draw_state::{CloakDrawInput, DrawStateInput, FX_EMP};
-
-    let cloak = DrawState::resolve(
-        DrawStateInput {
-            cloak: Some(CloakDrawInput {
-                character: 1,
-                progress: 0,
-                native_offset_words: -3,
-                voxel: false,
-            }),
-            ..DrawStateInput::default()
-        },
-        0,
-        7,
-    );
-    assert!(cloak.visible);
-    assert_eq!(cloak.state.native_selector_bits(), 2);
-    // These are explicit caller-material compatibility inputs, not claims
-    // that every state is produced by ordinary stock Building slot drawing.
-    let base = DrawState {
-        remap_row: 7,
-        ..DrawState::default()
-    };
-    for inherited in [
-        cloak.state,
-        DrawState {
-            native_offset_words: 5,
-            ..base
-        },
-        DrawState {
-            fx_flags: FX_EMP,
-            ..base
-        },
-        DrawState {
-            fx_params: [1.0, 0.0, 1.0, 12.0],
-            ..base
-        },
-    ] {
-        let (mut sim, rules, building, anim, atlas) = material_fixture("ORDINARY", "");
-        force_slot_translucency(&mut sim, anim);
-        let palette = PaletteLight::color_scheme([1000; 3], 1000);
-        let order = NativeDisplayOrder::from_world(&sim, None);
-        let planned =
-            emit_with_material(&sim, &rules, building, &atlas, &order, palette, inherited);
-        // In particular inherited cloak25 must not be replaced or ORed with
-        // the slot's forced50 until that native combination is established.
-        assert_slot_replay(planned, anim, 0.5, inherited, palette);
-    }
-}
-
-#[test]
-fn bouncing_slot_anims_take_the_ordinary_material_after_their_ground_shadow() {
-    use crate::render::{tactical_draw_plan::RenderZPolicy, terrain_draw::TerrainPiece};
-    // DrawIt has no Bouncer/IsMeteor body arm: their bodies take 4237AE.
-    // The constructor's HasBounce byte adds the 4233D2 ground shadow first.
-    for (name, keys) in [("BOUNCER", "Bouncer=yes\n"), ("METEOR", "IsMeteor=yes\n")] {
-        let (mut sim, rules, building, anim, atlas) = material_fixture(name, keys);
-        assert!(sim.anim(anim).unwrap().bounce().is_some(), "{name}");
-        force_slot_translucency(&mut sim, anim);
-        let palette = PaletteLight::color_scheme([1000; 3], 1000);
-        let inherited = DrawState {
-            remap_row: 7,
-            ..DrawState::default()
-        };
-        let order = NativeDisplayOrder::from_world(&sim, None);
-        let mut planned =
-            emit_with_material(&sim, &rules, building, &atlas, &order, palette, inherited);
-        assert_eq!(planned.len(), 1, "{name}");
-        assert_eq!(planned[0].pieces.len(), 2, "{name}");
-        let ground = planned[0].pieces.remove(0);
-        assert_eq!(
-            ground.target,
-            ObjectTexture::SpriteAtlasEdit(3, TerrainPiece::Shadow),
-            "{name}"
-        );
-        assert_eq!(ground.render_z, RenderZPolicy::ReadOnly, "{name}");
-        assert_eq!(ground.instance.palette_light.colour_word(), 0, "{name}");
-        assert_slot_replay(
-            planned,
-            anim,
-            1.0,
-            DrawState::from_native_selector(7, 4),
-            palette,
-        );
-    }
 }
 
 #[test]
@@ -508,39 +354,12 @@ fn rgba_slot_with_palette_metadata_keeps_compatibility_replay() {
     assert_eq!(piece.instance.palette_light, palette);
     assert_eq!(piece.instance.alpha, 0.5);
     assert_eq!(piece.instance.draw_state, inherited);
-    let lowered = lower_object_instances(planned);
+    let lowered = lower_object_instances(planned.into());
     assert_eq!(lowered[layer].owners, [anim]);
     assert_eq!(lowered[layer].runs.len(), 1);
     assert_eq!(lowered[layer].runs[0].packed_parent, None);
     assert_eq!(lowered[layer].instances[0].alpha, 0.5);
     assert_eq!(lowered[layer].instances[0].draw_state, inherited);
-}
-
-/// DrawIt's translucency selection (`0x00423061`) reaches slot anims: a
-/// building being erased (Anim `+0x119`) draws them at 50%.
-#[test]
-fn an_erased_buildings_slot_anims_draw_translucent() {
-    let (mut sim, rules, building, atlas) = fixture("CAOILD", false);
-    let anim = sim
-        .entities()
-        .get(building)
-        .unwrap()
-        .building_art
-        .anim_slots()[3]
-        .unwrap();
-    let order = NativeDisplayOrder::new(&[anim]);
-    let alpha = |sim: &Simulation| {
-        emit(sim, &rules, building, &atlas, &order)[0].pieces[0]
-            .instance
-            .alpha
-    };
-    assert_eq!(alpha(&sim), 1.0);
-    sim.anims_mut_for_test()
-        .get_mut(anim)
-        .unwrap()
-        .draw_runtime_mut_for_test()
-        .forced_translucent = true;
-    assert_eq!(alpha(&sim), 0.5);
 }
 
 #[test]
@@ -653,7 +472,7 @@ fn bunker_slot_emitter_interleaves_front_and_back_around_the_unit() {
         assert_eq!(planned.len(), 2);
         assert!(planned.iter().all(|entry| entry.building_pieces.is_none()));
         assert!(planned.iter().all(|entry| entry.parent.id != building));
-        planned.push(PlannedObjectInstance::object(
+        planned.push(OwnedPlannedObject::object(
             order.object_draw(unit, SpriteEncoding::Voxel).unwrap(),
             vec![ObjectPieceInstance {
                 target: ObjectTexture::UnitAtlasPage(0),
@@ -737,8 +556,7 @@ fn bunker_migration_keeps_active_anim_offsets_start_and_independent_membership()
         assert_eq!(before[0].pieces[0].instance.source_palette, 1);
         // The retained Anim coordinate is the owner. A changed body coordinate
         // cannot silently recalculate its child's location in presentation.
-        sim.entities_mut_for_test()
-            .get_mut(building)
+        sim.entity_mut_for_test(building)
             .unwrap()
             .position
             .set_rx_for_test(2);

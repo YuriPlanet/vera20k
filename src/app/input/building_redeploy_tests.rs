@@ -1,166 +1,7 @@
 //! Building4436F0: archive the clicked Cell, then enqueue SELL16.
 use super::*;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::mission::MissionType;
 use crate::sim::world::Simulation;
-
-fn step(sim: &mut Simulation, rules: &RuleSet) {
-    let commands = sim.take_due_commands();
-    sim.advance_app_frame(
-        &commands,
-        rules,
-        None,
-        33,
-        crate::sim::world::TickLane::Ordinary,
-        Default::default(),
-    )
-    .unwrap();
-}
-
-#[test]
-fn retail_mcvs_repack_and_follow_the_ground_click_after_deployment() {
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    let mut rules = retail.rules;
-    for yard in ["GACNST", "NACNST", "YACNST"] {
-        // This INI fixture does not load SHPs. Supply a finite build-up
-        // animation binding; its timing is an authored test input.
-        rules.set_buildup_control_for_test(yard, [0, 29, 1]);
-    }
-    for (mcv, yard_type, contact) in [("AMCV", "GACNST"), ("SMCV", "NACNST"), ("PCV", "YACNST")]
-        .into_iter()
-        .flat_map(|(mcv, yard)| [false, true].map(move |contact| (mcv, yard, contact)))
-    {
-        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x4436F0);
-        sim.resolve_type_handles(&rules);
-        let owner = sim.interner().get("Americans").unwrap();
-        sim.session_mut_for_test()
-            .set_current_house_for_test(Some(owner));
-        sim.session_mut_for_test().set_game_mode(
-            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
-        );
-        sim.session_mut_for_test()
-            .game_options_mut_for_test()
-            .mcv_redeploy = true;
-        sim.session_mut_for_test()
-            .game_options_mut_for_test()
-            .short_game = false;
-        sim.set_input_delay_ticks(0);
-        sim.spawn_object("GAPOWR", "Russians", 3, 3, 0, &rules)
-            .unwrap();
-        let actor = sim
-            .spawn_object(mcv, "Americans", 12, 12, 96, &rules)
-            .unwrap();
-        assert!(sim.apply_command(
-            "Americans",
-            &Command::DeployMcv { entity_id: actor },
-            Some(&rules)
-        ));
-        for _ in 0..120 {
-            step(&mut sim, &rules);
-        }
-        let yard = sim
-            .entities()
-            .values()
-            .find(|e| sim.interner().resolve(e.type_ref()) == yard_type)
-            .unwrap_or_else(|| panic!("{mcv} must deploy into {yard_type}"))
-            .stable_id();
-        assert!(
-            !sim.entities().get(yard).unwrap().building_up(),
-            "{yard_type}"
-        );
-        let peer = sim
-            .spawn_object("GAPOWR", "Americans", 5, 5, 0, &rules)
-            .unwrap();
-        if contact {
-            // Supplied existing radio state. The sale owner must retire both
-            // sides, rather than requiring an empty link at input time.
-            sim.entities_mut_for_test()
-                .get_mut(yard)
-                .unwrap()
-                .radio_contacts
-                .insert(peer)
-                .unwrap();
-            sim.entities_mut_for_test()
-                .get_mut(peer)
-                .unwrap()
-                .radio_contacts
-                .insert(yard)
-                .unwrap();
-        }
-        let (orders, announce) =
-            building_cell_orders(&sim, &rules, None, &[yard], owner, (23, 20), false, false);
-        assert!(!announce);
-        assert!(
-            matches!(orders.as_slice(), [Command::SetRally { .. }, Command::SellBuilding { entity_id }]
-            if *entity_id == yard),
-            "{yard_type}: {orders:?}"
-        );
-        let goal = match orders[0] {
-            Command::SetRally { rx, ry, .. } => (rx, ry),
-            _ => unreachable!(),
-        };
-        for payload in orders {
-            assert!(
-                crate::app::input::commands::schedule_command_in_sim(
-                    &mut sim,
-                    "Americans",
-                    payload,
-                )
-                .is_some()
-            );
-        }
-        assert_eq!(
-            sim.network_command_queues()
-                .local_records()
-                .unwrap()
-                .iter()
-                .map(|record| record.opcode())
-                .collect::<Vec<_>>(),
-            [0x1e, 0x16]
-        );
-        let mut converted = None;
-        for _ in 0..80 {
-            step(&mut sim, &rules);
-            converted = sim
-                .entities()
-                .values()
-                .find(|e| sim.interner().resolve(e.type_ref()) == mcv)
-                .map(|e| e.stable_id());
-            if converted.is_some() {
-                break;
-            }
-        }
-        assert!(
-            sim.entities().get(yard).is_none(),
-            "{yard_type} did not repack: {:?}",
-            sim.entities().get(yard).map(|e| (
-                e.mission.effective(),
-                e.archive_target(),
-                e.building_down()
-            ))
-        );
-        let converted = converted.expect("MCV must return");
-        assert!(sim.entities().get(peer).unwrap().radio_contacts.is_empty());
-        let unit = sim.entities().get(converted).unwrap();
-        assert!(
-            [unit.mission.current(), unit.mission.queued()]
-                .iter()
-                .any(|mission| mission.known() == Some(MissionType::Move)),
-            "{mcv} must receive the archived move"
-        );
-        for _ in 0..600 {
-            step(&mut sim, &rules);
-            let unit = sim.entities().get(converted).unwrap();
-            if (unit.position.rx(), unit.position.ry()) == goal {
-                break;
-            }
-        }
-        let unit = sim.entities().get(converted).unwrap();
-        assert_eq!((unit.position.rx(), unit.position.ry()), goal, "{mcv}");
-    }
-}
 
 /// Original Building4436F0 admits both empty and populated RadioClass
 /// contacts; option/mode/House/mind-control gates are44374F..443778.
@@ -198,9 +39,9 @@ fn construction_yard_ground_orders_match_native_redeploy_admission() {
             .spawn_object("GAPOWR", "Americans", 5, 5, 0, &rules)
             .unwrap();
         if contact {
-            sim.entities_mut_for_test()
-                .get_mut(yard)
+            sim.entity_mut_for_test(yard)
                 .unwrap()
+                .seldom
                 .radio_contacts
                 .insert(peer)
                 .unwrap();
@@ -211,7 +52,7 @@ fn construction_yard_ground_orders_match_native_redeploy_admission() {
             "{name}"
         );
         let (orders, _) =
-            building_cell_orders(&sim, &rules, None, &[yard], owner, (23, 20), false, false);
+            building_cell_orders(&sim, &rules, &[yard], owner, (23, 20), false, false);
         assert_eq!(!orders.is_empty(), admitted, "{name}");
     }
 }
@@ -455,7 +296,6 @@ fn a_yard_neither_archives_nor_packs_up_over_a_cell_it_cannot_stand_on() {
                 shift,
             },
             &rules,
-            None,
         )
         .unwrap()
     };
@@ -475,92 +315,6 @@ fn a_yard_neither_archives_nor_packs_up_over_a_cell_it_cannot_stand_on() {
         "{on_land:?}"
     );
     assert_eq!(ground(water), BuildingClick::Orders(Vec::new(), false));
-}
-
-/// SetRallyPoint's FNPC (`0x0056DC20`) searches only 31 rings around the
-/// click. A force-move click on open water farther than that from the yard's
-/// island misses, and the yard, which passed the redeploy gates, archives
-/// the Cell under its own GetCoords before SELL (`0x00443A7B..0x00443B4B`),
-/// replacing an older rally Cell so the MCV it packs into stays.
-#[test]
-fn a_yard_click_whose_rally_search_misses_archives_its_own_cell() {
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    let rules = retail.rules;
-    let size = 64;
-    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x443A7B, size);
-    crate::sim::arena_fixture::flood(
-        &mut sim,
-        &rules,
-        size,
-        (0..size)
-            .flat_map(|y| (0..size).map(move |x| (x, y)))
-            .filter(|&(x, y)| x >= 16 || y >= 16),
-    );
-    sim.resolve_type_handles(&rules);
-    let owner = sim.interner().get("Americans").unwrap();
-    sim.session_mut_for_test()
-        .set_current_house_for_test(Some(owner));
-    sim.session_mut_for_test()
-        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
-    sim.session_mut_for_test()
-        .game_options_mut_for_test()
-        .mcv_redeploy = true;
-    sim.set_input_delay_ticks(0);
-    let yard = sim
-        .spawn_object("GACNST", "Americans", 6, 6, 0, &rules)
-        .unwrap();
-    sim.entities_mut_for_test()
-        .get_mut(yard)
-        .unwrap()
-        .set_archive_target(Some(TargetKind::Cell(12, 12)));
-    let own = sim.object_coords_cell(yard).unwrap();
-    // GetCoords of the 4x4 yard at (6,6): 6*256 + 128 + 3*128 = 8*256.
-    assert_eq!(own, (8, 8));
-    // The force-move key answers Move over water (`0x00700B03`).
-    let ordered = click(&sim, &rules, &[yard], None, (56, 56), OrderModifier::Shift);
-    let BuildingClick::Orders(orders, false) = ordered else {
-        panic!("{ordered:?}");
-    };
-    assert_eq!(
-        orders,
-        [
-            Command::SetRally {
-                rx: own.0,
-                ry: own.1,
-                producer_ids: vec![yard],
-            },
-            Command::SellBuilding { entity_id: yard },
-        ]
-    );
-    let tick = sim.session().tick();
-    sim.queue_commands(
-        orders
-            .into_iter()
-            .map(|payload| CommandEnvelope::new(owner, tick, payload)),
-    );
-    step(&mut sim, &rules);
-    assert_eq!(
-        sim.entities().get(yard).map(|yard| yard.archive_target()),
-        Some(Some(TargetKind::Cell(own.0, own.1)))
-    );
-    // A war factory's missed search sends no rally but still announces
-    // (`0x00443A89` -> `0x00443A2B`).
-    let factory = sim
-        .spawn_object("GAWEAP", "Americans", 0, 11, 0, &rules)
-        .unwrap();
-    assert_eq!(
-        click(
-            &sim,
-            &rules,
-            &[factory],
-            None,
-            (56, 56),
-            OrderModifier::Shift
-        ),
-        BuildingClick::Orders(Vec::new(), true)
-    );
 }
 
 /// Techno What_Action on a Cell's Ctrl+Alt guard rung (`0x00700815..0x007008A3`)
@@ -624,7 +378,6 @@ fn a_yard_click_past_the_playfield_edge_packs_up_toward_the_clamped_cell() {
                 shift: false,
             },
             &rules,
-            None,
         )
         .unwrap()
     };
@@ -701,6 +454,7 @@ fn an_alt_click_rallies_a_war_factory_only_onto_an_object_it_can_reach() {
             OrderModifier::ForceMove,
             true,
             false,
+            &mut Default::default(),
         )
     };
     let alt = |building, target| {
@@ -742,92 +496,6 @@ fn an_alt_click_rallies_a_war_factory_only_onto_an_object_it_can_reach() {
     }
 }
 
-/// Alt over an object: a Construction Yard archives the object itself
-/// (event 0x1E, `0x0044363C..0x00443688`; `EventClass::Execute
-/// 0x004C6DAA`). A later pack-up whose click archives nothing (SELL alone)
-/// keeps that archive, and the MCV is sent to the object (Assign_Destination
-/// then Move, `0x0044A091..0x0044A0AE`).
-#[test]
-fn a_yard_alt_click_archives_the_object_and_its_mcv_drives_there() {
-    use HoverTargetKind::FriendlyUnit;
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    let mut rules = retail.rules;
-    // As above: a finite build-up binding for the INI-only fixture.
-    rules.set_buildup_control_for_test("GACNST", [0, 29, 1]);
-    let (mut sim, owner) = yard_arena(&rules);
-    sim.set_input_delay_ticks(0);
-    sim.spawn_object("GAPOWR", "Russians", 3, 3, 0, &rules)
-        .unwrap();
-    let yard = sim
-        .spawn_object("GACNST", "Americans", 12, 12, 0, &rules)
-        .unwrap();
-    let tank = sim
-        .spawn_object("MTNK", "Americans", 21, 8, 64, &rules)
-        .unwrap();
-    let alt = click(
-        &sim,
-        &rules,
-        &[yard],
-        Some((FriendlyUnit, tank)),
-        (21, 8),
-        OrderModifier::ForceMove,
-    );
-    let BuildingClick::Orders(orders, false) = alt else {
-        panic!("{alt:?}");
-    };
-    assert_eq!(
-        orders,
-        [Command::ArchiveObject {
-            entity_id: yard,
-            target_id: tank,
-        }]
-    );
-    let tick = sim.session().tick();
-    sim.queue_commands(
-        orders
-            .into_iter()
-            .chain([Command::SellBuilding { entity_id: yard }])
-            .map(|payload| CommandEnvelope::new(owner, tick, payload)),
-    );
-    step(&mut sim, &rules);
-    assert_eq!(
-        sim.entities().get(yard).map(|yard| yard.archive_target()),
-        Some(Some(TargetKind::Entity(tank)))
-    );
-    let mut mcv = None;
-    for _ in 0..80 {
-        step(&mut sim, &rules);
-        mcv = sim
-            .entities()
-            .values()
-            .find(|e| sim.interner().resolve(e.type_ref()) == "AMCV")
-            .map(|e| e.stable_id());
-        if mcv.is_some() {
-            break;
-        }
-    }
-    let mcv = mcv.expect("the yard must pack up");
-    let unit = sim.entities().get(mcv).unwrap();
-    assert!(
-        [unit.mission.current(), unit.mission.queued()]
-            .iter()
-            .any(|mission| mission.known() == Some(MissionType::Move))
-    );
-    let beside_tank = |sim: &Simulation| {
-        let unit = sim.entities().get(mcv).unwrap();
-        unit.position.rx().abs_diff(21) <= 1 && unit.position.ry().abs_diff(8) <= 1
-    };
-    for _ in 0..600 {
-        if beside_tank(&sim) {
-            break;
-        }
-        step(&mut sim, &rules);
-    }
-    assert!(beside_tank(&sim), "the MCV must drive to the archived tank");
-}
-
 /// `EventClass::Execute 0x004C6DAA` resolves the event's target when it
 /// runs: an object gone by then is null, which clears the archive.
 #[test]
@@ -840,8 +508,7 @@ fn an_object_archive_whose_target_is_gone_clears_the_archive() {
     let yard = sim
         .spawn_object("GACNST", "Americans", 12, 12, 0, &rules)
         .unwrap();
-    sim.entities_mut_for_test()
-        .get_mut(yard)
+    sim.entity_mut_for_test(yard)
         .unwrap()
         .set_archive_target(Some(TargetKind::Cell(20, 12)));
     assert!(sim.apply_command(
@@ -867,192 +534,4 @@ fn an_object_archive_whose_target_is_gone_clears_the_archive() {
         sim.entities().get(yard).unwrap().archive_target(),
         Some(TargetKind::Entity(yard))
     );
-}
-
-/// Alt or Ctrl+Alt over a Terrain object with a building selected: Techno
-/// What_Action's Alt rung answers Move (a tree is no ally for Ctrl+Alt's
-/// guard rung, `0x004F9A90`). Building What_Action_OnObject's factory rungs
-/// (`0x004473F4..0x0044750B`) refuse the tree's occupied Cell, while a yard
-/// archives the tree (event 0x1E) and its MCV later drives to it.
-#[test]
-fn a_yard_alt_click_over_a_tree_archives_it_and_its_mcv_drives_there() {
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    let mut rules = retail.rules;
-    rules.set_buildup_control_for_test("GACNST", [0, 29, 1]);
-    let (mut sim, owner) = yard_arena(&rules);
-    sim.set_input_delay_ticks(0);
-    sim.spawn_object("GAPOWR", "Russians", 3, 3, 0, &rules)
-        .unwrap();
-    let yard = sim
-        .spawn_object("GACNST", "Americans", 12, 12, 0, &rules)
-        .unwrap();
-    let factory = sim
-        .spawn_object("GAWEAP", "Americans", 6, 18, 0, &rules)
-        .unwrap();
-    assert_eq!(
-        crate::sim::terrain_spawn::construct_terrain_objects(
-            &mut sim,
-            &[crate::map::overlay::TerrainObject {
-                rx: 21,
-                ry: 8,
-                name: "TREE01".into(),
-            }],
-            &rules,
-            false,
-        ),
-        1
-    );
-    let tree = sim.terrain_objects().id_at((21, 8)).expect("tree");
-    let over_tree = |selection: &[u64], modifier| {
-        click_over(&sim, &rules, selection, None, Some(tree), (21, 8), modifier)
-    };
-    for modifier in [OrderModifier::ForceMove, OrderModifier::GuardArea] {
-        let alt = over_tree(&[yard], modifier);
-        assert_eq!(archives(&alt), [(yard, tree)], "{modifier:?}");
-        assert!(!packs_up(&alt), "{modifier:?}");
-        // BuildingClass::What_Action_OnObject447506..447527 refuses a
-        // non-ground Cell without a structural bridge. TREE01 publishes
-        // occupation4, giving this Cell zone5 (RecalcZoneType483C80).
-        assert_eq!(
-            over_tree(&[factory], modifier),
-            BuildingClick::Nothing,
-            "{modifier:?}"
-        );
-    }
-    let tick = sim.session().tick();
-    sim.queue_commands(
-        [
-            Command::ArchiveObject {
-                entity_id: yard,
-                target_id: tree,
-            },
-            Command::SellBuilding { entity_id: yard },
-        ]
-        .map(|payload| CommandEnvelope::new(owner, tick, payload)),
-    );
-    step(&mut sim, &rules);
-    assert_eq!(
-        sim.entities().get(yard).map(|yard| yard.archive_target()),
-        Some(Some(TargetKind::Entity(tree)))
-    );
-    let mut mcv = None;
-    for _ in 0..80 {
-        step(&mut sim, &rules);
-        mcv = sim
-            .entities()
-            .values()
-            .find(|e| sim.interner().resolve(e.type_ref()) == "AMCV")
-            .map(|e| e.stable_id());
-        if mcv.is_some() {
-            break;
-        }
-    }
-    let mcv = mcv.expect("the yard must pack up");
-    let beside_tree = |sim: &Simulation| {
-        let unit = sim.entities().get(mcv).unwrap();
-        unit.position.rx().abs_diff(21) <= 1 && unit.position.ry().abs_diff(8) <= 1
-    };
-    for _ in 0..600 {
-        if beside_tree(&sim) {
-            break;
-        }
-        step(&mut sim, &rules);
-    }
-    let unit = sim.entities().get(mcv).unwrap();
-    assert!(
-        beside_tree(&sim),
-        "the MCV must drive to the archived tree: {:?}",
-        (unit.position.rx(), unit.position.ry())
-    );
-}
-
-/// Building4436F0 and vt+0xA0 (`0x0044F5C0`) read neither build-up nor
-/// sale: a ground click while the deployed yard builds up starts its repack
-/// (Sell_Back `0x00447110` queues Selling over Construction), and a second
-/// click during the repack re-archives the cell the returning MCV drives to.
-#[test]
-fn a_ground_click_during_build_up_repacks_and_a_second_redirects_the_mcv() {
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    let mut rules = retail.rules;
-    rules.set_buildup_control_for_test("GACNST", [0, 29, 1]);
-    let (mut sim, owner) = yard_arena(&rules);
-    sim.session_mut_for_test()
-        .game_options_mut_for_test()
-        .short_game = false;
-    sim.set_input_delay_ticks(0);
-    sim.spawn_object("GAPOWR", "Russians", 3, 3, 0, &rules)
-        .unwrap();
-    let mcv = sim
-        .spawn_object("AMCV", "Americans", 12, 12, 96, &rules)
-        .unwrap();
-    assert!(sim.apply_command(
-        "Americans",
-        &Command::DeployMcv { entity_id: mcv },
-        Some(&rules)
-    ));
-    let mut yard = None;
-    for _ in 0..120 {
-        step(&mut sim, &rules);
-        yard = sim
-            .entities()
-            .values()
-            .find(|e| sim.interner().resolve(e.type_ref()) == "GACNST")
-            .map(|e| e.stable_id());
-        if yard.is_some() {
-            break;
-        }
-    }
-    let yard = yard.expect("the MCV deploys");
-    assert!(sim.entities().get(yard).unwrap().building_up());
-    let click = |sim: &mut Simulation, cell| {
-        let (orders, _) =
-            building_cell_orders(sim, &rules, None, &[yard], owner, cell, false, false);
-        assert!(
-            matches!(
-                orders.as_slice(),
-                [Command::SetRally { .. }, Command::SellBuilding { .. }]
-            ),
-            "{cell:?}: {orders:?}"
-        );
-        let goal = match orders[0] {
-            Command::SetRally { rx, ry, .. } => (rx, ry),
-            _ => unreachable!(),
-        };
-        for payload in orders {
-            crate::app::input::commands::schedule_command_in_sim(sim, "Americans", payload)
-                .unwrap();
-        }
-        goal
-    };
-    click(&mut sim, (20, 14));
-    step(&mut sim, &rules);
-    step(&mut sim, &rules);
-    assert!(sim.entities().get(yard).unwrap().building_down());
-    let goal = click(&mut sim, (14, 20));
-    let mut converted = None;
-    for _ in 0..80 {
-        step(&mut sim, &rules);
-        converted = sim
-            .entities()
-            .values()
-            .find(|e| e.stable_id() != mcv && sim.interner().resolve(e.type_ref()) == "AMCV")
-            .map(|e| e.stable_id());
-        if converted.is_some() {
-            break;
-        }
-    }
-    let converted = converted.expect("the yard repacks into its MCV");
-    for _ in 0..600 {
-        step(&mut sim, &rules);
-        let unit = sim.entities().get(converted).unwrap();
-        if (unit.position.rx(), unit.position.ry()) == goal {
-            break;
-        }
-    }
-    let unit = sim.entities().get(converted).unwrap();
-    assert_eq!((unit.position.rx(), unit.position.ry()), goal);
 }

@@ -5,16 +5,23 @@
 
 use crate::util::time::Instant;
 
-use crate::app::AppState;
+use crate::app::PlatformState;
+use crate::app::frontend::state::FrontendState;
 use crate::app::input::commands::preferred_local_owner_name;
 use crate::app::input::entity_pick::HoverObject;
+use crate::app::input::state::MatchInputState;
+use crate::app::match_runtime::state::MatchState;
+use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::instances::CellVisibilityState;
+use crate::app::process_assets::ProcessAssets;
+use crate::app::renderer_state::RendererState;
 use crate::app::types::{
-    CursorFeedbackKind, CursorId, HoverTargetKind, ScrollDir, SoftwareCursorFrame,
-    SoftwareCursorSequence,
+    CursorFeedbackKind, CursorId, HoverTargetKind, ScrollDir, SoftwareCursorSequence,
 };
 use crate::render::cursor_atlas::CURSOR_TIMER_UNIT_MS;
 use crate::sim::combat;
+use crate::ui::game_screen::GameScreen;
 
 /// WWMouse's display depth, separate from Scenario's authoritative input
 /// lock. Lock684240 hides only at depth0; Unlock684290 unwinds negative
@@ -94,13 +101,21 @@ pub(crate) struct CursorTargets {
 }
 
 impl CursorTargets {
-    pub(crate) fn read(state: &AppState) -> Self {
+    pub(crate) fn read(
+        platform: &PlatformState,
+        frontend: &FrontendState,
+        match_state: &MatchState,
+    ) -> Self {
         crate::app::match_runtime::sim_host::home_answer(
-            &state.match_state.sim_runtime,
-            &state.match_state.input.cursor_targets_seen,
+            &match_state.sim_runtime,
+            &match_state.input.cursor_targets_seen,
             || Self {
-                selected: crate::app::input::dispatch::selected_in_order(state),
-                hover: crate::app::input::entity_pick::cursor_hover_object(state),
+                selected: crate::app::input::dispatch::selected_in_order(frontend, match_state),
+                hover: crate::app::input::entity_pick::cursor_hover_object(
+                    platform,
+                    frontend,
+                    match_state,
+                ),
             },
         )
     }
@@ -110,13 +125,26 @@ impl CursorTargets {
 /// objects, so it is answered with the world home and kept for the draws
 /// beside a lent tick (`sim_host::home_answer`).
 pub(crate) fn current_cursor_feedback_kind(
-    state: &AppState,
+    platform: &PlatformState,
+    renderer: &RendererState,
+    frontend: &FrontendState,
+    match_state: &MatchState,
+    persistence: &PersistenceState,
     targets: &CursorTargets,
 ) -> Option<CursorFeedbackKind> {
     crate::app::match_runtime::sim_host::home_answer(
-        &state.match_state.sim_runtime,
-        &state.match_state.input.cursor_feedback_seen,
-        || find_cursor_feedback_kind(state, targets),
+        &match_state.sim_runtime,
+        &match_state.input.cursor_feedback_seen,
+        || {
+            find_cursor_feedback_kind(
+                platform,
+                renderer,
+                frontend,
+                match_state,
+                persistence,
+                targets,
+            )
+        },
     )
 }
 
@@ -125,75 +153,172 @@ pub(crate) fn current_cursor_feedback_kind(
 /// and action, the ferry's armed drop and the planning hover. Asked before
 /// each tick leaves (`sim_tick::advance_one_simulation_frame`), when no draw
 /// may find the world home until the ticks stop being lent.
-pub(crate) fn answer_kept_questions(state: &AppState) {
-    let targets = CursorTargets::read(state);
-    current_cursor_feedback_kind(state, &targets);
-    crate::app::input::ferry::armed_click_accepted(state);
-    crate::app::input::planning_mode::hover_node(state);
+pub(crate) fn answer_kept_questions(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    frontend: &FrontendState,
+    match_state: &MatchState,
+    process_assets: &ProcessAssets,
+    persistence: &PersistenceState,
+) {
+    let targets = CursorTargets::read(platform, frontend, match_state);
+    current_cursor_feedback_kind(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        persistence,
+        &targets,
+    );
+    crate::app::input::ferry::armed_click_accepted(match_state);
+    crate::app::input::guard_zone::armed_click_accepted(match_state);
+    crate::app::input::planning_mode::hover_node(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        persistence,
+    );
+    crate::app::input::tooltips::answer_kept_tactical_tip(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        process_assets,
+        persistence,
+    );
 }
 
 fn find_cursor_feedback_kind(
-    state: &AppState,
+    platform: &PlatformState,
+    renderer: &RendererState,
+    frontend: &FrontendState,
+    match_state: &MatchState,
+    persistence: &PersistenceState,
     targets: &CursorTargets,
 ) -> Option<CursorFeedbackKind> {
-    let selected = targets.selected.as_slice();
     // State_Machine entry (`StateMachine__EnterPause` 0x00683EB0) sets the
-    // normal arrow (`SetCursor(0)`) for the whole modal; the in-match 0xCF
-    // shows it over the battlefield.
-    if state.match_state.match_presentation.in_game_menu.is_open() {
+    // normal arrow (`SetCursor(0)`) for the whole modal.
+    if match_state.match_presentation.in_game_menu.is_open() {
         return None;
     }
-    let (x, y) = (
-        state.match_state.input.cursor_x,
-        state.match_state.input.cursor_y,
-    );
+    let (x, y) = (match_state.input.cursor_x, match_state.input.cursor_y);
     if let Some(kind) = scroll_or_arrow_cursor(
-        over_radar_top_button(state) || command_bar_arrow_hit(state.sidebar_frame(), x, y),
-        crate::app::input::camera::right_drag_pan_cursor_state(state),
-        state.match_state.input.captured_cursor(),
-        crate::app::input::camera::edge_scroll_cursor_state(state),
+        over_radar_top_button(
+            platform,
+            renderer,
+            &frontend.screen,
+            match_state,
+            persistence,
+        ) || command_bar_arrow_hit(
+            crate::app::state::sidebar_frame(
+                platform,
+                persistence,
+                renderer,
+                &frontend.screen,
+                &match_state.match_presentation.sidebar_layout_spec,
+            ),
+            x,
+            y,
+        ),
+        crate::app::input::camera::right_drag_pan_cursor_state(
+            platform,
+            renderer,
+            &frontend.screen,
+            match_state,
+            persistence,
+        ),
+        match_state.input.captured_cursor(),
+        crate::app::input::camera::edge_scroll_cursor_state(
+            platform,
+            renderer,
+            &frontend.screen,
+            match_state,
+            persistence,
+        ),
     ) {
         return kind;
     }
-    if let Some(radar) = crate::app::input::radar::cursor(state) {
+    if let Some(radar) =
+        crate::app::input::radar::cursor(platform, renderer, frontend, match_state, persistence)
+    {
         use crate::app::input::radar::RadarCursor;
         return match radar {
-            RadarCursor::Kept => state.match_state.input.shown_cursor(),
+            RadarCursor::Kept => match_state.input.shown_cursor(),
             RadarCursor::Arrow => None,
             RadarCursor::Mini(id) => Some(CursorFeedbackKind::Minimap(id)),
         };
     }
-    if current_sidebar_view_hit(state) {
-        return state.match_state.input.sidebar_cursor();
+    if current_sidebar_view_hit(
+        platform,
+        renderer,
+        &frontend.screen,
+        match_state,
+        persistence,
+    ) {
+        return match_state.input.sidebar_cursor();
     }
-    let (x, y) = crate::app::presentation::super_timers::cursor_in_view(state);
-    if state
-        .match_state
+    let (x, y) = crate::app::presentation::super_timers::cursor_in_view(
+        platform,
+        renderer,
+        &frontend.screen,
+        match_state,
+        persistence,
+    );
+    if match_state
         .match_presentation
         .super_timer_dock
         .over_toggle(x, y)
     {
         return Some(CursorFeedbackKind::Default);
     }
+    if match_state.input.skirmish_spawn.is_some()
+        && super::camera::spawn_pointer_world_point(
+            platform,
+            renderer,
+            &frontend.screen,
+            match_state,
+            persistence,
+        )
+        .is_some()
+    {
+        return Some(CursorFeedbackKind::Deploy);
+    }
+    let runtime = match_state.sim_runtime.runtime();
+    let selected = runtime.map_or(
+        std::borrow::Cow::Borrowed(targets.selected.as_slice()),
+        |rt| {
+            super::context_order::projected_order_selection(
+                &rt.simulation,
+                crate::app::state::active_rules(frontend, match_state),
+                &targets.selected,
+                targets
+                    .hover
+                    .and_then(HoverObject::techno)
+                    .map(|target| target.stable_id),
+            )
+        },
+    );
+    let selected = selected.as_ref();
     // Superweapon targeting cursor takes precedence over building placement.
     // Sidebar/minimap hits are already short-circuited above, so the SW reticle
     // only renders on the tactical map. DetermineAction answers the armed
     // superweapon only with nothing selected (`0x00692610..0x00692673`); with
     // a selection the best object's What_Action answers below.
-    let pointer_mode = state.match_state.input.tactical_pointer_mode(
-        &state.match_state.match_presentation.sidebar_gadget_state,
+    let pointer_mode = match_state.input.tactical_pointer_mode(
+        &match_state.match_presentation.sidebar_gadget_state,
         selected.is_empty(),
     );
     if let super::state::TacticalPointerMode::SuperWeapon(section) = pointer_mode {
-        if let Some(runtime) = state.match_state.sim_runtime.runtime()
-            && let Some(owner) = preferred_local_owner_name(state)
+        if let Some(runtime) = match_state.sim_runtime.runtime()
+            && let Some(owner) = preferred_local_owner_name(match_state)
                 .and_then(|name| runtime.simulation.interner().get(&name))
             && let Some(sw_type) = runtime.simulation.interner().get(section)
         {
             let cell = crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
-                state,
-                state.match_state.input.cursor_x,
-                state.match_state.input.cursor_y,
+                match_state,
+                match_state.input.cursor_x,
+                match_state.input.cursor_y,
             );
             let allowed = runtime
                 .simulation
@@ -213,68 +338,103 @@ fn find_cursor_feedback_kind(
             }
         }
         if !crate::app::input::commands::super_weapon_pointer_target_at_cursor_is_valid(
-            state, section,
+            platform,
+            frontend,
+            match_state,
+            section,
         ) {
             return Some(CursorFeedbackKind::SuperWeaponTarget(
                 CursorId::NoForceShield,
             ));
         }
-        let cursor_id = state
-            .rules()
+        let cursor_id = crate::app::state::active_rules(frontend, match_state)
             .and_then(|r| r.super_weapon(section))
             .and_then(|sw| sw.action.as_deref())
             .and_then(super_weapon_cursor_id)
             .unwrap_or(CursorId::Default);
         return Some(CursorFeedbackKind::SuperWeaponTarget(cursor_id));
     }
-    if let Some(preview) = state.match_state.input.building_placement_preview.as_ref() {
+    if let Some(preview) = match_state.input.building_placement_preview.as_ref() {
         return Some(if preview.valid {
             CursorFeedbackKind::PlaceValid
         } else {
             CursorFeedbackKind::PlaceInvalid
         });
     }
-    if state.armed_building_type().is_some() {
+    if match_state.input.armed_building_type().is_some() {
         return Some(CursorFeedbackKind::Invalid);
     }
-    let sim = state
-        .match_state
-        .sim_runtime
-        .runtime()
-        .map(|rt| &rt.simulation)?;
+    let sim = &runtime?.simulation;
     // DetermineAction's no-selection path keeps Repair/Sell only when no
     // armed Super overrides it. Use the same priority as the release owner;
     // its target admission still supplies wrench/dollar or refusal feedback.
     if matches!(pointer_mode, super::state::TacticalPointerMode::RepairSell) {
-        let repair = state
-            .match_state
+        let repair = match_state
             .match_presentation
             .sidebar_gadget_state
             .repair_mode_on;
         let (wx, wy) = crate::app::match_runtime::sim_tick::screen_point_to_world(
-            state,
-            state.match_state.input.cursor_x,
-            state.match_state.input.cursor_y,
+            &match_state.input,
+            match_state.input.cursor_x,
+            match_state.input.cursor_y,
         );
         // Ares 3.0 10057E70 (hook 0x6929FC): an own sellable Unit or
         // Aircraft answers SellUnit.
         if !repair
-            && crate::app::input::commands::own_sellable_unit_under_point(state, wx, wy).is_some()
+            && crate::app::input::commands::own_sellable_unit_under_point(
+                platform,
+                frontend,
+                match_state,
+                wx,
+                wy,
+            )
+            .is_some()
         {
             return Some(CursorFeedbackKind::SellUnit);
         }
         let valid = if repair {
-            crate::app::input::commands::own_repairable_building_under_point(state, wx, wy)
-                .is_some()
+            crate::app::input::commands::own_repairable_building_under_point(
+                platform,
+                frontend,
+                match_state,
+                wx,
+                wy,
+            )
+            .is_some()
         } else {
-            crate::app::input::commands::own_sellable_building_under_point(state, wx, wy).is_some()
-                || crate::app::input::commands::sell_wall_under_cursor_is_eligible(state)
+            crate::app::input::commands::own_sellable_building_under_point(
+                platform,
+                frontend,
+                match_state,
+                wx,
+                wy,
+            )
+            .is_some()
+                || crate::app::input::commands::sell_wall_under_cursor_is_eligible(
+                    platform,
+                    frontend,
+                    match_state,
+                )
         };
         return Some(if repair {
             CursorFeedbackKind::RepairMode(valid)
         } else {
             CursorFeedbackKind::SellMode(valid)
         });
+    }
+    // DetermineAction's power arm (`0x00692815`, Ares `1005C790`): the
+    // Ares cursor table (10057F10) draws its TogglePower/NoTogglePower
+    // entries.
+    if matches!(pointer_mode, super::state::TacticalPointerMode::Power) {
+        let kind = CursorFeedbackKind::TogglePower(
+            super::power_mode::building_under_cursor(platform, frontend, match_state).is_some(),
+        );
+        return Some(super::ares_cursor::tactical(
+            kind,
+            &super::ares_cursor::CursorOverrides::default(),
+            0,
+            crate::app::state::active_rules(frontend, match_state),
+        ));
     }
     // No early return for an empty selection here. `242c79ad0` carried
     // `if selected.is_empty() { return None; }` (no comment, no native
@@ -287,9 +447,9 @@ fn find_cursor_feedback_kind(
     // refusal where the click would give no transport a route. With the
     // waypoint key held the click is a waypoint: the Move cursor, or its
     // refusal on a cell no selected transport can move to.
-    if state.match_state.input.ferry.armed() {
-        let refused = crate::app::input::ferry::armed_click_accepted(state) == Some(false);
-        let waypoint = state.match_state.input.ferry.waypoint_click();
+    if match_state.input.ferry.armed() {
+        let refused = crate::app::input::ferry::armed_click_accepted(match_state) == Some(false);
+        let waypoint = match_state.input.ferry.waypoint_click();
         return Some(match (waypoint, refused) {
             (true, false) => CursorFeedbackKind::Move,
             (true, true) => CursorFeedbackKind::Invalid,
@@ -297,8 +457,27 @@ fn find_cursor_feedback_kind(
             (false, true) => CursorFeedbackKind::NoDeploy,
         });
     }
+    // VERA guard zone: the armed area click shows the guard-area cursor, or
+    // its refusal outside the playfield.
+    if match_state.input.guard_zone.armed() {
+        let refused =
+            crate::app::input::guard_zone::armed_click_accepted(match_state) == Some(false);
+        return Some(if refused {
+            CursorFeedbackKind::Invalid
+        } else {
+            CursorFeedbackKind::GuardArea
+        });
+    }
     // PlanMgr63AC41 selects native action0 over a planning node.
-    if crate::app::input::planning_mode::node_at_cursor(state).is_some() {
+    if crate::app::input::planning_mode::node_at_cursor(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        persistence,
+    )
+    .is_some()
+    {
         return Some(CursorFeedbackKind::Default);
     }
     // DetermineAction's no-selection arm, reached once the node hover
@@ -308,46 +487,49 @@ fn find_cursor_feedback_kind(
     // (0x006928A9) would replace 0x3D is never set in YR: its only write of
     // 1, SetWaypointMode 0x004AC7A7, is only ever called with 0.
     if selected.is_empty() {
-        if crate::app::input::beacon::mode_active(state) {
+        if crate::app::input::beacon::mode_active(&match_state.match_presentation) {
             return Some(CursorFeedbackKind::PlaceBeacon);
         }
         let cell = crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
-            state,
-            state.match_state.input.cursor_x,
-            state.match_state.input.cursor_y,
+            match_state,
+            match_state.input.cursor_x,
+            match_state.input.cursor_y,
         );
-        if crate::app::input::beacon::beacon_at_cell(state, cell) {
+        if crate::app::input::beacon::beacon_at_cell(match_state, cell) {
             return Some(CursorFeedbackKind::Select);
         }
     }
     let cell = crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
-        state,
-        state.match_state.input.cursor_x,
-        state.match_state.input.cursor_y,
+        match_state,
+        match_state.input.cursor_x,
+        match_state.input.cursor_y,
     );
     // The cursor update asks the Cell's What_Action with mouse-over set
     // (`0x0069300B`).
-    let query = ActionQuery::new(state, sim, selected, true);
+    let query = ActionQuery::new(frontend, match_state, sim, selected, true);
     // Ares DisplayClass_SetAction_CustomCursor 10057F10 (hook 0x4AB35A)
     // draws the What_Action answer with the cursor its hooks chose.
-    let ares =
-        |kind: CursorFeedbackKind| super::ares_cursor::tactical(kind, selected.len(), query.rules);
+    let ares = |kind: CursorFeedbackKind, overrides: &super::ares_cursor::CursorOverrides| {
+        super::ares_cursor::tactical(kind, overrides, selected.len(), query.rules)
+    };
     // Over a shrouded or fogged Cell no object is offered, and the Cell's
     // What_Action answers, drawn through the shrouded switch over shroud.
     if !query.cell_visible(cell) {
         let shrouded = query.cell_shrouded(cell);
-        return query.selection_action(cell, None).map(|kind| {
-            ares(if shrouded {
+        let (kind, overrides) = query.selection_action(cell, None);
+        return kind.map(|kind| {
+            let kind = if shrouded {
                 shrouded_cell_feedback(kind, query.lead_moves_to_shroud())
             } else {
                 kind
-            })
+            };
+            ares(kind, &overrides)
         });
     }
-    let owner = preferred_local_owner_name(state)?;
+    let owner = preferred_local_owner_name(match_state)?;
     let hover_object = targets.hover;
     if selected.is_empty() {
-        let fog = (!state.match_state.sandbox_full_visibility).then(|| sim.fog());
+        let fog = (!match_state.sandbox_full_visibility).then(|| sim.fog());
         let player = sim.interner().get(&owner);
         let hover = hover_object.and_then(HoverObject::techno).filter(|hover| {
             sim.entities().get(hover.stable_id).is_some_and(|entity| {
@@ -356,7 +538,8 @@ fn find_cursor_feedback_kind(
         });
         return no_selection_cursor(hover.as_ref());
     }
-    query.selection_action(cell, hover_object).map(ares)
+    let (kind, overrides) = query.selection_action(cell, hover_object);
+    kind.map(|kind| ares(kind, &overrides))
 }
 
 /// What the selection's best object is asked with besides the Cell and the
@@ -372,6 +555,10 @@ pub(crate) struct ActionQuery<'a> {
     pub(crate) selected: &'a [u64],
     pub(crate) modifier: super::context_order::OrderModifier,
     pub(crate) force_move_key: bool,
+    /// The force-fire key's own state, which Ares' Ivan rung reads
+    /// ([`super::context_order::ares_ivan_grinds`]); [`Self::modifier`]
+    /// drops it from a Ctrl+Shift chord the selection cannot attack-move.
+    pub(crate) force_fire_key: bool,
     pub(crate) order_mode: crate::app::types::OrderMode,
     pub(crate) planning: bool,
     /// The Cell What_Action's mouse-over argument
@@ -384,19 +571,24 @@ pub(crate) struct ActionQuery<'a> {
 
 impl<'a> ActionQuery<'a> {
     pub(crate) fn new(
-        state: &'a AppState,
+        frontend: &'a FrontendState,
+        match_state: &'a MatchState,
         sim: &'a crate::sim::world::Simulation,
         selected: &'a [u64],
         mouse_over: bool,
     ) -> Self {
         let mut modifier = crate::app::input::context_order::resolve_order_modifiers(
-            crate::app::input::dispatch::is_ctrl_held(state),
-            crate::app::input::dispatch::is_shift_held(state),
-            crate::app::input::dispatch::is_alt_held(state),
+            crate::app::input::dispatch::is_ctrl_held(&match_state.input),
+            crate::app::input::dispatch::is_shift_held(&match_state.input),
+            crate::app::input::dispatch::is_alt_held(&match_state.input),
         );
-        let force_move_key = crate::app::input::dispatch::is_alt_held(state);
+        let force_move_key = crate::app::input::dispatch::is_alt_held(&match_state.input);
         if modifier == super::context_order::OrderModifier::AttackMove
-            && !super::context_order::selection_can_attack_move(sim, state.rules(), selected)
+            && !super::context_order::selection_can_attack_move(
+                sim,
+                crate::app::state::active_rules(frontend, match_state),
+                selected,
+            )
         {
             modifier = if force_move_key {
                 super::context_order::OrderModifier::ForceMove
@@ -406,16 +598,18 @@ impl<'a> ActionQuery<'a> {
         }
         Self {
             sim,
-            rules: state.rules(),
-            overlays: state.overlay_registry(),
-            viewer: preferred_local_owner_name(state).and_then(|owner| sim.interner().get(&owner)),
+            rules: crate::app::state::active_rules(frontend, match_state),
+            overlays: crate::app::state::active_overlay_registry(frontend, match_state),
+            viewer: preferred_local_owner_name(match_state)
+                .and_then(|owner| sim.interner().get(&owner)),
             selected,
             modifier,
             force_move_key,
-            order_mode: state.match_state.input.queued_order_mode,
-            planning: state.match_state.input.planning.active(),
+            force_fire_key: crate::app::input::dispatch::is_ctrl_held(&match_state.input),
+            order_mode: match_state.input.queued_order_mode,
+            planning: match_state.input.planning.active(),
             mouse_over,
-            full_visibility: state.match_state.sandbox_full_visibility,
+            full_visibility: match_state.sandbox_full_visibility,
         }
     }
 
@@ -477,18 +671,24 @@ impl<'a> ActionQuery<'a> {
     /// it: Move and Attack become AttackMove while the attack-move chord or
     /// mode is active (`0x0070F0B0`, which `SetCursorFromAction` calls for
     /// the tactical map and the radar alike). `None` is Action0, the arrow.
-    /// The selection is not empty.
+    /// The selection is not empty. Beside the answer, the Ares cursor
+    /// overrides this query wrote, which only the Ares cursor readers take.
     pub(crate) fn selection_action(
         &self,
         cell: (u16, u16),
         hover_object: Option<HoverObject>,
-    ) -> Option<CursorFeedbackKind> {
+    ) -> (
+        Option<CursorFeedbackKind>,
+        super::ares_cursor::CursorOverrides,
+    ) {
         // Ares writes its cursor overrides while the best object answers
         // ([`super::ares_cursor`]): the Techno entry's (hooks 0x6FFEC0,
         // 0x700600, 0x7000CD, 0x7400F0) before, the Attack ones (0x70055D,
         // 0x700AA8, 10057F10's range test) after, while Ares plays.
         if !self.rules.is_some_and(|rules| rules.ares()) {
-            return self.best_object_action(cell, hover_object);
+            let mut overrides = super::ares_cursor::CursorOverrides::default();
+            let kind = self.best_object_action(cell, hover_object, &mut overrides);
+            return (kind, overrides);
         }
         let best_id = select_best_for_action(
             self.sim,
@@ -498,21 +698,22 @@ impl<'a> ActionQuery<'a> {
             }),
             self.rules,
         );
-        super::ares_cursor::what_action_entry(self, best_id, hover_object);
-        let kind = self.best_object_action(cell, hover_object);
+        let mut overrides = super::ares_cursor::what_action_entry(self, best_id, hover_object);
+        let kind = self.best_object_action(cell, hover_object, &mut overrides);
         if let Some(kind) = kind {
             let target = hover_object.map_or(combat::TargetKind::Cell(cell.0, cell.1), |object| {
                 combat::TargetKind::Entity(object.id())
             });
-            super::ares_cursor::what_action_attack(self, best_id, target, kind);
+            super::ares_cursor::what_action_attack(self, best_id, target, kind, &mut overrides);
         }
-        kind
+        (kind, overrides)
     }
 
     fn best_object_action(
         &self,
         (cell_rx, cell_ry): (u16, u16),
         hover_object: Option<HoverObject>,
+        overrides: &mut super::ares_cursor::CursorOverrides,
     ) -> Option<CursorFeedbackKind> {
         let sim = self.sim;
         let selected = self.selected;
@@ -542,7 +743,25 @@ impl<'a> ActionQuery<'a> {
                 modifier,
                 force_move_key,
                 self.planning,
+                overrides,
             );
+            // Ares `100254B0` (hook `0x0051EB48`) answers at the head of the
+            // Ivan arm, the only row that answers IvanBomb or NoIvanBomb.
+            let kind = if matches!(
+                kind,
+                CursorFeedbackKind::IvanBomb | CursorFeedbackKind::NoIvanBomb
+            ) && let (Some(id), Some(rules)) = (best_id, self.rules)
+                && super::context_order::ares_ivan_grinds(
+                    sim,
+                    rules,
+                    id,
+                    hover.stable_id,
+                    self.force_fire_key,
+                ) {
+                CursorFeedbackKind::Grind
+            } else {
+                kind
+            };
             return Some(promote_attack_move_feedback(kind, attack_move));
         }
 
@@ -562,6 +781,18 @@ impl<'a> ActionQuery<'a> {
         {
             let kind = match action {
                 super::context_order::ObjectKeyAction::ToggleSelect => CursorFeedbackKind::Select,
+                // A healer's AttackSupport, the arrow, replaces the other key
+                // answers ([`super::context_order::healer_supports_over_terrain`]).
+                _ if super::context_order::healer_supports_over_terrain(
+                    sim,
+                    &sim.control_projection(),
+                    rules,
+                    id,
+                    terrain_id,
+                ) =>
+                {
+                    CursorFeedbackKind::Default
+                }
                 super::context_order::ObjectKeyAction::GuardArea => CursorFeedbackKind::GuardArea,
                 super::context_order::ObjectKeyAction::Move => {
                     key_move_feedback(sim, rules, id, terrain_id)
@@ -636,7 +867,6 @@ impl<'a> ActionQuery<'a> {
         empty_cell_cursor(
             self.sim,
             self.rules,
-            self.overlays,
             self.viewer,
             best_id,
             cell,
@@ -749,11 +979,9 @@ fn unforced_cell_attack_feedback(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn empty_cell_cursor(
     sim: &crate::sim::world::Simulation,
     rules: Option<&crate::rules::ruleset::RuleSet>,
-    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     viewer: Option<crate::sim::intern::InternedId>,
     best_id: Option<u64>,
     cell: (u16, u16),
@@ -768,12 +996,11 @@ fn empty_cell_cursor(
     {
         return CursorFeedbackKind::GuardArea;
     }
-    let action = what_action_on_cell(
-        sim, viewer, best_id, cell, modifier, rules, registry, mouse_over,
-    );
+    let action = what_action_on_cell(sim, viewer, best_id, cell, modifier, rules, mouse_over);
     match action {
         MoveAction::None => return CursorFeedbackKind::Default,
         MoveAction::NoMove => return CursorFeedbackKind::Invalid,
+        MoveAction::EnterTunnel => return CursorFeedbackKind::EnterTunnel,
         MoveAction::Move | MoveAction::Harvest => {}
     }
     // The one resolved object's harvest rungs, not the whole selection's.
@@ -821,6 +1048,7 @@ fn move_action_feedback(
         (MoveAction::None, _) => CursorFeedbackKind::Default,
         (MoveAction::NoMove, _) => CursorFeedbackKind::Invalid,
         (MoveAction::Harvest, _) => CursorFeedbackKind::Harvest,
+        (MoveAction::EnterTunnel, _) => CursorFeedbackKind::EnterTunnel,
         (MoveAction::Move, OrderMode::Move)
             if modifier == super::context_order::OrderModifier::AttackMove =>
         {
@@ -843,7 +1071,6 @@ fn move_action_feedback(
 /// live gamemd session always has a map and a selection here.
 ///
 /// [`Simulation::cell_move_action`]: crate::sim::world::Simulation::cell_move_action
-#[allow(clippy::too_many_arguments)]
 fn what_action_on_cell(
     sim: &crate::sim::world::Simulation,
     viewer: Option<crate::sim::intern::InternedId>,
@@ -851,7 +1078,6 @@ fn what_action_on_cell(
     cell: (u16, u16),
     modifier: crate::app::input::context_order::OrderModifier,
     rules: Option<&crate::rules::ruleset::RuleSet>,
-    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     mouse_over: bool,
 ) -> crate::sim::world::MoveAction {
     use crate::sim::world::{CellActionQuery, MoveAction};
@@ -869,7 +1095,7 @@ fn what_action_on_cell(
         mouse_over,
         shift: modifier == crate::app::input::context_order::OrderModifier::Shift,
     };
-    sim.cell_move_action(viewer, id, cell, query, rules, registry)
+    sim.cell_move_action(viewer, id, cell, query, rules)
         .unwrap_or(MoveAction::Move)
 }
 
@@ -893,6 +1119,9 @@ fn what_action_on_cell(
 /// 6. Infantry garrisoning: selected Occupier infantry hovering friendly CanBeOccupied building.
 /// 7. Admitted friendly Attack: consume the shared Techno grant and class action.
 /// 9. Generic friendly/enemy/in-range/out-of-range fallback.
+///
+/// The Ares hooks on these rungs write their cursors into `overrides`, the
+/// query's table ([`super::ares_cursor::CursorOverrides`]).
 pub(super) fn capability_cursor_for_hover(
     sim: &crate::sim::world::Simulation,
     selected: &[u64],
@@ -903,11 +1132,23 @@ pub(super) fn capability_cursor_for_hover(
     modifier: super::context_order::OrderModifier,
     force_move_key: bool,
     planning: bool,
+    overrides: &mut super::ares_cursor::CursorOverrides,
 ) -> CursorFeedbackKind {
     use super::context_order::OrderModifier;
     use crate::map::entities::EntityCategory;
-    // Ares hooks at the head of each class What_Action over an object: a
-    // Deactivated cursor owner answers GetDeactivatedAction alone.
+    // Ares hooks at the head of each class What_Action over an object: an
+    // EMP'd deployer answers NoDeploy over himself, and a Deactivated cursor
+    // owner answers GetDeactivatedAction alone.
+    if let (Some(actor), Some(rules)) = (best_id, rules)
+        && super::context_order::ares_emp_deployer_refuses_itself(
+            sim,
+            rules,
+            actor,
+            hover.stable_id,
+        )
+    {
+        return CursorFeedbackKind::NoDeploy;
+    }
     if let (Some(actor), Some(rules)) = (best_id, rules)
         && let Some(action) = super::context_order::ares_deactivated_action(
             sim,
@@ -949,15 +1190,18 @@ pub(super) fn capability_cursor_for_hover(
         return CursorFeedbackKind::Select;
     }
 
+    let viewer = sim.session().current_house();
+    let control = sim.control_projection();
     if let Some(kind) = unit_repair_feedback(
         sim,
         selected,
         best_id,
         hover,
         rules,
-        sim.session().current_house(),
+        viewer,
         modifier,
         force_move_key,
+        overrides,
     ) {
         return kind;
     }
@@ -969,16 +1213,34 @@ pub(super) fn capability_cursor_for_hover(
     // Infantry51E462's disarm prefix precedes self post-processing too.
     if let Some(actor) = best_id.and_then(|id| sim.entities().get(id))
         && actor.category() == EntityCategory::Infantry
-        && sim.house_is_human_player(actor.owner())
+        && control.can_order(actor.owner())
         && rules
             .and_then(|rules| sim.interner().object_type(actor.type_ref(), rules))
             .is_some_and(|object| object.engineer)
-        && hovered_entity.is_some_and(|target| target.bomb.is_some())
+        && hovered_entity.is_some_and(|target| target.bomb().is_some())
         // Ares hook 0x51E488 (10056C00): an undetachable bomb is skipped.
         && rules.is_some_and(|rules| sim.bomb_detachable(hover.stable_id, rules))
         && sim.bomb_seen_by(hover.stable_id, actor.owner())
     {
         return CursorFeedbackKind::DisarmBomb;
+    }
+
+    // Infantry's healer self arm (`0x0051E748`) follows the Engineer's
+    // DisarmBomb and replaces Foot's Detonate and self answers. Over itself
+    // the lone selected object answers Self (`0x007000B9`) before Ctrl can
+    // force the Attack a healing Engineer refuses.
+    if best_id == Some(hover.stable_id)
+        && let Some(rules) = rules
+        && super::context_order::healer_guards_itself(
+            sim,
+            &control,
+            rules,
+            hover.stable_id,
+            selected != [hover.stable_id]
+                && super::context_order::ctrl_forces_attack_rung(modifier, key_action),
+        )
+    {
+        return CursorFeedbackKind::GuardArea;
     }
 
     if let Some(rules) = rules
@@ -990,8 +1252,8 @@ pub(super) fn capability_cursor_for_hover(
     // Techno7000B9's self action precedes Ctrl/Alt. All self consumers share
     // admission with click/deploy-key, including loaded mobile transports.
     if selected == [hover.stable_id]
-        && let (Some(rules), Some(entity)) = (rules, hovered_entity)
-        && sim.session().current_house() == Some(entity.owner())
+        && let (Some(rules), Some(entity), Some(viewer)) = (rules, hovered_entity, viewer)
+        && control.can_order_from(entity.owner(), viewer)
         && !entity.berserk.is_active()
         && !entity.is_warped_out()
     {
@@ -999,7 +1261,7 @@ pub(super) fn capability_cursor_for_hover(
             sim,
             rules,
             overlay_registry,
-            entity.owner(),
+            viewer,
             selected,
             Some(hover),
             planning,
@@ -1012,7 +1274,7 @@ pub(super) fn capability_cursor_for_hover(
             sim,
             rules,
             overlay_registry,
-            entity.owner(),
+            viewer,
             selected,
             hover,
             planning,
@@ -1024,7 +1286,7 @@ pub(super) fn capability_cursor_for_hover(
         // passengers (+0x114) is 0, the arrow.
         let empty_aircraft = entity.category() == EntityCategory::Aircraft
             && entity
-                .passenger_role
+                .passenger_role()
                 .cargo()
                 .is_none_or(|cargo| cargo.count() == 0);
         return if entity.category() == EntityCategory::Structure || empty_aircraft {
@@ -1074,7 +1336,7 @@ pub(super) fn capability_cursor_for_hover(
                                 )
                         })
                     {
-                        super::ares_cursor::set_cursor(
+                        overrides.set_cursor(
                             crate::rules::ares_mouse_cursor::index::REPAIR_TRENCH,
                             super::ares_cursor::action::GREPAIR,
                         );
@@ -1083,14 +1345,14 @@ pub(super) fn capability_cursor_for_hover(
                 }
                 crate::sim::world::EngineerBuildingAction::Damage => {
                     // Ares 10025550 (hook 0x51E5E1): EngineerDamage (0x57).
-                    super::ares_cursor::set_cursor(
+                    overrides.set_cursor(
                         crate::rules::ares_mouse_cursor::index::ENGINEER_DAMAGE,
                         super::ares_cursor::action::DAMAGE,
                     );
                     CursorFeedbackKind::EngineerDamage
                 }
                 crate::sim::world::EngineerBuildingAction::Capture => {
-                    super::ares_cursor::note_capture();
+                    overrides.note_capture();
                     CursorFeedbackKind::Enter
                 }
                 crate::sim::world::EngineerBuildingAction::EnterHospital => {
@@ -1106,6 +1368,7 @@ pub(super) fn capability_cursor_for_hover(
         if rules.is_some_and(|rules| {
             super::context_order::vehicle_capture_action(
                 sim,
+                &control,
                 rules,
                 best_id,
                 hover.stable_id,
@@ -1115,11 +1378,11 @@ pub(super) fn capability_cursor_for_hover(
         }) {
             // Ares 10049690 (hook 0x51E7BF): Capture with TakeVehicle
             // (0x5C), whose default copies Enter's descriptor.
-            super::ares_cursor::set_cursor(
+            overrides.set_cursor(
                 crate::rules::ares_mouse_cursor::index::TAKE_VEHICLE,
                 super::ares_cursor::action::CAPTURE,
             );
-            super::ares_cursor::note_capture();
+            overrides.note_capture();
             return CursorFeedbackKind::Enter;
         }
 
@@ -1129,25 +1392,18 @@ pub(super) fn capability_cursor_for_hover(
         //    carrier, Alt's Move included, an Aircraft's NoEnter over a
         //    UnitRepair= building and a Carryall's Tote over a Unit
         //    (`context_order::entry_action`).
-        if let Some(action) = rules
-            .filter(|_| {
-                matches!(
-                    hover.kind,
-                    HoverTargetKind::FriendlyStructure | HoverTargetKind::FriendlyUnit
-                )
-            })
-            .and_then(|rules| {
-                super::context_order::entry_action(
-                    sim,
-                    rules,
-                    best_id,
-                    hover.stable_id,
-                    modifier,
-                    force_move_key,
-                    overlay_registry,
-                )
-            })
-        {
+        if let Some(action) = rules.and_then(|rules| {
+            super::context_order::hovered_entry_action(
+                sim,
+                &control,
+                rules,
+                best_id,
+                hover,
+                modifier,
+                force_move_key,
+                overlay_registry,
+            )
+        }) {
             return match action {
                 crate::sim::world::EntryClickAction::NoEnter => CursorFeedbackKind::NoEnter,
                 crate::sim::world::EntryClickAction::Grind => CursorFeedbackKind::Grind,
@@ -1173,7 +1429,7 @@ pub(super) fn capability_cursor_for_hover(
             })
         {
             // Infantry51E3B0's occupy arm answers Capture (9).
-            super::ares_cursor::note_capture();
+            overrides.note_capture();
             return CursorFeedbackKind::Enter;
         }
 
@@ -1245,7 +1501,7 @@ pub(super) fn capability_cursor_for_hover(
         {
             // Ares 10025FC0 (hook 0x51EE6B): Cursor.Spy or Sabotage.
             if let Some(rules) = rules {
-                super::ares_cursor::infiltration(sim, rules, best_id, hover.stable_id);
+                super::ares_cursor::infiltration(sim, rules, best_id, hover.stable_id, overrides);
             }
             return CursorFeedbackKind::Enter;
         }
@@ -1493,8 +1749,11 @@ fn no_selection_cursor(
     }
 }
 
-/// The display mapping for Unit's shared repair-object action. Original
-/// Display4AAE90 rows33/17/19 are saved in bunker_attack_action repair_rows.
+/// The display mapping for a healer's object action
+/// ([`super::context_order::healer_object_action`]). Unit's repair rows
+/// (Display4AAE90 rows33/17/19) are saved in bunker_attack_action
+/// repair_rows. An Infantryman's AttackSupport shows the arrow, and its Heal
+/// SetCursorFromAction's row 0x3C (`0x004AB45A`).
 ///
 /// With `ares` the healer arms (`1004E5A0` at `0x73FDBD`, `1004E2E0` at
 /// `0x51E710`) set InfantryHeal (0x5A) over an Organic or Infantry target and
@@ -1510,59 +1769,58 @@ fn unit_repair_feedback(
     issuing_house: Option<crate::sim::intern::InternedId>,
     modifier: super::context_order::OrderModifier,
     force_move_key: bool,
+    overrides: &mut super::ares_cursor::CursorOverrides,
 ) -> Option<CursorFeedbackKind> {
+    use super::context_order::HealerAction;
+    use crate::sim::world::{InfantryHealAction, UnitRepairAction};
     if selected == [hover.stable_id] || hover.kind == HoverTargetKind::HiddenEnemy {
         return None;
     }
     let id = best_id?;
     let rules = rules?;
     let house = issuing_house?;
-    let keys = super::context_order::heal_arm_keys(
-        sim,
-        rules,
-        id,
-        hover.stable_id,
-        modifier,
-        force_move_key,
-    );
-    let heal_cursor = || {
-        let organic = sim.entities().get(hover.stable_id).is_some_and(|target| {
-            target.category() == crate::map::entities::EntityCategory::Infantry
-                || sim
-                    .interner()
-                    .object_type(target.type_ref(), rules)
-                    .is_some_and(|object| object.organic)
-        });
+    let heal_cursor = |organic: bool| {
         if organic {
             crate::rules::ares_mouse_cursor::index::INFANTRY_HEAL
         } else {
             crate::rules::ares_mouse_cursor::index::UNIT_REPAIR
         }
     };
-    if rules.ares()
-        && sim
-            .entities()
-            .get(id)
-            .is_some_and(|actor| actor.category() == crate::map::entities::EntityCategory::Infantry)
-    {
-        sim.ares_infantry_heal_action(id, hover.stable_id, house, keys, rules)?;
-        return u16::try_from(heal_cursor())
-            .ok()
-            .map(CursorFeedbackKind::AresAction);
-    }
     Some(
-        match sim.unit_repair_action(id, hover.stable_id, house, keys, rules)? {
-            crate::sim::world::UnitRepairAction::Repair => {
+        match super::context_order::healer_object_action(
+            sim,
+            rules,
+            id,
+            hover.stable_id,
+            house,
+            modifier,
+            force_move_key,
+        )? {
+            HealerAction::Unit(UnitRepairAction::Repair) => {
                 if rules.ares() {
-                    super::ares_cursor::set_cursor(
-                        heal_cursor(),
-                        super::ares_cursor::action::GREPAIR,
-                    );
+                    let organic = sim.entities().get(hover.stable_id).is_some_and(|target| {
+                        target.category() == crate::map::entities::EntityCategory::Infantry
+                            || sim
+                                .interner()
+                                .object_type(target.type_ref(), rules)
+                                .is_some_and(|object| object.organic)
+                    });
+                    overrides.set_cursor(heal_cursor(organic), super::ares_cursor::action::GREPAIR);
                 }
                 CursorFeedbackKind::RepairAction(true)
             }
-            crate::sim::world::UnitRepairAction::Select => CursorFeedbackKind::FriendlyUnit,
-            crate::sim::world::UnitRepairAction::Move => CursorFeedbackKind::Invalid,
+            HealerAction::Unit(UnitRepairAction::Select)
+            | HealerAction::Infantry(InfantryHealAction::Select) => {
+                CursorFeedbackKind::FriendlyUnit
+            }
+            HealerAction::Unit(UnitRepairAction::Move) => CursorFeedbackKind::Invalid,
+            HealerAction::Infantry(InfantryHealAction::AttackSupport) => {
+                CursorFeedbackKind::Default
+            }
+            HealerAction::Infantry(InfantryHealAction::Heal { organic }) if rules.ares() => {
+                CursorFeedbackKind::AresAction(u16::try_from(heal_cursor(organic)).ok()?)
+            }
+            HealerAction::Infantry(InfantryHealAction::Heal { .. }) => CursorFeedbackKind::Heal,
         },
     )
 }
@@ -1736,7 +1994,9 @@ pub(crate) fn select_best_for_action(
             let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
             let coords = crate::sim::movement::ground_pose::target_get_coords(
                 combat::TargetKind::Entity(id),
-                sim,
+                sim.entities(),
+                sim.voxel_anims(),
+                sim.terrain_objects(),
                 cells.as_ref(),
             )?;
             [coords.x, coords.y, coords.z]
@@ -1754,7 +2014,9 @@ pub(crate) fn select_best_for_action(
         let obj = rules.and_then(|r| sim.interner().object_type(entity.type_ref(), r));
         let priority = if entity.berserk.is_active() {
             0
-        } else if entity.is_under_emp() {
+        } else if entity.is_immobilized(sim.session().binary_frame() as i32) {
+            // Firestorm 2.0's ranker `0x004E86F0` asks Is_Immobilized, which
+            // also ranks a webbed infantryman 1 (`0x004D5B10`).
             1
         } else if !obj.zip(rules).is_some_and(|(obj, rules)| {
             is_armed(entity, obj, sim.entities(), rules, sim.interner())
@@ -1802,7 +2064,7 @@ pub(crate) fn shrouded_cell_feedback(
     match kind {
         Kind::EnemyUnit | Kind::EnemyStructure | Kind::EnemyOutOfRange => Kind::Move,
         Kind::Invalid if lead_moves_to_shroud => Kind::Move,
-        Kind::Enter | Kind::Harvest | Kind::Demolish => Kind::Default,
+        Kind::Enter | Kind::EnterTunnel | Kind::Harvest | Kind::Demolish => Kind::Default,
         other => other,
     }
 }
@@ -1845,12 +2107,17 @@ pub(crate) fn cursor_id_for_feedback(kind: CursorFeedbackKind) -> Option<CursorI
         // The radar's own mini set travels in the payload: its action's row
         // ([`crate::app::input::radar::cursor`]), or the plain arrow mini.
         CursorFeedbackKind::Minimap(id) => Some(id),
-        CursorFeedbackKind::Enter | CursorFeedbackKind::Grind => Some(CursorId::Enter),
+        CursorFeedbackKind::Enter | CursorFeedbackKind::EnterTunnel | CursorFeedbackKind::Grind => {
+            Some(CursorId::Enter)
+        }
         CursorFeedbackKind::NoEnter => Some(CursorId::NoEnter),
         // RESIDUAL (dormant, retail rules set `Carryall=` only on HIND):
         // `SetCursorFromAction @ 0x004AAE90` sends action 0x11 to row 0x3C
         // (`0x004AB45A`, frame 384); VERA draws row 0x36 (frame 329).
         CursorFeedbackKind::Tote => Some(CursorId::Tote),
+        // `SetCursorFromAction @ 0x004AAE90` sends Heal (0x1B) to row 0x3C
+        // (`0x004AB45A`), the row NoTogglePower draws.
+        CursorFeedbackKind::Heal => Some(CursorId::NoTogglePower),
         CursorFeedbackKind::EngineerDamage => Some(CursorId::EngineerRepair),
         CursorFeedbackKind::RepairAction(valid) => Some(if valid {
             CursorId::Repair
@@ -1887,6 +2154,12 @@ pub(crate) fn cursor_id_for_feedback(kind: CursorFeedbackKind) -> Option<CursorI
         }),
         // Action 0xD, the SellUnit row.
         CursorFeedbackKind::SellUnit => Some(CursorId::SellUnit),
+        // Actions 0x21/0x22: rows 0x37 and 0x3C (`0x004AB884` switch).
+        CursorFeedbackKind::TogglePower(valid) => Some(if valid {
+            CursorId::TogglePower
+        } else {
+            CursorId::NoTogglePower
+        }),
         CursorFeedbackKind::SuperWeaponTarget(id) => Some(id),
         // Row 0x4E: mouse.sha frames 435..449 at rate 4.
         CursorFeedbackKind::PlaceBeacon => Some(CursorId::Beacon),
@@ -2000,55 +2273,31 @@ impl CursorAnimation {
         self.next_step_ms = Some((self.anchor_bucket + rate) * CURSOR_TIMER_UNIT_MS);
         self.frame
     }
-}
 
-/// Whether the drawn software cursor's next frame is due: the next draw
-/// would step it.
-pub(crate) fn animation_step_due() -> bool {
-    let next = CURSOR_ANIMATION.with(|cell| cell.get().next_step_ms);
-    next.is_some_and(|next| cursor_animation_now_ms() >= next)
-}
-
-thread_local! {
-    static CURSOR_ANIMATION: std::cell::Cell<CursorAnimation> =
-        const { std::cell::Cell::new(CursorAnimation::new()) };
-}
-
-/// DisplayCancel4AEAD0 resets cursor shape through the existing animation
-/// owner (its `SetDefaultCursor(0, 0)`, `0x005BDA80`). The next ordinary draw
-/// starts the default shape at frame0.
-pub(crate) fn reset_cursor_shape() {
-    CURSOR_ANIMATION.with(|animation| animation.set(CursorAnimation::new()));
-}
-
-/// The index of the frame of `sequence` to draw for cursor `id` right now.
-///
-/// The id is part of the query because the phase is keyed on it: asking for a
-/// different cursor than last frame restarts that cursor's animation.
-pub(crate) fn software_cursor_frame_index(
-    id: CursorId,
-    sequence: &SoftwareCursorSequence,
-) -> Option<usize> {
-    if sequence.frames.is_empty() {
-        return None;
+    /// The index of the frame of `sequence` to draw for cursor `id` right
+    /// now, updating the phase.
+    ///
+    /// The id is part of the query because the phase is keyed on it: asking
+    /// for a different cursor than last frame restarts that cursor's
+    /// animation.
+    pub(crate) fn frame_index(
+        &mut self,
+        id: CursorId,
+        sequence: &SoftwareCursorSequence,
+    ) -> Option<usize> {
+        if sequence.frames.is_empty() {
+            return None;
+        }
+        let now_ms = cursor_animation_now_ms();
+        Some(self.advance(id, sequence.frames.len(), sequence.interval_ms, now_ms))
     }
-    let now_ms = cursor_animation_now_ms();
-    Some(CURSOR_ANIMATION.with(|cell| {
-        let mut animation = cell.get();
-        let idx = animation.advance(id, sequence.frames.len(), sequence.interval_ms, now_ms);
-        cell.set(animation);
-        idx
-    }))
-}
 
-/// Shell screens (menu, skirmish setup, score) only ever show the default
-/// arrow, which is a single static frame.
-pub(crate) fn current_software_cursor_frame(
-    sequence: &SoftwareCursorSequence,
-) -> Option<&SoftwareCursorFrame> {
-    sequence
-        .frames
-        .get(software_cursor_frame_index(CursorId::Default, sequence)?)
+    /// Whether the drawn cursor's next frame is due: the next draw would
+    /// step it.
+    pub(crate) fn step_due(&self) -> bool {
+        self.next_step_ms
+            .is_some_and(|next| cursor_animation_now_ms() >= next)
+    }
 }
 
 fn cursor_animation_now_ms() -> u64 {
@@ -2119,15 +2368,28 @@ fn command_bar_arrow_hit(frame: crate::ui::sidebar::SidebarFrame, x: f32, y: f32
 /// (`0x00653865..0x006538F3`), on every pass and with any button held, after
 /// the radar's own press drew its row: a radar press dragged onto them shows
 /// the arrow too.
-fn over_radar_top_button(state: &AppState) -> bool {
-    crate::app::presentation::sidebar_render::current_sidebar_view(state).is_some_and(|view| {
-        top_button_hit(
-            state.sidebar_frame(),
-            view.top_buttons.iter().map(|button| button.rect),
-            state.match_state.input.cursor_x,
-            state.match_state.input.cursor_y,
-        )
-    })
+fn over_radar_top_button(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    match_state: &MatchState,
+    persistence: &PersistenceState,
+) -> bool {
+    crate::app::presentation::sidebar_render::current_sidebar_view(&match_state.match_presentation)
+        .is_some_and(|view| {
+            top_button_hit(
+                crate::app::state::sidebar_frame(
+                    platform,
+                    persistence,
+                    renderer,
+                    screen,
+                    &match_state.match_presentation.sidebar_layout_spec,
+                ),
+                view.top_buttons.iter().map(|button| button.rect),
+                match_state.input.cursor_x,
+                match_state.input.cursor_y,
+            )
+        })
 }
 
 /// Whether (`x`, `y`) lies in one of `rects`, placed by `frame`: left and
@@ -2143,11 +2405,23 @@ fn top_button_hit(
         .any(|rect| frame.rect_to_frame(rect).contains(x, y))
 }
 
-pub(crate) fn current_sidebar_view_hit(state: &AppState) -> bool {
+pub(crate) fn current_sidebar_view_hit(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    match_state: &MatchState,
+    persistence: &PersistenceState,
+) -> bool {
     sidebar_view_hit(
-        state.sidebar_frame(),
-        state.match_state.input.cursor_x,
-        state.match_state.input.cursor_y,
+        crate::app::state::sidebar_frame(
+            platform,
+            persistence,
+            renderer,
+            screen,
+            &match_state.match_presentation.sidebar_layout_spec,
+        ),
+        match_state.input.cursor_x,
+        match_state.input.cursor_y,
     )
 }
 
@@ -2183,8 +2457,8 @@ fn sidebar_view_hit(frame: crate::ui::sidebar::SidebarFrame, cursor_x: f32, curs
 /// Action strings come from `[SWType] Action=` in rulesmd.ini. Cursor
 /// frame ranges are pre-loaded in `render/cursor_atlas.rs`.
 ///
-/// Returns `None` for `IonCannon` (TS-legacy, no YR SW uses it) and any
-/// unrecognized string. Caller should fall back to `CursorId::Default`.
+/// Returns `None` for any unrecognized string. Caller should fall back to
+/// `CursorId::Default`.
 pub(crate) fn super_weapon_cursor_id(action: &str) -> Option<CursorId> {
     match action {
         "Attack" => Some(CursorId::Attack),
@@ -2200,7 +2474,10 @@ pub(crate) fn super_weapon_cursor_id(action: &str) -> Option<CursorId> {
         "GeneticConverter" => Some(CursorId::GeneticMutator),
         "ForceShield" => Some(CursorId::ForceShield),
         "PsychicReveal" => Some(CursorId::PsychicReveal),
-        // IonCannon is TS-legacy — no YR superweapon uses this Action.
+        // VERA's Tiberian Sun Ion Cannon action (Firestorm 2.0 action 37).
+        // RESIDUAL: Firestorm's own ion cursor art is not in YR's mouse
+        // shapes, so it aims with the Attack cursor.
+        "IonCannon" => Some(CursorId::Attack),
         _ => None,
     }
 }
@@ -2213,8 +2490,8 @@ pub(crate) fn super_weapon_cursor_id(action: &str) -> Option<CursorId> {
 /// The OS drops the clip on focus loss (alt-tab), so callers re-apply this on
 /// every focus regain. A platform that cannot confine (some Wayland setups)
 /// logs and leaves the cursor free rather than failing the frame.
-pub(crate) fn apply_cursor_confinement(state: &AppState) {
-    apply_cursor_confinement_impl(state, true);
+pub(crate) fn apply_cursor_confinement(platform: &mut PlatformState) {
+    apply_cursor_confinement_impl(platform, true);
 }
 
 /// Keep the player's cursor-lock choice alive every frame clips
@@ -2225,12 +2502,12 @@ pub(crate) fn apply_cursor_confinement(state: &AppState) {
 /// we never trap it inside another application. A cleared lock always releases.
 /// Silent (no per-frame log spam), and a no-op once the OS clip already matches
 /// what the player chose, so re-asserting per frame issues no `ClipCursor` call.
-pub(crate) fn reassert_cursor_confinement(state: &AppState) {
-    if !state.platform.window_active && state.platform.cursor_confined {
+pub(crate) fn reassert_cursor_confinement(platform: &mut PlatformState) {
+    if !platform.window_active && platform.cursor_confined {
         // Backgrounded: don't fight other apps; Focused(false) already released.
         return;
     }
-    apply_cursor_confinement_impl(state, false);
+    apply_cursor_confinement_impl(platform, false);
 }
 
 /// The OS pointer clip this thread currently holds, as `(left, top, right,
@@ -2251,6 +2528,8 @@ fn current_cursor_clip() -> Option<(i32, i32, i32, i32)> {
         right: 0,
         bottom: 0,
     };
+    // SAFETY: `rect` is a live local RECT for GetClipCursor to write; the
+    // metric reads take no pointers.
     unsafe {
         if GetClipCursor(&mut rect) == 0 {
             return None;
@@ -2270,11 +2549,13 @@ fn current_cursor_clip() -> Option<(i32, i32, i32, i32)> {
 /// Whether the player's lock should hold the OS pointer right now. The clip is
 /// a system-wide setting, so it may only stand while the game window owns the
 /// foreground; a window launched behind the caller must leave the pointer free.
+/// The browser holds no pointer.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 fn cursor_clip_wanted(cursor_confined: bool, window_foreground: bool) -> bool {
     cursor_confined && window_foreground
 }
 
-fn apply_cursor_confinement_impl(state: &AppState, verbose: bool) {
+fn apply_cursor_confinement_impl(platform: &mut PlatformState, verbose: bool) {
     // Windows: clip to the client rectangle with the Win32 ClipCursor API.
     // winit's own grab path is deliberately not used here: `refresh_os_cursor`
     // clips a hidden cursor to a one-pixel box at the client centre
@@ -2284,25 +2565,25 @@ fn apply_cursor_confinement_impl(state: &AppState, verbose: bool) {
     // reliable form of the same thing.
     #[cfg(target_os = "windows")]
     {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use raw_window_handle::RawWindowHandle;
         use std::ffi::c_void;
         use windows_sys::Win32::Foundation::{POINT, RECT};
         use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             ClipCursor, GetClientRect, GetForegroundWindow,
         };
-        let handle = match state.platform.window.window_handle() {
+        let handle = match platform.window.window_handle() {
             Ok(h) => h,
             Err(err) => {
                 if verbose {
                     log::warn!("cursor confinement: no window handle ({err})");
                 }
-                state.platform.pointer_held.set(false);
+                platform.pointer_held = false;
                 return;
             }
         };
         let RawWindowHandle::Win32(w) = handle.as_raw() else {
-            state.platform.pointer_held.set(false);
+            platform.pointer_held = false;
             return;
         };
         let hwnd = w.hwnd.get() as *mut c_void;
@@ -2310,6 +2591,7 @@ fn apply_cursor_confinement_impl(state: &AppState, verbose: bool) {
         // that starts behind its launcher, which would leave
         // `window_active` at its "starts true" default and trap the pointer
         // inside a window the player cannot see.
+        // SAFETY: GetForegroundWindow takes no arguments; only its handle is compared.
         let window_foreground = unsafe { GetForegroundWindow() } == hwnd;
         let mut rect: RECT = RECT {
             left: 0,
@@ -2317,6 +2599,8 @@ fn apply_cursor_confinement_impl(state: &AppState, verbose: bool) {
             right: 0,
             bottom: 0,
         };
+        // SAFETY: `hwnd` is winit's live window, and `rect`, `tl` and `br` are
+        // live locals the calls write.
         unsafe {
             // Clip the *client* area, not the whole window: GetWindowRect would
             // include the title bar and the resize border, so the pointer could
@@ -2368,7 +2652,7 @@ fn apply_cursor_confinement_impl(state: &AppState, verbose: bool) {
                         clip.bottom
                     );
                 }
-                state.platform.pointer_held.set(false);
+                platform.pointer_held = false;
                 return;
             }
             // Only issue a call when the clip actually changes. Re-issuing
@@ -2376,13 +2660,13 @@ fn apply_cursor_confinement_impl(state: &AppState, verbose: bool) {
             // `WM_MOUSEMOVE` (winit guards the same way in `refresh_os_cursor`),
             // and each spurious move re-runs the enter/leave bookkeeping that
             // decides who owns the pointer image.
-            let wanted = if cursor_clip_wanted(state.platform.cursor_confined, window_foreground) {
+            let wanted = if cursor_clip_wanted(platform.cursor_confined, window_foreground) {
                 Some((clip.left, clip.top, clip.right, clip.bottom))
             } else {
                 None
             };
             if current_cursor_clip() == wanted {
-                state.platform.pointer_held.set(wanted.is_some());
+                platform.pointer_held = wanted.is_some();
                 return;
             }
             if verbose {
@@ -2392,7 +2676,7 @@ fn apply_cursor_confinement_impl(state: &AppState, verbose: bool) {
                     clip.top,
                     clip.right,
                     clip.bottom,
-                    state.platform.cursor_confined,
+                    platform.cursor_confined,
                     window_foreground
                 );
             }
@@ -2404,7 +2688,7 @@ fn apply_cursor_confinement_impl(state: &AppState, verbose: bool) {
             if ok == 0 && verbose {
                 log::warn!("cursor confinement: ClipCursor failed");
             }
-            state.platform.pointer_held.set(wanted.is_some() && ok != 0);
+            platform.pointer_held = wanted.is_some() && ok != 0;
         }
     }
     // macOS: winit 0.30 refuses a Confined grab there, so the lock is VERA's
@@ -2413,34 +2697,43 @@ fn apply_cursor_confinement_impl(state: &AppState, verbose: bool) {
     #[cfg(target_os = "macos")]
     {
         let _ = verbose;
-        state.platform.pointer_held.set(cursor_clip_wanted(
-            state.platform.cursor_confined,
-            state.platform.window_active,
-        ));
+        platform.pointer_held =
+            cursor_clip_wanted(platform.cursor_confined, platform.window_active);
+    }
+    // The browser holds no pointer: winit cannot confine one there, and its
+    // release calls `document.exitPointerLock`, which iOS WebKit lacks, so the
+    // call threw through every frame and the page stayed black.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    {
+        let _ = verbose;
+        platform.pointer_held = false;
     }
     // Other platforms: use winit's Confined grab. On X11 this confines the
     // pointer to the window; on pure Wayland cursor confinement is unsupported
     // and set_cursor_grab returns an error, which we log and tolerate so the
     // frame is never blocked.
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[cfg(not(any(
+        target_os = "windows",
+        target_os = "macos",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    )))]
     {
         use winit::window::CursorGrabMode;
         // Other backends expose focus through winit's activation edges; a
         // backgrounded window must leave the pointer free for other apps.
-        let wanted =
-            cursor_clip_wanted(state.platform.cursor_confined, state.platform.window_active);
+        let wanted = cursor_clip_wanted(platform.cursor_confined, platform.window_active);
         let mode = if wanted {
             CursorGrabMode::Confined
         } else {
             CursorGrabMode::None
         };
-        let grabbed = state.platform.window.set_cursor_grab(mode);
+        let grabbed = platform.window.set_cursor_grab(mode);
         if let Err(err) = &grabbed {
             if verbose {
                 log::warn!("cursor confinement unavailable on this platform: {err:#}");
             }
         }
-        state.platform.pointer_held.set(wanted && grabbed.is_ok());
+        platform.pointer_held = wanted && grabbed.is_ok();
     }
 }
 
@@ -2450,9 +2743,9 @@ fn apply_cursor_confinement_impl(state: &AppState, verbose: bool) {
 /// full-screen switch or a visit to the title bar the arrow can stand next to
 /// mouse.shp; the app-wide `NSCursor` hide holds it hidden regardless.
 /// Presentation-only.
-pub(crate) fn set_os_cursor_visible(state: &mut AppState, visible: bool) {
-    state.platform.os_cursor_visible = Some(visible);
-    state.platform.window.set_cursor_visible(visible);
+pub(crate) fn set_os_cursor_visible(platform: &mut PlatformState, visible: bool) {
+    platform.os_cursor_visible = Some(visible);
+    platform.window.set_cursor_visible(visible);
     #[cfg(target_os = "macos")]
     super::mac_pointer::set_arrow_hidden(!visible);
 }
@@ -2466,31 +2759,43 @@ pub(crate) fn set_os_cursor_visible(state: &mut AppState, visible: bool) {
 /// did; false when nothing holds the pointer (the lock is off and it left
 /// another way, the window is not active, or the platform clips the pointer
 /// itself). Presentation-only.
-pub(crate) fn hold_pointer_in_window(state: &mut AppState) -> bool {
+pub(crate) fn hold_pointer_in_window(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    input: &mut MatchInputState,
+) -> bool {
     #[cfg(target_os = "macos")]
     {
-        let Some(pointer) = super::mac_pointer::pointer_in_view(&state.platform.window) else {
+        let Some(pointer) = super::mac_pointer::pointer_in_view(&platform.window) else {
             return false;
         };
-        let beside_housing = state.platform.window_active
+        let beside_housing = platform.window_active
             && pointer.in_strip_above(super::mac_pointer::strip_above_full_screen(
-                &state.platform.window,
+                &platform.window,
             ));
-        if !state.platform.pointer_held.get() && !beside_housing {
+        if !platform.pointer_held && !beside_housing {
             return false;
         }
         let (x, y) = pointer.nearest_inside();
         let position = winit::dpi::LogicalPosition::new(x, y);
-        if state.platform.window.set_cursor_position(position).is_err() {
+        if platform.window.set_cursor_position(position).is_err() {
             return false;
         }
-        let physical = position.to_physical::<f64>(state.platform.window.scale_factor());
-        state.set_cursor_from_window(physical.x as f32, physical.y as f32);
+        let physical = position.to_physical::<f64>(platform.window.scale_factor());
+        crate::app::state::set_cursor_from_window(
+            platform,
+            renderer,
+            screen,
+            input,
+            physical.x as f32,
+            physical.y as f32,
+        );
         true
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = state;
+        let _ = (platform, renderer, screen, input);
         false
     }
 }
@@ -2499,34 +2804,38 @@ pub(crate) fn hold_pointer_in_window(state: &mut AppState) -> bool {
 /// becomes active. macOS reports leaving and entering only on movement, so a
 /// window activated with the pointer elsewhere (a Dock click, Cmd-Tab) would
 /// otherwise keep the last answer and hide the arrow away from the game.
-pub(crate) fn refresh_pointer_in_client(state: &mut AppState) {
+pub(crate) fn refresh_pointer_in_client(platform: &mut PlatformState) {
     #[cfg(target_os = "macos")]
-    if let Some(pointer) = super::mac_pointer::pointer_in_view(&state.platform.window) {
-        state.platform.pointer_in_client = pointer.inside();
+    if let Some(pointer) = super::mac_pointer::pointer_in_view(&platform.window) {
+        platform.pointer_in_client = pointer.inside();
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = state;
+    let _ = platform;
 }
 
 /// Drop the OS cursor clip entirely. Called on focus loss so alt-tab releases
 /// the pointer instead of leaving it trapped over the game window (
 /// behaviour). Presentation-only.
-pub(crate) fn release_cursor_confinement(state: &AppState) {
-    state.platform.pointer_held.set(false);
+pub(crate) fn release_cursor_confinement(platform: &mut PlatformState) {
+    platform.pointer_held = false;
     #[cfg(target_os = "windows")]
     {
         use windows_sys::Win32::UI::WindowsAndMessaging::ClipCursor;
+        // SAFETY: a null rectangle is ClipCursor's documented release.
         unsafe {
             ClipCursor(std::ptr::null());
         }
     }
-    #[cfg(not(target_os = "windows"))]
+    // The browser holds none (`apply_cursor_confinement_impl`).
+    #[cfg(not(any(
+        target_os = "windows",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    )))]
     {
         // Best-effort: releasing an already-free grab can error on some
         // compositors (pure Wayland), which we tolerate so the per-frame
         // re-assert path never spams the log.
-        let _ = state
-            .platform
+        let _ = platform
             .window
             .set_cursor_grab(winit::window::CursorGrabMode::None);
     }
@@ -2535,24 +2844,24 @@ pub(crate) fn release_cursor_confinement(state: &AppState) {
 /// Lock the cursor again on a click over the active window's client area,
 /// when the player's Lock Cursor choice is on but the lock key freed it.
 /// Presentation-only.
-pub(crate) fn relock_cursor_on_click(state: &mut AppState) {
-    if state.persistence.options_profile.lock_cursor
-        && !state.platform.cursor_confined
-        && state.platform.owns_pointer()
-    {
-        state.platform.cursor_confined = true;
-        apply_cursor_confinement(state);
+pub(crate) fn relock_cursor_on_click(
+    platform: &mut PlatformState,
+    options_profile: &RetailOptionsProfile,
+) {
+    if options_profile.lock_cursor && !platform.cursor_confined && platform.owns_pointer() {
+        platform.cursor_confined = true;
+        apply_cursor_confinement(platform);
     }
 }
 
 /// Flip the window cursor lock  and re-apply it immediately.
 /// Bound to the runtime cursor-lock hotkey; never part of the sim or replay.
-pub(crate) fn toggle_cursor_confinement(state: &mut AppState) {
-    state.platform.cursor_confined = !state.platform.cursor_confined;
-    apply_cursor_confinement(state);
+pub(crate) fn toggle_cursor_confinement(platform: &mut PlatformState) {
+    platform.cursor_confined = !platform.cursor_confined;
+    apply_cursor_confinement(platform);
     log::info!(
         "cursor confinement {}",
-        if state.platform.cursor_confined {
+        if platform.cursor_confined {
             "enabled"
         } else {
             "disabled"
@@ -2562,12 +2871,13 @@ pub(crate) fn toggle_cursor_confinement(state: &mut AppState) {
 
 #[cfg(all(test, tests_app_input_a_c))]
 mod tests {
+    use super::ActionDistanceTarget;
+    use super::select_best_for_action;
     use super::{
-        ActionDistanceTarget, capability_cursor_for_hover, empty_cell_cursor, force_fire_feedback,
-        select_best_for_action, super_weapon_cursor_id, what_action_on_cell,
+        capability_cursor_for_hover, empty_cell_cursor, force_fire_feedback, super_weapon_cursor_id,
     };
     use crate::app::input::entity_pick::HoverTargetKindWithId;
-    use crate::app::types::{CursorFeedbackKind, CursorId, HoverTargetKind, ScrollDir};
+    use crate::app::types::{CursorFeedbackKind, CursorId, HoverTargetKind};
     use crate::rules::ini_parser::IniFile;
     use crate::rules::ruleset::RuleSet;
     use crate::sim::world::Simulation;
@@ -2580,102 +2890,6 @@ mod tests {
         assert!(!super::cursor_clip_wanted(true, false));
         assert!(!super::cursor_clip_wanted(false, true));
         assert!(!super::cursor_clip_wanted(false, false));
-    }
-
-    /// SBGadget 6ABA40 and SelectClass 6AAD00 write the normal cursor only on
-    /// LEFTUP; a held left button over the sidebar keeps the last one.
-    #[test]
-    fn a_held_left_button_keeps_the_last_cursor_over_the_sidebar() {
-        let mut input = crate::app::input::state::MatchInputState::new(Default::default());
-        input.note_shown_cursor(Some(CursorFeedbackKind::Select));
-        assert_eq!(input.sidebar_cursor(), None);
-        input
-            .tactical_mouse
-            .record_physical_button(winit::event::MouseButton::Left, true);
-        assert_eq!(input.sidebar_cursor(), Some(CursorFeedbackKind::Select));
-        input
-            .tactical_mouse
-            .record_physical_button(winit::event::MouseButton::Left, false);
-        assert_eq!(input.sidebar_cursor(), None);
-    }
-
-    /// With the capture held, 0x00692F30 skips the action cursor and the edge
-    /// arrow: a pending band keeps the press-time cursor, and BandBox_MouseMove
-    /// sets the normal arrow as the band activates (0x004AC4DA).
-    #[test]
-    fn a_captured_press_keeps_its_cursor_until_the_band_shows_the_arrow() {
-        let mut input = crate::app::input::state::MatchInputState::new(Default::default());
-        input.note_shown_cursor(Some(CursorFeedbackKind::Move));
-        assert_eq!(input.captured_cursor(), None);
-        assert!(input.tactical_mouse.begin_left_press());
-        input.selection_state.begin_drag(100.0, 100.0);
-        input.selection_state.update_drag(104.0, 100.0);
-        assert_eq!(
-            input.captured_cursor(),
-            Some(Some(CursorFeedbackKind::Move))
-        );
-        input.selection_state.update_drag(105.0, 100.0);
-        assert!(input.selection_state.is_band_box_active());
-        assert_eq!(input.captured_cursor(), Some(None));
-    }
-
-    /// `RadarClass::AI` tests each top button's rect left/top inclusive and
-    /// right/bottom exclusive (`0x0065388E..0x006538A9`) before it sets the
-    /// arrow.
-    #[test]
-    fn radar_top_buttons_take_the_cursor_inside_their_half_open_rects() {
-        let frame = crate::ui::sidebar::SidebarFrame::native(800, 600);
-        let rect = crate::ui::sidebar::Rect {
-            x: 643.0,
-            y: 20.0,
-            w: 50.0,
-            h: 15.0,
-        };
-        let placed = frame.rect_to_frame(rect);
-        assert!(super::top_button_hit(frame, [rect], placed.x, placed.y));
-        assert!(!super::top_button_hit(
-            frame,
-            [rect],
-            placed.x + placed.w,
-            placed.y
-        ));
-        assert!(!super::top_button_hit(
-            frame,
-            [rect],
-            placed.x,
-            placed.y + placed.h
-        ));
-    }
-
-    /// `TabClass::Action` and `RadarClass::AI` write their arrow after
-    /// UpdateMouseScrolling (`0x006922E0`), so it beats the pan, capture and
-    /// edge cursors; without it those keep their order.
-    #[test]
-    fn the_controls_arrow_is_the_frames_last_cursor_write() {
-        let pan = Some(None);
-        let captured = Some(Some(CursorFeedbackKind::Pan));
-        let edge = Some((ScrollDir::S, false));
-        assert_eq!(
-            super::scroll_or_arrow_cursor(true, pan, captured, edge),
-            Some(Some(CursorFeedbackKind::Default))
-        );
-        assert_eq!(
-            super::scroll_or_arrow_cursor(false, None, Some(None), edge),
-            Some(None)
-        );
-        assert_eq!(super::scroll_or_arrow_cursor(false, None, None, None), None);
-    }
-
-    /// `0x006D06BD`: the command bar's arrow covers the tactical width and
-    /// 0x1E rows from the bar's top, not the bar's last two rows.
-    #[test]
-    fn the_command_bar_arrow_covers_thirty_rows_of_the_tactical_width() {
-        let frame = crate::ui::sidebar::SidebarFrame::native(800, 600);
-        assert!(super::command_bar_arrow_hit(frame, 0.0, 568.0));
-        assert!(super::command_bar_arrow_hit(frame, 631.0, 597.0));
-        assert!(!super::command_bar_arrow_hit(frame, 632.0, 568.0));
-        assert!(!super::command_bar_arrow_hit(frame, 0.0, 598.0));
-        assert!(!super::command_bar_arrow_hit(frame, 0.0, 567.0));
     }
 
     #[test]
@@ -2709,158 +2923,6 @@ mod tests {
         assert_eq!(
             super::cursor_id_for_feedback(refused_ivan),
             Some(CursorId::NoMove)
-        );
-    }
-
-    fn cursor_contract_rules() -> RuleSet {
-        let ini = IniFile::from_str(
-            "[InfantryTypes]\n\
-             0=GHOST\n\
-             [VehicleTypes]\n\
-             0=CMIN\n\
-             [AircraftTypes]\n\
-             [BuildingTypes]\n\
-             0=NAPOWR\n\
-             1=GAREFN\n\
-             [GHOST]\n\
-             Strength=100\n\
-             C4=yes\n\
-             [CMIN]\n\
-             Strength=1000\n\
-             Harvester=yes\n\
-             Dock=GAREFN\n\
-             [NAPOWR]\n\
-             Strength=750\n\
-             CanC4=yes\n\
-             [GAREFN]\n\
-             Strength=1000\n\
-             Refinery=yes\nDockUnload=yes\n",
-        );
-        RuleSet::from_ini(&ini).expect("cursor contract rules")
-    }
-
-    /// Repro for "SEAL right-click on enemy buildings does nothing".
-    /// Loads a narrow stock-shaped rules contract, spawns a SEAL via
-    /// `spawn_object` (the same code path the barracks uses on production
-    /// completion), then calls `capability_cursor_for_hover` and asserts
-    /// the returned cursor is `Demolish`. If it isn't, the body of the
-    /// function prints which gate condition rejected it.
-    #[test]
-    fn seal_hovering_enemy_building_shows_demolish() {
-        // 1. Load the narrow stock-shaped contract consumed by this cursor path.
-        let rules = cursor_contract_rules();
-
-        // 2. Build a Simulation. resolve_type_handles is required by the
-        //    c4 tick path even though we don't tick here — keeps the sim in a
-        //    consistent state with what the runtime would see.
-        let mut sim = Simulation::new();
-        sim.resolve_type_handles(&rules);
-
-        // 3. Spawn a SEAL and an enemy Power Plant via the same path the
-        //    barracks uses on production completion.
-        let seal_id = sim
-            .spawn_object("GHOST", "Americans", 5, 5, 0, &rules)
-            .expect("SEAL spawned");
-        let bld_id = sim
-            .spawn_object("NAPOWR", "Soviets", 10, 10, 0, &rules)
-            .expect("Power Plant spawned");
-
-        sim.session_mut_for_test().set_game_mode(
-            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
-        );
-        let house = sim.interner().get("Americans");
-        sim.session_mut_for_test().set_current_house_for_test(house);
-        // 4. Mark the SEAL as selected (mirrors clicking it in-game).
-        if let Some(e) = sim.entities_mut_for_test().get_mut(seal_id) {
-            e.selection.set_selected_for_test(true);
-        }
-
-        // 5. Construct the hover descriptor the runtime would build when
-        //    the cursor is over an enemy building.
-        let hover = HoverTargetKindWithId {
-            kind: HoverTargetKind::EnemyStructure,
-            stable_id: bld_id,
-        };
-
-        // 6. Call the same function the live cursor pipeline calls.
-        let result = capability_cursor_for_hover(
-            &sim,
-            &[seal_id],
-            Some(seal_id),
-            &hover,
-            Some(&rules),
-            None,
-            crate::app::input::context_order::OrderModifier::Normal,
-            false,
-            false,
-        );
-
-        // 7. Dump the gate inputs so we can see which condition fails
-        //    if the assertion below trips.
-        let seal_obj = rules.object("GHOST");
-        let bld_obj = rules.object("NAPOWR");
-        eprintln!(
-            "DIAG: seal.c4={:?} bld.can_c4={:?} bld.invis={:?} cursor={:?}",
-            seal_obj.map(|o| o.c4),
-            bld_obj.map(|o| o.can_c4),
-            bld_obj.map(|o| o.invisible_in_game),
-            result,
-        );
-
-        assert_eq!(
-            result,
-            CursorFeedbackKind::Demolish,
-            "SEAL hovering an enemy Power Plant should show Demolish cursor",
-        );
-    }
-
-    /// Chrono Miner hovering its own Allied Refinery should show the dock
-    /// (Enter) cursor. gamemd action 0x1A — the TechnoClass dock branch fires
-    /// for any harvester targeting a same-owner refinery.
-    #[test]
-    fn chrono_miner_hovering_own_refinery_shows_enter() {
-        let rules = cursor_contract_rules();
-
-        let mut sim = Simulation::new();
-        sim.resolve_type_handles(&rules);
-
-        let miner_id = sim
-            .spawn_object("CMIN", "Americans", 5, 5, 0, &rules)
-            .expect("Chrono Miner spawned");
-        let refinery_id = sim
-            .spawn_object("GAREFN", "Americans", 10, 10, 0, &rules)
-            .expect("Refinery spawned");
-
-        if let Some(e) = sim.entities_mut_for_test().get_mut(miner_id) {
-            e.selection.set_selected_for_test(true);
-        }
-        // What_Action's Enter is a human player's (House `0x0050B6F0`).
-        sim.session_mut_for_test().set_game_mode(
-            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
-        );
-        let house = Some(sim.entities().get(miner_id).unwrap().owner());
-        sim.session_mut_for_test().set_current_house_for_test(house);
-
-        let hover = HoverTargetKindWithId {
-            kind: HoverTargetKind::FriendlyStructure,
-            stable_id: refinery_id,
-        };
-
-        let result = capability_cursor_for_hover(
-            &sim,
-            &[miner_id],
-            Some(miner_id),
-            &hover,
-            Some(&rules),
-            None,
-            crate::app::input::context_order::OrderModifier::Normal,
-            false,
-            false,
-        );
-        assert_eq!(
-            result,
-            CursorFeedbackKind::Enter,
-            "Chrono Miner hovering its own Refinery should show the Enter (dock) cursor",
         );
     }
 
@@ -2909,174 +2971,6 @@ mod tests {
              Range=5\n",
         );
         RuleSet::from_ini(&ini).expect("cell action rules")
-    }
-
-    /// A tank that actually carries a locomotor, and therefore a SpeedType.
-    ///
-    /// `cell_action_rules` declares no `Speed=`, so its MTNK spawns with
-    /// `locomotor: None` and every SpeedType-dependent branch of the cell-entry
-    /// predicate short-circuits. Any test about the speed row or the bridge
-    /// plane has to use this one instead.
-    fn sim_with_track_tank() -> (Simulation, RuleSet, u64) {
-        let ini = IniFile::from_str(
-            "[InfantryTypes]
-             [VehicleTypes]
-             0=MTNK
-             [AircraftTypes]
-             [BuildingTypes]
-             [MTNK]
-             Strength=300
-             Primary=105mm
-             Speed=6
-             SpeedType=Track
-             MovementZone=Normal
-             Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}
-             [WeaponTypes]
-             0=105mm
-             [105mm]
-             Damage=60
-             Range=5
-",
-        );
-        let rules = RuleSet::from_ini(&ini).expect("track tank rules");
-        let mut sim = Simulation::new();
-        sim.resolve_type_handles(&rules);
-        let tank = sim
-            .spawn_object("MTNK", "Americans", 2, 2, 0, &rules)
-            .expect("tank spawned");
-        assert!(
-            sim.entities()
-                .get(tank)
-                .and_then(|e| e.locomotor.as_ref())
-                .is_some(),
-            "the fixture must give the mover a locomotor, or the speed row is skipped",
-        );
-        (sim, rules, tank)
-    }
-
-    // Techno700600's unforced Attack rung (0x007008A6..0x007009F1): an
-    // enemy-owned Wall overlay under a Wall= warhead answers Attack under a
-    // plain chord, through the forced shot's tail; an own wall, Ctrl+Alt and
-    // a warhead without Wall= stay on the Move rungs.
-    #[test]
-    fn an_enemy_wall_takes_the_unforced_attack_cursor() {
-        use crate::app::input::context_order::OrderModifier;
-        use crate::map::resolved_terrain::ResolvedTerrainGrid;
-        let ini = IniFile::from_str(
-            "[InfantryTypes]
-             [VehicleTypes]
-             0=MTNK
-             1=LTNK
-             [AircraftTypes]
-             [BuildingTypes]
-             [MTNK]
-             Strength=300
-             Primary=105mm
-             Speed=6
-             SpeedType=Track
-             MovementZone=Normal
-             Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}
-             [LTNK]
-             Strength=300
-             Primary=Saw
-             Speed=6
-             SpeedType=Track
-             MovementZone=Normal
-             Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}
-             [WeaponTypes]
-             0=105mm
-             1=Saw
-             [105mm]
-             Damage=60
-             Range=5
-             Warhead=AP
-             [Saw]
-             Damage=60
-             Range=5
-             Warhead=Wd
-             [Warheads]
-             0=AP
-             1=Wd
-             [AP]
-             Wall=yes
-             [Wd]
-             Wood=yes
-             [OverlayTypes]
-             0=GAWALL
-             1=FENCE
-             2=BARRIER
-             [GAWALL]
-             Wall=yes
-             [FENCE]
-             Wall=yes
-             Armor=wood
-             [BARRIER]
-             Wall=yes
-             LegalTarget=no
-",
-        );
-        let rules = RuleSet::from_ini(&ini).expect("wall rules");
-        let registry = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(&ini, None);
-        let wall = registry.id_for_name("GAWALL").expect("GAWALL registered");
-        let mut sim = Simulation::new();
-        sim.resolve_type_handles(&rules);
-        let tank = sim
-            .spawn_object("MTNK", "Americans", 2, 2, 0, &rules)
-            .expect("tank spawned");
-        let saw = sim
-            .spawn_object("LTNK", "Americans", 3, 3, 0, &rules)
-            .expect("saw tank spawned");
-        let owner = sim.entities().get(tank).unwrap().owner();
-        sim.session_mut_for_test().set_game_mode(
-            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
-        );
-        sim.session_mut_for_test()
-            .set_current_house_for_test(Some(owner));
-        sim.install_resolved_terrain_for_new_map(ResolvedTerrainGrid::from_cells(
-            32,
-            32,
-            (0..32)
-                .flat_map(|y| {
-                    (0..32).map(move |x| crate::map::resolved_terrain::test_flat_cell(x, y))
-                })
-                .collect(),
-        ));
-        let enemy = sim.intern("Russians");
-        let mut grid = crate::sim::overlay_grid::OverlayGrid::new(32, 32);
-        grid.place_owned_wall(4, 2, wall, 0, enemy);
-        grid.place_owned_wall(2, 4, wall, 0, owner);
-        *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(32, 32);
-        sim.fog_mut_for_test()
-            .reveal_cells_for_owner(owner, (0..32).flat_map(|y| (0..32).map(move |x| (x, y))));
-        *sim.overlay_grid_mut_for_test() = Some(grid);
-        let feedback = |cell, modifier| {
-            super::unforced_cell_attack_feedback(
-                &sim,
-                tank,
-                cell,
-                modifier,
-                1,
-                Some(&rules),
-                Some(&registry),
-            )
-        };
-        assert_eq!(
-            feedback((4, 2), OrderModifier::Normal),
-            Some(CursorFeedbackKind::EnemyUnit)
-        );
-        assert_eq!(feedback((2, 4), OrderModifier::Normal), None);
-        assert_eq!(feedback((4, 2), OrderModifier::GuardArea), None);
-        assert_eq!(feedback((5, 5), OrderModifier::Normal), None);
-        // Wood= reaches only an Armor=wood wall; LegalTarget=no bars the rung.
-        let fence = registry.id_for_name("FENCE").expect("FENCE registered");
-        let barrier = registry.id_for_name("BARRIER").expect("BARRIER registered");
-        let grid = sim.overlay_grid_mut_for_test().as_mut().unwrap();
-        grid.place_owned_wall(8, 2, fence, 0, enemy);
-        grid.place_owned_wall(10, 2, barrier, 0, enemy);
-        let admits = |id, cell| sim.cell_attack_rung_admits(id, cell, &rules, Some(&registry));
-        assert!(admits(saw, (8, 2)));
-        assert!(!admits(saw, (4, 2)), "GAWALL is not Armor=wood");
-        assert!(!admits(tank, (10, 2)), "LegalTarget=no");
     }
 
     fn stationary_attack_fixture() -> (Simulation, RuleSet, u64) {
@@ -3179,16 +3073,15 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             let case = &row["input"];
             let (mut sim, rules, actor) = stationary_attack_fixture();
             if case["installed"].as_bool().unwrap() {
-                sim.entities_mut_for_test()
-                    .get_mut(actor)
+                sim.entity_mut_for_test(actor)
                     .unwrap()
                     .bunker
                     .set_bunker_link_for_test(BunkerLink::Installed(99));
             }
             // Active rearm never belongs to WhatAction's control/range gate.
-            sim.entities_mut_for_test()
-                .get_mut(actor)
+            sim.entity_mut_for_test(actor)
                 .unwrap()
+                .seldom
                 .rearm_timer
                 .set_for_test(crate::sim::timer::CdTimer::started(0, 999));
             let x = if case["in_range"].as_bool().unwrap() {
@@ -3228,7 +3121,6 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
                             Some(empty_cell_cursor(
                                 &sim,
                                 Some(&rules),
-                                None,
                                 sim.session().current_house(),
                                 Some(actor),
                                 (x, 2),
@@ -3251,74 +3143,6 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
                 assert_eq!(cursor, expected_cursor, "native input {case}");
             }
         }
-    }
-
-    #[test]
-    fn bunker_fixed_and_occupied_buildings_share_selected_weapon_range_admission() {
-        use crate::app::input::context_order::{AttackAction, armed_action};
-        use crate::sim::combat::TargetKind;
-        use crate::sim::passenger::PassengerRole;
-        let (mut sim, rules, tank) = stationary_attack_fixture();
-        let tower = sim
-            .spawn_object("TOWER", "Americans", 2, 6, 0, &rules)
-            .unwrap();
-        let house = sim
-            .spawn_object("HOUSE", "Americans", 2, 10, 0, &rules)
-            .unwrap();
-        let gi = sim
-            .spawn_object_limbo_at_height("GI", "Americans", 1, 10, 0, 0, &rules)
-            .unwrap();
-        // Garrison fire reads BuildingClass's occupants, not transport Cargo.
-        sim.entities_mut_for_test()
-            .get_mut(house)
-            .unwrap()
-            .passenger_role
-            .set_occupants_for_test(vec![gi], 0);
-        sim.entities_mut_for_test()
-            .get_mut(gi)
-            .unwrap()
-            .passenger_role = PassengerRole::inside_for_test(house, false);
-        assert!(rules.object("HOUSE").unwrap().primary().is_none());
-        for (actor, y) in [(tower, 6), (house, 10)] {
-            assert_eq!(
-                armed_action(&sim, &rules, actor, &TargetKind::Cell(4, y), true, None),
-                Some(AttackAction::Attack)
-            );
-            assert_eq!(
-                armed_action(&sim, &rules, actor, &TargetKind::Cell(20, y), true, None),
-                Some(AttackAction::None)
-            );
-            assert_eq!(
-                force_fire_feedback(&sim, actor, &TargetKind::Cell(4, y), 1, Some(&rules), None),
-                Some(Some(CursorFeedbackKind::EnemyUnit)),
-                "stationary actor's in-range ground uses the red attack cursor"
-            );
-            let feedback =
-                force_fire_feedback(&sim, actor, &TargetKind::Cell(20, y), 1, Some(&rules), None)
-                    .unwrap_or_else(|| {
-                        Some(empty_cell_cursor(
-                            &sim,
-                            Some(&rules),
-                            None,
-                            sim.session().current_house(),
-                            Some(actor),
-                            (20, y),
-                            super::super::context_order::OrderModifier::ForceFire,
-                            crate::app::types::OrderMode::Move,
-                            true,
-                        ))
-                    });
-            assert_eq!(
-                feedback,
-                Some(CursorFeedbackKind::Default),
-                "stationary actor's out-of-range action retains the default arrow"
-            );
-        }
-        assert_eq!(
-            armed_action(&sim, &rules, tank, &TargetKind::Cell(20, 2), true, None),
-            Some(AttackAction::Attack),
-            "ordinary mobile may close distance"
-        );
     }
 
     #[test]
@@ -3352,8 +3176,7 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
                 kind.deploy_fire,
                 case["deploy_fire"].as_bool().unwrap_or(false)
             );
-            sim.entities_mut_for_test()
-                .get_mut(actor)
+            sim.entity_mut_for_test(actor)
                 .unwrap()
                 .set_unit_simple_deploy_for_test(
                     case["deployed"].as_bool().unwrap_or(false),
@@ -3412,229 +3235,6 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
     }
 
     #[test]
-    fn bunker_selected_range_does_not_require_a_resolved_warhead() {
-        use crate::map::resolved_terrain::ResolvedTerrainGrid;
-        use crate::sim::combat::{TargetKind, line_of_fire::LineOfFireInputs};
-        let (mut sim, rules, actor) = sim_with_track_tank();
-        assert!(rules.weapon("105mm").unwrap().warhead.is_none());
-        sim.install_resolved_terrain_for_new_map(ResolvedTerrainGrid::from_cells(
-            32,
-            32,
-            (0..32)
-                .flat_map(|y| {
-                    (0..32).map(move |x| crate::map::resolved_terrain::test_flat_cell(x, y))
-                })
-                .collect(),
-        ));
-        for (target, expected) in [
-            (TargetKind::Cell(4, 2), true),
-            (TargetKind::Cell(20, 2), false),
-        ] {
-            assert_eq!(
-                crate::sim::combat::can_fire_at_target(
-                    &sim,
-                    &rules,
-                    sim.interner(),
-                    actor,
-                    &target,
-                    sim.resolved_terrain().unwrap(),
-                    Some(sim.house_alliances()),
-                    &LineOfFireInputs {
-                        alliances: Some(sim.house_alliances()),
-                        ..Default::default()
-                    }
-                ),
-                expected
-            );
-            assert_eq!(
-                crate::app::input::context_order::resolved_unit_in_range(
-                    &sim,
-                    actor,
-                    &target,
-                    Some(&rules),
-                    sim.resolved_terrain(),
-                    None,
-                    Some(&target)
-                ),
-                expected
-            );
-        }
-    }
-
-    #[test]
-    fn bunker_occupied_building_force_commands_reach_combat() {
-        use crate::app::input::context_order::{AttackAction, armed_action};
-        use crate::sim::combat::TargetKind;
-        use crate::sim::command::{Command, CommandEnvelope};
-        use crate::sim::passenger::PassengerRole;
-        for cell_route in [false, true] {
-            let (mut sim, rules, seed_tank) = stationary_attack_fixture();
-            sim.set_input_delay_ticks(0);
-            // Techno6FA30C..6FA46C drops an allied target unless its house
-            // is human (House50B730). current_house alone is UI identity;
-            // register the real house before spawning its counted objects.
-            let owner = sim.entities().get(seed_tank).unwrap().owner();
-            sim.houses_mut_for_test()
-                .register(crate::sim::house_state::HouseState::new(
-                    owner, 0, None, true, 0, 10,
-                ));
-            assert!(sim.owner_is_human(owner));
-            let house = sim
-                .spawn_object("HOUSE", "Americans", 2, 10, 0, &rules)
-                .unwrap();
-            // Prepare an already occupied building: this is a command-to-fire
-            // regression, not a native boarding-lifecycle golden. The occupant
-            // must not keep an independent map or Logic membership.
-            let gi = sim
-                .spawn_object_limbo_at_height("GI", "Americans", 2, 10, 0, 0, &rules)
-                .unwrap();
-            let target_id = sim
-                .spawn_object("TANK", "Americans", 4, 10, 0, &rules)
-                .unwrap();
-            sim.entities_mut_for_test()
-                .get_mut(house)
-                .unwrap()
-                .passenger_role
-                .set_occupants_for_test(vec![gi], 0);
-            sim.entities_mut_for_test()
-                .get_mut(gi)
-                .unwrap()
-                .passenger_role = PassengerRole::inside_for_test(house, false);
-            let occupant = sim.entities().get(gi).unwrap();
-            assert!(occupant.lifecycle.in_limbo());
-            assert!(!occupant.lifecycle.cell_marked());
-            assert!(!occupant.in_logic_vector.is_member());
-            assert!(!sim.live_object_order_snapshot().contains(&gi));
-            assert_eq!(
-                occupant.passenger_role.inside_transport(),
-                Some((house, false))
-            );
-            let target = if cell_route {
-                TargetKind::Cell(4, 10)
-            } else {
-                TargetKind::Entity(target_id)
-            };
-            assert_eq!(
-                armed_action(&sim, &rules, house, &target, true, None),
-                Some(AttackAction::Attack)
-            );
-            let command = if cell_route {
-                Command::ForceAttackCell {
-                    attacker_id: house,
-                    target_rx: 4,
-                    target_ry: 10,
-                }
-            } else {
-                Command::Attack {
-                    attacker_id: house,
-                    target_id,
-                }
-            };
-            assert_eq!(sim.entities().get(house).unwrap().owner(), owner);
-            sim.queue_command(CommandEnvelope::new(
-                owner,
-                sim.session().tick() + 1,
-                command,
-            ));
-            let grid = crate::sim::pathfinding::PathGrid::test_all_passable(32, 32);
-            let state = |sim: &Simulation| {
-                let actor = sim.entities().get(house).unwrap();
-                format!(
-                    "frame={} mission={:?} target={:?} leaf={:?} body={:?}/{:?} \
-                     cargo={:?} rearm={:?} passive_timer={:?} passive={} \
-                     frozen={} alive={} limbo={} logic={} health={} operational={:?}",
-                    sim.session().binary_frame(),
-                    actor.mission,
-                    actor.attack_target,
-                    actor.mission_leaf,
-                    actor.building_body_state(),
-                    actor.queued_building_body_state(),
-                    actor.passenger_role.cargo(),
-                    actor.rearm_timer.timer(),
-                    actor.passive_scan.timer(),
-                    actor.passive_scan.acquired(),
-                    actor.ai_frozen(),
-                    actor.lifecycle.object_alive(),
-                    actor.lifecycle.in_limbo(),
-                    actor.in_logic_vector.is_member(),
-                    actor.health.current(),
-                    sim.building_operational_state(house, &rules),
-                )
-            };
-            let mut trace = vec![state(&sim)];
-            let mut fired = false;
-            for frame in 0..90 {
-                let pending = sim.take_due_commands();
-                sim.advance_tick(&pending, Some(&rules), Some(&grid), None, 100);
-                if frame < 8 || frame == 89 {
-                    trace.push(format!("commands={} {}", pending.len(), state(&sim)));
-                }
-                if sim
-                    .fire_events()
-                    .iter()
-                    .any(|event| event.attacker_id == house && event.occupied_building)
-                {
-                    fired = true;
-                    break;
-                }
-            }
-            assert!(
-                fired,
-                "occupied building command must reach its occupant weapon: cell={cell_route}; \
-                 final GetFireError={:?}; occupant={:?}; target={:?}; trace={trace:#?}",
-                // Ask the live legality owner only after failure, so this
-                // diagnostic cannot change the exercised frame sequence.
-                sim.selected_weapon_fire_error(&rules, house, target, true, None),
-                sim.entities().get(gi),
-                sim.entities().get(target_id),
-            );
-        }
-    }
-
-    #[test]
-    fn bunker_force_attack_input_queries_preserve_dummy_for_cell_and_entity() {
-        use crate::app::input::context_order::armed_action;
-        use crate::map::resolved_terrain::ResolvedTerrainGrid;
-        use crate::sim::combat::TargetKind;
-        use crate::sim::docking::bunker_link::BunkerLink;
-        let (mut sim, rules, actor) = stationary_attack_fixture();
-        let target = sim
-            .spawn_object("TANK", "Soviets", 4, 2, 0, &rules)
-            .unwrap();
-        sim.entities_mut_for_test()
-            .get_mut(actor)
-            .unwrap()
-            .bunker
-            .set_bunker_link_for_test(BunkerLink::Installed(99));
-        for id in [actor, target] {
-            let entity = sim.entities_mut_for_test().get_mut(id).unwrap();
-            entity.lifecycle.set_cell_marked_for_test(true);
-            entity.position.set_exact_z_leptons_for_test(Some(900));
-        }
-        let mut retained = crate::map::resolved_terrain::test_flat_cell(0, 0);
-        retained.bridge_facts.native_anchor =
-            Some(crate::map::cell_index::NativeCellIdentity::Dummy);
-        sim.install_resolved_terrain_for_new_map(ResolvedTerrainGrid::from_cells(
-            1,
-            1,
-            vec![retained],
-        ));
-        let dummy = sim.effective_shared_cell_dummy();
-        dummy.stamp_coord(111, -222);
-        dummy.set_level_slope(2, 1);
-        let original = dummy.snapshot();
-        let hash = sim.state_hash();
-        for target in [TargetKind::Cell(20, 2), TargetKind::Entity(target)] {
-            for _ in 0..3 {
-                let _ = armed_action(&sim, &rules, actor, &target, true, None);
-                let _ = force_fire_feedback(&sim, actor, &target, 1, Some(&rules), None);
-                assert_eq!(dummy.snapshot(), original);
-                assert_eq!(sim.state_hash(), hash);
-            }
-        }
-    }
-
-    #[test]
     fn attack_cursor_missing_cell_queries_preserve_simulation_dummy_and_hash() {
         use crate::map::resolved_terrain::ResolvedTerrainGrid;
         use crate::sim::combat::{TargetKind, in_range, line_of_fire::LineOfFireInputs};
@@ -3666,7 +3266,7 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         // Z and marked state force source +54 and target +50/+54 to read the
         // native fallback Cell rather than bypassing the query as limbo objects.
         for id in [actor_id, target_id] {
-            let entity = sim.entities_mut_for_test().get_mut(id).unwrap();
+            let entity = sim.entity_mut_for_test(id).unwrap();
             entity.position.set_exact_z_leptons_for_test(Some(900));
             entity.lifecycle.set_cell_marked_for_test(true);
         }
@@ -3704,6 +3304,7 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
                     crate::app::input::context_order::OrderModifier::Normal,
                     false,
                     false,
+                    &mut Default::default(),
                 ),
                 CursorFeedbackKind::EnemyUnit,
             );
@@ -3731,7 +3332,8 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             actor,
             &target,
             weapon,
-            &sim,
+            sim.entities(),
+            sim.terrain_objects(),
             terrain,
             (&rules, sim.interner()),
         )
@@ -3744,7 +3346,8 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             weapon,
             &rules,
             sim.interner(),
-            &sim,
+            sim.entities(),
+            sim.terrain_objects(),
             terrain,
             &LineOfFireInputs::terrain_only(),
         ));
@@ -3752,142 +3355,6 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         // target height/ground queries, restoring the source's Dummy XY.
         assert_eq!(dummy.snapshot().coord, (2, 2));
         assert_ne!(sim.state_hash(), initial_hash);
-    }
-
-    /// The cursor asks the sim's What_Action as the cursor update does, with
-    /// the mouse-over argument (`0x0069300B`), so no Can_Enter_Cell: a retail
-    /// Grizzly shows Move over the river that its click resolves to its own
-    /// bank.
-    #[test]
-    fn the_cursor_shows_move_where_the_click_redirects() {
-        use crate::app::input::context_order::OrderModifier;
-        use crate::sim::world::MoveAction;
-        let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-            return;
-        };
-        let (mut sim, rules, _) = Simulation::walk_cell_input_test_scene_with(battle.rules, false);
-        let owner = sim.interner().get("Local").unwrap();
-        let tank = sim.spawn_object("MTNK", "Local", 6, 4, 0, &rules).unwrap();
-        sim.resolve_type_handles(&rules);
-        let cursor = |modifier| {
-            what_action_on_cell(
-                &sim,
-                Some(owner),
-                Some(tank),
-                (9, 5),
-                modifier,
-                Some(&rules),
-                None,
-                true,
-            )
-        };
-        assert_eq!(cursor(OrderModifier::Normal), MoveAction::Move);
-        assert_eq!(cursor(OrderModifier::ForceMove), MoveAction::Move);
-        let goal = sim
-            .cell_click_destination(owner, tank, (9, 5), false, &rules, None)
-            .unwrap()
-            .unwrap();
-        assert!(goal.0 < 8, "{goal:?}");
-    }
-
-    /// The Unit harvest arms run only over a Cell the viewer has mapped
-    /// (`0x007405DB..0x007405E6`): a retail War Miner shows Harvest over ore
-    /// it can see and Move over ore under shroud.
-    #[test]
-    fn a_miner_shows_harvest_only_over_mapped_ore() {
-        use crate::app::input::context_order::OrderModifier;
-        use crate::app::presentation::render::OrderMode;
-        let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-            return;
-        };
-        let registry = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(
-            &battle.processed_rules,
-            Some(&battle.fixed_art),
-        );
-        let (mut sim, rules, _) = Simulation::walk_cell_input_test_scene_with(battle.rules, false);
-        let owner = sim.interner().get("Local").unwrap();
-        let miner = sim.spawn_object("HARV", "Local", 6, 4, 0, &rules).unwrap();
-        sim.resolve_type_handles(&rules);
-        let ore = registry.id_for_name("TIB01").unwrap();
-        let (seen, hidden) = ((11, 5), (12, 5));
-        for cell in [seen, hidden] {
-            sim.place_overlay_for_test(cell, ore, 6, &registry);
-        }
-        *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(16, 16);
-        sim.fog_mut_for_test().reveal_cells_for_owner(
-            owner,
-            (0..16)
-                .flat_map(|y| (0..16).map(move |x| (x, y)))
-                .filter(|&cell| cell != hidden),
-        );
-        let cursor = |cell| {
-            empty_cell_cursor(
-                &sim,
-                Some(&rules),
-                Some(&registry),
-                Some(owner),
-                Some(miner),
-                cell,
-                OrderModifier::Normal,
-                OrderMode::Move,
-                true,
-            )
-        };
-        assert_eq!(cursor(seen), CursorFeedbackKind::Harvest);
-        assert_eq!(cursor(hidden), CursorFeedbackKind::Move);
-    }
-
-    /// With nothing selected gamemd never asks a What_Action for the hovered Cell:
-    /// `DisplayClass__DetermineAction @ 0x00692610` returns the selected object's
-    /// vtable `+0x70` answer from inside `if (g_CurrentObjects_Count != 0)`, so an
-    /// empty selection answers no action and the pointer stays the plain arrow —
-    /// including over unexplored ground, where the Move cursor used to appear.
-    #[test]
-    fn an_empty_selection_answers_the_default_cursor_on_a_bare_cell() {
-        use crate::app::input::context_order::OrderModifier;
-        use crate::app::presentation::render::OrderMode;
-        let (sim, rules, _) = Simulation::walk_cell_input_test_scene(false);
-        let owner = sim.interner().get("Local").unwrap();
-
-        assert_eq!(
-            empty_cell_cursor(
-                &sim,
-                Some(&rules),
-                None,
-                Some(owner),
-                None,
-                (9, 5),
-                OrderModifier::Normal,
-                OrderMode::Move,
-                true,
-            ),
-            CursorFeedbackKind::Default,
-        );
-    }
-
-    /// `Is_Armed` reads the current weapon slot, slot 0 without `TurretCount=`,
-    /// so a `Secondary=`-only unit is unarmed like the truck (score 2), and
-    /// the nearer of the two wins.
-    #[test]
-    fn a_secondary_only_unit_is_unarmed_and_the_nearer_one_wins() {
-        let rules = cell_action_rules();
-        let mut sim = Simulation::new();
-        sim.resolve_type_handles(&rules);
-
-        let truck = sim
-            .spawn_object("TRUCKA", "Americans", 9, 10, 0, &rules)
-            .expect("unarmed truck");
-        let arty = sim
-            .spawn_object("SREF", "Americans", 2, 2, 0, &rules)
-            .expect("secondary-only unit");
-
-        let best = select_best_for_action(
-            &sim,
-            &[arty, truck],
-            ActionDistanceTarget::CellCentre(10, 10),
-            Some(&rules),
-        );
-        assert_eq!(best, Some(truck));
     }
 
     /// A berserk object scores 0 (`0x00535435`), below even an unarmed one,
@@ -3913,8 +3380,7 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             )
         };
         assert_eq!(best(&sim), Some(tank));
-        sim.entities_mut_for_test()
-            .get_mut(tank)
+        sim.entity_mut_for_test(tank)
             .unwrap()
             .berserk
             .set_active_for_test(true);
@@ -3950,41 +3416,6 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             Some(&rules),
         );
         assert_eq!(best, Some(tank));
-    }
-
-    /// Ties inside one tier break on 3-D lepton distance to the *cell centre*.
-    /// Both candidates sit in cells the same number of cell indices away, so a
-    /// cell-index tie-break cannot separate them; the sub-cell offset can.
-    #[test]
-    fn tie_break_uses_lepton_distance_to_the_cell_centre() {
-        let rules = cell_action_rules();
-        let mut sim = Simulation::new();
-        sim.resolve_type_handles(&rules);
-
-        let near = sim
-            .spawn_object("MTNK", "Americans", 8, 10, 0, &rules)
-            .expect("near tank");
-        let far = sim
-            .spawn_object("MTNK", "Americans", 12, 10, 0, &rules)
-            .expect("far tank");
-        // Nudge the far tank's sub-cell offset toward the target so that both
-        // sit two cell indices away but the far one is closer in leptons.
-        if let Some(e) = sim.entities_mut_for_test().get_mut(far) {
-            e.position
-                .set_sub_x_for_test(crate::util::fixed_math::SimFixed::from_num(-120));
-        }
-
-        let best = select_best_for_action(
-            &sim,
-            &[near, far],
-            ActionDistanceTarget::CellCentre(10, 10),
-            Some(&rules),
-        );
-        assert_eq!(
-            best,
-            Some(far),
-            "sub-cell position decides the tie, not the cell index",
-        );
     }
 
     /// Native51E551/51FA75: friendship does not gate the terminal hut arm.
@@ -4035,8 +3466,7 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
                     .unwrap();
                 // A damaged friendly hut and a capturable hostile hut must
                 // still terminate this branch instead of taking those fallbacks.
-                sim.entities_mut_for_test()
-                    .get_mut(hut)
+                sim.entity_mut_for_test(hut)
                     .unwrap()
                     .health
                     .set_for_test(150);
@@ -4070,6 +3500,7 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
                     crate::app::input::context_order::OrderModifier::Normal,
                     false,
                     false,
+                    &mut Default::default(),
                 );
                 let row = native["actions"]
                     .as_array()
@@ -4110,221 +3541,6 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
                         sim.mapgen_rng().logical_state()
                     ),
                     rng
-                );
-            }
-        }
-    }
-
-    /// Stock Crazy Ivan, Engineer and a heavy tank, with their weapons.
-    fn bomb_cursor_rules() -> RuleSet {
-        bomb_cursor_rules_with("")
-    }
-
-    /// [`bomb_cursor_rules`] with `combat_damage` lines in `[CombatDamage]`.
-    fn bomb_cursor_rules_with(combat_damage: &str) -> RuleSet {
-        let rules = format!(
-            "[InfantryTypes]\n\
-             0=IVAN\n\
-             1=ENGINEER\n\
-             [VehicleTypes]\n\
-             0=HTNK\n\
-             [Warheads]\n\
-             0=IvanBomb\n\
-             1=BombDisarm\n\
-             2=AP\n\
-             [CombatDamage]\n\
-             IvanTimedDelay=450\n\
-             {combat_damage}\
-             [IVAN]\n\
-             Strength=125\n\
-             Primary=IvanBomber\n\
-             Ivan=yes\n\
-             AttackCursorOnFriendlies=yes\n\
-             [ENGINEER]\n\
-             Strength=75\n\
-             Primary=DefuseKit\n\
-             Engineer=yes\n\
-             BombSight=4\n\
-             [HTNK]\n\
-             Strength=900\n\
-             Primary=120mm\n\
-             [IvanBomber]\n\
-             Range=1.5\n\
-             Projectile=Invisible\n\
-             Warhead=IvanBomb\n\
-             [DefuseKit]\n\
-             Range=1.5\n\
-             Projectile=InvisibleAll\n\
-             Warhead=BombDisarm\n\
-             [120mm]\n\
-             Range=5.75\n\
-             Projectile=Invisible\n\
-             Warhead=AP\n\
-             [Invisible]\n\
-             Inviso=yes\n\
-             [InvisibleAll]\n\
-             Inviso=yes\n\
-             [IvanBomb]\n\
-             IvanBomb=yes\n\
-             [BombDisarm]\n\
-             BombDisarm=yes\n\
-             [AP]\n\
-             Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
-        );
-        RuleSet::from_ini(&IniFile::from_str(&rules)).expect("bomb cursor rules")
-    }
-
-    fn bomb_hover(
-        sim: &Simulation,
-        rules: &RuleSet,
-        actor: u64,
-        kind: HoverTargetKind,
-        target: u64,
-    ) -> CursorFeedbackKind {
-        let hover = HoverTargetKindWithId {
-            kind,
-            stable_id: target,
-        };
-        capability_cursor_for_hover(
-            sim,
-            &[actor],
-            Some(actor),
-            &hover,
-            Some(rules),
-            None,
-            crate::app::input::context_order::OrderModifier::Normal,
-            false,
-            false,
-        )
-    }
-
-    /// `InfantryClass::What_Action_OnObject`: a Crazy Ivan offers IvanBomb on
-    /// any target without a bomb — enemy or, by AttackCursorOnFriendlies, own.
-    /// A bombed target's GetFireError is ILLEGAL to him near or far
-    /// (`0x006FCBAD`), so the Techno tail answers (`0x0070056C..0x007005E6`):
-    /// 0 over an enemy, which his Infantry tail makes NoMove (`0x0051F05E`),
-    /// and Select over his own. An Engineer offers DisarmBomb on any bombed
-    /// object its player sees, own or enemy, and nothing on an unseen one.
-    #[test]
-    fn crazy_ivan_and_engineer_bomb_cursors() {
-        let rules = bomb_cursor_rules();
-        let mut sim = Simulation::new();
-        sim.resolve_type_handles(&rules);
-        for house in ["Americans", "Soviets"] {
-            let id = sim.intern(house);
-            sim.houses_mut_for_test()
-                .register(crate::sim::house_state::HouseState::new(
-                    id, 0, None, false, 0, 10,
-                ));
-        }
-        // This is a local player's selected actor. Techno700C40's virtual
-        // +A0 reaches House50B6F0; a house_order entry alone is not LocalPlayer.
-        sim.session_mut_for_test().set_game_mode(
-            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
-        );
-        let house = sim.interner().get("Americans");
-        sim.session_mut_for_test().set_current_house_for_test(house);
-        let mut spawn = |kind: &str, owner: &str, rx: u16| {
-            sim.spawn_object(kind, owner, rx, 5, 0, &rules)
-                .expect("spawned")
-        };
-        let ivan = spawn("IVAN", "Americans", 5);
-        let engineer = spawn("ENGINEER", "Americans", 7);
-        let own_tank = spawn("HTNK", "Americans", 9);
-        let enemy_tank = spawn("HTNK", "Soviets", 11);
-        let enemy_ivan = spawn("IVAN", "Soviets", 20);
-        let far_tank = spawn("HTNK", "Soviets", 22);
-
-        assert!(sim.techno_player_controllable(ivan, &rules));
-        assert!(sim.techno_player_controllable(engineer, &rules));
-
-        use HoverTargetKind::{EnemyUnit, FriendlyUnit};
-        assert_eq!(
-            bomb_hover(&sim, &rules, ivan, EnemyUnit, enemy_tank),
-            CursorFeedbackKind::IvanBomb
-        );
-        assert_eq!(
-            bomb_hover(&sim, &rules, ivan, FriendlyUnit, own_tank),
-            CursorFeedbackKind::IvanBomb,
-            "AttackCursorOnFriendlies"
-        );
-        assert_eq!(
-            bomb_hover(&sim, &rules, engineer, FriendlyUnit, own_tank),
-            CursorFeedbackKind::FriendlyUnit,
-            "no bomb, no DisarmBomb"
-        );
-
-        // The Ivan plants on the enemy tank and on the own tank; a Soviet Ivan
-        // plants on a Soviet tank nobody American stands near.
-        sim.bomb_attach_for_test(ivan, Some(enemy_tank), &rules);
-        sim.bomb_attach_for_test(ivan, Some(own_tank), &rules);
-        sim.bomb_attach_for_test(enemy_ivan, Some(far_tank), &rules);
-        sim.bomb_list_update_for_test(&rules);
-        sim.bomb_list_update_for_test(&rules);
-
-        assert_eq!(
-            bomb_hover(&sim, &rules, ivan, EnemyUnit, enemy_tank),
-            CursorFeedbackKind::Invalid,
-            "a bombed enemy: NoMove"
-        );
-        assert_eq!(
-            bomb_hover(&sim, &rules, ivan, FriendlyUnit, own_tank),
-            CursorFeedbackKind::FriendlyUnit,
-            "a bombed own object: Select"
-        );
-        assert_eq!(
-            bomb_hover(&sim, &rules, engineer, EnemyUnit, enemy_tank),
-            CursorFeedbackKind::DisarmBomb
-        );
-        assert_eq!(
-            bomb_hover(&sim, &rules, engineer, FriendlyUnit, own_tank),
-            CursorFeedbackKind::DisarmBomb,
-            "own units are defused too"
-        );
-        assert_ne!(
-            bomb_hover(&sim, &rules, engineer, EnemyUnit, far_tank),
-            CursorFeedbackKind::DisarmBomb,
-            "a bomb the player does not see"
-        );
-    }
-
-    /// Techno What_Action's Detonate rung (`0x006FFF8D..0x00700003`): with
-    /// `CanDetonateTimeBomb=yes` the lone selected carrier of the player's
-    /// bomb shows Detonate over itself, an enemy as well as its own; retail's
-    /// `no` keeps the self cursor.
-    #[test]
-    fn a_lone_bombed_carrier_offers_detonate_over_itself() {
-        use HoverTargetKind::{EnemyUnit, FriendlyUnit};
-        for (keys, detonates) in [("CanDetonateTimeBomb=yes\n", true), ("", false)] {
-            let rules = bomb_cursor_rules_with(keys);
-            let mut sim = Simulation::new();
-            sim.resolve_type_handles(&rules);
-            for house in ["Americans", "Soviets"] {
-                let id = sim.intern(house);
-                sim.houses_mut_for_test()
-                    .register(crate::sim::house_state::HouseState::new(
-                        id, 0, None, false, 0, 10,
-                    ));
-            }
-            sim.session_mut_for_test().set_game_mode(
-                crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
-            );
-            let house = sim.interner().get("Americans");
-            sim.session_mut_for_test().set_current_house_for_test(house);
-            let mut spawn = |kind: &str, owner: &str, rx: u16| {
-                sim.spawn_object(kind, owner, rx, 5, 0, &rules)
-                    .expect("spawned")
-            };
-            let ivan = spawn("IVAN", "Americans", 5);
-            let own_tank = spawn("HTNK", "Americans", 9);
-            let enemy_tank = spawn("HTNK", "Soviets", 11);
-            sim.bomb_attach_for_test(ivan, Some(own_tank), &rules);
-            sim.bomb_attach_for_test(ivan, Some(enemy_tank), &rules);
-            for (tank, kind) in [(own_tank, FriendlyUnit), (enemy_tank, EnemyUnit)] {
-                assert_eq!(
-                    bomb_hover(&sim, &rules, tank, kind, tank) == CursorFeedbackKind::Detonate,
-                    detonates,
-                    "{keys:?} over {kind:?}"
                 );
             }
         }

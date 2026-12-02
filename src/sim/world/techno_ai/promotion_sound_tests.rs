@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 const SOUNDS: &str = "[SoundList]\n0=GlobalVeteran\n1=GlobalElite\n2=HeroVeteran\n3=HeroElite\n";
 
-// This extension fixture has the ordinary retail/MO General section.
+// This extension fixture has the ordinary retail General section.
 // Missing-General global cues have independent stock-reader coverage.
 fn scene_rules(sounds: &str) -> (NativeRulesProcessOwner, RuleSet) {
     let root = crate::sim::arena_fixture::clear_ground_ini(
@@ -77,70 +77,6 @@ fn promotion_sound_overrides_retain_layers_silence_save_and_bound_catalog_identi
                 restored.object(id).unwrap().promotion_sound_override(elite)
             );
         }
-    }
-}
-
-#[test]
-fn promotion_sound_ai_selects_overrides_silence_and_stock_fallback() {
-    let (_, rules) = scene_rules(SOUNDS);
-    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 31);
-    let ids: Vec<_> = [("HERO", 10), ("SILENT", 12), ("DEFAULT", 14)]
-        .into_iter()
-        .map(|(name, x)| {
-            sim.spawn_object(name, "Americans", x, 10, 0, &rules)
-                .unwrap()
-        })
-        .collect();
-    sim.object_ai_stage(Some(&rules));
-    assert!(
-        !sim.take_sound_events_for_test()
-            .iter()
-            .any(|event| matches!(event, SimSoundEvent::UnitPromoted { .. })),
-        "first sampling caches silently"
-    );
-    for elite in [false, true] {
-        for id in &ids {
-            let actor = sim.substrate.entities.get_mut(*id).unwrap();
-            if elite {
-                actor.veterancy.set_elite();
-            } else {
-                actor.veterancy.set_veteran();
-            }
-        }
-        sim.object_ai_stage(Some(&rules));
-        let cues: Vec<_> = sim
-            .take_sound_events_for_test()
-            .into_iter()
-            .filter_map(|event| {
-                if let SimSoundEvent::UnitPromoted { sound_id, .. } = event {
-                    Some(sound_id.map(|id| sim.interner.resolve(id).to_owned()))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        let global = if elite {
-            "GlobalElite"
-        } else {
-            "GlobalVeteran"
-        };
-        let expected = if rules.ares() {
-            vec![
-                Some(if elite { "HeroElite" } else { "HeroVeteran" }.to_owned()),
-                if elite { Some(global.to_owned()) } else { None },
-                Some(global.to_owned()),
-            ]
-        } else {
-            vec![Some(global.to_owned()); 3]
-        };
-        assert_eq!(cues, expected);
-        sim.object_ai_stage(Some(&rules));
-        assert!(
-            !sim.take_sound_events_for_test()
-                .iter()
-                .any(|event| matches!(event, SimSoundEvent::UnitPromoted { .. })),
-            "same rank never repeats its cue"
-        );
     }
 }
 

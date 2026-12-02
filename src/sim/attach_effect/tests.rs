@@ -1,0 +1,565 @@
+use super::*;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::world::intern_rule_type_ids;
+
+fn effect(duration: i32) -> AttachEffectType {
+    let mut effect = AttachEffectType::default();
+    effect.duration = duration;
+    effect
+}
+
+fn cumulative_effect(duration: i32, max_count: i32) -> AttachEffectType {
+    let mut effect = effect(duration);
+    effect.cumulative = true;
+    effect.cumulative_max_count = max_count;
+    effect
+}
+
+fn attach_with(
+    list: &mut AttachEffectList,
+    effect: &AttachEffectType,
+    override_duration: i32,
+) -> AttachOutcome {
+    list.attach(
+        0,
+        AttachEffectParams {
+            duration_override: override_duration,
+            delay: -1,
+            ..AttachEffectParams::default()
+        },
+        effect,
+        AttachPolicy::default(),
+        None,
+    )
+}
+
+/// `Animation.HideIfAttachedWith`: a listed type being attached keeps the
+/// effect's animation away; when that type expires the next frame
+/// recreates it.
+#[test]
+fn hide_if_attached_with_hides_and_restores_the_animation() {
+    use crate::rules::art_data::ArtRegistry;
+    use crate::rules::ini_parser::IniFile;
+    let ini = crate::sim::arena_fixture::clear_ground_ini(
+        "[Countries]\n0=Americans\n[VehicleTypes]\n0=TARGET\n\
+         [TARGET]\nStrength=1000\nSpeed=6\nAttachEffect.AttachTypes=SHOOTER,HIDER\n\
+         AttachEffect.Delays=-1\n\
+         [AttachEffectTypes]\n0=SHOOTER\n1=HIDER\n\
+         [SHOOTER]\nDuration=100\nAnimation=PULSE\n\
+         Animation.HideIfAttachedWith=HIDER\n\
+         [HIDER]\nDuration=3\n",
+    );
+    let art = IniFile::from_str("[PULSE]\nRate=900\nEnd=4\n");
+    let processed = crate::rules::native_processing::RulesLayerStack::new(ini)
+        .process_with_fixed_art(&art)
+        .expect("rules process");
+    let mut rules =
+        crate::rules::ruleset::RuleSet::from_processed_rules(&processed).expect("rules");
+    let mut registry = ArtRegistry::from_ini(&art);
+    registry.bind_anim_frame_count_for_test("PULSE", 4);
+    rules.install_art_data(registry);
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    let target = sim
+        .spawn_object("TARGET", "Americans", 20, 20, 0, &rules)
+        .expect("spawn");
+    let shooter_anim = |sim: &Simulation| {
+        sim.entities()
+            .get(target)
+            .unwrap()
+            .phobos_attach_effects()
+            .instances()
+            .iter()
+            .find(|instance| instance.type_index == 0)
+            .and_then(|instance| instance.anim())
+    };
+
+    sim.update_phobos_attach_effects(target, &rules);
+    assert!(
+        shooter_anim(&sim).is_none(),
+        "HIDER is attached, so the animation stays hidden"
+    );
+    sim.update_phobos_attach_effects(target, &rules);
+    assert!(shooter_anim(&sim).is_none());
+    sim.update_phobos_attach_effects(target, &rules);
+    assert!(
+        shooter_anim(&sim).is_some(),
+        "the expired HIDER no longer hides the animation"
+    );
+}
+
+/// The list round-trips through serde with its instance state intact.
+#[test]
+fn the_list_round_trips_through_serde() {
+    let effect = cumulative_effect(4, 2);
+    let mut list = AttachEffectList::default();
+    attach_with(&mut list, &effect, 0);
+    list.tick_all(std::slice::from_ref(&effect), |_, _, _| false);
+    let json = serde_json::to_string(&list).expect("serialize");
+    let back: AttachEffectList = serde_json::from_str(&json).expect("deserialize");
+    assert_eq!(back, list);
+}
+
+/// A two-house arena built from the given rules text, with every type id
+/// and rule handle interned, ready for production spawns.
+fn arena_scene(text: &str, seed: u64) -> (Simulation, crate::rules::ruleset::RuleSet) {
+    let ini = crate::sim::arena_fixture::clear_ground_ini(text);
+    let rules = crate::rules::ruleset::RuleSet::from_ini(&ini).expect("rules parse");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, seed);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    (sim, rules)
+}
+
+fn spawn(
+    sim: &mut Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    type_name: &str,
+    owner: &str,
+    rx: u16,
+    ry: u16,
+) -> u64 {
+    sim.spawn_object(type_name, owner, rx, ry, 0, rules)
+        .expect("arena spawn")
+}
+
+fn health(sim: &Simulation, id: u64) -> i32 {
+    sim.substrate
+        .entities
+        .get(id)
+        .expect("live entity")
+        .health
+        .current()
+}
+
+fn attach_count(entities: &EntityStore, id: u64) -> usize {
+    entities
+        .get(id)
+        .expect("live entity")
+        .phobos_attach_effects()
+        .instances()
+        .len()
+}
+
+const ALL_HIT: &str = "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n";
+
+/// Phobos `TechnoClass_Limbo_Wrapper`: a removed `DiscardOn=Entry` effect
+/// leaves the cached stats and fires its `Discard` expire weapon at the
+/// object before the Limbo body.
+#[test]
+fn limbo_entry_discard_recalculates_and_fires_the_discard_weapon() {
+    let (mut sim, rules) = arena_scene(
+        &format!(
+            "[Countries]\n0=Americans\n[VehicleTypes]\n0=TARGET\n\
+             [TARGET]\nStrength=1000\nSpeed=6\nArmor=none\nDamageSelf=yes\n\
+             AttachEffect.AttachTypes=ENTRY\n\
+             [HIT]\n{ALL_HIT}\
+             [EXPW]\nDamage=5\nRange=1\nWarhead=HIT\n\
+             [AttachEffectTypes]\n0=ENTRY\n\
+             [ENTRY]\nDuration=-1\nDiscardOn=entry\nFirepowerMultiplier=2\n\
+             ExpireWeapon=EXPW\nExpireWeapon.TriggerOn=discard\n"
+        ),
+        17,
+    );
+    let target = spawn(&mut sim, &rules, "TARGET", "Americans", 20, 20);
+    sim.update_phobos_attach_effects(target, &rules);
+    let firepower = |sim: &Simulation| {
+        sim.substrate
+            .entities
+            .get(target)
+            .expect("live entity")
+            .phobos_stat_multipliers()
+            .firepower
+    };
+    assert_eq!(firepower(&sim), 2.0);
+    sim.limbo_phobos_attach_effects(
+        target,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::empty(),
+    );
+    assert_eq!(attach_count(&sim.substrate.entities, target), 0);
+    assert_eq!(firepower(&sim), 1.0, "the effect's factor is gone");
+    assert_eq!(health(&sim, target), 995, "the discard weapon detonated");
+}
+
+/// Phobos `AttachEffect.RequiredTypes` on a weapon: without the effect on
+/// the target GetFireError returns `Cant`; with it the same shot is legal.
+#[test]
+fn a_weapon_attach_effect_requirement_gates_the_fire_error() {
+    use crate::sim::combat::fire_error::FireError;
+
+    let build = |attach: bool, weapon_extra: &str| {
+        let (sim, rules) = arena_scene(
+            &format!(
+                "[Countries]\n0=Americans\n1=Russians\n[VehicleTypes]\n0=ATTACKER\n1=TARGET\n\
+                 [ATTACKER]\nStrength=1000\nSpeed=6\nArmor=none\nPrimary=GATEW\n\
+                 [TARGET]\nStrength=1000\nSpeed=6\nArmor=none\n{}\
+                 [HIT]\n{ALL_HIT}\
+                 [GATEW]\nDamage=10\nRange=-2\nWarhead=HIT\nOmniFire=yes\n{weapon_extra}\
+                 [AttachEffectTypes]\n0=REQ\n1=OTHER\n[REQ]\nDuration=-1\n[OTHER]\nDuration=-1\n",
+                if attach {
+                    "AttachEffect.AttachTypes=REQ\n"
+                } else {
+                    ""
+                }
+            ),
+            41,
+        );
+        (sim, rules)
+    };
+    let run = |attach: bool, weapon_extra: &str| {
+        let (mut sim, rules) = build(attach, weapon_extra);
+        let attacker = spawn(&mut sim, &rules, "ATTACKER", "Russians", 20, 20);
+        let victim = spawn(&mut sim, &rules, "TARGET", "Americans", 23, 20);
+        if attach {
+            sim.update_phobos_attach_effects(victim, &rules);
+        }
+        crate::sim::combat::fire_error_world::FireSubject {
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            houses: &sim.houses,
+            terrain: sim.map.resolved_terrain.as_ref(),
+            overlays: sim.map.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
+            rules: &rules,
+            fog: None,
+            firer: sim.substrate.entities.get(attacker).unwrap(),
+            obj: rules.object("ATTACKER").unwrap(),
+            target: Some(crate::sim::combat::TargetKind::Entity(victim)),
+            weapon_index: 0,
+        }
+        .fire_error(false)
+    };
+
+    assert_eq!(
+        run(false, "AttachEffect.RequiredTypes=REQ\n"),
+        FireError::Cant,
+        "the target lacks REQ"
+    );
+    assert_eq!(
+        run(true, "AttachEffect.RequiredTypes=REQ\n"),
+        FireError::Ok,
+        "the target carries REQ, so the shot is legal"
+    );
+
+    // `Required.Any` needs only one listed entry; the default needs all.
+    assert_eq!(
+        run(
+            true,
+            "AttachEffect.RequiredTypes=REQ,OTHER\nAttachEffect.Required.Any=yes\n"
+        ),
+        FireError::Ok,
+        "one of the two required entries is present"
+    );
+    assert_eq!(
+        run(true, "AttachEffect.RequiredTypes=REQ,OTHER\n"),
+        FireError::Cant,
+        "the default needs every required entry"
+    );
+
+    // `Disallowed.Any` defaults true; clearing it needs every entry.
+    assert_eq!(
+        run(true, "AttachEffect.DisallowedTypes=REQ,OTHER\n"),
+        FireError::Cant,
+        "any disallowed entry refuses the shot"
+    );
+    assert_eq!(
+        run(
+            true,
+            "AttachEffect.DisallowedTypes=REQ,OTHER\nAttachEffect.Disallowed.Any=no\n"
+        ),
+        FireError::Ok,
+        "requireAll disallowed needs the whole list"
+    );
+
+    // A self-owned effect does not come from the shot's source.
+    assert_eq!(
+        run(
+            true,
+            "AttachEffect.RequiredTypes=REQ\nAttachEffect.SameSourceOnly=yes\n"
+        ),
+        FireError::Cant,
+        "the target's own effect is not from the firer"
+    );
+    // The instance's house is the target's own house for a self effect.
+    assert_eq!(
+        run(
+            true,
+            "AttachEffect.RequiredTypes=REQ\nAttachEffect.Required.Houses=enemies\n"
+        ),
+        FireError::Ok,
+        "the target's house is the firer's enemy"
+    );
+    assert_eq!(
+        run(
+            true,
+            "AttachEffect.RequiredTypes=REQ\nAttachEffect.Required.Houses=owner\n"
+        ),
+        FireError::Cant,
+        "the target's house is not the firer's"
+    );
+}
+
+/// Phobos `AttachEffect.CumulativeRemoveMinCounts` / `MaxCounts` and
+/// `RemoveGroups`: the min keeps the whole stack, the max removes only
+/// that many, a later pass below the min keeps the rest, and a group
+/// removes what is left.
+#[test]
+fn warhead_removal_boundaries_follow_min_max_counts_and_groups() {
+    let (mut sim, rules) = arena_scene(
+        &format!(
+            "[Countries]\n0=Americans\n1=Russians\n[VehicleTypes]\n0=TARGET\n\
+             [TARGET]\nStrength=1000\nSpeed=6\nArmor=none\nDamageSelf=yes\n\
+             AttachEffect.AttachTypes=STACK,STACK,STACK\nAttachEffect.Delays=-1\n\
+             [Warheads]\n0=KEEPMIN\n1=LIMITMAX\n2=LATERMIN\n3=GROUPOFF\n\
+             [KEEPMIN]\n{ALL_HIT}AttachEffect.RemoveTypes=STACK\n\
+             AttachEffect.CumulativeRemoveMinCounts=4\n\
+             [LIMITMAX]\n{ALL_HIT}AttachEffect.RemoveTypes=STACK\n\
+             AttachEffect.CumulativeRemoveMaxCounts=2\n\
+             [LATERMIN]\n{ALL_HIT}AttachEffect.RemoveTypes=STACK\n\
+             AttachEffect.CumulativeRemoveMinCounts=3\n\
+             [GROUPOFF]\n{ALL_HIT}AttachEffect.RemoveGroups=tag\n\
+             [AttachEffectTypes]\n0=STACK\n\
+             [STACK]\nDuration=100\nCumulative=yes\nGroups=tag\n"
+        ),
+        43,
+    );
+    let target = spawn(&mut sim, &rules, "TARGET", "Americans", 20, 20);
+    sim.update_phobos_attach_effects(target, &rules);
+    assert_eq!(
+        attach_count(&sim.substrate.entities, target),
+        3,
+        "three stacked instances"
+    );
+
+    let detonate = |sim: &mut Simulation, warhead: &str| {
+        let warhead_ref = sim.interner.intern(warhead);
+        let impact = {
+            let entity = sim.substrate.entities.get(target).unwrap();
+            crate::sim::movement::ground_pose::object_get_coords(
+                entity,
+                sim.map.resolved_terrain.as_ref(),
+            )
+        };
+        let detonation = crate::sim::projectile::ProjectileDetonation {
+            projectile_id: u64::MAX,
+            source_id: target,
+            target: crate::sim::projectile::ProjectileTarget::Entity(target),
+            impact: crate::sim::projectile::ProjectileCoord::new(impact.x, impact.y, impact.z),
+            payload: crate::sim::projectile::ProjectilePayload::new(1, warhead_ref, None, false),
+            reason: crate::sim::projectile::ProjectileDetonationReason::ReachedTarget,
+        };
+        sim.commit_attach_effect_detonations(
+            &[detonation],
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::empty(),
+        );
+    };
+
+    detonate(&mut sim, "KEEPMIN");
+    assert_eq!(
+        attach_count(&sim.substrate.entities, target),
+        3,
+        "min 4 keeps the stack of 3"
+    );
+
+    detonate(&mut sim, "LIMITMAX");
+    assert_eq!(
+        attach_count(&sim.substrate.entities, target),
+        1,
+        "max 2 removed two"
+    );
+
+    detonate(&mut sim, "LATERMIN");
+    assert_eq!(
+        attach_count(&sim.substrate.entities, target),
+        1,
+        "min 3 keeps the last one"
+    );
+
+    detonate(&mut sim, "GROUPOFF");
+    assert_eq!(
+        attach_count(&sim.substrate.entities, target),
+        0,
+        "the group removed the last"
+    );
+}
+
+/// Phobos `ExpireWeapon.TriggerOn=remove`: the weapon fires when a
+/// warhead's `AttachEffect.RemoveTypes` takes the effect off its owner.
+#[test]
+fn a_removed_effect_fires_its_remove_weapon() {
+    let (mut sim, rules) = arena_scene(
+        &format!(
+            "[Countries]\n0=Americans\n[VehicleTypes]\n0=TARGET\n\
+             [TARGET]\nStrength=1000\nSpeed=6\nArmor=none\nDamageSelf=yes\n\
+             AttachEffect.AttachTypes=REMOVABLE\nAttachEffect.Delays=-1\n\
+             [Warheads]\n0=REMWH\n\
+             [REMWH]\n{ALL_HIT}AttachEffect.RemoveTypes=REMOVABLE\n\
+             [HIT]\n{ALL_HIT}\
+             [EXPW]\nDamage=5\nRange=1\nWarhead=HIT\n\
+             [AttachEffectTypes]\n0=REMOVABLE\n\
+             [REMOVABLE]\nDuration=100\nExpireWeapon=EXPW\n\
+             ExpireWeapon.TriggerOn=remove\n"
+        ),
+        47,
+    );
+    let target = spawn(&mut sim, &rules, "TARGET", "Americans", 20, 20);
+    sim.update_phobos_attach_effects(target, &rules);
+    assert_eq!(attach_count(&sim.substrate.entities, target), 1);
+
+    let warhead_ref = sim.interner.intern("REMWH");
+    let impact = {
+        let entity = sim.substrate.entities.get(target).unwrap();
+        crate::sim::movement::ground_pose::object_get_coords(
+            entity,
+            sim.map.resolved_terrain.as_ref(),
+        )
+    };
+    let detonation = crate::sim::projectile::ProjectileDetonation {
+        projectile_id: u64::MAX,
+        source_id: target,
+        target: crate::sim::projectile::ProjectileTarget::Entity(target),
+        impact: crate::sim::projectile::ProjectileCoord::new(impact.x, impact.y, impact.z),
+        payload: crate::sim::projectile::ProjectilePayload::new(1, warhead_ref, None, false),
+        reason: crate::sim::projectile::ProjectileDetonationReason::ReachedTarget,
+    };
+    sim.commit_attach_effect_detonations(
+        &[detonation],
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::empty(),
+    );
+    assert_eq!(
+        attach_count(&sim.substrate.entities, target),
+        0,
+        "the warhead removed it"
+    );
+    assert_eq!(
+        health(&sim, target),
+        994,
+        "the remove weapon fired for 5 on top of the warhead's 1"
+    );
+}
+
+/// A positive re-creation delay clears the duration and arms the delay.
+#[test]
+fn reset_arms_the_recreation_delay() {
+    let effect = effect(4);
+    let mut instance = AttachEffectInstance::new(
+        0,
+        AttachEffectParams {
+            recreation_delay: 3,
+            ..AttachEffectParams::default()
+        },
+        &effect,
+    );
+    assert!(instance.reset_if_recreatable());
+    assert_eq!(instance.remaining(), 0);
+    assert_eq!(instance.current_delay(), 3);
+    assert!(instance.should_refresh(), "the queued refresh refills it");
+}
+
+/// `GetCritChance`'s AttachEffect fold: a multiplier scales the warhead's
+/// chance, extra chances add after it, and the Allow/Disallow lists gate
+/// the effect's contribution.
+#[test]
+fn attach_effect_crit_modifiers_fold_into_the_warhead_chance() {
+    use crate::rules::ini_parser::IniFile;
+    let crit_damage = |firer_ini: &str, effect_ini: &str| {
+        let rules = crate::rules::ruleset::RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[Countries]\n0=Americans\n1=Russians\n\
+             [VehicleTypes]\n0=FIRER\n1=TARGET\n\
+             [WeaponTypes]\n0=GUN\n[GUN]\nDamage=0\nRange=5\nROF=20\nWarhead=WH\n\
+             [Warheads]\n0=WH\n\
+             [WH]\nCellSpread=0\nCrit.Chance=0.05\nCrit.ExtraDamage=50\n\
+             [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=GUN\n{firer_ini}\
+             [TARGET]\nStrength=500\nArmor=none\nSpeed=6\n\
+             [AttachEffectTypes]\n0=CRIT\n\
+             [CRIT]\nDuration=100\n{effect_ini}"
+        )))
+        .expect("rules");
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_1E);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        sim.resolve_type_handles(&rules);
+        let firer = sim
+            .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+            .expect("firer");
+        let target = sim
+            .spawn_object("TARGET", "Russians", 22, 20, 0, &rules)
+            .expect("target");
+        sim.update_phobos_attach_effects(firer, &rules);
+        // The shot's shared dice must miss the bare 0.05 chance, so only a
+        // folded chance can crit.
+        let mut probe = sim.scenario_rng.clone();
+        let dice = probe.random_double();
+        assert!(dice > 0.05, "the seed's dice must miss the base chance");
+        let coords = {
+            let target = sim.entities().get(target).expect("target");
+            crate::sim::movement::ground_pose::object_get_coords(
+                target,
+                sim.map.resolved_terrain.as_ref(),
+            )
+        };
+        let detonation = crate::sim::projectile::ProjectileDetonation {
+            projectile_id: target,
+            source_id: firer,
+            target: crate::sim::projectile::ProjectileTarget::Entity(target),
+            impact: crate::sim::projectile::ProjectileCoord::new(coords.x, coords.y, coords.z),
+            payload: crate::sim::projectile::ProjectilePayload::new(
+                0,
+                sim.interner.intern("WH"),
+                None,
+                false,
+            ),
+            reason: crate::sim::projectile::ProjectileDetonationReason::ReachedTarget,
+        };
+        let mut run = crate::sim::combat::world_receiver::ReceiverRun::default();
+        crate::sim::combat::world_receiver::commit_projectiles(
+            &mut sim,
+            &mut run,
+            &[detonation],
+            &rules,
+            None,
+        );
+        run.finish();
+        500 - sim.entities().get(target).unwrap().health.current()
+    };
+
+    assert_eq!(crit_damage("", ""), 0, "no effect keeps the base chance");
+    assert_eq!(
+        crit_damage("AttachEffect.AttachTypes=CRIT\n", "Crit.ExtraChance=1.0\n"),
+        50,
+        "ExtraChance adds after the multiplier"
+    );
+    assert_eq!(
+        crit_damage("AttachEffect.AttachTypes=CRIT\n", "Crit.Multiplier=30\n"),
+        50,
+        "a multiplier scales the chance"
+    );
+    assert_eq!(
+        crit_damage(
+            "AttachEffect.AttachTypes=CRIT\n",
+            "Crit.ExtraChance=1.0\nCrit.AllowWarheads=OTHER\n",
+        ),
+        0,
+        "an unmatched AllowWarheads list skips the effect"
+    );
+    assert_eq!(
+        crit_damage(
+            "AttachEffect.AttachTypes=CRIT\n",
+            "Crit.ExtraChance=1.0\nCrit.DisallowWarheads=wh\n",
+        ),
+        0,
+        "a matching DisallowWarheads list skips the effect"
+    );
+}

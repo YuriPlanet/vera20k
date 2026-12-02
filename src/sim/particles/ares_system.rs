@@ -40,11 +40,24 @@ use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
 use super::ParticleSystem;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::particle_system_type::{ParticleSystemBehavesLike, ParticleSystemType};
 use crate::rules::particle_type::{ParticleType, ParticleTypeId};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::particles::ParticleSystemStore;
 use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::LifecycleOutput;
+#[cfg(all(test, tests_sim_p_s))]
 use crate::sim::world::Simulation;
+use crate::sim::world::particle_rng;
 use crate::util::native_x87::{
     MaskedX87Chop53 as X, MaskedX87Ordering, MaskedX87Value, NativeF32Bits, NativeF64Bits,
 };
@@ -326,14 +339,60 @@ impl AresParticleSystemExt {
 
 /// `ExtData::Update @ 10026C70`'s dispatch by mode. The caller keeps the
 /// lifetime count and the retirement that follow it.
-pub(super) fn update(sys: &mut ParticleSystem, sim: &mut Simulation, rules: &RuleSet) {
+pub(super) fn update(
+    sys: &mut ParticleSystem,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    particle_systems: &mut ParticleSystemStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
+    combat_light_requests: &mut FrameChannel<crate::sim::combat::CombatLightRequest>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    rules: &RuleSet,
+) {
     let Some(mut ext) = sys.ares.take() else {
         return;
     };
     match ext.mode {
-        AresSystemMode::Spark => update_spark(&mut ext, sys, sim, rules),
-        AresSystemMode::Railgun => update_railgun(&mut ext, sys, sim, rules),
-        AresSystemMode::Smoke => update_smoke(&mut ext, sys, sim, rules),
+        AresSystemMode::Spark => update_spark(
+            &mut ext,
+            sys,
+            occupancy,
+            entities,
+            particle_systems,
+            interner,
+            rng,
+            combat_light_requests,
+            terrain,
+            overlays,
+            rules,
+        ),
+        AresSystemMode::Railgun => update_railgun(
+            &mut ext,
+            sys,
+            &mut *particle_systems,
+            session,
+            &mut *rng,
+            &mut *lifecycle_outputs,
+            rules,
+        ),
+        AresSystemMode::Smoke => update_smoke(
+            &mut ext,
+            sys,
+            entities,
+            voxel_anims,
+            &mut *particle_systems,
+            terrain_objects,
+            &mut *rng,
+            terrain,
+            session.binary_frame(),
+            rules,
+        ),
     }
     sys.ares = Some(ext);
 }
@@ -346,7 +405,14 @@ pub(super) fn update(sys: &mut ParticleSystem, sim: &mut Simulation, rules: &Rul
 fn update_spark(
     ext: &mut AresParticleSystemExt,
     sys: &mut ParticleSystem,
-    sim: &mut Simulation,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    particle_systems: &mut ParticleSystemStore,
+    interner: &StringInterner,
+    rng: &mut SimRng,
+    combat_light_requests: &mut FrameChannel<crate::sim::combat::CombatLightRequest>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
     rules: &RuleSet,
 ) {
     let pst = rules.particle_system_type(sys.type_id);
@@ -357,7 +423,7 @@ fn update_spark(
         if remaining < 1 {
             sys.mark_done_spawning();
         }
-        let jitter = unit_draw(sim.particle_rng());
+        let jitter = unit_draw(particle_rng(&mut *particle_systems, &mut *rng));
         if greater(X::load_f64(RADIUS_STEP_DOWN), jitter) {
             sys.facing = (i32::from(sys.facing) - 3).max(0x11) as u8;
         } else if greater(X::load_f64(RADIUS_STEP_UP), jitter) {
@@ -366,38 +432,41 @@ fn update_spark(
         if remaining == 0
             || greater(
                 X::load_f64(pst.spawn_spark_percentage),
-                unit_draw(sim.particle_rng()),
+                unit_draw(particle_rng(&mut *particle_systems, &mut *rng)),
             )
         {
             let held = rules.particle_type(ext.held_type);
             let half = pst.particle_cap.max(0) / 2;
-            let count = sim
-                .particle_rng()
+            let count = particle_rng(&mut *particle_systems, &mut *rng)
                 .next_range_i32_inclusive(0, half)
                 .wrapping_add(half);
             for _ in 0..count.max(0) {
-                let spark = spawn_spark(sys.coords, pst, held, sim.particle_rng());
+                let spark = spawn_spark(
+                    sys.coords,
+                    pst,
+                    held,
+                    particle_rng(&mut *particle_systems, &mut *rng),
+                );
                 ext.particles.push(spark);
             }
             // 1002886E: the persistent light of the first spawn frame; the
             // client applies the Detail == 2 gate.
             if frames == pst.spark_spawn_frames as i32 && !pst.one_frame_light && pst.light_size > 0
             {
-                sim.combat_light_requests
-                    .emit(crate::sim::combat::CombatLightRequest::Spark {
-                        coord: crate::sim::projectile::ProjectileCoord::new(
-                            sys.coords.x,
-                            sys.coords.y,
-                            sys.coords.z,
-                        ),
-                        base_size: pst.light_size,
-                    });
+                combat_light_requests.emit(crate::sim::combat::CombatLightRequest::Spark {
+                    coord: crate::sim::projectile::ProjectileCoord::new(
+                        sys.coords.x,
+                        sys.coords.y,
+                        sys.coords.z,
+                    ),
+                    base_size: pst.light_size,
+                });
             }
         }
     }
-    spark_movement(ext, sim, rules);
+    spark_movement(ext, occupancy, entities, interner, terrain, overlays, rules);
     ext.remove_dead();
-    update_colors(ext, rules, sim.particle_rng());
+    update_colors(ext, rules, particle_rng(&mut *particle_systems, &mut *rng));
 }
 
 /// One spark of `10028370`'s burst (`100284E0..10028868`): a random speed
@@ -456,7 +525,15 @@ fn spawn_spark(
 /// otherwise gravity slows it (the Z step subtracts `Gravity` a second time,
 /// as the DLL does) and it dies on the world the cell query reports
 /// ([`super::spark_world::ares_spark_dies`]).
-fn spark_movement(ext: &mut AresParticleSystemExt, sim: &Simulation, rules: &RuleSet) {
+fn spark_movement(
+    ext: &mut AresParticleSystemExt,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    rules: &RuleSet,
+) {
     // cvtsi2ss of [General] Gravity.
     let gravity = X::load_f32(int_to_f32(rules.general.gravity));
     for spark in &mut ext.particles {
@@ -477,7 +554,16 @@ fn spark_movement(ext: &mut AresParticleSystemExt, sim: &Simulation, rules: &Rul
         let fall = X::store_f32_masked_chop(X::sub(X::load_f32(spark.velocity[2]), gravity));
         spark.position[2] =
             X::store_f32_masked_chop(X::add(X::load_f32(fall), X::load_f32(spark.position[2])));
-        match super::spark_world::ares_spark_dies(sim, rules, old, spark.coords()) {
+        match super::spark_world::ares_spark_dies(
+            occupancy,
+            entities,
+            interner,
+            terrain,
+            overlays,
+            rules,
+            old,
+            spark.coords(),
+        ) {
             Ok(dies) => spark.dead |= dies,
             Err(error) => {
                 // Native has no failure exit; VERA retires a spark whose
@@ -524,19 +610,29 @@ fn update_colors(ext: &mut AresParticleSystemExt, rules: &RuleSet, rng: &mut Sim
 fn update_railgun(
     ext: &mut AresParticleSystemExt,
     sys: &mut ParticleSystem,
-    sim: &mut Simulation,
+    particle_systems: &mut ParticleSystemStore,
+    session: &ScenarioSession,
+    scenario_rng: &mut SimRng,
+    lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
     rules: &RuleSet,
 ) {
     if !sys.done_spawning && ext.particles.is_empty() {
         let (source, target) = (sys.coords, sys.target_coords);
         sys.mark_done_spawning();
         let pst = rules.particle_system_type(sys.type_id);
-        lay_rail(ext, source, target, pst, rules, sim.particle_rng());
+        lay_rail(
+            ext,
+            source,
+            target,
+            pst,
+            rules,
+            particle_rng(particle_systems, scenario_rng),
+        );
         if pst.laser {
-            super::railgun::draw_laser(sim, pst, source, target);
+            super::railgun::draw_laser(session, lifecycle_outputs, pst, source, target);
         }
     }
-    let rng = sim.particle_rng();
+    let rng = particle_rng(particle_systems, scenario_rng);
     for particle in &mut ext.particles {
         let speed = X::load_f32(particle.speed);
         particle.speed = X::store_f32_masked_chop(X::add(
@@ -745,20 +841,25 @@ fn lay_rail(
 fn update_smoke(
     ext: &mut AresParticleSystemExt,
     sys: &mut ParticleSystem,
-    sim: &mut Simulation,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    particle_systems: &mut ParticleSystemStore,
+    terrain_objects: &TerrainObjectStore,
+    scenario_rng: &mut SimRng,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
     rules: &RuleSet,
 ) {
     // 10027966..100279CB: any owner object (Ares tests the Object flag, not
     // the stock Foot one), a VoxelAnim too, moves the system to its GetCoords
     // plus the constructor's offset.
-    let cells = sim
-        .resolved_terrain
-        .as_ref()
-        .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+    let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
     let origin = sys.owner_entity.and_then(|owner| {
         crate::sim::movement::ground_pose::target_get_coords(
             crate::sim::combat::TargetKind::Entity(owner),
-            sim,
+            entities,
+            voxel_anims,
+            terrain_objects,
             cells.as_ref(),
         )
     });
@@ -769,11 +870,18 @@ fn update_smoke(
             sys.offset.z.wrapping_add(origin.z),
         );
     }
-    smoke_movement(ext, sim, rules);
+    smoke_movement(
+        ext,
+        particle_systems,
+        scenario_rng,
+        terrain,
+        binary_frame,
+        rules,
+    );
 
     // 100279D8..10027D95: backwards over the records present now; the
     // replacements appended here are not visited.
-    let rng = sim.particle_rng();
+    let rng = particle_rng(particle_systems, scenario_rng);
     for index in (0..ext.smoke.len()).rev() {
         let parent = ext.smoke[index].clone();
         if !parent.dead {
@@ -826,11 +934,11 @@ fn update_smoke(
         // Ares divides by the period unchecked (zero, or INT_MIN by -1,
         // traps); VERA spawns nothing that frame.
         let period = sse_truncate(sys.spawn_timer);
-        let due = (sim.session.binary_frame() as i32).checked_rem(period) == Some(0);
-        if due && !super::smoke::owner_in_tube(sim, sys.owner_entity) {
+        let due = (binary_frame as i32).checked_rem(period) == Some(0);
+        if due && !super::smoke::owner_in_tube(entities, sys.owner_entity) {
             let held = rules.particle_type(ext.held_type);
             let range = pst.spawn_radius.wrapping_add(1);
-            let rng = sim.particle_rng();
+            let rng = particle_rng(particle_systems, scenario_rng);
             let offset_x = rng.next_range_i32_inclusive(range.wrapping_neg(), range);
             let offset_y = rng.next_range_i32_inclusive(range.wrapping_neg(), range);
             let coords = IVec3::new(
@@ -839,14 +947,14 @@ fn update_smoke(
                 sys.coords.z.wrapping_add(10),
             );
             // MapClass::GetCellFloorHeight 578080, raised to the coordinate.
-            let floor = match super::spark_world::constructor_ground_height(sim, coords.x, coords.y)
-            {
-                Ok(floor) => floor.unwrap_or(coords.z),
-                Err(error) => {
-                    log::warn!("particles: Ares smoke spawn floor refused: {error}");
-                    coords.z
-                }
-            };
+            let floor =
+                match super::spark_world::constructor_ground_height(terrain, coords.x, coords.y) {
+                    Ok(floor) => floor.unwrap_or(coords.z),
+                    Err(error) => {
+                        log::warn!("particles: Ares smoke spawn floor refused: {error}");
+                        coords.z
+                    }
+                };
             let mut translucency = held.translucency;
             if greater(
                 X::load_f32(sys.spawn_timer),
@@ -874,8 +982,7 @@ fn update_smoke(
                 .native_unique_id
                 .wrapping_add(ext.smoke.len() as i32)
                 .wrapping_add(1);
-            let lifetime = sim
-                .particle_rng()
+            let lifetime = particle_rng(particle_systems, scenario_rng)
                 .next_range_i32_inclusive(0, held.max_ec)
                 .wrapping_add(i32::from(held.max_ec as u16));
             ext.smoke.push(AresSmokeParticle {
@@ -909,9 +1016,16 @@ fn update_smoke(
 /// `DeleteOnStateLimit`), the rise slows by `Deacc` above 3 and the lifetime
 /// counts down; then wind, drift and rise move it, and it dies rising through
 /// a bridge deck.
-fn smoke_movement(ext: &mut AresParticleSystemExt, sim: &mut Simulation, rules: &RuleSet) {
-    if sim.session.binary_frame() & 1 != 0 {
-        let rng = sim.particle_rng();
+fn smoke_movement(
+    ext: &mut AresParticleSystemExt,
+    particle_systems: &mut ParticleSystemStore,
+    scenario_rng: &mut SimRng,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    rules: &RuleSet,
+) {
+    if binary_frame & 1 != 0 {
+        let rng = particle_rng(particle_systems, scenario_rng);
         for smoke in &mut ext.smoke {
             if rng.next_range_i32_inclusive(0, 3) != 0 {
                 continue;
@@ -991,9 +1105,9 @@ fn smoke_movement(ext: &mut AresParticleSystemExt, sim: &mut Simulation, rules: 
                 .wrapping_add(old[1]),
             new_z,
         ];
-        // 10028270..10028354: the old cell's bridge deck (floor + 0x1A0);
-        // rising from below it to floor + 0x9C or higher dies.
-        match super::spark_world::smoke_bridge_deck(sim, IVec3::from_array(old)) {
+        // Ares 10028270..10028354: rising from below the old cell's deck to
+        // deck minus 0x104 or higher dies. The stock fallback is floor + 0x1A0.
+        match super::spark_world::smoke_bridge_deck(terrain, IVec3::from_array(old)) {
             Ok(Some(deck)) => {
                 if old[2] < deck && new_z >= deck.wrapping_sub(0x104) {
                     smoke.dead = true;

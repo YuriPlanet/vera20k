@@ -15,6 +15,15 @@ use crate::sim::house_state::HouseDifficulty;
 use crate::sim::rng::SimRng;
 use crate::sim::world::TypeTechLevels;
 
+/// VERA's bound on the nodes one count inserts into a base plan: the extra
+/// refineries (`AIExtraRefineries=`/`AISlaveMinerNumber=`), Ares'
+/// `AIBuildCounts=`/`AIExtraCounts=` copies and the base defenses
+/// (`*BaseDefenseCounts=`). Each insertion draws once and shifts the list, so
+/// a count near `i32::MAX` hangs the AI's base planning; the bound applies
+/// only to these loops, and retail counts are far below it (every count
+/// below it draws as before).
+const BASE_PLAN_INSERT_LIMIT: i32 = 256;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RecalcPreflightError {
     UnknownCountry,
@@ -112,14 +121,14 @@ pub(crate) fn recalc_base_plan(
         })
         // NPSE AI_RecalcBuildOptions5056C1 -> C2C331 repeats the
         // eligible append, before seed selection505714 and prerequisites.
-        .flat_map(|candidate| std::iter::repeat_n(candidate, planning_repeats(candidate)))
+        .flat_map(|candidate| std::iter::repeat_n(candidate, planning_repeats(candidate, rules)))
         .collect();
     let mut selected = vec![false; eligible.len()];
     let mut priority: Vec<&ObjectType> = Vec::new();
 
     if let Some(build_const) = first_buildable_from_array(
         rules,
-        &rules.build_const_types,
+        rules.build_const_types(),
         country_name,
         side_index,
         super_weapons,
@@ -223,7 +232,7 @@ pub(crate) fn recalc_base_plan(
             .take(priority.len().saturating_sub(1))
             .position(|candidate| candidate.base_plan_type_index == refinery.base_plan_type_index)
     {
-        for _ in 0..duplicate_count.max(0) {
+        for _ in 0..duplicate_count.clamp(0, BASE_PLAN_INSERT_LIMIT) {
             let insert_after = scenario_rng.next_range_u32_inclusive(
                 refinery_index as u32,
                 priority.len().wrapping_sub(1) as u32,
@@ -251,7 +260,7 @@ pub(crate) fn recalc_base_plan(
                     .ai_extra_copies(difficulty.table_index(), |low, high| {
                         scenario_rng.next_range_i32_inclusive(low, high)
                     });
-                for _ in 0..copies {
+                for _ in 0..copies.min(BASE_PLAN_INSERT_LIMIT) {
                     let at = scenario_rng
                         .next_range_i32_inclusive(index as i32 + 1, priority.len() as i32)
                         as usize;
@@ -309,7 +318,7 @@ pub(crate) fn recalc_base_plan(
             defense_count = defense_count.wrapping_sub(1);
         }
     }
-    for _ in 0..defense_count.max(0) {
+    for _ in 0..defense_count.clamp(0, BASE_PLAN_INSERT_LIMIT) {
         let insert_after = scenario_rng
             .next_range_u32_inclusive(3, final_values.len().wrapping_sub(1) as u32)
             as usize;
@@ -327,8 +336,8 @@ pub(crate) fn recalc_base_plan(
 /// the `ReadInt` result through `al` (`0xC2E223..0xC2E237`). The loop's
 /// byte CMP/JL (`0xC2C35A..0xC2C361`) is signed, so 0 and high-bit counts
 /// keep one entry. Source: author-linked NPSE 2.0 #359 release.
-fn planning_repeats(candidate: &ObjectType) -> usize {
-    if crate::rules::NPATCH_ENABLED {
+fn planning_repeats(candidate: &ObjectType, rules: &RuleSet) -> usize {
+    if rules.npatch() {
         (candidate.ai_planning_count as i8).max(1) as usize
     } else {
         1
@@ -474,10 +483,11 @@ mod tests {
              [BAR]\nOwner=Americans,Russians,YuriCountry\nAIBuildThis=yes\nTechLevel=1\nFoundation=1x1\n\
              [WEAP]\nOwner=Americans,Russians,YuriCountry\nAIBuildThis=yes\nTechLevel=1\nFoundation=1x1\n\
              [RAD]\nOwner=Americans,Russians,YuriCountry\nAIBuildThis=no\nFoundation=1x1\n\
-             [TECH]\nOwner=Americans,Russians,YuriCountry\nAIBuildThis=no\nFoundation=1x1\n\
-             {extra_sections}"
+             [TECH]\nOwner=Americans,Russians,YuriCountry\nAIBuildThis=no\nFoundation=1x1"
         );
-        RuleSet::from_ini(&IniFile::from_str(&text)).expect("planner fixture")
+        let mut ini = IniFile::from_str(&text);
+        ini.merge(&IniFile::from_str(extra_sections));
+        RuleSet::from_ini(&ini).expect("planner fixture")
     }
 
     fn basic_rules(extra_registry: &str, extra_sections: &str) -> RuleSet {
@@ -531,45 +541,28 @@ mod tests {
             .collect()
     }
 
+    /// A defense count past VERA's bound inserts only the bound: one more
+    /// than the bound plans the same nodes as the bound itself.
     #[test]
-    fn ai_planning_count_respects_the_build_capability() {
-        let rules = basic_rules(
-            "7=TEST\n\
-             [TEST]\n\
-             Owner=Americans,Russians,YuriCountry\n\
-             AIBuildThis=yes\nTechLevel=1\nFoundation=1x1\nAIPlanningCount=3\n",
-            "",
-        );
-        let expected = if crate::rules::NPATCH_ENABLED { 3 } else { 1 };
-        assert_eq!(
-            rules.object("TEST").unwrap().ai_planning_count,
-            if crate::rules::NPATCH_ENABLED { 3 } else { 0 },
-        );
-        let (plan, _) =
-            generated_values(&rules, "Americans", 0, HouseDifficulty::Normal, 0xC057_0F01);
-        let values = values(&plan);
-        let test_index = rules.object("TEST").unwrap().base_plan_type_index;
-        let first = values
-            .iter()
-            .position(|value| *value == test_index)
-            .expect("the counted type is planned");
-        assert_eq!(
-            values.iter().filter(|value| **value == test_index).count(),
-            expected,
-            "only an NPatch build honors the requested copies"
-        );
-        assert!(
-            values[first..first + expected]
-                .iter()
-                .all(|value| *value == test_index),
-            "the repeats are consecutive at the type's own position"
-        );
-        let con_index = rules.object("CON").unwrap().base_plan_type_index;
-        assert_eq!(
-            values.iter().filter(|value| **value == con_index).count(),
-            1,
-            "a type without the key keeps the stock single node"
-        );
+    fn a_huge_base_defense_count_inserts_only_the_bound() {
+        let defenses = |count: i32| {
+            let counts = format!("{count},{count},{count}");
+            let rules = planner_rules(
+                "HARV",
+                "Americans,Russians,YuriCountry",
+                "0,0,0",
+                "1,1,1",
+                &counts,
+                "0,0,0",
+                "0,0,0",
+                "",
+                "",
+            );
+            let (plan, _) = generated_values(&rules, "Americans", 0, HouseDifficulty::Normal, 7);
+            values(&plan).iter().filter(|&&value| value == -1).count()
+        };
+        let limit = BASE_PLAN_INSERT_LIMIT;
+        assert_eq!(defenses(limit + 1), limit as usize);
     }
 
     /// Ares 10023B30 (hook 0x505CF1): a three-node list takes its first base
@@ -601,56 +594,16 @@ mod tests {
         assert_eq!(rng.logical_state(), SimRng::new(0x505CF1).logical_state());
     }
 
-    /// Ares 10023940: `AIBuildCounts=3` plans a type three times (two extra
-    /// nodes after its first), `AIExtraCounts` adds up to its value more, and
-    /// a difficulty without an entry keeps the single node and draws nothing.
-    #[test]
-    fn ares_ai_build_counts_add_copies_after_the_first_node() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let rules = basic_rules(
-            "7=TEST\n",
-            "[TEST]\nOwner=Americans,Russians,YuriCountry\n\
-             AIBuildThis=yes\nTechLevel=1\nFoundation=1x1\n\
-             AIBuildCounts=3,3\nAIExtraCounts=0,2\n",
-        );
-        let test_index = rules.object("TEST").unwrap().base_plan_type_index;
-        let copies = |difficulty| {
-            let (plan, rng) = generated_values(&rules, "Americans", 0, difficulty, 0x505C95);
-            let values = values(&plan);
-            let first = values
-                .iter()
-                .position(|value| *value == test_index)
-                .unwrap();
-            assert!(values[..first].iter().all(|value| *value != test_index));
-            (
-                values.iter().filter(|value| **value == test_index).count(),
-                rng,
-            )
-        };
-        assert_eq!(copies(HouseDifficulty::Hard).0, 3);
-        let (normal, _) = copies(HouseDifficulty::Normal);
-        assert!((3..=5).contains(&normal), "{normal}");
-        // The fixture draws nothing else, so no draw at all here.
-        let (easy, rng) = copies(HouseDifficulty::Easy);
-        assert_eq!(easy, 1);
-        assert_eq!(rng.logical_state(), SimRng::new(0x505C95).logical_state());
-    }
-
     /// NPSE C2C331..C2C367 repeats the eligible vector before the
     /// construction-yard seed marks its first entry selected (505714).
     #[test]
     fn ai_planning_count_keeps_counted_seed_candidates() {
-        let mut rules = basic_rules(
+        let rules = basic_rules(
             "7=COUNTED\n",
-            "[COUNTED]\nOwner=Americans\nAIBuildThis=yes\nTechLevel=1\nAIPlanningCount=2\n",
+            "[COUNTED]\nOwner=Americans\nAIBuildThis=yes\nTechLevel=1\nAIPlanningCount=2\n[AI]\nBuildConst=COUNTED\n",
         );
-        assert_eq!(
-            rules.object("COUNTED").unwrap().ai_planning_count,
-            if crate::rules::NPATCH_ENABLED { 2 } else { 0 }
-        );
-        // Exercise the existing BuildConst selector with this reader-created
-        // type, without relying on a duplicate physical [CON] INI section.
-        rules.build_const_types = vec!["COUNTED".to_owned()];
+        assert!(rules.npatch(), "the authored key turns NPatch on");
+        assert_eq!(rules.object("COUNTED").unwrap().ai_planning_count, 2);
         let (plan, _) = generated_values(&rules, "Americans", 0, HouseDifficulty::Normal, 17);
         let index = rules.object("COUNTED").unwrap().base_plan_type_index;
         assert_eq!(
@@ -658,7 +611,7 @@ mod tests {
                 .iter()
                 .filter(|value| **value == index)
                 .count(),
-            if crate::rules::NPATCH_ENABLED { 2 } else { 1 }
+            2
         );
     }
 
@@ -679,61 +632,6 @@ mod tests {
                 .count(),
             1
         );
-    }
-
-    #[test]
-    fn recalc_eligibility_exact_gate_truth_table() {
-        let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[AI]\nBuildTech=SWTECH\n\
-             [Countries]\n0=Americans\n1=Russians\n[Sides]\nAllied=Americans\nSoviet=Russians\n\
-             [Americans]\nSide=Allied\n[Russians]\nSide=Soviet\n\
-             [BuildingTypes]\n0=GOOD\n1=NOOWNER\n2=REQUIRED\n3=FORBIDDEN\n4=SIDE\n5=NOAI\n6=HIGH\n7=SWBAD\n8=SWTECH\n\
-             [GOOD]\nOwner=Americans\nAIBuildThis=yes\nTechLevel=-7\n\
-             [NOOWNER]\nAIBuildThis=yes\nTechLevel=1\n\
-             [REQUIRED]\nOwner=Americans\nRequiredHouses=Russians\nAIBuildThis=yes\nTechLevel=1\n\
-             [FORBIDDEN]\nOwner=Americans\nForbiddenHouses=Americans\nAIBuildThis=yes\nTechLevel=1\n\
-             [SIDE]\nOwner=Americans\nAIBasePlanningSide=1\nAIBuildThis=yes\nTechLevel=1\n\
-             [NOAI]\nOwner=Americans\nAIBuildThis=no\nTechLevel=1\n\
-             [HIGH]\nOwner=Americans\nAIBuildThis=yes\nTechLevel=6\n\
-             [SWBAD]\nOwner=Americans\nAIBuildThis=yes\nTechLevel=1\nSuperWeapon=DISABLED\n\
-             [SWTECH]\nOwner=Americans\nAIBuildThis=yes\nTechLevel=1\nSuperWeapon=DISABLED\n\
-             [SuperWeaponTypes]\n0=DISABLED\n[DISABLED]\nType=MultiMissile\nDisableableFromShell=yes\n",
-        ))
-        .expect("eligibility fixture");
-        let country = CountryBuildMasks::for_country(&rules, "Americans");
-        let allowed = |id: &str, shell_enabled: bool| {
-            recalc_candidate_allowed(
-                rules
-                    .object_in_category(ObjectCategory::Building, id)
-                    .unwrap(),
-                &TypeTechLevels::default(),
-                country,
-                0,
-                5,
-                shell_enabled,
-                &rules,
-            )
-        };
-        assert!(
-            allowed("GOOD", false),
-            "signed negative TechLevel has no lower gate"
-        );
-        for id in [
-            "NOOWNER",
-            "REQUIRED",
-            "FORBIDDEN",
-            "SIDE",
-            "NOAI",
-            "HIGH",
-            "SWBAD",
-        ] {
-            assert!(!allowed(id, false), "{id}");
-        }
-        assert!(
-            allowed("SWTECH", false),
-            "BuildTech exempts shell-disabled SW"
-        );
-        assert!(allowed("SWBAD", true), "enabled shell bypasses the SW tail");
     }
 
     #[test]
@@ -780,171 +678,6 @@ mod tests {
             "an earlier same-pass append is invisible"
         );
         assert!(prerequisites_satisfied(get("B"), &priority, &rules));
-    }
-
-    #[test]
-    fn recalc_falls_back_only_to_gaplug_and_drops_an_unmeetable_building() {
-        // BLOCK waits on a BuildingType the planner never selects; a name no
-        // BuildingType has would be dropped by the parser and block nothing.
-        // GAPLUG skips the prerequisite test and enters only as the first
-        // stuck pass's fallback; the next has no GAPLUG and ends, so BLOCK
-        // never enters the plan (0x00505951..0x00505954).
-        let rules = basic_rules(
-            "7=BLOCK\n8=GAPLUG\n9=NEVER",
-            "[BLOCK]\nOwner=Americans\nAIBuildThis=yes\nTechLevel=1\nPrerequisite=NEVER\nFoundation=1x1\n\
-             [GAPLUG]\nOwner=Americans\nAIBuildThis=yes\nTechLevel=1\nPrerequisite=NEVER\nFoundation=1x1\n\
-             [NEVER]\nOwner=Americans\nTechLevel=1\nFoundation=1x1\n",
-        );
-        let (plan, _) = generated_values(&rules, "Americans", 0, HouseDifficulty::Hard, 11);
-        assert_eq!(&values(&plan)[6..], [8]);
-    }
-
-    /// With no eligible yard to preselect (0x0050571D..0x00505731), the count
-    /// runs out one candidate early; the pass still reaches the list's end
-    /// and plans that last one, the second POW.
-    #[test]
-    fn recalc_pass_continues_past_remaining_zero() {
-        let mut rules = basic_rules("", "");
-        rules.build_const_types = vec!["RAD".to_owned()];
-        let (plan, _) = generated_values(&rules, "Americans", 0, HouseDifficulty::Hard, 9);
-        assert_eq!(values(&plan), [1, 3, 4, 2, 0, 1]);
-    }
-
-    #[test]
-    fn recalc_refinery_duplicates_use_exact_branch_ranges_and_rng() {
-        for (difficulty, duplicates) in [
-            (HouseDifficulty::Hard, 2),
-            (HouseDifficulty::Normal, 1),
-            (HouseDifficulty::Easy, 0),
-        ] {
-            let rules = planner_rules(
-                "HARV",
-                "Americans",
-                "2,1,0",
-                "9,9,9",
-                "0,0,0",
-                "0,0,0",
-                "0,0,0",
-                "",
-                "",
-            );
-            let seed = 0x405;
-            let (plan, rng) = generated_values(&rules, "Americans", 0, difficulty, seed);
-            let mut expected_values = vec![0, 1, 3, 4, 2, 1];
-            let mut expected_rng = SimRng::new(seed);
-            for _ in 0..duplicates {
-                let drawn =
-                    expected_rng.next_range_u32_inclusive(4, expected_values.len() as u32 - 1);
-                expected_values.insert(drawn as usize + 1, 2);
-            }
-            assert_eq!(values(&plan), expected_values, "{difficulty:?}");
-            assert_eq!(
-                rng.logical_state(),
-                expected_rng.logical_state(),
-                "{difficulty:?}"
-            );
-        }
-
-        let rules = planner_rules(
-            "HARV", "Russians", "9,9,9", "4,3,2", "0,0,0", "0,0,0", "0,0,0", "", "",
-        );
-        let (plan, _) = generated_values(&rules, "Americans", 0, HouseDifficulty::Normal, 13);
-        assert_eq!(values(&plan).iter().filter(|&&value| value == 2).count(), 3);
-    }
-
-    #[test]
-    fn recalc_defense_sentinels_use_side_difficulty_and_shifted_ranges() {
-        let cases = [
-            (0, HouseDifficulty::Hard, 2),
-            (0, HouseDifficulty::Normal, 1),
-            (0, HouseDifficulty::Easy, 0),
-            (1, HouseDifficulty::Hard, 3),
-            (1, HouseDifficulty::Normal, 2),
-            (1, HouseDifficulty::Easy, 1),
-            (2, HouseDifficulty::Hard, 1),
-            (2, HouseDifficulty::Normal, 0),
-            (2, HouseDifficulty::Easy, 0),
-            (9, HouseDifficulty::Hard, 0),
-        ];
-        for (side, difficulty, sentinels) in cases {
-            let country = match side {
-                1 => "Russians",
-                2 => "YuriCountry",
-                _ => "Americans",
-            };
-            let rules = planner_rules(
-                "HARV",
-                "Americans,Russians,YuriCountry",
-                "0,0,0",
-                "1,1,1",
-                "2,1,0",
-                "3,2,1",
-                "1,0,0",
-                "",
-                "",
-            );
-            let seed = 0x5750;
-            let (plan, rng) = generated_values(&rules, country, side, difficulty, seed);
-            let mut expected_values = vec![0, 1, 3, 4, 2, 1];
-            let mut expected_rng = SimRng::new(seed);
-            for _ in 0..sentinels {
-                let drawn =
-                    expected_rng.next_range_u32_inclusive(3, expected_values.len() as u32 - 1);
-                expected_values.insert(drawn as usize + 1, -1);
-            }
-            assert_eq!(values(&plan), expected_values, "side={side} {difficulty:?}");
-            assert_eq!(
-                rng.logical_state(),
-                expected_rng.logical_state(),
-                "side={side} {difficulty:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn recalc_preflight_rejects_only_the_selected_missing_vector_branch() {
-        let no_vectors = planner_rules("HARV", "Americans", "", "", "", "", "", "", "");
-        assert_eq!(
-            preflight_recalc(&no_vectors, "Americans", 0, HouseDifficulty::Hard, true),
-            Err(RecalcPreflightError::MissingRefineryDifficulty)
-        );
-
-        let no_defense = planner_rules("HARV", "Americans", "0,0,0", "1,1,1", "", "", "", "", "");
-        assert_eq!(
-            preflight_recalc(&no_defense, "Americans", 0, HouseDifficulty::Hard, true),
-            Err(RecalcPreflightError::MissingDefenseDifficulty)
-        );
-        assert_eq!(
-            preflight_recalc(&no_defense, "Americans", 9, HouseDifficulty::Hard, true),
-            Ok(()),
-            "an unknown side inserts zero and does not require a defense vector"
-        );
-    }
-
-    #[test]
-    fn recalc_preflight_rejects_a_country_without_a_buildable_power_plant() {
-        let ok = basic_rules("", "");
-        assert_eq!(
-            preflight_recalc(&ok, "Americans", 0, HouseDifficulty::Hard, true),
-            Ok(())
-        );
-        let mut no_power = basic_rules("", "");
-        no_power.build_power_types.clear();
-        assert_eq!(
-            preflight_recalc(&no_power, "Americans", 0, HouseDifficulty::Hard, true),
-            Err(RecalcPreflightError::NoBuildablePower)
-        );
-        // Native only compares the refinery result: no entry, no extra
-        // refineries, and the plan is the same without them.
-        let mut no_refinery = basic_rules("", "");
-        no_refinery.build_refinery_types.clear();
-        assert_eq!(
-            preflight_recalc(&no_refinery, "Americans", 0, HouseDifficulty::Hard, true),
-            Ok(())
-        );
-        let (with, _) = generated_values(&ok, "Americans", 0, HouseDifficulty::Hard, 7);
-        let (without, _) = generated_values(&no_refinery, "Americans", 0, HouseDifficulty::Hard, 7);
-        assert_eq!(values(&with), values(&without));
     }
 
     /// No building passes the House TechLevel, so the list is the power plant

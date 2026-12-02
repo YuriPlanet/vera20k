@@ -5,10 +5,12 @@
 use crate::headless_scenario::{SIM_TICK_MS, battle_session, load_session};
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::spy_infiltration::InfiltrationEffect;
+use crate::sim::world::infiltrator_building_action;
 use crate::sim::world::{FrameEffects, SimSoundEvent, TickLane};
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition, LaunchTeam};
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn fresh_fill_silos_credits_reach_a_real_spy_entry() {
     let Some((root, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;
@@ -97,7 +99,16 @@ fn fresh_fill_silos_credits_reach_a_real_spy_entry() {
             })
             .expect("the actual human SPY must be admitted")
             .stable_id();
-        assert!(sim.infiltrator_building_action(spy, target, rules));
+        assert!(infiltrator_building_action(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            spy,
+            target,
+            rules
+        ));
         let control = corpus["fill_silos"]
             .as_array()
             .unwrap()
@@ -142,7 +153,7 @@ fn fresh_fill_silos_credits_reach_a_real_spy_entry() {
                     &commands,
                     SIM_TICK_MS,
                     TickLane::Ordinary,
-                    FrameEffects::default(),
+                    &mut FrameEffects::default(),
                 )
                 .unwrap();
             entries += frame.sound_events.iter().filter(|event| matches!(event,

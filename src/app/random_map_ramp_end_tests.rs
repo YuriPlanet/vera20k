@@ -46,13 +46,12 @@ fn retail_generation_inputs(
     )
     .expect("retail Generate assets");
     let audio = crate::rules::audio_sources::AudioDefinitions::select(&assets);
-    let (_, _, rules) = crate::rules::retail_sources::load_startup_rules(
+    let rules = crate::rules::retail_sources::load_startup_rules(
         &assets,
         std::sync::Arc::clone(audio.sounds()),
         std::sync::Arc::clone(audio.eva()),
     )
-    .expect("retail Generate rules")
-    .into_parts();
+    .expect("retail Generate rules");
     let prepared = prepare_random_map_generation(
         &mut assets,
         options,
@@ -95,6 +94,7 @@ fn introduced_ramp_cells<'a>(
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn generated_connector_uses_native_slope_piece_tileset() {
     // Ordinary .SED lifecycle parameters with a seed selected for actual
     // connector admission, after the dialog reroll. The precondition below
@@ -156,7 +156,7 @@ fn generated_connector_uses_native_slope_piece_tileset() {
 
     let mut before_islands = None;
     let mut introduced_ends = Vec::new();
-    let generated = generate_map_observed(
+    let run = generate_map_observed(
         &options,
         &prepared.settings,
         &prepared.resolved_inputs,
@@ -206,6 +206,7 @@ fn generated_connector_uses_native_slope_piece_tileset() {
             _ => {}
         },
     );
+    let generated = run.map();
     assert!(before_islands.is_some(), "ordinary Regions observation");
     assert!(!introduced_ends.is_empty(), "ordinary Islands observation");
     // Continue through real emit and the existing preview consumer. No map
@@ -281,6 +282,7 @@ fn generated_connector_uses_native_slope_piece_tileset() {
         Some(seed_name),
         None,
         crate::app::match_runtime::session::SessionMode::Skirmish,
+        crate::rules::retail_sources::AiFile::GameFolder,
         false,
         None,
         &mut SilentProgress,
@@ -322,6 +324,7 @@ fn generated_connector_uses_native_slope_piece_tileset() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn generated_raised_ridge_materializes_native_cliff_faces() {
     let options = ordinary_recipe(11, 3);
     let Some((_assets, prepared, _rules)) = retail_generation_inputs(&options) else {
@@ -360,7 +363,7 @@ fn generated_raised_ridge_materializes_native_cliff_faces() {
     }
     let mut ordinary_steps = 0;
     let mut materialized = Vec::new();
-    let generated = generate_map_observed(
+    let run = generate_map_observed(
         &options,
         &prepared.settings,
         &prepared.resolved_inputs,
@@ -406,7 +409,7 @@ fn generated_raised_ridge_materializes_native_cliff_faces() {
         "native type3/4 gate598D6E/598D7B/598D82 runs cliff materialization after connectors; ordinary raised ground must acquire physical CliffSet faces"
     );
     assert!(
-        generated.map_file.cells.iter().any(|cell| {
+        run.map().map_file.cells.iter().any(|cell| {
             materialized.iter().any(|face| {
                 (cell.rx, cell.ry, cell.tile_index, cell.sub_tile, cell.z)
                     == (face.rx, face.ry, face.tile_index, face.sub_tile, face.z)

@@ -5,6 +5,7 @@
 //! shell in a second renderer. It waits for the production main-menu dispatcher
 //! to reach one ordinary steady frame, then records the final swapchain bytes.
 
+use crate::app::shell_route::ShellRoute;
 use crate::util::time::{Duration, Instant};
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
@@ -15,21 +16,44 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 
 use crate::app::AppState;
+use crate::app::PlatformState;
+use crate::app::audio_runtime::AppAudioRuntime;
+use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::main_menu_shell_render::Ra2tsDialogOwner;
-use crate::app::frontend::shell_transition::{MainMenuEntryPresentToken, ShellSlideKind};
+use crate::app::frontend::shell_transition::ShellFrameWave;
+use crate::app::frontend::shell_transition::ShellSlideKind;
+use crate::app::frontend::state::FrontendState;
+use crate::app::input::state::MatchInputState;
+use crate::app::match_audio::MatchAudioState;
+use crate::app::match_diagnostics::MatchDiagnosticsState;
+use crate::app::match_runtime::session::MatchSession;
+use crate::app::match_runtime::sim_host::SimHost;
+use crate::app::match_runtime::state::MatchState;
+use crate::app::persistence::PersistenceState;
+use crate::app::persistence::SaveRepository;
+use crate::app::presentation::state::MatchPresentationState;
+use crate::app::process_assets::ProcessAssets;
+use crate::app::renderer_state::RendererState;
+use crate::app::scenario_catalog::ScenarioCatalog;
+use crate::app::shell_network_setup::NetworkSetupProtocol;
+use crate::app::shell_wol::WolVisit;
+use crate::audio::sfx::SfxPlayer;
+use crate::net::live_commands::LiveCommandSession;
 use crate::render::frame_readback::PendingTextureReadback;
+use crate::render::gpu::GpuContext;
+use crate::skirmish_modes::SkirmishGameMode;
+use crate::ui::campaign_score_shell::CampaignScorePage;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::main_menu_dialogs::options::Category;
 use crate::ui::main_menu_shell::MainMenuMovieBase;
-use crate::ui::shell::static_reveal::Kind1PaintWindow;
+use crate::ui::multiplayer_setup::MultiplayerSetupState;
+use crate::ui::shell::controller::DialogController;
+use crate::ui::skirmish_shell::SkirmishShellState;
+use crate::util::config::GameConfig;
 
-pub(crate) mod fault_files;
-pub(crate) mod loading_host_loss;
-pub(crate) mod loading_runtime;
 mod movies;
 mod score;
 mod skirmish;
-pub(crate) mod startup_host_loss;
 pub(crate) use skirmish::PresentedShell;
 
 pub(crate) const CAPTURE_FLAG: &str = "--shell-capture";
@@ -38,6 +62,9 @@ const CHECKPOINT_MAIN_MENU_0XE2_ENTRY_SEQUENCE: &str = "main-menu-0xe2-entry-seq
 const CHECKPOINT_SKIRMISH_0X102_STEADY: &str = "skirmish-0x102-steady";
 /// VERA's Game Options box, opened over the settled `0x102` by its button.
 const CHECKPOINT_SKIRMISH_0X102_GAME_OPTIONS: &str = "skirmish-0x102-game-options";
+const CHECKPOINT_SKIRMISH_0X102_SETUPS: &str = "skirmish-0x102-setups";
+const CHECKPOINT_SKIRMISH_0X102_SETUPS_BOX: &str = "skirmish-0x102-setups-box";
+const CHECKPOINT_SKIRMISH_0X102_SWITCH_LAYOUT: &str = "skirmish-0x102-switch-layout";
 const CHECKPOINT_MOVIES_0X101_STEADY: &str = "movies-0x101-steady";
 const CHECKPOINT_MAIN_MENU_0XE2_EXIT_CONFIRM: &str = "main-menu-0xe2-exit-confirm";
 const CHECKPOINT_MOVIE_LIST_0X129_STEADY: &str = "movie-list-0x129-steady";
@@ -45,6 +72,10 @@ const CHECKPOINT_MOVIE_LIST_0X129_SELECTED: &str = "movie-list-0x129-selected";
 const CHECKPOINT_MOVIE_LIST_0X129_FULL: &str = "movie-list-0x129-full";
 const CHECKPOINT_MOVIE_LIST_0X129_FULL_DOWN2: &str = "movie-list-0x129-full-down2";
 const CHECKPOINT_MOVIE_LIST_0X129_BACK_FIRST_FRAME: &str = "movie-list-0x129-back-first-frame";
+/// Options' Keyboard page, settled, and with its category list open. Neither
+/// presses a button, so no binding is written.
+const CHECKPOINT_KEYBOARD_0XA3_STEADY: &str = "keyboard-0xa3-steady";
+const CHECKPOINT_KEYBOARD_0XA3_LIST: &str = "keyboard-0xa3-list";
 /// VERA's Mods page (`ui::mods_shell`), settled, with what the run plays
 /// selected. `--mod <folder>` before `--shell-capture` gives the run a mod.
 const CHECKPOINT_MODS_STEADY: &str = "mods-steady";
@@ -94,10 +125,15 @@ const CHECKPOINT_CAMPAIGN_ALL1_OPENING_TICK_PREFIX: &str = "campaign-all1-openin
 const CHECKPOINT_CAMPAIGN_SOV1_OPENING_TICK_PREFIX: &str = "campaign-sov1-opening-tick-";
 const CHECKPOINT_CAMPAIGN_BACK_RETURN: &str = "campaign-back-return";
 const CHECKPOINT_LOAD_SAVED_GAME_0XB7_STEADY: &str = "load-saved-game-0xb7-steady";
+const CHECKPOINT_LOAD_SAVED_GAME_0XB7_BOX: &str = "load-saved-game-0xb7-box";
 const CHECKPOINT_LOAD_SAVED_GAME_0XB7_ENTRY_PREFIX: &str = "load-saved-game-0xb7-entry-tick-";
 const CHECKPOINT_OPTIONS_0XD5_STEADY: &str = "options-0xd5-steady";
 /// A page's column button pressed on the settled `0xD5`: that page showing.
-const OPTIONS_SETTINGS_CHECKPOINTS: [(&str, Category); 6] = [
+const OPTIONS_SETTINGS_CHECKPOINTS: [(&str, Category); 10] = [
+    ("options-0xd5-settings-main", Category::LauncherMain),
+    ("options-0xd5-settings-enhancements", Category::Enhancements),
+    ("options-0xd5-settings-experimental", Category::Experimental),
+    ("options-0xd5-settings-extensions", Category::Extensions),
     ("options-0xd5-settings-display", Category::Display),
     ("options-0xd5-settings-gameplay", Category::Gameplay),
     ("options-0xd5-settings-interface", Category::Interface),
@@ -128,7 +164,7 @@ const OPTIONS_0XD5_HOVER_CHECKPOINTS: [(&str, Category, (i32, i32)); 3] = [
         Category::Interface,
         (160, 250),
     ),
-    ("options-0xd5-hover-music", Category::Audio, (200, 97)),
+    ("options-0xd5-hover-music", Category::Audio, (200, 141)),
 ];
 /// `skirmish-0x102-hover-<control>`: once `0x102` settles the pointer rests
 /// on a control, as in the retail stills `sk-hover-start.png` and
@@ -156,6 +192,8 @@ const CHECKPOINT_SKIRMISH_0X105_ENTRY_PREFIX: &str = "skirmish-0x105-entry-tick-
 const CHECKPOINT_SKIRMISH_0X105_CANCEL_PREFIX: &str = "skirmish-0x105-cancel-tick-";
 const CHECKPOINT_SKIRMISH_0X105_CANCEL_STEADY: &str = "skirmish-0x105-cancel-steady";
 const CHECKPOINT_SKIRMISH_0X105_USE_MAP: &str = "skirmish-0x105-use-map";
+const CHECKPOINT_SKIRMISH_0X105_SEED_BROWSER_BOX: &str = "skirmish-0x105-seed-browser-box";
+const CHECKPOINT_SKIRMISH_0X105_SEED_BROWSER: &str = "skirmish-0x105-seed-browser";
 const CHECKPOINT_SKIRMISH_0X105_SEED_BROWSER_RETURN: &str = "skirmish-0x105-seed-browser-return";
 /// Terrain Type's list open with the pointer below it on Map Size's face; the
 /// status line keeps Terrain Type's help (`ej-list-off.png`).
@@ -181,8 +219,30 @@ const CHECKPOINT_SKIRMISH_AFTER_QUIT: &str = "skirmish-after-quit";
 const CHECKPOINT_SKIRMISH_DEFEAT_SCORE: &str = "skirmish-defeat-score";
 const CHECKPOINT_SKIRMISH_DEFEAT_CONTINUE: &str = "skirmish-defeat-continue";
 const CHECKPOINT_SKIRMISH_DIPLOMACY: &str = "skirmish-diplomacy";
+/// A skirmish's in-game menu dialogs, each opened through the ordinary key
+/// and pointer path from the offline menu B5 and captured settled with the
+/// pointer at rest: B5 itself (Escape), its Options column, the Game
+/// Controls page's Sound (B8), B5's Keyboard (A3) and Abort's confirmation
+/// (B6, without the campaign's Restart).
+const SKIRMISH_IN_GAME_MENU_CHECKPOINTS: [(&str, skirmish::InGameMenuTarget); 5] = [
+    ("skirmish-pause-menu", skirmish::InGameMenuTarget::Menu),
+    (
+        "skirmish-pause-options",
+        skirmish::InGameMenuTarget::Options,
+    ),
+    ("skirmish-pause-sound", skirmish::InGameMenuTarget::Sound),
+    (
+        "skirmish-pause-keyboard",
+        skirmish::InGameMenuTarget::Keyboard,
+    ),
+    (
+        "skirmish-abort-confirm",
+        skirmish::InGameMenuTarget::AbortConfirm,
+    ),
+];
 const CHECKPOINT_SCORE_0X108_STEADY: &str = "score-0x108-steady";
 const CHECKPOINT_CAMPAIGN_SCORE_0X103_STEADY: &str = "campaign-score-0x103-steady";
+const CHECKPOINT_CAMPAIGN_END_0XBC7_STEADY: &str = "campaign-end-0xbc7-steady";
 const CHECKPOINT_CAMPAIGN_SCORE_0X103_ANIMATION_SEQUENCE: &str =
     "campaign-score-0x103-animation-sequence";
 const CHECKPOINT_SCORE_0X108_ENTRY_PREFIX: &str = "score-0x108-entry-tick-";
@@ -220,6 +280,12 @@ pub enum ShellCaptureCheckpoint {
     Skirmish0x102Steady,
     /// VERA's Game Options box over `0x102`.
     Skirmish0x102GameOptions,
+    /// VERA's Setups page, opened through its button.
+    Skirmish0x102Setups,
+    /// The wide page (`--wide-main-menu`) after VERA's Switch Layout.
+    Skirmish0x102SwitchLayout,
+    /// VERA's Setups under its missing-name box, which saves nothing.
+    Skirmish0x102SetupsBox,
     MoviesPage0x101Steady,
     /// Exit Game on `0xE2`: after the teardown slide, the confirmation over
     /// the empty shell backdrop (state 6).
@@ -233,6 +299,10 @@ pub enum ShellCaptureCheckpoint {
     /// Back on the movie list: the first frame after its teardown slide,
     /// which must already be the recreated `0x101`'s entry slide at tick 0.
     MovieList0x129BackFirstFrame,
+    /// Main Menu -> Options -> Keyboard: `0xA3` settled.
+    Keyboard0xA3Steady,
+    /// Then its category list open.
+    Keyboard0xA3List,
     /// Main Menu -> Options -> Mods: VERA's Mods page settled.
     ModsSteady,
     /// The Mods page's restart question, after a row and Use This Mod.
@@ -255,6 +325,7 @@ pub enum ShellCaptureCheckpoint {
     /// The same route's first rendered InGame frame, with simulation frozen
     /// at tick zero. Authored opening triggers (#1308) are not certified.
     CampaignFirstLive(crate::ui::campaign_shell::CampaignSide),
+    CampaignCatalogFirstLive(usize),
     CampaignInitialSaved(crate::ui::campaign_shell::CampaignSide),
     CampaignExplicitFirstLive(&'static str),
     /// First installed campaign, then physical Escape/B5 Abort/B6 Leave and
@@ -272,6 +343,10 @@ pub enum ShellCaptureCheckpoint {
     /// Single Player -> Load Saved Game: `0xB7` settled. Needs a readable
     /// save in the saves directory.
     LoadSavedGame0xB7Steady,
+    /// The same page under a message box, which loads nothing.
+    LoadSavedGame0xB7Box,
+    /// Load a skirmish save after an aborted match and check both sidebar dialogs.
+    LoadSavedGameSidebarButtons,
     /// Its entry slide held at one tick
     /// (`load-saved-game-0xb7-entry-tick-<N>`).
     LoadSavedGame0xB7Entry(u32),
@@ -334,6 +409,10 @@ pub enum ShellCaptureCheckpoint {
     /// Save Map on `0x105` opens the seed browser over it; the browser's
     /// Back uncovers `0x105`, which settles without an entry slide.
     Skirmish0x105SeedBrowserReturn,
+    /// The same route's seed browser, still open.
+    Skirmish0x105SeedBrowser,
+    /// The same browser under its missing-name box, which saves nothing.
+    Skirmish0x105SeedBrowserBox,
     /// Terrain Type's list open on `0x105`, the pointer resting on a row.
     Skirmish0x105ListOpen,
     /// Use Map on `0x105` asks to eject AI players; the answer's dialog
@@ -365,6 +444,9 @@ pub enum ShellCaptureCheckpoint {
     /// The same, then Continue: the new `0x102`, settled.
     SkirmishDefeatContinue,
     SkirmishDiplomacy,
+    /// An in-game menu dialog over a running skirmish
+    /// ([`SKIRMISH_IN_GAME_MENU_CHECKPOINTS`]).
+    SkirmishInGameMenu(skirmish::InGameMenuTarget),
     /// The score dialog `0x108` with the retail comparison game's values,
     /// settled.
     Score0x108Steady,
@@ -380,6 +462,8 @@ pub enum ShellCaptureCheckpoint {
     /// Synthetic, settled rendering of the production campaign victory page
     /// `0x103`; fixture strings do not establish native parity.
     CampaignScore0x103Steady,
+    /// Synthetic, settled rendering of the co-op campaign end `0xBC7`.
+    CampaignEnd0xBC7Steady,
     /// Synthetic production-renderer sequence sampling visible `0x103` art
     /// frames, then exercising Continue close/reopen lifecycle. This is not
     /// native execution or parity evidence.
@@ -388,6 +472,12 @@ pub enum ShellCaptureCheckpoint {
 
 impl ShellCaptureCheckpoint {
     fn parse(value: &str) -> Result<Self> {
+        if let Some(row) = value.strip_prefix("campaign-client-row-") {
+            return Ok(Self::CampaignCatalogFirstLive(
+                row.parse()
+                    .context("campaign client row is a zero-based index")?,
+            ));
+        }
         if let Some((_, target)) = movies::LAN_CHECKPOINTS
             .iter()
             .find(|(name, _)| *name == value)
@@ -594,12 +684,17 @@ impl ShellCaptureCheckpoint {
             CHECKPOINT_MAIN_MENU_0XE2_ENTRY_SEQUENCE => Ok(Self::MainMenu0xE2EntrySequence),
             CHECKPOINT_SKIRMISH_0X102_STEADY => Ok(Self::Skirmish0x102Steady),
             CHECKPOINT_SKIRMISH_0X102_GAME_OPTIONS => Ok(Self::Skirmish0x102GameOptions),
+            CHECKPOINT_SKIRMISH_0X102_SETUPS => Ok(Self::Skirmish0x102Setups),
+            CHECKPOINT_SKIRMISH_0X102_SWITCH_LAYOUT => Ok(Self::Skirmish0x102SwitchLayout),
+            CHECKPOINT_SKIRMISH_0X102_SETUPS_BOX => Ok(Self::Skirmish0x102SetupsBox),
             CHECKPOINT_SKIRMISH_0X6B_STEADY => Ok(Self::Skirmish0x6BSteady),
             CHECKPOINT_SKIRMISH_0X105_STEADY => Ok(Self::Skirmish0x105Steady),
             CHECKPOINT_SKIRMISH_0X105_CANCEL_STEADY => Ok(Self::Skirmish0x105CancelSteady),
             CHECKPOINT_SKIRMISH_0X105_USE_MAP => Ok(Self::Skirmish0x105UseMap),
             CHECKPOINT_SKIRMISH_0X105_LIST_OPEN => Ok(Self::Skirmish0x105ListOpen),
             CHECKPOINT_SKIRMISH_0X105_EJECT_BOX => Ok(Self::Skirmish0x105EjectBox),
+            CHECKPOINT_SKIRMISH_0X105_SEED_BROWSER => Ok(Self::Skirmish0x105SeedBrowser),
+            CHECKPOINT_SKIRMISH_0X105_SEED_BROWSER_BOX => Ok(Self::Skirmish0x105SeedBrowserBox),
             CHECKPOINT_SKIRMISH_0X105_SEED_BROWSER_RETURN => {
                 Ok(Self::Skirmish0x105SeedBrowserReturn)
             }
@@ -619,6 +714,7 @@ impl ShellCaptureCheckpoint {
             CHECKPOINT_SKIRMISH_DIPLOMACY => Ok(Self::SkirmishDiplomacy),
             CHECKPOINT_SCORE_0X108_STEADY => Ok(Self::Score0x108Steady),
             CHECKPOINT_CAMPAIGN_SCORE_0X103_STEADY => Ok(Self::CampaignScore0x103Steady),
+            CHECKPOINT_CAMPAIGN_END_0XBC7_STEADY => Ok(Self::CampaignEnd0xBC7Steady),
             CHECKPOINT_CAMPAIGN_SCORE_0X103_ANIMATION_SEQUENCE => {
                 Ok(Self::CampaignScore0x103AnimationSequence)
             }
@@ -631,6 +727,8 @@ impl ShellCaptureCheckpoint {
             CHECKPOINT_MOVIE_LIST_0X129_FULL => Ok(Self::MovieList0x129Full),
             CHECKPOINT_MOVIE_LIST_0X129_FULL_DOWN2 => Ok(Self::MovieList0x129FullDown2),
             CHECKPOINT_MOVIE_LIST_0X129_BACK_FIRST_FRAME => Ok(Self::MovieList0x129BackFirstFrame),
+            CHECKPOINT_KEYBOARD_0XA3_STEADY => Ok(Self::Keyboard0xA3Steady),
+            CHECKPOINT_KEYBOARD_0XA3_LIST => Ok(Self::Keyboard0xA3List),
             CHECKPOINT_MODS_STEADY => Ok(Self::ModsSteady),
             CHECKPOINT_MODS_RESTART_QUESTION => Ok(Self::ModsRestartQuestion),
             CHECKPOINT_MODS_CHECK_FILES => Ok(Self::ModsCheckFiles),
@@ -767,6 +865,8 @@ impl ShellCaptureCheckpoint {
             )),
             CHECKPOINT_CAMPAIGN_BACK_RETURN => Ok(Self::CampaignBackReturn),
             CHECKPOINT_LOAD_SAVED_GAME_0XB7_STEADY => Ok(Self::LoadSavedGame0xB7Steady),
+            CHECKPOINT_LOAD_SAVED_GAME_0XB7_BOX => Ok(Self::LoadSavedGame0xB7Box),
+            "load-saved-game-sidebar-buttons" => Ok(Self::LoadSavedGameSidebarButtons),
             CHECKPOINT_OPTIONS_0XD5_STEADY => Ok(Self::Options0xD5Steady),
             CHECKPOINT_MAIN_MENU_0XE2_NETWORK_BOUNCE => Ok(Self::MainMenu0xE2NetworkBounce),
             CHECKPOINT_WOL_0X10E_STEADY => Ok(Self::Wol0x10ESteady),
@@ -798,6 +898,12 @@ impl ShellCaptureCheckpoint {
                 {
                     return Ok(Self::Skirmish0x105Hover(index));
                 }
+                if let Some((_, target)) = SKIRMISH_IN_GAME_MENU_CHECKPOINTS
+                    .iter()
+                    .find(|(name, _)| *name == value)
+                {
+                    return Ok(Self::SkirmishInGameMenu(*target));
+                }
                 bail!("unsupported shell-capture checkpoint {value:?}")
             }
         }
@@ -809,6 +915,9 @@ impl ShellCaptureCheckpoint {
             Self::MainMenu0xE2EntrySequence => CHECKPOINT_MAIN_MENU_0XE2_ENTRY_SEQUENCE,
             Self::Skirmish0x102Steady => CHECKPOINT_SKIRMISH_0X102_STEADY,
             Self::Skirmish0x102GameOptions => CHECKPOINT_SKIRMISH_0X102_GAME_OPTIONS,
+            Self::Skirmish0x102Setups => CHECKPOINT_SKIRMISH_0X102_SETUPS,
+            Self::Skirmish0x102SwitchLayout => CHECKPOINT_SKIRMISH_0X102_SWITCH_LAYOUT,
+            Self::Skirmish0x102SetupsBox => CHECKPOINT_SKIRMISH_0X102_SETUPS_BOX,
             Self::MoviesPage0x101Steady => CHECKPOINT_MOVIES_0X101_STEADY,
             Self::MainMenu0xE2ExitConfirm => CHECKPOINT_MAIN_MENU_0XE2_EXIT_CONFIRM,
             Self::MovieList0x129Steady => CHECKPOINT_MOVIE_LIST_0X129_STEADY,
@@ -816,11 +925,14 @@ impl ShellCaptureCheckpoint {
             Self::MovieList0x129Full => CHECKPOINT_MOVIE_LIST_0X129_FULL,
             Self::MovieList0x129FullDown2 => CHECKPOINT_MOVIE_LIST_0X129_FULL_DOWN2,
             Self::MovieList0x129BackFirstFrame => CHECKPOINT_MOVIE_LIST_0X129_BACK_FIRST_FRAME,
+            Self::Keyboard0xA3Steady => CHECKPOINT_KEYBOARD_0XA3_STEADY,
+            Self::Keyboard0xA3List => CHECKPOINT_KEYBOARD_0XA3_LIST,
             Self::ModsSteady => CHECKPOINT_MODS_STEADY,
             Self::ModsRestartQuestion => CHECKPOINT_MODS_RESTART_QUESTION,
             Self::ModsCheckFiles => CHECKPOINT_MODS_CHECK_FILES,
             Self::ModsNewMod => CHECKPOINT_MODS_NEW_MOD,
             Self::Campaign0x94Steady => CHECKPOINT_CAMPAIGN_0X94_STEADY,
+            Self::CampaignCatalogFirstLive(_) => "campaign-client-row",
             Self::Campaign0x94SliderLeft => CHECKPOINT_CAMPAIGN_0X94_SLIDER_LEFT,
             Self::Campaign0x94SliderRight => CHECKPOINT_CAMPAIGN_0X94_SLIDER_RIGHT,
             Self::Campaign0x94SliderHeld => CHECKPOINT_CAMPAIGN_0X94_SLIDER_HELD,
@@ -831,11 +943,17 @@ impl ShellCaptureCheckpoint {
             Self::CampaignLoadingFirst(crate::ui::campaign_shell::CampaignSide::Soviet) => {
                 CHECKPOINT_CAMPAIGN_SOV1_LOADING_FIRST
             }
+            Self::CampaignLoadingFirst(crate::ui::campaign_shell::CampaignSide::BootCamp) => {
+                "campaign-bootcamp-loading-first"
+            }
             Self::CampaignFirstLive(crate::ui::campaign_shell::CampaignSide::Allied) => {
                 CHECKPOINT_CAMPAIGN_ALL1_FIRST_LIVE
             }
             Self::CampaignFirstLive(crate::ui::campaign_shell::CampaignSide::Soviet) => {
                 CHECKPOINT_CAMPAIGN_SOV1_FIRST_LIVE
+            }
+            Self::CampaignFirstLive(crate::ui::campaign_shell::CampaignSide::BootCamp) => {
+                "campaign-bootcamp-first-live"
             }
             Self::CampaignExplicitFirstLive("SOV05UMD.MAP") => "campaign-sov05-first-live-frame",
             Self::CampaignExplicitFirstLive("ALL02UMD.MAP") => "campaign-all02-first-live-frame",
@@ -846,11 +964,17 @@ impl ShellCaptureCheckpoint {
             Self::CampaignInitialSaved(crate::ui::campaign_shell::CampaignSide::Soviet) => {
                 "campaign-sov1-initial-save"
             }
+            Self::CampaignInitialSaved(crate::ui::campaign_shell::CampaignSide::BootCamp) => {
+                "campaign-bootcamp-initial-save"
+            }
             Self::CampaignAbortReturn(crate::ui::campaign_shell::CampaignSide::Allied) => {
                 CHECKPOINT_CAMPAIGN_ALL1_ABORT_RETURN
             }
             Self::CampaignAbortReturn(crate::ui::campaign_shell::CampaignSide::Soviet) => {
                 CHECKPOINT_CAMPAIGN_SOV1_ABORT_RETURN
+            }
+            Self::CampaignAbortReturn(crate::ui::campaign_shell::CampaignSide::BootCamp) => {
+                "campaign-bootcamp-abort-return"
             }
             Self::CampaignRestart(movies::RestartTarget::AbortShown) => {
                 CHECKPOINT_CAMPAIGN_ALL1_ABORT_RESTART_SHOWN
@@ -963,6 +1087,8 @@ impl ShellCaptureCheckpoint {
             }
             Self::CampaignBackReturn => CHECKPOINT_CAMPAIGN_BACK_RETURN,
             Self::LoadSavedGame0xB7Steady => CHECKPOINT_LOAD_SAVED_GAME_0XB7_STEADY,
+            Self::LoadSavedGame0xB7Box => CHECKPOINT_LOAD_SAVED_GAME_0XB7_BOX,
+            Self::LoadSavedGameSidebarButtons => "load-saved-game-sidebar-buttons",
             Self::LoadSavedGame0xB7Entry(_) => "load-saved-game-0xb7-entry",
             Self::Options0xD5Steady => CHECKPOINT_OPTIONS_0XD5_STEADY,
             Self::OptionsSettings(category) => {
@@ -1007,6 +1133,8 @@ impl ShellCaptureCheckpoint {
             Self::Skirmish0x105CancelEntry(_) => "skirmish-0x105-cancel",
             Self::Skirmish0x105CancelSteady => CHECKPOINT_SKIRMISH_0X105_CANCEL_STEADY,
             Self::Skirmish0x105UseMap => CHECKPOINT_SKIRMISH_0X105_USE_MAP,
+            Self::Skirmish0x105SeedBrowser => CHECKPOINT_SKIRMISH_0X105_SEED_BROWSER,
+            Self::Skirmish0x105SeedBrowserBox => CHECKPOINT_SKIRMISH_0X105_SEED_BROWSER_BOX,
             Self::Skirmish0x105SeedBrowserReturn => CHECKPOINT_SKIRMISH_0X105_SEED_BROWSER_RETURN,
             Self::Skirmish0x105ListOpen => CHECKPOINT_SKIRMISH_0X105_LIST_OPEN,
             Self::Skirmish0x105EjectBox => CHECKPOINT_SKIRMISH_0X105_EJECT_BOX,
@@ -1026,8 +1154,14 @@ impl ShellCaptureCheckpoint {
             Self::SkirmishDefeatScore => CHECKPOINT_SKIRMISH_DEFEAT_SCORE,
             Self::SkirmishDefeatContinue => CHECKPOINT_SKIRMISH_DEFEAT_CONTINUE,
             Self::SkirmishDiplomacy => CHECKPOINT_SKIRMISH_DIPLOMACY,
+            Self::SkirmishInGameMenu(target) => SKIRMISH_IN_GAME_MENU_CHECKPOINTS
+                .into_iter()
+                .find(|(_, listed)| *listed == target)
+                .map(|(name, _)| name)
+                .expect("every in-game menu target has a checkpoint name"),
             Self::Score0x108Steady => CHECKPOINT_SCORE_0X108_STEADY,
             Self::CampaignScore0x103Steady => CHECKPOINT_CAMPAIGN_SCORE_0X103_STEADY,
+            Self::CampaignEnd0xBC7Steady => CHECKPOINT_CAMPAIGN_END_0XBC7_STEADY,
             Self::CampaignScore0x103AnimationSequence => {
                 CHECKPOINT_CAMPAIGN_SCORE_0X103_ANIMATION_SEQUENCE
             }
@@ -1047,6 +1181,8 @@ impl ShellCaptureCheckpoint {
             Self::MovieList0x129Full => movies::MoviesTarget::FullList { down_presses: 0 },
             Self::MovieList0x129FullDown2 => movies::MoviesTarget::FullList { down_presses: 2 },
             Self::MovieList0x129BackFirstFrame => movies::MoviesTarget::ListBackFirstFrame,
+            Self::Keyboard0xA3Steady => movies::MoviesTarget::Keyboard0xA3 { list: false },
+            Self::Keyboard0xA3List => movies::MoviesTarget::Keyboard0xA3 { list: true },
             Self::ModsSteady => movies::MoviesTarget::Mods {
                 press: movies::ModsPress::Nothing,
             },
@@ -1088,6 +1224,7 @@ impl ShellCaptureCheckpoint {
                 side,
                 target: movies::CampaignStartTarget::LoadingFirst,
             },
+            Self::CampaignCatalogFirstLive(row) => movies::MoviesTarget::CatalogFirstLive(row),
             Self::CampaignFirstLive(side) => movies::MoviesTarget::CampaignStart {
                 side,
                 target: movies::CampaignStartTarget::FirstLive,
@@ -1125,11 +1262,25 @@ impl ShellCaptureCheckpoint {
                 target: movies::CampaignStartTarget::Opening(target),
             },
             Self::CampaignBackReturn => movies::MoviesTarget::CampaignBack,
-            Self::LoadSavedGame0xB7Steady => {
-                movies::MoviesTarget::LoadSavedGame0xB7 { entry_tick: None }
-            }
+            Self::LoadSavedGame0xB7Steady => movies::MoviesTarget::LoadSavedGame0xB7 {
+                entry_tick: None,
+                check_sidebar: false,
+                browser_box: false,
+            },
+            Self::LoadSavedGame0xB7Box => movies::MoviesTarget::LoadSavedGame0xB7 {
+                entry_tick: None,
+                check_sidebar: false,
+                browser_box: true,
+            },
             Self::LoadSavedGame0xB7Entry(tick) => movies::MoviesTarget::LoadSavedGame0xB7 {
                 entry_tick: Some(tick),
+                check_sidebar: false,
+                browser_box: false,
+            },
+            Self::LoadSavedGameSidebarButtons => movies::MoviesTarget::LoadSavedGame0xB7 {
+                entry_tick: None,
+                check_sidebar: true,
+                browser_box: false,
             },
             Self::MainMenu0xE2NetworkBounce => movies::MoviesTarget::NetworkBounce,
             Self::Wol0x10ESteady => movies::MoviesTarget::WolWelcome {
@@ -1167,7 +1318,7 @@ impl ShellCaptureCheckpoint {
             Self::Options0xD5Steady => movies::MoviesTarget::Options0xD5 {
                 entry_tick: None,
                 hover: None,
-                category: Category::Display,
+                category: Category::LauncherMain,
             },
             Self::OptionsSettings(category) => movies::MoviesTarget::Options0xD5 {
                 entry_tick: None,
@@ -1177,7 +1328,7 @@ impl ShellCaptureCheckpoint {
             Self::Options0xD5Entry(tick) => movies::MoviesTarget::Options0xD5 {
                 entry_tick: Some(tick),
                 hover: None,
-                category: Category::Display,
+                category: Category::LauncherMain,
             },
             Self::Options0xD5Hover(index) => {
                 let (_, category, point) = OPTIONS_0XD5_HOVER_CHECKPOINTS[index];
@@ -1217,6 +1368,17 @@ pub struct ShellCaptureRequest {
     /// `--language <tag>`: VERA's interface language, such as `zh-CN` or the
     /// pseudo-language `qps-ploc`; English otherwise, whatever the system's.
     language: Option<String>,
+    /// `--wide-main-menu`: `[VERA] WideMainMenu=yes`, which a capture cannot
+    /// read from VERA.INI. Off otherwise.
+    wide_main_menu: bool,
+    /// `--skirmish-panel-map`: `[VERA] SkirmishPanelMap=yes`, likewise.
+    skirmish_panel_map: bool,
+    /// `--player-country`: the player's in a Start Game route, by its index,
+    /// instead of the side's.
+    player_country: Option<u16>,
+    /// `--score-side` (also the player's in a skirmish's in-game menu),
+    /// `--score-rows`, `--score-hold-tick` and `--score-emblem`.
+    score_fixture: score::ScoreFixture,
 }
 
 /// Nonsecret username and match inputs for an ordinary online UI run.
@@ -1235,68 +1397,12 @@ pub(crate) struct LiveOnlineConfig {
     pub simple_input: bool,
     pub latency: bool,
     pub mass_input: bool,
-    /// Public coordinator nonce; only diagnostic Observe input waits for ACK.
-    pub network_checkpoint: Option<String>,
-    /// Public nonce for the later exit/HTTPS-retry/reentry acceptance only.
-    pub exit_checkpoint: Option<String>,
-    /// External owned kill during first loading, followed by a normal two-player rematch.
-    pub loading_host_loss: Option<String>,
-    /// External owned kill after ordinary100, before the original host installs live gameplay.
-    pub startup_host_loss: Option<String>,
     /// Each round queues through the lobby's Quick Match; the matchbot sets
     /// the match up and the configured host must be its host.
     pub quick_match: bool,
-    pub loading_output: Option<PathBuf>,
-    pub loading_cancel: Option<LoadingCancelConfig>,
-    pub observe_loading: bool,
     pub profile_check: bool,
-    pub exit_prefix_output: Option<PathBuf>,
-    /// Nonsecret real-command/checksum prefix, written before external faults.
+    /// Nonsecret real-command/checksum prefix, written before the peer is killed.
     pub failure_prefix_output: Option<PathBuf>,
-}
-
-/// Diagnostic intent only; cancellation still runs the real service owner.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LoadingCancelKind {
-    Https,
-    Departure,
-}
-impl LoadingCancelKind {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Https => "https",
-            Self::Departure => "departure",
-        }
-    }
-}
-#[derive(Debug, Clone)]
-pub(crate) struct LoadingCancelConfig {
-    pub checkpoint_id: String,
-    pub kind: LoadingCancelKind,
-    pub output: PathBuf,
-}
-
-/// The victim is terminated externally by the owned-process runner. This
-/// chooses only the capture checkpoint; the LAN service retains its real lease.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LanSetupCrash {
-    Host,
-    Guest,
-    MapHost,
-}
-
-impl LanSetupCrash {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Host => "host",
-            Self::Guest => "guest",
-            Self::MapHost => "map-host",
-        }
-    }
-
-    pub(crate) fn host(self) -> bool {
-        matches!(self, Self::Host | Self::MapHost)
-    }
 }
 
 /// Only socket routing differs between these diagnostic modes. Production
@@ -1328,10 +1434,13 @@ pub(crate) struct LiveLanConfig {
     pub transport: LiveLanTransport,
     /// Host-only logical catalog name; RandMap.Sed drives the normal generator.
     pub map: Option<String>,
-    /// Optional real pre-GO process-loss checkpoint. It never changes a timer.
-    pub setup_crash: Option<LanSetupCrash>,
+    /// Diagnostic only: repeat one accepted seed across fresh/rematch worlds.
+    /// Also fixes roster choices and omits the unrelated spectator exercise.
+    pub isolation_seed: Option<u32>,
+    /// Host-only history fixture for round one; round two uses `map`.
+    pub prior_map: Option<String>,
     pub profile_check: bool,
-    /// Written before an external LAN proxy/process fault; contains no secrets.
+    /// Written before `lan-fault-proxy` damages a checksum; contains no secrets.
     pub failure_prefix_output: Option<PathBuf>,
 }
 
@@ -1345,10 +1454,12 @@ impl ShellCaptureRequest {
                     && !matches!(
                         target,
                         movies::WolTarget::ModernLobby
+                            | movies::WolTarget::ModernLobbySummary { .. }
                             | movies::WolTarget::ModernCreate
                             | movies::WolTarget::ModernPlayerCard
                             | movies::WolTarget::ModernChangeCountry
                             | movies::WolTarget::ModernRoomOptions
+                            | movies::WolTarget::LobbyVisit
                             | movies::WolTarget::ModernTeams
                             | movies::WolTarget::ModernSpectators
                             | movies::WolTarget::ModernOptions
@@ -1360,12 +1471,15 @@ impl ShellCaptureRequest {
                 provider: crate::app::shell_wol::WolProvider::Unavailable,
                 ..
             }) => true,
-            Some(movies::MoviesTarget::Lan(target)) => !target.live(),
+            Some(movies::MoviesTarget::Lan(target)) => {
+                !target.live() && !target.modern()
+            }
             _ => false,
         }
     }
 
-    /// Select only the diagnostic visit; never change the saved profile.
+    /// The provider this capture's WOL visit opens with (`prepare_state`);
+    /// none opens it online.
     pub(crate) fn wol_welcome_provider(&self) -> Option<crate::app::shell_wol::WolProvider> {
         match self.checkpoint.movies_target() {
             Some(movies::MoviesTarget::WolWelcome { provider, .. }) => Some(provider),
@@ -1413,13 +1527,6 @@ impl ShellCaptureRequest {
     }
 }
 
-fn public_coordinator_nonce(value: &str) -> bool {
-    value.len() == 32
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
 /// Parse the normal/capture launch boundary without changing ordinary no-arg
 /// startup. Capture mode is deliberately strict so a misspelled automation
 /// command cannot open an interactive window.
@@ -1449,7 +1556,8 @@ where
     let mut lan_bind = None;
     let mut lan_peer = None;
     let mut lan_map = None;
-    let mut lan_setup_crash = None;
+    let mut lan_isolation_seed = None;
+    let mut lan_prior_map = None;
     let mut online_account = None;
     let mut online_host = None;
     let mut online_map = None;
@@ -1462,15 +1570,13 @@ where
     let mut online_quick_match = false;
     let mut online_latency = false;
     let mut online_mass = false;
-    let mut online_network_checkpoint = None;
-    let mut online_exit_checkpoint = None;
-    let mut online_loading_host_loss = None;
-    let mut online_startup_host_loss = None;
-    let mut online_loading_cancel = None;
-    let mut online_loading_cancel_checkpoint = None;
-    let mut observe_loading = false;
     let mut profile_check = false;
     let mut language = None;
+    let mut wide_main_menu = false;
+    let mut skirmish_panel_map = false;
+    let mut player_country = None;
+    let (mut score_side, mut score_rows) = (None, None);
+    let (mut score_hold_tick, mut score_emblem) = (None, None);
 
     while let Some(flag) = args.next() {
         let flag = flag
@@ -1550,15 +1656,19 @@ where
                 next_utf8(&mut args, "value after --lan-map")?,
                 "--lan-map",
             )?,
-            "--lan-setup-crash" => {
-                let victim = match next_utf8(&mut args, "value after --lan-setup-crash")?.as_str() {
-                    "host" => LanSetupCrash::Host,
-                    "guest" => LanSetupCrash::Guest,
-                    "map-host" => LanSetupCrash::MapHost,
-                    _ => bail!("--lan-setup-crash requires host, guest or map-host"),
-                };
-                set_once(&mut lan_setup_crash, victim, "--lan-setup-crash")?;
-            }
+            "--lan-isolation-seed" => set_once(
+                &mut lan_isolation_seed,
+                parse_u32(
+                    next_utf8(&mut args, "value after --lan-isolation-seed")?,
+                    "--lan-isolation-seed",
+                )?,
+                "--lan-isolation-seed",
+            )?,
+            "--lan-prior-map" => set_once(
+                &mut lan_prior_map,
+                next_utf8(&mut args, "value after --lan-prior-map")?,
+                "--lan-prior-map",
+            )?,
             "--online-account" => set_once(
                 &mut online_account,
                 next_utf8(&mut args, "value after --online-account")?,
@@ -1621,39 +1731,6 @@ where
                 ensure!(!online_mass, "duplicate --online-mass-input");
                 online_mass = true;
             }
-            "--online-network-checkpoint" => set_once(
-                &mut online_network_checkpoint,
-                next_utf8(&mut args, "value after --online-network-checkpoint")?,
-                "--online-network-checkpoint",
-            )?,
-            "--online-loading-host-loss" => set_once(
-                &mut online_loading_host_loss,
-                next_utf8(&mut args, "value after --online-loading-host-loss")?,
-                "--online-loading-host-loss",
-            )?,
-            "--online-startup-host-loss" => set_once(
-                &mut online_startup_host_loss,
-                next_utf8(&mut args, "value after --online-startup-host-loss")?,
-                "--online-startup-host-loss",
-            )?,
-            "--online-loading-cancel" => {
-                let kind =
-                    match next_utf8(&mut args, "value after --online-loading-cancel")?.as_str() {
-                        "https" => LoadingCancelKind::Https,
-                        "departure" => LoadingCancelKind::Departure,
-                        _ => bail!("--online-loading-cancel requires https or departure"),
-                    };
-                set_once(&mut online_loading_cancel, kind, "--online-loading-cancel")?;
-            }
-            "--online-loading-cancel-checkpoint" => set_once(
-                &mut online_loading_cancel_checkpoint,
-                next_utf8(&mut args, "value after --online-loading-cancel-checkpoint")?,
-                "--online-loading-cancel-checkpoint",
-            )?,
-            "--online-observe-loading" => {
-                ensure!(!observe_loading, "duplicate --online-observe-loading");
-                observe_loading = true;
-            }
             "--network-profile-check" => {
                 ensure!(!profile_check, "duplicate --network-profile-check");
                 profile_check = true;
@@ -1663,11 +1740,30 @@ where
                 next_utf8(&mut args, "value after --language")?,
                 "--language",
             )?,
-            "--online-exit-checkpoint" => set_once(
-                &mut online_exit_checkpoint,
-                next_utf8(&mut args, "value after --online-exit-checkpoint")?,
-                "--online-exit-checkpoint",
-            )?,
+            "--wide-main-menu" => {
+                ensure!(!wide_main_menu, "duplicate --wide-main-menu");
+                wide_main_menu = true;
+            }
+            "--skirmish-panel-map" => {
+                ensure!(!skirmish_panel_map, "duplicate --skirmish-panel-map");
+                skirmish_panel_map = true;
+            }
+            "--player-country" => {
+                let value = next_utf8(&mut args, "value after --player-country")?;
+                let country = parse_u32(value, "--player-country")?;
+                ensure!(country < 10, "--player-country takes 0 to 9");
+                set_once(&mut player_country, country as u16, "--player-country")?;
+            }
+            "--score-side" | "--score-rows" | "--score-hold-tick" | "--score-emblem" => {
+                let value = parse_u32(next_utf8(&mut args, "value after a score option")?, &flag)?;
+                let slot = match flag.as_str() {
+                    "--score-side" => &mut score_side,
+                    "--score-rows" => &mut score_rows,
+                    "--score-hold-tick" => &mut score_hold_tick,
+                    _ => &mut score_emblem,
+                };
+                set_once(slot, value, &flag)?;
+            }
             "--online-latency" => {
                 ensure!(!online_latency, "duplicate --online-latency");
                 online_latency = true;
@@ -1680,6 +1776,8 @@ where
                 ensure!(!online_quick_match, "duplicate --online-quick-match");
                 online_quick_match = true;
             }
+            // Startup has read it (`util::ra2_launch::configure`).
+            "-ra2" => {}
             _ => bail!("unknown shell-capture option {flag:?}"),
         }
     }
@@ -1692,11 +1790,94 @@ where
 
     // The settled main menu also captures in any larger window, to compare
     // its scaled drawing, with the pointer resting at the window's centre.
-    // So does VERA's game room with teams, which spreads over a wider window.
-    let scaled = (checkpoint == ShellCaptureCheckpoint::MainMenu0xE2Steady
+    // VERA's room, Create Game form, and WOL options also follow the window scale,
+    // and so do Single Player (as the campaign page's Back returns to it),
+    // Campaign, Load Saved Game, Keyboard, Mods, the LAN lobby, VERA's LAN
+    // host room with its map pages,
+    // Movies & Credits with its movie list, Options' pages and the offline
+    // Skirmish page with its two VERA dialogs, Choose Map and Create Random
+    // Map, the score pages, and a skirmish's loading screen and in-game menu
+    // dialogs.
+    let scaled = (matches!(
+        checkpoint,
+        ShellCaptureCheckpoint::MainMenu0xE2Steady
+            | ShellCaptureCheckpoint::Skirmish0x102Steady
+            | ShellCaptureCheckpoint::Skirmish0x102GameOptions
+            | ShellCaptureCheckpoint::Skirmish0x102Setups
+            | ShellCaptureCheckpoint::Skirmish0x102SwitchLayout
+            | ShellCaptureCheckpoint::Skirmish0x102SetupsBox
+            | ShellCaptureCheckpoint::Skirmish0x102Entry(_)
+            | ShellCaptureCheckpoint::Skirmish0x102ChooseMapReturn
+            | ShellCaptureCheckpoint::Skirmish0x6BSteady
+            | ShellCaptureCheckpoint::Skirmish0x6BEntry(_)
+            | ShellCaptureCheckpoint::Skirmish0x6BEjectBox
+            | ShellCaptureCheckpoint::Skirmish0x105Steady
+            | ShellCaptureCheckpoint::Skirmish0x105Entry(_)
+            | ShellCaptureCheckpoint::Skirmish0x105SeedBrowser
+            | ShellCaptureCheckpoint::Skirmish0x105SeedBrowserBox
+            | ShellCaptureCheckpoint::Skirmish0x105SeedBrowserReturn
+            | ShellCaptureCheckpoint::Score0x108Steady
+            | ShellCaptureCheckpoint::Score0x108Entry(_)
+            | ShellCaptureCheckpoint::Score0x108HoverContinue
+            | ShellCaptureCheckpoint::Score0x108SlideOut(_)
+            | ShellCaptureCheckpoint::CampaignScore0x103Steady
+            | ShellCaptureCheckpoint::CampaignEnd0xBC7Steady
+            | ShellCaptureCheckpoint::SkirmishDiplomacy
+            | ShellCaptureCheckpoint::SkirmishInGameMenu(_)
+            | ShellCaptureCheckpoint::SkirmishLoadingFirstFrame
+    )
         || matches!(
             checkpoint.movies_target(),
-            Some(movies::MoviesTarget::Wol(movies::WolTarget::ModernTeams))
+            Some(
+                movies::MoviesTarget::Options0xD5 { hover: None, .. }
+                    | movies::MoviesTarget::CampaignBack
+                    | movies::MoviesTarget::Campaign0x94 {
+                        hold_over: None,
+                        ..
+                    }
+                    | movies::MoviesTarget::LoadSavedGame0xB7 {
+                        check_sidebar: false,
+                        ..
+                    }
+                    | movies::MoviesTarget::Keyboard0xA3 { .. }
+                    | movies::MoviesTarget::Mods { .. }
+                    | movies::MoviesTarget::Lan(
+                        movies::LanTarget::Lobby
+                            | movies::LanTarget::Chat
+                            | movies::LanTarget::JoinDenied
+                            | movies::LanTarget::ModernCreate
+                            | movies::LanTarget::ModernHost
+                            | movies::LanTarget::ModernChooseMap
+                            | movies::LanTarget::ModernRandomMap
+                            | movies::LanTarget::ModernSeedBrowser
+                            | movies::LanTarget::CoopResult
+                            | movies::LanTarget::CoopHostGo
+                            | movies::LanTarget::HostObserverGo,
+                    )
+                    | movies::MoviesTarget::Page0x101
+                    | movies::MoviesTarget::List0x129
+                    | movies::MoviesTarget::List0x129Selected
+                    | movies::MoviesTarget::FullList { .. }
+            )
+        )
+        || matches!(
+            checkpoint.movies_target(),
+            Some(movies::MoviesTarget::Wol(
+                movies::WolTarget::ModernCreate
+                    | movies::WolTarget::ModernLoginPage
+                    | movies::WolTarget::ModernLogin
+                    | movies::WolTarget::ModernCreateAccount
+                    | movies::WolTarget::ModernMessage
+                    | movies::WolTarget::ModernLobby
+                    | movies::WolTarget::ModernPlayerCard
+                    | movies::WolTarget::ModernChangeCountry
+                    | movies::WolTarget::ModernQuickMatch
+                    | movies::WolTarget::ModernTeams
+                    | movies::WolTarget::ModernLobbySummary { .. }
+                    | movies::WolTarget::ModernOptions
+                    | movies::WolTarget::ModernOptionsTranslation
+                    | movies::WolTarget::ModernOptionsTranslationList
+            ))
         ))
         && (width, height) != (EXPECTED_WIDTH, EXPECTED_HEIGHT)
         && width >= 640
@@ -1705,7 +1886,7 @@ where
         (width == EXPECTED_WIDTH && height == EXPECTED_HEIGHT)
             || (online_latency && width == 640 && height == 480)
             || scaled,
-        "checkpoint {} requires exactly {EXPECTED_WIDTH}x{EXPECTED_HEIGHT} (640x480 also allowed for --online-latency, a larger window for the main menu and VERA's room), got {width}x{height}",
+        "checkpoint {} requires exactly {EXPECTED_WIDTH}x{EXPECTED_HEIGHT} (other supported dimensions depend on the checkpoint), got {width}x{height}",
         checkpoint.as_str()
     );
     let neutral = if scaled {
@@ -1736,8 +1917,8 @@ where
             "--lan-production-broadcast requires a normal LAN live host or guest checkpoint"
         );
         ensure!(
-            lan_bind.is_none() && lan_peer.is_none() && lan_setup_crash.is_none(),
-            "--lan-production-broadcast cannot override sockets or combine with a fault checkpoint"
+            lan_bind.is_none() && lan_peer.is_none(),
+            "--lan-production-broadcast cannot override sockets"
         );
     }
     if profile_check {
@@ -1747,13 +1928,8 @@ where
                 ShellCaptureCheckpoint::Lan(
                     movies::LanTarget::OnlineHost | movies::LanTarget::LiveHost
                 )
-            ) && lan_setup_crash.is_none()
-                && online_loading_host_loss.is_none()
-                && online_startup_host_loss.is_none()
-                && online_network_checkpoint.is_none()
-                && online_exit_checkpoint.is_none()
-                && online_loading_cancel.is_none(),
-            "profile check requires a normal host checkpoint without another fault"
+            ),
+            "profile check requires a normal host checkpoint"
         );
         ensure!(
             if online {
@@ -1788,14 +1964,7 @@ where
                     && !online_simple
                     && !online_latency
                     && !online_mass
-                    && !online_quick_match
-                    && !observe_loading
-                    && online_network_checkpoint.is_none()
-                    && online_exit_checkpoint.is_none()
-                    && online_loading_host_loss.is_none()
-                    && online_startup_host_loss.is_none()
-                    && online_loading_cancel.is_none()
-                    && online_loading_cancel_checkpoint.is_none()),
+                    && !online_quick_match),
             "online watch capture requires --online-host and no other online option; the host's match sets everything else"
         );
         let host = online_host.unwrap_or_else(|| account.clone());
@@ -1843,12 +2012,7 @@ where
                     && online_mode_id.is_none()
                     && !online_mass
                     && !online_latency
-                    && !profile_check
-                    && online_network_checkpoint.is_none()
-                    && online_exit_checkpoint.is_none()
-                    && online_loading_host_loss.is_none()
-                    && online_startup_host_loss.is_none()
-                    && online_loading_cancel.is_none()),
+                    && !profile_check),
             "online co-op capture requires two players and no map, start, AI, mode or other diagnostic option; the campaign picks its maps"
         );
         ensure!(
@@ -1857,12 +2021,7 @@ where
                     && !online_failure
                     && !online_mass
                     && online_ai.is_none()
-                    && !profile_check
-                    && online_network_checkpoint.is_none()
-                    && online_exit_checkpoint.is_none()
-                    && online_loading_host_loss.is_none()
-                    && online_startup_host_loss.is_none()
-                    && online_loading_cancel.is_none()),
+                    && !profile_check),
             "--online-latency requires a normal online pair without another diagnostic mode"
         );
         let frames = online_frames.unwrap_or(if online_latency {
@@ -1892,69 +2051,10 @@ where
                     && online_ai.is_some()
                     && frames >= 600
                     && !online_mass
-                    && !profile_check
-                    && online_network_checkpoint.is_none()
-                    && online_exit_checkpoint.is_none()
-                    && online_loading_host_loss.is_none()
-                    && online_startup_host_loss.is_none()
-                    && online_loading_cancel.is_none()
-                    && online_loading_cancel_checkpoint.is_none(),
-                "AI/mode capture requires one online host, explicit AI, at least600 frames and no separate fault/profile/mass case"
+                    && !profile_check,
+                "AI/mode capture requires one online host, explicit AI, at least600 frames and no separate profile/mass case"
             );
         }
-        ensure!(
-            online_network_checkpoint.as_ref().is_none_or(|nonce| {
-                !online_failure
-                    && players == 2
-                    && online_simple
-                    && !online_mass
-                    && frames >= 600
-                    && public_coordinator_nonce(nonce)
-            }),
-            "network checkpoint requires a normal simple online pair, at least600 frames and a32-digit lowercase hex nonce"
-        );
-        ensure!(
-            online_exit_checkpoint.as_ref().is_none_or(|nonce| {
-                !online_failure
-                    && online_network_checkpoint.is_none()
-                    && players == 2
-                    && online_simple
-                    && !online_mass
-                    && public_coordinator_nonce(nonce)
-            }),
-            "exit checkpoint requires a normal simple online pair and a32-digit lowercase hex nonce; other external faults are separate runs"
-        );
-        ensure!(
-            online_loading_host_loss.as_ref().is_none_or(|nonce| {
-                !online_failure
-                    && online_network_checkpoint.is_none()
-                    && online_exit_checkpoint.is_none()
-                    && online_startup_host_loss.is_none()
-                    && online_map.is_none()
-                    && online_start.is_none()
-                    && players == 3
-                    && online_simple
-                    && !online_mass
-                    && frames >= 1024
-                    && public_coordinator_nonce(nonce)
-            }),
-            "loading host loss requires a normal simple three-player online match, at least1024 frames and a32-digit lowercase hex nonce; map/start overrides and other faults are separate runs"
-        );
-        ensure!(
-            online_startup_host_loss.as_ref().is_none_or(|nonce| {
-                !online_failure
-                    && online_loading_host_loss.is_none()
-                    && online_network_checkpoint.is_none()
-                    && online_exit_checkpoint.is_none()
-                    && online_map.is_none()
-                    && online_start.is_none()
-                    && players == 3
-                    && online_simple
-                    && !online_mass
-                    && public_coordinator_nonce(nonce)
-            }),
-            "startup host loss requires a normal simple three-player online match and a32-digit lowercase hex nonce; loading/map/start and other faults are separate runs"
-        );
         ensure!(
             players <= 2 || online_simple || online_mass,
             "more than two players requires --online-simple-input or --online-mass-input"
@@ -1969,12 +2069,7 @@ where
                     && !online_failure
                     && !online_latency
                     && !online_mass
-                    && !profile_check
-                    && online_network_checkpoint.is_none()
-                    && online_exit_checkpoint.is_none()
-                    && online_loading_host_loss.is_none()
-                    && online_startup_host_loss.is_none()
-                    && online_loading_cancel.is_none()),
+                    && !profile_check),
             "--online-quick-match requires a normal online pair; the matchbot sets the match up"
         );
         ensure!(
@@ -1984,49 +2079,6 @@ where
                 || players <= 8,
             "random maps support two to eight players"
         );
-        ensure!(
-            online_loading_cancel.is_some() == online_loading_cancel_checkpoint.is_some(),
-            "loading cancellation requires both kind and checkpoint nonce"
-        );
-        if let Some(nonce) = online_loading_cancel_checkpoint.as_deref() {
-            ensure!(
-                public_coordinator_nonce(nonce)
-                    && players == 2
-                    && online_simple
-                    && !online_mass
-                    && !online_failure
-                    && online_loading_host_loss.is_none()
-                    && online_startup_host_loss.is_none()
-                    && online_network_checkpoint.is_none()
-                    && online_exit_checkpoint.is_none()
-                    && online_map.is_none()
-                    && online_start.is_none()
-                    && !profile_check,
-                "loading cancellation requires a normal simple online pair and32 lowercase hex nonce without another fault/map/start"
-            );
-            for kind in ["ready", "control", "returned"] {
-                ensure!(
-                    !loading_runtime::sidecar(&output_dir, kind).try_exists()?,
-                    "loading cancellation output already exists"
-                );
-            }
-        }
-        if online_loading_host_loss.is_some() {
-            for kind in ["ready", "complete", "killed", "prefix", "removed"] {
-                ensure!(
-                    !loading_host_loss::sidecar(&output_dir, kind).try_exists()?,
-                    "loading fault output already exists"
-                );
-            }
-        }
-        if online_startup_host_loss.is_some() {
-            for kind in ["ready", "install", "prefix", "killed", "failure", "ack"] {
-                ensure!(
-                    !startup_host_loss::sidecar(&output_dir, kind).try_exists()?,
-                    "startup fault output already exists"
-                );
-            }
-        }
         Some(LiveOnlineConfig {
             account,
             host,
@@ -2043,7 +2095,7 @@ where
                 || online_ai.is_some(),
             latency: online_latency,
             mass_input: online_mass,
-            failure_prefix_output: if online_failure || online_network_checkpoint.is_some() {
+            failure_prefix_output: if online_failure {
                 let mut path = output_dir.as_os_str().to_owned();
                 path.push(".prefix.json");
                 let path = PathBuf::from(path);
@@ -2052,31 +2104,7 @@ where
             } else {
                 None
             },
-            network_checkpoint: online_network_checkpoint,
-            exit_prefix_output: if online_exit_checkpoint.is_some() {
-                let mut path = output_dir.as_os_str().to_owned();
-                path.push(".exit.json");
-                let path = PathBuf::from(path);
-                ensure!(!path.exists(), "exit checkpoint output already exists");
-                Some(path)
-            } else {
-                None
-            },
-            loading_cancel: online_loading_cancel.map(|kind| LoadingCancelConfig {
-                checkpoint_id: online_loading_cancel_checkpoint
-                    .expect("validated loading cancel nonce"),
-                kind,
-                output: output_dir.clone(),
-            }),
-            observe_loading,
             profile_check,
-            exit_checkpoint: online_exit_checkpoint,
-            loading_output: online_loading_host_loss
-                .as_ref()
-                .or(online_startup_host_loss.as_ref())
-                .map(|_| output_dir.clone()),
-            loading_host_loss: online_loading_host_loss,
-            startup_host_loss: online_startup_host_loss,
             quick_match: online_quick_match,
         })
     } else {
@@ -2092,13 +2120,6 @@ where
                 && !online_simple
                 && !online_latency
                 && !online_mass
-                && online_network_checkpoint.is_none()
-                && online_exit_checkpoint.is_none()
-                && online_loading_host_loss.is_none()
-                && online_startup_host_loss.is_none()
-                && online_loading_cancel.is_none()
-                && online_loading_cancel_checkpoint.is_none()
-                && !observe_loading
                 && !online_quick_match,
             "online options require an online live checkpoint"
         );
@@ -2142,32 +2163,30 @@ where
             crate::map::source::validate_network_map_name(file)?;
         }
         ensure!(
-            lan_setup_crash.is_none()
+            lan_isolation_seed.is_none()
                 || matches!(
                     checkpoint,
                     ShellCaptureCheckpoint::Lan(
                         movies::LanTarget::LiveHost | movies::LanTarget::LiveGuest
                     )
                 ),
-            "--lan-setup-crash requires a normal LAN live host or guest checkpoint"
+            "--lan-isolation-seed requires a normal live LAN host or guest"
         );
-        ensure!(
-            match lan_setup_crash {
-                Some(LanSetupCrash::MapHost) => match checkpoint {
-                    ShellCaptureCheckpoint::Lan(movies::LanTarget::LiveHost) => lan_map
-                        .as_deref()
-                        .is_some_and(|map| !crate::map::rmg::is_seed_selection(map)),
-                    ShellCaptureCheckpoint::Lan(movies::LanTarget::LiveGuest) => lan_map.is_none(),
-                    _ => false,
-                },
-                Some(_) => lan_map.is_none(),
-                None => true,
-            },
-            "map-host requires an authored host map; resident host/guest crash uses the resident map"
-        );
-        let failure_prefix_output = if lan_setup_crash.is_some()
-            || matches!(checkpoint, ShellCaptureCheckpoint::Lan(target) if target.desync_failure())
-        {
+        if let Some(file) = lan_prior_map.as_deref() {
+            ensure!(
+                lan_isolation_seed.is_some()
+                    && matches!(
+                        checkpoint,
+                        ShellCaptureCheckpoint::Lan(movies::LanTarget::LiveHost)
+                    ),
+                "--lan-prior-map requires a live LAN host with --lan-isolation-seed"
+            );
+            crate::map::source::validate_network_map_name(file)?;
+        }
+        let failure_prefix_output = if matches!(
+            checkpoint,
+            ShellCaptureCheckpoint::Lan(target) if target.desync_failure()
+        ) {
             let mut path = output_dir.as_os_str().to_owned();
             path.push(".prefix.json");
             let path = PathBuf::from(path);
@@ -2179,7 +2198,8 @@ where
         Some(LiveLanConfig {
             transport,
             map: lan_map,
-            setup_crash: lan_setup_crash,
+            isolation_seed: lan_isolation_seed,
+            prior_map: lan_prior_map,
             profile_check,
             failure_prefix_output,
         })
@@ -2189,7 +2209,8 @@ where
                 && lan_bind.is_none()
                 && lan_peer.is_none()
                 && lan_map.is_none()
-                && lan_setup_crash.is_none(),
+                && lan_isolation_seed.is_none()
+                && lan_prior_map.is_none(),
             "LAN socket options require a live LAN checkpoint"
         );
         None
@@ -2206,6 +2227,15 @@ where
         live_lan,
         live_online,
         language,
+        wide_main_menu,
+        skirmish_panel_map,
+        player_country,
+        score_fixture: score::ScoreFixture {
+            side: score_side.unwrap_or(0) as i32,
+            rows: score_rows.map(|rows| rows as usize),
+            hold_tick: score_hold_tick,
+            emblem_frame: score_emblem.map(|frame| frame as usize),
+        },
     }))
 }
 
@@ -2301,41 +2331,53 @@ impl MainMenuCaptureSnapshot {
         self
     }
 
-    fn from_state(state: &AppState) -> Self {
-        let movie_identity = state.frontend.main_menu_movie_identity;
+    fn from_state(
+        platform: &PlatformState,
+        renderer: &RendererState,
+        frontend: &FrontendState,
+        match_state: &MatchState,
+        persistence: &PersistenceState,
+    ) -> Self {
+        let movie_identity = frontend.main_menu_movie_identity;
         Self {
-            width: state.renderer.gpu.config.width,
-            height: state.renderer.gpu.config.height,
-            main_menu_screen: state.frontend.screen == GameScreen::MainMenu,
-            shell_failed: state.frontend.main_menu_shell_error.is_some(),
-            single_player_active: state.frontend.shell_route.single_player(),
-            skirmish_active: state.frontend.shell_route.skirmish(),
+            width: renderer.gpu.config.width,
+            height: renderer.gpu.config.height,
+            main_menu_screen: frontend.screen == GameScreen::MainMenu,
+            shell_failed: frontend.main_menu_shell_error.is_some(),
+            single_player_active: frontend.shell_route == ShellRoute::SinglePlayer,
+            skirmish_active: frontend.shell_route == ShellRoute::Skirmish,
             // The legacy skirmish-setup flag was write-dead (never set after
             // startup); the capture snapshot keeps the field as literal false.
             legacy_skirmish_setup_active: false,
-            modal_open: state.main_menu_dialog_open(),
-            quit_active: state.frontend.quit_cascade.is_some(),
-            first_paint_slide_active: state.frontend.shell_first_paint_slide.is_some(),
-            active_slide_is_main_menu: state.frontend.shell_slide_active_shell
+            modal_open: frontend.main_menu_dialog_open(),
+            quit_active: frontend.quit_cascade.is_some(),
+            first_paint_slide_active: frontend.shell_first_paint_slide.is_some(),
+            active_slide_is_main_menu: frontend.shell_slide_active_shell
                 == Some(ShellSlideKind::MainMenu),
-            title_terminal_persistent: state
-                .frontend
-                .main_menu_shell_state
-                .title_reveal
-                .is_terminal_persistent(),
-            movie_loaded: state.frontend.main_menu_movie.is_some(),
+            title_terminal_persistent: frontend.shell_page_title.is_terminal(),
+            movie_loaded: frontend.main_menu_movie.is_some(),
             movie_owner_is_main_menu: movie_identity
                 .is_some_and(|identity| identity.owner() == Ra2tsDialogOwner::MainMenu0xE2),
             movie_base_is_large: movie_identity
                 .is_some_and(|identity| identity.base() == MainMenuMovieBase::Ra2tsL),
             movie_base_matches_layout: movie_identity.is_some_and(|identity| {
                 identity.base()
-                    == crate::app::frontend::shell_layout::main_menu_layout(state).movie_base
+                    == crate::app::frontend::shell_layout::main_menu_layout(
+                        &renderer.gpu,
+                        persistence.options_profile.wide_main_menu,
+                    )
+                    .movie_base
             }),
-            chrome_loaded: state.frontend.main_menu_shell_chrome.is_some(),
-            software_cursor_active: state.use_software_cursor(),
-            cursor_x: state.match_state.input.cursor_x,
-            cursor_y: state.match_state.input.cursor_y,
+            chrome_loaded: frontend.main_menu_shell_chrome.is_some(),
+            software_cursor_active: crate::app::state::use_software_cursor(
+                platform,
+                renderer,
+                frontend,
+                match_state,
+                persistence,
+            ),
+            cursor_x: match_state.input.cursor_x,
+            cursor_y: match_state.input.cursor_y,
         }
     }
 }
@@ -2350,6 +2392,16 @@ fn steady_main_menu_capture_ready(snapshot: MainMenuCaptureSnapshot) -> Result<b
 fn steady_main_menu_capture_ready_for(
     snapshot: MainMenuCaptureSnapshot,
     latency: bool,
+) -> Result<bool> {
+    main_menu_capture_ready(snapshot, latency, false)
+}
+
+// The launcher-catalog interaction capture may enter with the normal window
+// cursor. Retail reference captures always require the game's composited cursor.
+fn main_menu_capture_ready(
+    snapshot: MainMenuCaptureSnapshot,
+    latency: bool,
+    window_cursor_visible: bool,
 ) -> Result<bool> {
     ensure!(
         (snapshot.width == EXPECTED_WIDTH && snapshot.height == EXPECTED_HEIGHT)
@@ -2402,7 +2454,7 @@ fn steady_main_menu_capture_ready_for(
         "main-menu shell chrome is unavailable"
     );
     ensure!(
-        snapshot.software_cursor_active,
+        snapshot.software_cursor_active || window_cursor_visible,
         "retail software cursor is unavailable"
     );
     if !snapshot.title_terminal_persistent {
@@ -2411,16 +2463,10 @@ fn steady_main_menu_capture_ready_for(
     Ok(true)
 }
 
+/// The entry tick one retained readback shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct EntrySequenceFrameIdentity {
-    generation: u64,
     tick: u8,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ShellCompletionHandoff {
-    Continue,
-    FinalizeExitReturnBeforeAcquire,
 }
 
 struct PendingSequenceReadback {
@@ -2432,7 +2478,6 @@ struct PendingSequenceReadback {
 #[derive(Default)]
 struct EntrySequenceState {
     expected_next_tick: u8,
-    generation: Option<u64>,
     pending: Vec<PendingSequenceReadback>,
     completion_observed: bool,
 }
@@ -2454,13 +2499,6 @@ impl EntrySequenceState {
             "entry sequence tick {} exceeds terminal tick",
             identity.tick
         );
-        if let Some(generation) = self.generation {
-            ensure!(
-                identity.generation == generation,
-                "entry sequence generation changed from {generation} to {}",
-                identity.generation
-            );
-        }
         Ok(())
     }
 
@@ -2471,7 +2509,6 @@ impl EntrySequenceState {
         submission: wgpu::SubmissionIndex,
     ) -> Result<()> {
         self.validate_next(identity)?;
-        self.generation.get_or_insert(identity.generation);
         self.expected_next_tick = self.expected_next_tick.saturating_add(1);
         self.pending.push(PendingSequenceReadback {
             identity,
@@ -2490,7 +2527,6 @@ pub(crate) struct ShellCaptureSession {
     entry_sequence: Option<EntrySequenceState>,
     skirmish: Option<skirmish::SkirmishCapture>,
     movies: Option<movies::MoviesCapture>,
-    wol_welcome_provider_selected: bool,
     score: Option<score::ScoreCapture>,
     campaign_score: Option<score::CampaignScoreCapture>,
     outcome: Option<std::result::Result<(), String>>,
@@ -2501,12 +2537,21 @@ impl ShellCaptureSession {
         let entry_sequence = (request.checkpoint
             == ShellCaptureCheckpoint::MainMenu0xE2EntrySequence)
             .then(EntrySequenceState::default);
-        let skirmish = match request.checkpoint {
+        let mut skirmish = match request.checkpoint {
             ShellCaptureCheckpoint::Skirmish0x102Steady => {
                 Some(skirmish::SkirmishCapture::default())
             }
             ShellCaptureCheckpoint::Skirmish0x102GameOptions => {
                 Some(skirmish::SkirmishCapture::game_options())
+            }
+            ShellCaptureCheckpoint::Skirmish0x102SetupsBox => {
+                Some(skirmish::SkirmishCapture::setups().with_browser_box())
+            }
+            ShellCaptureCheckpoint::Skirmish0x102SwitchLayout => {
+                Some(skirmish::SkirmishCapture::switch_layout())
+            }
+            ShellCaptureCheckpoint::Skirmish0x102Setups => {
+                Some(skirmish::SkirmishCapture::setups())
             }
             ShellCaptureCheckpoint::Skirmish0x102BackSlideOut(tick) => {
                 Some(skirmish::SkirmishCapture::slide_out(tick))
@@ -2541,6 +2586,9 @@ impl ShellCaptureSession {
             ShellCaptureCheckpoint::SkirmishDiplomacy => Some(skirmish::SkirmishCapture::loading(
                 skirmish::LoadingTarget::Diplomacy,
             )),
+            ShellCaptureCheckpoint::SkirmishInGameMenu(target) => Some(
+                skirmish::SkirmishCapture::loading(skirmish::LoadingTarget::InGameMenu(target)),
+            ),
             ShellCaptureCheckpoint::Skirmish0x102Entry(tick) => {
                 Some(skirmish::SkirmishCapture::entry(tick))
             }
@@ -2567,6 +2615,13 @@ impl ShellCaptureSession {
             ShellCaptureCheckpoint::Skirmish0x105UseMap => Some(
                 skirmish::SkirmishCapture::random_map(skirmish::RandomMapTarget::UseMap),
             ),
+            ShellCaptureCheckpoint::Skirmish0x105SeedBrowserBox => Some(
+                skirmish::SkirmishCapture::random_map(skirmish::RandomMapTarget::SeedBrowser)
+                    .with_browser_box(),
+            ),
+            ShellCaptureCheckpoint::Skirmish0x105SeedBrowser => Some(
+                skirmish::SkirmishCapture::random_map(skirmish::RandomMapTarget::SeedBrowser),
+            ),
             ShellCaptureCheckpoint::Skirmish0x105SeedBrowserReturn => Some(
                 skirmish::SkirmishCapture::random_map(skirmish::RandomMapTarget::SeedBrowserReturn),
             ),
@@ -2581,6 +2636,10 @@ impl ShellCaptureSession {
             ),
             _ => None,
         };
+        if let Some(skirmish) = skirmish.as_mut() {
+            skirmish.in_window(request.width, request.height);
+            skirmish.on_side(request.score_fixture.side, request.player_country);
+        }
         let movies = request.checkpoint.movies_target().map(|target| {
             movies::MoviesCapture::new(
                 target,
@@ -2603,11 +2662,14 @@ impl ShellCaptureSession {
             }
             _ => None,
         }
-        .map(score::ScoreCapture::new);
+        .map(|target| score::ScoreCapture::new(target, request.score_fixture));
         let campaign_score = match request.checkpoint {
-            ShellCaptureCheckpoint::CampaignScore0x103Steady => {
-                Some(score::CampaignScoreCapture::new())
-            }
+            ShellCaptureCheckpoint::CampaignScore0x103Steady => Some(
+                score::CampaignScoreCapture::new(false, request.score_fixture),
+            ),
+            ShellCaptureCheckpoint::CampaignEnd0xBC7Steady => Some(
+                score::CampaignScoreCapture::new(true, request.score_fixture),
+            ),
             ShellCaptureCheckpoint::CampaignScore0x103AnimationSequence => {
                 Some(score::CampaignScoreCapture::animation_sequence())
             }
@@ -2621,7 +2683,6 @@ impl ShellCaptureSession {
             entry_sequence,
             skirmish,
             movies,
-            wol_welcome_provider_selected: false,
             score,
             campaign_score,
             outcome: None,
@@ -2643,21 +2704,13 @@ impl ShellCaptureSession {
         self.outcome.is_some()
     }
 
-    pub(crate) fn completion_handoff(&self) -> ShellCompletionHandoff {
-        if self.is_entry_sequence() {
-            ShellCompletionHandoff::FinalizeExitReturnBeforeAcquire
-        } else {
-            ShellCompletionHandoff::Continue
-        }
-    }
-
     /// First-live observes tick zero; opening captures drive exact steps through
     /// the same production runtime. Abort-return releases this ownership after
     /// its first draw so the ordinary modal/EXIT owners govern remaining frames.
-    pub(crate) fn owns_simulation_steps(&self, state: &AppState) -> bool {
+    pub(crate) fn owns_simulation_steps(&self, screen: &GameScreen, sim_runtime: &SimHost) -> bool {
         self.movies
             .as_ref()
-            .is_some_and(|capture| capture.owns_simulation_steps(state))
+            .is_some_and(|capture| capture.owns_simulation_steps(screen, sim_runtime))
     }
 
     /// The live LAN and online battle observers check every committed frame,
@@ -2668,10 +2721,19 @@ impl ShellCaptureSession {
             .is_some_and(|capture| capture.observes_every_frame())
     }
 
-    pub(crate) fn prepare_state(&mut self, state: &mut AppState) {
-        state.match_state.input.cursor_x = self.request.cursor_x as f32;
-        state.match_state.input.cursor_y = self.request.cursor_y as f32;
-        state.frontend.native_shell_ui = self.request.native_shell_ui();
+    pub(crate) fn prepare_state(
+        &mut self,
+        frontend: &mut FrontendState,
+        match_state: &mut MatchState,
+        process_assets: &mut ProcessAssets,
+        persistence: &mut PersistenceState,
+    ) {
+        persistence.options_profile.wide_main_menu = self.request.wide_main_menu;
+        persistence.options_profile.skirmish_panel_map = self.request.skirmish_panel_map;
+        match_state.input.cursor_x = self.request.cursor_x as f32;
+        match_state.input.cursor_y = self.request.cursor_y as f32;
+        frontend.native_shell_ui = self.request.native_shell_ui();
+        frontend.wol_capture_provider = self.request.wol_welcome_provider();
         // As the Language list applies a pick; a language no file provides
         // fails the capture instead of drawing English under its name.
         let language = self
@@ -2679,7 +2741,12 @@ impl ShellCaptureSession {
             .language
             .clone()
             .unwrap_or_else(|| crate::i18n::DEFAULT_LANGUAGE.to_owned());
-        if !state.use_language(&language) {
+        if !crate::app::shell_main_menu::use_language(
+            frontend,
+            match_state,
+            process_assets,
+            &language,
+        ) {
             self.fail(format!(
                 "--language {language}: no language file provides it"
             ));
@@ -2753,20 +2820,41 @@ impl ShellCaptureSession {
         Ok(())
     }
 
-    fn steady_ready(&self, state: &AppState) -> Result<bool> {
+    fn steady_ready(
+        &self,
+        platform: &PlatformState,
+        renderer: &RendererState,
+        frontend: &FrontendState,
+        match_state: &MatchState,
+        process_assets: &ProcessAssets,
+        persistence: &PersistenceState,
+    ) -> Result<bool> {
         if let Some(capture) = &self.movies {
-            return capture.ready(state);
+            return capture.ready(
+                platform,
+                renderer,
+                frontend,
+                match_state,
+                process_assets,
+                persistence,
+            );
         }
         if let Some(capture) = &self.score {
-            return capture.ready(state);
+            return capture.ready(frontend);
         }
         if let Some(capture) = &self.campaign_score {
-            return capture.ready(state);
+            return capture.ready(frontend);
         }
         match &self.skirmish {
-            Some(capture) => capture.ready(state),
+            Some(capture) => capture.ready(platform, renderer, frontend, match_state, persistence),
             None => {
-                let mut snapshot = MainMenuCaptureSnapshot::from_state(state);
+                let mut snapshot = MainMenuCaptureSnapshot::from_state(
+                    platform,
+                    renderer,
+                    frontend,
+                    match_state,
+                    persistence,
+                );
                 let window = (self.request.width, self.request.height);
                 if (snapshot.width, snapshot.height) == window {
                     snapshot = snapshot.scaled_as_reference();
@@ -2790,26 +2878,6 @@ impl ShellCaptureSession {
                 "latency capture surface changed from the requested dimensions"
             );
         }
-        // A native visit opened with the retail welcome (`prepare_state`);
-        // the normal online visit has none and needs no selection.
-        if let Some(visit) = state.frontend.wol.as_mut()
-            && !self.wol_welcome_provider_selected
-            && matches!(visit.page, crate::app::shell_wol::WolPage::Welcome)
-            && let Some(provider) = self.request.wol_welcome_provider()
-        {
-            visit.set_provider(provider);
-            self.wol_welcome_provider_selected = true;
-            // Normal Online entry skips native persona I/O. Only after the
-            // explicit native diagnostic selection may its existing owner
-            // prefill and reopen the welcome.
-            crate::app::shell_wol::persona::enter_wol_main(state);
-            crate::app::App::reopen_wol_welcome(state);
-            // The ordinary reducer rearms the selected page's entry before
-            // any controlled driver reads its controls. Native fixtures are
-            // confined to the capture's separately marked profile.
-            crate::app::frontend::shell_transition::invalidate_main_menu_dialog_instance(state);
-            return Ok(());
-        }
         if let Some(capture) = &mut self.skirmish {
             capture.after_present(state, rendered, self.frames_seen)?;
         }
@@ -2825,7 +2893,15 @@ impl ShellCaptureSession {
         Ok(())
     }
 
-    pub(crate) fn should_capture_current_frame(&mut self, state: &AppState) -> Result<bool> {
+    pub(crate) fn should_capture_current_frame(
+        &mut self,
+        platform: &PlatformState,
+        renderer: &RendererState,
+        frontend: &FrontendState,
+        match_state: &MatchState,
+        process_assets: &ProcessAssets,
+        persistence: &PersistenceState,
+    ) -> Result<bool> {
         ensure!(
             self.outcome.is_none(),
             "shell capture attempted after its outcome was recorded"
@@ -2839,11 +2915,9 @@ impl ShellCaptureSession {
         if self.is_entry_sequence() {
             return Ok(false);
         }
-        if self
-            .campaign_score
-            .as_ref()
-            .is_some_and(score::CampaignScoreCapture::is_animation_sequence)
-        {
+        // The campaign page's stills are selected after its render
+        // ([`Self::should_capture_after_render`]).
+        if self.campaign_score.is_some() {
             return Ok(false);
         }
 
@@ -2851,42 +2925,55 @@ impl ShellCaptureSession {
             !self.readback_started,
             "shell capture attempted more than one readback"
         );
-        let ready = self.steady_ready(state)?;
+        let ready = self.steady_ready(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            process_assets,
+            persistence,
+        )?;
         if ready {
             self.readback_started = true;
         }
         Ok(ready)
     }
 
-    /// Animation samples are selected after the production renderer has
-    /// polled and drawn its page-local SCRA frame, so the stored index matches
-    /// the final swapchain bytes submitted for readback.
+    /// The campaign page's stills (the animation samples and the steady
+    /// still) are selected after the production renderer has polled and drawn
+    /// its page-local SCRA frame, so the index checked matches the final
+    /// swapchain bytes submitted for readback.
     pub(crate) fn should_capture_after_render(
         &mut self,
-        state: &AppState,
+        gpu: &GpuContext,
+        frontend: &FrontendState,
         rendered: PresentedShell,
     ) -> Result<bool> {
-        let Some(capture) = self
-            .campaign_score
-            .as_mut()
-            .filter(|capture| capture.is_animation_sequence())
-        else {
+        let Some(capture) = self.campaign_score.as_mut() else {
             return Ok(false);
         };
         ensure!(
             !self.readback_started,
-            "campaign animation sequence requested overlapping readbacks"
+            "campaign score capture requested overlapping readbacks"
         );
-        let should_capture =
-            capture.should_capture_animation_frame(state, rendered, self.frames_seen)?;
+        let should_capture = if capture.is_animation_sequence() {
+            capture.should_capture_animation_frame(gpu, frontend, rendered, self.frames_seen)?
+        } else {
+            capture.should_capture_steady_frame(frontend)?
+        };
         self.readback_started = should_capture;
         Ok(should_capture)
     }
 
+    /// The entry tick this frame shows when it is the next one to retain; a
+    /// frame drawn again within the same 30 ms tick is not retained twice.
     pub(crate) fn observe_entry_sequence_after_render(
         &mut self,
-        state: &AppState,
-        token: &MainMenuEntryPresentToken,
+        platform: &PlatformState,
+        renderer: &RendererState,
+        frontend: &FrontendState,
+        match_state: &MatchState,
+        persistence: &PersistenceState,
     ) -> Result<Option<EntrySequenceFrameIdentity>> {
         let Some(sequence) = self.entry_sequence.as_ref() else {
             return Ok(None);
@@ -2904,7 +2991,13 @@ impl ShellCaptureSession {
             self.timeout().as_secs()
         );
 
-        let snapshot = MainMenuCaptureSnapshot::from_state(state);
+        let snapshot = MainMenuCaptureSnapshot::from_state(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            persistence,
+        );
         ensure!(
             snapshot.width == EXPECTED_WIDTH && snapshot.height == EXPECTED_HEIGHT,
             "entry sequence surface changed from 800x600"
@@ -2941,27 +3034,17 @@ impl ShellCaptureSession {
                 && snapshot.software_cursor_active,
             "entry sequence production shell identity is incomplete"
         );
-        ensure!(
-            matches!(
-                state
-                    .frontend
-                    .main_menu_shell_state
-                    .title_reveal
-                    .paint_window(),
-                Kind1PaintWindow::Hidden
-            ),
-            "entry sequence title became visible"
-        );
-        let frame = crate::app::frontend::shell_transition::current_main_menu_entry_frame(state)
-            .context("entry sequence rendered without a ready frame")?;
+        let tick = frontend
+            .shell_first_paint_slide
+            .as_ref()
+            .context("entry sequence rendered without its wave")?
+            .tick();
         let identity = EntrySequenceFrameIdentity {
-            generation: token.generation(),
-            tick: token.tick(),
+            tick: u8::try_from(tick).context("entry tick fits a u8")?,
         };
-        ensure!(
-            (frame.generation(), frame.tick()) == (identity.generation, identity.tick),
-            "entry sequence token does not match the rendered wave frame"
-        );
+        if identity.tick.checked_add(1) == Some(sequence.expected_next_tick) {
+            return Ok(None);
+        }
         sequence.validate_next(identity)?;
         Ok(Some(identity))
     }
@@ -3011,7 +3094,13 @@ impl ShellCaptureSession {
 
     pub(crate) fn complete(
         &mut self,
-        state: &AppState,
+        platform: &PlatformState,
+        renderer: &RendererState,
+        frontend: &FrontendState,
+        match_state: &MatchState,
+        process_assets: &ProcessAssets,
+        sfx_player: &Option<SfxPlayer>,
+        persistence: &PersistenceState,
         surface_format: wgpu::TextureFormat,
         pixels: &[u8],
     ) -> Result<()> {
@@ -3040,7 +3129,7 @@ impl ShellCaptureSession {
                     .as_mut()
                     .expect("animation sequence has a campaign capture");
                 capture.record_animation_sample(
-                    state,
+                    frontend,
                     self.request.width,
                     self.request.height,
                     pixels,
@@ -3104,7 +3193,14 @@ impl ShellCaptureSession {
             pixels.len()
         );
         ensure!(
-            self.steady_ready(state)?,
+            self.steady_ready(
+                platform,
+                renderer,
+                frontend,
+                match_state,
+                process_assets,
+                persistence,
+            )?,
             "capture state changed before bundle write"
         );
 
@@ -3125,7 +3221,13 @@ impl ShellCaptureSession {
                 surface_format,
                 pixels,
                 self.frames_seen,
-                state,
+                platform,
+                renderer,
+                frontend,
+                match_state,
+                process_assets,
+                sfx_player,
+                persistence,
             )?),
             (None, None, Some(capture), _) => serde_json::to_vec_pretty(&capture.manifest(
                 &self.request,
@@ -3157,9 +3259,6 @@ impl ShellCaptureSession {
         write_new_file(&frame_path, pixels)?;
         let manifest_path = self.request.output_dir().join(MANIFEST_FILE_NAME);
         write_new_file(&manifest_path, &manifest_bytes)?;
-        if let Some(capture) = self.movies.as_mut() {
-            capture.cleanup()?;
-        }
 
         // The bundle keeps every partial observation, but an incomplete
         // measurement must not exit as a successful capture.
@@ -3176,7 +3275,11 @@ impl ShellCaptureSession {
         Ok(())
     }
 
-    pub(crate) fn complete_entry_sequence_after_wave(&mut self, state: &AppState) -> Result<()> {
+    pub(crate) fn complete_entry_sequence_after_wave(
+        &mut self,
+        gpu: &GpuContext,
+        shell_first_paint_slide: &Option<ShellFrameWave>,
+    ) -> Result<()> {
         ensure!(
             self.request.checkpoint == ShellCaptureCheckpoint::MainMenu0xE2EntrySequence,
             "entry-sequence completion used for steady capture"
@@ -3186,7 +3289,7 @@ impl ShellCaptureSession {
             "capture outcome was already recorded"
         );
         ensure!(
-            state.frontend.shell_first_paint_slide.is_none(),
+            shell_first_paint_slide.is_none(),
             "entry sequence completion ran before the wave cleared"
         );
         let started_at = self
@@ -3206,9 +3309,6 @@ impl ShellCaptureSession {
             "entry sequence completed with {} retained readbacks",
             sequence.pending.len()
         );
-        let generation = sequence
-            .generation
-            .context("entry sequence has no generation")?;
         sequence.completion_observed = true;
         let pending = std::mem::take(&mut sequence.pending);
 
@@ -3220,7 +3320,6 @@ impl ShellCaptureSession {
             ensure!(
                 item.identity
                     == (EntrySequenceFrameIdentity {
-                        generation,
                         tick: expected_tick as u8,
                     }),
                 "entry-sequence retained readback identity changed"
@@ -3233,9 +3332,9 @@ impl ShellCaptureSession {
                 !remaining.is_zero(),
                 "entry sequence timeout expired during deferred readback"
             );
-            let pixels =
-                item.readback
-                    .finish(&state.renderer.gpu.device, item.submission, remaining)?;
+            let pixels = item
+                .readback
+                .finish(&gpu.device, item.submission, remaining)?;
             ensure!(
                 pixels.len() as u64 == FRAME_BYTE_LENGTH,
                 "entry-sequence tick {expected_tick} length mismatch: expected \
@@ -3263,8 +3362,7 @@ impl ShellCaptureSession {
                 .join(ENTRY_SEQUENCE_FRAMES_FILE_NAME),
             &payload,
         )?;
-        let manifest =
-            entry_sequence_manifest(&self.request, state.renderer.gpu.config.format, generation);
+        let manifest = entry_sequence_manifest(&self.request, gpu.config.format);
         let mut manifest_bytes =
             serde_json::to_vec_pretty(&manifest).context("serialize entry-sequence manifest")?;
         manifest_bytes.push(b'\n');
@@ -3336,7 +3434,6 @@ fn capture_manifest<'a>(
 fn entry_sequence_manifest(
     request: &ShellCaptureRequest,
     surface_format: wgpu::TextureFormat,
-    generation: u64,
 ) -> EntrySequenceManifest {
     let frames = (0..ENTRY_SEQUENCE_FRAMES)
         .map(|tick| EntrySequenceFrameManifest {
@@ -3370,7 +3467,8 @@ fn entry_sequence_manifest(
             title_hidden_during_frames: true,
         },
         presenter_domain: "final-swapchain-after-rgb565",
-        generation,
+        // One 0xE2 instance per capture.
+        generation: 1,
         completion_observed: true,
         payload: EntrySequencePayloadManifest {
             path: ENTRY_SEQUENCE_FRAMES_FILE_NAME,
@@ -3378,29 +3476,6 @@ fn entry_sequence_manifest(
         },
         frames,
     }
-}
-
-/// One read-only startup projection for normal gameplay and the real loader.
-/// Source membership remains the frozen launch; House IDs come only from the
-/// constructed world supplied by its owner, never a previous resident runtime.
-pub(crate) fn network_startup_receipt(
-    state: &AppState,
-    launch: &crate::skirmish_launch::SkirmishLaunchSession,
-    sim: Option<&crate::sim::world::Simulation>,
-) -> Result<serde_json::Value> {
-    Ok(serde_json::json!({
-        "match_id":crate::app::shell_wol::online_match_id(state),
-        "seed":state.match_state.session.network_start_seed(),
-        "map":launch.selected_map_file,
-        "max_ahead":state.match_state.session.network_max_ahead_frames(),
-        "local_source":launch.local_player_index,
-        "sources":launch.humans.iter().enumerate().map(|(source,human)|serde_json::json!({
-            "source":source,"name":human.name,"raw_row":human.raw_slot_index,"slot":human.slot,
-            "house":sim.and_then(|sim|crate::app::match_runtime::network_match::source_house(
-                &state.match_state.session,sim,source)),
-            "endpoint":state.match_state.session.network_endpoint(source).map(|address|address.to_string())
-        })).collect::<Vec<_>>()
-    }))
 }
 
 fn write_new_file(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -3502,1817 +3577,4 @@ struct EntrySequenceFrameManifest {
 }
 
 #[cfg(all(test, tests_app))]
-mod tests {
-    use super::*;
-
-    fn args(values: &[&str]) -> Vec<OsString> {
-        values.iter().map(OsString::from).collect()
-    }
-
-    fn new_output_path(tag: &str) -> PathBuf {
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos();
-        std::env::temp_dir().join(format!(
-            "vera20k-shell-capture-{}-{tag}-{unique}",
-            std::process::id()
-        ))
-    }
-
-    fn valid_args(output: &Path) -> Vec<OsString> {
-        args(&[
-            "--shell-capture",
-            "main-menu-0xe2-steady",
-            "--width",
-            "800",
-            "--height",
-            "600",
-            "--cursor-x",
-            "400",
-            "--cursor-y",
-            "300",
-            "--output",
-            output.to_str().expect("UTF-8 temp path"),
-        ])
-    }
-
-    #[test]
-    fn no_args_preserves_interactive_launch() {
-        assert!(matches!(
-            parse_launch_args(Vec::<OsString>::new()).expect("parse"),
-            AppLaunchMode::Interactive
-        ));
-    }
-
-    #[test]
-    fn strict_capture_args_build_expected_request() {
-        let output = new_output_path("valid");
-        let launch = parse_launch_args(valid_args(&output)).expect("parse");
-        let AppLaunchMode::ShellCapture(request) = launch else {
-            panic!("expected capture");
-        };
-        assert_eq!(
-            request.checkpoint(),
-            ShellCaptureCheckpoint::MainMenu0xE2Steady
-        );
-        assert_eq!((request.width(), request.height()), (800, 600));
-        assert_eq!((request.cursor_x(), request.cursor_y()), (400, 300));
-        assert_eq!(request.output_dir(), output);
-    }
-
-    #[test]
-    fn live_lan_capture_requires_two_explicit_unicast_endpoints() {
-        let output = new_output_path("live-lan");
-        let mut values = valid_args(&output);
-        values[1] = "lan-live-host".into();
-        assert!(parse_launch_args(values.clone()).is_err());
-        values.extend(args(&[
-            "--lan-bind",
-            "127.0.0.1:31000",
-            "--lan-peer",
-            "127.0.0.1:31010",
-        ]));
-        let AppLaunchMode::ShellCapture(request) = parse_launch_args(values.clone()).unwrap()
-        else {
-            panic!("capture");
-        };
-        assert_eq!(
-            request.live_lan,
-            Some(LiveLanConfig {
-                transport: LiveLanTransport::Explicit {
-                    bind: "127.0.0.1:31000".parse().unwrap(),
-                    peer: "127.0.0.1:31010".parse().unwrap(),
-                },
-                map: None,
-                setup_crash: None,
-                profile_check: false,
-                failure_prefix_output: None,
-            })
-        );
-        values[1] = "lan-live-guest".into();
-        assert!(parse_launch_args(values.clone()).is_ok());
-        values[1] = "lan-battle-host".into();
-        assert!(parse_launch_args(values.clone()).is_ok());
-        values[1] = "lan-battle-guest".into();
-        assert!(parse_launch_args(values.clone()).is_ok());
-        values[1] = "lan-0xbb-steady".into();
-        assert!(parse_launch_args(values).is_err());
-    }
-
-    #[test]
-    fn production_lan_broadcast_needs_no_socket_overrides() {
-        let output = new_output_path("lan-production-broadcast");
-        let mut values = valid_args(&output);
-        values[1] = "lan-live-host".into();
-        values.extend(args(&[
-            "--lan-production-broadcast",
-            "--lan-map",
-            "host-only.map",
-        ]));
-        let AppLaunchMode::ShellCapture(request) = parse_launch_args(values.clone()).unwrap()
-        else {
-            panic!("capture");
-        };
-        let config = request.live_lan.unwrap();
-        assert_eq!(config.transport, LiveLanTransport::ProductionBroadcast);
-        assert_eq!(config.map.as_deref(), Some("host-only.map"));
-        values.truncate(values.len() - 2);
-        values[1] = "lan-live-guest".into();
-        let AppLaunchMode::ShellCapture(request) = parse_launch_args(values).unwrap() else {
-            panic!("capture");
-        };
-        assert_eq!(
-            request.live_lan.unwrap().transport,
-            LiveLanTransport::ProductionBroadcast
-        );
-    }
-
-    #[test]
-    fn production_lan_broadcast_rejects_socket_or_fault_overrides() {
-        let output = new_output_path("lan-production-conflict");
-        let mut values = valid_args(&output);
-        values[1] = "lan-live-host".into();
-        values.push("--lan-production-broadcast".into());
-        for extra in [
-            args(&["--lan-bind", "127.0.0.1:31000"]),
-            args(&["--lan-peer", "127.0.0.1:31010"]),
-            args(&["--lan-setup-crash", "guest"]),
-        ] {
-            let mut invalid = values.clone();
-            invalid.extend(extra);
-            assert!(
-                parse_launch_args(invalid)
-                    .unwrap_err()
-                    .to_string()
-                    .contains("cannot override sockets or combine with a fault")
-            );
-        }
-        values.push("--lan-production-broadcast".into());
-        assert!(
-            parse_launch_args(values)
-                .unwrap_err()
-                .to_string()
-                .contains("duplicate --lan-production-broadcast")
-        );
-    }
-
-    #[test]
-    fn production_lan_broadcast_requires_normal_full_round_targets() {
-        let output = new_output_path("lan-production-target");
-        for target in [
-            "lan-battle-host",
-            "lan-live-timeout-host",
-            "lan-live-desync-guest",
-            "online-live-host",
-            "lan-0xbb-steady",
-        ] {
-            let mut values = valid_args(&output);
-            values[1] = target.into();
-            values.push("--lan-production-broadcast".into());
-            assert!(
-                parse_launch_args(values)
-                    .unwrap_err()
-                    .to_string()
-                    .contains("requires a normal LAN live host or guest"),
-                "{target}"
-            );
-        }
-    }
-
-    #[test]
-    fn live_lan_host_map_uses_a_logical_name_for_custom_and_generated_rounds() {
-        let output = new_output_path("live-lan-map");
-        let mut values = valid_args(&output);
-        values[1] = "lan-live-host".into();
-        values.extend(args(&[
-            "--lan-bind",
-            "127.0.0.1:31000",
-            "--lan-peer",
-            "127.0.0.1:31010",
-            "--lan-map",
-            "host-only.map",
-        ]));
-        let AppLaunchMode::ShellCapture(request) = parse_launch_args(values.clone()).unwrap()
-        else {
-            panic!("capture");
-        };
-        assert_eq!(
-            request.live_lan.unwrap().map.as_deref(),
-            Some("host-only.map")
-        );
-        *values.last_mut().unwrap() = "RandMap.Sed".into();
-        let AppLaunchMode::ShellCapture(request) = parse_launch_args(values).unwrap() else {
-            panic!("capture");
-        };
-        assert_eq!(
-            request.live_lan.unwrap().map.as_deref(),
-            Some("RandMap.Sed")
-        );
-    }
-
-    #[test]
-    fn live_lan_map_rejects_guest_targets_and_remote_host_paths() {
-        let output = new_output_path("live-lan-map-invalid");
-        let mut values = valid_args(&output);
-        values[1] = "lan-live-host".into();
-        values.extend(args(&[
-            "--lan-bind",
-            "127.0.0.1:31000",
-            "--lan-peer",
-            "127.0.0.1:31010",
-            "--lan-map",
-            "../outside.map",
-        ]));
-        assert!(parse_launch_args(values.clone()).is_err());
-        *values.last_mut().unwrap() = "host-only.map".into();
-        values[1] = "lan-live-guest".into();
-        assert!(parse_launch_args(values.clone()).is_err());
-        values[1] = "lan-battle-host".into();
-        assert!(parse_launch_args(values).is_err());
-    }
-
-    #[test]
-    fn lan_desync_pair_writes_real_prefixes_without_online_credentials() {
-        let output = new_output_path("lan-desync-prefix");
-        let mut values = valid_args(&output);
-        values[1] = "lan-live-desync-host".into();
-        values.extend(args(&[
-            "--lan-bind",
-            "127.0.0.1:31000",
-            "--lan-peer",
-            "127.0.0.1:31050",
-        ]));
-        let AppLaunchMode::ShellCapture(request) = parse_launch_args(values.clone()).unwrap()
-        else {
-            panic!("capture");
-        };
-        assert_eq!(
-            request.live_lan.unwrap().failure_prefix_output.unwrap(),
-            PathBuf::from(format!("{}.prefix.json", output.display()))
-        );
-        values[1] = "lan-live-desync-guest".into();
-        assert!(parse_launch_args(values).is_ok());
-    }
-
-    #[test]
-    fn editable_lan_crash_checkpoint_requires_a_real_pair_and_owned_prefix() {
-        let output = new_output_path("lan-setup-crash");
-        let mut values = valid_args(&output);
-        values[1] = "lan-live-host".into();
-        values.extend(args(&[
-            "--lan-bind",
-            "127.0.0.1:31000",
-            "--lan-peer",
-            "127.0.0.1:31010",
-            "--lan-setup-crash",
-            "guest",
-        ]));
-        let AppLaunchMode::ShellCapture(request) = parse_launch_args(values.clone()).unwrap()
-        else {
-            panic!("capture")
-        };
-        let lan = request.live_lan.unwrap();
-        assert_eq!(lan.setup_crash, Some(LanSetupCrash::Guest));
-        assert_eq!(
-            lan.failure_prefix_output,
-            Some(PathBuf::from(format!("{}.prefix.json", output.display())))
-        );
-        values[1] = "lan-live-guest".into();
-        *values.last_mut().unwrap() = "host".into();
-        assert!(parse_launch_args(values.clone()).is_ok());
-        values[1] = "lan-battle-guest".into();
-        assert!(parse_launch_args(values.clone()).is_err());
-        values[1] = "lan-live-guest".into();
-        *values.last_mut().unwrap() = "timeout".into();
-        assert!(parse_launch_args(values).is_err());
-    }
-
-    #[test]
-    fn interrupted_map_host_checkpoint_requires_authored_host_selection() {
-        let output = new_output_path("lan-map-crash");
-        let mut values = valid_args(&output);
-        values[1] = "lan-live-host".into();
-        values.extend(args(&[
-            "--lan-bind",
-            "127.0.0.1:31000",
-            "--lan-peer",
-            "127.0.0.1:31010",
-            "--lan-setup-crash",
-            "map-host",
-        ]));
-        assert!(parse_launch_args(values.clone()).is_err());
-        values[1] = "lan-live-guest".into();
-        assert!(parse_launch_args(values.clone()).is_ok());
-        values[1] = "lan-live-host".into();
-        values.extend(args(&["--lan-map", "transfer.yrm"]));
-        let AppLaunchMode::ShellCapture(request) = parse_launch_args(values.clone()).unwrap()
-        else {
-            panic!("capture");
-        };
-        assert_eq!(
-            request.live_lan.unwrap().setup_crash,
-            Some(LanSetupCrash::MapHost)
-        );
-        *values.last_mut().unwrap() = "RandMap.Sed".into();
-        assert!(parse_launch_args(values).is_err());
-    }
-
-    #[test]
-    fn live_lan_capture_rejects_overlapping_and_invalid_socket_parameters() {
-        let output = new_output_path("live-lan-invalid");
-        for (bind, peer) in [
-            ("127.0.0.1:65534", "127.0.0.1:31010"),
-            ("127.0.0.1:31000", "127.0.0.1:31002"),
-            ("127.0.0.1:31000", "0.0.0.0:31010"),
-        ] {
-            let mut values = valid_args(&output);
-            values[1] = "lan-live-host".into();
-            values.extend(args(&["--lan-bind", bind, "--lan-peer", peer]));
-            assert!(parse_launch_args(values).is_err(), "{bind}/{peer}");
-        }
-    }
-
-    #[test]
-    fn online_guest_capture_requires_a_username_and_an_explicit_host() {
-        let output = new_output_path("online-guest");
-        let mut values = valid_args(&output);
-        values[1] = "online-live-guest".into();
-        assert!(parse_launch_args(values.clone()).is_err());
-        values.extend(args(&["--online-account", "Peer"]));
-        assert!(parse_launch_args(values.clone()).is_err());
-        values.extend(args(&["--online-host", "Host"]));
-        let AppLaunchMode::ShellCapture(request) = parse_launch_args(values).unwrap() else {
-            panic!("capture")
-        };
-        let config = request.live_online.unwrap();
-        assert_eq!(config.account, "Peer");
-        assert_eq!(config.host, "Host");
-        assert_eq!(config.players, 2);
-        assert!(!config.quick_match);
-    }
-
-    /// The watcher is a third account; the host's match sets everything else.
-    #[test]
-    fn online_watch_capture_requires_its_own_account_and_the_host() {
-        let output = new_output_path("online-watch");
-        let mut values = valid_args(&output);
-        values[1] = "online-live-watch".into();
-        values.extend(args(&["--online-account", "Watcher"]));
-        assert!(parse_launch_args(values.clone()).is_err());
-        values.extend(args(&["--online-host", "Host"]));
-        let AppLaunchMode::ShellCapture(request) = parse_launch_args(values.clone()).unwrap()
-        else {
-            panic!("capture")
-        };
-        let config = request.live_online.unwrap();
-        assert_eq!(
-            (config.account.as_str(), config.host.as_str()),
-            ("Watcher", "Host")
-        );
-        let mut own = values.clone();
-        *own.last_mut().unwrap() = "watcher".into();
-        assert!(parse_launch_args(own).is_err());
-        values.extend(args(&["--online-frames", "600"]));
-        assert!(parse_launch_args(values).is_err());
-    }
-
-    #[test]
-    fn online_quick_match_capture_leaves_the_match_to_the_matchbot() {
-        let output = new_output_path("online-quick-match");
-        let mut values = valid_args(&output);
-        values[1] = "online-live-guest".into();
-        values.extend(args(&[
-            "--online-account",
-            "Peer",
-            "--online-host",
-            "Host",
-            "--online-quick-match",
-        ]));
-        let AppLaunchMode::ShellCapture(request) = parse_launch_args(values.clone()).unwrap()
-        else {
-            panic!("capture")
-        };
-        assert!(request.live_online.unwrap().quick_match);
-        values.extend(args(&["--online-map", "host-only.map"]));
-        assert!(parse_launch_args(values).is_err());
-    }
-
-    #[test]
-    fn online_capture_rejects_password_and_registration_options() {
-        let output = new_output_path("online-username-only");
-        let mut values = valid_args(&output);
-        values[1] = "online-live-host".into();
-        values.extend(args(&["--online-account", "Host"]));
-        assert!(parse_launch_args(values.clone()).is_ok());
-        values.push("--online-password-stdin".into());
-        assert!(parse_launch_args(values.clone()).is_err());
-        *values.last_mut().unwrap() = "--online-create-account".into();
-        assert!(parse_launch_args(values).is_err());
-    }
-
-    /// A guest looks for "<host>'s_game", which the room name edit cuts at
-    /// 24 characters.
-    #[test]
-    fn online_host_names_leave_room_for_the_room_suffix() {
-        let output = new_output_path("online-host-name");
-        let mut values = valid_args(&output);
-        values[1] = "online-live-coop-guest".into();
-        values.extend(args(&[
-            "--online-account",
-            "Guest",
-            "--online-host",
-            "seventeen-chars-x",
-        ]));
-        assert!(parse_launch_args(values.clone()).is_ok());
-        *values.last_mut().unwrap() = "eighteen-chars-xyz".into();
-        assert!(
-            parse_launch_args(values)
-                .unwrap_err()
-                .to_string()
-                .contains("room for 's_game")
-        );
-    }
-
-    #[test]
-    fn online_ai_host_capture_keeps_one_human_and_the_requested_retail_mode() {
-        let output = new_output_path("online-ai-host");
-        let mut values = valid_args(&output);
-        values[1] = "online-live-host".into();
-        values.extend(args(&[
-            "--online-account",
-            "Host",
-            "--online-players",
-            "1",
-            "--online-ai",
-            "hard",
-            "--online-mode-id",
-            "1",
-        ]));
-        let AppLaunchMode::ShellCapture(request) = parse_launch_args(values).unwrap() else {
-            panic!("capture")
-        };
-        let config = request.live_online.unwrap();
-        assert_eq!(config.players, 1);
-        assert_eq!(config.ai, Some(crate::skirmish_launch::AiDifficulty::Hard));
-        assert_eq!(config.mode_id, Some(1));
-        assert_eq!(config.frames, 600);
-        assert!(config.simple_input && !config.mass_input);
-    }
-
-    #[test]
-    fn online_latency_is_opt_in_and_rejects_conflicting_modes() {
-        let output = new_output_path("online-latency");
-        let mut values = valid_args(&output);
-        values[1] = "online-live-host".into();
-        values.extend(args(&["--online-account", "Host", "--online-latency"]));
-        let AppLaunchMode::ShellCapture(request) = parse_launch_args(values.clone()).unwrap()
-        else {
-            panic!("capture");
-        };
-        assert_eq!((request.width(), request.height()), (800, 600));
-        let config = request.live_online.unwrap();
-        assert!(config.latency && config.simple_input);
-        assert_eq!(config.frames, 6000);
-        let mut small = values.clone();
-        let width = small.iter().position(|arg| arg == "--width").unwrap();
-        let height = small.iter().position(|arg| arg == "--height").unwrap();
-        small[width + 1] = "640".into();
-        small[height + 1] = "480".into();
-        small.extend(args(&["--online-frames", "9000"]));
-        let AppLaunchMode::ShellCapture(request) = parse_launch_args(small.clone()).unwrap() else {
-            panic!("capture")
-        };
-        assert_eq!((request.width(), request.height()), (640, 480));
-        assert_eq!(request.live_online.unwrap().frames, 9000);
-        small.retain(|arg| arg != "--online-latency");
-        assert!(
-            parse_launch_args(small).is_err(),
-            "ordinary captures retain800x600"
-        );
-        values.extend(args(&["--online-mass-input"]));
-        assert!(parse_launch_args(values).is_err());
-    }
-
-    #[test]
-    fn online_ai_capture_requires_a_singleton_host_and_actual_play() {
-        let output = new_output_path("online-ai-admission");
-        let mut values = valid_args(&output);
-        values[1] = "online-live-host".into();
-        values.extend(args(&["--online-account", "Host", "--online-players", "1"]));
-        assert!(parse_launch_args(values.clone()).is_err());
-        values.extend(args(&["--online-ai", "normal"]));
-        assert!(parse_launch_args(values.clone()).is_ok());
-        let mut short = values.clone();
-        short.extend(args(&["--online-frames", "300"]));
-        assert!(parse_launch_args(short).is_err());
-        values[1] = "online-live-guest".into();
-        values.extend(args(&["--online-host", "Host"]));
-        assert!(parse_launch_args(values).is_err());
-    }
-
-    #[test]
-    fn online_ai_options_reject_unknown_difficulties_and_nononline_routes() {
-        let output = new_output_path("online-ai-invalid");
-        let mut values = valid_args(&output);
-        values[1] = "online-live-host".into();
-        values.extend(args(&[
-            "--online-account",
-            "Host",
-            "--online-players",
-            "1",
-            "--online-ai",
-            "unknown",
-        ]));
-        assert!(parse_launch_args(values.clone()).is_err());
-        *values.last_mut().unwrap() = "easy".into();
-        assert!(parse_launch_args(values.clone()).is_ok());
-        values[1] = "main-menu-0xe2-steady".into();
-        assert!(parse_launch_args(values).is_err());
-    }
-
-    #[test]
-    fn online_failure_targets_require_a_pair_and_write_a_separate_real_prefix() {
-        for target in [
-            "online-live-timeout-host",
-            "online-live-quit-host",
-            "online-live-failure-guest",
-        ] {
-            let output = new_output_path("online-failure");
-            let mut values = valid_args(&output);
-            values[1] = target.into();
-            values.extend(args(&["--online-account", "Peer", "--online-host", "Host"]));
-            let AppLaunchMode::ShellCapture(request) = parse_launch_args(values.clone()).unwrap()
-            else {
-                panic!("capture")
-            };
-            let config = request.live_online.unwrap();
-            assert_eq!(
-                (
-                    config.players,
-                    config.frames,
-                    config.simple_input,
-                    config.mass_input
-                ),
-                (2, 300, true, false)
-            );
-            let mut prefix = output.as_os_str().to_owned();
-            prefix.push(".prefix.json");
-            assert_eq!(config.failure_prefix_output, Some(PathBuf::from(prefix)));
-            values.extend(args(&["--online-players", "3"]));
-            assert!(parse_launch_args(values).is_err());
-        }
-        let output = new_output_path("online-failure-host-required");
-        let mut values = valid_args(&output);
-        values[1] = "online-live-failure-guest".into();
-        values.extend(args(&["--online-account", "Peer"]));
-        assert!(parse_launch_args(values).is_err());
-    }
-
-    #[test]
-    fn network_checkpoint_requires_a_normal_pair_and_a_bounded_public_nonce() {
-        let output = new_output_path("online-network-checkpoint");
-        let mut values = valid_args(&output);
-        values[1] = "online-live-host".into();
-        values.extend(args(&[
-            "--online-account",
-            "Host",
-            "--online-simple-input",
-            "--online-frames",
-            "600",
-            "--online-network-checkpoint",
-            "0123456789abcdef0123456789abcdef",
-        ]));
-        let AppLaunchMode::ShellCapture(request) = parse_launch_args(values.clone()).unwrap()
-        else {
-            panic!("capture");
-        };
-        assert_eq!(
-            request.live_online.unwrap().network_checkpoint.as_deref(),
-            Some("0123456789abcdef0123456789abcdef")
-        );
-        let frames = values.iter().position(|value| value == "600").unwrap();
-        values[frames] = "300".into();
-        assert!(parse_launch_args(values.clone()).is_err());
-        values[frames] = "600".into();
-        values[1] = "online-live-timeout-host".into();
-        assert!(parse_launch_args(values).is_err());
-    }
-
-    #[test]
-    fn loading_cancellation_and_progress_are_explicit_normal_online_inputs() {
-        let output = new_output_path("online-loading-cancel");
-        let mut values = valid_args(&output);
-        values[1] = "online-live-host".into();
-        values.extend(args(&[
-            "--online-account",
-            "CaptureHost",
-            "--online-simple-input",
-            "--online-loading-cancel",
-            "https",
-            "--online-loading-cancel-checkpoint",
-            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "--online-observe-loading",
-        ]));
-        let AppLaunchMode::ShellCapture(request) = parse_launch_args(values.clone()).unwrap()
-        else {
-            panic!("capture")
-        };
-        let config = request.live_online.unwrap();
-        assert!(config.observe_loading);
-        assert_eq!(
-            config.loading_cancel.unwrap().kind,
-            LoadingCancelKind::Https
-        );
-        values.extend(args(&["--online-players", "3"]));
-        assert!(parse_launch_args(values).is_err());
-        let mut wrong = valid_args(&output);
-        wrong[1] = "online-live-host".into();
-        wrong.extend(args(&[
-            "--online-account",
-            "CaptureHost",
-            "--online-simple-input",
-            "--online-loading-cancel",
-            "departure",
-        ]));
-        assert!(parse_launch_args(wrong).is_err());
-    }
-
-    #[test]
-    fn loading_host_loss_requires_the_normal_three_player_input_route() {
-        let output = new_output_path("online-loading-host-loss");
-        let mut values = valid_args(&output);
-        values[1] = "online-live-guest".into();
-        values.extend(args(&[
-            "--online-account",
-            "Guest",
-            "--online-host",
-            "Host",
-            "--online-simple-input",
-            "--online-players",
-            "3",
-            "--online-frames",
-            "1024",
-            "--online-loading-host-loss",
-            "0123456789abcdef0123456789abcdef",
-        ]));
-        let AppLaunchMode::ShellCapture(request) = parse_launch_args(values.clone()).unwrap()
-        else {
-            panic!("capture");
-        };
-        let config = request.live_online.unwrap();
-        assert_eq!(config.players, 3);
-        assert_eq!(config.loading_output, Some(output));
-        assert_eq!(
-            config.loading_host_loss.as_deref(),
-            Some("0123456789abcdef0123456789abcdef")
-        );
-        let count = values.iter().position(|value| value == "3").unwrap();
-        values[count] = "2".into();
-        assert!(parse_launch_args(values.clone()).is_err());
-        values[count] = "3".into();
-        values.extend(args(&["--online-map", "custom.map"]));
-        assert!(parse_launch_args(values).is_err());
-    }
-
-    #[test]
-    fn exit_reentry_checkpoint_uses_a_separate_public_nonce_and_normal_pair() {
-        let output = new_output_path("online-exit-checkpoint");
-        let mut values = valid_args(&output);
-        values[1] = "online-live-guest".into();
-        values.extend(args(&[
-            "--online-account",
-            "Guest",
-            "--online-host",
-            "Host",
-            "--online-simple-input",
-            "--online-exit-checkpoint",
-            "0123456789abcdef0123456789abcdef",
-        ]));
-        let AppLaunchMode::ShellCapture(request) = parse_launch_args(values.clone()).unwrap()
-        else {
-            panic!("capture");
-        };
-        let config = request.live_online.unwrap();
-        assert!(config.failure_prefix_output.is_none());
-        assert!(
-            config
-                .exit_prefix_output
-                .unwrap()
-                .to_string_lossy()
-                .ends_with(".exit.json")
-        );
-        assert_eq!(
-            config.exit_checkpoint.as_deref(),
-            Some("0123456789abcdef0123456789abcdef")
-        );
-        *values.last_mut().unwrap() = "short".into();
-        assert!(parse_launch_args(values.clone()).is_err());
-        *values.last_mut().unwrap() = "0123456789abcdef0123456789abcdef".into();
-        values[1] = "online-live-timeout-host".into();
-        assert!(parse_launch_args(values).is_err());
-    }
-
-    #[test]
-    fn scale_capture_uses_explicit_player_and_observation_limits() {
-        let output = new_output_path("online-scale");
-        let mut values = valid_args(&output);
-        values[1] = "online-live-host".into();
-        values.extend(args(&[
-            "--online-account",
-            "Host",
-            "--online-players",
-            "30",
-            "--online-frames",
-            "900",
-            "--online-mass-input",
-            "--online-map",
-            "scale.map",
-            "--online-start",
-            "29",
-        ]));
-        let AppLaunchMode::ShellCapture(request) = parse_launch_args(values.clone()).unwrap()
-        else {
-            panic!("capture")
-        };
-        let config = request.live_online.unwrap();
-        assert_eq!((config.players, config.frames), (30, 900));
-        assert!(config.simple_input && config.mass_input);
-        assert_eq!(config.map.as_deref(), Some("scale.map"));
-        assert_eq!(config.start, Some(29));
-        let mut invalid_start = values.clone();
-        let start = invalid_start
-            .iter()
-            .position(|value| value == "--online-start")
-            .unwrap();
-        invalid_start[start + 1] = "30".into();
-        assert!(parse_launch_args(invalid_start).is_err());
-        let mut generated = values.clone();
-        let map = generated
-            .iter()
-            .position(|value| value == "scale.map")
-            .unwrap();
-        generated[map] = "RandMap.Sed".into();
-        assert!(
-            parse_launch_args(generated).is_err(),
-            "generated maps retain their eight-start limit"
-        );
-        let frames = values.iter().position(|value| value == "900").unwrap();
-        values[frames] = "100".into();
-        assert!(parse_launch_args(values).is_err());
-    }
-
-    #[test]
-    fn strict_capture_args_accept_main_menu_entry_sequence() {
-        let output = new_output_path("entry-sequence");
-        let mut values = valid_args(&output);
-        values[1] = OsString::from("main-menu-0xe2-entry-sequence");
-        let AppLaunchMode::ShellCapture(request) =
-            parse_launch_args(values).expect("entry sequence checkpoint must parse")
-        else {
-            panic!("expected capture");
-        };
-        assert_eq!(
-            request.checkpoint().as_str(),
-            "main-menu-0xe2-entry-sequence"
-        );
-    }
-
-    #[test]
-    fn slide_checkpoints_accept_only_shown_ticks() {
-        // Every family slide at 800x600 shows ticks 0..=17 (9 tile rows + 9).
-        for (prefix, checkpoint) in [
-            (
-                "main-menu-0xe2-slide-out-tick-",
-                ShellCaptureCheckpoint::MainMenu0xE2SlideOut(17),
-            ),
-            (
-                "movie-list-0x129-slide-out-tick-",
-                ShellCaptureCheckpoint::MovieList0x129SlideOut(17),
-            ),
-            (
-                "skirmish-0x102-back-slide-out-tick-",
-                ShellCaptureCheckpoint::Skirmish0x102BackSlideOut(17),
-            ),
-            (
-                "skirmish-0x102-entry-tick-",
-                ShellCaptureCheckpoint::Skirmish0x102Entry(17),
-            ),
-            (
-                "skirmish-0x105-entry-tick-",
-                ShellCaptureCheckpoint::Skirmish0x105Entry(17),
-            ),
-            (
-                "skirmish-0x105-cancel-tick-",
-                ShellCaptureCheckpoint::Skirmish0x105CancelEntry(17),
-            ),
-            (
-                "campaign-0x94-entry-tick-",
-                ShellCaptureCheckpoint::Campaign0x94Entry(17),
-            ),
-            (
-                "load-saved-game-0xb7-entry-tick-",
-                ShellCaptureCheckpoint::LoadSavedGame0xB7Entry(17),
-            ),
-            (
-                "options-0xd5-entry-tick-",
-                ShellCaptureCheckpoint::Options0xD5Entry(17),
-            ),
-        ] {
-            assert_eq!(
-                ShellCaptureCheckpoint::parse(&format!("{prefix}17")).expect("last tick"),
-                checkpoint
-            );
-            assert!(ShellCaptureCheckpoint::parse(&format!("{prefix}18")).is_err());
-        }
-    }
-
-    #[test]
-    fn options_hover_checkpoints_round_trip_their_names() {
-        for (name, ..) in OPTIONS_0XD5_HOVER_CHECKPOINTS {
-            let checkpoint = ShellCaptureCheckpoint::parse(name).expect("hover checkpoint");
-            assert_eq!(checkpoint.as_str(), name);
-        }
-        for (name, _) in SKIRMISH_0X102_HOVER_CHECKPOINTS
-            .into_iter()
-            .chain(SKIRMISH_0X105_HOVER_CHECKPOINTS)
-        {
-            let checkpoint = ShellCaptureCheckpoint::parse(name).expect("hover checkpoint");
-            assert_eq!(checkpoint.as_str(), name);
-        }
-        assert!(ShellCaptureCheckpoint::parse("options-0xd5-hover-nothing").is_err());
-        // Each point rests on the control its name gives.
-        use crate::ui::main_menu_dialogs::options::shell::LauncherOptionsLayout;
-        use crate::ui::main_menu_dialogs::options::{LauncherCheckboxId, LauncherTrackbarId};
-        let [difficulty, tooltips, music] = OPTIONS_0XD5_HOVER_CHECKPOINTS
-            .map(|(_, category, (x, y))| (LauncherOptionsLayout::new(800, 600, category), x, y));
-        let slider = |(layout, x, y): &(LauncherOptionsLayout, i32, i32), id| {
-            layout
-                .trackbar_rect(id)
-                .is_some_and(|rect| rect.contains(*x, *y))
-        };
-        assert!(slider(&difficulty, LauncherTrackbarId::Difficulty));
-        assert!(slider(&music, LauncherTrackbarId::Score));
-        let (layout, x, y) = &tooltips;
-        assert!(
-            layout
-                .checkboxes
-                .iter()
-                .any(|(id, rect)| { *id == LauncherCheckboxId::Tooltips && rect.contains(*x, *y) })
-        );
-        for (name, category) in OPTIONS_SETTINGS_CHECKPOINTS {
-            let checkpoint = ShellCaptureCheckpoint::parse(name).expect("settings checkpoint");
-            assert_eq!(
-                checkpoint,
-                ShellCaptureCheckpoint::OptionsSettings(category)
-            );
-            assert_eq!(checkpoint.as_str(), name);
-        }
-    }
-
-    #[test]
-    fn lan_checkpoints_route_through_production_network() {
-        for &(name, target) in movies::LAN_CHECKPOINTS {
-            let checkpoint = ShellCaptureCheckpoint::parse(name).expect("LAN checkpoint");
-            assert_eq!(checkpoint.as_str(), name);
-            assert_eq!(
-                checkpoint.movies_target(),
-                Some(movies::MoviesTarget::Lan(target))
-            );
-        }
-        assert!(ShellCaptureCheckpoint::parse("lan-0xbd-offline-shortcut").is_err());
-    }
-
-    #[test]
-    fn wol_checkpoints_route_through_production_wol() {
-        for &(name, target) in movies::WOL_CHECKPOINTS {
-            let checkpoint = ShellCaptureCheckpoint::parse(name).expect("WOL checkpoint");
-            assert_eq!(checkpoint.as_str(), name);
-            assert_eq!(
-                checkpoint.movies_target(),
-                Some(movies::MoviesTarget::Wol(target))
-            );
-        }
-    }
-
-    #[test]
-    fn wol_checkpoints_round_trip() {
-        let AppLaunchMode::ShellCapture(mut request) =
-            parse_launch_args(valid_args(&new_output_path("legacy-wol"))).unwrap()
-        else {
-            panic!("capture");
-        };
-        for name in [
-            CHECKPOINT_WOL_0X10E_STEADY,
-            CHECKPOINT_WOL_0X10E_HOVER_QUICK_MATCH,
-            CHECKPOINT_WOL_0X10E_API_MISSING,
-            CHECKPOINT_WOL_0X10E_BACK,
-            "wol-0x10e-entry-tick-0",
-        ] {
-            let checkpoint = ShellCaptureCheckpoint::parse(name).expect("WOL checkpoint");
-            request.checkpoint = checkpoint;
-            assert!(request.native_shell_ui());
-            assert_eq!(
-                request.wol_welcome_provider(),
-                Some(crate::app::shell_wol::WolProvider::Unavailable)
-            );
-            if !name.contains("entry-tick") {
-                assert_eq!(checkpoint.as_str(), name);
-            }
-        }
-        for (name, provider) in [
-            (
-                "wol-0x113-login-accepted",
-                crate::app::shell_wol::WolProvider::Controlled,
-            ),
-            (
-                "wol-0x10e-profile",
-                crate::app::shell_wol::WolProvider::Controlled,
-            ),
-            (
-                "wol-test-service-lobby",
-                crate::app::shell_wol::WolProvider::TestService,
-            ),
-        ] {
-            request.checkpoint = ShellCaptureCheckpoint::parse(name).unwrap();
-            assert!(request.native_shell_ui());
-            assert_eq!(request.wol_welcome_provider(), Some(provider));
-        }
-        assert_eq!(
-            ShellCaptureCheckpoint::parse("wol-0x10e-entry-tick-17").expect("last tick"),
-            ShellCaptureCheckpoint::Wol0x10EEntry(17)
-        );
-        assert!(ShellCaptureCheckpoint::parse("wol-0x10e-entry-tick-18").is_err());
-    }
-
-    #[test]
-    fn modern_wol_captures_require_no_login_inputs() {
-        let output = new_output_path("modern-wol");
-        let mut values = valid_args(&output);
-        values[1] = "wol-modern-username".into();
-        let AppLaunchMode::ShellCapture(mut request) = parse_launch_args(values).expect("parse")
-        else {
-            panic!("capture");
-        };
-        assert!(request.live_online.is_none());
-        request.checkpoint = ShellCaptureCheckpoint::Lan(movies::LanTarget::OnlineHost);
-        assert!(!request.native_shell_ui());
-        assert_eq!(request.wol_welcome_provider(), None);
-        request.checkpoint = ShellCaptureCheckpoint::Lan(movies::LanTarget::Accepted);
-        assert!(request.native_shell_ui(), "BD diagnostics keep Accept");
-        request.checkpoint = ShellCaptureCheckpoint::parse("wol-modern-lobby").unwrap();
-        assert!(!request.native_shell_ui());
-        assert!(request.live_online.is_none());
-        assert_eq!(
-            request.wol_welcome_provider(),
-            Some(crate::app::shell_wol::WolProvider::TestService)
-        );
-        request.checkpoint = ShellCaptureCheckpoint::parse("wol-modern-create").unwrap();
-        assert!(!request.native_shell_ui());
-        request.checkpoint = ShellCaptureCheckpoint::parse("wol-modern-username").unwrap();
-        assert!(!request.native_shell_ui());
-        assert_eq!(
-            request.wol_welcome_provider(),
-            Some(crate::app::shell_wol::WolProvider::Online)
-        );
-    }
-
-    #[test]
-    fn campaign_start_checkpoints_select_only_the_normal_route_targets() {
-        use crate::ui::campaign_shell::CampaignSide::{Allied, Soviet};
-        for (name, target) in [
-            (
-                "campaign-all1-initial-save",
-                movies::MoviesTarget::CampaignStart {
-                    side: Allied,
-                    target: movies::CampaignStartTarget::InitialSaved,
-                },
-            ),
-            (
-                "campaign-sov1-initial-save",
-                movies::MoviesTarget::CampaignStart {
-                    side: Soviet,
-                    target: movies::CampaignStartTarget::InitialSaved,
-                },
-            ),
-            (
-                "campaign-all02-first-live-frame",
-                movies::MoviesTarget::CampaignStart {
-                    side: Allied,
-                    target: movies::CampaignStartTarget::ExplicitFirstLive("ALL02UMD.MAP"),
-                },
-            ),
-            (
-                "campaign-sov05-first-live-frame",
-                movies::MoviesTarget::CampaignStart {
-                    side: Soviet,
-                    target: movies::CampaignStartTarget::ExplicitFirstLive("SOV05UMD.MAP"),
-                },
-            ),
-            (
-                "campaign-sov07-first-live-frame",
-                movies::MoviesTarget::CampaignStart {
-                    side: Soviet,
-                    target: movies::CampaignStartTarget::ExplicitFirstLive("SOV07TMD.MAP"),
-                },
-            ),
-            (
-                CHECKPOINT_CAMPAIGN_ALL1_LOADING_FIRST,
-                movies::MoviesTarget::CampaignStart {
-                    side: Allied,
-                    target: movies::CampaignStartTarget::LoadingFirst,
-                },
-            ),
-            (
-                CHECKPOINT_CAMPAIGN_SOV1_LOADING_FIRST,
-                movies::MoviesTarget::CampaignStart {
-                    side: Soviet,
-                    target: movies::CampaignStartTarget::LoadingFirst,
-                },
-            ),
-            (
-                CHECKPOINT_CAMPAIGN_ALL1_FIRST_LIVE,
-                movies::MoviesTarget::CampaignStart {
-                    side: Allied,
-                    target: movies::CampaignStartTarget::FirstLive,
-                },
-            ),
-            (
-                CHECKPOINT_CAMPAIGN_SOV1_FIRST_LIVE,
-                movies::MoviesTarget::CampaignStart {
-                    side: Soviet,
-                    target: movies::CampaignStartTarget::FirstLive,
-                },
-            ),
-            (
-                "campaign-sov02-objective-expiry",
-                movies::MoviesTarget::CampaignStart {
-                    side: Soviet,
-                    target: movies::CampaignStartTarget::Restart(
-                        movies::RestartTarget::ObjectiveExpiry,
-                    ),
-                },
-            ),
-            (
-                "campaign-sov6-alternate-home-victory",
-                movies::MoviesTarget::CampaignStart {
-                    side: Soviet,
-                    target: movies::CampaignStartTarget::Restart(
-                        movies::RestartTarget::AlternateHomeVictory,
-                    ),
-                },
-            ),
-            (
-                CHECKPOINT_CAMPAIGN_ALL1_ABORT_RETURN,
-                movies::MoviesTarget::CampaignStart {
-                    side: Allied,
-                    target: movies::CampaignStartTarget::AbortReturn,
-                },
-            ),
-            (
-                CHECKPOINT_CAMPAIGN_SOV1_ABORT_RETURN,
-                movies::MoviesTarget::CampaignStart {
-                    side: Soviet,
-                    target: movies::CampaignStartTarget::AbortReturn,
-                },
-            ),
-            (
-                CHECKPOINT_CAMPAIGN_ALL1_ABORT_RESTART_SHOWN,
-                movies::MoviesTarget::CampaignStart {
-                    side: Allied,
-                    target: movies::CampaignStartTarget::Restart(movies::RestartTarget::AbortShown),
-                },
-            ),
-            (
-                CHECKPOINT_CAMPAIGN_ALL1_ABORT_RESTART,
-                movies::MoviesTarget::CampaignStart {
-                    side: Allied,
-                    target: movies::CampaignStartTarget::Restart(
-                        movies::RestartTarget::AbortRestarted,
-                    ),
-                },
-            ),
-            (
-                CHECKPOINT_CAMPAIGN_ALL1_DEFEAT_REPLAY_PROMPT,
-                movies::MoviesTarget::CampaignStart {
-                    side: Allied,
-                    target: movies::CampaignStartTarget::Restart(
-                        movies::RestartTarget::DefeatPrompt,
-                    ),
-                },
-            ),
-            (
-                CHECKPOINT_CAMPAIGN_ALL1_DEFEAT_REPLAY_NO,
-                movies::MoviesTarget::CampaignStart {
-                    side: Allied,
-                    target: movies::CampaignStartTarget::Restart(
-                        movies::RestartTarget::DefeatReturned,
-                    ),
-                },
-            ),
-            (
-                CHECKPOINT_CAMPAIGN_ALL1_DEFEAT_REPLAY_YES,
-                movies::MoviesTarget::CampaignStart {
-                    side: Allied,
-                    target: movies::CampaignStartTarget::Restart(
-                        movies::RestartTarget::DefeatReplayed,
-                    ),
-                },
-            ),
-            (
-                "campaign-all1-defeat-replay-enter",
-                movies::MoviesTarget::CampaignStart {
-                    side: Allied,
-                    target: movies::CampaignStartTarget::Restart(
-                        movies::RestartTarget::DefeatReturnedEnter,
-                    ),
-                },
-            ),
-            (
-                "campaign-all1-defeat-replay-numpad-enter",
-                movies::MoviesTarget::CampaignStart {
-                    side: Allied,
-                    target: movies::CampaignStartTarget::Restart(
-                        movies::RestartTarget::DefeatReturnedNumpadEnter,
-                    ),
-                },
-            ),
-            (
-                "campaign-all1-defeat-replay-escape",
-                movies::MoviesTarget::CampaignStart {
-                    side: Allied,
-                    target: movies::CampaignStartTarget::Restart(
-                        movies::RestartTarget::DefeatReturnedEscape,
-                    ),
-                },
-            ),
-            (
-                "campaign-all1-defeat-replay-repeated-enter",
-                movies::MoviesTarget::CampaignStart {
-                    side: Allied,
-                    target: movies::CampaignStartTarget::Restart(
-                        movies::RestartTarget::DefeatReturnedRepeatedEnter,
-                    ),
-                },
-            ),
-            (
-                CHECKPOINT_CAMPAIGN_ALL1_RESTATE,
-                movies::MoviesTarget::CampaignStart {
-                    side: Allied,
-                    target: movies::CampaignStartTarget::Restart(movies::RestartTarget::Restate),
-                },
-            ),
-            (
-                CHECKPOINT_CAMPAIGN_BACK_RETURN,
-                movies::MoviesTarget::CampaignBack,
-            ),
-        ] {
-            let checkpoint = ShellCaptureCheckpoint::parse(name).expect("campaign checkpoint");
-            assert_eq!(checkpoint.as_str(), name);
-            assert_eq!(checkpoint.movies_target(), Some(target));
-        }
-        for (name, target, side) in [
-            (
-                CHECKPOINT_CAMPAIGN_SOV1_OPENING_LOCKED,
-                movies::OpeningTarget::Locked,
-                Soviet,
-            ),
-            (
-                CHECKPOINT_CAMPAIGN_SOV1_OPENING_PAN,
-                movies::OpeningTarget::CameraPan,
-                Soviet,
-            ),
-            (
-                CHECKPOINT_CAMPAIGN_SOV1_OPENING_FLASH,
-                movies::OpeningTarget::Flash,
-                Soviet,
-            ),
-            (
-                CHECKPOINT_CAMPAIGN_SOV1_OPENING_ARROWS,
-                movies::OpeningTarget::Arrows,
-                Soviet,
-            ),
-            (
-                CHECKPOINT_CAMPAIGN_SOV1_OPENING_UNLOCKED,
-                movies::OpeningTarget::Unlocked,
-                Soviet,
-            ),
-            (
-                "campaign-sov1-opening-timer-running",
-                movies::OpeningTarget::TimerRunning,
-                Soviet,
-            ),
-            (
-                "campaign-sov1-opening-timer-expired",
-                movies::OpeningTarget::TimerExpired,
-                Soviet,
-            ),
-            (
-                "campaign-sov2-radar-alert",
-                movies::OpeningTarget::RadarAlert,
-                Soviet,
-            ),
-            (
-                "campaign-sov2-radar-restored",
-                movies::OpeningTarget::RadarRestored,
-                Soviet,
-            ),
-            (
-                CHECKPOINT_CAMPAIGN_SOV1_OPENING_RESTORE_UNLOCKED,
-                movies::OpeningTarget::RestoreUnlocked,
-                Soviet,
-            ),
-            (
-                CHECKPOINT_CAMPAIGN_ALL1_OPENING_LOAD_UNLOCKED,
-                movies::OpeningTarget::LoadUnlockedWhileLocked,
-                Allied,
-            ),
-        ] {
-            let checkpoint = ShellCaptureCheckpoint::parse(name).expect("opening checkpoint");
-            assert_eq!(checkpoint.as_str(), name);
-            assert_eq!(
-                checkpoint.movies_target(),
-                Some(movies::MoviesTarget::CampaignStart {
-                    side,
-                    target: movies::CampaignStartTarget::Opening(target),
-                })
-            );
-        }
-        for name in [
-            "campaign-tut1-first-live-frame",
-            "campaign-all1-loading-later-frame",
-        ] {
-            assert!(ShellCaptureCheckpoint::parse(name).is_err());
-        }
-    }
-
-    #[test]
-    fn allied_opening_tick_capture_keeps_its_production_frame_and_side() {
-        use crate::ui::campaign_shell::CampaignSide;
-        let checkpoint = ShellCaptureCheckpoint::parse("campaign-all1-opening-tick-180")
-            .expect("fixed opening frame");
-        assert_eq!(
-            checkpoint.movies_target(),
-            Some(movies::MoviesTarget::CampaignStart {
-                side: CampaignSide::Allied,
-                target: movies::CampaignStartTarget::Opening(movies::OpeningTarget::AlliedTick(
-                    180
-                )),
-            })
-        );
-        for value in ["0", "2501", "-1", "not-a-tick"] {
-            assert!(
-                ShellCaptureCheckpoint::parse(&format!("campaign-all1-opening-tick-{value}"))
-                    .is_err()
-            );
-        }
-    }
-
-    #[test]
-    fn soviet_encounter_captures_select_the_real_campaign_and_bound_play_inputs() {
-        use crate::ui::campaign_shell::CampaignSide;
-        for (name, target) in [
-            (
-                "campaign-sov1-opening-tick-1500",
-                movies::OpeningTarget::SovietTick(1500),
-            ),
-            (
-                "campaign-sov1-navy-tick-6500",
-                movies::OpeningTarget::SovietNavy(6500),
-            ),
-            (
-                "campaign-sov07-groups-tick-8000",
-                movies::OpeningTarget::SovietGroups(8000),
-            ),
-            (
-                "campaign-sov02-fortresses-tick-8000",
-                movies::OpeningTarget::SovietFortresses(8000),
-            ),
-        ] {
-            assert_eq!(
-                ShellCaptureCheckpoint::parse(name).unwrap().movies_target(),
-                Some(movies::MoviesTarget::CampaignStart {
-                    side: CampaignSide::Soviet,
-                    target: movies::CampaignStartTarget::Opening(target),
-                })
-            );
-        }
-        for invalid in [
-            "campaign-sov1-opening-tick-0",
-            "campaign-sov1-navy-tick-1099",
-            "campaign-sov1-navy-tick-10001",
-            "campaign-sov1-navy-tick-not-a-tick",
-            "campaign-sov07-groups-tick-300",
-            "campaign-sov07-groups-tick-10001",
-            "campaign-sov02-fortresses-tick-300",
-            "campaign-sov02-fortresses-tick-10001",
-        ] {
-            assert!(ShellCaptureCheckpoint::parse(invalid).is_err());
-        }
-    }
-
-    #[test]
-    fn trigger_trace_checkpoint_selects_the_named_retail_mission_and_its_side() {
-        use crate::ui::campaign_shell::CampaignSide;
-        for (name, side, scenario, tick, push) in [
-            (
-                "campaign-trigger-trace-all04dmd-tick-9000",
-                CampaignSide::Allied,
-                "ALL04DMD.MAP",
-                9000,
-                None,
-            ),
-            (
-                "campaign-trigger-trace-SOV07TMD-tick-1",
-                CampaignSide::Soviet,
-                "SOV07TMD.MAP",
-                1,
-                None,
-            ),
-            (
-                "campaign-trigger-trace-ALL02UMD-tick-18000-push-83-88",
-                CampaignSide::Allied,
-                "ALL02UMD.MAP",
-                18000,
-                Some((83, 88)),
-            ),
-        ] {
-            let target = movies::OpeningTarget::TriggerTrace {
-                scenario,
-                tick,
-                push,
-            };
-            assert_eq!(
-                ShellCaptureCheckpoint::parse(name).unwrap().movies_target(),
-                Some(movies::MoviesTarget::CampaignStart {
-                    side,
-                    target: movies::CampaignStartTarget::Opening(target),
-                })
-            );
-        }
-        for invalid in [
-            "campaign-trigger-trace-ALL08UMD-tick-100",
-            "campaign-trigger-trace-ALL01UMD-tick-0",
-            "campaign-trigger-trace-ALL01UMD-tick-30001",
-            "campaign-trigger-trace-ALL01UMD",
-            "campaign-trigger-trace-ALL01UMD-tick-100-push-5",
-            "campaign-trigger-trace-ALL01UMD-tick-100-push--1-5",
-        ] {
-            assert!(ShellCaptureCheckpoint::parse(invalid).is_err());
-        }
-    }
-
-    #[test]
-    fn network_bounce_checkpoint_round_trips() {
-        let checkpoint = ShellCaptureCheckpoint::parse(CHECKPOINT_MAIN_MENU_0XE2_NETWORK_BOUNCE)
-            .expect("network bounce checkpoint");
-        assert_eq!(
-            checkpoint,
-            ShellCaptureCheckpoint::MainMenu0xE2NetworkBounce
-        );
-        assert_eq!(
-            checkpoint.as_str(),
-            CHECKPOINT_MAIN_MENU_0XE2_NETWORK_BOUNCE
-        );
-    }
-
-    #[test]
-    fn entry_sequence_holds_every_main_menu_entry_tick() {
-        let rows = crate::ui::shell::geom::right_panel_rects(
-            EXPECTED_WIDTH as i32,
-            EXPECTED_HEIGHT as i32,
-        )
-        .tile_count as u32;
-        assert_eq!(
-            ShellSlideKind::MainMenu.column(rows, None).total_ticks(),
-            u32::from(ENTRY_SEQUENCE_FRAMES)
-        );
-    }
-
-    #[test]
-    fn skirmish_capture_uses_distinct_checkpoint_and_route_budget() {
-        let output = new_output_path("skirmish");
-        let mut values = valid_args(&output);
-        values[1] = OsString::from(CHECKPOINT_SKIRMISH_0X102_STEADY);
-        let AppLaunchMode::ShellCapture(request) = parse_launch_args(values).expect("parse") else {
-            panic!("expected capture");
-        };
-        let session = ShellCaptureSession::new(request);
-        assert_eq!(
-            session.request().checkpoint(),
-            ShellCaptureCheckpoint::Skirmish0x102Steady
-        );
-        assert_eq!(session.timeout(), Duration::from_secs(60));
-        assert!(!session.is_entry_sequence());
-        assert!(session.skirmish.is_some());
-    }
-
-    #[test]
-    fn capture_timeout_requires_one_positive_capture_only_value() {
-        let output = new_output_path("timeout-args");
-        let mut zero = valid_args(&output);
-        zero.extend(args(&["--shell-capture-timeout-seconds", "0"]));
-        assert!(
-            parse_launch_args(zero)
-                .unwrap_err()
-                .to_string()
-                .contains("must be greater than zero")
-        );
-
-        let mut duplicate = valid_args(&output);
-        duplicate.extend(args(&[
-            "--shell-capture-timeout-seconds",
-            "3500",
-            "--shell-capture-timeout-seconds",
-            "3600",
-        ]));
-        assert!(
-            parse_launch_args(duplicate)
-                .unwrap_err()
-                .to_string()
-                .contains("duplicate shell-capture option --shell-capture-timeout-seconds")
-        );
-        assert!(parse_launch_args(args(&["--shell-capture-timeout-seconds", "3500"])).is_err());
-    }
-
-    #[test]
-    fn latency_capture_uses_immediate_redraws_but_keeps_its_wall_deadline() {
-        let output = new_output_path("latency-cadence");
-        let mut values = valid_args(&output);
-        let AppLaunchMode::ShellCapture(request) = parse_launch_args(values.clone()).unwrap()
-        else {
-            panic!("capture")
-        };
-        let mut still = ShellCaptureSession::new(request);
-        let now = Instant::now();
-        assert_eq!(
-            still.next_wake_deadline_at(now),
-            now + Duration::from_millis(8)
-        );
-        still.frames_seen = still.max_capture_frames() + 1;
-        assert!(still.check_capture_budget(Duration::ZERO).is_err());
-
-        values[1] = "online-live-host".into();
-        values.extend(args(&[
-            "--online-account",
-            "Host",
-            "--online-latency",
-            "--online-frames",
-            "9000",
-        ]));
-        let AppLaunchMode::ShellCapture(request) = parse_launch_args(values).unwrap() else {
-            panic!("capture")
-        };
-        let mut latency = ShellCaptureSession::new(request);
-        assert_eq!(latency.next_wake_deadline_at(now), now);
-        latency.frames_seen = u32::MAX;
-        assert!(latency.check_capture_budget(latency.timeout()).is_ok());
-        assert!(
-            latency
-                .check_capture_budget(latency.timeout() + Duration::from_nanos(1))
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn live_network_frame_budget_covers_two_rounds_and_keeps_stills_bounded() {
-        let output = new_output_path("live-frame-budget");
-        let values = valid_args(&output);
-        let AppLaunchMode::ShellCapture(request) = parse_launch_args(values.clone()).unwrap()
-        else {
-            panic!("capture");
-        };
-        assert_eq!(
-            ShellCaptureSession::new(request).max_capture_frames(),
-            10_000
-        );
-
-        let mut online = values.clone();
-        online[1] = "online-live-host".into();
-        online.extend(args(&["--online-account", "Host"]));
-        let AppLaunchMode::ShellCapture(request) = parse_launch_args(online.clone()).unwrap()
-        else {
-            panic!("capture");
-        };
-        let two_rounds = 2 * request.live_online.as_ref().unwrap().frames;
-        let session = ShellCaptureSession::new(request);
-        assert_eq!(two_rounds, 14_400);
-        assert!(session.max_capture_frames() > two_rounds + 10_000);
-        assert_eq!(session.max_capture_frames(), 310_000);
-        assert_eq!(session.timeout(), Duration::from_secs(2400));
-
-        let mut lan = values;
-        lan[1] = "lan-live-host".into();
-        lan.extend(args(&[
-            "--lan-bind",
-            "127.0.0.1:31000",
-            "--lan-peer",
-            "127.0.0.1:31010",
-        ]));
-        let AppLaunchMode::ShellCapture(request) = parse_launch_args(lan).unwrap() else {
-            panic!("capture");
-        };
-        assert_eq!(
-            ShellCaptureSession::new(request).max_capture_frames(),
-            310_000
-        );
-
-        online.extend(args(&["--shell-capture-timeout-seconds", "3500"]));
-        let AppLaunchMode::ShellCapture(request) = parse_launch_args(online).unwrap() else {
-            panic!("capture");
-        };
-        let mut session = ShellCaptureSession::new(request);
-        assert_eq!(session.timeout(), Duration::from_secs(3500));
-        assert_eq!(session.max_capture_frames(), 447_500);
-        session.started_at = Some(Instant::now());
-        let remaining = session
-            .readback_timeout()
-            .expect("override reaches readback");
-        assert!(remaining > Duration::from_secs(2400));
-        assert!(remaining <= Duration::from_secs(3500));
-    }
-
-    #[test]
-    fn campaign_score_capture_selects_the_synthetic_0x103_route() {
-        let output = new_output_path("campaign-score");
-        let mut values = valid_args(&output);
-        values[1] = OsString::from(CHECKPOINT_CAMPAIGN_SCORE_0X103_STEADY);
-        let AppLaunchMode::ShellCapture(request) = parse_launch_args(values).expect("parse") else {
-            panic!("expected capture");
-        };
-        assert_eq!(
-            request.checkpoint(),
-            ShellCaptureCheckpoint::CampaignScore0x103Steady
-        );
-        assert_eq!(
-            ShellCaptureCheckpoint::parse(CHECKPOINT_CAMPAIGN_SCORE_0X103_STEADY)
-                .expect("checkpoint")
-                .as_str(),
-            CHECKPOINT_CAMPAIGN_SCORE_0X103_STEADY
-        );
-        let session = ShellCaptureSession::new(request);
-        assert_eq!(session.timeout(), Duration::from_secs(60));
-        assert!(session.campaign_score.is_some());
-        assert!(session.score.is_none());
-    }
-
-    #[test]
-    fn entry_sequence_manifest_has_exact_ticks_offsets_and_presenter_domain() {
-        let output = new_output_path("entry-manifest");
-        let mut values = valid_args(&output);
-        values[1] = OsString::from(CHECKPOINT_MAIN_MENU_0XE2_ENTRY_SEQUENCE);
-        let AppLaunchMode::ShellCapture(request) = parse_launch_args(values).expect("parse") else {
-            panic!("expected capture");
-        };
-        let value = serde_json::to_value(entry_sequence_manifest(
-            &request,
-            wgpu::TextureFormat::Bgra8UnormSrgb,
-            73,
-        ))
-        .expect("serialize");
-        assert_eq!(
-            value["schema_version"].as_str(),
-            Some("vera20k.shell-entry-sequence-capture.v1")
-        );
-        assert_eq!(
-            value["presenter_domain"].as_str(),
-            Some("final-swapchain-after-rgb565")
-        );
-        assert_eq!(value["generation"].as_u64(), Some(73));
-        assert_eq!(value["completion_observed"].as_bool(), Some(true));
-        // 18 ticks of 800x600 BGRA8 (9 tile rows + 9, `0x006071E0`).
-        assert_eq!(value["payload"]["byte_length"].as_u64(), Some(34_560_000));
-        let frames = value["frames"].as_array().expect("frames");
-        assert_eq!(frames.len(), 18);
-        for (tick, frame) in frames.iter().enumerate() {
-            assert_eq!(frame["tick"].as_u64(), Some(tick as u64));
-            assert_eq!(frame["byte_offset"].as_u64(), Some(tick as u64 * 1_920_000));
-            assert_eq!(frame["byte_length"].as_u64(), Some(1_920_000));
-        }
-    }
-
-    #[test]
-    fn entry_sequence_ledger_rejects_gap_duplicate_and_generation_change() {
-        let mut sequence = EntrySequenceState::default();
-        let first = EntrySequenceFrameIdentity {
-            generation: 5,
-            tick: 0,
-        };
-        sequence.validate_next(first).expect("first");
-        sequence.generation = Some(5);
-        sequence.expected_next_tick = 1;
-        assert!(sequence.validate_next(first).is_err());
-        assert!(
-            sequence
-                .validate_next(EntrySequenceFrameIdentity {
-                    generation: 5,
-                    tick: 2,
-                })
-                .is_err()
-        );
-        assert!(
-            sequence
-                .validate_next(EntrySequenceFrameIdentity {
-                    generation: 6,
-                    tick: 1,
-                })
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn sequence_completion_handoff_returns_before_another_acquire() {
-        let steady_output = new_output_path("steady-handoff");
-        let AppLaunchMode::ShellCapture(steady) =
-            parse_launch_args(valid_args(&steady_output)).expect("steady")
-        else {
-            panic!("expected steady capture");
-        };
-        assert_eq!(
-            ShellCaptureSession::new(steady).completion_handoff(),
-            ShellCompletionHandoff::Continue
-        );
-
-        let sequence_output = new_output_path("sequence-handoff");
-        let mut values = valid_args(&sequence_output);
-        values[1] = OsString::from(CHECKPOINT_MAIN_MENU_0XE2_ENTRY_SEQUENCE);
-        let AppLaunchMode::ShellCapture(sequence) = parse_launch_args(values).expect("sequence")
-        else {
-            panic!("expected sequence capture");
-        };
-        assert_eq!(
-            ShellCaptureSession::new(sequence).completion_handoff(),
-            ShellCompletionHandoff::FinalizeExitReturnBeforeAcquire
-        );
-    }
-
-    #[test]
-    fn capture_manifest_serializes_the_strict_validator_schema() {
-        let output = new_output_path("manifest");
-        let launch = parse_launch_args(valid_args(&output)).expect("parse");
-        let AppLaunchMode::ShellCapture(request) = launch else {
-            panic!("expected capture");
-        };
-        let value = serde_json::to_value(capture_manifest(
-            &request,
-            wgpu::TextureFormat::Bgra8UnormSrgb,
-            800 * 600 * 4,
-        ))
-        .expect("serialize");
-
-        assert_eq!(
-            value["schema_version"].as_str(),
-            Some("vera20k.shell-capture.v2")
-        );
-        assert_eq!(value["checkpoint"].as_str(), Some("main-menu-0xe2-steady"));
-        assert_eq!(value["surface"]["width"].as_u64(), Some(800));
-        assert_eq!(value["surface"]["height"].as_u64(), Some(600));
-        assert_eq!(value["surface"]["format"].as_str(), Some("Bgra8UnormSrgb"));
-        assert_eq!(value["surface"]["pixel_layout"].as_str(), Some("BGRA8"));
-        assert_eq!(value["surface"]["row_order"].as_str(), Some("top-left"));
-        assert_eq!(value["surface"]["bytes_per_pixel"].as_u64(), Some(4));
-        assert_eq!(value["surface"]["row_stride"].as_u64(), Some(3200));
-        assert_eq!(value["cursor"]["x"].as_u64(), Some(400));
-        assert_eq!(value["cursor"]["y"].as_u64(), Some(300));
-        assert_eq!(
-            value["cursor"]["policy"].as_str(),
-            Some("software-composited")
-        );
-        assert_eq!(value["shell"]["screen"].as_str(), Some("main-menu"));
-        assert_eq!(value["shell"]["dialog_resource_id"].as_u64(), Some(0x00E2));
-        assert_eq!(
-            value["shell"]["movie_owner"].as_str(),
-            Some("main-menu-0xe2")
-        );
-        assert_eq!(value["shell"]["movie_base"].as_str(), Some("ra2ts-l"));
-        assert_eq!(
-            value["shell"]["title_terminal_persistent"].as_bool(),
-            Some(true)
-        );
-        assert_eq!(value["frame"]["path"].as_str(), Some("frame.bgra"));
-        assert_eq!(value["frame"]["byte_length"].as_u64(), Some(1_920_000));
-    }
-
-    #[test]
-    fn unsupported_resolution_fails_closed() {
-        let output = new_output_path("resolution");
-        let mut values = valid_args(&output);
-        let width = values
-            .iter()
-            .position(|value| value == "--width")
-            .expect("width");
-        values[width + 1] = OsString::from("600");
-        let err = parse_launch_args(values).expect_err("must reject");
-        assert!(err.to_string().contains("requires exactly 800x600"));
-    }
-
-    #[test]
-    fn a_scaled_main_menu_capture_rests_the_pointer_at_the_window_centre() {
-        let set = |values: &mut Vec<OsString>, flag: &str, value: &str| {
-            let at = values.iter().position(|v| v == flag).expect("flag");
-            values[at + 1] = OsString::from(value);
-        };
-        let output = new_output_path("scaled");
-        let mut values = valid_args(&output);
-        set(&mut values, "--width", "1440");
-        set(&mut values, "--height", "1080");
-        let err = parse_launch_args(values.clone()).expect_err("off-centre pointer");
-        assert!(
-            err.to_string()
-                .contains("requires neutral cursor (720,540)")
-        );
-        set(&mut values, "--cursor-x", "720");
-        set(&mut values, "--cursor-y", "540");
-        assert!(parse_launch_args(values).is_ok());
-    }
-
-    #[test]
-    fn duplicate_option_fails_closed() {
-        let output = new_output_path("duplicate");
-        let mut values = valid_args(&output);
-        values.extend(args(&["--width", "800"]));
-        let err = parse_launch_args(values).expect_err("must reject");
-        assert!(err.to_string().contains("duplicate"));
-    }
-
-    #[test]
-    fn existing_output_directory_is_never_overwritten() {
-        let output = new_output_path("existing");
-        fs::create_dir(&output).expect("create owned temp dir");
-        let err = parse_launch_args(valid_args(&output)).expect_err("must reject");
-        assert!(err.to_string().contains("already exists"));
-        fs::remove_dir(&output).expect("remove owned temp dir");
-    }
-
-    fn ready_snapshot() -> MainMenuCaptureSnapshot {
-        MainMenuCaptureSnapshot {
-            width: 800,
-            height: 600,
-            main_menu_screen: true,
-            shell_failed: false,
-            single_player_active: false,
-            skirmish_active: false,
-            legacy_skirmish_setup_active: false,
-            modal_open: false,
-            quit_active: false,
-            first_paint_slide_active: false,
-            active_slide_is_main_menu: true,
-            title_terminal_persistent: true,
-            movie_loaded: true,
-            movie_owner_is_main_menu: true,
-            movie_base_is_large: true,
-            movie_base_matches_layout: true,
-            chrome_loaded: true,
-            software_cursor_active: true,
-            cursor_x: 400.0,
-            cursor_y: 300.0,
-        }
-    }
-
-    #[test]
-    fn active_wave_waits_without_weakening_identity_checks() {
-        let mut snapshot = ready_snapshot();
-        snapshot.first_paint_slide_active = true;
-        snapshot.movie_loaded = false;
-        snapshot.movie_owner_is_main_menu = false;
-        assert!(!steady_main_menu_capture_ready(snapshot).expect("wait"));
-    }
-
-    #[test]
-    fn first_ordinary_steady_frame_is_capture_ready() {
-        assert!(steady_main_menu_capture_ready(ready_snapshot()).expect("ready"));
-    }
-
-    #[test]
-    fn latency_main_menu_entry_and_return_accept_the_640_shell_movie() {
-        let mut snapshot = ready_snapshot();
-        snapshot.width = 640;
-        snapshot.height = 480;
-        snapshot.movie_base_is_large = false;
-        assert!(steady_main_menu_capture_ready_for(snapshot, true).unwrap());
-        assert!(
-            steady_main_menu_capture_ready(snapshot).is_err(),
-            "ordinary reference captures remain fixed"
-        );
-        snapshot.movie_base_matches_layout = false;
-        assert!(
-            steady_main_menu_capture_ready_for(snapshot, true).is_err(),
-            "the actual 640 shell movie identity is still required"
-        );
-    }
-
-    #[test]
-    fn running_title_waits_for_the_retained_terminal_frame() {
-        let mut snapshot = ready_snapshot();
-        snapshot.title_terminal_persistent = false;
-        assert!(!steady_main_menu_capture_ready(snapshot).expect("wait"));
-    }
-
-    #[test]
-    fn wrong_movie_owner_is_invalid_not_waiting() {
-        let mut snapshot = ready_snapshot();
-        snapshot.movie_owner_is_main_menu = false;
-        let err = steady_main_menu_capture_ready(snapshot).expect_err("must reject");
-        assert!(err.to_string().contains("session identity"));
-    }
-}
+mod tests;

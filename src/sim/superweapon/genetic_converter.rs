@@ -64,6 +64,7 @@ use crate::sim::combat::world_receiver::apply_area_damage;
 use crate::sim::intern::InternedId;
 use crate::sim::radar::{RadarEventRequest, RadarEventType};
 use crate::sim::superweapon::cell_grid::{live_successor, native_cells_3x3, selected_cell_list};
+use crate::sim::superweapon::targeting::ares_house_relation;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
@@ -109,16 +110,40 @@ pub(crate) fn launch(
     target_ry: u16,
     sw_type: InternedId,
     overlay_registry: Option<&OverlayTypeRegistry>,
-    frame_effects: FrameEffects<'_>,
+    frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
-    if !super::is_charged(sim, owner, sw_type) {
+    if !super::is_charged(&sim.super_weapons, owner, sw_type) {
         return false;
     }
     let general = &rules.general;
-    super::spawn_cell_anim(sim, rules, &general.ion_blast_anim, target_rx, target_ry);
+    super::spawn_cell_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        rules,
+        &general.ion_blast_anim,
+        target_rx,
+        target_ry,
+    );
     // The cue (`0x006CD8D3`) and MutateExplosion both use the deck
     // coordinate `0x006CD7F2..0x006CD84C` built.
-    let deck = super::deck_coords(sim, (target_rx, target_ry));
+    let deck = super::deck_coords(sim.map.resolved_terrain.as_ref(), (target_rx, target_ry));
     let [x, y, z] = deck;
     sim.sound_events.emit(SimSoundEvent::SuperWeaponLaunched {
         owner,
@@ -162,7 +187,12 @@ pub(crate) fn launch(
     }
 
     for (x, y) in native_cells_3x3(target_rx, target_ry) {
-        let Some(((rx, ry), layer)) = selected_cell_list(sim, x, y) else {
+        let Some(((rx, ry), layer)) = selected_cell_list(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            x,
+            y,
+        ) else {
             continue;
         };
         let mut next = sim
@@ -171,7 +201,13 @@ pub(crate) fn launch(
             .get(rx, ry)
             .and_then(|cell| cell.first_on_layer(layer));
         while let Some(id) = next {
-            next = live_successor(sim, id, (rx, ry), layer);
+            next = live_successor(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                id,
+                (rx, ry),
+                layer,
+            );
             let infantry = sim
                 .substrate
                 .entities
@@ -246,9 +282,9 @@ pub(super) fn ares_launch(
     sw: &SuperWeaponType,
     cell: (u16, u16),
     overlay_registry: Option<&OverlayTypeRegistry>,
-    frame_effects: FrameEffects<'_>,
+    frame_effects: &mut FrameEffects<'_>,
 ) {
-    if !super::is_charged(sim, owner, sw_type) {
+    if !super::is_charged(&sim.super_weapons, owner, sw_type) {
         return;
     }
     let Some(metadata) = rules.super_weapon_metadata(&sw.id) else {
@@ -262,7 +298,7 @@ pub(super) fn ares_launch(
         let Some(warhead) = rules.warhead(&warhead_name) else {
             return;
         };
-        let [x, y, z] = super::deck_coords(sim, cell);
+        let [x, y, z] = super::deck_coords(sim.map.resolved_terrain.as_ref(), cell);
         let origin = (
             RAD_NO_ATTACKER,
             Some(owner),
@@ -286,15 +322,29 @@ pub(super) fn ares_launch(
         range => range,
     };
     let targeting = metadata.targeting();
-    for id in super::protect::area_technos(sim, range, cell) {
+    for id in super::protect::area_technos(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.map.resolved_terrain.as_ref(),
+        range,
+        cell,
+    ) {
         let Some(entity) = sim.substrate.entities.get(id) else {
             continue;
         };
         if entity.category() != EntityCategory::Infantry
-            || !targeting
-                .affects_house()
-                .intersects(sim.ares_house_relation(owner, entity.owner()))
-            || !super::protect::techno_affected(sim, entity, targeting.affects_target())
+            || !targeting.affects_house().intersects(ares_house_relation(
+                &sim.interner,
+                &sim.house_alliances,
+                owner,
+                entity.owner(),
+            ))
+            || !super::protect::techno_affected(
+                sim.map.resolved_terrain.as_ref(),
+                entity,
+                targeting.affects_target(),
+            )
         {
             continue;
         }

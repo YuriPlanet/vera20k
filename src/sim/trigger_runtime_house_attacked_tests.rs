@@ -8,6 +8,7 @@ use super::tests::{
     spawn_event_ingress_unit,
 };
 use super::*;
+use crate::sim::house_diplomacy::make_ally;
 
 /// A building, an `Insignificant=` one, and a Temporal firer.
 const RULES: &str = "[BuildingTypes]\n1=TAGHQ\n2=TAGPOST\n\
@@ -74,7 +75,7 @@ fn a_building_hit_raises_event6_on_its_house_tags_in_order() {
         post,
         source,
         1,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert!(sim.trigger_runtime.dispatch_trace.is_empty());
 
@@ -85,7 +86,7 @@ fn a_building_hit_raises_event6_on_its_house_tags_in_order() {
         hq,
         source,
         1,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert_eq!(sim.trigger_runtime.dispatch_trace, raised(&own));
     assert_eq!(sim.trigger_runtime.globals_set, BTreeSet::from([11, 12]));
@@ -112,7 +113,7 @@ fn a_tag_that_leaves_on_its_raise_passes_its_successor_by() {
         hq,
         source,
         1,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert_eq!(sim.trigger_runtime.dispatch_trace, raised(&[first]));
     assert_eq!(sim.trigger_runtime.house_tags[&houses[0]], [second]);
@@ -125,7 +126,7 @@ fn a_tag_that_leaves_on_its_raise_passes_its_successor_by() {
         hq,
         source,
         1,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert_eq!(sim.trigger_runtime.dispatch_trace, raised(&[first, second]));
     assert_eq!(sim.trigger_runtime.globals_set, BTreeSet::from([11, 12]));
@@ -150,7 +151,12 @@ fn a_hit_springs_a_house_condition_trigger_between_house_raises() {
         panic!("one House0 Tag");
     };
     sim.session.set_binary_frame_for_test(3);
-    sim.raise_house_tags(houses[0], &rules, Some(&overlays), FrameEffects::default());
+    sim.raise_house_tags(
+        houses[0],
+        &rules,
+        Some(&overlays),
+        &mut FrameEffects::default(),
+    );
     assert!(sim.trigger_runtime.dispatch_trace.is_empty());
 
     event_ingress_damage(
@@ -160,7 +166,7 @@ fn a_hit_springs_a_house_condition_trigger_between_house_raises() {
         hq,
         source,
         1,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert_eq!(sim.trigger_runtime.dispatch_trace, raised(&[tag]));
     assert_eq!(sim.trigger_runtime.globals_set, BTreeSet::from([21]));
@@ -185,7 +191,7 @@ fn a_temporal_warp_start_on_a_building_raises_event6_on_its_house_tags() {
         Some(tank),
         &rules,
         Some(&overlays),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert_eq!(
         sim.substrate
@@ -203,7 +209,7 @@ fn a_temporal_warp_start_on_a_building_raises_event6_on_its_house_tags() {
         Some(hq),
         &rules,
         Some(&overlays),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert_eq!(
         sim.substrate
@@ -223,7 +229,7 @@ fn a_temporal_warp_start_on_a_building_raises_event6_on_its_house_tags() {
 /// the authored6+8 join House attachment, and action38 breaks the alliance.
 fn warning_precedes_house_tag_alliance_change(temporal: bool) {
     use crate::sim::intern::InternedId;
-    use crate::sim::world::{SimSoundEvent, SoundBoundary};
+    use crate::sim::world::{ClientWorld, SimSoundEvent, SoundBoundary};
     use std::cell::{Cell, RefCell};
 
     struct Listener {
@@ -234,8 +240,8 @@ fn warning_precedes_house_tag_alliance_change(temporal: bool) {
     }
     impl SoundBoundary for Listener {
         fn consume(
-            &self,
-            sim: &Simulation,
+            &mut self,
+            sim: ClientWorld<'_>,
             _: &crate::rules::ruleset::RuleSet,
             events: &[SimSoundEvent],
         ) {
@@ -245,9 +251,9 @@ fn warning_precedes_house_tag_alliance_change(temporal: bool) {
                     self.warnings
                         .borrow_mut()
                         .push(crate::map::houses::is_allied_with(
-                            sim.house_alliances.as_map(),
-                            sim.interner.resolve(self.victim),
-                            sim.interner.resolve(self.player),
+                            sim.house_alliances().as_map(),
+                            sim.interner().resolve(self.victim),
+                            sim.interner().resolve(self.player),
                         ));
                 }
             }
@@ -267,14 +273,33 @@ fn warning_precedes_house_tag_alliance_change(temporal: bool) {
         .get_mut(&houses[1])
         .unwrap()
         .set_is_human_for_test(true);
-    sim.make_ally(
+    make_ally(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         houses[0],
         houses[1],
         &rules,
         Some(&overlays),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
         false,
     );
+    sim.apply_call_follow_ups_for_test(&rules);
     let hq = spawn(&mut sim, &rules, "TAGHQ", houses[0], (15, 15));
     let source = spawn(&mut sim, &rules, "TAGCLEG", houses[2], (15, 18));
     install_event_ingress_map(
@@ -284,17 +309,17 @@ fn warning_precedes_house_tag_alliance_change(temporal: bool) {
          [Tags]\nTAG=2,Break,BREAK\n[Events]\nBREAK=2,6,0,0,8,0,0\n\
          [Actions]\nBREAK=1,38,0,7,0,0,0,0,A\n",
     );
-    let listener = Listener {
+    let mut listener = Listener {
         victim: houses[0],
         player: houses[1],
         delivered: Cell::new(0),
         warnings: RefCell::new(Vec::new()),
     };
-    let effects = FrameEffects::for_sound(&listener);
+    let mut effects = FrameEffects::for_sound(&mut listener);
     if temporal {
-        sim.temporal_initiate_warp(source, Some(hq), &rules, Some(&overlays), effects);
+        sim.temporal_initiate_warp(source, Some(hq), &rules, Some(&overlays), &mut effects);
     } else {
-        event_ingress_damage(&mut sim, &rules, &overlays, hq, source, 1, effects);
+        event_ingress_damage(&mut sim, &rules, &overlays, hq, source, 1, &mut effects);
     }
     assert!(!crate::map::houses::is_allied_with(
         sim.house_alliances.as_map(),
@@ -303,7 +328,7 @@ fn warning_precedes_house_tag_alliance_change(temporal: bool) {
     ));
     // Include the frame-end consumer: queueing before the Tag while delivering
     // after it would still expose the callback's changed state to the client.
-    effects.flush_sound(&sim, &rules);
+    effects.flush_sound(|| sim.client_world(), &rules);
     assert_eq!(*listener.warnings.borrow(), [true]);
 }
 

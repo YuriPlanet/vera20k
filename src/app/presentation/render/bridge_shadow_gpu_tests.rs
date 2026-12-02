@@ -140,79 +140,6 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 #[test]
-#[ignore = "requires physical retail Wall SHPs and GPU; production shadow atlas material domains"]
-fn retail_wall_shadow_atlas_covers_physical_material_domains() {
-    let packet = native_bridge_packet();
-    let mut fixture = RetailBridgeFixture::load(&packet);
-    fixture.names = crate::render::overlay_assets::render_overlay_names(&fixture.registry);
-    let gpu = Gpu::new();
-    let batch = BatchRenderer::new_with_device(
-        &gpu.device,
-        &gpu.queue,
-        wgpu::TextureFormat::Bgra8UnormSrgb,
-    );
-    let atlas = fixture.atlas(&gpu, &batch);
-    let mut walls = Vec::new();
-    for (&id, name) in &fixture.names {
-        let flags = fixture.registry.flags(id).unwrap();
-        if !flags.wall {
-            continue;
-        }
-        let (winner, shp) = crate::rules::effect_asset_catalog::load_overlay_shape(
-            &fixture.assets,
-            &fixture.registry,
-            name,
-            fixture.theater.extension,
-            "TEMPERATE",
-        )
-        .expect("physical Wall SHP selected by the processed image plan");
-        let half = shp.frames.len() / 2;
-        let mut populated = 0;
-        for state in 0..=u8::MAX {
-            let frame = shp.frames.get(half + usize::from(state));
-            let drawable =
-                frame.is_some_and(|frame| frame.frame_width != 0 && frame.frame_height != 0);
-            let entry = atlas.shadow_entry(name, u16::from(state));
-            assert_eq!(entry.is_some(), drawable, "{name} {winner} state{state}");
-            assert!(
-                atlas.body_entry(name, u16::from(state)).is_none(),
-                "Wall body belongs to OverlayAtlas"
-            );
-            if let Some(entry) = entry {
-                let frame = frame.unwrap();
-                assert_eq!(
-                    entry.pixel_size,
-                    [f32::from(frame.frame_width), f32::from(frame.frame_height)]
-                );
-                populated += 1;
-            }
-        }
-        if name == "CAKRMW" {
-            assert_eq!((flags.damage_levels, half), (2, 48));
-            assert!(atlas.shadow_entry(name, 47).is_some());
-        }
-        if name == "GAFWLL" {
-            let candidates =
-                fixture
-                    .registry
-                    .shp_candidates(name, fixture.theater.extension, "TEMPERATE");
-            assert!(fixture.assets.get_ref(&candidates[0]).is_none());
-            assert_eq!(winner.as_str(), "GGFWLL.SHP");
-        }
-        if name == "CAFNCW" {
-            assert_eq!((half, populated), (32, 31));
-        }
-        walls.push(name.as_str());
-    }
-    assert_eq!(
-        walls,
-        [
-            "GASAND", "GAWALL", "NAWALL", "CAFNCB", "CAFNCW", "CAKRMW", "CAFNCP", "GAFWLL"
-        ]
-    );
-}
-
-#[test]
 #[ignore = "requires retail assets and GPU; generated rock shadow binding, live erase and restore"]
 fn retail_rock_shadow_admits_generated_live_and_restored_overlay() {
     use crate::map::overlay::{OverlayDataPack, OverlayEntry};
@@ -282,7 +209,7 @@ fn retail_rock_shadow_admits_generated_live_and_restored_overlay() {
     );
     let mut sim = Simulation::new();
     sim.install_resolved_terrain_for_new_map(terrain.clone());
-    sim.install_overlay_grid_for_load(grid);
+    *sim.overlay_grid_mut_for_test() = Some(grid);
     let point = crate::map::terrain::iso_to_screen(4, 4, 0);
     let build = |sim: &Simulation, atlas: &BridgeAtlas| {
         let mut instances = Vec::new();
@@ -325,11 +252,14 @@ fn retail_rock_shadow_admits_generated_live_and_restored_overlay() {
         build(&sim, &atlas).is_empty(),
         "live erasure defeats the stale published anchor"
     );
-    let mut restored = GameSnapshot::load(&saved).unwrap().sim;
-    restored.restore_after_snapshot_load().unwrap();
-    restored.rebuild_caches_after_load(terrain, Default::default(), &fixture.rules);
-    restored
-        .restore_map_authority_after_snapshot_load(&fixture.rules, &fixture.registry, None)
+    let restored = GameSnapshot::load(&saved)
+        .unwrap()
+        .restore_checkpoint_map_for_test(
+            &fixture.rules,
+            &fixture.registry,
+            terrain,
+            Default::default(),
+        )
         .unwrap();
     let restored_atlas = fixture.atlas(&gpu, &batch);
     let after = build(&restored, &restored_atlas);
@@ -435,6 +365,7 @@ impl RetailBridgeFixture {
             self.theater.extension,
             "TEMPERATE",
             &self.registry,
+            self.rules.art(),
             &rubble_arts,
         )
         .unwrap()

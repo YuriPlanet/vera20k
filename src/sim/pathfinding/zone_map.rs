@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use super::PathGrid;
 use super::zone_build;
-use super::zone_hierarchy::ZoneHierarchy;
+use super::zone_hierarchy::{ZONE_PRECHECK_LEVELS, ZoneHierarchy, ZoneLevelGraph};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::terrain_rules::LandType;
@@ -125,12 +125,6 @@ impl ZoneMap {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn zone_ids_slice(&self) -> &[ZoneId] {
         &self.zone_ids
-    }
-
-    /// Mutable ground-layer zone IDs (test fixtures only).
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn zone_ids_mut(&mut self) -> &mut Vec<ZoneId> {
-        &mut self.zone_ids
     }
 
     /// Look up the zone ID for a cell at the given layer in the reduced
@@ -308,6 +302,23 @@ impl ZoneGrid {
 
     pub(crate) fn is_native_load_pending(&self) -> bool {
         self.pending_native_load
+    }
+
+    pub(crate) fn saved_hierarchy(&self) -> &[ZoneLevelGraph; ZONE_PRECHECK_LEVELS] {
+        self.hierarchy.saved_levels()
+    }
+
+    pub(crate) fn restore_saved_hierarchy(
+        &mut self,
+        levels: [ZoneLevelGraph; ZONE_PRECHECK_LEVELS],
+    ) -> Result<(), &'static str> {
+        let hierarchy = ZoneHierarchy::from_saved_levels(
+            levels,
+            (self.width, self.height),
+            self.native_bridge_source_size,
+        )?;
+        self.replace_hierarchy(hierarchy);
+        Ok(())
     }
 
     /// Original LoadContent67E8CD ->581F50 rebuilds levels2,1,0 from the
@@ -1047,20 +1058,6 @@ impl ZoneGrid {
         self.base_topology_mut()
     }
 
-    /// Supplied raw Map+18 row premise in native query fixtures. This does
-    /// not claim to reproduce the topology producer or its cluster numbering.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn test_supply_uniform_raw_zone_rows(&mut self, zone: ZoneId) {
-        self.invalidate_navigation_history();
-        self.rebuilt_unchanged = None;
-        for row in &mut self.base_topology.raw_zone_ids_by_row {
-            row.fill(zone);
-        }
-        for index in 0..self.base_topology.zone_ids.len() {
-            self.project_adopted_base_cell(index);
-        }
-    }
-
     pub(crate) fn base_and_hierarchy_mut(
         &mut self,
     ) -> (&zone_build::BaseZoneTopology, &mut ZoneHierarchy) {
@@ -1211,13 +1208,11 @@ pub(crate) fn cell_is_in_native_map_diamond(
     map_size_width: i32,
     map_size_height: i32,
 ) -> bool {
-    let x = coord.0 as i16 as i32;
-    let y = coord.1 as i16 as i32;
-    let sum = x.wrapping_add(y);
-    map_size_width < sum
-        && x.wrapping_sub(y) < map_size_width
-        && y.wrapping_sub(x) < map_size_width
-        && sum <= map_size_width.wrapping_add(map_size_height.wrapping_mul(2))
+    crate::map::playfield::size_diamond_contains(
+        map_size_width,
+        map_size_height,
+        (coord.0 as i16, coord.1 as i16),
+    )
 }
 
 // Tests are declared in zone/mod.rs (zone_map_tests.rs).

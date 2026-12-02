@@ -10,9 +10,16 @@ use anyhow::Result;
 use winit::dpi::PhysicalSize;
 
 use crate::app::AppState;
+use crate::app::PlatformState;
+use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::diagnostics::tactical_capture::session::TacticalCaptureSession;
+use crate::app::frontend::state::FrontendState;
 use crate::app::map_picture::session::MapPictureSession;
+use crate::app::match_runtime::state::MatchState;
+use crate::app::persistence::PersistenceState;
 use crate::app::presentation::render::GameRenderOutput;
+use crate::app::process_assets::ProcessAssets;
+use crate::app::renderer_state::RendererState;
 use crate::util::time::{Duration, Instant};
 
 /// A run only a desktop process starts (`crate::entry`'s capture and
@@ -55,6 +62,9 @@ impl<T> DesktopRun<T> {
 pub(crate) enum HiddenRun {
     Capture(Box<TacticalCaptureSession>),
     Picture(Box<MapPictureSession>),
+    /// Replay a recorded match to an MP4 of the real game picture.
+    #[cfg(feature = "video")]
+    ReplayVideo(Box<crate::app::diagnostics::replay_video::session::ReplayVideoSession>),
 }
 
 impl HiddenRun {
@@ -63,6 +73,18 @@ impl HiddenRun {
         match self {
             Self::Capture(session) => (session.request().width(), session.request().height()),
             Self::Picture(session) => session.size(),
+            #[cfg(feature = "video")]
+            Self::ReplayVideo(session) => session.size(),
+        }
+    }
+
+    /// The Ares setting a capture's `--ares` gives its start, if any.
+    pub(crate) fn ares_setting(&self) -> Option<crate::util::ares_launch::AresSetting> {
+        match self {
+            Self::Capture(session) => session.request().ares_setting(),
+            Self::Picture(_) => None,
+            #[cfg(feature = "video")]
+            Self::ReplayVideo(_) => None,
         }
     }
 
@@ -71,6 +93,8 @@ impl HiddenRun {
         match self {
             Self::Capture(_) => "tactical capture",
             Self::Picture(_) => "map picture",
+            #[cfg(feature = "video")]
+            Self::ReplayVideo(_) => "replay video",
         }
     }
 
@@ -78,25 +102,61 @@ impl HiddenRun {
         match self {
             Self::Capture(session) => session.prepare_state(state),
             Self::Picture(session) => session.prepare_state(state),
+            #[cfg(feature = "video")]
+            Self::ReplayVideo(session) => session.prepare_state(state),
         }
     }
 
     pub(crate) fn drive_before_render(&mut self, state: &mut AppState) -> Result<()> {
         match self {
             Self::Capture(session) => session.drive_before_render(state),
-            Self::Picture(session) => session.drive_before_render(state),
+            #[cfg(feature = "video")]
+            Self::ReplayVideo(session) => session.drive_before_render(state),
+            Self::Picture(session) => session.drive_before_render(
+                &state.platform,
+                &state.renderer,
+                &state.frontend.screen,
+                &mut state.match_state,
+                &state.persistence,
+            ),
         }
     }
 
     /// Whether to read this frame back.
     pub(crate) fn observe_after_render(
         &mut self,
-        state: &AppState,
+        platform: &PlatformState,
+        renderer: &RendererState,
+        diag: &DiagnosticsState,
+        frontend: &FrontendState,
+        match_state: &mut MatchState,
+        process_assets: &ProcessAssets,
+        persistence: &PersistenceState,
         output: &GameRenderOutput,
     ) -> Result<bool> {
         match self {
-            Self::Capture(session) => session.observe_after_render(state, output),
-            Self::Picture(session) => session.observe_after_render(state, output),
+            Self::Capture(session) => session.observe_after_render(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                match_state,
+                process_assets,
+                persistence,
+                output,
+            ),
+            #[cfg(feature = "video")]
+            Self::ReplayVideo(session) => session.observe_after_render(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                match_state,
+                process_assets,
+                persistence,
+                output,
+            ),
+            Self::Picture(session) => session.observe_after_render(frontend, match_state, output),
         }
     }
 
@@ -104,21 +164,58 @@ impl HiddenRun {
         match self {
             Self::Capture(session) => session.readback_timeout(),
             Self::Picture(session) => session.readback_timeout(),
+            #[cfg(feature = "video")]
+            Self::ReplayVideo(session) => session.readback_timeout(),
         }
     }
 
     /// Take the frame read back; true once the run is over.
     pub(crate) fn complete_after_readback(
         &mut self,
-        state: &AppState,
+        platform: &PlatformState,
+        renderer: &RendererState,
+        frontend: &FrontendState,
+        match_state: &MatchState,
+        process_assets: &ProcessAssets,
+        persistence: &PersistenceState,
         format: wgpu::TextureFormat,
         pixels: &[u8],
     ) -> Result<bool> {
         match self {
             Self::Capture(session) => session
-                .complete_after_readback(state, format, pixels)
+                .complete_after_readback(
+                    platform,
+                    renderer,
+                    frontend,
+                    match_state,
+                    process_assets,
+                    persistence,
+                    format,
+                    pixels,
+                )
                 .map(|()| true),
-            Self::Picture(session) => session.complete_after_readback(state, format, pixels),
+            Self::Picture(session) => session.complete_after_readback(
+                renderer,
+                frontend,
+                match_state,
+                process_assets,
+                format,
+                pixels,
+            ),
+            #[cfg(feature = "video")]
+            Self::ReplayVideo(session) => {
+                session.complete_after_readback(
+                    platform,
+                    renderer,
+                    frontend,
+                    match_state,
+                    process_assets,
+                    persistence,
+                    format,
+                    pixels,
+                )?;
+                Ok(session.is_finished())
+            }
         }
     }
 
@@ -126,6 +223,8 @@ impl HiddenRun {
         match self {
             Self::Capture(session) => session.is_finished(),
             Self::Picture(session) => session.is_finished(),
+            #[cfg(feature = "video")]
+            Self::ReplayVideo(session) => session.is_finished(),
         }
     }
 
@@ -133,6 +232,8 @@ impl HiddenRun {
         match self {
             Self::Capture(session) => session.next_wake_deadline(),
             Self::Picture(session) => session.next_wake_deadline(),
+            #[cfg(feature = "video")]
+            Self::ReplayVideo(session) => session.next_wake_deadline(),
         }
     }
 
@@ -140,6 +241,8 @@ impl HiddenRun {
         match self {
             Self::Capture(session) => session.fail(error),
             Self::Picture(session) => session.fail(error),
+            #[cfg(feature = "video")]
+            Self::ReplayVideo(session) => session.fail(error),
         }
     }
 
@@ -147,6 +250,8 @@ impl HiddenRun {
         match self {
             Self::Capture(session) => session.take_outcome(),
             Self::Picture(session) => session.take_outcome(),
+            #[cfg(feature = "video")]
+            Self::ReplayVideo(session) => session.take_outcome(),
         }
     }
 
@@ -156,6 +261,8 @@ impl HiddenRun {
                 session.fail("tactical-capture window closed before bundle completion")
             }
             Self::Picture(session) => session.fail("the map-picture window was closed"),
+            #[cfg(feature = "video")]
+            Self::ReplayVideo(session) => session.close_requested(),
         }
     }
 
@@ -168,6 +275,8 @@ impl HiddenRun {
         let kind = match self {
             Self::Capture(_) => "tactical-capture",
             Self::Picture(_) => "map-picture",
+            #[cfg(feature = "video")]
+            Self::ReplayVideo(_) => "replay-video",
         };
         self.fail(format!(
             "{kind} surface resized to {}x{}, expected {width}x{height}",
@@ -185,6 +294,8 @@ impl HiddenRun {
                 true
             }
             Self::Picture(_) => false,
+            #[cfg(feature = "video")]
+            Self::ReplayVideo(_) => false,
         }
     }
 
@@ -198,6 +309,8 @@ impl HiddenRun {
                 true
             }
             Self::Picture(_) => false,
+            #[cfg(feature = "video")]
+            Self::ReplayVideo(_) => false,
         }
     }
 }

@@ -148,14 +148,15 @@ pub(crate) fn first_valid_placement(
             anchor_ry: anchor_cell.1,
         });
     }
-    let ready_count = production::ready_buildings_for_owner(sim, rules, owner)
-        .iter()
-        .filter(|ready| {
-            sim.interner()
-                .resolve(ready.type_id)
-                .eq_ignore_ascii_case(type_id)
-        })
-        .count();
+    let ready_count =
+        production::ready_buildings_for_owner(sim.interner(), sim.production(), rules, owner)
+            .iter()
+            .filter(|ready| {
+                sim.interner()
+                    .resolve(ready.type_id)
+                    .eq_ignore_ascii_case(type_id)
+            })
+            .count();
     if ready_count == 0 {
         return Err(PlacementSearchError::TargetNotReady {
             owner: owner.to_string(),

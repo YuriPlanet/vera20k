@@ -34,6 +34,7 @@ use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::replay::{ReplayHeader, ReplayLog, ReplayRunner};
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
 
 const TICK_MS: u32 = 67;
 const START_CREDITS: i32 = 50_000;
@@ -47,7 +48,7 @@ const START_CREDITS: i32 = 50_000;
 fn scenario() -> (Simulation, RuleSet) {
     let mut sim = Simulation::new();
     let rules = build_catalog_rules();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
 
     // Both bases sit inside the delivery fixture map's In_Bounds diamond.
@@ -169,10 +170,9 @@ fn record(
             .advance_app_frame(
                 &due,
                 rules,
-                None,
                 TICK_MS,
                 crate::sim::world::TickLane::Ordinary,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         hashes.push(output.tick.state_hash);
@@ -231,6 +231,7 @@ fn factory_flip_replay_is_bit_identical_across_runs_and_playback() {
 /// matching the native cadence receiver; delivery is covered by the separate
 /// joined output/admission comparisons, which supply actual map terrain.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_builds_step_at_the_native_frames() {
     let Some((rules_ini, art_ini)) = crate::rules::retail_ini_fixture::retail_rules_and_art()
     else {
@@ -252,7 +253,7 @@ fn retail_builds_step_at_the_native_frames() {
         sim.session.set_game_mode(
             crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
         );
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let owner = sim.interner.intern("Americans");
         sim.houses
@@ -329,13 +330,21 @@ fn retail_builds_step_at_the_native_frames() {
                     .entities
                     .get(held.unwrap())
                     .expect("held head");
-                assert!(entity.lifecycle.in_limbo() && !entity.in_logic_vector.is_member());
+                assert!(entity.lifecycle.in_limbo() && !entity.seldom.in_logic_vector.is_member());
                 break;
             }
         }
         let (start_frame, rate) = start.expect("the build started");
         let obj = sim.object_type(type_id, &rules).expect("retail type");
-        let inputs = super::factory::time_to_build_inputs(&sim, &rules, owner, obj);
+        let inputs = super::factory::time_to_build_inputs(
+            &sim.interner,
+            &sim.houses,
+            &sim.power_states,
+            sim.production.live_rules(),
+            &rules,
+            owner,
+            obj,
+        );
         let row = cadence["builds"]
             .as_array()
             .unwrap()

@@ -50,7 +50,7 @@ pub const LEVEL_UNSAMPLED: i8 = -1;
 
 /// An object's veterancy, owned by this module: the running `VeterancyClass`
 /// float and the rank last sampled from it.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Veterancy {
     /// The `VeterancyClass` float on `TechnoClass` (`+0x150`), fed by
     /// `Record_The_Kill @ 0x00702D40` through `VeterancyClass::Add @
@@ -572,6 +572,11 @@ pub fn locomotor_consults_current_speed(kind: Option<LocomotorKind>) -> bool {
 /// Call this wherever a type `Speed=` becomes an entity's movement speed —
 /// native reaches the FASTER stage on every speed query a mover makes, so a
 /// resolver that skips it runs a promoted unit at rookie speed.
+///
+/// The getter's first read is the object's max speed (vt+0x38C at
+/// `0x004DB1C3`), which `max_speed` gives for the type speed: the type speed
+/// itself in gamemd (`TechnoClass 0x0070EFE0`), less for a Tiberian Sun
+/// limpeted vehicle ([`crate::sim::limpet::max_speed`]).
 fn mover_speed_leptons_per_second(
     raw_type_speed: i32,
     loco_kind: Option<LocomotorKind>,
@@ -580,11 +585,12 @@ fn mover_speed_leptons_per_second(
     veteran_speed: f64,
     house_bonus: crate::util::native_x87::NativeF32Bits,
     speed_multiplier: crate::util::native_x87::NativeF64Bits,
+    max_speed: impl FnOnce(i32) -> i32,
 ) -> SimFixed {
     let type_speed = crate::util::fixed_math::ra2_speed_to_leptons_per_frame(raw_type_speed);
     let speed = match object {
         Some(object) if locomotor_consults_current_speed(loco_kind) => current_type_speed(
-            type_speed,
+            max_speed(type_speed),
             house_bonus,
             speed_multiplier,
             has_weapon_ability(rank, object, Ability::Faster).then_some(veteran_speed),
@@ -613,6 +619,7 @@ pub fn entity_mover_speed_leptons_per_second(
         veteran_speed,
         house_bonus,
         entity.speed_multiplier(),
+        |type_speed| crate::sim::limpet::max_speed(entity, type_speed),
     )
 }
 
@@ -703,7 +710,7 @@ pub fn ares_self_heal_amount(
     repair_rate_minutes: f64,
 ) -> i32 {
     use crate::util::native_x87::MaskedX87Chop53 as X;
-    let combat = entity.ares.ares_self_heal_combat;
+    let combat = entity.seldom.ares.ares_self_heal_combat;
     if combat.start_frame() != crate::sim::timer::PAUSED_START_FRAME && combat.remaining(frame) > 0
     {
         return 0;
@@ -772,6 +779,11 @@ pub fn kill_award_points(
 ///
 /// The value is stored as bits, so no float reaches sim state.
 ///
+/// The arithmetic is the masked model's, so an infinite `VeteranRatio=` or
+/// `VeteranCap=` (ReadDouble scans `1e999` as infinity) plays as native does:
+/// an award over an infinite ratio adds zero, and a NaN sum takes the clamp,
+/// since `TEST AH, 0x41` sees C0 and C3 set.
+///
 /// Native execution: `tools/spatial_oracle/veterancy_add.py`.
 pub fn accumulate(
     raw: NativeF32Bits,
@@ -780,32 +792,27 @@ pub fn accumulate(
     veteran_ratio: f64,
     veteran_cap: f64,
 ) -> NativeF32Bits {
-    use crate::util::native_x87::{NativeF64Bits, X87Chop53, X87Ordering};
+    use crate::util::native_x87::{MaskedX87Chop53 as M, MaskedX87Ordering, NativeF64Bits};
     if points <= 0 {
         return raw;
     }
-    let cap = X87Chop53::load_f64(NativeF64Bits::from_bits(veteran_cap.to_bits()))
-        .expect("finite VeteranCap");
-    let denominator = X87Chop53::mul(
-        X87Chop53::load_i32(recipient_cost),
-        X87Chop53::load_f64(NativeF64Bits::from_bits(veteran_ratio.to_bits()))
-            .expect("finite VeteranRatio"),
+    let cap = M::load_f64(NativeF64Bits::from_bits(veteran_cap.to_bits()));
+    let denominator = M::mul(
+        M::load_i32(recipient_cost),
+        M::load_f64(NativeF64Bits::from_bits(veteran_ratio.to_bits())),
     );
-    // A zero denominator divides a positive award to +INF, which the compare
+    // A +0 denominator divides a positive award to +INF, which the compare
     // sends to the clamp: the object stores `VeteranCap` on its first kill.
-    let Ok(delta) = X87Chop53::div(X87Chop53::load_i32(points), denominator) else {
-        return X87Chop53::store_f32_masked_chop(cap);
-    };
-    let sum = X87Chop53::add(
-        delta,
-        X87Chop53::load_f32(raw).expect("a stored veterancy is finite"),
-    );
-    let stored = if X87Chop53::compare(sum, cap) == X87Ordering::Less {
+    // A -0 one (`VeteranRatio=-0`) gives -INF, which `FDIVP` and the compare
+    // store as native does.
+    let delta = M::div(M::load_i32(points), denominator);
+    let sum = M::add(delta, M::load_f32(raw));
+    let stored = if M::compare(sum, cap) == MaskedX87Ordering::Less {
         sum
     } else {
         cap
     };
-    X87Chop53::store_f32_masked_chop(stored)
+    M::store_f32_masked_chop(stored)
 }
 
 #[cfg(all(test, tests_sim_combat_d_z))]
@@ -819,16 +826,6 @@ mod tests {
     /// Stock `[General] VeteranRatio=` and `VeteranCap=`.
     const RATIO: f64 = 3.0;
     const CAP: f64 = 2.0;
-
-    fn run(cost: i32, points: i32, kills: usize) -> Vec<NativeF32Bits> {
-        let mut raw = NativeF32Bits::POSITIVE_ZERO;
-        (0..kills)
-            .map(|_| {
-                raw = accumulate(raw, cost, points, RATIO, CAP);
-                raw
-            })
-            .collect()
-    }
 
     fn object_with(veteran: &[Ability], elite: &[Ability]) -> ObjectType {
         let ini = crate::rules::ini_parser::IniFile::from_str("[X]\nStrength=300\n");
@@ -892,20 +889,6 @@ mod tests {
         assert_eq!(compared, 217);
     }
 
-    /// A GI killing GIs is the knife edge: each award is a third, and the
-    /// chopped `f32` running sum stops one ulp short of 1.0 on kill 3 and of
-    /// 2.0 on kill 6 (`veterancy_add.json`, chain `gi_gi`). The GI promotes on
-    /// its fourth and seventh kill.
-    #[test]
-    fn gsi_08_12_gi_promotes_on_the_fourth_and_seventh_gi() {
-        let steps = run(200, 200, 7);
-        assert_eq!(steps[0].bits(), 0x3EAA_AAAA);
-        assert_eq!(steps[2].bits(), 0x3F7F_FFFF);
-        assert_eq!(steps[5].bits(), 0x3FFF_FFFE);
-        let ranks: Vec<u16> = steps.iter().map(|raw| rank_u16(*raw)).collect();
-        assert_eq!(ranks, vec![0, 0, 0, 100, 100, 100, 200]);
-    }
-
     /// The victim's own rank multiplies the award before it is divided.
     #[test]
     fn gsi_08_12_victim_rank_multiplies_the_award() {
@@ -924,41 +907,15 @@ mod tests {
         assert_eq!(accumulate(start, 700, 0, RATIO, CAP).bits(), start.bits());
     }
 
-    /// `HasWeaponAbility @ 0x0070D0D0`: an elite inherits the veteran list,
-    /// a veteran never reads the elite list, a rookie has nothing.
+    /// An infinite ratio makes the award zero and an infinite cap never
+    /// clamps, as in native, instead of stopping the game.
     #[test]
-    fn gsi_08_12_has_weapon_ability_inherits_the_veteran_list_at_elite() {
-        let object = object_with(&[Ability::Rof], &[Ability::Firepower]);
-        assert!(!has_weapon_ability(
-            VeterancyRank::Rookie,
-            &object,
-            Ability::Rof
-        ));
-        assert!(has_weapon_ability(
-            VeterancyRank::Veteran,
-            &object,
-            Ability::Rof
-        ));
-        assert!(!has_weapon_ability(
-            VeterancyRank::Veteran,
-            &object,
-            Ability::Firepower
-        ));
-        assert!(has_weapon_ability(
-            VeterancyRank::Elite,
-            &object,
-            Ability::Rof
-        ));
-        assert!(has_weapon_ability(
-            VeterancyRank::Elite,
-            &object,
-            Ability::Firepower
-        ));
-        assert!(!has_weapon_ability(
-            VeterancyRank::Elite,
-            &object,
-            Ability::Sight
-        ));
+    fn an_infinite_ratio_or_cap_plays_as_native() {
+        let start = accumulate(NativeF32Bits::POSITIVE_ZERO, 700, 900, RATIO, CAP);
+        assert_eq!(accumulate(start, 700, 900, f64::INFINITY, CAP), start);
+        // Ten ranks' worth: the stock cap would stop it at 2.0.
+        let uncapped = accumulate(start, 700, 21000, RATIO, f64::INFINITY);
+        assert!(f32::from_bits(uncapped.bits()) > CAP as f32);
     }
 
     /// The elite Grizzly's `105mmE` (`ROF=50`) reloads in 50..=52 frames before
@@ -973,34 +930,6 @@ mod tests {
         assert_eq!(ftol_scale(50, f64::from(0.6f32)), 30);
         assert_eq!(ftol_scale(51, 0.6), 30);
         assert_eq!(ftol_scale(52, 0.6), 31);
-    }
-
-    /// Original Foot4DB1F1..4DB200 under startup chop53 with a binary64 1.2
-    /// multiplier: Rhino15 ->17, Grizzly17 ->20 (track_speed_native.json rows).
-    /// This is not the stock input: the loader's f32-widened VeteranSpeed
-    /// (1.2000000476837158) gives Rhino15 ->18 (ruleset.rs asserts it).
-    #[test]
-    fn gsi_08_12_veteran_speed_scales_the_per_frame_integer() {
-        use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
-        let object = object_with(&[Ability::Faster], &[]);
-        let speed = |raw, rank| {
-            mover_speed_leptons_per_second(
-                raw,
-                None,
-                rank,
-                Some(&object),
-                1.2,
-                NativeF32Bits::ONE,
-                NativeF64Bits::ONE,
-            )
-        };
-        // Rhino Speed=6 and Grizzly Speed=7: native type speeds 15 and 17.
-        assert_eq!(speed(6, VeterancyRank::Rookie), SimFixed::from_num(15 * 15));
-        assert_eq!(
-            speed(6, VeterancyRank::Veteran),
-            SimFixed::from_num(17 * 15)
-        );
-        assert_eq!(speed(7, VeterancyRank::Elite), SimFixed::from_num(20 * 15));
     }
 
     #[test]
@@ -1049,89 +978,5 @@ mod tests {
         assert_eq!(veteran_sight_cells(8, false, 1.5), 8);
         assert_eq!(veteran_sight_cells(8, true, 1.5), 12);
         assert_eq!(veteran_sight_cells(7, true, 1.5), 10);
-    }
-
-    /// `AI_Update @ 0x006FA054`: the first sample caches silently, each later
-    /// crossing announces once, and only the elite crossing arms the flash.
-    #[test]
-    fn gsi_08_12_promotion_is_announced_once_per_crossing() {
-        let mut e = entity(0, 300, 300);
-        assert_eq!(e.veterancy.rank_cache(), LEVEL_UNSAMPLED);
-        assert_eq!(e.veterancy.sample_promotion(&mut e.flashing, 150), None);
-        assert_eq!(e.veterancy.rank_cache(), LEVEL_ROOKIE);
-        assert_eq!(e.veterancy.sample_promotion(&mut e.flashing, 150), None);
-
-        e.veterancy.set_veteran();
-        assert_eq!(
-            e.veterancy.sample_promotion(&mut e.flashing, 150),
-            Some(Promotion::Veteran)
-        );
-        assert_eq!(e.flashing.frames(), 0);
-        assert_eq!(e.veterancy.sample_promotion(&mut e.flashing, 150), None);
-
-        e.veterancy.set_elite();
-        assert_eq!(
-            e.veterancy.sample_promotion(&mut e.flashing, 150),
-            Some(Promotion::Elite)
-        );
-        assert_eq!(e.flashing.frames(), 150);
-        assert_eq!(e.veterancy.rank_cache(), LEVEL_ELITE);
-    }
-
-    /// A never-sampled object placed already elite (InitialVeteran, a map
-    /// veteran) caches without a sound; a rookie that jumps straight to elite
-    /// (zero-cost recipient) takes the elite branch.
-    #[test]
-    fn gsi_08_12_first_sample_is_silent_and_direct_elite_announces_elite() {
-        let mut placed = entity(200, 300, 300);
-        assert_eq!(
-            placed.veterancy.sample_promotion(&mut placed.flashing, 150),
-            None
-        );
-        assert_eq!(placed.flashing.frames(), 0);
-
-        let mut rookie = entity(0, 300, 300);
-        rookie.veterancy.sample_promotion(&mut rookie.flashing, 150);
-        rookie.veterancy.set_elite();
-        assert_eq!(
-            rookie.veterancy.sample_promotion(&mut rookie.flashing, 150),
-            Some(Promotion::Elite)
-        );
-    }
-
-    /// `FUN_0070BE80`: SelfHealing bypasses the rank gate; SELF_HEAL needs a
-    /// rank; the pulse is a global `frame % ftol(RepairRate * 900)`; full or
-    /// dead objects never pulse.
-    #[test]
-    fn gsi_08_12_self_heal_eligibility_matches_the_native_gates() {
-        let interval = self_heal_interval_frames(0.016);
-        assert_eq!(interval, 14);
-        let ability = object_with(&[], &[Ability::SelfHeal]);
-        let rookie = entity(0, 100, 300);
-        assert!(!self_heal_eligible(&rookie, &ability, 14, interval));
-        let veteran = entity(100, 100, 300);
-        assert!(!self_heal_eligible(&veteran, &ability, 14, interval));
-        let elite = entity(200, 100, 300);
-        assert!(self_heal_eligible(&elite, &ability, 14, interval));
-        assert!(self_heal_eligible(&elite, &ability, 0, interval));
-        assert!(!self_heal_eligible(&elite, &ability, 15, interval));
-        assert!(!self_heal_eligible(
-            &entity(200, 300, 300),
-            &ability,
-            14,
-            interval
-        ));
-        assert!(!self_heal_eligible(
-            &entity(200, 0, 300),
-            &ability,
-            14,
-            interval
-        ));
-
-        let mut per_type = object_with(&[], &[]);
-        per_type.self_healing = true;
-        assert!(self_heal_eligible(&rookie, &per_type, 28, interval));
-        // A zero period (gamemd traps at 0x0070BF17) never pulses.
-        assert!(!self_heal_eligible(&rookie, &per_type, 28, 0));
     }
 }

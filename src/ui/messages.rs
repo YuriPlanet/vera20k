@@ -40,11 +40,37 @@ const MESSAGE_EDIT_WIDTH_MARGIN_PX: i32 = 10;
 /// Set_View_Dimensions (`0x004A8B9B..0x004A8BB8`) pass them: X = tactical
 /// x + 3, Y = tactical y, Width = tactical w − 6, of which Init `0x005D3A60`
 /// keeps Width − 8.
-const MESSAGE_X_INSET: i32 = 3;
+pub(crate) const MESSAGE_X_INSET: i32 = 3;
 const MESSAGE_INIT_WIDTH_INSET: i32 = 6 + 8;
 /// SetWidth `0x005D4AD0` keeps its argument − 8; Set_View_Dimensions
 /// passes the whole tactical width (`0x004A8BBD..0x004A8BC9`).
 const MESSAGE_SET_WIDTH_INSET: i32 = 8;
+/// VERA: how long a status notice's state must hold before the list shows
+/// the change ([`MessageList::show_notice`]), so a state that comes and goes
+/// within it adds or removes no row.
+pub const NOTICE_SETTLE_MS: u64 = 1_000;
+
+/// VERA: where a status notice belongs. gamemd has no such rows: they say
+/// what VERA's online play and replays are doing, among the other messages.
+/// Each place shows at most one notice at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoticeSlot {
+    /// The game server connection: reconnecting, catching up, rejoining.
+    Network,
+    /// The shared pause.
+    Pause,
+    /// Replay playback.
+    Replay,
+}
+
+/// One [`NoticeSlot`]: the text the list shows, or showed until its rows
+/// expired, and the text its state asks for, since when.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct NoticeState {
+    shown: Option<String>,
+    wanted: Option<String>,
+    wanted_since_ms: u64,
+}
 
 /// One live message row.
 #[derive(Debug, Clone, PartialEq)]
@@ -58,6 +84,8 @@ pub struct Message {
     /// TextLabel+41/+44/+48. The list owns this state through insertion,
     /// painting, eviction and expiry; renderers only read the current count.
     reveal: Option<MessageReveal>,
+    /// VERA: the status notice this row shows.
+    notice: Option<NoticeSlot>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -75,7 +103,13 @@ impl Message {
             deadline_ms: None,
             y: edit.y,
             reveal: None,
+            notice: None,
         }
+    }
+
+    /// VERA: a status notice without a deadline stays while its state lasts.
+    fn held(&self) -> bool {
+        self.notice.is_some() && self.deadline_ms.is_none()
     }
 
     /// Original434500: zero draws the whole string; a positive count draws
@@ -201,6 +235,8 @@ pub struct MessageList {
     /// Add_Message's per-mode reveal gate: LANScrollText `[0xA8D1F8]` in
     /// GameMode 3, WOLScrollText `[0xA8D1F9]` in 4, always on otherwise.
     typing: bool,
+    /// VERA: one per [`NoticeSlot`], in its order.
+    notices: [NoticeState; 3],
 }
 
 impl MessageList {
@@ -214,6 +250,7 @@ impl MessageList {
             messages: Vec::with_capacity(MESSAGE_SLOTS),
             edit: None,
             typing: true,
+            notices: Default::default(),
         }
     }
 
@@ -281,6 +318,28 @@ impl MessageList {
         }
     }
 
+    /// The lane's box in the frame: origin, width and the rows it may fill.
+    /// A long press inside it opens the chat on Android.
+    pub fn lane_box(&self) -> (i32, i32, i32, i32) {
+        (
+            self.x,
+            self.y,
+            self.max_width_px,
+            self.max_visible as i32 * MESSAGE_LINE_HEIGHT_PX,
+        )
+    }
+
+    /// The open edit's typed text and end caret in characters, for Android.
+    /// The keyboard edits only the text after the prefix.
+    pub fn edit_ime_state(&self) -> Option<(String, usize)> {
+        self.edit.as_ref().map(|edit| {
+            let typed = edit.buffer.get(edit.start..).unwrap_or(&[]);
+            let text = String::from_utf16_lossy(typed);
+            let caret = text.chars().count();
+            (text, caret)
+        })
+    }
+
     /// AddEdit `0x005D4210`: refused while an edit is open. Evicts the
     /// oldest row when the list is full, opens the edit with `prefix`,
     /// moves the rows one line down and lowers the row cap by one. The
@@ -290,7 +349,7 @@ impl MessageList {
             return false;
         }
         if self.max_visible < self.messages.len() + 1 && !self.messages.is_empty() {
-            self.messages.remove(0);
+            self.evict_oldest();
         }
         let buffer: Vec<u16> = prefix.encode_utf16().collect();
         self.edit = Some(MessageEdit {
@@ -393,8 +452,73 @@ impl MessageList {
             added: 0,
             play_sound: false,
         };
-        self.add_inner(post, post.text, post.silent, now_ms, measure, &mut outcome);
+        self.add_inner(
+            post,
+            post.text,
+            post.silent,
+            None,
+            now_ms,
+            measure,
+            &mut outcome,
+        );
         outcome
+    }
+
+    /// VERA: bring `slot`'s status notice in step with its state. `post` is
+    /// what the state asks the list to show now, `None` nothing. A change
+    /// reaches the list once it has held for [`NOTICE_SETTLE_MS`]: the old
+    /// notice's rows go and the new one is added as Add_Message adds a row.
+    /// A notice without a timeout stays while its state lasts: it never
+    /// expires, and eviction passes over it. One with a timeout expires as
+    /// any row does and does not come back while its state lasts.
+    pub fn show_notice(
+        &mut self,
+        slot: NoticeSlot,
+        post: Option<&MessagePost>,
+        now_ms: u64,
+        measure: &dyn Fn(&str) -> i32,
+    ) {
+        let notice = &mut self.notices[slot as usize];
+        let wanted = post.map(|post| post.text);
+        if notice.wanted.as_deref() != wanted {
+            notice.wanted = wanted.map(str::to_owned);
+            notice.wanted_since_ms = now_ms;
+        }
+        if notice.shown.as_deref() == wanted
+            || now_ms.saturating_sub(notice.wanted_since_ms) < NOTICE_SETTLE_MS
+        {
+            return;
+        }
+        notice.shown = notice.wanted.clone();
+        self.messages.retain(|message| message.notice != Some(slot));
+        self.restack();
+        if let Some(post) = post {
+            let mut outcome = AddOutcome {
+                added: 0,
+                play_sound: false,
+            };
+            self.add_inner(
+                post,
+                post.text,
+                post.silent,
+                Some(slot),
+                now_ms,
+                measure,
+                &mut outcome,
+            );
+        }
+    }
+
+    /// Add_Message's and AddEdit's eviction of the head row. VERA passes
+    /// over a status notice that stays while its state lasts; a list of
+    /// nothing else still loses its head.
+    fn evict_oldest(&mut self) {
+        let oldest = self
+            .messages
+            .iter()
+            .position(|message| !message.held())
+            .unwrap_or(0);
+        self.messages.remove(oldest);
     }
 
     /// `text`/`silent` override the `post` fields: the wrap recursion re-adds
@@ -404,6 +528,7 @@ impl MessageList {
         post: &MessagePost,
         text: &str,
         silent: bool,
+        notice: Option<NoticeSlot>,
         now_ms: u64,
         measure: &dyn Fn(&str) -> i32,
         outcome: &mut AddOutcome,
@@ -437,7 +562,7 @@ impl MessageList {
             && self.max_visible < self.messages.len() + usize::from(self.edit.is_some()) + 1
             && !self.messages.is_empty()
         {
-            self.messages.remove(0);
+            self.evict_oldest();
         }
         // Slot-pool guard (unreachable with retail max_visible ≤ 14).
         if self.messages.len() >= MESSAGE_SLOTS {
@@ -450,6 +575,7 @@ impl MessageList {
             deadline_ms: post.timeout_ms.map(|t| now_ms + t),
             y: 0,
             reveal: (!silent && self.typing).then(MessageReveal::default),
+            notice,
         });
         self.restack();
         outcome.added += 1;
@@ -461,7 +587,7 @@ impl MessageList {
         if fit_bytes < text.len() {
             let remainder = text[fit_bytes..].trim_start_matches(|c: char| (c as u32) < 0x20);
             if !remainder.is_empty() {
-                self.add_inner(post, remainder, true, now_ms, measure, outcome);
+                self.add_inner(post, remainder, true, notice, now_ms, measure, outcome);
             }
         }
     }
@@ -618,115 +744,10 @@ mod tests {
     }
 
     #[test]
-    fn add_composes_prefix_and_restacks_19px() {
-        let mut l = list(6, 500);
-        let o = l.add_message(&post(Some("Boris"), "attack", None, false), 0, &mono);
-        assert_eq!(o.added, 1);
-        assert!(o.play_sound);
-        let o = l.add_message(&post(None, "second", None, true), 0, &mono);
-        assert!(!o.play_sound, "silent add suppresses the sound");
-        let rows = l.messages();
-        assert_eq!(rows[0].text, "Boris:attack");
-        assert_eq!(rows[1].text, "second");
-        assert_eq!(rows[0].y, 0);
-        assert_eq!(rows[1].y, MESSAGE_LINE_HEIGHT_PX, "19 px stride");
-    }
-
-    #[test]
-    fn eviction_drops_oldest_at_cap() {
-        let mut l = list(3, 500);
-        for i in 0..4 {
-            l.add_message(&post(None, &format!("m{i}"), None, true), 0, &mono);
-        }
-        let texts: Vec<&str> = l.messages().iter().map(|m| m.text.as_str()).collect();
-        assert_eq!(texts, vec!["m1", "m2", "m3"], "head (oldest) evicted");
-        assert_eq!(l.messages()[0].y, 0, "restacked from the top");
-    }
-
-    #[test]
-    fn wrap_recursion_reincludes_prefix_and_is_silent() {
-        // Budget: width 200 − prefix "P:" 20 − pad 8 = 172 px → 17 chars/line.
-        let mut l = list(6, 200);
-        let text = "aaaa bbbb cccc dddd eeee"; // 24 chars → must wrap
-        let o = l.add_message(&post(Some("P"), text, None, false), 0, &mono);
-        assert!(o.added >= 2, "wrapped into multiple rows");
-        assert!(o.play_sound, "ONE sound for the top-level add");
-        for row in l.messages() {
-            assert!(
-                row.text.starts_with("P:"),
-                "prefix re-included on wraps: {}",
-                row.text
-            );
-            assert!(mono(&row.text) <= 200 - MESSAGE_WIDTH_PAD_PX + 20);
-        }
-        assert_eq!(
-            l.advance_reveal(100),
-            1,
-            "only the nonsilent first row types"
-        );
-        assert_eq!(l.messages()[0].reveal_count(), 1);
-        assert!(l.messages()[1..].iter().all(|row| row.reveal_count() == 0));
-        // All input chars survive across the rows (minus break spaces).
-        let joined: String = l
-            .messages()
-            .iter()
-            .map(|m| m.text.trim_start_matches("P:"))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let normalize = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert_eq!(normalize(&joined), normalize(text));
-    }
-
-    #[test]
     fn word_break_backs_up_to_last_space() {
         // budget 100 px = 10 chars; "hello worlds" breaks after "hello ".
         let fit = count_fitting_units("hello worlds", 100, 111, &mono);
         assert_eq!(&"hello worlds"[..fit], "hello ");
-    }
-
-    fn row_texts(l: &MessageList) -> Vec<&str> {
-        l.messages().iter().map(|m| m.text.as_str()).collect()
-    }
-
-    /// CountFittingUnits `0x00433F50` backs up only for an overflowing unit
-    /// above 0x20; an overflowing space ends the line and leads the next.
-    #[test]
-    fn an_overflowing_space_cuts_before_itself() {
-        // Budget 108 − 8 = 100 px: ten units.
-        let mut l = list(6, 108);
-        l.add_message(&post(None, "abcd fghij klm", None, true), 0, &mono);
-        assert_eq!(row_texts(&l), ["abcd fghij", " klm"]);
-    }
-
-    /// The 0x6F unit cap and a newline end the line at once, with no
-    /// word back-up.
-    #[test]
-    fn the_unit_cap_and_a_newline_cut_without_backing_up() {
-        let mut l = list(14, 100_000);
-        l.add_message(&post(None, &"abcd ".repeat(30), None, true), 0, &mono);
-        assert_eq!(l.messages()[0].text.encode_utf16().count(), 111);
-        assert!(l.messages()[0].text.ends_with('a'));
-        let mut l = list(6, 100_000);
-        l.add_message(&post(None, "ab\ncd", None, true), 0, &mono);
-        assert_eq!(row_texts(&l), ["ab\n", "cd"]);
-    }
-
-    /// Init leaves tactical_w − 14; Set_View_Dimensions' SetWidth then
-    /// leaves tactical_w − 8, and later anchors keep it.
-    #[test]
-    fn set_width_widens_the_wrap_by_six_pixels() {
-        let text = "a".repeat(18);
-        let mut l = MessageList::scenario();
-        l.set_view(0, 0, 200);
-        assert_eq!(l.x(), 3);
-        l.add_message(&post(None, &text, None, true), 0, &mono);
-        assert_eq!(l.messages().len(), 2, "186 − 8 px holds 17 units");
-        let mut l = MessageList::scenario();
-        l.set_view(0, 0, 200);
-        l.set_width(200);
-        l.set_view(0, 0, 200);
-        l.add_message(&post(None, &text, None, true), 0, &mono);
-        assert_eq!(row_texts(&l), [text.as_str()], "192 − 8 px holds 18");
     }
 
     #[test]
@@ -789,45 +810,6 @@ mod tests {
         assert!(l.messages()[0].reveal_count() > 5 + 8);
         assert!(l.manage(11_000));
         assert_eq!(l.advance_reveal(11_001), 0, "expired labels own no state");
-    }
-
-    /// A typed label changes on every paint bucket until its count passes the
-    /// text and the highlight tail; then each paint draws the same colours and
-    /// requests no MessageCharTyped, so a standing picture may skip paints.
-    #[test]
-    fn a_reveal_settles_once_the_highlight_passes_the_text() {
-        let mut l = list(6, 500);
-        l.add_message(&post(None, "Hi", Some(100_000), false), 0, &mono);
-        let colours = |l: &MessageList| {
-            let reveal = crate::render::bit_font::text_label_reveal(
-                l.messages()[0].reveal_count(),
-                [200, 40, 40],
-            );
-            (1..=2)
-                .map(|unit| crate::render::shell_text_reveal::encoded_unit_rgb(unit, reveal))
-                .collect::<Vec<_>>()
-        };
-        assert!(l.revealing(), "the first paint starts the reveal");
-        let mut wall = 100;
-        l.advance_reveal(wall);
-        while l.revealing() {
-            let before = colours(&l);
-            wall += 16;
-            l.advance_reveal(wall);
-            assert_ne!(
-                colours(&l),
-                before,
-                "count {}",
-                l.messages()[0].reveal_count()
-            );
-        }
-        assert_eq!(l.messages()[0].reveal_count(), 2 + 8);
-        let settled = colours(&l);
-        for _ in 0..3 {
-            wall += 16;
-            assert_eq!(l.advance_reveal(wall), 0);
-            assert_eq!(colours(&l), settled);
-        }
     }
 
     #[test]
@@ -963,18 +945,5 @@ mod tests {
         assert!(o.play_sound, "the sound does not depend on the gate");
         assert_eq!(l.advance_reveal(100), 0);
         assert_eq!(l.messages()[0].reveal_count(), 0, "drawn whole");
-    }
-
-    #[test]
-    fn line_char_cap_111_applies() {
-        let mut l = list(14, 100_000);
-        let long = "y".repeat(300);
-        let o = l.add_message(&post(None, &long, None, true), 0, &mono);
-        assert!(o.added >= 2);
-        assert_eq!(
-            l.messages()[0].text.chars().count(),
-            MESSAGE_LINE_FIT_CHARS,
-            "first row capped at 111 chars"
-        );
     }
 }

@@ -14,7 +14,11 @@ use crate::sim::intern::InternedId;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::power_system::PowerState;
 use crate::sim::spy_infiltration::InfiltrationEffect;
+use crate::sim::spy_infiltration::infiltrate_building;
 use crate::sim::superweapon::SuperWeaponInstance;
+use crate::sim::world::infiltrator_building_action;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::path_grid_snapshot;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 
 /// The oracle's `infiltrate` rows.
@@ -30,7 +34,7 @@ pub fn rows() -> Vec<Value> {
 /// that only watches.
 pub const HOUSES: [(&str, &str); 3] = [("owner", "H0"), ("infiltrator", "H1"), ("bystander", "H2")];
 
-/// A row after [`Simulation::infiltrate_building`].
+/// A row after [`crate::sim::spy_infiltration::infiltrate_building`].
 pub struct Replay {
     pub sim: Simulation,
     pub rules: RuleSet,
@@ -99,7 +103,7 @@ fn rules_for(row: &Value) -> RuleSet {
 pub fn replay(row: &Value) -> Replay {
     let rules = rules_for(row);
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
@@ -175,7 +179,29 @@ pub fn replay(row: &Value) -> Replay {
         house.take_tech_recheck();
         assert!(!house.tech_recheck_pending());
     }
-    sim.infiltrate_building(building, spy, &rules);
+    infiltrate_building(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &mut sim.map.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &mut sim.super_weapons,
+        &sim.trigger_runtime,
+        building,
+        spy,
+        &rules,
+    );
     Replay {
         sim,
         rules,
@@ -351,15 +377,16 @@ fn arena_rules() -> RuleSet {
 /// and the computer `Russians`.
 fn arena(rules: &RuleSet) -> (Simulation, crate::sim::pathfinding::PathGrid) {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0x4571E0);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     sim.set_input_delay_ticks(0);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
+    // The infiltrating house starts with its infantry alone.
+    sim.session.game_options_mut_for_test().short_game = false;
     sim.session
         .set_current_house_for_test(sim.interner.get("Americans"));
-    let grid = sim
-        .path_grid_snapshot()
+    let grid = path_grid_snapshot(&sim.map.path_grid)
         .map(|grid| (*grid).clone())
         .unwrap();
     (sim, grid)
@@ -384,8 +411,18 @@ fn the_infiltration_arm_takes_only_admitted_buildings() {
     let depot = spawn(&mut sim, &rules, "DEPOT", "Russians", 14, 10);
     let own_plant = spawn(&mut sim, &rules, "PLANT", "Americans", 10, 16);
     let computer_spy = spawn(&mut sim, &rules, "SPY", "Russians", 20, 20);
-    let takes =
-        |sim: &Simulation, actor, target| sim.infiltrator_building_action(actor, target, &rules);
+    let takes = |sim: &Simulation, actor, target| {
+        infiltrator_building_action(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            actor,
+            target,
+            &rules,
+        )
+    };
 
     // An Agent= spy needs Spyable=; any other infiltrator Capturable=.
     assert!(takes(&sim, spy, plant));
@@ -526,8 +563,7 @@ fn a_computer_spy_attacking_a_power_plant_goes_in() {
         spy,
         Some(TargetKind::Entity(plant)),
         &rules,
-        None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
     .unwrap();
     let mut events = Vec::new();

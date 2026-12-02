@@ -1,9 +1,17 @@
 //! Installed Ares TechnoClass_Update1004B320, through the ordinary AI host.
 use super::*;
 use crate::rules::terrain_rules::LandType;
+use crate::sim::world::sim_construction::take_looks;
 
 #[test]
 fn surface_conversion_ai_handles_water_beach_bridge_and_land_in_place() {
+    for ares in [false, true] {
+        let _scope = crate::rules::ares_switch::read_ares_way(ares);
+        check_surface_conversion(ares);
+    }
+}
+
+fn check_surface_conversion(ares: bool) {
     let ini = crate::sim::arena_fixture::clear_ground_ini(
         "[Countries]\n0=Americans\n1=Russians\n[VehicleTypes]\n0=LAND\n1=WATER\n\
          [LAND]\nStrength=100\nSpeed=5\nSpeedType=Hover\nMovementZone=Amphibious\n\
@@ -14,6 +22,7 @@ fn surface_conversion_ai_handles_water_beach_bridge_and_land_in_place() {
          Locomotor={4A582742-9839-11d1-B709-00A024DDAFD1}\n",
     );
     let rules = RuleSet::from_ini(&ini).unwrap();
+    assert_eq!(rules.ares(), ares);
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 29);
     let id = sim
         .spawn_object("LAND", "Americans", 10, 10, 0, &rules)
@@ -27,14 +36,15 @@ fn surface_conversion_ai_handles_water_beach_bridge_and_land_in_place() {
         .as_mut()
         .unwrap()
         .power_off();
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .cell_mut_for_test(10, 10)
         .unwrap()
         .land_type = LandType::Water.as_index();
     sim.take_lifecycle_outputs_for_test();
-    sim.take_looks();
+    take_looks(&mut sim.substrate.entities, &mut sim.substrate.anims);
     // The new descriptor reaches attached effects in the same AI head.
     for frame in 100..103 {
         sim.session.set_binary_frame_for_test(frame);
@@ -56,7 +66,7 @@ fn surface_conversion_ai_handles_water_beach_bridge_and_land_in_place() {
         );
         // The atlas check learns of the new model.
         assert_eq!(
-            sim.take_looks().entities,
+            take_looks(&mut sim.substrate.entities, &mut sim.substrate.anims).entities,
             crate::sim::Touched::Ids(vec![id])
         );
         // A self pointer must not call ConvertTechno again and overwrite
@@ -83,7 +93,8 @@ fn surface_conversion_ai_handles_water_beach_bridge_and_land_in_place() {
             .get_mut(id)
             .unwrap()
             .set_on_bridge(bridge);
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_mut()
             .unwrap()
             .cell_mut_for_test(10, 10)

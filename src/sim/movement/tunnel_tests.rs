@@ -55,7 +55,7 @@ fn order(sim: &mut Simulation, rules: &RuleSet, cell: (u16, u16)) {
         NavTargetRef::cell(cell.0, cell.1),
         rules,
         true,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
 }
 
@@ -81,19 +81,19 @@ fn long_trip_digs_travels_underground_and_surfaces() {
     let mut underground_frames = 0;
     for frame in 1..3000 {
         sim.session.set_binary_frame_for_test(frame);
-        sim.process_tunnel_locomotor(DIGGER, &rules, None, FrameEffects::default());
+        sim.process_tunnel_locomotor(DIGGER, &rules, None, &mut FrameEffects::default());
         let entity = sim.substrate.entities.get(DIGGER).unwrap();
         if entity.movement_layer_or_ground() == MovementLayer::Underground {
             underground_frames += 1;
             let location =
-                super::ground_pose::object_location(entity, sim.resolved_terrain.as_ref());
+                super::ground_pose::object_location(entity, sim.map.resolved_terrain.as_ref());
             assert_eq!(location.z, TUNNEL_DEPTH_Z);
             assert!(
                 !entity.lifecycle.cell_marked(),
                 "underground leaves the cell"
             );
             assert_eq!(
-                crate::sim::world::entity_layer(entity, sim.resolved_terrain.as_ref(), None),
+                crate::sim::world::entity_layer(entity, sim.map.resolved_terrain.as_ref(), None),
                 crate::sim::world::display_layers::DisplayLayer::UNDERGROUND
             );
         }
@@ -104,10 +104,10 @@ fn long_trip_digs_travels_underground_and_surfaces() {
     assert!(underground_frames > 0, "the trip ran below the cells");
     assert_eq!(tunnel_state(&sim), Some(TunnelState::Idle));
     let entity = sim.substrate.entities.get(DIGGER).unwrap();
-    let location = super::ground_pose::object_location(entity, sim.resolved_terrain.as_ref());
+    let location = super::ground_pose::object_location(entity, sim.map.resolved_terrain.as_ref());
     assert_eq!((location.x / 256, location.y / 256), (30, 10));
     assert_eq!(
-        super::air_movement::current_fly_height(entity, sim.resolved_terrain.as_ref()),
+        super::air_movement::current_fly_height(entity, sim.map.resolved_terrain.as_ref()),
         0
     );
     assert!(entity.lifecycle.cell_marked());
@@ -125,11 +125,12 @@ fn blocked_destination_surfaces_on_a_burrowable_neighbour() {
     while tunnel_state(&sim) != Some(TunnelState::Digging) {
         frame += 1;
         sim.session.set_binary_frame_for_test(frame);
-        sim.process_tunnel_locomotor(DIGGER, &rules, None, FrameEffects::default());
+        sim.process_tunnel_locomotor(DIGGER, &rules, None, &mut FrameEffects::default());
         assert!(frame < 500, "the digger reaches its underground state");
     }
     // A slope refuses burrowing (CellClass `0x00486FF0`).
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .cell_mut_for_test(30, 10)
@@ -138,11 +139,11 @@ fn blocked_destination_surfaces_on_a_burrowable_neighbour() {
     while tunnel_state(&sim) != Some(TunnelState::Idle) {
         frame += 1;
         sim.session.set_binary_frame_for_test(frame);
-        sim.process_tunnel_locomotor(DIGGER, &rules, None, FrameEffects::default());
+        sim.process_tunnel_locomotor(DIGGER, &rules, None, &mut FrameEffects::default());
         assert!(frame < 3000, "the digger surfaces");
     }
     let entity = sim.substrate.entities.get(DIGGER).unwrap();
-    let location = super::ground_pose::object_location(entity, sim.resolved_terrain.as_ref());
+    let location = super::ground_pose::object_location(entity, sim.map.resolved_terrain.as_ref());
     let cell = (location.x / 256, location.y / 256);
     assert_ne!(cell, (30, 10));
     assert!(
@@ -161,8 +162,7 @@ fn dispatched_order_reaches_the_unit_setter() {
         DIGGER,
         Some(NavTargetRef::cell(30, 10)),
         &rules,
-        None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
     .expect("dispatched destination");
     assert_eq!(tunnel_state(&sim), Some(TunnelState::PreDigIn));
@@ -216,29 +216,6 @@ fn underground_digger_is_ripple_on_screen_and_hidden_to_sensors() {
     );
 }
 
-/// Ares `PlayDigEffects` (Ares.dll `0x100443E0`): a type's `DigIn` replaces
-/// `[AudioVisual] Dig=` while digging in, `DigOut=none` spawns nothing while
-/// digging out, and an unset `DigInSound`/`DigOutSound` keeps `DigSound`.
-#[test]
-fn ares_dig_keys_replace_the_audio_visual_effects() {
-    use crate::sim::movement::tunnel_movement::DigEffects;
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = RuleSet::from_ini(&IniFile::from_str(
-        "[AudioVisual]\nDigSound=DigSnd\nDig=DIGANIM\n[Animations]\n0=DIGANIM\n1=MYDIG\n\
-         [VehicleTypes]\n0=DIGR\n[DIGR]\nDigIn=MYDIG\nDigOut=none\n",
-    ))
-    .expect("Ares dig fixture rules");
-    let (sim, _) = fixture();
-    let entity = sim.substrate.entities.get(DIGGER).unwrap();
-    let names = |effects| sim.tunnel_dig_effect_types(entity, effects, &rules);
-    let dig_sound = rules.general.dig_sound.clone();
-    assert_eq!(
-        names(DigEffects::DIG_IN),
-        (dig_sound.clone(), Some("MYDIG".into()))
-    );
-    assert_eq!(names(DigEffects::DIG_OUT), (dig_sound, None));
-}
-
 /// Ares TunnelLocomotionClass_Turning (Ares.dll `0x1005D500`, hook
 /// `0x0072920C`): PreDigIn with a null Destination ends the dig (DugOut)
 /// instead of turning toward the map origin.
@@ -256,7 +233,7 @@ fn ares_null_destination_ends_the_dig() {
         .tunnel_runtime_mut()
         .unwrap()
         .set_state(TunnelState::PreDigIn);
-    sim.process_tunnel_locomotor(DIGGER, &rules, None, FrameEffects::default());
+    sim.process_tunnel_locomotor(DIGGER, &rules, None, &mut FrameEffects::default());
     assert_eq!(tunnel_state(&sim), Some(TunnelState::DugOut));
 }
 

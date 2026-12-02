@@ -4,6 +4,7 @@
 use super::{FrameEffects, Simulation, TickLane, UninitContext};
 use crate::map::map_file::MapFile;
 use crate::rules::ini_parser::IniFile;
+use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::team_ai_ini::TeamAiIniRegistry;
 use crate::sim::command::{Command, CommandEnvelope};
@@ -12,6 +13,13 @@ use crate::sim::house_state::HouseState;
 use crate::sim::mission::MissionType;
 use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::trigger_runtime::classify_map_triggers;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::trigger_runtime::object_has_trigger_tag;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_house_ownership::house_by_trigger_selector;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
 
 fn arena(rules: &RuleSet) -> Simulation {
     let tank = rules.object("MTNK").unwrap();
@@ -20,12 +28,12 @@ fn arena(rules: &RuleSet) -> Simulation {
         "selected stock MTNK route"
     );
     let mut sim = Simulation::with_seed(0x7463_A0);
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     // Clear ground, Houses and non-short-game policy are scene priors. Units,
     // FOLLOWS, object Tag and Event13/Action14 all use production readers.
     crate::sim::arena_fixture::flat_arena(&mut sim, rules);
-    sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
     sim.session.set_game_mode(ScenarioGameMode::Skirmish);
     sim.session.game_options_mut_for_test().short_game = false;
     for (index, name) in ["Americans", "Russians"].into_iter().enumerate() {
@@ -67,11 +75,22 @@ fn restore(sim: &Simulation, rules: &RuleSet) -> Simulation {
     let bytes = GameSnapshot::save(sim, 0, rules.simulation_config_hash(), "Unit FOLLOWS", 0);
     let mut loaded = GameSnapshot::load(&bytes).unwrap().sim;
     loaded.restore_after_snapshot_load().unwrap();
-    loaded.rebuild_caches_after_load(terrain, terrain_speed, rules);
+    rebuild_caches_after_load(
+        &mut loaded.interner,
+        &loaded.terrain_objects,
+        &mut loaded.map.resolved_terrain,
+        &loaded.map.shared_cell_dummy,
+        &mut loaded.bridge_explosions,
+        &mut loaded.metallic_debris,
+        &mut loaded.terrain_speed_config,
+        terrain,
+        terrain_speed,
+        rules,
+    );
     loaded
         .restore_map_authority_after_snapshot_load(rules, rules.overlay_registry(), None)
         .unwrap();
-    loaded.resolve_type_handles(rules);
+    resolve_type_handles(&mut loaded.interner, &mut loaded.rule_handles, rules);
     loaded
 }
 
@@ -86,7 +105,13 @@ fn authored_follows_peer_changes_house_with_only_head_tagged() {
     let target = sim.interner.get("Americans").unwrap();
     let country = rules.country_index("Americans").unwrap().0;
     assert_eq!(
-        sim.house_by_trigger_selector(i32::from(country), rules),
+        house_by_trigger_selector(
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            i32::from(country),
+            rules
+        ),
         Some(target)
     );
     let map = map(&format!(
@@ -99,13 +124,32 @@ fn authored_follows_peer_changes_house_with_only_head_tagged() {
          [Actions]\nTRANSFER=1,14,0,{country},0,0,0,0,A\n\
          [Tags]\nTRANSFER_TAG=0,Transfer linked units,TRANSFER\n"
     ));
-    let teams = TeamAiIniRegistry::from_sources(&IniFile::empty(), &map.ini, true);
-    sim.initialize_trigger_definitions(&map, &teams, None, None, None);
+    let teams = TeamAiIniRegistry::from_sources(
+        &IniFile::empty(),
+        &map.ini,
+        RulePolicy::stock_multiplayer(),
+    );
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &map,
+        &teams,
+        None,
+        None,
+        None,
+    );
     assert_eq!(sim.spawn_from_map(&map.entities, Some(rules)), 3);
-    sim.classify_map_triggers(rules);
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        rules,
+    );
     let [head, peer, control] = [8, 10, 28].map(|x| at_x(&sim, x));
-    assert!(sim.object_has_trigger_tag(head));
-    assert!(!sim.object_has_trigger_tag(peer));
+    assert!(object_has_trigger_tag(&sim.trigger_runtime, head));
+    assert!(!object_has_trigger_tag(&sim.trigger_runtime, peer));
     for id in [head, peer] {
         assert_eq!(sim.entities().get(id).unwrap().owner(), original);
     }
@@ -116,7 +160,7 @@ fn authored_follows_peer_changes_house_with_only_head_tagged() {
     sim.advance_triggers(
         rules,
         Some(rules.overlay_registry()),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert_eq!(sim.entities().get(head).unwrap().owner(), target);
     assert_eq!(
@@ -124,7 +168,7 @@ fn authored_follows_peer_changes_house_with_only_head_tagged() {
         target,
         "FOLLOWS peer transfers through the tagged head's Unit callback"
     );
-    assert!(!sim.object_has_trigger_tag(peer));
+    assert!(!object_has_trigger_tag(&sim.trigger_runtime, peer));
     assert_eq!(sim.entities().get(control).unwrap().owner(), original);
 
     // Find_Path4D3ECD has no IsTrain gate: an ordinary order must publish
@@ -151,10 +195,9 @@ fn authored_follows_peer_changes_house_with_only_head_tagged() {
             .advance_app_frame(
                 commands,
                 rules,
-                Some(rules.overlay_registry()),
                 67,
                 TickLane::Ordinary,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             )
             .unwrap();
         assert!(output.tick.frame_committed);
@@ -213,19 +256,15 @@ fn uninit_clears_incoming_unit_link_but_preserves_orphan_follower_byte_after_res
 
     // UnitPointerExpired7446E0 clears its pointer after inherited forwards;
     // neither it nor the deleting destructor resets the surviving tail byte.
-    sim.uninit_with_context(
-        middle,
-        UninitContext::new(rules, Some(rules.overlay_registry())),
-    );
+    sim.uninit_with_context(middle, UninitContext::new(rules));
     assert_eq!(sim.entities().get(head).unwrap().unit_follower(), None);
     assert!(sim.entities().get(tail).unwrap().is_unit_follower());
     sim.advance_app_frame(
         &[],
         rules,
-        Some(rules.overlay_registry()),
         67,
         TickLane::Ordinary,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
     .unwrap();
     assert!(
@@ -277,10 +316,9 @@ fn a_follower_cycle_does_not_stop_the_frame() {
         sim.advance_app_frame(
             commands,
             rules,
-            Some(rules.overlay_registry()),
             67,
             TickLane::Ordinary,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         )
         .unwrap();
         routed |= sim.entities().get(head).unwrap().navigation.nav_com()

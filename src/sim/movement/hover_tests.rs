@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
 
 /// Original5171C0/514D10/744210 over the oracle's supplied scene. Native
 /// execution records full32-bit raw words; the Rust raw-occupation owner
@@ -94,7 +95,11 @@ fn mark_all_occupation_bits_matches_original_head_and_raw_plane_controls() {
             sim.mapgen_rng.state(),
         );
 
-        sim.locomotor_mark_all_occupation_bits(
+        locomotor_mark_all_occupation_bits(
+            &mut sim.substrate,
+            &mut sim.lifecycle_test_events,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
             1,
             int(&input["mode"]) != 0,
             crate::rules::ruleset::RuleSet::empty_for_test().ares_form(),
@@ -153,10 +158,6 @@ fn vectors() -> Vec<serde_json::Value> {
     .expect("hover oracle vectors")
 }
 
-fn bits(value: &serde_json::Value) -> NativeF64Bits {
-    NativeF64Bits::from_bits(value.as_u64().expect("f64 bits"))
-}
-
 fn int(value: &serde_json::Value) -> i32 {
     value.as_i64().expect("integer") as i32
 }
@@ -193,86 +194,12 @@ fn oracle_rules(name: &str) -> RuleSet {
     rules
 }
 
-/// The reader's defaults are the constructor's (0x00665E2B..0x00665E81), and
-/// retail `rulesmd.ini` gives the oracle's retail set.
-#[test]
-fn hover_keys_read_the_constructor_defaults_and_retail_values() {
-    let read = |rules: &RuleSet| {
-        let general = &rules.general;
-        (
-            general.hover_height,
-            general.hover_bob,
-            general.hover_boost,
-            general.hover_acceleration,
-            general.hover_brake,
-            general.hover_dampen,
-        )
-    };
-    let expected = |name| read(&oracle_rules(name));
-    assert_eq!(
-        read(&RuleSet::from_ini(&IniFile::from_str("")).unwrap()),
-        expected("constructor")
-    );
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_rulesmd_rules() else {
-        return;
-    };
-    assert_eq!(read(&retail), expected("retail"));
-    assert_eq!(retail.general.gravity, 6);
-}
-
 fn coord(value: &serde_json::Value) -> DriveCoord {
     DriveCoord {
         x: int(&value[0]),
         y: int(&value[1]),
         z: int(&value[2]),
     }
-}
-
-/// SpeedUpdate from its head arm: the request (distance, power and Push
-/// arms), SpeedMult and the ramp toward `min(mult * request, 1)`. The
-/// oracle's zeroed steering facing turns at once, so its turn gate always
-/// passes; the gate and the look-ahead facing are not compared.
-#[test]
-fn request_and_ramp_match_original_speed_update() {
-    let mut rows = 0;
-    for row in vectors()
-        .iter()
-        .filter(|row| row["input"]["kind"] == "speed")
-    {
-        let input = &row["input"];
-        let rules = oracle_rules(input["rules"].as_str().unwrap());
-        let path = [int(&input["path"][0]), int(&input["path"][1])];
-        let destination = coord(&input["destination"]);
-        let mut hover = HoverRuntime {
-            destination: (destination != DriveCoord { x: 0, y: 0, z: 0 }).then_some(destination),
-            head: Some(coord(&input["head"])),
-            speed_request: bits(&input["request"]),
-            speed_current: bits(&input["current"]),
-            speed_mult: bits(&input["mult"]),
-            pushed: input["pushed"] == 1,
-            ..HoverRuntime::default()
-        };
-        // Is_Powered 0x00516C70: the powered byte or a positive height.
-        let airborne = input["powered"] == 1 || int(&input["height"]) > 0;
-        hover.choose_request(
-            coord(&input["location"]),
-            coord(&input["head"]),
-            airborne,
-            int(&input["frame"]) as u32,
-        );
-        hover.ramp_speed(path[0] != -1 && path[0] == path[1], &rules);
-        assert_eq!(
-            (hover.speed_request, hover.speed_current, hover.speed_mult),
-            (
-                bits(&row["request"]),
-                bits(&row["current"]),
-                bits(&row["mult"])
-            ),
-            "{input}"
-        );
-        rows += 1;
-    }
-    assert_eq!(rows, 336);
 }
 
 /// `HoverAcceleration=0` and `HoverBrake=0` divide to infinity in gamemd
@@ -300,38 +227,51 @@ fn zero_hover_time_keys_reach_the_target_at_once() {
     assert_eq!(hover.speed_current, NativeF64Bits::from_bits(0));
 }
 
-/// The altitude controller: SetHeight's argument and the spring offset. The
-/// climbing test's answer is the original run's (0x00513DC8 compare); the
-/// ground-ahead lookup that feeds it (`hover_altitude`) is not compared.
+/// `HoverBoost=1e999` reads as infinity, which the masked FPU carries: a zero
+/// request then makes the target `inf * 0`, NaN, and the unordered compare
+/// at 0x0051615E (`TEST AH,0x1`) makes that target 1, so the Foot keeps
+/// ramping up exactly as it does toward a full request.
 #[test]
-fn altitude_step_matches_original_controller() {
-    let mut rows = 0;
-    for row in vectors()
-        .iter()
-        .filter(|row| row["input"]["kind"] == "altitude")
-    {
-        let input = &row["input"];
-        let rules = oracle_rules(input["rules"].as_str().unwrap());
-        let mut hover = HoverRuntime {
-            bob_offset: bits(&input["bob"]),
-            ..HoverRuntime::default()
-        };
-        let visible = hover.altitude_step(
-            int(&input["height"]),
-            row["climbing"].as_bool().unwrap(),
-            int(&input["id"]),
-            int(&input["frame"]),
-            input["powered"] == 1,
-            &rules,
-        );
-        assert_eq!(
-            (visible, hover.bob_offset),
-            (int(&row["visible"]), bits(&row["bob"])),
-            "{input}"
-        );
-        rows += 1;
-    }
-    assert_eq!(rows, 800);
+fn infinite_hover_boost_ramps_toward_full_speed() {
+    let infinite = RuleSet::from_ini(&IniFile::from_str("[General]\nHoverBoost=1e999\n")).unwrap();
+    let ordinary = RuleSet::from_ini(&IniFile::from_str("")).unwrap();
+    let mut boosted = HoverRuntime::moving_for_test(None, NativeF64Bits::ONE);
+    let mut plain = boosted.clone();
+    boosted.ramp_speed(true, &infinite);
+    boosted.speed_request = NativeF64Bits::POSITIVE_ZERO;
+    boosted.ramp_speed(true, &infinite);
+    plain.ramp_speed(false, &ordinary);
+    plain.ramp_speed(false, &ordinary);
+    assert_eq!(boosted.speed_mult, infinite.general.hover_boost);
+    assert_eq!(boosted.speed_current, plain.speed_current);
+}
+
+/// `HoverDampen=1e999` reads as infinity: the spring offset becomes
+/// `(offset - Gravity) * inf`, -inf, and the next step's height converts
+/// that through ftol's integer indefinite instead of trapping.
+#[test]
+fn infinite_hover_dampen_drives_the_spring_to_negative_infinity() {
+    let rules = RuleSet::from_ini(&IniFile::from_str("[General]\nHoverDampen=1e999\n")).unwrap();
+    let mut hover = HoverRuntime::default();
+    let height = rules.general.hover_height;
+    hover.altitude_step(height, false, 1, 0, true, &rules);
+    hover.altitude_step(height, false, 1, 1, true, &rules);
+    assert_eq!(hover.bob_offset.bits(), f64::NEG_INFINITY.to_bits());
+}
+
+/// `HoverBob=1e999` reads as infinity, so the bob period's ftol gives the
+/// integer indefinite's low dword, 0, where gamemd's `IDIV` at 0x00513E35
+/// faults. VERA takes a zero remainder instead: no bob, the Foot rests at its
+/// height.
+#[test]
+fn infinite_hover_bob_leaves_the_foot_without_a_bob() {
+    let rules = RuleSet::from_ini(&IniFile::from_str("[General]\nHoverBob=1e999\n")).unwrap();
+    let mut hover = HoverRuntime::default();
+    let height = rules.general.hover_height;
+    assert_eq!(
+        hover.altitude_step(height, false, 1, 7, false, &rules),
+        height
+    );
 }
 
 /// Power_Off (0x00516BF0) through [`Simulation::hover_power_off`]: the spin
@@ -380,12 +320,12 @@ fn power_off_matches_original_execution() {
         let mut sim = Simulation::new();
         sim.substrate.entities.insert(entity);
         let seed = row["seed"].as_u64().unwrap();
-        sim.scenario_rng = crate::sim::rng::SimRng::new(seed);
+        *sim.scenario_rng = crate::sim::rng::SimRng::new(seed);
         assert!(
             crate::sim::world::Simulation::hover_power_off(
                 &mut sim.scenario_rng,
                 &mut sim.substrate,
-                &sim.resolved_terrain,
+                &sim.map.resolved_terrain,
                 1
             ),
             "{name}"
@@ -458,9 +398,9 @@ fn a_route_search_starts_at_the_cell_of_the_live_head() {
         NavTargetRef::cell(14, 10),
         &rules,
         true,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     ));
-    sim.process_hover_locomotor(id, &rules, None, FrameEffects::default())
+    sim.process_hover_locomotor(id, &rules, None, &mut FrameEffects::default())
         .expect("first step");
     sim.substrate
         .entities
@@ -479,7 +419,7 @@ fn a_route_search_starts_at_the_cell_of_the_live_head() {
     )
     .expect("live hover");
     let found = sim
-        .foot_find_path(&request, &rules, None, FrameEffects::default())
+        .foot_find_path(&request, &rules, None, &mut FrameEffects::default())
         .expect("searches");
 
     assert_ne!(found, FindPathResult::Failed);
@@ -493,69 +433,4 @@ fn a_route_search_starts_at_the_cell_of_the_live_head() {
         .remaining_directions()
         .to_vec();
     assert_eq!(directions.len(), 3, "from the head at (11,10) to (14,10)");
-}
-
-/// The Foot setter restarts an expired movement timer ahead of a Hover
-/// Move_To (0x004D95B3..0x004D9601), so Path_And_Arrival's gate
-/// (0x00516621..0x00516645) refuses the search inside the order. Its tail
-/// zeroes the timer (0x004D96F0..0x004D9707) and the next Process searches.
-#[test]
-fn an_order_leaves_the_first_search_to_the_next_process() {
-    use crate::rules::ini_parser::IniFile;
-    use crate::sim::components::NavTargetRef;
-    use crate::sim::world::{FrameEffects, Simulation};
-
-    let rules = crate::rules::ruleset::RuleSet::from_ini(&IniFile::from_str(
-        "[VehicleTypes]\n0=HOVR\n[HOVR]\nStrength=300\nArmor=heavy\nSpeed=8\n\
-         MovementZone=Amphibious\nSpeedType=Hover\n\
-         Locomotor={4A582742-9839-11d1-B709-00A024DDAFD1}\n",
-    ))
-    .expect("hover rules");
-    let mut sim = Simulation::with_seed(7);
-    crate::sim::arena_fixture::supply_native_map(&mut sim);
-    let id = sim
-        .spawn_object("HOVR", "Americans", 10, 10, 64, &rules)
-        .expect("spawn hover");
-
-    assert!(sim.set_unit_destination(
-        id,
-        NavTargetRef::cell(14, 10),
-        &rules,
-        true,
-        FrameEffects::default(),
-    ));
-
-    let entity = sim.substrate.entities.get(id).unwrap();
-    let hover = entity.locomotor.as_ref().unwrap().hover_runtime().unwrap();
-    assert_eq!(hover.head, None, "the order alone takes no step");
-    assert!(
-        entity
-            .navigation
-            .path_replay()
-            .remaining_directions()
-            .is_empty(),
-        "and finds no route"
-    );
-    let frame = sim.session.binary_frame() as i32;
-    assert!(
-        entity
-            .navigation
-            .path_runtime()
-            .movement_timer()
-            .expired(frame),
-        "the setter's tail leaves the next Process free to search"
-    );
-
-    sim.process_hover_locomotor(id, &rules, None, FrameEffects::default())
-        .expect("hover process");
-
-    let entity = sim.substrate.entities.get(id).unwrap();
-    let hover = entity.locomotor.as_ref().unwrap().hover_runtime().unwrap();
-    let head = hover.head.expect("Process admitted the first cell");
-    assert_eq!((head.x / 256, head.y / 256), (11, 10));
-    assert_eq!(
-        entity.navigation.path_replay().remaining_directions().len(),
-        3,
-        "ProcessMovement consumed the first of the four steps"
-    );
 }

@@ -4,8 +4,11 @@
 //! from a native capture.
 
 use super::*;
+use crate::sim::anim_class::lifecycle::anim_absolute_coords;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::scenario_session::ScenarioGameMode;
+use crate::sim::world::install_network_timing;
+use crate::sim::world::intern_rule_type_ids;
 use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS;
 
 fn retail_arena(mode: ScenarioGameMode) -> Option<(Simulation, RuleSet)> {
@@ -15,7 +18,7 @@ fn retail_arena(mode: ScenarioGameMode) -> Option<(Simulation, RuleSet)> {
     rules.bind_anim_class_assets(&roots, &assets, "TEM", "TEMPERATE");
     assert_eq!(rules.general.move_flash.name, "RING");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x4D7EB5);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session.set_game_mode(mode);
     Some((sim, rules))
@@ -107,6 +110,29 @@ fn a_bridge_cell_raises_the_move_flash_to_the_deck() {
 }
 
 #[test]
+fn a_move_flash_over_a_dip_uses_the_retained_deck() {
+    use crate::map::bridge_facts::{BridgeFlagStamp, BridgeStampFamily};
+    let Some((mut sim, rules)) = retail_arena(ScenarioGameMode::Skirmish) else {
+        return;
+    };
+    set_cell(&mut sim, (12, 8), 6, 0);
+    set_cell(&mut sim, (12, 9), 0, 0);
+    sim.map
+        .resolved_terrain
+        .as_mut()
+        .unwrap()
+        .apply_runtime_bridge_mark_stamp(
+            BridgeFlagStamp::new((12, 8), 0, true),
+            BridgeStampFamily::Nesw,
+        );
+    let flashes = flash(&mut sim, &rules, (12, 9));
+    let [(_, ring, _)] = flashes.as_slice() else {
+        panic!("one move flash expected");
+    };
+    assert_eq!(ring.z, 1040);
+}
+
+#[test]
 fn network_modes_keep_the_move_flash_off_the_synchronized_anims() {
     for (mode, spawns) in [
         (ScenarioGameMode::Campaign, true),
@@ -129,6 +155,7 @@ fn network_modes_keep_the_move_flash_off_the_synchronized_anims() {
 /// it draws in the clicking game, runs to its end and leaves, while the hash,
 /// the save and every shared counter stay as in a game that never clicked.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_network_move_flash_draws_only_in_the_clicking_game() {
     use crate::sim::snapshot::GameSnapshot;
     use crate::sim::world::display_layers::DisplayLayer;
@@ -138,7 +165,7 @@ fn a_network_move_flash_draws_only_in_the_clicking_game() {
         };
         set_cell(&mut sim, (12, 9), 2, 0);
         // A match admits its MaxAhead before the first frame.
-        sim.install_network_timing(15);
+        install_network_timing(&mut sim.session, 15);
         let mut other = sim.clone();
         assert!(flash(&mut sim, &rules, (12, 9)).is_empty(), "{mode:?}");
         let commands = other.take_due_commands();
@@ -165,8 +192,12 @@ fn a_network_move_flash_draws_only_in_the_clicking_game() {
         assert!(!sim.substrate.logic.as_slice().contains(&ring));
         // The presentation places the anims it draws by these.
         assert!(
-            sim.anim_absolute_coords()
-                .any(|(id, at)| id == ring && at == anim.world_coord())
+            anim_absolute_coords(
+                &sim.substrate.entities,
+                &sim.substrate.anims,
+                sim.map.resolved_terrain.as_ref()
+            )
+            .any(|(id, at)| id == ring && at == anim.world_coord())
         );
         assert_eq!(sim.state_hash(), other.state_hash(), "{mode:?}");
         assert_eq!(

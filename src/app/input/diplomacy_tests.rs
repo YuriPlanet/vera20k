@@ -1,32 +1,93 @@
 use super::*;
 use crate::rules::house_colors::{HouseColorIndex, house_text_rgb};
 use crate::sim::house_state::{HouseState, MatchStatistics};
+use crate::skirmish_modes::MpModeClass;
+
+#[test]
+fn alliance_order_admission_uses_the_admitted_policy_in_skirmish() {
+    let Fixture {
+        mut sim, mut rules, ..
+    } = fixture();
+    rules.general.allies_allowed = true;
+    rules.general.ally_change_allowed = true;
+    sim.session_mut_for_test()
+        .game_options_mut_for_test()
+        .ally_change_allowed = true;
+
+    let mode = SessionMode::Skirmish;
+    let stock = mode.stock_rule_policy(Some(MpModeClass::Battle));
+    sim.install_session_admission(
+        mode,
+        Some(MpModeClass::Battle),
+        stock.with_uses_campaign_diplomacy(true),
+    );
+    assert!(alliance_change_allowed(sim.session(), &rules));
+    sim.install_session_admission(
+        mode,
+        Some(MpModeClass::Battle),
+        stock.with_allows_manual_alliances(false),
+    );
+    assert!(!alliance_change_allowed(sim.session(), &rules));
+}
 
 /// Entry: the sidebar gadget 0x006538FE and Request_Diplomacy_Menu 0x006ABC40.
 #[test]
 fn entry_follows_the_native_gadget_and_tab_rules_per_mode() {
     use DiplomacyRequest::{Hotkey, SidebarButton};
     use RequestedState::{Diplomacy, MissionBriefing, Nothing};
+    let campaign = SessionMode::from_game_mode(0);
+    let offline = SessionMode::from_game_mode(5);
     let coop = Some(MpModeClass::Cooperative);
     let battle = Some(MpModeClass::Battle);
     for (request, mode, class, expected) in [
-        (SidebarButton, SessionMode::Campaign, None, MissionBriefing),
-        (Hotkey, SessionMode::Campaign, None, Nothing),
-        (SidebarButton, SessionMode::Skirmish, battle, Diplomacy),
-        (Hotkey, SessionMode::Skirmish, battle, Diplomacy),
+        (SidebarButton, campaign, None, MissionBriefing),
+        (Hotkey, campaign, None, Nothing),
+        (SidebarButton, offline, battle, Diplomacy),
+        (Hotkey, offline, battle, Diplomacy),
+        (SidebarButton, SessionMode::Other, None, Diplomacy),
+        (Hotkey, SessionMode::Other, None, Diplomacy),
         (SidebarButton, SessionMode::Lan, battle, Diplomacy),
         (SidebarButton, SessionMode::Lan, coop, MissionBriefing),
         (SidebarButton, SessionMode::Wol, coop, MissionBriefing),
         // Tab writes 8 even in co-op; the gadget's co-op test is LAN/WOL only.
         (Hotkey, SessionMode::Lan, coop, Diplomacy),
-        (SidebarButton, SessionMode::Skirmish, coop, Diplomacy),
+        (SidebarButton, offline, coop, Diplomacy),
     ] {
         assert_eq!(
-            requested_state(request, mode, class),
+            requested_state(
+                request,
+                mode.execution_topology(),
+                mode.stock_rule_policy(class)
+            ),
             expected,
             "{request:?} in {mode:?} with {class:?}"
         );
     }
+
+    let lan = SessionMode::Lan;
+    let briefing = lan
+        .stock_rule_policy(battle)
+        .with_network_diplomacy_briefing(true);
+    assert_eq!(
+        requested_state(SidebarButton, lan.execution_topology(), briefing),
+        MissionBriefing
+    );
+    assert_eq!(
+        requested_state(Hotkey, lan.execution_topology(), briefing),
+        Diplomacy
+    );
+
+    let rules = offline
+        .stock_rule_policy(battle)
+        .with_uses_campaign_diplomacy(true);
+    assert_eq!(
+        requested_state(SidebarButton, offline.execution_topology(), rules),
+        MissionBriefing
+    );
+    assert_eq!(
+        requested_state(Hotkey, offline.execution_topology(), rules),
+        Nothing
+    );
 }
 
 struct Fixture {
@@ -93,7 +154,6 @@ const SKIRMISH: DiplomacyRules<'static> = DiplomacyRules {
     allies_allowed: true,
     quick_coop: false,
     local_inactive: false,
-    game_mode_nonzero: true,
     listeners: &[true; 8],
 };
 
@@ -369,6 +429,7 @@ fn human_rows_enable_allies_until_the_local_player_is_inactive() {
 /// All keeps `no`; the ten playable countries carry Multiplay, the special
 /// Houses do not.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_allies_allowed_layers_by_mode_and_rows_take_the_playable_countries() {
     use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
     let Some((root, art)) = crate::rules::retail_ini_fixture::retail_rules_and_art() else {

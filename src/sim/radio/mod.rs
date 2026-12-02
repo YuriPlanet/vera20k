@@ -19,11 +19,22 @@ pub(crate) use receive::receive_radio;
 pub use tether::Tether;
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_tunnel::AresTunnels;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::terrain_object::TerrainObjectStore;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::LifecycleTestEvent;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::gated::LifecycleTestEvents;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::trace_lifecycle_for_test;
 use crate::sim::world::{FrameEffects, Simulation};
 
+use crate::sim::entity_store::EntityStore;
 #[cfg(any(test, feature = "test-support"))]
 use std::cell::RefCell;
 
@@ -99,58 +110,39 @@ pub fn take_transmit_log() -> Vec<TransmitRecord> {
     TRANSMIT_LOG.with(|log| std::mem::take(&mut *log.borrow_mut()))
 }
 
-/// Send BREAK synchronously to every live contact before Techno Conceal.
-///
-/// Only the capacity is captured. Each sparse slot is re-read immediately
-/// before dispatch so mutations made by an earlier receiver are visible to the
-/// remaining ascending-slot walk, matching `Broadcast_Radio_ToAll @ 0x0065ACE0`.
-/// No entity borrow is held across [`transmit`].
-pub(crate) fn broadcast_break(
-    sim: &mut Simulation,
-    sender_sid: u64,
-    rules: &RuleSet,
-    effects: FrameEffects<'_>,
-) {
-    broadcast(sim, sender_sid, RadioMessage::Break, rules, effects);
-}
-
-/// Radio65ACE0, shared by landing24/takeoff25 and teardown3. Receivers may
-/// mutate later sparse slots synchronously; never collect contacts up front.
+/// `Broadcast_Radio_ToAll @ 0x0065ACE0` (vtable +0x280): Techno Conceal's
+/// BREAK, the landing's TETHER and the takeoff's UNTETHER, and a sale's
+/// RUN_AWAY. Only the slot count is captured: each sparse slot is re-read just
+/// before its send, so a receiver's change to a later slot is seen by the rest
+/// of the ascending walk. No entity borrow is held across a send. An object
+/// message ([`RadioMessage::is_object_message`]) takes
+/// [`broadcast_object_message`].
 pub(crate) fn broadcast(
     sim: &mut Simulation,
     sender_sid: u64,
     message: RadioMessage,
     rules: &RuleSet,
-    effects: FrameEffects<'_>,
+    effects: &mut FrameEffects<'_>,
 ) {
-    let capacity = sim
-        .substrate
-        .entities
-        .get(sender_sid)
-        .map_or(0, |sender| sender.radio_contacts.capacity());
-
-    for slot in 0..capacity {
-        let target_sid = sim
-            .substrate
-            .entities
-            .get(sender_sid)
-            .and_then(|sender| sender.radio_contacts.slot(slot));
-
-        #[cfg(any(test, feature = "test-support"))]
-        record_test_event(RadioTestEvent::BroadcastSlotRead {
+    if message.is_object_message() {
+        broadcast_object_message(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.ares_tunnels,
+            &sim.terrain_objects,
+            sim.map.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            &mut sim.lifecycle_test_events,
             sender_sid,
-            slot,
-            target_sid,
-        });
-        #[cfg(any(test, feature = "test-support"))]
-        if message == RadioMessage::Break {
-            sim.trace_lifecycle_for_test(LifecycleTestEvent::BreakSlot {
-                slot,
-                target: target_sid,
-            });
-        }
-
-        if let Some(target_sid) = target_sid {
+            message,
+            rules,
+        );
+        return;
+    }
+    for slot in 0..contact_capacity(&sim.substrate.entities, sender_sid) {
+        if let Some(target_sid) = broadcast_slot(&sim.substrate.entities, sender_sid, slot) {
             transmit(
                 sim,
                 sender_sid,
@@ -164,13 +156,85 @@ pub(crate) fn broadcast(
     }
 }
 
+/// [`broadcast`] of an object message, for a sender that does not hold the
+/// whole world.
+pub(crate) fn broadcast_object_message(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    ares_tunnels: &AresTunnels,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sender_sid: u64,
+    message: RadioMessage,
+    rules: &RuleSet,
+) {
+    for slot in 0..contact_capacity(&substrate.entities, sender_sid) {
+        let target_sid = broadcast_slot(&substrate.entities, sender_sid, slot);
+        #[cfg(any(test, feature = "test-support"))]
+        if message == RadioMessage::Break {
+            trace_lifecycle_for_test(
+                lifecycle_test_events,
+                LifecycleTestEvent::BreakSlot {
+                    slot,
+                    target: target_sid,
+                },
+            );
+        }
+        if let Some(target_sid) = target_sid {
+            transmit_object_message(
+                substrate,
+                interner,
+                alliances,
+                houses,
+                ares_tunnels,
+                terrain_objects,
+                terrain,
+                binary_frame,
+                lifecycle_test_events,
+                sender_sid,
+                target_sid,
+                message,
+                RadioPayload::default(),
+                rules,
+            );
+        }
+    }
+}
+
+/// The sender's slot count, read once before [`broadcast`]'s walk.
+fn contact_capacity(entities: &EntityStore, sender_sid: u64) -> usize {
+    entities
+        .get(sender_sid)
+        .map_or(0, |sender| sender.seldom.radio_contacts.capacity())
+}
+
+/// One sparse slot as [`broadcast`] re-reads it before its send.
+fn broadcast_slot(entities: &EntityStore, sender_sid: u64, slot: usize) -> Option<u64> {
+    let target_sid = entities
+        .get(sender_sid)
+        .and_then(|sender| sender.seldom.radio_contacts.slot(slot));
+    #[cfg(any(test, feature = "test-support"))]
+    record_test_event(RadioTestEvent::BroadcastSlotRead {
+        sender_sid,
+        slot,
+        target_sid,
+    });
+    target_sid
+}
+
 /// `RadioClass::Transmit_Message @ 0x0065A970` (vtable +0x27C): the sender-side
 /// HELLO and OVER_OUT bookkeeping, then the receiver's class chain
 /// ([`receive_radio`]). Every other opcode returns the receiver's answer
 /// unchanged. The receiver only ever sees an RTTI-filtered (Techno) sender
 /// (`As_Techno @ 0x0040DD70`). `rules` reaches the type-aware receivers.
 /// The borrowed frame effects follow synchronous nested dispatch and are
-/// never retained in contacts or the wire payload.
+/// never retained in contacts or the wire payload. An object message
+/// ([`RadioMessage::is_object_message`]), HELLO and OVER_OUT among them,
+/// takes [`transmit_object_message`].
 pub fn transmit(
     sim: &mut Simulation,
     sender_sid: u64,
@@ -178,10 +242,120 @@ pub fn transmit(
     msg: RadioMessage,
     payload: RadioPayload,
     rules: &RuleSet,
-    effects: FrameEffects<'_>,
+    effects: &mut FrameEffects<'_>,
 ) -> RadioResponse {
+    if msg.is_object_message() {
+        return transmit_object_message(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.ares_tunnels,
+            &sim.terrain_objects,
+            sim.map.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            &mut sim.lifecycle_test_events,
+            sender_sid,
+            target_sid,
+            msg,
+            payload,
+            rules,
+        );
+    }
     #[cfg(any(test, feature = "test-support"))]
-    let log_index = TRANSMIT_LOG.with(|log| {
+    let log_index = log_transmit(sender_sid, msg, target_sid);
+    let filtered = as_techno(&sim.substrate.entities, sender_sid);
+    let reply = receive_radio(sim, target_sid, filtered, msg, payload, rules, effects);
+    #[cfg(any(test, feature = "test-support"))]
+    log_transmit_reply(log_index, reply);
+    reply
+}
+
+/// [`transmit`] of an object message ([`RadioMessage::is_object_message`]),
+/// for a sender that does not hold the whole world: the sender-side HELLO and
+/// OVER_OUT bookkeeping ([`transmit_hello`], [`transmit_over_out`]), then the
+/// receiver's class chain ([`receive::receive_object_message`]). Every
+/// message those receivers send is an object message too.
+pub(crate) fn transmit_object_message(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    ares_tunnels: &AresTunnels,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sender_sid: u64,
+    target_sid: u64,
+    msg: RadioMessage,
+    payload: RadioPayload,
+    rules: &RuleSet,
+) -> RadioResponse {
+    debug_assert!(msg.is_object_message(), "{msg:?} is not an object message");
+    if msg == RadioMessage::AnimStop {
+        return transmit_anim_stop(substrate, interner, sender_sid, target_sid, rules);
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    let log_index = log_transmit(sender_sid, msg, target_sid);
+    let filtered = as_techno(&substrate.entities, sender_sid);
+    let reply = match msg {
+        RadioMessage::Hello => transmit_hello(
+            substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            lifecycle_test_events,
+            sender_sid,
+            target_sid,
+            filtered,
+            rules,
+        ),
+        RadioMessage::Break => transmit_over_out(
+            substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            lifecycle_test_events,
+            sender_sid,
+            target_sid,
+            filtered,
+            rules,
+        ),
+        _ => receive::receive_object_message(
+            substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            lifecycle_test_events,
+            target_sid,
+            filtered,
+            msg,
+            payload,
+            rules,
+        ),
+    };
+    #[cfg(any(test, feature = "test-support"))]
+    log_transmit_reply(log_index, reply);
+    reply
+}
+
+/// Record a transmit in the test log; answers its index for the reply.
+#[cfg(any(test, feature = "test-support"))]
+fn log_transmit(sender_sid: u64, msg: RadioMessage, target_sid: u64) -> usize {
+    TRANSMIT_LOG.with(|log| {
         let mut log = log.borrow_mut();
         log.push(TransmitRecord {
             sender_sid,
@@ -190,24 +364,55 @@ pub fn transmit(
             reply: None,
         });
         log.len() - 1
-    });
-    let filtered = as_techno(sim, sender_sid);
-    let reply = match msg {
-        RadioMessage::Hello => {
-            transmit_hello(sim, sender_sid, target_sid, filtered, rules, effects)
-        }
-        RadioMessage::Break => {
-            transmit_over_out(sim, sender_sid, target_sid, filtered, rules, effects)
-        }
-        _ => receive_radio(sim, target_sid, filtered, msg, payload, rules, effects),
-    };
-    #[cfg(any(test, feature = "test-support"))]
+    })
+}
+
+/// Record the reply of the transmit at `log_index` in the test log.
+#[cfg(any(test, feature = "test-support"))]
+fn log_transmit_reply(log_index: usize, reply: RadioResponse) {
     TRANSMIT_LOG.with(|log| {
         if let Some(record) = log.borrow_mut().get_mut(log_index) {
             record.reply = Some(reply.code());
         }
     });
+}
+
+/// [`transmit`] of AnimStop (0x0D): no sender bookkeeping, and its one
+/// receiver arm ([`receive::anim_stop_receive`]) changes nothing, so it
+/// needs no more than the objects and their types.
+fn transmit_anim_stop(
+    substrate: &crate::sim::world::ObjectSubstrate,
+    interner: &crate::sim::intern::StringInterner,
+    sender_sid: u64,
+    target_sid: u64,
+    rules: &RuleSet,
+) -> RadioResponse {
+    #[cfg(any(test, feature = "test-support"))]
+    let log_index = log_transmit(sender_sid, RadioMessage::AnimStop, target_sid);
+    let reply = receive::anim_stop_receive(
+        substrate,
+        interner,
+        target_sid,
+        as_techno(&substrate.entities, sender_sid),
+        rules,
+    );
+    #[cfg(any(test, feature = "test-support"))]
+    log_transmit_reply(log_index, reply);
     reply
+}
+
+/// [`transmit_to_contact`] of AnimStop (0x0D), for a sender that does not
+/// hold the whole world.
+pub(crate) fn transmit_anim_stop_to_contact(
+    substrate: &crate::sim::world::ObjectSubstrate,
+    interner: &crate::sim::intern::StringInterner,
+    sender_sid: u64,
+    rules: &RuleSet,
+) -> RadioResponse {
+    let Some(target_sid) = first_contact(&substrate.entities, sender_sid) else {
+        return RadioResponse::None;
+    };
+    transmit_anim_stop(substrate, interner, sender_sid, target_sid, rules)
 }
 
 /// `RadioClass @ 0x0065ACB0` (vtable +0x274): transmit to `Contacts[0]`, or
@@ -217,14 +422,9 @@ pub(crate) fn transmit_to_contact(
     sender_sid: u64,
     msg: RadioMessage,
     rules: &RuleSet,
-    effects: FrameEffects<'_>,
+    effects: &mut FrameEffects<'_>,
 ) -> RadioResponse {
-    let Some(target_sid) = sim
-        .substrate
-        .entities
-        .get(sender_sid)
-        .and_then(|sender| sender.radio_contacts.slot(0))
-    else {
+    let Some(target_sid) = first_contact(&sim.substrate.entities, sender_sid) else {
         return RadioResponse::None;
     };
     transmit(
@@ -238,11 +438,55 @@ pub(crate) fn transmit_to_contact(
     )
 }
 
+/// [`transmit_to_contact`] of an object message, for a sender that does not
+/// hold the whole world.
+pub(crate) fn transmit_object_message_to_contact(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    ares_tunnels: &AresTunnels,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sender_sid: u64,
+    msg: RadioMessage,
+    rules: &RuleSet,
+) -> RadioResponse {
+    let Some(target_sid) = first_contact(&substrate.entities, sender_sid) else {
+        return RadioResponse::None;
+    };
+    transmit_object_message(
+        substrate,
+        interner,
+        alliances,
+        houses,
+        ares_tunnels,
+        terrain_objects,
+        terrain,
+        binary_frame,
+        lifecycle_test_events,
+        sender_sid,
+        target_sid,
+        msg,
+        RadioPayload::default(),
+        rules,
+    )
+}
+
+/// `Contacts[0]`, the receiver of [`transmit_to_contact`] (`0x0065ACB0`).
+fn first_contact(entities: &EntityStore, sender_sid: u64) -> Option<u64> {
+    entities
+        .get(sender_sid)
+        .and_then(|sender| sender.seldom.radio_contacts.slot(0))
+}
+
 ///As_Techno40DD70, shared by radio sender filtering and UnitPerCell's
 ///destination RTTI gate. Unit/Aircraft/Building/Infantry are the four accepted
 ///native identities; a Cell or another non-entity registry is not a Techno.
-pub(crate) fn as_techno(sim: &Simulation, id: u64) -> Option<u64> {
-    match sim.substrate.entities.get(id)?.category() {
+pub(crate) fn as_techno(entities: &EntityStore, id: u64) -> Option<u64> {
+    match entities.get(id)?.category() {
         EntityCategory::Unit
         | EntityCategory::Infantry
         | EntityCategory::Structure
@@ -256,50 +500,72 @@ pub(crate) fn as_techno(sim: &Simulation, id: u64) -> Option<u64> {
 /// slot 0 (the old link breaks even when this HELLO then fails). A receiver
 /// ROGER stores the target in that slot; any other answer returns NEGATORY.
 fn transmit_hello(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    ares_tunnels: &AresTunnels,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    lifecycle_test_events: &mut LifecycleTestEvents,
     sender_sid: u64,
     target_sid: u64,
     filtered: Option<u64>,
     rules: &RuleSet,
-    effects: FrameEffects<'_>,
 ) -> RadioResponse {
-    let Some(sender) = sim.substrate.entities.get(sender_sid) else {
+    let Some(sender) = substrate.entities.get(sender_sid) else {
         return RadioResponse::Negatory;
     };
-    if sender.radio_contacts.contains(target_sid) {
+    if sender.seldom.radio_contacts.contains(target_sid) {
         return RadioResponse::Roger;
     }
-    let slot = match sender.radio_contacts.first_free() {
+    let slot = match sender.seldom.radio_contacts.first_free() {
         Some(slot) => slot,
         None => {
-            if let Some(evicted) = sender.radio_contacts.slot(0) {
-                transmit(
-                    sim,
+            if let Some(evicted) = sender.seldom.radio_contacts.slot(0) {
+                transmit_object_message(
+                    substrate,
+                    interner,
+                    alliances,
+                    houses,
+                    ares_tunnels,
+                    terrain_objects,
+                    terrain,
+                    binary_frame,
+                    lifecycle_test_events,
                     sender_sid,
                     evicted,
                     RadioMessage::Break,
                     RadioPayload::default(),
                     rules,
-                    effects,
                 );
             }
             0
         }
     };
-    let response = receive_radio(
-        sim,
+    let response = receive::receive_object_message(
+        substrate,
+        interner,
+        alliances,
+        houses,
+        ares_tunnels,
+        terrain_objects,
+        terrain,
+        binary_frame,
+        lifecycle_test_events,
         target_sid,
         filtered,
         RadioMessage::Hello,
         RadioPayload::default(),
         rules,
-        effects,
     );
     if response != RadioResponse::Roger {
         return RadioResponse::Negatory;
     }
-    if let Some(sender) = sim.substrate.entities.get_mut(sender_sid) {
-        sender.radio_contacts.set_slot(slot, target_sid);
+    if let Some(sender) = substrate.entities.get_mut(sender_sid) {
+        let note = sender.note_names();
+        sender.seldom.radio_contacts.fill(slot, target_sid, note);
     }
     RadioResponse::Roger
 }
@@ -307,15 +573,22 @@ fn transmit_hello(
 /// OVER_OUT sender side, `0x0065A99C..0x0065A9DB`: null EVERY sender slot
 /// holding the target, then return the receiver's answer to its teardown.
 fn transmit_over_out(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    ares_tunnels: &AresTunnels,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    lifecycle_test_events: &mut LifecycleTestEvents,
     sender_sid: u64,
     target_sid: u64,
     filtered: Option<u64>,
     rules: &RuleSet,
-    effects: FrameEffects<'_>,
 ) -> RadioResponse {
-    if let Some(sender) = sim.substrate.entities.get_mut(sender_sid) {
-        while sender.radio_contacts.remove(target_sid).is_some() {}
+    if let Some(sender) = substrate.entities.get_mut(sender_sid) {
+        while sender.seldom.radio_contacts.remove(target_sid).is_some() {}
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -324,16 +597,26 @@ fn transmit_over_out(
         target_sid,
     });
     #[cfg(any(test, feature = "test-support"))]
-    sim.trace_lifecycle_for_test(LifecycleTestEvent::BreakSenderCleared { target: target_sid });
+    trace_lifecycle_for_test(
+        lifecycle_test_events,
+        LifecycleTestEvent::BreakSenderCleared { target: target_sid },
+    );
 
-    receive_radio(
-        sim,
+    receive::receive_object_message(
+        substrate,
+        interner,
+        alliances,
+        houses,
+        ares_tunnels,
+        terrain_objects,
+        terrain,
+        binary_frame,
+        lifecycle_test_events,
         target_sid,
         filtered,
         RadioMessage::Break,
         RadioPayload::default(),
         rules,
-        effects,
     )
 }
 
@@ -413,6 +696,39 @@ impl RadioMessage {
     #[inline]
     pub fn code(self) -> u8 {
         self as u8
+    }
+
+    /// Whether every class's receiver answers this message from the objects
+    /// alone ([`transmit_object_message`]): each arm it reaches, and each
+    /// message such an arm sends, reads or writes only the objects, their
+    /// contacts, types and missions, the houses and their alliances, the
+    /// cells' occupancy, the terrain and Ares tunnels. The others reach a
+    /// destination (MOVE_HERE, DOCKING, DOCK_NOW, PREPARE_TO_DOCK, RUN_AWAY,
+    /// HOLD_STILL), a Construction Yard's animations (0x0C) or the House's
+    /// money and a parasite (REPAIR_TICK).
+    pub(crate) fn is_object_message(self) -> bool {
+        matches!(
+            self,
+            Self::Hello
+                | Self::Break
+                | Self::RequestClearance
+                | Self::TetherBack
+                | Self::DockApproach
+                | Self::AnimStop
+                | Self::CanEnter
+                | Self::IsUnitLinked
+                | Self::NeedToMove
+                | Self::Tether
+                | Self::Untether
+                | Self::SecondaryLockSet
+                | Self::SecondaryLockClear
+                | Self::QueryReloaded
+                | Self::DeploySetNav
+                | Self::Reload
+                | Self::IsRepairing
+                | Self::IsOccupied
+                | Self::WantRide
+        )
     }
 }
 

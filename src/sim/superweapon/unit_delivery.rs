@@ -9,15 +9,23 @@
 //! deterministic placement seeds. This is not an Ares RNG/order oracle.
 
 use super::targeting::on_map;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::DeliveryType;
 use crate::rules::superweapon_type::{DeliveryOwner, SuperWeaponType};
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::DriveCoord;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::powered_by::ares_is_powered;
+use crate::sim::vehicle_theft::ares_is_operated;
 use crate::sim::world::Simulation;
+use crate::sim::world::house_kind;
 use crate::sim::world::{FrameEffects, SimSoundEvent};
 use std::hash::{Hash, Hasher};
 
@@ -60,11 +68,15 @@ impl UnitDeliveryState {
         Ok(())
     }
 
-    pub(crate) fn validate(&self, sim: &Simulation) -> Result<(), &'static str> {
+    pub(crate) fn validate(
+        &self,
+        interner: &StringInterner,
+        houses: &Houses,
+    ) -> Result<(), &'static str> {
         if self.pending.iter().any(|delivery| {
-            !sim.houses.contains_key(&delivery.owner)
+            !houses.contains_key(&delivery.owner)
                 || delivery.types.is_empty()
-                || sim.interner.try_resolve(delivery.sw_type).is_none()
+                || interner.try_resolve(delivery.sw_type).is_none()
                 || delivery.due_frame.wrapping_sub(delivery.issued_frame) > i32::MAX as u32
         }) {
             return Err(
@@ -105,11 +117,12 @@ fn a_game_without_ares_rejects_pending_unit_delivery_state() {
         Err("pending deliveries require a game Ares plays in")
     );
     assert!(state.validate_ares_compatibility(true).is_ok());
-    assert!(state.validate(&sim).is_ok());
+    assert!(state.validate(&sim.interner, &sim.houses).is_ok());
 }
 
 fn delivery_owner(
-    sim: &Simulation,
+    interner: &StringInterner,
+    houses: &Houses,
     rules: &RuleSet,
     invoker: InternedId,
     owner: DeliveryOwner,
@@ -124,10 +137,12 @@ fn delivery_owner(
         DeliveryOwner::Neutral => HouseSelector::Neutral,
         DeliveryOwner::Special => HouseSelector::Special,
     };
-    sim.house_kind(
+    house_kind(
+        interner,
+        houses,
         selector,
         None,
-        sim.houses.contains_key(&invoker).then_some(invoker),
+        houses.contains_key(&invoker).then_some(invoker),
         None,
         None,
         rules,
@@ -138,19 +153,23 @@ fn delivery_owner(
 /// Reject malformed extension requests before the common Fire_SW transaction.
 /// Lack of a free landing site is an effect-time outcome, not this admission.
 pub(crate) fn admits(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    interner: &StringInterner,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
     rules: &RuleSet,
     owner: InternedId,
     sw: &SuperWeaponType,
     cell: (u16, u16),
 ) -> bool {
-    on_map(sim, cell) && configured(sim, rules, owner, sw)
+    on_map(playfield_bounds, terrain, cell) && configured(interner, houses, rules, owner, sw)
 }
 
 /// Target-independent preflight is also shared with the AI before search/RNG.
 /// Only a game Ares plays in ([`RuleSet::ares`]) delivers.
 pub(crate) fn configured(
-    sim: &Simulation,
+    interner: &StringInterner,
+    houses: &Houses,
     rules: &RuleSet,
     owner: InternedId,
     sw: &SuperWeaponType,
@@ -161,8 +180,7 @@ pub(crate) fn configured(
         && !sw.use_charge_drain
         && sw.unit_delivery.as_ref().is_some_and(|delivery| {
             !delivery.types.is_empty()
-                && delivery.deferment >= 0
-                && delivery_owner(sim, rules, owner, delivery.owner).is_some()
+                && delivery_owner(interner, houses, rules, owner, delivery.owner).is_some()
                 && delivery
                     .types
                     .iter()
@@ -178,28 +196,37 @@ pub(crate) fn launch(
     sw: &SuperWeaponType,
     cell: (u16, u16),
     registry: Option<&OverlayTypeRegistry>,
-    effects: FrameEffects<'_>,
+    effects: &mut FrameEffects<'_>,
 ) -> bool {
     let Some(config) = sw.unit_delivery.as_ref() else {
         return false;
     };
-    let Some(delivery_owner) = delivery_owner(sim, rules, owner, config.owner) else {
+    let Some(delivery_house) =
+        delivery_owner(&sim.interner, &sim.houses, rules, owner, config.owner)
+    else {
         return false;
     };
+    // SW_UnitDelivery::Activate (Ares 3.0 10075920; Ares source
+    // Misc/SWTypes/UnitDelivery.cpp, `SW_Deferment.Get(-1)`): the common
+    // SW.Deferment Nullable (SWTypeExt +0x254), 20 frames when it is unset
+    // or negative.
+    let deferment = rules
+        .super_weapon_metadata(&sw.id)
+        .and_then(|metadata| metadata.launch().deferment())
+        .filter(|frames| *frames >= 0)
+        .unwrap_or(20);
     let frame = sim.session.binary_frame();
     let request = PendingDelivery {
         sw_type,
-        owner: delivery_owner,
+        owner: delivery_house,
         cell,
         issued_frame: frame,
-        // The rules owner resolves the negative sentinel to the 20-frame
-        // fallback. Admission rejects an invalid unnormalized saved value.
-        due_frame: frame.wrapping_add(config.deferment as u32),
+        due_frame: frame.wrapping_add(deferment as u32),
         types: config.types.clone(),
         base_normal: config.base_normal,
         activation_sound: config.activation_sound.clone(),
     };
-    if config.deferment == 0 {
+    if deferment == 0 {
         apply(sim, rules, request, registry, effects);
     } else {
         sim.unit_deliveries.pending.push(request);
@@ -211,7 +238,7 @@ pub(crate) fn tick(
     sim: &mut Simulation,
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
-    effects: FrameEffects<'_>,
+    effects: &mut FrameEffects<'_>,
 ) {
     let pending = std::mem::take(&mut sim.unit_deliveries.pending);
     let mut retained = Vec::new();
@@ -233,7 +260,7 @@ fn apply(
     rules: &RuleSet,
     request: PendingDelivery,
     registry: Option<&OverlayTypeRegistry>,
-    effects: FrameEffects<'_>,
+    effects: &mut FrameEffects<'_>,
 ) {
     // Update10075DE0 prints Message.Activate first. Its firer is the
     // Super's owner; the request retains the resolved payload owner, which
@@ -251,12 +278,12 @@ fn apply(
     // Source: Ares 4f1d9299, src/Misc/SWTypes/UnitDelivery.cpp.
     if let Some(sound) = request.activation_sound.as_ref() {
         let ground = crate::sim::projectile::cell_ground_coord(
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             request.cell.0,
             request.cell.1,
         );
         sim.sound_events.emit(SimSoundEvent::voc_at_world_coord(
-            sound.clone(),
+            rules.sound_name(sound),
             crate::sim::anim_class::AnimWorldCoord {
                 x: ground.x,
                 y: ground.y,
@@ -275,7 +302,7 @@ fn place(
     request: &PendingDelivery,
     payload: &DeliveryType,
     registry: Option<&OverlayTypeRegistry>,
-    effects: FrameEffects<'_>,
+    effects: &mut FrameEffects<'_>,
 ) {
     let Some(ty) = rules.object_in_category(payload.category, &payload.id) else {
         return;
@@ -287,10 +314,9 @@ fn place(
     {
         return;
     }
-    let owner_name = sim.interner.resolve(request.owner).to_owned();
     let Some(id) = sim.construct_object_limbo_at_height(
         &payload.id,
-        &owner_name,
+        request.owner,
         request.cell.0,
         request.cell.1,
         0,
@@ -358,7 +384,18 @@ fn place(
             .ok()
             .zip(u16::try_from(anchor.1).ok())
     } else {
-        sim.nearby_passable_cell(
+        nearby_passable_cell(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
             anchor,
             NearbyArgs {
                 passability: PassabilityArgs {
@@ -385,8 +422,12 @@ fn place(
     // the DirType (GetCellIndex & 7) << 5: the index (Y << 9) + X keeps X's
     // low three bits (Cell+0x24). A refused Put UnInits the payload.
     let placed = cell.is_some_and(|cell| {
-        let [x, y, z] = super::deck_coords(sim, cell);
-        let on_bridge = super::cell_grid::cell_has_bridge_flag(sim, cell.0 as i16, cell.1 as i16);
+        let [x, y, z] = super::deck_coords(sim.map.resolved_terrain.as_ref(), cell);
+        let on_bridge = super::cell_grid::cell_has_bridge_flag(
+            sim.map.resolved_terrain.as_ref(),
+            cell.0 as i16,
+            cell.1 as i16,
+        );
         let facing = ((cell.0 & 7) << 5) as u8;
         sim.reveal_delivered_object_at_coord(
             id,
@@ -405,7 +446,7 @@ fn place(
     }
     if !building {
         let mission =
-            if sim.houses[&request.owner].is_controlled_by_human(sim.session.game_mode_nonzero()) {
+            if sim.houses[&request.owner].is_controlled_by_human(sim.session.rule_policy()) {
                 MissionType::AreaGuard
             } else {
                 MissionType::Hunt
@@ -437,7 +478,14 @@ fn place(
     // 10075A60's tail: a payload that is not powered (TechnoExt IsPowered
     // 100454F0) or needs an absent operator (IsOperated 10045440) is
     // Deactivated, and a building's house rechecks its tech tree.
-    if !sim.ares_is_powered(id, rules) || !sim.ares_is_operated(id, rules) {
+    if !ares_is_powered(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        id,
+        rules,
+    ) || !ares_is_operated(&sim.substrate.entities, &sim.interner, id, rules)
+    {
         sim.techno_deactivate(id, rules, effects);
         if building {
             sim.houses.request_house_tech_tree_recheck(request.owner);

@@ -3,6 +3,8 @@
 //! the production Chronosphere check below creates its held anim normally.
 
 use super::*;
+use crate::sim::superweapon::super_placement_anims;
+use crate::sim::world::intern_rule_type_ids;
 
 fn reset_corpus() -> &'static Value {
     crate::test_fixture::json("tools/spatial_oracle/trigger_superweapon_reset.json")
@@ -30,7 +32,7 @@ fn reset_world(
     data: &Value,
 ) -> (Simulation, InternedId, InternedId, InternedId) {
     let mut sim = Simulation::with_seed(0);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     sim.session
         .set_binary_frame_for_test(int(&input["frame"]) as u32);
@@ -39,7 +41,15 @@ fn reset_world(
     for house in [owner, other] {
         sim.houses
             .register(HouseState::new(house, 0, None, false, 0, 10));
-        crate::sim::superweapon::construct_house_supers(&mut sim, rules, house, false);
+        crate::sim::superweapon::construct_house_supers(
+            &mut sim.interner,
+            &mut sim.native_unique_ids,
+            &mut sim.super_weapons,
+            sim.session.binary_frame(),
+            rules,
+            house,
+            false,
+        );
     }
     let id = sim.interner.get("NukeSpecial").unwrap();
     let instance = sim
@@ -106,7 +116,7 @@ fn execute(
             &mut effects,
             rules,
             None,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         )
     });
     assert!(draws.is_empty() && effects.is_empty());
@@ -163,6 +173,7 @@ fn replay_row(
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn superweapon_reset_dispatch_matches_original_controls() {
     let Some((rules, _)) = all03_inputs() else {
         return;
@@ -211,6 +222,7 @@ fn superweapon_reset_history_survives_snapshot_between_reset_and_clear() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn superweapon_reset_releases_a_production_chrono_placement_without_destroying_it() {
     let Some((mut rules, _)) = all03_inputs() else {
         return;
@@ -258,10 +270,10 @@ fn superweapon_reset_releases_a_production_chrono_placement_without_destroying_i
         id,
         (10, 10),
         None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
         false
     ));
-    let held = sim.super_placement_anims();
+    let held = super_placement_anims(&sim.substrate.anims, &sim.super_weapons);
     assert_eq!(held.len(), 1);
     let anim = held[0].1;
     let loops = sim
@@ -290,7 +302,10 @@ fn superweapon_reset_releases_a_production_chrono_placement_without_destroying_i
             assert_eq!(&after[key], value, "133 preserves {key}");
         }
     }
-    assert_eq!(sim.super_placement_anims(), held);
+    assert_eq!(
+        super_placement_anims(&sim.substrate.anims, &sim.super_weapons),
+        held
+    );
     assert_eq!(
         sim.substrate
             .anims
@@ -307,7 +322,7 @@ fn superweapon_reset_releases_a_production_chrono_placement_without_destroying_i
         action(&format!("134,11,{index},0,0,0,0,NA")),
         true
     ));
-    assert!(sim.super_placement_anims().is_empty());
+    assert!(super_placement_anims(&sim.substrate.anims, &sim.super_weapons).is_empty());
     // Original Reset clears the loops byte and its pointer. It does not
     // synchronously destroy/detach the Anim; that existing lifecycle runs later.
     let expected = data["dispatch_controls"]

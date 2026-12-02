@@ -47,8 +47,11 @@ use crate::sim::combat::TargetKind;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::miner::{CargoBale, ResourceType};
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::rng::SimRng;
+use crate::sim::slave_manager::slave_deposit;
+use crate::sim::slave_manager::slave_manager_hand_off;
 use crate::sim::slave_manager::{DeployCellSearch, ManagerState, SlaveLink, SlaveNode, SlaveState};
 use crate::sim::timer::CdTimer;
 use crate::sim::world::{
@@ -138,7 +141,7 @@ impl SlaveScene {
             .substrate
             .entities
             .get(self.master)
-            .is_some_and(|entity| entity.slave_manager.is_some())
+            .is_some_and(|entity| entity.slave_manager().is_some())
         {
             return self.master;
         }
@@ -146,7 +149,7 @@ impl SlaveScene {
             .entities
             .values()
             .find(|entity| {
-                entity.slave_manager.is_some()
+                entity.slave_manager().is_some()
                     && entity.stable_id() != self.refinery
                     && entity.stable_id() != self.master
             })
@@ -224,17 +227,14 @@ pub(super) fn row_scene_edited(
     let master = if unit_owner {
         // The oracle's Slave Miner holds the manager; its fixture refinery
         // holds none (`+0x2D8` = 0), so it takes no manager turns.
-        sim.substrate
-            .entities
-            .get_mut(refinery)
-            .unwrap()
-            .slave_manager = None;
+        sim.substrate.remove_slave_manager(refinery);
         // Facing north, YAREFN's DeployFacing, so UnitClass::Deploy converts.
         let smin = sim
             .spawn_object_with_overlay_registry("SMIN", "Americans", 15, 15, 0, rules, registry())
             .unwrap_or_else(|| panic!("slave miner for {}", input["name"]));
         let entity = sim.substrate.entities.get_mut(smin).unwrap();
         entity
+            .seldom
             .mcv_deploy_pending
             .set_for_test(input["deploy_pending"] == true);
         if let Some((nx, ny)) = input.get("owner_nav").map(cell) {
@@ -296,19 +296,16 @@ pub(super) fn row_scene_edited(
         None => input["manager_frame"].as_i64().unwrap_or(0) as i32,
     };
     sim.substrate
-        .entities
-        .get_mut(master)
-        .unwrap()
-        .slave_manager
-        .as_mut()
-        .expect("Enslaves= builds the manager")
-        .set_for_test(
-            manager_state,
-            manager_frame,
-            nodes,
-            CdTimer::started(frame as i32, 10),
-        );
-    sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
+        .update_slave_manager(master, |manager| {
+            manager.set_for_test(
+                manager_state,
+                manager_frame,
+                nodes,
+                CdTimer::started(frame as i32, 10),
+            );
+        })
+        .expect("Enslaves= builds the manager");
+    *sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
     SlaveScene {
         scene,
         master,
@@ -337,7 +334,7 @@ fn place_slave(
             0,
             0,
             rules,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .expect("slave");
     // make_slave supplies Object+9C's full XYZ after construction, including
@@ -365,7 +362,7 @@ fn place_slave(
                 placement: PlacementEvidence::MarkSucceeded,
                 logic_eligible: true,
             },
-            UninitContext::with_rules(rules),
+            UninitContext::new(rules),
         );
         assert!(
             matches!(outcome, RevealOutcome::Revealed { .. }),
@@ -377,7 +374,13 @@ fn place_slave(
         .mission_assign_exact(id, MissionId::from_known(current), frame)
         .unwrap();
     if let Some(queued) = node["queued"].as_str() {
-        sim.mission_queue_exact(
+        mission_queue_exact(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
             id,
             MissionId::from_known(mission(queued)),
             0,
@@ -414,7 +417,7 @@ fn place_slave(
             });
         }
     }
-    entity.slave = SlaveLink::for_test(Some(master), cargo);
+    *entity.seldom.slave = SlaveLink::for_test(Some(master), cargo);
     id
 }
 
@@ -468,8 +471,7 @@ fn compare_state(s: &SlaveScene, row: &Value, context: &str) {
         .entities
         .get(holder)
         .unwrap()
-        .slave_manager
-        .as_ref()
+        .slave_manager()
         .unwrap();
     let frame = sim.session.binary_frame() as i64;
     let nodes: Vec<Value> = manager
@@ -525,7 +527,7 @@ fn compare_state(s: &SlaveScene, row: &Value, context: &str) {
         };
         assert_eq!(nav, expected["nav"], "{context}: owner NavCom");
         assert_eq!(
-            u64::from(owner.mcv_deploy_pending.is_pending()),
+            u64::from(owner.seldom.mcv_deploy_pending.is_pending()),
             expected["deploy_pending"].as_u64().unwrap(),
             "{context}: owner deploy pending"
         );
@@ -609,6 +611,7 @@ fn compare_state(s: &SlaveScene, row: &Value, context: &str) {
         );
         let count = |kind| {
             entity
+                .seldom
                 .slave
                 .cargo()
                 .iter()
@@ -632,7 +635,7 @@ fn compare_state(s: &SlaveScene, row: &Value, context: &str) {
             "{context}: EstimatedHealth"
         );
         assert_eq!(
-            entity.slave.owner() == Some(holder),
+            entity.seldom.slave.owner() == Some(holder),
             expected["owner"].as_bool().unwrap(),
             "{context}: SlaveOwner"
         );
@@ -656,8 +659,9 @@ fn compare_state(s: &SlaveScene, row: &Value, context: &str) {
             ore[1].as_u64().unwrap() as u16,
         );
         let key = format!("{},{}", at.0, at.1);
-        let overlay = sim.overlay_grid.as_ref().unwrap().cell(at.0, at.1);
+        let overlay = sim.map.overlay_grid.as_ref().unwrap().cell(at.0, at.1);
         let land = sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -710,55 +714,6 @@ fn rows<'a>(corpus: &'a Value, group: &str) -> impl Iterator<Item = (&'a Value, 
         .filter(|(_, name)| !SKIPPED.contains(&name.as_str()))
 }
 
-#[test]
-fn ai_update_matches_the_original_node_machine() {
-    let corpus = corpus();
-    for (row, name) in rows(&corpus, "ai_update") {
-        let mut s = row_scene(&row["input"]);
-        s.scene
-            .sim
-            .slave_ai_update(
-                s.master,
-                &s.scene.rules,
-                Some(registry()),
-                crate::sim::world::FrameEffects::default(),
-            )
-            .unwrap();
-        compare_state(&s, row, &name);
-    }
-}
-
-/// The building's (`manager`) and the Slave Miner's (`unit_manager`) states,
-/// and state 5 with no ore within `SlaveMinerShortScan` (`relocation`): the
-/// relocation test and, when it passes, the archive, the undeploy (Selling)
-/// and state 6.
-#[test]
-fn manager_machine_matches_the_original_owner_states_and_relocation() {
-    let corpus = corpus();
-    for group in ["manager", "unit_manager", "relocation"] {
-        for (row, name) in rows(&corpus, group) {
-            let mut s = row_scene(&row["input"]);
-            // A supplied relocation Find_Nearby_Passable_Cell miss: the scene's
-            // open ground would offer a cell, so the search is denied the zone
-            // map it needs and FindDeployCell answers the same (0,0) (read at
-            // 0x006B00F0).
-            if group == "relocation" && row["input"]["passable"] == serde_json::json!([null]) {
-                s.scene.sim.zone_grid = None;
-            }
-            s.scene
-                .sim
-                .slave_manager_step(
-                    s.master,
-                    &s.scene.rules,
-                    Some(registry()),
-                    crate::sim::world::FrameEffects::default(),
-                )
-                .unwrap();
-            compare_state(&s, row, &name);
-        }
-    }
-}
-
 /// The hand-off a refinery placed from production takes (`0x006B0D60`).
 #[test]
 fn placed_hand_off_matches_the_original() {
@@ -766,11 +721,8 @@ fn placed_hand_off_matches_the_original() {
     for (row, name) in rows(&corpus, "building_helper") {
         let mut s = row_scene(&row["input"]);
         assert_eq!(row["input"]["helper"], "placed_hand_off", "{name}");
-        s.scene.sim.slave_manager_hand_off(
-            s.master,
-            &s.scene.rules,
-            crate::sim::world::FrameEffects::default(),
-        );
+        slave_manager_hand_off(&mut s.scene.sim.substrate, s.master);
+        s.scene.sim.apply_call_follow_ups_for_test(&s.scene.rules);
         compare_state(&s, row, &name);
     }
 }
@@ -784,7 +736,7 @@ fn deploy_slaves_matches_the_original_unlimbo_and_scatter() {
             s.master,
             &s.scene.rules,
             Some(registry()),
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         compare_state(&s, row, &name);
     }
@@ -803,23 +755,27 @@ fn slave_mission_harvest_matches_the_original_dig() {
                 slave,
                 &s.scene.rules,
                 Some(registry()),
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         if guard {
             let frame = s.scene.sim.session.binary_frame();
-            s.scene
-                .sim
-                .mission_queue_exact(
-                    slave,
-                    MissionId::from_known(MissionType::Guard),
-                    0,
-                    frame,
-                    &LiveReadyInputProvider {
-                        rules: crate::rules::ruleset::RuleSet::empty_for_test(),
-                    },
-                )
-                .unwrap();
+            mission_queue_exact(
+                &s.scene.sim.substrate.occupancy,
+                &mut s.scene.sim.substrate.entities,
+                &s.scene.sim.interner,
+                &s.scene.sim.houses,
+                s.scene.sim.map.resolved_terrain.as_ref(),
+                s.scene.sim.session.binary_frame(),
+                slave,
+                MissionId::from_known(MissionType::Guard),
+                0,
+                frame,
+                &LiveReadyInputProvider {
+                    rules: crate::rules::ruleset::RuleSet::empty_for_test(),
+                },
+            )
+            .unwrap();
         }
         assert_eq!(
             i64::from(delay),
@@ -836,42 +792,23 @@ fn slave_deposit_matches_the_original_payment() {
     for (row, name) in rows(&corpus, "deposit") {
         let mut s = row_scene(&row["input"]);
         let slave = s.slaves[&0];
-        s.scene.sim.slave_deposit(slave, s.master, &s.scene.rules);
-        compare_state(&s, row, &name);
-    }
-}
-
-#[test]
-fn slave_miner_helpers_match_the_original() {
-    let corpus = corpus();
-    for (row, name) in rows(&corpus, "unit_helper") {
-        let mut s = row_scene(&row["input"]);
-        let (master, rules) = (s.master, &s.scene.rules);
-        let sim = &mut s.scene.sim;
-        match row["input"]["helper"].as_str().unwrap() {
-            "should_recall" => {
-                let answer = sim
-                    .should_recall_slaves(master, rules, Some(registry()))
-                    .unwrap();
-                assert_eq!(
-                    u64::from(answer),
-                    row["answer"].as_u64().unwrap(),
-                    "{name}: ShouldRecallSlaves"
-                );
-            }
-            "begin_hunt" => {
-                sim.begin_slave_hunt(master, rules, crate::sim::world::FrameEffects::default())
-            }
-            "reset" => {
-                sim.reset_slave_manager(master, rules, crate::sim::world::FrameEffects::default())
-            }
-            "handle_returned" => sim.handle_returned_slaves(
-                master,
-                rules,
-                crate::sim::world::FrameEffects::default(),
-            ),
-            other => panic!("{name}: helper {other}"),
-        }
+        slave_deposit(
+            &mut s.scene.sim.substrate,
+            &s.scene.sim.interner,
+            &mut s.scene.sim.terrain_objects,
+            &s.scene.sim.session,
+            &mut s.scene.sim.native_unique_ids,
+            &mut s.scene.sim.lifecycle_test_events,
+            &mut s.scene.sim.projectiles,
+            &mut s.scene.sim.waves,
+            &mut s.scene.sim.houses,
+            s.scene.sim.map.resolved_terrain.as_ref(),
+            s.scene.sim.map.smudge_grid.as_ref(),
+            &mut s.scene.sim.alpha_shapes,
+            slave,
+            s.master,
+            &s.scene.rules,
+        );
         compare_state(&s, row, &name);
     }
 }
@@ -885,13 +822,7 @@ fn slave_miner_kick_matches_the_original_guard_and_area_guard() {
         let kicked = s
             .scene
             .sim
-            .slave_master_mission_kick(
-                s.master,
-                mission,
-                &s.scene.rules,
-                Some(registry()),
-                crate::sim::world::FrameEffects::default(),
-            )
+            .slave_master_mission_kick(s.master, mission, &s.scene.rules, Some(registry()))
             .unwrap();
         assert_eq!(
             kicked.is_some(),

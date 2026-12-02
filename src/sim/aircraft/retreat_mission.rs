@@ -27,6 +27,8 @@ use crate::sim::cell_rect::CellRef;
 use crate::sim::components::NavTargetRef;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
+use crate::sim::world::aircraft_edge_cell;
+use crate::sim::world::aircraft_house_waypoint_edge;
 use crate::sim::world::edge_cell::Edge;
 
 #[cfg(all(test, tests_sim_a_b))]
@@ -79,7 +81,7 @@ pub(super) fn retreat(
     sim: &mut Simulation,
     id: u64,
     rules: &RuleSet,
-    frame_effects: FrameEffects<'_>,
+    frame_effects: &mut FrameEffects<'_>,
 ) -> i32 {
     let entity = sim.substrate.entities.get(id).expect("aircraft dispatch");
     let nav_com = match entity.navigation.nav_com() {
@@ -89,7 +91,7 @@ pub(super) fn retreat(
             // cell no NavCom is.
             let here = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
             let own = crate::sim::cell_rect::get_cellclass_fallback_leptons(
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 here.x,
                 here.y,
             );
@@ -103,7 +105,7 @@ pub(super) fn retreat(
             }
         }
     };
-    let waypoint_edge = sim.aircraft_house_waypoint_edge(id);
+    let waypoint_edge = aircraft_house_waypoint_edge(&sim.substrate.entities, &sim.houses, id);
     let house_edge = sim
         .houses
         .get(&entity.owner())
@@ -116,7 +118,7 @@ pub(super) fn retreat(
             sim,
             id,
             rules,
-            frame_effects,
+            frame_effects: frame_effects.reborrow(),
         },
     )
 }
@@ -130,7 +132,12 @@ struct WorldRetreat<'a> {
 
 impl RetreatHost for WorldRetreat<'_> {
     fn edge_cell(&mut self, edge: Edge) -> Option<(u16, u16)> {
-        self.sim.aircraft_edge_cell(edge)
+        aircraft_edge_cell(
+            self.sim.playfield_bounds(),
+            &mut self.sim.scenario_rng,
+            self.sim.map.resolved_terrain.as_ref(),
+            edge,
+        )
     }
 
     fn assign_destination(&mut self, cell: Option<(u16, u16)>) {
@@ -138,7 +145,7 @@ impl RetreatHost for WorldRetreat<'_> {
             self.id,
             cell.map(|(rx, ry)| NavTargetRef::cell(rx, ry)),
             self.rules,
-            self.frame_effects,
+            &mut self.frame_effects,
         );
     }
 }

@@ -9,9 +9,12 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::NavTargetRef;
 use crate::sim::house_state::HouseState;
+use crate::sim::mission::authority::mission_ready_to_commence;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
+use crate::sim::world::world_commands::area_guard_key_command;
 use crate::sim::world::{ObjectAiCtx, Simulation};
 
 /// GAPOWR's 2x2 foundation, from its north corner.
@@ -130,7 +133,8 @@ fn visit(case: Case, guard_cell: (u16, u16)) -> Option<Visit> {
         .get_mut(id)
         .unwrap()
         .set_archive_target(Some(post));
-    crate::sim::world::dispatch_foot_mission(&mut sim, id, &rules, ObjectAiCtx::default()).unwrap();
+    crate::sim::world::dispatch_foot_mission(&mut sim, id, &rules, &mut ObjectAiCtx::default())
+        .unwrap();
     let entity = sim.substrate.entities.get(id).unwrap();
     Some(Visit {
         post: entity.archive_target(),
@@ -258,7 +262,7 @@ fn an_empty_harrier_given_move_then_guard_uses_enter_cadence_after_idle() {
         .ammo_mut()
         .unwrap()
         .set_current_for_test(0);
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     for _ in 0..30 {
         sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
         if sim
@@ -277,8 +281,17 @@ fn an_empty_harrier_given_move_then_guard_uses_enter_cadence_after_idle() {
     let entity = sim.substrate.entities.get(aircraft).unwrap();
     assert_eq!(entity.mission.current().known(), Some(MissionType::Sleep));
     assert_eq!(entity.ammo().unwrap().current(), 0);
-    assert_eq!(entity.radio_contacts.slot(0), Some(dock));
-    assert!(sim.mission_ready_to_commence(aircraft, &rules));
+    assert_eq!(entity.seldom.radio_contacts.slot(0), Some(dock));
+    assert!(mission_ready_to_commence(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        aircraft,
+        &rules
+    ));
     assert!(sim.apply_command(
         "Americans",
         &Command::Move {
@@ -293,6 +306,7 @@ fn an_empty_harrier_given_move_then_guard_uses_enter_cadence_after_idle() {
             .entities
             .get(aircraft)
             .unwrap()
+            .seldom
             .radio_contacts
             .is_empty()
     );
@@ -301,6 +315,7 @@ fn an_empty_harrier_given_move_then_guard_uses_enter_cadence_after_idle() {
             .entities
             .get(dock)
             .unwrap()
+            .seldom
             .radio_contacts
             .contains(aircraft)
     );
@@ -308,15 +323,33 @@ fn an_empty_harrier_given_move_then_guard_uses_enter_cadence_after_idle() {
         sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
         let entity = sim.substrate.entities.get(aircraft).unwrap();
         if entity.mission.current().known() == Some(MissionType::Move)
-            && current_fly_height(entity, sim.resolved_terrain.as_ref()) > 0
+            && current_fly_height(entity, sim.map.resolved_terrain.as_ref()) > 0
         {
             break;
         }
     }
     let entity = sim.substrate.entities.get(aircraft).unwrap();
     assert_eq!(entity.mission.current().known(), Some(MissionType::Move));
-    assert!((1..1500).contains(&current_fly_height(entity, sim.resolved_terrain.as_ref())));
-    let guard = sim.area_guard_key_command(aircraft, &rules).unwrap();
+    assert!((1..1500).contains(&current_fly_height(
+        entity,
+        sim.map.resolved_terrain.as_ref()
+    )));
+    let guard = area_guard_key_command(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        aircraft,
+        &rules,
+    )
+    .unwrap();
     assert!(sim.apply_command("Americans", &guard, Some(&rules)));
     let mut saw_area_guard = false;
     for _ in 0..20 {
@@ -364,7 +397,6 @@ fn ready_area_guard(
             crate::sim::movement::infantry_action::DO_READY,
             false,
             rules,
-            crate::sim::world::FrameEffects::default(),
         )
         .unwrap()
     );
@@ -404,7 +436,7 @@ fn an_area_guard_without_a_post_skips_the_idle_action() {
         };
         let id = ready_area_guard(&mut sim, &rules, "E1", queued);
 
-        crate::sim::world::dispatch_foot_mission(&mut sim, id, &rules, ObjectAiCtx::default())
+        crate::sim::world::dispatch_foot_mission(&mut sim, id, &rules, &mut ObjectAiCtx::default())
             .unwrap();
 
         let posted = queued == MissionId::NONE;
@@ -425,6 +457,7 @@ fn an_area_guard_without_a_post_skips_the_idle_action() {
 /// arm (`0x004D5716..0x004D57E4`), which clears the Target and the
 /// destination: the rifleman stands ready to idle, and does not.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn an_area_guard_that_approached_its_target_skips_the_idle_action() {
     let Some(patched) = crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(
         &IniFile::from_str("[E1]\nCanApproachTarget=no\n"),
@@ -441,8 +474,7 @@ fn an_area_guard_that_approached_its_target_skips_the_idle_action() {
         id,
         target,
         &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     )
     .unwrap();
     assert_eq!(
@@ -455,7 +487,8 @@ fn an_area_guard_that_approached_its_target_skips_the_idle_action() {
         target
     );
 
-    crate::sim::world::dispatch_foot_mission(&mut sim, id, &rules, ObjectAiCtx::default()).unwrap();
+    crate::sim::world::dispatch_foot_mission(&mut sim, id, &rules, &mut ObjectAiCtx::default())
+        .unwrap();
 
     let entity = sim.substrate.entities.get(id).unwrap();
     assert!(entity.archive_target().is_some());

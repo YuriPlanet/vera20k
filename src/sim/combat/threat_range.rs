@@ -104,6 +104,7 @@
 
 use crate::rules::object_type::ObjectType;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
 
 /// Retail doubles the Area Guard radius before clamping it.
@@ -283,6 +284,44 @@ pub(crate) fn scan_mission_for(entity: &GameEntity) -> ScanMission {
     } else {
         ScanMission::Guard
     }
+}
+
+/// The object's own `Threat_Range` in mode 1, in whole leptons: the range
+/// the Foot missions measure against. Mode 1 doubles `GuardRange=` or the
+/// wider live weapon range (see [`threat_range_leptons`]); the weapon ranges
+/// are read only when the type has no `GuardRange=`, as the native caller
+/// does.
+///
+/// Callers: Mission_Rescue's admission gate (`0x004DE0ED`, whose strict
+/// comparison is distance < range * 1.5) and the Foot Area Guard's leash
+/// (`0x004D6E4B`).
+pub(crate) fn object_threat_range(
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> i32 {
+    let Some(actor) = entities.get(id) else {
+        return 0;
+    };
+    let Some(object) = interner.object_type(actor.type_ref(), rules) else {
+        return 0;
+    };
+    let ranges = if object.guard_range.is_none_or(|range| range.to_bits() == 0) {
+        std::array::from_fn(|index| {
+            super::combat_weapon::weapon_range(
+                actor,
+                object,
+                index as i32,
+                entities,
+                rules,
+                interner,
+            )
+        })
+    } else {
+        [0, 0]
+    };
+    threat_range_leptons(object, 1, ranges)
 }
 
 /// Acquisition radius for one scanning object. Weapon ranges are the live
@@ -617,7 +656,8 @@ GuardRange=9\n\n\
                     .as_u64()
                     .unwrap();
                 passenger.set_gunner_selection_for_test(current as i32, -1);
-                passenger.passenger_role = PassengerRole::inside_for_test(1, open_topped);
+                passenger
+                    .set_passenger_role_for_test(PassengerRole::inside_for_test(1, open_topped));
                 entities.insert(passenger);
                 cargo.board_forced_chain(&[(id, 1.0)]);
             }
@@ -625,7 +665,7 @@ GuardRange=9\n\n\
             transport
                 .veterancy
                 .set_rank_for_test(veterancy(lookup(input, defaults, "veterancy")));
-            transport.passenger_role = PassengerRole::transport(cargo);
+            transport.set_passenger_role_for_test(PassengerRole::transport(cargo));
             let interner = crate::sim::intern::test_interner();
             let obj = rules.object("TRN").unwrap();
 

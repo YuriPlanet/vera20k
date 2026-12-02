@@ -22,7 +22,7 @@ fn export(scene: &HeadlessScenario, phase: &str) {
     let sim = scene.sim();
     let result = json!({
         "phase":phase, "frame":sim.session.binary_frame(),
-        "navigation":navigation_snapshot(sim, phase, points()),
+        "navigation":navigation_snapshot(sim.map.zone_grid.as_ref(), sim.map.resolved_terrain.as_ref(), sim.map.bridge_state.as_ref(), sim.map.overlay_grid.as_ref(), sim.session.binary_frame(), sim.session.tick(), phase, points()),
         "entities":sim.entities().values().filter(|e|
             (111..=120).contains(&e.position.rx()) && (51..=67).contains(&e.position.ry())
         ).map(|e| json!({"type":sim.resolve(e.type_ref()),"entity":e})).collect::<Vec<_>>(),
@@ -34,7 +34,7 @@ fn export(scene: &HeadlessScenario, phase: &str) {
 
 fn assert_ground_surface(scene: &HeadlessScenario, collapsed: bool) {
     let sim = scene.sim();
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     for y in 58..=60 {
         for x in 114..=116 {
             let cell = terrain.cell(x, y).unwrap();
@@ -48,7 +48,7 @@ fn assert_ground_surface(scene: &HeadlessScenario, collapsed: bool) {
             assert_eq!(cell.bridge_facts.raw_flags, 0);
             assert!(!cell.bridge_facts.has_structural_bridge());
             assert!(
-                !sim.path_grid.as_ref().unwrap().is_walkable_on_layer(
+                !sim.map.path_grid.as_ref().unwrap().is_walkable_on_layer(
                     x,
                     y,
                     crate::sim::movement::locomotor::MovementLayer::Bridge
@@ -69,7 +69,7 @@ fn assert_ground_surface(scene: &HeadlessScenario, collapsed: bool) {
 #[ignore = "requires physical Shrapnel and retail SNOW assets"]
 fn retail_wood_damage_repair_and_restore_publish_navigation() {
     let mut scene = load_shrapnel();
-    let pristine = scene.sim().resolved_terrain.as_ref().unwrap().clone();
+    let pristine = scene.sim().map.resolved_terrain.as_ref().unwrap().clone();
     export(&scene, "loaded");
     repair_shrapnel_wood(&mut scene);
     assert_ground_surface(&scene, false);
@@ -94,6 +94,7 @@ fn retail_wood_damage_repair_and_restore_publish_navigation() {
             );
             let actual = scene
                 .sim()
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -110,6 +111,7 @@ fn retail_wood_damage_repair_and_restore_publish_navigation() {
             assert_eq!(
                 scene
                     .sim()
+                    .map
                     .overlay_grid
                     .as_ref()
                     .unwrap()
@@ -188,7 +190,7 @@ fn retail_wood_force_fire_collapses_then_engineer_rebuilds() {
             55,
             128,
             &runtime.resources.rules,
-            &runtime.resources.overlay_registry,
+            runtime.resources.rules.overlay_registry(),
         )
         .expect("ordinary Road firing placement");
     export(&scene, "attack_before_command");
@@ -207,12 +209,13 @@ fn retail_wood_force_fire_collapses_then_engineer_rebuilds() {
             std::slice::from_ref(&command),
             SIM_TICK_MS,
             crate::sim::world::TickLane::Ordinary,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
     export(&scene, "attack_command_applied");
     let mut prior = scene
         .sim()
+        .map
         .overlay_grid
         .as_ref()
         .unwrap()
@@ -229,7 +232,7 @@ fn retail_wood_force_fire_collapses_then_engineer_rebuilds() {
                 &[],
                 SIM_TICK_MS,
                 crate::sim::world::TickLane::Ordinary,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         for shot in output
@@ -243,6 +246,7 @@ fn retail_wood_force_fire_collapses_then_engineer_rebuilds() {
         }
         let overlay = scene
             .sim()
+            .map
             .overlay_grid
             .as_ref()
             .unwrap()
@@ -294,7 +298,7 @@ fn retail_wood_force_fire_collapses_then_engineer_rebuilds() {
                 &[],
                 SIM_TICK_MS,
                 crate::sim::world::TickLane::Ordinary,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         assert!(

@@ -1,8 +1,8 @@
 # Optional Phobos power plant enhancers
 
-Build with `--features phobos` to let buildings raise the output of nearby
-power plants, scale a plant's damage loss, and show the enhancers' ranges
-while placing a plant.
+This Phobos feature is not ported yet, so no build has it. Once ported, it will
+let buildings raise the output of nearby power plants, scale a plant's damage
+loss, and show the enhancers' ranges while placing a plant.
 
 ```ini
 [SOMEBUILDING]                     ; rulesmd.ini BuildingType

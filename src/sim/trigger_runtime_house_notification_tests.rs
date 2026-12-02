@@ -4,6 +4,9 @@ use super::tests::{
 };
 use super::*;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::trigger_runtime::events::has_occurred;
+use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
+use crate::sim::world::rng_state;
 
 fn install(sim: &mut Simulation, rules: &RuleSet, kind: i32, country: i32) -> (usize, usize) {
     install_event_ingress_map(
@@ -16,7 +19,12 @@ fn install(sim: &mut Simulation, rules: &RuleSet, kind: i32, country: i32) -> (u
         ),
     );
     let typ = sim.trigger_runtime.definitions.tag_type("TAG").unwrap();
-    let tag = sim.shared_trigger_tag(typ);
+    let tag = shared_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        typ,
+    );
     (tag, sim.trigger_runtime.tag(tag).unwrap().triggers[0])
 }
 
@@ -160,10 +168,19 @@ fn house_notification_predicates_replay_twenty_original_controls() {
                 Some(houses[1]);
             let timer = sim.trigger_runtime.trigger(live).unwrap().timer;
             let before = sim.state_hash();
-            let rng = sim.rng_state();
+            let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
             let mut persistence = prior;
             let mut predicate = |sim: &mut Simulation| {
-                sim.has_occurred(
+                has_occurred(
+                    sim.buildup_bypass_active(),
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.session,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    sim.map.resolved_terrain.as_ref(),
+                    &sim.power_states,
+                    &mut sim.trigger_runtime,
                     0,
                     TagEventInput {
                         kind: raised.unwrap_or(kind),
@@ -188,7 +205,10 @@ fn house_notification_predicates_replay_twenty_original_controls() {
                 Some(houses[1])
             );
             assert_eq!(sim.state_hash(), before);
-            assert_eq!(sim.rng_state(), rng);
+            assert_eq!(
+                rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+                rng
+            );
         }
     }
 }
@@ -208,7 +228,12 @@ fn discovered_house_event_runs_from_real_discovery_poll_and_saved_notification()
     let (_, live) = install(&mut sim, &rules, 5, 7);
     assert!(!sim.houses[&houses[1]].discovered_by_current_house());
     sim.session.set_binary_frame_for_test(8);
-    sim.raise_house_tags(houses[0], &rules, Some(&registry), FrameEffects::default());
+    sim.raise_house_tags(
+        houses[0],
+        &rules,
+        Some(&registry),
+        &mut FrameEffects::default(),
+    );
     assert!(!sim.trigger_runtime.globals_set.contains(&7));
 
     // TechnoDiscovered6F4A25 writes the object's owner, independently of
@@ -216,23 +241,36 @@ fn discovered_house_event_runs_from_real_discovery_poll_and_saved_notification()
     assert!(sim.discover_techno(
         building,
         houses[0],
-        crate::sim::world::UninitContext::new(&rules, Some(&registry))
+        crate::sim::world::UninitContext::new(&rules)
     ));
     assert!(sim.houses[&houses[1]].discovered_by_current_house());
     assert!(!sim.houses[&houses[0]].discovered_by_current_house());
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     sim.session.set_binary_frame_for_test(9);
-    sim.raise_house_tags(houses[0], &rules, Some(&registry), FrameEffects::default());
+    sim.raise_house_tags(
+        houses[0],
+        &rules,
+        Some(&registry),
+        &mut FrameEffects::default(),
+    );
     assert!(!sim.trigger_runtime.globals_set.contains(&7));
     sim.session.set_binary_frame_for_test(16);
-    sim.raise_house_tags(houses[0], &rules, Some(&registry), FrameEffects::default());
+    sim.raise_house_tags(
+        houses[0],
+        &rules,
+        Some(&registry),
+        &mut FrameEffects::default(),
+    );
     assert!(sim.trigger_runtime.globals_set.contains(&7));
     assert_eq!(sim.trigger_runtime.trigger(live).unwrap().completed, 0);
     assert_eq!(
         sim.trigger_runtime.trigger(live).unwrap().retained_house,
         None
     );
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
 
     let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "House notification", 0);
     let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
@@ -249,7 +287,12 @@ fn discovered_house_event_runs_from_real_discovery_poll_and_saved_notification()
         false
     ));
     restored.session.set_binary_frame_for_test(24);
-    restored.raise_house_tags(houses[0], &rules, Some(&registry), FrameEffects::default());
+    restored.raise_house_tags(
+        houses[0],
+        &rules,
+        Some(&registry),
+        &mut FrameEffects::default(),
+    );
     assert!(
         restored.trigger_runtime.globals_set.contains(&7),
         "the saved, nonlatching notification can refire"
@@ -296,14 +339,13 @@ fn captured_house_event_uses_engineer_notification_and_keeps_the_original_raise_
         },
         &rules,
         Some(&registry),
-        FrameEffects::default(),
     );
     assert!(!sim.houses[&houses[0]].building_capture_notified());
     sim.infantry_per_cell_building_entry(
         engineer,
         &rules,
         Some(&registry),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
     .unwrap();
     assert_eq!(
@@ -316,11 +358,25 @@ fn captured_house_event_uses_engineer_notification_and_keeps_the_original_raise_
     // 71EC9A requires3 even with House244=true. The existing ordinary
     // House poll8 must remain unable to satisfy it; do not invent a producer.
     sim.session.set_binary_frame_for_test(8);
-    sim.raise_house_tags(houses[0], &rules, Some(&registry), FrameEffects::default());
+    sim.raise_house_tags(
+        houses[0],
+        &rules,
+        Some(&registry),
+        &mut FrameEffects::default(),
+    );
     assert!(!sim.trigger_runtime.globals_set.contains(&7));
     let mut persistence = false;
-    let rng = sim.rng_state();
-    assert!(sim.has_occurred(
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
+    assert!(has_occurred(
+        sim.buildup_bypass_active(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.power_states,
+        &mut sim.trigger_runtime,
         0,
         TagEventInput {
             kind: 3,
@@ -342,10 +398,13 @@ fn captured_house_event_uses_engineer_notification_and_keeps_the_original_raise_
         &mut effects,
         &rules,
         Some(&registry),
-        FrameEffects::default()
+        &mut FrameEffects::default()
     ));
     assert!(sim.trigger_runtime.globals_set.contains(&7));
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
 
     let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "Capture notification", 0);
     let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
@@ -354,7 +413,16 @@ fn captured_house_event_uses_engineer_notification_and_keeps_the_original_raise_
     restored.restore_after_snapshot_load().unwrap();
     assert!(restored.houses[&houses[0]].building_capture_notified());
     let mut persistence = false;
-    assert!(restored.has_occurred(
+    assert!(has_occurred(
+        restored.buildup_bypass_active(),
+        &restored.substrate.entities,
+        &restored.interner,
+        &restored.session,
+        &restored.team_script_vm,
+        &restored.houses,
+        restored.map.resolved_terrain.as_ref(),
+        &restored.power_states,
+        &mut restored.trigger_runtime,
         0,
         TagEventInput {
             kind: 3,

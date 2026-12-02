@@ -14,6 +14,11 @@ use crate::sim::mission::{MissionCom, MissionId};
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::Simulation;
+use crate::sim::world::object_ai_post_movement_promote_one;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_logic_order_for_test;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_next_stable_object_id_for_test;
 use serde_json::Value;
 
 fn corpus() -> &'static Value {
@@ -61,9 +66,16 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
             dispatch_timer: crate::sim::mission::MissionDispatchTimer::at_frame(0),
         });
     sim.substrate.entities.insert(entity);
-    sim.set_next_stable_object_id_for_test(2);
-    sim.interner = test_interner();
-    sim.set_logic_order_for_test(vec![1]);
+    set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 2);
+    *sim.interner = test_interner();
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.map.smudge_grid.as_ref(),
+        vec![1],
+    );
     (sim, rules)
 }
 
@@ -127,9 +139,25 @@ fn aircraft_ai_consumes_pending_after_commence_using_native_current_mission() {
             .unwrap()
             .mission
             .set_handler_state(4);
-        sim.object_ai_post_movement_promote_one(1, &rules);
+        object_ai_post_movement_promote_one(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            1,
+            &rules,
+        );
         assert_native(&sim, row);
-        sim.object_ai_post_movement_promote_one(1, &rules);
+        object_ai_post_movement_promote_one(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            1,
+            &rules,
+        );
         assert_native(&sim, row); // the cleared pending flag prevents a second debit
     }
 }
@@ -149,7 +177,15 @@ fn aircraft_queued_order_debit_observes_successful_and_blocked_commence() {
             },
         )
         .unwrap();
-        sim.object_ai_post_movement_promote_one(1, &rules);
+        object_ai_post_movement_promote_one(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            1,
+            &rules,
+        );
         let entity = sim.substrate.entities.get(1).unwrap();
         let ammo = entity.ammo().unwrap();
         assert_eq!(entity.mission.current().raw(), if action { 1 } else { 2 });

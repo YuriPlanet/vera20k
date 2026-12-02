@@ -3,19 +3,28 @@
 
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::NavTargetRef;
+use crate::sim::find_nearby_cell::techno_nearby_location;
 use crate::sim::miner::miner_system::unit_ai_nudge_off_refinery_pad;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse, transmit};
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::path_grid_snapshot;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// The rival arena on retail rules: `Russians` a computer house, made
 /// passive so its Strategy does not send a base-less house hunting, and
 /// `Americans` a human one.
 pub(super) fn scene() -> Option<(Simulation, RuleSet, PathGrid)> {
+    scene_with_size(40)
+}
+
+/// [`scene`] on a `size` x `size` arena, for refinery scans that need VERA's
+/// extended random-map distances.
+pub(super) fn scene_with_size(size: u16) -> Option<(Simulation, RuleSet, PathGrid)> {
     let rules = crate::rules::retail_ini_fixture::retail_battle_rules()?.rules;
-    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x0073_681D, 40);
-    sim.intern_rule_type_ids(&rules);
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x0073_681D, size);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
@@ -27,8 +36,7 @@ pub(super) fn scene() -> Option<(Simulation, RuleSet, PathGrid)> {
         .unwrap()
         .set_multiplay_passive_for_test(true);
     sim.session.set_binary_frame_for_test(100);
-    let grid = sim
-        .path_grid_snapshot()
+    let grid = path_grid_snapshot(&sim.map.path_grid)
         .map(|grid| (*grid).clone())
         .unwrap();
     Some((sim, rules, grid))
@@ -72,7 +80,22 @@ fn miner_at(
 }
 
 fn nudge(sim: &mut Simulation, rules: &RuleSet, id: u64) {
-    unit_ai_nudge_off_refinery_pad(sim, id, rules, None, FrameEffects::default());
+    unit_ai_nudge_off_refinery_pad(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &sim.houses,
+        &sim.map,
+        &sim.ares_tunnels,
+        id,
+        rules,
+    );
+    sim.apply_call_follow_ups_for_test(rules);
 }
 
 fn moving(sim: &Simulation, id: u64) -> bool {
@@ -98,7 +121,7 @@ fn a_stuck_computer_miner_drives_off_its_refinery_pad() {
         RadioMessage::Hello,
         RadioPayload::default(),
         &rules,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert_eq!(hello, RadioResponse::Roger);
     assert_eq!(
@@ -106,20 +129,36 @@ fn a_stuck_computer_miner_drives_off_its_refinery_pad() {
             .entities
             .get(miner)
             .unwrap()
+            .seldom
             .radio_contacts
             .slot(0),
         Some(refinery)
     );
     sim.session.set_binary_frame_for_test(401);
-    let exit = sim
-        .techno_nearby_location(miner, Some(refinery), &rules)
-        .unwrap();
+    let exit = techno_nearby_location(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
+        miner,
+        Some(refinery),
+        &rules,
+    )
+    .unwrap();
 
     nudge(&mut sim, &rules, miner);
 
     let unit = sim.substrate.entities.get(miner).unwrap();
     assert!(
-        unit.radio_contacts.is_empty(),
+        unit.seldom.radio_contacts.is_empty(),
         "OVER_OUT breaks the contact"
     );
     assert!(moving(&sim, miner));
@@ -172,8 +211,7 @@ fn a_moving_miner_on_the_pad_is_left_alone() {
         miner,
         Some(NavTargetRef::cell(30, 20)),
         &rules,
-        None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert_eq!(
         crate::sim::movement::motion_query::is_moving(sim.substrate.entities.get(miner).unwrap()),

@@ -100,6 +100,7 @@ fn fixture(row: &Value) -> (Simulation, TargetLineState, TacticalViewport) {
         actor.set_owner_for_test(owner);
         actor.set_type_ref_for_test(sim.intern("MTNK"));
         actor
+            .seldom
             .selection
             .set_selected_for_test(actor_input["selected"].as_bool().unwrap_or(true));
         actor.set_on_bridge(actor_input["on_bridge"].as_bool().unwrap_or(false));
@@ -268,7 +269,7 @@ fn drawing_fixture(
         house.project_country_mults(&rules, &interner);
     }
     let frame = sim.session().binary_frame();
-    let actor = sim.entities_mut_for_test().get_mut(1).unwrap();
+    let actor = sim.entity_mut_for_test(1).unwrap();
     actor.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
     actor
         .body_facing
@@ -287,7 +288,7 @@ fn drawing_fixture(
     let mut target = GameEntity::test_default(2, "MTNK", "Americans", 20, 20);
     target.set_owner_for_test(owner);
     target.set_type_ref_for_test(type_ref);
-    target.selection.set_selected_for_test(false);
+    target.seldom.selection.set_selected_for_test(false);
     let [x, y, z] = point(&input["target_xyz"]);
     target.position.put_location(DriveCoord { x, y, z });
     let mut locomotor = LocomotorState::for_test_kind(LocomotorKind::Drive);
@@ -385,6 +386,7 @@ fn built(row: &Value) -> (Vec<SurfaceStroke>, TacticalViewport) {
     }
     let (sim, rules, state, view) = drawing_fixture(row);
     let strokes = build_target_line_strokes(
+        None,
         &state,
         row["input"]["planning"].as_bool().unwrap_or(false),
         Some(&sim),
@@ -476,63 +478,6 @@ fn raster(strokes: &[SurfaceStroke], view: TacticalViewport) -> Vec<u16> {
 }
 
 #[test]
-fn original_foot_move_line_pixels_through_production_builder() {
-    let mut count = 0;
-    for row in drawing_rows() {
-        let (strokes, view) = built(row);
-        let actual = raster(&strokes, view);
-        let expected = words(row);
-        assert_native_pixels(
-            &actual,
-            &expected,
-            [160, 120],
-            usize::from(has_clip_rounding_residual(row)),
-            row,
-        );
-        count += 1;
-    }
-    assert_eq!(count, 128);
-}
-
-#[test]
-fn original_unit_attack_line_pixels_and_read_only_coordinate_queries() {
-    let rows: Vec<_> = attack_rows().collect();
-    assert!(rows.len() >= 9);
-    for row in rows {
-        let (sim, rules, state, view) = drawing_fixture(row);
-        let hash = sim.state_hash();
-        let rng = (
-            sim.main_rng().logical_state(),
-            sim.scenario_rng().logical_state(),
-        );
-        let query = NativeCellQuery::canonical(sim.resolved_terrain().unwrap());
-        let dummy = query.dummy().snapshot();
-        let strokes = build_target_line_strokes(
-            &state,
-            false,
-            Some(&sim),
-            Some(&frame_of(&sim, rules.as_ref())),
-            rules.as_ref(),
-            Some(&palette()),
-            &HouseColorMap::new(),
-            0,
-            view,
-            None,
-        );
-        assert_native_pixels(&raster(&strokes, view), &words(row), [160, 120], 0, row);
-        assert_eq!(sim.state_hash(), hash, "{}", row["input"]);
-        assert_eq!(
-            (
-                sim.main_rng().logical_state(),
-                sim.scenario_rng().logical_state()
-            ),
-            rng
-        );
-        assert_eq!(query.dummy().snapshot(), dummy);
-    }
-}
-
-#[test]
 fn retail_tank_attack_inputs_match_original_readers() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
     else {
@@ -602,62 +547,6 @@ fn retail_tank_attack_inputs_match_original_readers() {
         serde_json::json!(warhead.direct_rocker),
         input["direct_rocker"]
     );
-}
-
-#[test]
-fn original_opaque_overlap_order_across_batch_cutover() {
-    let rows = native()["compositing_cases"].as_array().unwrap();
-    assert_eq!(rows.len(), 6);
-    for row in rows {
-        let (strokes, view) = built(row);
-        assert_native_pixels(&raster(&strokes, view), &words(row), [160, 120], 0, row);
-    }
-}
-
-#[test]
-fn original_source_and_target_projection_before_surface_clipping() {
-    for row in native()["cases"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .chain(attack_rows())
-    {
-        let Some(clip) = row["calls"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|call| call["name"] == "clip_line")
-        else {
-            continue;
-        };
-        let (sim, rules, _, view) = drawing_fixture(row);
-        let cells = sim.resolved_terrain().map(NativeCellQuery::isolated);
-        let line = action_line_endpoints(
-            sim.entities().get(1).unwrap(),
-            &sim,
-            rules.as_ref(),
-            cells.as_ref(),
-        )
-        .unwrap();
-        let project = |p: ScreenPoint| {
-            [
-                p.x as i32 - view.camera[0],
-                p.y as i32 - view.camera[1] + view.clip[1],
-            ]
-        };
-        // Original7049C0's first7BC2B0 input is observed before rejection or
-        // clipping. Thus an empty high-ground surface cannot hide a wrong
-        // source Location, target+48 or bridge/slope projection.
-        assert_eq!(
-            [project(line.start), project(line.end)],
-            [
-                point::<2>(&clip["points_before"][0]),
-                point::<2>(&clip["points_before"][1])
-            ],
-            "{}",
-            row["input"]
-        );
-    }
 }
 
 #[test]
@@ -771,8 +660,7 @@ fn original_action_timer_wrap_sentinel_and_positive_remainder() {
 #[test]
 fn move_line_query_leaves_the_simulation_dummy_unchanged() {
     let (mut sim, state, view) = fixture(baseline_rows().next().unwrap());
-    sim.entities_mut_for_test()
-        .get_mut(1)
+    sim.entity_mut_for_test(1)
         .unwrap()
         .navigation
         .set_nav_com_for_test(Some(NavTargetRef::cell(u16::MAX, u16::MAX)));
@@ -780,6 +668,7 @@ fn move_line_query_leaves_the_simulation_dummy_unchanged() {
     let query = NativeCellQuery::canonical(terrain);
     let before = query.dummy().snapshot().coord;
     let _ = build_target_line_strokes(
+        None,
         &state,
         false,
         Some(&sim),

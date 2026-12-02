@@ -1,8 +1,11 @@
 use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::destroy_anim_with_context;
 use crate::sim::combat::TerrainDamageEvent;
 use crate::sim::combat::combat_aoe::AreaDamageReceiver;
+use crate::sim::terrain_fire::ares_spread_forest_fire;
+use crate::sim::terrain_fire::terrain_catch_fire;
 use crate::sim::terrain_object::TerrainObjectState;
 use crate::sim::world::Simulation;
 
@@ -76,7 +79,7 @@ fn ares_a_sparky_hit_sets_a_flammable_tree_alight_until_its_fire_anim_ends() {
             &rules,
             None,
             &[hit(700, (5, 5)), hit(701, (8, 8))],
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         assert_eq!(sim.terrain_objects.get(700).unwrap().health(), 90);
         assert!(
@@ -101,7 +104,33 @@ fn ares_a_sparky_hit_sets_a_flammable_tree_alight_until_its_fire_anim_ends() {
         );
         assert!(sim.substrate.anims.owned_by_terrain(701).is_empty());
 
-        sim.destroy_anim_with_context(fires[0], &rules);
+        destroy_anim_with_context(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            fires[0],
+            &rules,
+        );
         assert!(
             !on_fire(&sim, 700),
             "the last fire anim's detach ends the fire"
@@ -123,14 +152,80 @@ fn ares_a_burning_tree_spreads_to_its_flammable_neighbours() {
     plant(&mut sim, 701, "TREE01", (6, 5));
     plant(&mut sim, 702, "TIBTRE01", (5, 6));
     plant(&mut sim, 703, "TREE01", (7, 5));
-    assert!(sim.terrain_catch_fire(700, &rules));
+    assert!(terrain_catch_fire(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        700,
+        &rules
+    ));
     assert!(
-        !sim.terrain_catch_fire(700, &rules),
+        !terrain_catch_fire(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            700,
+            &rules
+        ),
         "a burning tree refuses"
     );
     let mut visits = 0;
     while !on_fire(&sim, 701) && visits < 10_000 {
-        sim.ares_spread_forest_fire(700, &rules);
+        ares_spread_forest_fire(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            700,
+            &rules,
+        );
         visits += 1;
     }
     assert!(on_fire(&sim, 701), "the east neighbour catches fire");

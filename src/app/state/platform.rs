@@ -1,34 +1,19 @@
 //! Process-local platform lifecycle and frame-pacing state.
 
-use std::sync::Arc;
-
 use winit::dpi::PhysicalSize;
-use winit::window::{UserAttentionType, Window};
+use winit::window::UserAttentionType;
+
+use super::PlatformWindow;
 
 use crate::app::frontend::startup_options::ScreenSize;
 use crate::app::match_runtime::frame_pacer::LocalFramePacer;
-use crate::ui::game_screen::GameScreen;
-
-/// Loading uses tactical dimensions only for pending match-resource setup;
-/// its own artwork uses the window directly. Frontend layout and hit testing
-/// must never inherit the match zoom's source size.
-pub(super) fn render_dimensions(
-    screen: &GameScreen,
-    window: (u32, u32),
-    tactical_source: Option<(u32, u32)>,
-) -> (u32, u32) {
-    match screen {
-        GameScreen::MainMenu | GameScreen::MissionResult { .. } => window,
-        GameScreen::Loading | GameScreen::InGame => tactical_source.unwrap_or(window),
-    }
-}
 
 /// Window lifecycle and wall-clock pacing owned by the platform layer.
 ///
 /// This state is process-local: it is never serialized, hashed, or read by the
 /// deterministic simulation.
 pub(crate) struct PlatformState {
-    pub(crate) window: Arc<Window>,
+    pub(crate) window: PlatformWindow,
     /// Whether the OS cursor is clipped to the window rectangle
     /// edge-scroll lock), so it cannot leave the game while the player scrolls
     /// the map. Off until startup copies the player's saved `LockCursor`
@@ -42,7 +27,7 @@ pub(crate) struct PlatformState {
     /// elsewhere. winit 0.30.12 refuses Confined on macOS and pure Wayland, so
     /// there the pointer stays free while `cursor_confined` is on. Only
     /// `input::cursor`'s confinement calls write it. Presentation-only.
-    pub(crate) pointer_held: std::cell::Cell<bool>,
+    pub(crate) pointer_held: bool,
     /// Whether the OS pointer is inside the window's client area, from winit's
     /// enter/leave edges. Outside it the system owns the pointer — the title bar
     /// and resize border need the system arrow, which `DefWindowProc` installs
@@ -69,6 +54,11 @@ pub(crate) struct PlatformState {
     pub(crate) held_modifier_keys: crate::app::input::hotkeys::HeldModifierKeys,
     /// The input method's state for the chat edits (`app::input::ime`).
     pub(crate) ime: crate::app::input::ime::ImeState,
+    /// Whether the shell shows the LAN chat's send key and the narrower chat
+    /// edit beside it. On everywhere by default: a desktop player can also
+    /// send with the key, and the LAN room's layout already asks for it. A
+    /// platform layer may turn it off, or tune it to its input devices.
+    pub(crate) touch_send: bool,
     /// Whether this application currently owns the foreground.
     ///
     /// gamemd tracks the same edge-triggered byte from `WM_ACTIVATEAPP` and
@@ -79,6 +69,9 @@ pub(crate) struct PlatformState {
     /// freezes the match is `focus_freeze_active`; input admission and the
     /// `WM_ACTIVATEAPP` audio-output gate read this flag directly.
     pub(crate) window_active: bool,
+    /// Recheck X11 input focus while a keyboard grab masks real focus events.
+    #[cfg(target_os = "linux")]
+    pub(crate) x11_focus_recheck: Option<crate::util::time::Instant>,
     /// `[gameplay] pause_on_focus_loss`: whether a deactivated window freezes
     /// the match the way native does. Off, the match runs on in the background.
     pub(crate) pause_on_focus_loss: bool,
@@ -162,7 +155,7 @@ impl Default for CapturePresentation {
 
 impl PlatformState {
     pub(crate) fn new(
-        window: Arc<Window>,
+        window: PlatformWindow,
         game_config: Option<crate::util::config::GameConfig>,
         capture_client_size: Option<PhysicalSize<u32>>,
         launch_window_size: ScreenSize,
@@ -173,14 +166,17 @@ impl PlatformState {
         Self {
             window,
             cursor_confined: false,
-            pointer_held: std::cell::Cell::new(false),
+            pointer_held: false,
             pointer_in_client: true,
             os_cursor_visible: None,
             hardware_cursor: Default::default(),
             live_modifiers: winit::keyboard::ModifiersState::empty(),
             held_modifier_keys: Default::default(),
             ime: Default::default(),
+            touch_send: true,
             window_active: true,
+            #[cfg(target_os = "linux")]
+            x11_focus_recheck: None,
             pause_on_focus_loss,
             window_hidden: false,
             attention_requested: false,
@@ -196,14 +192,16 @@ impl PlatformState {
         }
     }
 
-    /// True while the window is deactivated and `pause_on_focus_loss` is
-    /// configured; [`super::AppState::focus_freeze_active`] adds the session
-    /// gate and is the single gate for the simulation and the message clock.
-    /// The audio stop is deliberately not part of it: gamemd gates its primary
-    /// output on the activation edge itself, so that gate follows
-    /// [`Self::window_active`] alone.
-    pub(crate) fn focus_freeze_configured(&self) -> bool {
-        self.pause_on_focus_loss && !self.window_active
+    pub(crate) fn movie_activity(
+        &self,
+        session: Option<crate::app::match_runtime::session::SessionMode>,
+    ) -> crate::app::movie_playback::MovieActivity {
+        crate::app::movie_playback::MovieActivity::for_window(
+            self.window_active,
+            self.window_hidden,
+            self.pause_on_focus_loss,
+            session,
+        )
     }
 
     /// Whether the game owns the pointer and draws mouse.shp for it: the
@@ -213,6 +211,28 @@ impl PlatformState {
     /// cursor. Presentation-only.
     pub(crate) fn owns_pointer(&self) -> bool {
         self.pointer_in_client && self.window_active
+    }
+
+    /// Whether the OS pointer is held in the client area of the active
+    /// window, so a zoomed match clamps each movement to the frame
+    /// (`MatchInputState::set_cursor_from_window`).
+    pub(crate) fn confines_pointer(&self) -> bool {
+        self.pointer_held && self.window_active
+    }
+
+    /// A capture's own presentation choices, which stand in for the Options
+    /// ones; `None` outside captures.
+    pub(crate) fn capture_choices(&self) -> Option<&CapturePresentation> {
+        self.capture_client_size
+            .is_some()
+            .then_some(&self.capture_presentation)
+    }
+
+    /// Client presentation preference; the simulation never reads this option.
+    pub(crate) fn translucent_fog_enabled(&self) -> bool {
+        self.game_config
+            .as_ref()
+            .is_some_and(|config| config.graphics.translucent_fog)
     }
     /// VERA's own (gamemd never flashes its window): while another
     /// application is in front, flash the taskbar button (Windows), bounce

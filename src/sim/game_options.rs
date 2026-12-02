@@ -43,7 +43,7 @@ pub const fn clamp_game_speed(speed: i32) -> u8 {
 ///
 /// Set once at game start except for the synchronized offline game-speed
 /// transition admitted by [`GameOptions::apply_in_game_speed`].
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct GameOptions {
     // --- Runtime-checked by gameplay systems ---
     /// Defeat when all buildings lost (vs all objects lost). Rules+0x14B6.
@@ -81,6 +81,12 @@ pub struct GameOptions {
     pub multi_engineer: bool,
     /// Harvesters immune to enemy fire. Rules+0x14B3.
     pub harvester_truce: bool,
+    /// VERA's No Harvester Auto-Attack, an option gamemd never had
+    /// (`docs/no-harvester-auto-attack.md`): no automatic target pick takes a
+    /// harvester, yet harvesters still take damage. The match reads it through
+    /// [`ScenarioSession::no_harvester_auto_attack`](crate::sim::scenario_session::ScenarioSession::no_harvester_auto_attack).
+    #[serde(default)]
+    pub no_harvester_auto_attack: bool,
     /// Alliances can be changed mid-game. Rules+0x14BB (YR addition). VERA's
     /// room sets it per match with its In-game Allying checkbox.
     pub ally_change_allowed: bool,
@@ -121,6 +127,7 @@ impl Default for GameOptions {
             tiberium_grows: true,
             multi_engineer: false,
             harvester_truce: false,
+            no_harvester_auto_attack: false,
             ally_change_allowed: true,
             bans: RoomBans::default(),
             starting_credits: 10000,
@@ -186,6 +193,23 @@ impl RoomBans {
 }
 
 impl GameOptions {
+    /// Full_Init686BA2 clears FogOfWar before Read_SpecialFlags6B8E69..6B8E89
+    /// reads the map key. A multiplayer launch installs its option instead
+    /// (0x00686BE3..0x00686C0E).
+    pub(super) fn install_campaign_startup(
+        &mut self,
+        launch_options: Option<&Self>,
+        authored_fog_of_war: Option<bool>,
+    ) {
+        if let Some(launch_options) = launch_options {
+            *self = launch_options.clone();
+        } else {
+            // Main_Tick55D767..55D796 uses two 16-ms buckets for a campaign.
+            self.game_speed = 2;
+        }
+        self.fog_of_war = authored_fog_of_war.unwrap_or(false);
+    }
+
     /// Apply one offline in-game Options speed transition.
     ///
     /// `OptionsClass::ApplyFromInGameDialog @ 0x004E1DE0` maps the 0..=6
@@ -214,7 +238,7 @@ impl GameOptions {
     /// `(value << 3) / (speed + 1)` (`0x005FB2FC..0x005FB301`, signed IDIV).
     ///
     /// For native presets the pacer admits one sim tick per `stored_speed * 16 ms` bucket
-    /// (`app::types::tps_for_game_speed`), the same clock native's
+    /// (`app::match_runtime::frame_pacer`), the same clock native's
     /// `FrameTimer` runs on, so dividing a frame count by `speed + 1` here
     /// reproduces native wall-clock cadence at every stored index.
     pub fn speed_normalize(&self, value: i32) -> i32 {

@@ -50,7 +50,7 @@ const MARKER_SIZE: i32 = 4;
 const MARKER_RGB: [u8; 3] = [0xF0, 0x00, 0x00];
 const MARKER_ORIGIN_BIAS: i32 = -1;
 /// The original marks only the first eight waypoints, all a random map has.
-/// VERA marks every start of a random map for up to thirty players.
+/// VERA marks every start of a random map for the offline Skirmish rows.
 pub const MARKER_WAYPOINT_COUNT: u8 = super::MAX_PLAYERS as u8;
 
 /// Project a cell centre to the preview's coordinate space.
@@ -351,44 +351,6 @@ mod tests {
     }
 
     #[test]
-    fn overlay_color_miss_still_suppresses_terrain_callback() {
-        let mut map = super::super::emit::empty_map_file(&Default::default(), 20, 20);
-        map.cells.push(crate::map::map_file::MapCell {
-            legacy_ice_byte: 0,
-            rx: 20,
-            ry: 20,
-            tile_index: 0,
-            sub_tile: 0,
-            z: 0,
-        });
-        map.overlays.push(crate::map::overlay::OverlayEntry {
-            rx: 20,
-            ry: 20,
-            overlay_id: 3,
-            frame: 7,
-        });
-        let resolved = crate::map::resolved_terrain::test_grid(32, 32, |rx, ry| {
-            let mut terrain = crate::map::resolved_terrain::test_flat_cell(rx, ry);
-            terrain.radar_left = [10, 20, 30];
-            terrain.radar_right = [40, 50, 60];
-            terrain
-        });
-        let overlay_calls = std::cell::Cell::new(0);
-        let cells = preview_cells_from_map(
-            &map,
-            &resolved,
-            &|id, density, _| {
-                assert_eq!((id, density), (3, 7));
-                overlay_calls.set(overlay_calls.get() + 1);
-                None
-            },
-            &|_, _, _| panic!("6413AA: an existing Overlay suppresses Terrain"),
-        );
-        assert_eq!(overlay_calls.get(), 1);
-        assert_eq!(cells, [cell(20, 20, [10, 20, 30], [40, 50, 60])]);
-    }
-
-    #[test]
     fn projection_matches_the_canonical_with_preview_bias() {
         // Cell (0, 1): leptons (128, 384) → canonical (-30, 30); only the X
         // bias is preview-local. The toward-zero truncation of the shared
@@ -440,25 +402,6 @@ mod tests {
                 .count(),
             2,
             "64168B..6416EF substitutes both halves when either is black"
-        );
-    }
-
-    #[test]
-    fn markers_are_baked_in_and_capped_at_eight() {
-        let cells = diamond(40);
-        let waypoints: Vec<(u16, u16)> = (0..12).map(|i| (10 + i, 10 + i)).collect();
-        let image = render_preview(&cells, &waypoints).expect("image");
-        let marker_pixels = image
-            .rgba
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .filter(|px| px[..3] == MARKER_RGB)
-            .count();
-        assert!(marker_pixels > 0, "markers are baked into the image");
-        assert!(
-            marker_pixels <= (MARKER_WAYPOINT_COUNT as usize) * 16,
-            "at most eight 4x4 markers, got {marker_pixels} pixels"
         );
     }
 

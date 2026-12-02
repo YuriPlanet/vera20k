@@ -7,8 +7,10 @@ use super::*;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::DriveCoord;
 use crate::sim::mission::MissionDispatchTimer;
+use crate::sim::mission::authority::mission_ready_to_commence;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::radio::{self, RadioPayload, RadioResponse};
+use crate::sim::world::house_is_human_player;
 
 const CELL: (u16, u16) = (12, 12);
 
@@ -71,7 +73,7 @@ fn send(sim: &mut Simulation, rules: &RuleSet, from: u64, to: u64, message: Radi
             message,
             RadioPayload::default(),
             rules,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         ),
         RadioResponse::Roger
     );
@@ -83,7 +85,7 @@ fn arrive(sim: &mut Simulation, rules: &RuleSet, id: u64) {
         PerCellReason::Arrival,
         rules,
         None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
     .unwrap();
 }
@@ -133,7 +135,7 @@ fn a_tethered_arrival_that_fills_its_cell_scatters_the_men_there() {
         arrive(&mut sim, &rules, arriver);
 
         let arriver_entity = sim.substrate.entities.get(arriver).unwrap();
-        assert_eq!(arriver_entity.tether.partner(), None, "{case}");
+        assert_eq!(arriver_entity.seldom.tether.partner(), None, "{case}");
         assert_eq!(
             arriver_entity.navigation.nav_com(),
             Some(NavTargetRef::cell(CELL.0, CELL.1)),
@@ -183,7 +185,7 @@ fn a_computer_owned_tethered_arrival_plays_the_second_comment() {
         .register(crate::sim::house_state::HouseState::new(
             owner, 0, None, false, 0, 10,
         ));
-    assert!(!sim.house_is_human_player(owner));
+    assert!(!house_is_human_player(&sim.session, &sim.houses, owner));
     let barracks = sim
         .spawn_object("GAPILE", "Russians", 4, 4, 0, &rules)
         .unwrap();
@@ -201,7 +203,7 @@ fn a_computer_owned_tethered_arrival_plays_the_second_comment() {
         .sound_events
         .iter()
         .filter_map(|event| match event {
-            SimSoundEvent::VocAt { sound_id, .. } => Some(sound_id.as_str()),
+            SimSoundEvent::VocAt { sound_id, .. } => Some(sound_id.name_in(&rules)),
             _ => None,
         })
         .collect();
@@ -251,7 +253,16 @@ fn an_idle_arrival_guards_and_a_queued_mission_commences_at_once() {
             _ => {}
         }
         if case == "sticky" {
-            assert!(!sim.mission_ready_to_commence(man, &rules));
+            assert!(!mission_ready_to_commence(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                man,
+                &rules
+            ));
         }
 
         arrive(&mut sim, &rules, man);
@@ -289,7 +300,7 @@ fn a_capturer_with_no_destination_idles_and_scatters_off_a_building() {
                 0,
                 0,
                 &rules,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             )
             .unwrap();
         sim.substrate

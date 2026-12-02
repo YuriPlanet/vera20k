@@ -10,6 +10,7 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::world::Simulation;
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_healing_infantry_ctrl_cell_guards_the_clicked_post() {
     let patch = IniFile::from_str("[E1]\nPrimary=RepairBullet\n");
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
@@ -40,13 +41,14 @@ fn retail_healing_infantry_ctrl_cell_guards_the_clicked_post() {
         selected: &selected,
         modifier: OrderModifier::ForceFire,
         force_move_key: false,
+        force_fire_key: true,
         order_mode: OrderMode::AttackMove,
         planning: false,
         mouse_over: true,
         full_visibility: true,
     };
     let before = sim.state_hash();
-    let feedback = query.selection_action((5, 6), None);
+    let feedback = query.selection_action((5, 6), None).0;
     let click = attack_branch_orders(
         &sim,
         &rules,

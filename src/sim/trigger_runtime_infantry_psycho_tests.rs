@@ -3,8 +3,11 @@
 use super::*;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::intern::InternedId;
+use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
+use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn attack_friendlies_uses_native_boolean_defaults_layers_and_retail_inputs() {
     use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
     let mut layers = RulesLayerStack::new(IniFile::from_str(
@@ -47,7 +50,12 @@ fn attack_friendlies_uses_native_boolean_defaults_layers_and_retail_inputs() {
 fn unmatched_go_berzerk_does_not_abort_the_following_trigger_action() {
     let (mut sim, rules, registry, houses) = fixture(false);
     sim.session.set_binary_frame_for_test(8);
-    sim.raise_house_tags(houses[1], &rules, Some(&registry), FrameEffects::default());
+    sim.raise_house_tags(
+        houses[1],
+        &rules,
+        Some(&registry),
+        &mut FrameEffects::default(),
+    );
     assert!(sim.trigger_runtime.globals_set.contains(&7));
 }
 
@@ -108,7 +116,7 @@ fn run(
         &mut Vec::new(),
         rules,
         Some(registry),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
 }
 
@@ -156,7 +164,10 @@ fn go_berzerk_admission_uses_live_trigger_identity_and_the_infantry_array() {
             15,
         );
         if variant != "untagged" {
-            sim.attach_object_trigger_tag(
+            attach_object_trigger_tag(
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.trigger_runtime,
                 actor,
                 Some(if variant == "wrong_tag" {
                     "OTHERTAG"
@@ -170,7 +181,12 @@ fn go_berzerk_admission_uses_live_trigger_identity_and_the_infantry_array() {
             .definitions
             .tag_type("CONTROLTAG")
             .unwrap();
-        let tag = sim.shared_trigger_tag(control);
+        let tag = shared_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            control,
+        );
         let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
         let entity = sim.substrate.entities.get_mut(actor).unwrap();
         match variant {
@@ -229,14 +245,31 @@ fn go_berzerk_admission_uses_live_trigger_identity_and_the_infantry_array() {
 fn ordered_go_berzerk_survives_snapshot_tag_removal_and_reconstruction_starts_clear() {
     let (mut sim, rules, registry, houses) = fixture(false);
     let actor = spawn(&mut sim, &rules, "SHOOTER", "House0", 15);
-    sim.attach_object_trigger_tag(actor, Some("CONTROLTAG"));
+    attach_object_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        actor,
+        Some("CONTROLTAG"),
+    );
     let before = rng(&sim);
     sim.session.set_binary_frame_for_test(8);
-    sim.raise_house_tags(houses[1], &rules, Some(&registry), FrameEffects::default());
+    sim.raise_house_tags(
+        houses[1],
+        &rules,
+        Some(&registry),
+        &mut FrameEffects::default(),
+    );
     assert!(psycho(&sim, actor));
     assert!(sim.trigger_runtime.globals_set.contains(&7));
     assert_eq!(rng(&sim), before);
-    sim.attach_object_trigger_tag(actor, None);
+    attach_object_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        actor,
+        None,
+    );
     let saved = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "Psycho", 0);
     let mut loaded = crate::sim::snapshot::GameSnapshot::load(&saved)
         .unwrap()
@@ -252,18 +285,21 @@ fn ordered_go_berzerk_survives_snapshot_tag_removal_and_reconstruction_starts_cl
             .is_active()
     );
     loaded.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
-    loaded.reconstruct_cellclass_dummy_for_map_resize();
+    reconstruct_cellclass_dummy_for_map_resize(
+        &mut loaded.substrate.raw_cell_occupation,
+        &mut loaded.substrate.base_reservations,
+        loaded.map.resolved_terrain.as_ref(),
+        &loaded.map.shared_cell_dummy,
+        &mut loaded.trigger_runtime,
+    );
     loaded.restore_after_snapshot_load().unwrap();
     loaded.rebuild_caches_after_load(
-        sim.resolved_terrain.as_ref().unwrap().clone(),
+        sim.map.resolved_terrain.as_ref().unwrap().clone(),
         crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
         &rules,
     );
     loaded.resolve_type_handles(&rules);
-    loaded.uninit_with_context(
-        actor,
-        crate::sim::world::UninitContext::new(&rules, Some(&registry)),
-    );
+    loaded.uninit_with_context(actor, crate::sim::world::UninitContext::new(&rules));
     loaded.flush_pending_delete();
     let fresh = spawn(&mut loaded, &rules, "SHOOTER", "House0", 18);
     assert!(!psycho(&loaded, fresh));
@@ -316,13 +352,24 @@ fn psycho_stops_the_cell_on_an_ally_while_hunt_still_sees_the_enemy_behind_it() 
         .object()
     };
     assert_eq!(scan(&sim, ScanMission::Guard), Some(enemy));
-    sim.attach_object_trigger_tag(actor, Some("CONTROLTAG"));
+    attach_object_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        actor,
+        Some("CONTROLTAG"),
+    );
     let typ = sim
         .trigger_runtime
         .definitions
         .tag_type("CONTROLTAG")
         .unwrap();
-    let tag = sim.shared_trigger_tag(typ);
+    let tag = shared_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        typ,
+    );
     let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
     assert!(run(&mut sim, &rules, &registry, Some(live)));
     assert_eq!(

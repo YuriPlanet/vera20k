@@ -12,10 +12,9 @@ fn frame(sim: &mut Simulation, rules: &RuleSet) -> SimFrameOutput {
     sim.advance_app_frame(
         &due,
         rules,
-        None,
         67,
         TickLane::Ordinary,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
     .expect("ordinary authoritative frame")
 }
@@ -349,6 +348,7 @@ fn retail_supers_recheck_live_admission_after_power_loss_and_recovery() {
 /// Retail root plus authored mode/map reads; readiness is supplied at the
 /// client boundary. This covers Nuke/None selection, not all Action cursors.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn authored_stock_action_case_and_unknown_layer_drive_cursor_and_press() {
     use crate::app::types::CursorId;
     use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};

@@ -62,22 +62,25 @@ fn retail_war_factories_read_their_unload_art() {
 /// footprint) in its radio slot 0, unloading once `unload` is queued and a
 /// frame has run.
 fn unloading_factory(rules: &RuleSet, product: &str, unload: bool) -> (Simulation, u64) {
+    unloading_factory_of(rules, "GAWEAP", product, unload)
+}
+
+fn unloading_factory_of(
+    rules: &RuleSet,
+    factory_type: &str,
+    product: &str,
+    unload: bool,
+) -> (Simulation, u64) {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 60);
     sim.intern_rule_type_ids(rules);
     sim.resolve_type_handles(rules);
     let factory = sim
-        .spawn_object("GAWEAP", "Americans", 10, 10, 0, rules)
+        .spawn_object(factory_type, "Americans", 10, 10, 0, rules)
         .expect("factory");
     let product = sim
         .spawn_object(product, "Americans", 20, 20, 64, rules)
         .expect("product");
-    crate::sim::production::mark_war_factory_spawn_contact(
-        &mut sim,
-        rules,
-        factory,
-        product,
-        crate::sim::world::FrameEffects::default(),
-    );
+    sim.mark_war_factory_spawn_contact_for_test(rules, factory, product);
     if unload {
         sim.queue_order_mission(factory, MissionType::Unload, rules);
         sim.advance_tick(&[], Some(rules), None, None, 67);
@@ -86,10 +89,19 @@ fn unloading_factory(rules: &RuleSet, product: &str, unload: bool) -> (Simulatio
 }
 
 fn selected_art(sim: &Simulation, rules: &RuleSet, factory: u64) -> Option<[Option<String>; 2]> {
-    let object = rules.object("GAWEAP").unwrap();
+    selected_art_of(sim, rules, factory, "GAWEAP")
+}
+
+fn selected_art_of(
+    sim: &Simulation,
+    rules: &RuleSet,
+    factory: u64,
+    factory_type: &str,
+) -> Option<[Option<String>; 2]> {
+    let object = rules.object(factory_type).unwrap();
     let art = rules
         .art()
-        .resolve_metadata_entry("GAWEAP", &object.image)
+        .resolve_metadata_entry(factory_type, &object.image)
         .unwrap();
     factory_unload_art(
         sim,
@@ -131,6 +143,36 @@ fn an_unloading_factory_selects_its_door_or_roof_art() {
     );
 }
 
+#[test]
+#[ignore = "slow; CI runs it"]
+fn disk_unload_keeps_roof_art_after_contact_release() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &retail.rules;
+    assert!(rules.object("DISK").unwrap().balloon_hover);
+    let (mut sim, factory) = unloading_factory_of(rules, "YAWEAP", "DISK", false);
+    sim.queue_order_mission(factory, MissionType::Unload, rules);
+    let roof = Some([Some("YAWEAP_3 -40".into()), Some("YAWEAP_4".into())]);
+    let mut released = false;
+
+    for frame in 0..300 {
+        sim.advance_tick(&[], Some(rules), None, None, 67);
+        let entity = sim.entities().get(factory).unwrap();
+        if entity.mission.effective().known() != Some(MissionType::Unload) {
+            break;
+        }
+        released |= entity.seldom.radio_contacts.slot(0).is_none();
+        assert_eq!(
+            selected_art_of(&sim, rules, factory, "YAWEAP"),
+            roof,
+            "DISK frame {frame}"
+        );
+    }
+
+    assert!(released, "the DISK must release its factory contact");
+}
+
 fn entry(page: u8) -> ShpSpriteEntry {
     ShpSpriteEntry {
         uv_origin: [0.0; 2],
@@ -169,8 +211,7 @@ fn the_under_door_draws_its_damage_frame_and_shadow_after_the_bib() {
     let object = rules.object("GAWEAP").unwrap();
     for (health, frame) in [(object.strength, 0), (object.strength / 2, 1)] {
         let (mut sim, factory) = unloading_factory(rules, "MTNK", true);
-        sim.entities_mut_for_test()
-            .get_mut(factory)
+        sim.entity_mut_for_test(factory)
             .unwrap()
             .health
             .set_for_test(health);
@@ -248,8 +289,7 @@ fn a_damaged_factory_draws_its_damaged_bib_and_its_shadow() {
     atlas.set_object_shp_frame_count_for_test("GAWEAPBB", 4);
     for (health, frame) in [(object.strength, 0), (object.strength / 2, 1)] {
         let (mut sim, factory) = unloading_factory(rules, "MTNK", false);
-        sim.entities_mut_for_test()
-            .get_mut(factory)
+        sim.entity_mut_for_test(factory)
             .unwrap()
             .health
             .set_for_test(health);
@@ -268,7 +308,6 @@ fn a_damaged_factory_draws_its_damaged_bib_and_its_shadow() {
             Some(art),
             BibDraw {
                 entity: &ObjectRecord::of_test_sim(&sim, rules, factory),
-                cells: None,
                 decision: DrawDecision {
                     visible: true,
                     state: DrawState::default(),
@@ -315,7 +354,7 @@ fn a_damaged_factory_draws_its_damaged_bib_and_its_shadow() {
 /// factory in another mission does neither.
 #[test]
 fn an_unloading_factory_takes_over_its_products_draw() {
-    use crate::app::presentation::render::draw_plan_lowering::PlannedObjectInstance;
+    use crate::app::presentation::render::draw_plan_lowering::PlannedObjects;
     use crate::render::tactical_draw_plan::{
         BlitPolicy, ObjectDraw, SpriteEncoding, TacticalLayer,
     };
@@ -329,6 +368,7 @@ fn an_unloading_factory_takes_over_its_products_draw() {
             .entities()
             .get(factory)
             .unwrap()
+            .seldom
             .radio_contacts
             .slot(0)
             .expect("the product stays in contact");
@@ -338,12 +378,12 @@ fn an_unloading_factory_takes_over_its_products_draw() {
             display_order: 0,
             policy: BlitPolicy::z_read(SpriteEncoding::Voxel),
         };
-        let mut planned = vec![
-            PlannedObjectInstance::building(parent(factory), Vec::new()),
-            PlannedObjectInstance::object(parent(product), Vec::new()),
-        ];
+        let mut planned = PlannedObjects::default();
+        planned.building(parent(factory), []);
+        planned.object(parent(product), []);
         let frame = crate::app::presentation::frame::PresentationFrame::of_test(&sim, rules);
         crate::app::presentation::instances::assign_tether_redraws(&frame, &mut planned);
+        let planned = planned.into_owned();
         let expected: Vec<u64> = if unload { vec![product] } else { Vec::new() };
         assert_eq!(planned[0].tether_redraws, expected, "unload {unload}");
         assert_eq!(planned[1].drawn_by_tether, unload, "unload {unload}");

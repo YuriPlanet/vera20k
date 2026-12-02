@@ -23,11 +23,36 @@
 //! [`super::ai_head_latch_clear`]), so the latch Approach sets holds through
 //! Overfly.
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::NavTargetRef;
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
+use crate::sim::vision::RevealViewers;
+use crate::sim::world::CallFollowUp;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::DiscoveryFollowUps;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::aircraft_edge_cell;
+use crate::sim::world::aircraft_house_waypoint_edge;
 use crate::sim::world::edge_cell::Edge;
+use crate::sim::world::refresh_object_sight;
+use crate::sim::world::refresh_object_sight_border;
 use crate::sim::world::{SimSoundEvent, Simulation, UninitContext};
 
 /// The distance at which Approach turns to Overfly (`0x00415700 CMP
@@ -55,35 +80,82 @@ pub(super) fn approach(
     sim: &mut Simulation,
     id: u64,
     rules: &RuleSet,
-    frame_effects: FrameEffects<'_>,
+    frame_effects: &mut FrameEffects<'_>,
 ) -> i32 {
     let frames = rules.general.spy_plane_camera_frames;
     let Some(entity) = sim.substrate.entities.get(id) else {
         return frames;
     };
     let target = entity.attack_target.target();
-    let distance = super::target_distance(sim, id, target);
-    let range = weapon(sim, id, rules).map(|(range, _)| range);
+    let distance = super::target_distance(
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        &sim.projectiles,
+        sim.map.resolved_terrain.as_ref(),
+        id,
+        target,
+    );
+    let range = weapon(&sim.substrate.entities, &sim.interner, id, rules).map(|(range, _)| range);
     match target {
         None => {
             sim.assign_aircraft_destination(id, None, rules, frame_effects);
-            super::queue_mission(&mut sim.substrate, id, MissionType::Retreat);
+            crate::sim::mission::authority::queue_mission(
+                &mut sim.substrate.entities,
+                id,
+                MissionType::Retreat,
+            );
         }
-        Some(target) if super::nav_com_absent(sim, id) => {
+        Some(target) if super::nav_com_absent(&sim.substrate.entities, id) => {
             sim.assign_aircraft_destination(id, Some(target.into()), rules, frame_effects);
         }
         Some(_) => {
             if range.is_some_and(|range| distance <= range) {
-                snapshot(sim, id, rules, true, frame_effects);
+                snapshot(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &mut sim.substrate.entities,
+                    &mut sim.substrate.discovery_follow_ups,
+                    &sim.interner,
+                    &sim.session,
+                    &mut sim.fog,
+                    &sim.house_alliances,
+                    &mut sim.sound_events,
+                    &mut sim.houses,
+                    &sim.reveal_viewers,
+                    &sim.map.path_grid,
+                    &sim.map.resolved_terrain,
+                    &mut sim.dirty_cells,
+                    &mut sim.power_states,
+                    &sim.trigger_runtime,
+                    id,
+                    rules,
+                    true,
+                    frame_effects,
+                );
             }
         }
     }
     if distance <= OVERFLY_DISTANCE {
-        super::queue_mission(&mut sim.substrate, id, MissionType::SpyplaneOverfly);
+        crate::sim::mission::authority::queue_mission(
+            &mut sim.substrate.entities,
+            id,
+            MissionType::SpyplaneOverfly,
+        );
         if let Some(entity) = sim.substrate.entities.get_mut(id) {
             entity.mission_leaf.set_aircraft_action_latch(true);
         }
-        head_for_opposite_edge(sim, id, rules, frame_effects);
+        head_for_opposite_edge(
+            sim.playfield_bounds(),
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &mut sim.scenario_rng,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            id,
+        );
+        sim.apply_call_follow_ups(rules, frame_effects);
     }
     frames
 }
@@ -93,21 +165,80 @@ pub(super) fn approach(
 /// (`0x004157E3..0x00415854`); with no NavCom the opposite edge's cell, as
 /// in Approach (`0x00415859..0x004158C1`). Returns 3.
 pub(super) fn overfly(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    discovery_follow_ups: &mut DiscoveryFollowUps,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &ProjectileStore,
+    houses: &mut Houses,
+    reveal_viewers: &RevealViewers,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
     id: u64,
     rules: &RuleSet,
-    frame_effects: FrameEffects<'_>,
+    frame_effects: &mut FrameEffects<'_>,
 ) -> i32 {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some(entity) = entities.get(id) else {
         return OVERFLY_FRAMES;
     };
     let target = entity.attack_target.target();
-    let distance = super::target_distance(sim, id, target);
-    if weapon(sim, id, rules).is_some_and(|(range, _)| distance <= range) {
-        snapshot(sim, id, rules, false, frame_effects);
+    let distance = super::target_distance(
+        &*entities,
+        terrain_objects,
+        projectiles,
+        resolved_terrain.as_ref(),
+        id,
+        target,
+    );
+    if weapon(&*entities, interner, id, rules).is_some_and(|(range, _)| distance <= range) {
+        snapshot(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            occupancy,
+            &mut *entities,
+            &mut *discovery_follow_ups,
+            interner,
+            session,
+            &mut *fog,
+            alliances,
+            &mut *sounds,
+            &mut *houses,
+            reveal_viewers,
+            path_grid_slot,
+            resolved_terrain,
+            &mut *dirty_cells,
+            &mut *power_states,
+            triggers,
+            id,
+            rules,
+            false,
+            frame_effects,
+        );
     }
-    if super::nav_com_absent(sim, id) {
-        head_for_opposite_edge(sim, id, rules, frame_effects);
+    if super::nav_com_absent(&*entities, id) {
+        head_for_opposite_edge(
+            playfield_bounds,
+            &*entities,
+            &mut *call_follow_ups,
+            &mut *rng,
+            &*houses,
+            resolved_terrain.as_ref(),
+            id,
+        );
     }
     OVERFLY_FRAMES
 }
@@ -115,13 +246,18 @@ pub(super) fn overfly(
 /// GetWeapon(0) (vt+0x3F8 = `0x0070E140`) at the plane's veterancy: its
 /// `Range=` in leptons (`+0xB4`) and `Damage=` (`+0xA4`). Native reads the
 /// weapon without a NULL test; no retail Spy Plane lacks one.
-fn weapon(sim: &Simulation, id: u64, rules: &RuleSet) -> Option<(i32, i32)> {
-    let plane = sim.substrate.entities.get(id)?;
-    let object = sim.interner.object_type(plane.type_ref(), rules)?;
-    let weapon =
+fn weapon(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<(i32, i32)> {
+    let plane = entities.get(id)?;
+    let object = interner.object_type(plane.type_ref(), rules)?;
+    let primary =
         crate::sim::combat::combat_weapon::primary_for_tier(object, plane.veterancy.rank())
-            .and_then(|weapon| rules.weapon(weapon))?;
-    Some((weapon.range_leptons, weapon.damage))
+            .and_then(|name| rules.weapon(name))?;
+    Some((primary.range_leptons, primary.damage))
 }
 
 /// The opposite edge (`HouseClass @ 0x0050DAC0`), a cell on it
@@ -129,14 +265,25 @@ fn weapon(sim: &Simulation, id: u64, rules: &RuleSet) -> Option<(i32, i32)> {
 /// empty cell (`0x00889E68`, both words zero), the destination
 /// (`MapClass::operator[] @ 0x005657A0`, vt+0x480(cell, 1)).
 fn head_for_opposite_edge(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    rng: &mut SimRng,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
-    rules: &RuleSet,
-    frame_effects: FrameEffects<'_>,
 ) {
-    let edge = Edge::opposite_edge(sim.aircraft_house_waypoint_edge(id));
-    if let Some((rx, ry)) = sim.aircraft_edge_cell(edge).filter(|&cell| cell != (0, 0)) {
-        sim.assign_aircraft_destination(id, Some(NavTargetRef::cell(rx, ry)), rules, frame_effects);
+    let edge = Edge::opposite_edge(aircraft_house_waypoint_edge(entities, houses, id));
+    if let Some((rx, ry)) = aircraft_edge_cell(playfield_bounds, &mut *rng, terrain, edge)
+        .filter(|&cell| cell != (0, 0))
+    {
+        // The setter is this turn's last act: left for the world caller
+        // ([`CallFollowUp::AircraftDestination`]), which makes it when its
+        // call returns.
+        call_follow_ups.push(CallFollowUp::AircraftDestination {
+            id,
+            target: Some(NavTargetRef::cell(rx, ry)),
+        });
     }
 }
 
@@ -153,25 +300,70 @@ fn head_for_opposite_edge(
 /// current Location, using the live cached sight radius + 3. It runs even
 /// when UpdateReveal refuses the map contribution, before Approach's sound.
 fn snapshot(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    discovery_follow_ups: &mut DiscoveryFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &mut Houses,
+    reveal_viewers: &RevealViewers,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
     id: u64,
     rules: &RuleSet,
     sound: bool,
-    frame_effects: FrameEffects<'_>,
+    frame_effects: &mut FrameEffects<'_>,
 ) {
-    let Some((_, damage)) = weapon(sim, id, rules) else {
+    let Some((_, damage)) = weapon(&*entities, interner, id, rules) else {
         return;
     };
-    sim.refresh_object_sight(id, rules, damage, frame_effects);
-    sim.refresh_object_sight_border(
+    refresh_object_sight(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        occupancy,
+        entities,
+        discovery_follow_ups,
+        interner,
+        session,
+        fog,
+        alliances,
+        houses,
+        reveal_viewers,
+        path_grid_slot,
+        resolved_terrain.as_ref(),
+        dirty_cells,
+        power_states,
+        triggers,
         id,
-        UninitContext::new(rules, None).with_effects(frame_effects),
+        rules,
+        damage,
+        frame_effects,
+    );
+    refresh_object_sight_border(
+        &*entities,
+        session,
+        &mut *fog,
+        &*houses,
+        reveal_viewers,
+        resolved_terrain,
+        id,
+        UninitContext::new(rules).with_effects(frame_effects),
     );
     if sound
-        && let Some(camera) = rules.general.spy_plane_camera.clone()
-        && let Some(plane) = sim.substrate.entities.get(id)
+        && let Some(camera) = rules.general.spy_plane_camera.as_deref()
+        && let Some(plane) = entities.get(id)
     {
-        let event = SimSoundEvent::voc_at(camera, &plane.position);
-        sim.sound_events.emit(event);
+        let event = SimSoundEvent::voc_at(rules.sound_name(camera), &plane.position);
+        sounds.emit(event);
     }
 }

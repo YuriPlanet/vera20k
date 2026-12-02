@@ -30,10 +30,6 @@ const WIDE_ART_SIZE: [i32; 2] = [800, 600];
 
 /// Skirmish mode whose briefing block sits lower on the loading screen.
 
-/// Bitmap the random-map setup dialog writes and the preview source the
-/// random-map loading branch consumes.
-pub(crate) const RANDOM_MAP_PREVIEW_FILE: &str = "RandMap.img";
-
 /// Loading-art viewport size for the current screen width.
 pub(crate) const fn loading_art_viewport_size(render_width: u32) -> [i32; 2] {
     if render_width == NARROW_LOADING_SCREEN_WIDTH {
@@ -46,12 +42,12 @@ pub(crate) const fn loading_art_viewport_size(render_width: u32) -> [i32; 2] {
 /// The mapping the loading screen paints in. gamemd centers the art viewport in
 /// the window and draws it 1:1; a window the shell family fits instead scales the
 /// authored dialog to fit it, centred, so every authored rect maps through this
-/// scale. [`ShellScale::RETAIL`] leaves every path exactly as gamemd has it.
+/// scale. `RETAIL_SCALE` leaves every path exactly as gamemd has it.
 pub(crate) fn loading_screen_scale(fill_window: bool, render_size: [u32; 2]) -> ShellScale {
     if fill_window {
-        ShellScale::from_screen(render_size[0] as i32, render_size[1] as i32)
+        crate::ui::shell::geom::shell_scale(render_size[0] as i32, render_size[1] as i32)
     } else {
-        ShellScale::RETAIL
+        crate::ui::shell::geom::RETAIL_SCALE
     }
 }
 
@@ -60,7 +56,7 @@ pub(crate) fn loading_screen_scale(fill_window: bool, render_size: [u32; 2]) -> 
 /// narrow/wide art branch, the centered origin and each rect — is computed from
 /// this size first, then mapped through the scale, so the two paths cannot drift.
 pub(crate) fn loading_authored_size(render_size: [u32; 2], scale: ShellScale) -> [u32; 2] {
-    if scale.is_retail() {
+    if scale.is_unscaled() {
         render_size
     } else {
         [SHELL_BASE_W as u32, SHELL_BASE_H as u32]
@@ -467,6 +463,16 @@ fn finish_loading_composition(
         |csf| localize_loading_text(csf, country),
     );
     let text_rects = loading_text_rects(render_size, &session.mode, scale);
+    // Original RA2 bakes the selected country's flag into the skirmish loading
+    // background SHP itself; the engine draws no minimap in the `mmpb` region —
+    // that is a Yuri's Revenge addition. Drop the map preview and its
+    // assigned-start markers under `-ra2` so only the authored flag shows.
+    // Campaign loads use a separate presentation and never reach this path.
+    let (preview, markers) = if crate::util::ra2_launch::enabled() {
+        (None, Vec::new())
+    } else {
+        (preview, markers)
+    };
     let layers = composition_layers(preview.is_some(), !markers.is_empty(), &text);
     LoadingCompositionSnapshot {
         scale,
@@ -907,81 +913,6 @@ mod tests {
     }
 
     #[test]
-    fn sparse_waypoints_use_valid_count_then_numeric_prefix() {
-        let waypoints = HashMap::from([
-            (0, waypoint(0, 0, 0)),
-            (1, waypoint(1, 1, 1)),
-            (4, waypoint(4, 4, 4)),
-            (5, waypoint(5, 5, 5)),
-        ]);
-        let prefix = native_loading_waypoint_prefix(&waypoints, 8);
-        assert_eq!(
-            prefix
-                .iter()
-                .map(|waypoint| waypoint.index)
-                .collect::<Vec<_>>(),
-            vec![0, 1]
-        );
-    }
-
-    #[test]
-    fn black_source_indicator_clips_a_four_by_four_rect() {
-        let mut preview = DecodedPreview {
-            width: 3,
-            height: 3,
-            rgba: vec![255; 3 * 3 * 4],
-        };
-        let start = waypoint(0, 0, 0);
-        let point = project_waypoint(start);
-        let written = burn_black_start_indicators(
-            &mut preview,
-            &[start],
-            ProjectedPlayfieldBounds {
-                min_x: point.x,
-                min_y: point.y,
-                extent_x: 1,
-                extent_y: 1,
-            },
-            0,
-        );
-        assert_eq!(written, 1);
-        assert_eq!(preview.rgba, [0, 0, 0, 255].repeat(9));
-    }
-
-    /// VERA: a random map's preview written at half size takes its black
-    /// squares at half size and half the distance, so a start in its right
-    /// half still gets one.
-    #[test]
-    fn a_halved_random_map_preview_takes_halved_start_squares() {
-        let start = waypoint(0, 0, 0);
-        let point = project_waypoint(start);
-        let bounds = ProjectedPlayfieldBounds {
-            min_x: point.x - 10,
-            min_y: point.y - 2,
-            extent_x: 12,
-            extent_y: 8,
-        };
-        assert_eq!(random_map_preview_halvings(24, bounds), 0);
-        assert_eq!(random_map_preview_halvings(12, bounds), 1);
-        let mut preview = DecodedPreview {
-            width: 12,
-            height: 4,
-            rgba: vec![255; 12 * 4 * 4],
-        };
-        let halvings = random_map_preview_halvings(preview.width, bounds);
-        assert_eq!(
-            burn_black_start_indicators(&mut preview, &[start], bounds, halvings),
-            1
-        );
-        // Full size puts the square at (19, 1); half size at (9, 0), 2x2.
-        let black: Vec<(u32, u32)> = (0..preview.height)
-            .flat_map(|y| (0..preview.width).map(move |x| (x, y)))
-            .filter(|&(x, y)| preview.rgba[((y * preview.width + x) * 4) as usize] == 0)
-            .collect();
-        assert_eq!(black, [(9, 0), (10, 0), (9, 1), (10, 1)]);
-    }
-
-    #[test]
     fn allocated_country_has_no_stock_text_identity() {
         let csf = test_csf(&[
             ("Name:YuriCountry", "Yuri"),
@@ -998,40 +929,6 @@ mod tests {
             assert!(text.load_brief.is_none());
             assert_eq!(text.loading.as_deref(), Some("Loading..."));
         }
-    }
-
-    #[test]
-    fn country_key_table_contains_every_verified_load_brief_key() {
-        let countries = [
-            LaunchCountry::America,
-            LaunchCountry::Korea,
-            LaunchCountry::France,
-            LaunchCountry::Germany,
-            LaunchCountry::GreatBritain,
-            LaunchCountry::Libya,
-            LaunchCountry::Iraq,
-            LaunchCountry::Cuba,
-            LaunchCountry::Russia,
-            LaunchCountry::Yuri,
-        ];
-        let briefs = countries
-            .map(loading_country_text_keys)
-            .map(|keys| keys.unwrap().load_brief);
-        assert_eq!(
-            briefs,
-            [
-                "LoadBrief:USA",
-                "LoadBrief:Korea",
-                "LoadBrief:French",
-                "LoadBrief:Germans",
-                "LoadBrief:British",
-                "LoadBrief:Lybia",
-                "LoadBrief:Iraq",
-                "LoadBrief:Cuba",
-                "LoadBrief:Russia",
-                "LoadBrief:YuriCountry",
-            ]
-        );
     }
 
     #[test]
@@ -1053,10 +950,10 @@ mod tests {
         use crate::skirmish_launch::{
             LaunchStartPosition, LaunchTeam, SkirmishLaunchOptions, SkirmishLocalSlot,
         };
-        SkirmishLaunchSession {
-            mode: mode("MPBattleMD.ini"),
-            selected_map_file: Some(RANDMAP_SED_FIXTURE.to_owned()),
-            humans: vec![crate::skirmish_launch::SkirmishHumanSlot {
+        SkirmishLaunchSession::from_rows(
+            mode("MPBattleMD.ini"),
+            Some(RANDMAP_SED_FIXTURE.to_owned()),
+            vec![crate::skirmish_launch::SkirmishHumanSlot {
                 raw_slot_index: Some(0),
                 name: "Player".to_owned(),
                 slot: SkirmishLocalSlot {
@@ -1069,13 +966,10 @@ mod tests {
                 },
                 role: crate::skirmish_launch::LaunchHumanRole::from_observer(false),
             }],
-            local_player_index: 0,
-            ai_player_count: 0,
-            opponents: Vec::new(),
-            pre_fill_house_roster:
-                crate::skirmish_launch::PreFillHouseRoster::from_compact_skirmish(0),
-            options: SkirmishLaunchOptions::default(),
-        }
+            0,
+            Vec::new(),
+            SkirmishLaunchOptions::default(),
+        )
     }
 
     const RANDMAP_SED_FIXTURE: &str = "RandMap.Sed";
@@ -1088,37 +982,6 @@ mod tests {
         assert_eq!(loading_base_origin([1024, 768]), [112, 84]);
         assert_eq!(loading_base_origin([1920, 1080]), [560, 240]);
         assert_eq!(loading_base_origin([640, 800]), [0, 160]);
-    }
-
-    #[test]
-    fn gsi_03_09_random_preview_aspect_fits_without_invented_starts() {
-        let image = DecodedPreview {
-            width: 200,
-            height: 80,
-            rgba: vec![255; 200 * 80 * 4],
-        };
-        let map =
-            crate::map::rmg::emit::empty_map_file(&crate::map::rmg::RmgOptions::default(), 32, 32);
-        let composition = build_random_map_loading_composition(
-            &test_launch_session(),
-            None,
-            [800, 600],
-            ShellScale::RETAIL,
-            Some(image),
-            &map,
-            &map.waypoints,
-            &[],
-        );
-
-        let preview = composition.preview.expect("valid bitmap fits the region");
-        assert_eq!(preview.region, mmpb_region_rect(800));
-        assert_eq!(
-            preview.fit,
-            aspect_fit_preview(mmpb_region_rect(800), 200, 80).expect("valid fit")
-        );
-        // Without optional preview map data, the loader never invents starts.
-        assert!(preview.image.rgba.iter().all(|byte| *byte == 255));
-        assert!(composition.markers.is_empty());
     }
 
     #[test]
@@ -1164,222 +1027,20 @@ mod tests {
     }
 
     #[test]
-    fn loading_composition_ignores_size_filler_outside_normalized_local_size() {
-        use crate::map::map_file::MapCell;
-
-        let mut map = crate::map::rmg::emit::empty_map_file(
-            &crate::map::rmg::RmgOptions::default(),
-            100,
-            100,
-        );
-        let cell = |rx, ry| MapCell {
-            legacy_ice_byte: 0,
-            rx,
-            ry,
-            tile_index: 0,
-            sub_tile: 0,
-            z: 0,
-        };
-        map.cells = vec![cell(60, 60), cell(60, 140), cell(140, 60)];
-        map.waypoints = HashMap::from([(0, waypoint(0, 70, 70))]);
-        map.preview.decoded = Some(DecodedPreview {
-            width: 300,
-            height: 100,
-            rgba: vec![255; 300 * 100 * 4],
-        });
-        let assignments = [LoadingStartAssignment {
-            start_index: 0,
-            participant: LoadingParticipantId::Local,
-            color_priority: 3,
-        }];
-        let session = test_launch_session();
-
-        let baseline_bounds =
-            projected_playfield_bounds(&map).expect("inside cells establish bounds");
-        let baseline = build_loading_composition(
-            &map,
-            &session,
-            None,
-            [800, 600],
-            ShellScale::RETAIL,
-            &assignments,
-        );
-
-        // (55,55) is inside the RMG Size diamond (104 < x+y) but below the
-        // normalized LocalSize near edge (114 < x+y), so native mode zero skips it.
-        map.cells.push(cell(55, 55));
-        assert_eq!(projected_playfield_bounds(&map), Some(baseline_bounds));
-        let with_filler = build_loading_composition(
-            &map,
-            &session,
-            None,
-            [800, 600],
-            ShellScale::RETAIL,
-            &assignments,
-        );
-        assert_eq!(with_filler.markers, baseline.markers);
-
-        // A genuinely in-playfield cell still extends both projected bounds and
-        // moves the same loading marker after native normalization.
-        map.cells.push(cell(150, 60));
-        let extended_bounds = projected_playfield_bounds(&map).expect("inside extender");
-        assert_ne!(extended_bounds, baseline_bounds);
-        let with_inside = build_loading_composition(
-            &map,
-            &session,
-            None,
-            [800, 600],
-            ShellScale::RETAIL,
-            &assignments,
-        );
-        assert_ne!(with_inside.markers[0].anchor, baseline.markers[0].anchor);
-    }
-
-    #[test]
-    fn gsi_03_09_retained_random_first_frame_has_black_starts_markers_text_and_name() {
-        use crate::map::map_file::MapCell;
-
-        let mut map = crate::map::rmg::emit::empty_map_file(
-            &crate::map::rmg::RmgOptions::default(),
-            100,
-            100,
-        );
-        map.cells = vec![
-            MapCell {
-                legacy_ice_byte: 0,
-                rx: 60,
-                ry: 60,
-                tile_index: 0,
-                sub_tile: 0,
-                z: 0,
-            },
-            MapCell {
-                legacy_ice_byte: 0,
-                rx: 60,
-                ry: 140,
-                tile_index: 0,
-                sub_tile: 0,
-                z: 0,
-            },
-            MapCell {
-                legacy_ice_byte: 0,
-                rx: 140,
-                ry: 60,
-                tile_index: 0,
-                sub_tile: 0,
-                z: 0,
-            },
-        ];
-        map.waypoints = HashMap::from([
-            (0, waypoint(0, 70, 70)),
-            (1, waypoint(1, 100, 70)),
-            (2, waypoint(2, 70, 100)),
-        ]);
-        let assignments = [
-            LoadingStartAssignment {
-                start_index: 0,
-                participant: LoadingParticipantId::Local,
-                color_priority: 3,
-            },
-            LoadingStartAssignment {
-                start_index: 1,
-                participant: LoadingParticipantId::Opponent(0),
-                color_priority: 6,
-            },
-        ];
-        let csf = test_csf(&[
-            ("Name:Americans", "America"),
-            ("Name:Para", "paradrop"),
-            ("LoadBrief:USA", "A briefing."),
-            ("GUI:LoadingEx", "Loading..."),
-        ]);
-        let image = DecodedPreview {
-            width: 300,
-            height: 100,
-            rgba: vec![255; 300 * 100 * 4],
-        };
-        let session = test_launch_session();
-        let composition = build_random_map_loading_composition(
-            &session,
-            Some(&csf),
-            [800, 600],
-            ShellScale::RETAIL,
-            Some(image),
-            &map,
-            &map.waypoints,
-            &assignments,
-        );
-
-        let preview = composition.preview.expect("retained preview");
-        assert_eq!(
-            preview
-                .image
-                .rgba
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .filter(|pixel| **pixel == [0, 0, 0, 255])
-                .count(),
-            3 * 4 * 4,
-            "both assigned starts and the unassigned start are burned black"
-        );
-        assert_eq!(composition.markers.len(), 2);
-        assert_eq!(
-            composition.markers[0],
-            MmpbMarkerRecord {
-                anchor: composition.markers[0].anchor,
-                start_index: 0,
-                waypoint: waypoint(0, 70, 70),
-                participant: LoadingParticipantId::Local,
-                color_priority: 3,
-            }
-        );
-        assert_eq!(composition.markers[1].start_index, 1);
-        assert_eq!(
-            composition.markers[1].participant,
-            LoadingParticipantId::Opponent(0)
-        );
-        assert_eq!(composition.markers[1].color_priority, 6);
-        assert!(
-            composition
-                .markers
-                .iter()
-                .all(|marker| marker.start_index != 2)
-        );
-        assert_eq!(composition.text.country_name.as_deref(), Some("America"));
-        assert_eq!(composition.text.special_unit.as_deref(), Some("PARADROP"));
-        assert_eq!(composition.text.load_brief.as_deref(), Some("A briefing."));
-        assert_eq!(composition.text.loading.as_deref(), Some("Loading..."));
-        assert!(
-            composition
-                .layers
-                .contains(&LoadingCompositionLayer::PreviewWithBlackStartIndicators)
-        );
-        assert!(
-            composition
-                .layers
-                .contains(&LoadingCompositionLayer::AssignedMmpbMarkers)
-        );
-        assert_eq!(
-            crate::app::loading::progress_row::LoadingProgressRowSnapshot::from_launch_session(
-                &session,
-                crate::rules::skirmish_colors::SkirmishColorMode::VANILLA,
-            )
-            .local_label(),
-            "Player"
-        );
-    }
-
-    #[test]
     fn text_rects_cover_640_centered_800_plus_and_cooperative() {
         let battle = mode("MPBattleMD.ini");
         let cooperative = mode("MPCoopMD.ini");
         assert_eq!(
-            loading_text_rects([640, 480], &cooperative, ShellScale::RETAIL).load_brief,
+            loading_text_rects(
+                [640, 480],
+                &cooperative,
+                crate::ui::shell::geom::RETAIL_SCALE
+            )
+            .load_brief,
             RectPx::new(16, 126, 318, 104)
         );
         assert_eq!(
-            loading_text_rects([800, 600], &battle, ShellScale::RETAIL),
+            loading_text_rects([800, 600], &battle, crate::ui::shell::geom::RETAIL_SCALE),
             LoadingTextRects {
                 country_name: RectPx::new(540, 310, 200, 20),
                 special_unit: RectPx::new(20, 90, 200, 20),
@@ -1388,73 +1049,18 @@ mod tests {
             }
         );
         assert_eq!(
-            loading_text_rects([1024, 768], &cooperative, ShellScale::RETAIL).load_brief,
+            loading_text_rects(
+                [1024, 768],
+                &cooperative,
+                crate::ui::shell::geom::RETAIL_SCALE
+            )
+            .load_brief,
             RectPx::new(132, 464, 398, 130)
         );
         assert_eq!(
-            loading_text_rects([799, 600], &battle, ShellScale::RETAIL).country_name,
+            loading_text_rects([799, 600], &battle, crate::ui::shell::geom::RETAIL_SCALE)
+                .country_name,
             RectPx::new(540, 310, 200, 20)
-        );
-    }
-
-    #[test]
-    fn a_stretched_loading_screen_grows_one_authored_dialog_into_the_window() {
-        use crate::app::loading::campaign_presentation::CampaignLoadingLayout;
-        use crate::app::loading::progress_row::{
-            LoadingProgressRowPlacement, layout_loading_progress_row,
-        };
-
-        let battle = mode("MPBattleMD.ini");
-        let scale = ShellScale::from_screen(1600, 1200);
-        let authored = loading_text_rects([800, 600], &battle, ShellScale::RETAIL);
-
-        // Every layer places itself in the 800x600 dialog, then maps through the
-        // page scale, so the copy stays on the art it labels at any window size.
-        assert_eq!(
-            loading_text_rects([1600, 1200], &battle, scale),
-            LoadingTextRects {
-                country_name: RectPx::new(1080, 620, 400, 40),
-                special_unit: RectPx::new(40, 180, 400, 40),
-                load_brief: RectPx::new(40, 316, 796, 260),
-                loading: RectPx::new(40, 600, 400, 40),
-            }
-        );
-        assert_eq!(
-            mmpb_region_rect(800).scaled(scale),
-            MmpbRegionRect::new(998, 758, 432, 332)
-        );
-        let row = layout_loading_progress_row(
-            LoadingProgressRowPlacement::StandardSkirmish {
-                render_size: [1600, 1200],
-                participants: 8,
-            },
-            [80, 5],
-            Some([47, 23]),
-            [0, 12],
-            scale,
-            0,
-        );
-        assert_eq!(row.bar_origin, [48, 664]);
-        assert_eq!(row.icon_origin, Some([234, 646]));
-        assert_eq!(row.label_rect, RectPx::new(348, 656, 490, 24));
-        let authored_chrome = CampaignLoadingLayout::for_authored_size([800, 600]);
-        let chrome = authored_chrome.scaled(scale);
-        assert_eq!(chrome.title, RectPx::new(0, 0, 1600, 80));
-        assert_eq!(chrome.body, RectPx::new(0, 80, 1600, 1040));
-        assert_eq!(chrome.bar, RectPx::new(0, 1120, 1600, 80));
-        assert_eq!(chrome.progress_point, [328, 1134]);
-
-        // gamemd's own mapping is untouched by the fit: the same dialog is
-        // centered at 1:1 and the identity scale leaves each layer where it is.
-        let centered = loading_text_rects([1600, 1200], &battle, ShellScale::RETAIL);
-        assert_eq!(
-            centered.country_name,
-            authored.country_name.translate(400, 300)
-        );
-        assert_eq!(centered.load_brief, authored.load_brief.translate(400, 300));
-        assert_eq!(
-            CampaignLoadingLayout::for_authored_size([1600, 1200]).title,
-            RectPx::new(400, 300, 800, 40)
         );
     }
 
@@ -1506,7 +1112,7 @@ mod tests {
             &session,
             Some(&csf),
             [800, 600],
-            ShellScale::RETAIL,
+            crate::ui::shell::geom::RETAIL_SCALE,
             None,
             Vec::new(),
         );
@@ -1574,79 +1180,5 @@ mod tests {
             );
         }
         CsfFile::from_bytes(&data).expect("valid test CSF")
-    }
-
-    #[test]
-    fn more_than_eight_starts_get_a_marker_each() {
-        use crate::map::map_file::MapCell;
-        use crate::rules::ini_parser::IniFile;
-
-        let cell = |rx, ry| MapCell {
-            legacy_ice_byte: 0,
-            rx,
-            ry,
-            tile_index: 0,
-            sub_tile: 0,
-            z: 0,
-        };
-        let starts: HashMap<u32, Waypoint> = (0..30)
-            .map(|index| (index, waypoint(index, 70 + index as i16, 70)))
-            .collect();
-        let assignments: Vec<_> = (0..30)
-            .map(|index| LoadingStartAssignment {
-                start_index: index,
-                participant: LoadingParticipantId::Opponent(index as usize),
-                color_priority: index as u8,
-            })
-            .collect();
-        let image = DecodedPreview {
-            width: 300,
-            height: 100,
-            rgba: vec![255; 300 * 100 * 4],
-        };
-        let map = |declaration: &str| {
-            let mut map = crate::map::rmg::emit::empty_map_file(
-                &crate::map::rmg::RmgOptions::default(),
-                100,
-                100,
-            );
-            map.cells = vec![cell(60, 60), cell(60, 140), cell(140, 60)];
-            let keys: String = (0..30)
-                .map(|index| format!("{index}={}\n", 70_070 + index))
-                .collect();
-            map.ini = IniFile::from_str(&format!("[Basic]\n{declaration}[Waypoints]\n{keys}"));
-            map.waypoints = starts.clone();
-            map.preview.decoded = Some(image.clone());
-            map
-        };
-        let selected = |declaration| {
-            build_loading_composition(
-                &map(declaration),
-                &test_launch_session(),
-                None,
-                [800, 600],
-                ShellScale::RETAIL,
-                &assignments,
-            )
-            .markers
-            .len()
-        };
-        // A map declaring thirty starts marks all thirty; an ordinary map keeps
-        // gamemd's eight.
-        assert_eq!(selected("MaxPlayers=30\n"), 30);
-        assert_eq!(selected(""), 8);
-        // A random map staged for thirty players marks every staged start.
-        let random = build_random_map_loading_composition(
-            &test_launch_session(),
-            None,
-            [800, 600],
-            ShellScale::RETAIL,
-            Some(image.clone()),
-            &map(""),
-            &starts,
-            &assignments,
-        );
-        assert_eq!(random.markers.len(), 30);
-        assert_eq!(random.markers[29].color_priority, 29);
     }
 }

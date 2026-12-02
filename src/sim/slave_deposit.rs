@@ -25,10 +25,10 @@ impl SlaveDepositQuery<'_> {
     /// The caller tests both child+2DC and master+2D8 before6B0880. An
     /// existing empty manager remains admitted to the geometry/lookup body.
     pub(crate) fn master(&self, slave: u64) -> Option<u64> {
-        let master = self.entities.get(slave)?.slave.owner()?;
+        let master = self.entities.get(slave)?.seldom.slave.owner()?;
         self.entities
             .get(master)?
-            .slave_manager
+            .slave_manager()
             .is_some()
             .then_some(master)
     }
@@ -76,8 +76,7 @@ impl SlaveDepositQuery<'_> {
         //6B09E0 only touches the manager list after geometry has matched.
         matched
             && owner
-                .slave_manager
-                .as_ref()
+                .slave_manager()
                 .is_some_and(|manager| manager.holds(slave))
     }
 

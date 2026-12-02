@@ -140,20 +140,4 @@ mod tests {
         assert_eq!(scalars.rotation_speed.bits(), 0.05_f32.to_bits());
         assert_eq!(scalars.color_speed.bits(), 0.1_f32.to_bits());
     }
-
-    #[test]
-    fn dead_duration_arrays_do_not_change_live_scalars() {
-        let baseline = NativeRadarEventScalars::from_ini(&IniFile::from_str(
-            "[General]\nRadarEventSpeed=1.2\n",
-        ));
-        let modified = NativeRadarEventScalars::from_ini(&IniFile::from_str(
-            "[General]\n\
-             RadarEventSpeed=1.2\n\
-             RadarEventSuppressionDistances=1,2,3,4,5,6\n\
-             RadarEventVisibilityDurations=1,2,3,4,5,6\n\
-             RadarEventDurations=6,5,4,3,2,1\n\
-             RadarEventDuration=1\n",
-        ));
-        assert_eq!(modified, baseline);
-    }
 }

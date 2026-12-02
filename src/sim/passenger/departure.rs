@@ -10,6 +10,8 @@
 
 use super::CarrierLink;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::passenger::remove_gunner;
 use crate::sim::world::{
     FrameEffects, PlacementEvidence, RevealOutcome, RevealPosition, RevealRequest, Simulation,
     UninitContext,
@@ -54,11 +56,10 @@ pub enum DepartureFailure {
 pub fn depart_cargo_head(
     sim: &mut Simulation,
     rules: &RuleSet,
-    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     transport_id: u64,
     route: DepartureRoute,
-    attempt: impl FnOnce(&mut Simulation, u64) -> Result<(), DepartureFailure>,
-    effects: FrameEffects<'_>,
+    attempt: impl FnOnce(&mut Simulation, u64, &mut FrameEffects<'_>) -> Result<(), DepartureFailure>,
+    effects: &mut FrameEffects<'_>,
 ) -> Result<(), DepartureFailure> {
     let transport = sim
         .substrate
@@ -66,7 +67,7 @@ pub fn depart_cargo_head(
         .get_mut(transport_id)
         .ok_or(DepartureFailure::NoCargo)?;
     let cargo = transport
-        .passenger_role
+        .passenger_role_mut()
         .cargo_mut()
         .ok_or(DepartureFailure::NoCargo)?;
     let removed = cargo.unload_first();
@@ -79,13 +80,23 @@ pub fn depart_cargo_head(
     if emptied {
         // Foot4DE710 also calls the empty-hold reset when RemoveFirst returns
         // null. Keep that lifecycle effect before reporting NoCargo.
-        sim.remove_gunner(rules, transport_id, removed.map(|(id, _)| id));
+        remove_gunner(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.houses,
+            &mut sim.power_states,
+            rules,
+            transport_id,
+            removed.map(|(id, _)| id),
+        );
     }
     let (passenger_id, passenger_size) = removed.ok_or(DepartureFailure::NoCargo)?;
     if route == DepartureRoute::Hospital
         && let Some(passenger) = sim.substrate.entities.get_mut(passenger_id)
     {
-        passenger.passenger_role.clear_carrier_relation();
+        passenger.passenger_role_mut().clear_carrier_relation();
     }
     // A failed Unlimbo re-attaches the passenger with `+0x82` untouched
     // (CargoClass::AddPassenger 0x004733A0 does not write it); only a
@@ -95,19 +106,29 @@ pub fn depart_cargo_head(
         .substrate
         .entities
         .get(passenger_id)
-        .and_then(|passenger| passenger.passenger_role.carrier_link());
+        .and_then(|passenger| passenger.passenger_role().carrier_link());
     let link = CarrierLink {
         transport_id,
         open_topped: prior.is_some_and(|link| link.open_topped),
     };
-    let result = attempt(sim, passenger_id);
+    let result = attempt(sim, passenger_id, effects);
+    // Wasm module `TransportExited` and `PassengerRemoved` (RFC 0001
+    // appendix 4.3), once the route placed the passenger.
+    if result.is_ok() {
+        sim.raise_module_passenger_removed(
+            rules,
+            effects,
+            transport_id,
+            passenger_id,
+            passenger_size,
+        );
+    }
     if let Err(failure) = result.as_ref()
         && route != DepartureRoute::Hospital
     {
         restore_departure(
             sim,
             rules,
-            registry,
             link,
             passenger_id,
             passenger_size,
@@ -122,13 +143,12 @@ pub fn depart_cargo_head(
 fn restore_departure(
     sim: &mut Simulation,
     rules: &RuleSet,
-    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     link: CarrierLink,
     passenger_id: u64,
     passenger_size: f64,
     route: DepartureRoute,
     failure: DepartureFailure,
-    effects: FrameEffects<'_>,
+    effects: &mut FrameEffects<'_>,
 ) {
     let reveal_outcome = match failure {
         DepartureFailure::GroundReveal(outcome) | DepartureFailure::ParachuteReveal(outcome) => {
@@ -140,7 +160,7 @@ fn restore_departure(
         // Defensive legacy repair of an already-broken cargo/limbo invariant.
         let _ = sim.techno_limbo_with_context(
             passenger_id,
-            UninitContext::new(rules, registry).with_effects(effects),
+            UninitContext::new(rules).with_effects(effects),
         );
     }
     match route {
@@ -155,7 +175,7 @@ fn restore_departure(
                     if matches!(failure, DepartureFailure::ParachuteReveal(_)) {
                         passenger.finish_fall();
                     }
-                    passenger.passenger_role.set_carrier_link(link);
+                    passenger.passenger_role_mut().set_carrier_link(link);
                 }
             }
             DepartureFailure::NoCargo | DepartureFailure::GroundReveal(_) => {
@@ -179,7 +199,7 @@ fn restore_departure(
                 "invalid ground departure phase"
             );
             if let Some(passenger) = sim.substrate.entities.get_mut(passenger_id) {
-                passenger.passenger_role.set_carrier_link(link);
+                passenger.passenger_role_mut().set_carrier_link(link);
             }
         }
     }
@@ -187,7 +207,7 @@ fn restore_departure(
     let _ = sim.add_cargo_passenger_chain(
         transport_id,
         &[(passenger_id, passenger_size)],
-        UninitContext::new(rules, registry).with_effects(effects),
+        UninitContext::new(rules).with_effects(effects),
     );
     if route == DepartureRoute::Absorber {
         // Mission_Unload's failed Unlimbo path first re-adds the passenger,
@@ -224,19 +244,52 @@ fn restore_departure(
 /// The spot a caller already placed the passenger in at an exit cell: the
 /// passenger's `sub_cell` offset inside `(rx, ry)` at level `z`.
 pub fn exit_cell_position(
-    sim: &Simulation,
+    entities: &EntityStore,
     passenger_id: u64,
     rx: u16,
     ry: u16,
     z: u8,
 ) -> RevealPosition {
-    let sub_cell = sim
-        .substrate
-        .entities
+    let sub_cell = entities
         .get(passenger_id)
         .and_then(|passenger| passenger.sub_cell());
     let (sub_x, sub_y) = lepton::subcell_lepton_offset(sub_cell);
     RevealPosition::new(rx, ry, z, None, sub_x, sub_y)
+}
+
+/// [`depart_cargo_head`] for a test outside the simulation: the head leaves
+/// at exit cell `(rx, ry)` and level `z` ([`exit_cell_position`]), revealed
+/// as a caller that raised A8E7AC reveals it ([`reveal_unloaded_passenger`]).
+#[cfg(any(test, feature = "test-support"))]
+pub fn depart_cargo_head_at_for_test(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    transport_id: u64,
+    route: DepartureRoute,
+    rx: u16,
+    ry: u16,
+    z: u8,
+) -> Result<(), DepartureFailure> {
+    depart_cargo_head(
+        sim,
+        rules,
+        transport_id,
+        route,
+        |sim, passenger, _| {
+            let position = exit_cell_position(&sim.substrate.entities, passenger, rx, ry, z);
+            reveal_unloaded_passenger(
+                sim,
+                rules,
+                transport_id,
+                passenger,
+                position,
+                PlacementEvidence::MarkSucceeded,
+                None,
+                &mut FrameEffects::default(),
+            )
+        },
+        &mut FrameEffects::default(),
+    )
 }
 
 /// Reveal a cargo passenger at `position` under the caller's Unlimbo
@@ -258,14 +311,14 @@ pub fn reveal_unloaded_passenger(
     position: RevealPosition,
     placement: PlacementEvidence,
     unlimbo_facing: Option<u8>,
-    effects: FrameEffects<'_>,
+    effects: &mut FrameEffects<'_>,
 ) -> Result<(), DepartureFailure> {
     if let Some(passenger) = sim.substrate.entities.get_mut(passenger_id) {
         debug_assert_eq!(
-            passenger.passenger_role.inside_transport_id(),
+            passenger.passenger_role().inside_transport_id(),
             Some(transport_id)
         );
-        passenger.passenger_role.clear_carrier_relation();
+        passenger.passenger_role_mut().clear_carrier_relation();
     }
     let outcome = sim.try_reveal_entity_with_context(
         passenger_id,
@@ -274,7 +327,7 @@ pub fn reveal_unloaded_passenger(
             placement,
             logic_eligible: true,
         },
-        UninitContext::with_rules(rules)
+        UninitContext::new(rules)
             .with_effects(effects)
             .with_unlimbo_facing(unlimbo_facing),
     );

@@ -56,7 +56,10 @@
 use crate::sim::world::FrameEffects;
 
 use crate::map::entities::EntityCategory;
+use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::module_claims;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_state::HouseState;
 use crate::sim::houses::Houses;
@@ -65,6 +68,7 @@ use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::production::{SellOrder, sell_back};
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::leave_team;
 use crate::sim::world::Simulation;
 
 /// `0x004FD918..0x004FD928`: `RandomRanged(1, 7) + 105`.
@@ -77,7 +81,7 @@ pub(crate) fn update_strategy(
     rules: &RuleSet,
     owner: InternedId,
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    frame_effects: FrameEffects<'_>,
+    frame_effects: &mut FrameEffects<'_>,
 ) {
     let frame = sim.session.binary_frame() as i32;
     let Some(house) = sim.houses.get(&owner) else {
@@ -86,7 +90,7 @@ pub(crate) fn update_strategy(
     if !house.strategy_timer().expired(frame) {
         return;
     }
-    if house.is_controlled_by_human(sim.session.game_mode_nonzero()) {
+    if house.is_controlled_by_human(sim.session.rule_policy()) {
         // Ares4F9004 hook10034CD0 calls AI_TryFireSW for humans, after
         // the existing strategy timer gate, without restarting that timer.
         if rules.ares_form() {
@@ -110,8 +114,9 @@ fn building_strategy(
     rules: &RuleSet,
     owner: InternedId,
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    frame_effects: FrameEffects<'_>,
+    frame_effects: &mut FrameEffects<'_>,
 ) -> i32 {
+    let policy = sim.session.rule_policy();
     pick_enemy(
         &sim.interner,
         &sim.session,
@@ -126,12 +131,12 @@ fn building_strategy(
         &sim.house_alliances,
         &mut sim.houses,
         owner,
-        sim.session.game_mode_nonzero(),
+        policy,
         rules.ares_form(),
         rules.general.ai_nearest_enemy,
     );
     // `0x004FD77C..0x004FD79B`: a signed IQ (`+0x24C`) compare.
-    if sim.session.game_mode_nonzero()
+    if policy.runs_ai_strategy()
         || sim
             .houses
             .get(&owner)
@@ -156,25 +161,42 @@ fn building_strategy(
     // slot 1 Check_Build_Need's answer (0 or 1), both asked before either
     // acts; from level 4 down, slot 0's sells off and hunts and slot 1's
     // runs Manage_Build_Queue.
-    if sim.session.game_mode_nonzero() {
-        let suppressed = sim
+    let no_factory = policy.runs_ai_strategy()
+        && sim
             .houses
             .get(&owner)
-            .is_none_or(|house| house.strategy_emergency().mode() == 3);
-        let no_factory = !suppressed && !has_live_factory(sim, rules, owner);
-        let build_need = crate::sim::ai_build_need::check_build_need(sim, rules, owner);
-        if no_factory {
-            last_legs_actions(sim, rules, owner, registry, frame_effects);
-        }
-        if build_need {
-            crate::sim::ai_build_need::manage_build_queue(
-                sim,
-                rules,
-                owner,
-                registry,
-                frame_effects,
-            );
-        }
+            .is_some_and(|house| house.strategy_emergency().mode() != 3)
+        && !has_live_factory(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            rules,
+            owner,
+        );
+    let build_need = policy.runs_ai_strategy()
+        && crate::sim::ai_build_need::check_build_need(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.production,
+            &sim.session,
+            &sim.houses,
+            rules,
+            owner,
+        );
+    if no_factory {
+        last_legs_actions(sim, rules, owner, registry, frame_effects);
+    }
+    // VERA: a Wasm module that claimed `Production` manages the build
+    // queue instead (RFC 0001 6i, `sim::ext_modules::claims`).
+    if build_need
+        && !module_claims(
+            &sim.houses,
+            &sim.ext_modules,
+            owner,
+            vera20k_wasm_ext::DOMAIN_PRODUCTION,
+        )
+    {
+        crate::sim::ai_build_need::manage_build_queue(sim, rules, owner, registry, frame_effects);
     }
 
     sim.scenario_rng
@@ -189,14 +211,30 @@ fn sell_off_and_hunt(
     owner: InternedId,
     why: &str,
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    frame_effects: FrameEffects<'_>,
+    frame_effects: &mut FrameEffects<'_>,
 ) {
     log::debug!(
         "{} sells off and hunts ({why})",
         sim.interner.resolve(owner)
     );
-    fire_sale(sim, rules, owner, registry, frame_effects);
-    all_to_hunt(sim, rules, owner, registry, frame_effects);
+    // VERA: a Wasm module's claims take the sale (`Production`) and the
+    // hunt (`Forces`) from the native AI (RFC 0001 6i).
+    if !module_claims(
+        &sim.houses,
+        &sim.ext_modules,
+        owner,
+        vera20k_wasm_ext::DOMAIN_PRODUCTION,
+    ) {
+        fire_sale(sim, rules, owner, registry, frame_effects);
+    }
+    if !module_claims(
+        &sim.houses,
+        &sim.ext_modules,
+        owner,
+        vera20k_wasm_ext::DOMAIN_FORCES,
+    ) {
+        all_to_hunt(sim, rules, owner, registry, frame_effects);
+    }
 }
 
 /// `0x004FD8F7..0x004FD907`, the no-factory block's calls, as Phobos
@@ -209,7 +247,7 @@ fn last_legs_actions(
     rules: &RuleSet,
     owner: InternedId,
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    frame_effects: FrameEffects<'_>,
+    frame_effects: &mut FrameEffects<'_>,
 ) {
     if rules.phobos() {
         phobos_last_legs_actions(sim, rules, owner, registry, frame_effects);
@@ -223,7 +261,7 @@ fn phobos_last_legs_actions(
     rules: &RuleSet,
     owner: InternedId,
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    frame_effects: FrameEffects<'_>,
+    frame_effects: &mut FrameEffects<'_>,
 ) {
     if rules.general.ai_fire_sale {
         let frame = sim.session.binary_frame() as i32;
@@ -248,12 +286,26 @@ fn phobos_last_legs_actions(
                 None => false,
             }
         };
-        if sale_due {
+        if sale_due
+            && !module_claims(
+                &sim.houses,
+                &sim.ext_modules,
+                owner,
+                vera20k_wasm_ext::DOMAIN_PRODUCTION,
+            )
+        {
             log::debug!("{} sells off on its last legs", sim.interner.resolve(owner));
             fire_sale(sim, rules, owner, registry, frame_effects);
         }
     }
-    if rules.general.ai_all_to_hunt {
+    if rules.general.ai_all_to_hunt
+        && !module_claims(
+            &sim.houses,
+            &sim.ext_modules,
+            owner,
+            vera20k_wasm_ext::DOMAIN_FORCES,
+        )
+    {
         all_to_hunt(sim, rules, owner, registry, frame_effects);
     }
 }
@@ -268,7 +320,8 @@ fn pick_enemy(
     ares: bool,
     nearest_enemy: bool,
 ) {
-    if !session.game_mode_nonzero() {
+    let policy = session.rule_policy();
+    if !policy.runs_ai_strategy() {
         return;
     }
     let Some(house) = houses.get(&owner) else {
@@ -317,7 +370,7 @@ fn pick_enemy(
             owner,
             peer,
             1,
-            session.game_mode_nonzero(),
+            policy,
             ares,
             nearest_enemy,
         );
@@ -331,7 +384,7 @@ fn forget_defeated_enemy(
     house_alliances: &HouseAlliances,
     houses: &mut Houses,
     owner: InternedId,
-    game_mode_nonzero: bool,
+    policy: RulePolicy,
     ares: bool,
     nearest_enemy: bool,
 ) {
@@ -353,7 +406,7 @@ fn forget_defeated_enemy(
         owner,
         enemy,
         anger.wrapping_neg(),
-        game_mode_nonzero,
+        policy,
         ares,
         nearest_enemy,
     );
@@ -365,13 +418,19 @@ fn forget_defeated_enemy(
 /// `0x004FD879..0x004FD8C3`: a building in the house's list (House+0x68)
 /// that is alive (`+0x90`), not in limbo (`+0x81`) and whose type has
 /// `Factory=` (`+0xEB8`).
-fn has_live_factory(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> bool {
-    sim.houses.get(&owner).is_some_and(|house| {
+fn has_live_factory(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+) -> bool {
+    houses.get(&owner).is_some_and(|house| {
         house.base_projection().buildings().iter().any(|&id| {
-            sim.substrate.entities.get(id).is_some_and(|building| {
+            entities.get(id).is_some_and(|building| {
                 building.is_ai_alive()
                     && !building.lifecycle.in_limbo()
-                    && sim
+                    && interner
                         .object_type(building.type_ref(), rules)
                         .is_some_and(|ty| ty.has_factory())
             })
@@ -389,7 +448,7 @@ pub(crate) fn fire_sale(
     rules: &RuleSet,
     owner: InternedId,
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    frame_effects: FrameEffects<'_>,
+    frame_effects: &mut FrameEffects<'_>,
 ) {
     let Some(house) = sim.houses.get(&owner) else {
         return;
@@ -437,7 +496,7 @@ pub(crate) fn all_to_hunt(
     rules: &RuleSet,
     owner: InternedId,
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    frame_effects: FrameEffects<'_>,
+    frame_effects: &mut FrameEffects<'_>,
 ) {
     // Steam gamemd:501400 captures count once;50141D/501423
     // re-read the array and its indexed object after callbacks. Storage
@@ -456,7 +515,7 @@ pub(crate) fn all_to_hunt(
         {
             continue;
         }
-        let dominated_strength = (techno.mind_control.permanent() && !human)
+        let dominated_strength = (techno.seldom.mind_control.permanent() && !human)
             .then(|| sim.interner.object_type(techno.type_ref(), rules))
             .flatten()
             .filter(|object| object.insignificant)
@@ -484,14 +543,24 @@ pub(crate) fn all_to_hunt(
             crate::sim::passenger::garrison_eject::sell_building_occupants(
                 sim,
                 rules,
-                registry,
                 id,
                 crate::sim::passenger::garrison_eject::GarrisonEjectMode::Hunt,
                 frame_effects,
             );
             continue;
         }
-        sim.leave_team(id, false, rules, frame_effects);
+        leave_team(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.session,
+            &mut sim.team_script_vm,
+            &sim.houses,
+            &mut sim.trigger_runtime,
+            id,
+            false,
+        );
+        sim.apply_call_follow_ups(rules, frame_effects);
         let _ = sim.mission_queue_exact(
             id,
             hunt,
@@ -514,14 +583,13 @@ pub(crate) fn all_to_hunt(
 /// With no winner the enemy is cleared (`0x0050484F`).
 ///
 /// Ares 3.0 HouseClass_AddAnger_MultiplayPassive 10023FB0 (hook
-/// `0x00504796`): outside a campaign (`game_mode_nonzero`) the node update
-/// loop runs zero times for a `MultiplayPassive` peer; the enemy rescan
+/// `0x00504796`): the stock multiplayer policy skips the node update
+/// for a `MultiplayPassive` peer; the enemy rescan
 /// still runs. `ares` is the caller's `rules.ares_form()`.
 ///
 /// VERA `[General] AINearestEnemy=` (`nearest_enemy`, off by default): among
 /// peers of equal anger the one whose base centre is nearer wins, instead of
 /// the earlier house.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn update_anger_nodes(
     houses: &mut crate::sim::houses::Houses,
     alliances: &HouseAlliances,
@@ -529,12 +597,13 @@ pub(crate) fn update_anger_nodes(
     owner: InternedId,
     peer: InternedId,
     delta: i32,
-    game_mode_nonzero: bool,
+    policy: RulePolicy,
     ares: bool,
     nearest_enemy: bool,
 ) {
-    let passive_peer =
-        ares && game_mode_nonzero && houses.get(&peer).is_some_and(HouseState::multiplay_passive);
+    let passive_peer = ares
+        && policy.runs_ai_strategy()
+        && houses.get(&peer).is_some_and(HouseState::multiplay_passive);
     let peer_is_registered = peer != owner && houses.contains_key(&peer);
     if peer_is_registered
         && !passive_peer

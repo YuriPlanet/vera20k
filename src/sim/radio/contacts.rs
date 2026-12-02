@@ -24,6 +24,13 @@ impl Default for Contacts {
     }
 }
 
+impl crate::util::sparse::SparseDefault for Contacts {
+    fn sparse_default() -> &'static Self {
+        static DEFAULT: std::sync::LazyLock<Contacts> = std::sync::LazyLock::new(Contacts::default);
+        &DEFAULT
+    }
+}
+
 impl Contacts {
     /// Construct with `n.max(1)` empty slots.
     pub fn with_capacity(n: usize) -> Self {
@@ -77,7 +84,7 @@ impl Contacts {
     /// Receiver-side first-null insert. Returns the slot used. Idempotent — an
     /// id already present returns its existing slot. `None` when full: a
     /// saturated receiver denies without evicting (the dock idiom).
-    pub fn insert(&mut self, id: u64) -> Option<usize> {
+    pub(crate) fn admit(&mut self, id: u64, _: crate::sim::game_entity::NameNote) -> Option<usize> {
         if let Some(existing) = self.find_slot(id) {
             return Some(existing);
         }
@@ -86,16 +93,28 @@ impl Contacts {
         Some(slot)
     }
 
+    /// [`Self::admit`] for a fixture.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn insert(&mut self, id: u64) -> Option<usize> {
+        self.admit(id, crate::sim::game_entity::NameNote::fixture())
+    }
+
     /// First null slot, the one a HELLO fills (`0x0065AA02..0x0065AA0C`).
     pub fn first_free(&self) -> Option<usize> {
         self.slots.iter().position(|s| s.is_none())
     }
 
     /// Store `id` in slot `i` (a HELLO sender's ROGER, `0x0065AA5A`).
-    pub fn set_slot(&mut self, i: usize, id: u64) {
+    pub(crate) fn fill(&mut self, i: usize, id: u64, _: crate::sim::game_entity::NameNote) {
         if let Some(slot) = self.slots.get_mut(i) {
             *slot = Some(id);
         }
+    }
+
+    /// [`Self::fill`] for a fixture.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_slot(&mut self, i: usize, id: u64) {
+        self.fill(i, id, crate::sim::game_entity::NameNote::fixture());
     }
 
     /// `RadioClass @ 0x0065ADF0`: some slot is null or already holds `id`.
@@ -140,6 +159,27 @@ impl Contacts {
 #[cfg(all(test, tests_sim_p_s))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sparse_contacts_avoid_default_allocation_and_roundtrip() {
+        let mut contacts = crate::util::sparse::Sparse::<Contacts>::default();
+        assert!(!contacts.is_stored());
+        assert_eq!(contacts.capacity(), 1);
+
+        let bytes = crate::util::save_codec::serialize(&contacts).unwrap();
+        let loaded: crate::util::sparse::Sparse<Contacts> =
+            crate::util::save_codec::deserialize(&bytes).unwrap();
+        assert!(!loaded.is_stored());
+        assert_eq!(*loaded, *contacts);
+
+        contacts.insert(7);
+        assert!(contacts.is_stored());
+        let bytes = crate::util::save_codec::serialize(&contacts).unwrap();
+        let loaded: crate::util::sparse::Sparse<Contacts> =
+            crate::util::save_codec::deserialize(&bytes).unwrap();
+        assert!(loaded.is_stored());
+        assert_eq!(loaded.slot(0), Some(7));
+    }
 
     #[test]
     fn first_null_insert_returns_slot_and_is_idempotent() {

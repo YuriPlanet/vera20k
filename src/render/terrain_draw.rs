@@ -2,7 +2,7 @@
 //!
 //! Terrain DrawIt 0071C304/0071C34E reaches 004990E0/00497390: signed Z
 //! comparison precedes the u16 store, and shadow pixels halve the packed
-//! destination. See TERRAIN_STATIC_BODY_SHADOW_NATIVE_2026_09_09.md.
+//! destination.
 //! Live tactical Depth32Float remains the only Z authority. wgpu 27 requires
 //! full-size depth copies, so scissored MRT passes snapshot conservative rects
 //! into integer color and float depth scratch while live Z is not attached.
@@ -37,6 +37,7 @@ pub(crate) use packed::{
     PackedComposite, PackedCompositePiece, PackedSpriteKind, packed_joins_waves,
 };
 use submission::PassSubmission;
+pub(crate) use submission::SHARED_MEMORY_PASSES_PER_SUBMISSION;
 pub(crate) use surface_lines::SurfaceLineBatch;
 
 // WebGL2's reduction: high16 bits select the final admitted body; low16 retain
@@ -68,7 +69,9 @@ struct EditRecord {
     rect: [u32; 4],
     light: [u32; 4],
     params: [u32; 4],
-    earlier: [u32; 4],
+    earlier: [u32; 2],
+    view_height: f32,
+    _pad: u32,
 }
 
 impl EditRecord {
@@ -88,7 +91,9 @@ impl EditRecord {
                 instance.source_palette,
                 u32::from(command.draw.piece == TerrainPiece::Shadow),
             ],
-            earlier: [command.earlier as u32, (command.earlier >> 32) as u32, 0, 0],
+            earlier: [command.earlier as u32, (command.earlier >> 32) as u32],
+            view_height: instance.draw_state.fx_params[3],
+            _pad: 0,
         }
     }
 }
@@ -98,7 +103,11 @@ impl EditRecord {
 /// recomputes `earlier`'s pixels from its quad, so that quad must sit on
 /// whole pixels at zoom 1 with one texel per pixel: there every pixel centre
 /// lies half a texel and half a row inside the interpolated value, and the
-/// recomputed pixel equals the one `earlier`'s own fragment draws. Both share
+/// recomputed pixel equals the one `earlier`'s own fragment draws. A zoomed
+/// world camera (`docs/zoom-one-pass.md`) never replays: an overlapping edit
+/// then draws in a wave of its own, each fragment reading and writing only its
+/// own target pixel's snapshot word and Z, which is correct at any zoom (only
+/// more passes). Both share
 /// one atlas page, the one bound for `later`. A shadow replays only native
 /// palette bodies, whose stored word it can recompute exactly.
 fn replays<'a>(
@@ -337,12 +346,17 @@ impl TerrainDrawRenderer {
                 cache: None,
             })
         };
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Terrain signed Z and packed destination edit"),
-            source: wgpu::ShaderSource::Wgsl(
-                super::webgl::camera_source(device, edit_source(webgl)).into(),
-            ),
-        });
+        // `replay_earlier` walks at most one window of commands and as many
+        // shadow halves (`batching::WINDOW`).
+        let shader = super::gpu::bounded_loop_module(
+            device,
+            wgpu::ShaderModuleDescriptor {
+                label: Some("Terrain signed Z and packed destination edit"),
+                source: wgpu::ShaderSource::Wgsl(
+                    super::webgl::camera_source(device, edit_source(webgl)).into(),
+                ),
+            },
+        );
         let edit_records = super::uniform_windows::UniformWindows::new(
             device,
             queue,
@@ -716,7 +730,7 @@ impl TerrainDrawRenderer {
                 _pad: 0.0,
 
                 native_z_origin_y: 0.0,
-                _native_z_pad: 0.0,
+                native_z_pan: 0.0,
             },
         }
     }
@@ -753,13 +767,18 @@ impl TerrainDrawRenderer {
         self.submission.timer = timer;
     }
 
-    #[cfg(test)]
+    /// Closed passes per command buffer (`terrain_submission`): fewer on a GPU
+    /// that draws from the system's memory, so Windows' timeout judges short
+    /// buffers.
+    pub(crate) fn set_passes_per_submission(&mut self, passes: usize) {
+        self.submission.set_passes_per_submission(passes);
+    }
+
     pub(crate) fn submissions(&self) -> usize {
         self.submission.submissions()
     }
 
     /// Every pass closed since the last `prepare`, ordinary passes included.
-    #[cfg(test)]
     pub(crate) fn closed_passes(&self) -> usize {
         self.submission.closed_passes()
     }
@@ -905,13 +924,6 @@ impl TerrainDrawRenderer {
     /// intervals needing two or more waves, and [`Self::draw_interval_tail`].
     pub(crate) fn depth_tested_edits(&self) -> bool {
         self.depth.is_some()
-    }
-
-    /// Test hook: read-write replays and strict waves only, as on WebGL2.
-    /// Read-only edits have no other path on a device without its reduction.
-    #[cfg(test)]
-    pub(crate) fn disable_depth_tested_edits(&mut self) {
-        self.depth = None;
     }
 
     /// Replay one contiguous destination-edit span across atlas pages. The
@@ -1831,7 +1843,11 @@ fn edit_source(webgl: bool) -> String {
     let vertex = shp[..shp
         .find("// One signed candidate owner")
         .expect("SHP projection boundary")]
-        .replace("@group(2) @binding(0) var t_zshape: texture_2d<f32>;", "");
+        .replace("@group(2) @binding(0) var t_zshape: texture_2d<f32>;", "")
+        .replace(
+            "@group(2) @binding(1) var t_zshape_skips: texture_2d<u32>;",
+            "",
+        );
     let entry_points = if webgl {
         include_str!("terrain_read_only.wgsl")
     } else {
@@ -1848,19 +1864,24 @@ fn resolve_source() -> String {
     super::tactical_shader::source(include_str!("terrain_read_only_resolve.wgsl"))
 }
 
-/// Signed candidate envelope of a destination edit, as `terrain_source` in
+/// Signed candidate envelope of a destination edit, as `edit_z` in
 /// terrain_edit.wgsl walks its rows (WGSL `round` ties to even). Rows are
 /// monotone, so the two end rows bound it. A gradient word other than a
-/// plain entry is not mirrored here and claims the whole range.
+/// plain entry, raw or not, is not mirrored here and claims the whole range.
 fn candidate_range(instance: &SpriteInstance, camera: CameraUniform) -> [i32; 2] {
-    use super::native_z::{ZGradient, sprite_row_z};
-    if instance.z_gradient > ZGradient::Vertical as u32 {
+    use super::native_z::{Z_GRADIENT_RAW_FRAME_FLAG, ZGradient, shp_seed_rows, sprite_row_z};
+    if instance.z_gradient & !Z_GRADIENT_RAW_FRAME_FLAG > ZGradient::Vertical as u32 {
         return [i32::MIN, i32::MAX];
     }
     let round = |value: f32| value.round_ties_even() as i32;
-    let height = round(instance.size[1]).max(1);
-    let screen_top =
-        round(instance.position[1]) - round(camera.camera_pos[1] + camera.native_z_origin_y);
+    let top = round(instance.position[1]);
+    let [top, bottom] = shp_seed_rows(
+        [top, top.saturating_add(round(instance.size[1]).max(1))],
+        instance.z_gradient,
+        camera.view_rows(instance.draw_state.fx_params[3]),
+    );
+    let height = bottom.saturating_sub(top).max(1);
+    let screen_top = top - camera.native_z_origin_row();
     let gradient = ZGradient::from_index(instance.z_gradient);
     let z_adjust = round(instance.z_adjust);
     let [first, last] =
@@ -1874,8 +1895,11 @@ fn piece_scissor(
     tactical: [u32; 4],
 ) -> Option<[u32; 4]> {
     // Include the same half-screen-pixel zoom padding as the SHP vertex path.
+    // Zoomed in (`docs/zoom-one-pass.md`), the blitters snap each vertex to a
+    // world pixel, `floor(pos - camera_pos + 0.5) * zoom`, up to half a world
+    // pixel (`zoom / 2` target pixels) outside the unsnapped edge.
     let pad = if (camera.zoom - 1.0).abs() >= 0.001 {
-        0.5
+        0.5 * camera.zoom.max(1.0)
     } else {
         0.0
     };
@@ -1940,7 +1964,7 @@ mod webgl_shader_tests {
                 pad_camera_structs(&super::edit_source(true)),
             ),
             ("read-only resolve", super::resolve_source()),
-            ("packed composite", super::packed::packed_source(true)),
+            ("packed composite", super::packed::packed_source()),
             (
                 "packed SHP",
                 pad_camera_structs(&super::packed::raster_source(
@@ -1960,10 +1984,7 @@ mod webgl_shader_tests {
                 "ion blast",
                 tactical_shader::source(include_str!("terrain_ion_blast.wgsl")),
             ),
-            (
-                "scaled copy",
-                crate::render::scaled_copy::shader_source(true),
-            ),
+            ("scaled copy", crate::render::scaled_copy::shader_source()),
             (
                 "chrono screen",
                 crate::render::chrono_screen::shader_source(true),

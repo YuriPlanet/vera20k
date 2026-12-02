@@ -12,6 +12,7 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::locomotor::{LocomotorState, MovementLayer};
 use crate::sim::occupancy::CellListInsertion;
 use crate::sim::world::Simulation;
+use crate::sim::world::rng_state;
 use crate::util::fixed_math::SimFixed;
 use serde_json::{Value, json};
 
@@ -57,7 +58,11 @@ pub(in crate::sim) fn assert_entity_state(
     context: &str,
 ) {
     let entity = sim.substrate.entities.get(id).unwrap();
-    let state = entity.disguise.as_ref().expect("Techno constructor state");
+    let state = entity
+        .seldom
+        .disguise
+        .as_ref()
+        .expect("Techno constructor state");
     assert_eq!(
         json!({
             "disguised": u8::from(state.is_disguised()),
@@ -100,7 +105,7 @@ fn fixture(row: &Value) -> Simulation {
     entity.position.set_exact_z_leptons_for_test(Some(z));
     entity.health.set_for_test(signed(&before["health"]));
     entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
-    entity.disguise = Some(state_from_native(&mut sim, before));
+    entity.seldom.disguise = Some(state_from_native(&mut sim, before));
     let origin = (entity.position.rx(), entity.position.ry());
     sim.substrate.entities.insert(entity);
     let tile = row["input"]["tile_index"].as_i64().unwrap_or(0) as i32;
@@ -113,13 +118,13 @@ fn fixture(row: &Value) -> Simulation {
     });
     let base = row["input"]["bridge_base"].as_i64().unwrap_or(-1);
     grid.test_set_high_bridge_set_starts(u16::try_from(base).ok(), None);
-    sim.resolved_terrain = Some(grid);
+    *sim.map.resolved_terrain = Some(grid);
     sim.session
         .set_binary_frame_for_test(signed(&row["frame"]) as u32);
-    sim.scenario_rng =
+    *sim.scenario_rng =
         SimRng::from_native_state_hex_for_test(row["rng_before"]["scenario"].as_str().unwrap());
-    sim.main_rng =
-        SimRng::from_native_state_hex_for_test(row["rng_before"]["main"].as_str().unwrap()).into();
+    *sim.main_rng =
+        SimRng::from_native_state_hex_for_test(row["rng_before"]["main"].as_str().unwrap());
     sim
 }
 
@@ -167,7 +172,18 @@ fn assert_visit(sim: &mut Simulation, rules: &RuleSet, row: &Value) {
     );
     sim.session
         .set_binary_frame_for_test(signed(&row["frame"]) as u32);
-    sim.update_unit_disguise(1, rules).expect("live Unit visit");
+    update_unit_disguise(
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        1,
+        rules,
+    )
+    .expect("live Unit visit");
     assert_state(sim, &row["after"], context);
     assert_eq!(
         sim.scenario_rng.native_state_hex(),
@@ -307,8 +323,8 @@ fn native_mirage_acquisition_gates_and_retained_identity() {
         .unwrap();
         let entity = sim.substrate.entities.get_mut(1).unwrap();
         if let Some(slot) = input["radio_contact_slot"].as_u64() {
-            entity.radio_contacts.set_capacity(slot as usize + 1);
-            entity.radio_contacts.set_slot(slot as usize, 99);
+            entity.seldom.radio_contacts.set_capacity(slot as usize + 1);
+            entity.seldom.radio_contacts.set_slot(slot as usize, 99);
         }
         if input["drive_destination_prior"] == true {
             // Original DriveIsMoving reads an explicit nonzero Destination
@@ -337,10 +353,24 @@ fn native_mirage_acquisition_gates_and_retained_identity() {
                     .iter()
                     .all(|call| call["name"] != "update_disguise")
             );
-            let rng = sim.rng_state();
-            sim.update_unit_disguise(1, &rules).unwrap();
+            let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
+            update_unit_disguise(
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                1,
+                &rules,
+            )
+            .unwrap();
             assert_state(&sim, &row["after"], row["name"].as_str().unwrap());
-            assert_eq!(sim.rng_state(), rng);
+            assert_eq!(
+                rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+                rng
+            );
         } else {
             assert_visit(&mut sim, &rules, row);
         }
@@ -427,14 +457,28 @@ fn mirage_full_snapshot_preserves_wait_and_uses_the_restored_scenario_owner() {
     loaded.resolve_type_handles(&retail.rules);
     // Resolved terrain is an immutable app-provided map input, not snapshot
     // data. Bind that same map before the resumed Unit visit.
-    loaded.resolved_terrain = sim.resolved_terrain.take();
+    *loaded.map.resolved_terrain = sim.map.resolved_terrain.take();
     assert_state(&loaded, &row["after_load"], "full restore");
     assert_eq!(
         loaded.scenario_rng.logical_state(),
         SimRng::new(0).logical_state()
     );
-    let rng = loaded.rng_state();
-    loaded.update_unit_disguise(1, &retail.rules).unwrap();
+    let rng = rng_state(&loaded.scenario_rng, &loaded.main_rng, &loaded.mapgen_rng);
+    update_unit_disguise(
+        &mut loaded.substrate,
+        &mut loaded.interner,
+        &loaded.session,
+        &mut loaded.scenario_rng,
+        &loaded.house_alliances,
+        &loaded.houses,
+        loaded.map.resolved_terrain.as_ref(),
+        1,
+        &retail.rules,
+    )
+    .unwrap();
     assert_state(&loaded, &first["after"], "restored unexpired visit");
-    assert_eq!(loaded.rng_state(), rng);
+    assert_eq!(
+        rng_state(&loaded.scenario_rng, &loaded.main_rng, &loaded.mapgen_rng),
+        rng
+    );
 }

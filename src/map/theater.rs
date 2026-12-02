@@ -9,17 +9,25 @@
 //! - Part of map/ — depends on assets/, rules/ (for INI parsing).
 //! - Does NOT depend on render/ or sim/.
 
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-use crate::assets::asset_manager::AssetManager;
-use crate::assets::mix_archive::MixArchive;
+use anyhow::Context;
+
+use crate::assets::asset_manager::{AssetManager, PinnedNames};
 use crate::assets::mix_hash::mix_hash;
 use crate::assets::pal_file::Palette;
 use crate::assets::tmp_file::TmpFile;
 use crate::map::bridge_rim_tiles::HighBridgeRimTiles;
 use crate::map::map_file::MapError;
 use crate::rules::ini_parser::{IniFile, IniSection};
+use crate::rules::object_image::ImageTheater;
+use crate::rules::retail_sources::{RetailArchive, registered_retail, retail_archive};
+
+use crate::rules::theater::{THEATER_DEFS, TheaterDef, theater_def, theater_ini_name};
+pub use crate::rules::theater::{
+    VERA_THEATER_KEYS, theater_extension, theater_ini_names, theater_names_and_extensions,
+    theater_radar_brightness,
+};
 
 /// Marker for "no tile" after raw Pack5 compatibility translation.
 ///
@@ -57,97 +65,6 @@ pub struct TileImage {
     /// Y offset of diamond origin within this buffer (negative = extra data extends above).
     pub offset_y: i32,
 }
-
-/// Static definition for a theater.
-struct TheaterDef {
-    /// Theater control-file name. `Read_Theater_TileSets_INI` (`0x00545150`)
-    /// appends the INI suffix to it (`IniRoots::theater_ini`).
-    control_name: &'static str,
-    /// File extension for TMP files (e.g., "tem" for temperate).
-    extension: &'static str,
-    /// Exact isometric, unit, and theater/ore palette filenames.
-    iso_palette_name: &'static str,
-    unit_palette_name: &'static str,
-    theater_palette_name: &'static str,
-    /// Theater-specific MIX archives in retail construction order.
-    mix_archives: &'static [&'static str],
-}
-
-/// All active Yuri's Revenge theater definitions.
-const THEATER_DEFS: &[(&str, TheaterDef)] = &[
-    (
-        "TEMPERATE",
-        TheaterDef {
-            control_name: "temperat",
-            extension: "tem",
-            iso_palette_name: "isotem.pal",
-            unit_palette_name: "unittem.pal",
-            theater_palette_name: "temperat.pal",
-            mix_archives: &["temperat.mix", "tem.mix", "isotemmd.mix", "isotemp.mix"],
-        },
-    ),
-    (
-        "SNOW",
-        TheaterDef {
-            control_name: "snow",
-            extension: "sno",
-            iso_palette_name: "isosno.pal",
-            unit_palette_name: "unitsno.pal",
-            theater_palette_name: "snow.pal",
-            mix_archives: &[
-                "snowmd.mix",
-                "snow.mix",
-                "sno.mix",
-                "isosnomd.mix",
-                "isosnow.mix",
-            ],
-        },
-    ),
-    (
-        "URBAN",
-        TheaterDef {
-            control_name: "urban",
-            extension: "urb",
-            iso_palette_name: "isourb.pal",
-            unit_palette_name: "uniturb.pal",
-            theater_palette_name: "urban.pal",
-            mix_archives: &["urban.mix", "urb.mix", "isourbmd.mix", "isourb.mix"],
-        },
-    ),
-    (
-        "LUNAR",
-        TheaterDef {
-            control_name: "lunar",
-            extension: "lun",
-            iso_palette_name: "isolun.pal",
-            unit_palette_name: "unitlun.pal",
-            theater_palette_name: "lunar.pal",
-            mix_archives: &["lunar.mix", "lun.mix", "isolunmd.mix", "isolun.mix"],
-        },
-    ),
-    (
-        "DESERT",
-        TheaterDef {
-            control_name: "desert",
-            extension: "des",
-            iso_palette_name: "isodes.pal",
-            unit_palette_name: "unitdes.pal",
-            theater_palette_name: "desert.pal",
-            mix_archives: &["desert.mix", "des.mix", "isodesmd.mix", "isodes.mix"],
-        },
-    ),
-    (
-        "NEWURBAN",
-        TheaterDef {
-            control_name: "urbann",
-            extension: "ubn",
-            iso_palette_name: "isoubn.pal",
-            unit_palette_name: "unitubn.pal",
-            theater_palette_name: "urbann.pal",
-            mix_archives: &["urbann.mix", "ubn.mix", "isoubnmd.mix", "isoubn.mix"],
-        },
-    ),
-];
 
 /// Start tile_id and count for one tileset section (e.g., [TileSet0013]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -336,6 +253,10 @@ pub struct TilesetLookup {
     /// Existing suffix siblings are discovered after theater archive activation.
     /// Empty means that this tile has only its pristine file.
     variant_filenames: Vec<Vec<String>>,
+    /// VERA-only, experimental (`docs/picture-model-art.md`): tile_id → the
+    /// stem of its template picture, `{PictureFileName}{NN:02}`, when its
+    /// tileset declares `PictureFileName=`; None draws the TMP's pixels.
+    picture_stems: Vec<Option<String>>,
     /// Tileset index → bounds (start tile_id and count).
     /// Index 0 corresponds to [TileSet0000], etc.
     tileset_bounds: Vec<TilesetBounds>,
@@ -440,6 +361,19 @@ impl TilesetLookup {
             .unwrap_or(&[])
     }
 
+    /// VERA-only, experimental (`docs/picture-model-art.md`): the picture
+    /// that draws template `tile_id`'s file `variant` in place of its TMP's
+    /// pixels: `{stem}.png` for the pristine file, `{stem}a.png`, `b`, ...
+    /// for its suffix siblings. None when its tileset declares no
+    /// `PictureFileName=`.
+    pub fn picture_filename(&self, tile_id: u16, variant: u8) -> Option<String> {
+        let stem = self.picture_stems.get(usize::from(tile_id))?.as_deref()?;
+        Some(match variant {
+            0 => format!("{stem}.png"),
+            v => format!("{stem}{}.png", char::from(b'a' + (v - 1).min(25))),
+        })
+    }
+
     /// Exact independent TMP filename for a resolved file index.
     pub fn filename_for_variant(&self, tile_id: u16, variant: u8) -> Option<&str> {
         if variant == 0 {
@@ -533,17 +467,16 @@ fn checked_tileset_ordinal(ordinal: u32) -> Result<u16, MapError> {
 }
 
 fn read_tileset_row(ini: &IniFile, ordinal: u32) -> Result<Option<(&IniSection, i32)>, MapError> {
-    let section_name = format!("TileSet{ordinal:04}");
-    let section = ini.section(&section_name);
-    let tiles_in_set = section.map_or(-1, |section| section.read_int("TilesInSet", -1));
+    // An absent section reads the -1 default, which ends the registry too.
+    let Some(section) = ini.section(&format!("TileSet{ordinal:04}")) else {
+        return Ok(None);
+    };
+    let tiles_in_set = section.read_int("TilesInSet", -1);
     if tiles_in_set == -1 {
         return Ok(None);
     }
     checked_tileset_ordinal(ordinal)?;
-    Ok(Some((
-        section.expect("nonterminating TilesInSet requires a section"),
-        tiles_in_set,
-    )))
+    Ok(Some((section, tiles_in_set)))
 }
 
 /// Parse a theater INI file into a TilesetLookup.
@@ -561,6 +494,7 @@ pub fn parse_tileset_ini(ini_data: &[u8], extension: &str) -> Result<TilesetLook
 fn parse_tileset_sections(ini: &IniFile, extension: &str) -> Result<TilesetLookup, MapError> {
     let mut entries: Vec<Option<String>> = Vec::new();
     let mut variant_filenames: Vec<Vec<String>> = Vec::new();
+    let mut picture_stems: Vec<Option<String>> = Vec::new();
     let mut tileset_bounds: Vec<TilesetBounds> = Vec::new();
     let mut set_names: Vec<String> = Vec::new();
     let mut morphable_flags: Vec<bool> = Vec::new();
@@ -582,6 +516,9 @@ fn parse_tileset_sections(ini: &IniFile, extension: &str) -> Result<TilesetLooku
         // blank instead (every retail tileset names its file).
         let filename: &str = section.read_name("FileName", 0x40).unwrap_or("");
         let set_name: &str = section.read_name("SetName", 0x40).unwrap_or("No Name");
+        // VERA-only, experimental (docs/picture-model-art.md): the set's
+        // templates draw from `{PictureFileName}{NN:02}.png`.
+        let picture_name = section.read_name("PictureFileName", 0x40);
         let last_tiles_in_set = section.read_int("LastTilesInSet", -1);
         if last_tiles_in_set != -1 && last_tiles_in_set != tiles_in_set {
             let boundary = legacy_cursor.wrapping_add(last_tiles_in_set);
@@ -658,6 +595,7 @@ fn parse_tileset_sections(ini: &IniFile, extension: &str) -> Result<TilesetLooku
             for _ in 0..usize::from(tiles_in_set) {
                 entries.push(None);
                 variant_filenames.push(Vec::new());
+                picture_stems.push(None);
                 tile_anims.push(None);
             }
         } else {
@@ -668,6 +606,7 @@ fn parse_tileset_sections(ini: &IniFile, extension: &str) -> Result<TilesetLooku
                 let main_name = format!("{}{:02}.{}", filename, i, extension);
                 entries.push(Some(main_name));
                 variant_filenames.push(Vec::new());
+                picture_stems.push(picture_name.map(|name| format!("{name}{i:02}")));
                 tile_anims.push(anim_section.and_then(|section| parse_tile_anim(section, i)));
             }
         }
@@ -681,6 +620,7 @@ fn parse_tileset_sections(ini: &IniFile, extension: &str) -> Result<TilesetLooku
     Ok(TilesetLookup {
         entries,
         variant_filenames,
+        picture_stems,
         tileset_bounds,
         set_names,
         morphable_flags,
@@ -728,28 +668,6 @@ fn parse_tile_anim(section: &IniSection, tile_ordinal: u32) -> Option<TileAnimAt
     })
 }
 
-/// The TMP extension of a theater name (e.g. "TEMPERATE" -> "tem").
-pub fn theater_extension(name: &str) -> Option<&'static str> {
-    theater_def(name).map(|def| def.extension)
-}
-
-/// Every active-YR theater as `(name, TMP extension)`, e.g.
-/// `("TEMPERATE", "tem")`, in definition order.
-pub fn theater_names_and_extensions() -> impl Iterator<Item = (&'static str, &'static str)> {
-    THEATER_DEFS
-        .iter()
-        .map(|(name, def)| (*name, def.extension))
-}
-
-/// Look up the theater definition for a theater name (e.g., "TEMPERATE").
-fn theater_def(name: &str) -> Option<&'static TheaterDef> {
-    let upper: String = name.to_ascii_uppercase();
-    THEATER_DEFS
-        .iter()
-        .find(|(n, _)| *n == upper)
-        .map(|(_, def)| def)
-}
-
 /// Result of loading theater data: tilesets, palettes, extension, raw INI bytes.
 pub struct TheaterData {
     pub lookup: TilesetLookup,
@@ -793,9 +711,18 @@ pub struct TheaterData {
     pub cliff_ranges: TheaterCliffRanges,
     /// Tile-identity `[General]` keys consumed by the random-map generator.
     pub rmg_tiles: RmgTileKeys,
+    /// First tiles of `[General] Ice1Set`/`Ice2Set`/`Ice3Set`, the Firestorm
+    /// ice chain's three families (docs/ts-ice.md). `None` keeps ice off.
+    pub ice_sets: Option<[u16; 3]>,
+    pub(crate) terrain_files: TerrainFiles,
 }
 
 impl TheaterData {
+    /// The map selected VERA's built-in snow tiles. A mod can supply its own ice separately.
+    pub fn uses_bundled_ice(&self) -> bool {
+        self.terrain_files == TerrainFiles::BundledIce
+    }
+
     /// `BridgeMiddle1/2` as tile-index offsets: the NS (EW) bridgehead variant
     /// block occupies `BridgeSet_start + {N-1, N, N+1, N+2}`. Negative and
     /// oversized signed keys have no u16 tile identity and are None.
@@ -841,31 +768,6 @@ impl BridgeMiddleTiles {
     }
 }
 
-/// The theater INI `load_theater` reads for a control name: the one the
-/// selected INI roots name (`IniRoots::theater_ini`), else the stock
-/// `%sMD.INI` name. VERA: falling back keeps a game folder that loaded the
-/// stock INI before a suffix was selected loading.
-fn theater_ini_name(asset_manager: &AssetManager, control_name: &str) -> String {
-    let selected = asset_manager.ini_roots().theater_ini(control_name);
-    if asset_manager.resolve_ref(&selected).is_some() {
-        return selected;
-    }
-    crate::util::ini_roots::IniRoots::default().theater_ini(control_name)
-}
-
-/// VERA: each theater's INI as `load_theater` names it, in table order. Its
-/// tilesets decide every map cell's land and height, so the multiplayer
-/// agreement and Quick Match's check for changed game files compare it.
-/// The lookup sees whichever theater MIX group the last load activated, and a
-/// suffixed INI that only a theater MIX holds is outside this; theater MIXes
-/// search last, and retail theater INIs come from `localmd.mix`.
-pub fn theater_ini_names(asset_manager: &AssetManager) -> Vec<String> {
-    THEATER_DEFS
-        .iter()
-        .map(|(_, def)| theater_ini_name(asset_manager, def.control_name))
-        .collect()
-}
-
 /// VERA: the theater tiles the game folder changes ([`changed_tiles`]).
 pub struct ChangedTiles {
     /// The loose files and outermost archives that change them, once each.
@@ -891,13 +793,10 @@ pub struct ChangedTiles {
 /// MIXes as `AssetManager::theater_archives_unmounted` finds them.
 pub fn changed_tiles(asset_manager: &AssetManager) -> ChangedTiles {
     use crate::rules::retail_sources::{game_folder_file, shipped_source};
-    let registered: Vec<_> = asset_manager
-        .registered_archives()
-        .filter_map(|(source, archive)| retail_archive(asset_manager, source, Some(archive)))
-        .collect();
+    let registered = registered_retail(asset_manager);
     // The first registered archive listing each name, as `lookup_index`.
     let mut registered_index = HashMap::new();
-    for (position, (_, archive)) in registered.iter().enumerate() {
+    for (position, (_, _, archive)) in registered.iter().enumerate() {
         for entry in archive.entries() {
             registered_index.entry(entry.id).or_insert(position);
         }
@@ -906,31 +805,22 @@ pub fn changed_tiles(asset_manager: &AssetManager) -> ChangedTiles {
     let mut digest: Option<crate::util::sha256::Sha256> = None;
     for (_, def) in THEATER_DEFS {
         let Some(lookup) = asset_manager
-            .get_with_source_ref(&theater_ini_name(asset_manager, def.control_name))
-            .and_then(|(bytes, _)| IniFile::from_bytes(bytes).ok())
+            .installed_file(&theater_ini_name(asset_manager, def.control_name))
+            .and_then(|(_, bytes)| IniFile::from_bytes(bytes).ok())
             .and_then(|ini| parse_tileset_sections(&ini, def.extension).ok())
         else {
             continue;
         };
         let theater = asset_manager.theater_archives_unmounted(def.mix_archives);
-        let theater_retail: Vec<_> = theater
-            .iter()
-            .filter_map(|unmounted| {
-                retail_archive(
-                    asset_manager,
-                    &unmounted.source,
-                    unmounted.archive.as_deref(),
-                )
-            })
-            .collect();
+        let theater_retail = unmounted_retail(asset_manager, &theater);
         let read = |name: &str| asset_manager.resolve_ref_with_unmounted(name, &theater);
         let read_retail = |name: &str| {
             let id = mix_hash(name);
-            let (replaces, archive) = match registered_index.get(&id) {
+            let (_, replaces, archive) = match registered_index.get(&id) {
                 Some(&position) => &registered[position],
                 None => theater_retail
                     .iter()
-                    .find(|(_, archive)| archive.contains_id(id))?,
+                    .find(|(_, _, archive)| archive.contains_id(id))?,
             };
             archive.get_by_id(id).map(|bytes| (*replaces, bytes))
         };
@@ -990,22 +880,25 @@ pub fn changed_tiles(asset_manager: &AssetManager) -> ChangedTiles {
     }
 }
 
-/// What a retail install searches in place of one archive (`None` when it
-/// does not open): the archive itself when it ships; else the shipped copy of
-/// the archive of its name, with the source it stands in for; else nothing
-/// (`expandmd99.mix`).
-fn retail_archive<'a>(
-    assets: &AssetManager,
-    source: &'a str,
-    archive: Option<&'a MixArchive>,
-) -> Option<(Option<&'a str>, Cow<'a, MixArchive>)> {
-    if let Some(archive) = archive.filter(|_| crate::rules::retail_sources::shipped_source(source))
-    {
-        return Some((None, Cow::Borrowed(archive)));
-    }
-    let name = source.rsplit("->").next().unwrap_or(source).trim();
-    crate::rules::retail_sources::shipped_nested_archive(assets, name)
-        .map(|copy| (Some(source), Cow::Owned(copy)))
+/// A theater's archives that are not registered
+/// (`AssetManager::theater_archives_unmounted`) as a retail install searches
+/// them, after the registered ones. A loose one that does not open still
+/// gives the shipped copy it hides.
+fn unmounted_retail<'a>(
+    asset_manager: &'a AssetManager,
+    unmounted: &'a [crate::assets::asset_manager::UnmountedArchive<'a>],
+) -> Vec<RetailArchive<'a>> {
+    unmounted
+        .iter()
+        .filter_map(|unmounted| {
+            let (replaces, retail) = retail_archive(
+                asset_manager,
+                &unmounted.source,
+                unmounted.archive.as_deref(),
+            )?;
+            Some((unmounted.source.as_str(), replaces, retail))
+        })
+        .collect()
 }
 
 /// A tile's files as a theater reads them: the pristine file and its
@@ -1020,6 +913,92 @@ fn tile_files(pristine: &str, mut exists: impl FnMut(&str) -> bool) -> Vec<Strin
         .collect()
 }
 
+/// VERA: which copies of a theater's INI and tile files a load reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerrainFiles {
+    /// As every other file is found, the game folder's changes included.
+    GameFolder,
+    /// As a retail install reads them ([`original_terrain_names`]), whatever
+    /// the game folder adds or changes. Players whose folders differ in
+    /// terrain files then load one world.
+    Original,
+    /// The original Yuri's Revenge snow terrain with VERA's map-authoring extension.
+    BundledIce,
+}
+
+impl TerrainFiles {
+    fn ini_name(self, assets: &AssetManager, def: &TheaterDef) -> String {
+        if self == Self::BundledIce {
+            "snowmd.ini".to_owned()
+        } else {
+            theater_ini_name(assets, def.control_name)
+        }
+    }
+}
+
+/// VERA: the terrain files network play of the original game reads: the
+/// original ones, unless a mod is selected, whose terrain is its game.
+/// Players whose game folders hold other terrain files then load, and make
+/// from a seed, one world, and the rules agreement leaves those files out
+/// (the app's `ProcessAssets::multiplayer_rules_digest`).
+pub fn network_terrain_files(asset_manager: &AssetManager, network: bool) -> TerrainFiles {
+    if network && !asset_manager.mod_selected() {
+        TerrainFiles::Original
+    } else {
+        TerrainFiles::GameFolder
+    }
+}
+
+/// VERA: [`load_theater_with`] the files [`network_terrain_files`] names, or
+/// the game folder's when no retail copy of the theater's INI is found.
+/// `AssetManager::names_pinned` tells which it read.
+pub fn load_theater_for_play(
+    asset_manager: &mut AssetManager,
+    theater_name: &str,
+    network: bool,
+) -> Option<TheaterData> {
+    if network_terrain_files(asset_manager, network) == TerrainFiles::Original
+        && let Ok(theater) = load_theater_with(asset_manager, theater_name, TerrainFiles::Original)
+    {
+        return Some(theater);
+    }
+    load_theater(asset_manager, theater_name)
+}
+
+/// A map opts into the bundled tiles independently of the rules layers and of
+/// IceGrowthEnabled, which controls refreezing in an existing ice theater.
+pub fn map_requests_bundled_ice(theater_name: &str, ini: &IniFile) -> bool {
+    ImageTheater::from_name(theater_name) == ImageTheater::Snow
+        && ini.section_or_empty("Map").read_bool("VeraIce", false)
+}
+
+/// Resolve the terrain requested by a particular scenario. Ordinary scenarios
+/// can launch without a complete theater where their caller permits it. An
+/// ice map needs the installed pack and its stock snow base to play.
+pub fn load_scenario_theater(
+    asset_manager: &mut AssetManager,
+    theater_name: &str,
+    map_ini: &IniFile,
+    network: bool,
+) -> anyhow::Result<Option<TheaterData>> {
+    let enabled = map_requests_bundled_ice(theater_name, map_ini);
+    load_theater_with_bundled_ice(asset_manager, theater_name, enabled, network)
+}
+
+/// Rebind the same terrain for a fresh map or a saved world.
+pub fn load_theater_with_bundled_ice(
+    asset_manager: &mut AssetManager,
+    theater_name: &str,
+    enabled: bool,
+    network: bool,
+) -> anyhow::Result<Option<TheaterData>> {
+    if enabled && ImageTheater::from_name(theater_name) == ImageTheater::Snow {
+        load_theater_with(asset_manager, theater_name, TerrainFiles::BundledIce).map(Some)
+    } else {
+        Ok(load_theater_for_play(asset_manager, theater_name, network))
+    }
+}
+
 /// Load tileset data for a theater.
 ///
 /// Replaces the active theater MIX group, then loads the theater INI the
@@ -1028,26 +1007,41 @@ fn tile_files(pristine: &str, mut exists: impl FnMut(&str) -> bool) -> Vec<Strin
 /// filenames.
 /// The AssetManager is mutable because theater MIX archives are loaded on demand.
 pub fn load_theater(asset_manager: &mut AssetManager, theater_name: &str) -> Option<TheaterData> {
-    let def: &TheaterDef = theater_def(theater_name)?;
+    load_theater_with(asset_manager, theater_name, TerrainFiles::GameFolder)
+        .inspect_err(|error| log::warn!("Theater {theater_name}: {error:#}"))
+        .ok()
+}
 
-    if let Err(err) = asset_manager.activate_theater_archives(theater_name, def.mix_archives) {
-        log::warn!(
-            "Theater {}: archive activation failed: {}",
-            theater_name,
-            err
-        );
-        return None;
-    }
+/// VERA: [`load_theater`] reading the theater's INI and tile files as `files`
+/// says. The choice holds for every later read of those names, the tiles a
+/// match loads after this included, until the next theater load.
+pub fn load_theater_with(
+    asset_manager: &mut AssetManager,
+    theater_name: &str,
+    files: TerrainFiles,
+) -> anyhow::Result<TheaterData> {
+    asset_manager.pin_names(None);
+    let def =
+        theater_def(theater_name).with_context(|| format!("Unknown map theater {theater_name}"))?;
+    asset_manager
+        .activate_theater_archives(theater_name, def.mix_archives)
+        .with_context(|| format!("Could not open the {theater_name} terrain archives"))?;
+    let ini_name = files.ini_name(asset_manager, def);
+    let pinned_table = if files == TerrainFiles::GameFolder {
+        None
+    } else {
+        let (pinned, ini, lookup) = original_terrain_names(asset_manager, def, files, &ini_name)?;
+        asset_manager.pin_names(Some(pinned));
+        Some((ini, lookup))
+    };
 
     let selected = asset_manager.ini_roots().theater_ini(def.control_name);
-    let ini_name = theater_ini_name(asset_manager, def.control_name);
-    if ini_name != selected {
+    if files != TerrainFiles::BundledIce && ini_name != selected {
         log::warn!("Theater {theater_name}: INI '{selected}' not found; reading '{ini_name}'");
     }
-    let Some((ini_data, ini_source)) = asset_manager.get_with_source(&ini_name) else {
-        log::warn!("Theater {theater_name}: INI '{ini_name}' not found");
-        return None;
-    };
+    let (ini_data, ini_source) = asset_manager
+        .get_with_source(&ini_name)
+        .with_context(|| format!("Could not find {ini_name} for the {theater_name} theater"))?;
     log::info!(
         "Theater {}: INI '{}' from {}",
         theater_name,
@@ -1058,8 +1052,13 @@ pub fn load_theater(asset_manager: &mut AssetManager, theater_name: &str) -> Opt
     // TileSet rows and General metadata share the native INI parser. Original
     // 545535..545C3F uses exact-case General keys and ReadInt5276D0 syntax;
     // tools/rules_oracle/theater_general_reader.md preserves executed results.
-    let ini = IniFile::from_bytes(&ini_data).ok()?;
-    let mut lookup = parse_tileset_sections(&ini, def.extension).ok()?;
+    let (ini, mut lookup) = if let Some(table) = pinned_table {
+        table
+    } else {
+        let ini = IniFile::from_bytes(&ini_data)?;
+        let lookup = parse_tileset_sections(&ini, def.extension)?;
+        (ini, lookup)
+    };
     // Diagnostic: log first 15 tilesets for debugging tile mapping.
     for (idx, (bounds, name)) in lookup
         .tileset_bounds
@@ -1096,7 +1095,8 @@ pub fn load_theater(asset_manager: &mut AssetManager, theater_name: &str) -> Opt
     );
 
     let (unit_palette, iso_palette) =
-        load_theater_unit_and_iso_palettes(asset_manager, theater_name)?;
+        load_theater_unit_and_iso_palettes(asset_manager, theater_name)
+            .with_context(|| format!("Could not find the {theater_name} theater palettes. Check your game data folder in Options and try again."))?;
     let tiberium_palette = load_exact_palette(
         asset_manager,
         def.theater_palette_name,
@@ -1131,6 +1131,14 @@ pub fn load_theater(asset_manager: &mut AssetManager, theater_name: &str) -> Opt
         &mut cliff_ranges,
         &mut rmg_tiles,
     );
+    let ice_sets = resolve_ice_sets(theater_name, &lookup, general);
+    // The published map format assigns fixed numbers to these tiles. Never
+    // silently play an ice map on a different layout of the base snow theater.
+    if files == TerrainFiles::BundledIce && ice_sets != Some([4096, 4160, 4224]) {
+        anyhow::bail!(
+            "This map needs the original Yuri’s Revenge snow terrain. Check your game data folder in Options and try again."
+        );
+    }
     let high_bridge_rim_tiles = HighBridgeRimTiles::read(
         bridge_set
             .and_then(|set| lookup.bounds().get(usize::from(set)))
@@ -1159,6 +1167,8 @@ pub fn load_theater(asset_manager: &mut AssetManager, theater_name: &str) -> Opt
         automatic_tube_bases,
         cliff_ranges,
         rmg_tiles,
+        ice_sets,
+        terrain_files: files,
     };
     let [bridge_middle_1, bridge_middle_2] = theater.bridge_middles();
     if bridge_set.is_some() || wood_bridge_set.is_some() {
@@ -1191,7 +1201,107 @@ pub fn load_theater(asset_manager: &mut AssetManager, theater_name: &str) -> Opt
         );
     }
 
-    Some(theater)
+    Ok(theater)
+}
+
+/// VERA: a theater's INI, its isometric palette and the tile files its
+/// tilesets name, pinned to the archives a retail install reads them from, as
+/// [`changed_tiles`] compares them: the registered archives in their order
+/// ([`registered_retail`]), then the theater's archives that are not
+/// registered ([`unmounted_retail`]), and no loose file. The names are the
+/// INI as [`theater_ini_name`] selects it, each tile's pristine file and
+/// every variant suffix a load can probe ([`contiguous_variant_filenames`]),
+/// so a tile or variant that only the game folder has reads as absent, and
+/// the palette that draws those tiles. Called with the theater's archives
+/// active. The returned table is also the one the scenario uses.
+fn original_terrain_names(
+    asset_manager: &AssetManager,
+    def: &TheaterDef,
+    files: TerrainFiles,
+    ini_name: &str,
+) -> anyhow::Result<(PinnedNames, IniFile, TilesetLookup)> {
+    let unmounted = asset_manager.theater_archives_unmounted(def.mix_archives);
+    let mut archives = registered_retail(asset_manager);
+    archives.extend(unmounted_retail(asset_manager, &unmounted));
+    let ini_id = mix_hash(ini_name);
+    let bytes = archives
+        .iter()
+        .find(|(_, _, archive)| archive.contains_id(ini_id))
+        .and_then(|(_, _, archive)| archive.get_by_id(ini_id))
+        .with_context(|| format!("Could not find retail {ini_name}. Check your game data folder in Options and try again."))?;
+    let mut ini = IniFile::from_bytes(bytes)?;
+    if files == TerrainFiles::BundledIce {
+        // The loose files belong to one release. Pin the checked MIX and merge
+        // its companion definitions into the same table used for all tile reads.
+        let (mix, definitions) = crate::assets::ice_pack::load().context(
+            "This map needs VERA’s ice tiles. Reinstall VERA20K to restore its Terrain folder.",
+        )?;
+        let ice = crate::assets::mix_archive::MixArchive::from_bytes(mix)?;
+        ini.merge(&IniFile::from_bytes(&definitions)?);
+        archives.insert(0, ("vera_ice.mix", None, std::borrow::Cow::Owned(ice)));
+    }
+    let lookup = parse_tileset_sections(&ini, def.extension)?;
+    let mut names = vec![ini_name.to_owned(), def.iso_palette_name.to_owned()];
+    for pristine in lookup.entries.iter().flatten() {
+        names.push(pristine.clone());
+        if let Some((stem, extension)) = pristine.rsplit_once('.') {
+            names
+                .extend((0..MAX_VARIANT_SUFFIXES).map(|offset| {
+                    format!("{stem}{}.{extension}", char::from(b'a' + offset as u8))
+                }));
+        }
+    }
+    let pinned = PinnedNames::new(
+        names.iter().map(String::as_str),
+        archives
+            .into_iter()
+            .map(|(source, _, archive)| (source.to_owned(), archive)),
+    );
+    Ok((pinned, ini, lookup))
+}
+
+/// A game folder for terrain tests, as a tile pack leaves one. `ra2md.mix`
+/// ships a Snow whose table names two tiles and holds one, `clear01.sno` with
+/// its variant `clear01a.sno`. `expandmd06.mix` changes the table, gives
+/// that tile other bytes and fills the empty slot with `clear02.sno`, and a
+/// loose `clear01b.sno` adds a variant.
+#[cfg(any(test, feature = "test-support"))]
+pub fn terrain_test_install(
+    label: &str,
+) -> crate::assets::asset_manager::test_support::TestDirectory {
+    use crate::map::source::test_support::make_new_format_mix_bytes;
+    let dir = crate::assets::asset_manager::test_support::audio_test_install(label);
+    let local = make_new_format_mix_bytes(&[(
+        "snowmd.ini",
+        b"[TileSet0000]\nFileName=clear\nTilesInSet=2\n",
+    )]);
+    let tiles = make_new_format_mix_bytes(&[
+        ("clear01.sno", b"tile"),
+        ("clear01a.sno", b"next"),
+        ("isosno.pal", &[0; 768]),
+    ]);
+    std::fs::remove_file(dir.path().join("localmd.mix")).unwrap();
+    let pack = make_new_format_mix_bytes(&[
+        (
+            "snowmd.ini",
+            b"[TileSet0000]\nFileName=clear\nTilesInSet=2\nMorphable=yes\n",
+        ),
+        ("clear01.sno", b"changed"),
+        ("clear02.sno", b"added"),
+    ]);
+    let files: [(&str, &[u8]); 4] = [
+        (
+            "ra2md.mix",
+            &make_new_format_mix_bytes(&[("localmd.mix", &local), ("isosnomd.mix", &tiles)]),
+        ),
+        ("expandmd06.mix", &pack),
+        ("clear01b.sno", b"added"),
+        ("unitsno.pal", &[0; 768]),
+    ];
+    for (name, bytes) in files {
+        std::fs::write(dir.path().join(name), bytes).unwrap();
+    }
+    dir
 }
 
 /// The stock corpus stops at `g`. The alphabet-wide cap is deliberately well
@@ -1232,9 +1342,21 @@ fn resolve_contiguous_variant_chains(lookup: &mut TilesetLookup, asset_manager: 
         let Some(pristine) = pristine.as_deref() else {
             continue;
         };
-        *siblings = contiguous_variant_filenames(pristine, |candidate| {
-            asset_manager.get_ref(candidate).is_some()
-        });
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        {
+            *siblings = contiguous_variant_filenames(pristine, |candidate| {
+                asset_manager.get_ref(candidate).is_some()
+            });
+        }
+        // The browser build reads the probe for this question alone: a
+        // borrowed lookup would keep every variant TMP of the theater in wasm
+        // memory, which never shrinks, for a yes or no.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        {
+            *siblings = contiguous_variant_filenames(pristine, |candidate| {
+                asset_manager.get_shared(candidate).is_some()
+            });
+        }
         if !siblings.is_empty() {
             groups += 1;
             sibling_files += siblings.len();
@@ -1299,6 +1421,34 @@ pub(crate) fn resolve_rmg_tile_keys(
     }
 }
 
+/// Firestorm 2.0 Read_Theater 0x4f3950 reads `Ice1Set`, `Ice2Set`, `Ice3Set`
+/// and `IceShoreSet` with Get_Int (default -1) and keeps each set's first
+/// tile; gamemd reads none of them. Its ice code runs on every SNOW map, but
+/// classifies tiles by fixed 0x40-tile windows from those bases, so VERA runs
+/// it only where they hold real tiles: a Snow theater whose three ice sets
+/// have 0x40 tiles each and whose shore set has any. Retail SNOWMD.INI keeps
+/// all four with `TilesInSet = 0`, which leaves ice off.
+fn resolve_ice_sets(
+    theater_name: &str,
+    lookup: &TilesetLookup,
+    general: Option<&IniSection>,
+) -> Option<[u16; 3]> {
+    if ImageTheater::from_name(theater_name) != ImageTheater::Snow {
+        return None;
+    }
+    let bounds = |key: &str| {
+        let ordinal = general?.read_int(key, -1);
+        lookup.bounds().get(usize::try_from(ordinal).ok()?).copied()
+    };
+    let ice = |key: &str| {
+        bounds(key)
+            .filter(|set| set.count >= 0x40)
+            .map(|set| set.start)
+    };
+    bounds("IceShoreSet").filter(|set| set.count > 0)?;
+    Some([ice("Ice1Set")?, ice("Ice2Set")?, ice("Ice3Set")?])
+}
+
 /// The `[General] Medians=` ordinal ReadTheater545150 keeps. Ares' MediansFix
 /// (Ares.dll 1006A920, hook 0x545904 right after the ReadInt) turns the
 /// missing-key -1 into 71: SNOWMD.INI, the one shipped theater without the
@@ -1342,7 +1492,7 @@ fn apply_lunar_global_zeroing(
     cliff_ranges: &mut TheaterCliffRanges,
     rmg_tiles: &mut RmgTileKeys,
 ) {
-    if !theater_name.eq_ignore_ascii_case("LUNAR") {
+    if ImageTheater::from_name(theater_name) != ImageTheater::Lunar {
         return;
     }
     *bridge_set = None;
@@ -1486,23 +1636,139 @@ pub fn inject_template_tiles(
     let filename = lookup
         .filename(tile_id as i32)
         .ok_or("no entry in TilesetLookup")?;
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let tmp_data = asset_manager
         .get_ref(filename)
         .ok_or_else(|| format!("TMP {filename} missing from MIX archives"))?;
+    // The browser build's: read for this call alone, not kept by its archive
+    // (wasm memory never shrinks); only the cell list is taken from it.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let tmp_share = asset_manager
+        .get_shared(filename)
+        .ok_or_else(|| format!("TMP {filename} missing from MIX archives"))?;
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let tmp_data: &[u8] = &tmp_share;
     let tmp = TmpFile::from_bytes(tmp_data)
         .map_err(|error| format!("TMP {filename} failed to parse: {error:#}"))?;
-    let cell_count = (tmp.template_width * tmp.template_height) as usize;
-    for sub_tile in 0..cell_count {
-        if tmp.tiles[sub_tile].is_none() {
-            continue;
+    // A map cell names its subtile in one byte, so a template's cells past
+    // the 256th can never be drawn.
+    for (sub_tile, cell) in (0..=u8::MAX).zip(&tmp.tiles) {
+        if cell.is_some() {
+            needed.insert(TileKey {
+                tile_id,
+                sub_tile,
+                variant: 0,
+            });
         }
-        needed.insert(TileKey {
-            tile_id,
-            sub_tile: sub_tile as u8,
-            variant: 0,
-        });
     }
     Ok(())
+}
+
+/// VERA-only, experimental (`docs/picture-model-art.md`): a template's
+/// picture, one frame per TMP cell slot in file order (empty slots
+/// included), each cell's canvas (`pixel_width` x `pixel_height`, the
+/// diamond and its extra data) at the frame's top-left corner, the frames as
+/// large as the largest cell canvas times a whole `scale` (1 to 8). Only the
+/// colour comes from it; height, ramp, land, Z data, extra-data placement and
+/// radar colours stay the TMP's, so the simulation and the tile's Z and
+/// occlusion are unchanged.
+struct TilePicture {
+    frames: crate::assets::picture_file::PictureFrames,
+    scale: u32,
+}
+
+impl TilePicture {
+    /// `name` for `tmp`, else its WebP twin
+    /// (`crate::assets::picture_file::find_picture`); None, reported in the
+    /// game, when it is missing, unreadable or does not fit the TMP's cells.
+    /// The TMP's pixels then draw.
+    fn load(asset_manager: &AssetManager, name: &str, tmp: &TmpFile) -> Option<Self> {
+        let max = tmp.tiles.iter().flatten().fold([1u32, 1u32], |max, tile| {
+            [max[0].max(tile.pixel_width), max[1].max(tile.pixel_height)]
+        });
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        let found =
+            crate::assets::picture_file::find_picture(name, |name| asset_manager.get_ref(name));
+        // The browser build's: the picture read for this template alone. Its
+        // archive would otherwise keep every tile picture the map draws in
+        // wasm memory, which never shrinks, after its cells are cut out.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let shared =
+            crate::assets::picture_file::find_picture(name, |name| asset_manager.get_shared(name));
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let found = shared
+            .as_ref()
+            .map(|(file, bytes)| (file.clone(), &**bytes));
+        let file = found.as_ref().map_or(name, |(file, _)| &**file);
+        let loaded = found
+            .as_ref()
+            .map(|&(_, bytes)| bytes)
+            .ok_or_else(|| "the file is not found".to_owned())
+            .and_then(|bytes| {
+                crate::assets::picture_file::PictureFrames::decode(bytes)
+                    .map_err(|error| error.to_string())
+            })
+            .and_then(|frames| {
+                let scale = frames.width / max[0];
+                if scale == 0
+                    || scale > 8
+                    || [frames.width, frames.height] != [max[0] * scale, max[1] * scale]
+                    || frames.frames.len() != tmp.tiles.len()
+                {
+                    return Err(format!(
+                        "{}x{} with {} frames is not {} frames of a whole multiple of {}x{}",
+                        frames.width,
+                        frames.height,
+                        frames.frames.len(),
+                        tmp.tiles.len(),
+                        max[0],
+                        max[1]
+                    ));
+                }
+                Ok(Self { frames, scale })
+            });
+        match loaded {
+            Ok(picture) => {
+                log::info!(
+                    "Tile picture {file}: {} cells at {}x",
+                    picture.frames.frames.len(),
+                    picture.scale
+                );
+                Some(picture)
+            }
+            Err(error) => {
+                log::warn!("Tile picture {file} cannot be drawn: {error}");
+                crate::rules::art_problems::report(
+                    file,
+                    "PictureFileName=",
+                    &format!("{file} cannot be drawn ({error})"),
+                    "the tile's TMP pixels are drawn",
+                );
+                None
+            }
+        }
+    }
+}
+
+/// Cell `index`'s RGBA: from its template picture when one loaded
+/// ([`TilePicture`]), else the TMP's own pixels through `palette`.
+fn tile_rgba(
+    tmp: &TmpFile,
+    index: usize,
+    palette: &Palette,
+    picture: Option<&TilePicture>,
+) -> Result<Vec<u8>, crate::assets::error::AssetError> {
+    if let Some(picture) = picture
+        && let Some(tile) = tmp.tiles.get(index).and_then(Option::as_ref)
+        && let Some(rgba) = picture.frames.shrunk_region(
+            index,
+            picture.scale,
+            [tile.pixel_width, tile.pixel_height],
+        )
+    {
+        return Ok(rgba);
+    }
+    tmp.tile_to_rgba(index, palette)
 }
 
 /// Load RGBA tile images for tiles needed by the map. Groups by tile_id
@@ -1560,7 +1826,25 @@ pub fn load_tile_images(
             }
         };
 
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let tmp_data: &[u8] = match asset_manager.get_ref(filename) {
+            Some(d) => d,
+            None => {
+                missing_file_count += sub_tiles.len() as u32;
+                if missing_file_samples.len() < SAMPLE_CAP {
+                    missing_file_samples.push((*tile_id, filename.to_string()));
+                }
+                log::trace!("TMP not found: {} (tile_id {})", filename, tile_id);
+                continue;
+            }
+        };
+        // The browser build's: the TMP read for this template alone, not kept
+        // by its archive (wasm memory never shrinks); its cells are decoded
+        // below and the file is not read again.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let tmp_share = asset_manager.get_shared(filename);
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let tmp_data: &[u8] = match tmp_share.as_deref() {
             Some(d) => d,
             None => {
                 missing_file_count += sub_tiles.len() as u32;
@@ -1581,6 +1865,9 @@ pub fn load_tile_images(
             }
         };
 
+        let picture = lookup
+            .picture_filename(*tile_id, 0)
+            .and_then(|file| TilePicture::load(asset_manager, &file, &tmp));
         // Log tile dimensions from first successfully parsed TMP file.
         if images.is_empty() {
             log::info!(
@@ -1605,7 +1892,7 @@ pub fn load_tile_images(
                 empty_cell_count += 1;
                 continue;
             };
-            match tmp.tile_to_rgba(source_sub, palette) {
+            match tile_rgba(&tmp, source_sub, palette, picture.as_ref()) {
                 Ok(rgba) => {
                     images.insert(
                         TileKey {
@@ -1639,13 +1926,25 @@ pub fn load_tile_images(
             continue;
         }
         for (var_idx, var_name) in var_names.iter().enumerate() {
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
             let Some(var_data) = asset_manager.get_ref(var_name) else {
+                log::warn!("Resolved TMP variant disappeared during atlas load: {var_name}");
+                break;
+            };
+            // The browser build's, read for this variant alone as above.
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            let var_share = asset_manager.get_shared(var_name);
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            let Some(var_data) = var_share.as_deref() else {
                 log::warn!("Resolved TMP variant disappeared during atlas load: {var_name}");
                 break;
             };
             let Ok(var_tmp) = TmpFile::from_bytes(var_data) else {
                 break;
             };
+            let picture = lookup
+                .picture_filename(*tile_id, (var_idx + 1) as u8)
+                .and_then(|file| TilePicture::load(asset_manager, &file, &var_tmp));
             for &sub in sub_tiles {
                 let Some(source_sub) =
                     wrapped_subtile_index(sub, var_tmp.template_width, var_tmp.template_height)
@@ -1656,7 +1955,7 @@ pub fn load_tile_images(
                 else {
                     continue;
                 };
-                if let Ok(rgba) = var_tmp.tile_to_rgba(source_sub, palette) {
+                if let Ok(rgba) = tile_rgba(&var_tmp, source_sub, palette, picture.as_ref()) {
                     images.insert(
                         TileKey {
                             tile_id: *tile_id,

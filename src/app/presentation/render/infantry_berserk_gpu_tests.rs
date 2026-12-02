@@ -5,7 +5,7 @@
 //! live SHP emitter, including its map/TMP depth inputs. CAOS has separate controls.
 
 use super::super::draw_plan_lowering::{
-    NativeDisplayOrder, ObjectPieceInstance, PlannedObjectInstance, lower_object_instances,
+    NativeDisplayOrder, ObjectPieceInstance, PlannedObjects, lower_object_instances,
 };
 use super::*;
 use crate::app::presentation::instances::{ShpInputs, build_shp_instances_from_inputs};
@@ -345,7 +345,7 @@ fn render_original_body_pixels(
                 &theater,
                 &assets,
                 &crate::rules::terrain_rules::TerrainRules::from_ini(&raw_rules),
-                &resources.overlay_registry,
+                resources.rules.overlay_registry(),
                 false,
                 0,
                 Default::default(),
@@ -393,7 +393,8 @@ fn render_original_body_pixels(
         let sim = &runtime.simulation;
         let mut batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, format);
         let mut view = camera(size);
-        view.native_z_origin_y = int(&surface["depth_baseline"]) as f32 - 32768.;
+        // The capture's Z buffer seeds at its baseline (`native_z::ZSeed`).
+        view.native_z_pan = (32768 - int(&surface["depth_baseline"])) as f32;
         batch.write_camera(&gpu.queue, view);
         let atlas = build_sprite_atlas(
             &gpu.device,
@@ -485,11 +486,7 @@ fn render_original_body_pixels(
                 ];
                 batch.write_camera(&gpu.queue, view);
             }
-            let gi = runtime
-                .simulation
-                .entities_mut_for_test()
-                .get_mut(1)
-                .unwrap();
+            let gi = runtime.simulation.entity_mut_for_test(1).unwrap();
             gi.berserk
                 .set_active_for_test(input["berserk"].as_bool().unwrap());
             gi.body_facing = FacingClass::new(int(&input["facing"]) as u16, 0);
@@ -498,6 +495,7 @@ fn render_original_body_pixels(
             let presented = crate::app::presentation::frame::PresentationFrame::capture(
                 &runtime,
                 &Default::default(),
+                false,
             );
             let gi_record = presented.object(1).unwrap();
             let before = sim.state_hash();
@@ -530,7 +528,7 @@ fn render_original_body_pixels(
                 .expect("actual sequence frame in production atlas");
             let parent = order.object_draw(1, SpriteEncoding::Plain).unwrap();
             assert_eq!(parent.policy.render_z, RenderZPolicy::ReadOnly);
-            let extra = body_extra_light(gi, &rules, &sim, None);
+            let extra = body_extra_light(gi_record, &rules, sim, None);
             let light = body_palette_light(&light_grid, (10, 20), extra);
             let (tint, light) = techno_effect_light(
                 gi_record,
@@ -578,18 +576,22 @@ fn render_original_body_pixels(
             let position = [anchor[0] + entry.offset_x, anchor[1] + entry.offset_y];
             let gradient = pack_z_gradient(ZGradient::Vertical, false);
             assert_eq!(gradient, int(&body["gradient"]) as u32);
-            let mut objects = Vec::new();
+            let mut objects = PlannedObjects::default();
             if production {
                 let voxel_images =
                     RefCell::new(crate::render::voxel_image_cache::VoxelImageCache::default());
+                let zshape_skips = std::cell::RefCell::default();
                 build_shp_instances_from_inputs(
                     &ShpInputs {
+                        motion: None,
+                        diagnostics: None,
                         runtime: &runtime,
                         frame: &presented,
                         atlas: Some(&atlas),
                         overlay_atlas: None,
                         unit_atlas: None,
                         voxel_images: &voxel_images,
+                        zshape_skips: &zshape_skips,
                         depth_tested_images: None,
                         camera: view.camera_pos,
                         render_size: size,
@@ -598,20 +600,20 @@ fn render_original_body_pixels(
                             crate::app::presentation::render::tactical_world_viewport(
                                 view.camera_pos,
                                 [0, 0, size[0], size[1]],
-                                None,
                             ),
                         axis: crate::render::batch::DepthAxis::NONE,
                         local_owner: Some("PreparedHouse"),
                         ignore_visibility: true,
                         lighting: &light_grid,
                         house_colors: &house_colors,
-                        building_zshape: false,
+                        building_zshape: None,
+                        model_frame: None,
                     },
                     &mut objects,
                     &order,
                 );
             } else {
-                objects.push(PlannedObjectInstance::object(
+                objects.object(
                     parent,
                     vec![ObjectPieceInstance {
                         target: ObjectTexture::ShpPage(entry.page as usize),
@@ -632,7 +634,7 @@ fn render_original_body_pixels(
                             ..Default::default()
                         },
                     }],
-                ));
+                );
             }
             let layers = lower_object_instances(objects);
             let layer = &layers[2];

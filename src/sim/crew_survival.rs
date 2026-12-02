@@ -105,6 +105,7 @@
 mod ares_survivors;
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::FactoryType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -113,8 +114,14 @@ use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::occupancy::RawCellKey;
+use crate::sim::passenger::clear_all_in_open_transport;
 use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::foot_can_enter;
+use crate::sim::world::owner_is_human;
+use crate::sim::world::techno_select;
+use crate::sim::world::terrain_cell_level;
 use crate::sim::world::{
     FrameEffects, PlacementEvidence, RevealOutcome, RevealPosition, RevealRequest, Simulation,
     UninitContext,
@@ -198,16 +205,12 @@ pub(crate) fn foundation_cells(
     rx: u16,
     ry: u16,
     foundation: &crate::rules::foundation::Foundation,
-) -> Vec<(u16, u16)> {
-    foundation
-        .cell_offsets()
-        .into_iter()
-        .filter_map(|(dx, dy)| {
-            let x = u16::try_from(i32::from(rx) + i32::from(dx)).ok()?;
-            let y = u16::try_from(i32::from(ry) + i32::from(dy)).ok()?;
-            Some((x, y))
-        })
-        .collect()
+) -> impl Iterator<Item = (u16, u16)> + '_ {
+    foundation.cell_offsets().filter_map(move |(dx, dy)| {
+        let x = u16::try_from(i32::from(rx) + i32::from(dx)).ok()?;
+        let y = u16::try_from(i32::from(ry) + i32::from(dy)).ok()?;
+        Some((x, y))
+    })
 }
 
 /// The unit gate against `CrewEscape=` (`0x00738218..0x0073822D`: FILD,
@@ -339,52 +342,76 @@ impl Simulation {
     /// three sides; otherwise the refund over the side's divisor (doubled once
     /// captured), clamped to 1..5.
     pub fn building_survivor_count(&self, rules: &RuleSet, building_id: u64) -> i32 {
-        let Some(entity) = self.substrate.entities.get(building_id) else {
-            return 0;
-        };
-        let Some(object) = self.object_type(entity.type_ref(), rules) else {
-            return 0;
-        };
-        if entity.building.no_survivor.is_set() || !object.crewed {
-            return 0;
-        }
-        let Some(house) = self.houses.get(&entity.owner()) else {
-            return 0;
-        };
-        let side_divisor = rules.side_survivor_divisor(house.side_index());
-        let divisor = match side_divisor {
-            Some(divisor) => divisor,
-            None => match house.side_index() {
-                0 => rules.general.allied_survivor_divisor,
-                1 => rules.general.soviet_survivor_divisor,
-                2 => rules.general.third_survivor_divisor,
-                _ => return 0,
-            },
-        };
-        // The Ares 3.0 building hook (`0x1004C6E0`) treats every non-positive
-        // divisor as no survivors; the stock path keeps its zero-only gate.
-        if divisor == 0 || (side_divisor.is_some() && divisor < 0) {
-            return 0;
-        }
-        let divisor = if entity.building.has_been_captured.is_set() {
-            divisor.wrapping_add(divisor)
-        } else {
-            divisor
-        };
-        let Some(factors) = Self::house_cost_factors(&self.houses, entity.owner()) else {
-            return 0;
-        };
-        let refund = crate::sim::production::type_refund(
+        building_survivor_count(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.houses,
             rules,
-            object,
-            house,
-            &factors,
-            self.session.game_mode_nonzero(),
-            false,
-        );
-        refund.checked_div(divisor).unwrap_or(0).clamp(1, 5)
+            building_id,
+        )
     }
+}
 
+/// `BuildingClass::How_Many_Survivors @ 0x00451330`: zero when
+/// [`NoSurvivor`] (`+0x6E0`), uncrewed or owned by a house outside the
+/// three sides; otherwise the refund over the side's divisor (doubled once
+/// captured), clamped to 1..5.
+pub fn building_survivor_count(
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    rules: &RuleSet,
+    building_id: u64,
+) -> i32 {
+    let Some(entity) = entities.get(building_id) else {
+        return 0;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return 0;
+    };
+    if entity.building.no_survivor.is_set() || !object.crewed {
+        return 0;
+    }
+    let Some(house) = houses.get(&entity.owner()) else {
+        return 0;
+    };
+    let side_divisor = rules.side_survivor_divisor(house.side_index());
+    let divisor = match side_divisor {
+        Some(divisor) => divisor,
+        None => match house.side_index() {
+            0 => rules.general.allied_survivor_divisor,
+            1 => rules.general.soviet_survivor_divisor,
+            2 => rules.general.third_survivor_divisor,
+            _ => return 0,
+        },
+    };
+    // The Ares 3.0 building hook (`0x1004C6E0`) treats every non-positive
+    // divisor as no survivors; the stock path keeps its zero-only gate.
+    if divisor == 0 || (side_divisor.is_some() && divisor < 0) {
+        return 0;
+    }
+    let divisor = if entity.building.has_been_captured.is_set() {
+        divisor.wrapping_add(divisor)
+    } else {
+        divisor
+    };
+    let Some(factors) = Simulation::house_cost_factors(houses, entity.owner()) else {
+        return 0;
+    };
+    let refund = crate::sim::production::type_refund(
+        rules,
+        object,
+        house,
+        &factors,
+        session.rule_policy(),
+        false,
+    );
+    refund.checked_div(divisor).unwrap_or(0).clamp(1, 5)
+}
+
+impl Simulation {
     /// `BuildingClass::SpawnSurvivors @ 0x00442D90`: from DestructionEffects
     /// for a dying building still on the map, and again from Update after
     /// the Limbo of one that outlived its killing blow (`0x004400D4`). Its
@@ -398,7 +425,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         building_id: u64,
         mut commit_cell_smudge: impl FnMut(&mut Simulation, (u16, u16)),
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
         let Some(entity) = self.substrate.entities.get(building_id) else {
             return;
@@ -409,7 +436,7 @@ impl Simulation {
         let owner = entity.owner();
         let origin = (entity.position.rx(), entity.position.ry());
         let captured = entity.building.has_been_captured.is_set();
-        let cells = foundation_cells(origin.0, origin.1, &object.foundation);
+        let cells: Vec<_> = foundation_cells(origin.0, origin.1, &object.foundation).collect();
         // C4AppliedBy (+0x540); the pointer-expiry broadcast clears it when
         // the planter leaves play.
         let c4_source = entity
@@ -418,7 +445,14 @@ impl Simulation {
             .pending()
             .and_then(|pending| pending.source_entity_id());
         let chance_max = if c4_source.is_some() { 1 } else { 2 } + if captured { 6 } else { 0 };
-        let mut count = self.building_survivor_count(rules, building_id);
+        let mut count = building_survivor_count(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.houses,
+            rules,
+            building_id,
+        );
 
         // Ares 3.0 10017350 (hook 0x442DF2), ahead of Phase A: the last
         // entrance of a tunnel kills its owner's network, credited to the C4
@@ -427,7 +461,7 @@ impl Simulation {
             self.ares_kill_tunnel_feet_if_last(
                 building_id,
                 c4_source,
-                crate::sim::world::UninitContext::new(rules, registry).with_effects(effects),
+                crate::sim::world::UninitContext::new(rules).with_effects(effects),
             );
         }
         // Phase A (0x00442DF2..0x00443011): every absorbed passenger advances
@@ -491,7 +525,7 @@ impl Simulation {
         building_id: u64,
         cell: (u16, u16),
         c4_source: Option<u64>,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) -> bool {
         let Some(building) = self.substrate.entities.get(building_id) else {
             return false;
@@ -500,7 +534,7 @@ impl Simulation {
         //443111..443127: the immutable fresh-match Buildup binding is the
         //existing owner of Building+6E9. This is not AI-sellable+6DC.
         let has_buildup = rules.has_buildup(self.interner.resolve(building.type_ref()));
-        let unlimbo = self.survivor_unlimbo(cell);
+        let unlimbo = survivor_unlimbo(self.map.resolved_terrain.as_ref(), cell);
         let (_, _, z) = unlimbo.cell_level();
         let Some(id) = self.construct_crew_limbo(rules, crew, owner, cell, z, effects) else {
             return false;
@@ -515,52 +549,62 @@ impl Simulation {
         //443141 raises A8E7AC after the constructor and before the caller's
         //ordinary481180. It remains raised through Scatter/Walk and the
         //mission queue, and is decremented at443288, including failed exits.
-        self.with_object_placement_scope(|sim| {
-            if !sim.unlimbo_crew(rules, id, unlimbo, None, registry, effects) {
-                sim.discard_constructed_limbo(id, rules, effects);
-                return false;
+        let bracket = self.object_placement_scope.open();
+        let placed = 'placement: {
+            if !self.unlimbo_crew(rules, id, unlimbo, None, effects) {
+                self.discard_constructed_limbo(id, rules, effects);
+                break 'placement false;
             }
             let strength = rules.object(crew).map_or(0, |object| object.strength);
-            let health = sim.scenario_rng.next_range_i32_inclusive(5, strength);
-            sim.substrate.set_crew_health(id, health);
-            sim.scatter_crew(rules, registry, id, effects);
+            let health = self.scenario_rng.next_range_i32_inclusive(5, strength);
+            self.substrate.set_crew_health(id, health);
+            self.scatter_crew(rules, registry, id, effects);
 
             // `HouseClass::IsAlliedWith(object) @ 0x004F9AF0` on the building owner.
             let enemy_planter = c4_source.filter(|&planter| {
-                sim.substrate.entities.get(planter).is_some_and(|planter| {
-                    !sim.house_alliances
-                        .is_allied(&sim.interner, owner, planter.owner())
+                self.substrate.entities.get(planter).is_some_and(|planter| {
+                    !self
+                        .house_alliances
+                        .is_allied(&self.interner, owner, planter.owner())
                 })
             });
             let mission = if enemy_planter.is_some() {
                 MissionType::Attack
-            } else if sim.owner_is_human(owner) {
+            } else if owner_is_human(&self.session, &self.houses, owner) {
                 MissionType::Move
             } else {
                 MissionType::Hunt
             };
-            sim.substrate.queue_crew_mission(id, mission);
+            self.substrate.queue_crew_mission(id, mission);
             if let Some(planter) = enemy_planter {
                 // Infantry vt+0x3C8 (`0x0051B1F0`) over TechnoClass::Assign_Target.
                 let target = Some(crate::sim::combat::TargetKind::Entity(planter));
                 let stored = crate::sim::mission::concrete_effects::assign_target_stored(
-                    &sim.substrate.entities,
-                    sim.terrain_objects.objects(),
+                    &self.substrate.entities,
+                    self.terrain_objects.objects(),
                     id,
                     target,
-                    Some((rules, &sim.interner)),
+                    Some((rules, &self.interner)),
                 );
-                if let Some(survivor) = sim.substrate.entities.get_mut(id) {
+                if let Some(survivor) = self.substrate.entities.get_mut(id) {
                     crate::sim::mission::concrete_effects::represented_assign_target_admitted(
                         survivor,
                         target,
                         stored,
                         rules.ares_form(),
+                        rules.npatch_fixes(),
                     );
                 }
             }
             true
-        })
+        };
+        self.object_placement_scope.close(bracket);
+        // Wasm module `Birth`, the building as `other`, once out of the
+        // placement bracket.
+        if placed {
+            self.raise_module_birth(rules, effects, id, Some(building_id));
+        }
+        placed
     }
 
     /// The absorbed passengers' exit, shared by SpawnSurvivors' Phase A
@@ -584,7 +628,7 @@ impl Simulation {
         building_id: u64,
         killer: Option<u64>,
         cells: &[(u16, u16)],
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) -> usize {
         let Some(building) = self.substrate.entities.get(building_id) else {
             return 0;
@@ -602,7 +646,7 @@ impl Simulation {
             .substrate
             .entities
             .get_mut(building_id)
-            .and_then(|building| building.passenger_role.cargo_mut())
+            .and_then(|building| building.passenger_role_mut().cargo_mut())
             .and_then(|cargo| cargo.unload_first())
         {
             let cell = cells.get(cursor).copied();
@@ -630,7 +674,6 @@ impl Simulation {
     /// SpawnSurvivors UnInits it (`0x00442FE5`, vt+0xF8), Mission_Selling
     /// deletes it (`0x0044A573`, vt+0x20, whose destructor also leaves its
     /// team), and VERA UnInits both.
-    #[allow(clippy::too_many_arguments)]
     fn eject_absorbed_passenger(
         &mut self,
         rules: &RuleSet,
@@ -640,7 +683,7 @@ impl Simulation {
         cell: Option<(u16, u16)>,
         no_survivor: bool,
         killer: Option<u64>,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
         let Some(infantry) = self
             .substrate
@@ -652,13 +695,14 @@ impl Simulation {
         };
         //SpawnSurvivors442EDE..442FFC/Selling44A47A..44A589: the bracket includes
         //the caller's placement, Unlimbo, Scatter/Walk and failed deletion.
-        self.with_object_placement_scope(|sim| {
+        let bracket = self.object_placement_scope.open();
+        let _ = 'placement: {
             if infantry {
                 let cell = cell.map_or(RawCellKey::Dummy, |(x, y)| RawCellKey::Real(x, y));
                 let _overwritten = Self::place_infantry_in_ground_key(
-                    &sim.interner,
-                    &mut sim.scenario_rng,
-                    &sim.substrate,
+                    &self.interner,
+                    &mut self.scenario_rng,
+                    &self.substrate,
                     rules,
                     cell,
                     crate::sim::components::DriveCoord {
@@ -668,18 +712,18 @@ impl Simulation {
                     },
                 );
             }
-            let Some(building) = sim.substrate.entities.get(building_id) else {
-                return;
+            let Some(building) = self.substrate.entities.get(building_id) else {
+                break 'placement;
             };
             let owner = building.owner();
             let on_bridge = building.on_bridge();
             // `0x00442F3C..0x00442F63`: the building's `+0x388` Current() as a
             // rounded DirType is the Unlimbo direction.
-            let frame = sim.session.binary_frame();
+            let frame = self.session.binary_frame();
             let facing = building.body_facing_dir(frame);
             let requested = building.position;
             let positioned = if infantry && !no_survivor {
-                sim.infantry_unlimbo_position(requested, rules)
+                self.infantry_unlimbo_position(requested, rules)
             } else {
                 Some(requested)
             };
@@ -689,25 +733,25 @@ impl Simulation {
             });
             // The dying building's expiry broadcast already cleared the
             // passenger's carrier relation; the cargo list still held it.
-            if let Some(entity) = sim.substrate.entities.get_mut(passenger) {
-                entity.passenger_role.clear_carrier_relation();
+            if let Some(entity) = self.substrate.entities.get_mut(passenger) {
+                entity.passenger_role_mut().clear_carrier_relation();
                 entity.on_bridge.store(on_bridge);
                 match spot_offset {
-                    Some((sub_x, sub_y)) => entity.sub_cell.hold_offset(sub_x, sub_y),
-                    None => entity.sub_cell.release(),
+                    Some((sub_x, sub_y)) => entity.seldom.sub_cell.hold_offset(sub_x, sub_y),
+                    None => entity.seldom.sub_cell.release(),
                 }
             }
             let revealed = !no_survivor
                 && positioned.is_some_and(|position| {
                     matches!(
-                        sim.try_reveal_entity_with_context(
+                        self.try_reveal_entity_with_context(
                             passenger,
                             RevealRequest {
                                 position,
                                 placement: PlacementEvidence::MarkSucceeded,
                                 logic_eligible: true,
                             },
-                            UninitContext::new(rules, registry)
+                            UninitContext::new(rules)
                                 .with_effects(effects)
                                 .with_unlimbo_facing(Some(facing)),
                         ),
@@ -715,12 +759,12 @@ impl Simulation {
                     )
                 });
             if !revealed {
-                sim.record_kill_and_uninit(
+                self.record_kill_and_uninit(
                     passenger,
                     killer,
-                    UninitContext::new(rules, registry).with_effects(effects),
+                    UninitContext::new(rules).with_effects(effects),
                 );
-                return;
+                break 'placement;
             }
             // SpawnSurvivors `0x00442F6D..0x00442FA1` and Mission_Selling
             // `0x0044A510..0x0044A548` both restore the absorbed infantry's
@@ -729,18 +773,19 @@ impl Simulation {
             // Bio Reactor unload; no Unload-only sound/latch/mission effects
             // belong to these ejection paths.
             Self::restore_absorbed_infantry_tracking(
-                &mut sim.substrate,
-                &mut sim.houses,
+                &mut self.substrate,
+                &mut self.houses,
                 passenger,
             );
             if infantry {
-                sim.scatter_crew(rules, registry, passenger, effects);
+                self.scatter_crew(rules, registry, passenger, effects);
             }
-            if !sim.owner_is_human(owner) {
-                sim.substrate
+            if !owner_is_human(&self.session, &self.houses, owner) {
+                self.substrate
                     .queue_crew_mission(passenger, MissionType::Hunt);
             }
-        });
+        };
+        self.object_placement_scope.close(bracket);
     }
 
     /// The crew block of `UnitClass::ReceiveDamage` (`0x007381BC..0x0073838A`),
@@ -759,7 +804,7 @@ impl Simulation {
         unit_id: u64,
         prevent_escape: bool,
         selected_by_player: bool,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
         let Some(entity) = self.substrate.entities.get(unit_id) else {
             return;
@@ -767,7 +812,7 @@ impl Simulation {
         let Some(object) = self.object_type(entity.type_ref(), rules) else {
             return;
         };
-        let captor_type = entity.capture_infantry_type_index.get();
+        let captor_type = entity.seldom.capture_infantry_type_index.get();
         if captor_type == -1 && (prevent_escape || !object.crewed || object.passengers != 0) {
             return;
         }
@@ -793,7 +838,7 @@ impl Simulation {
         let floor = crate::sim::movement::ground_pose::ground_surface_z_at(
             world_xy,
             false,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.path_grid(),
         );
         let off_floor = on_bridge
@@ -841,7 +886,7 @@ impl Simulation {
         let Some(crew) = crew else {
             return;
         };
-        let Some(id) = self.construct_crew(rules, &crew, owner, unlimbo, registry, effects) else {
+        let Some(id) = self.construct_crew(rules, &crew, owner, unlimbo, effects) else {
             return;
         };
         // Signed Strength/2 (CDQ; SUB; SAR).
@@ -849,41 +894,51 @@ impl Simulation {
         let health = self.scenario_rng.next_range_i32_inclusive(5, strength / 2);
         self.substrate.set_crew_health(id, health);
         self.scatter_crew(rules, registry, id, effects);
-        let mission = if self.owner_is_human(owner) {
+        let mission = if owner_is_human(&self.session, &self.houses, owner) {
             MissionType::Guard
         } else {
             MissionType::Hunt
         };
         self.substrate.queue_crew_mission(id, mission);
         if selected_by_player {
-            // `0x0073835E`: Select (vt+0x14C) with the voice latch set, as
-            // every Logic pass leaves it.
-            self.techno_select(
+            // `0x0073835E`: Select (vt+0x14C) inherits the current voice latch.
+            techno_select(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_outputs,
+                &self.houses,
                 id,
-                true,
-                UninitContext::new(rules, registry).with_effects(effects),
+                UninitContext::new(rules).with_effects(effects),
             );
+            self.apply_call_follow_ups(rules, effects);
         }
         //738364..73837A, after Unlimbo, health, Scatter, mission and Select.
         self.trigger_runtime.transfer_object_tag(unit_id, id);
+        // Wasm module `Birth`, the vehicle as `other`, after the Tag moved.
+        self.raise_module_birth(rules, effects, id, Some(unit_id));
     }
 
     /// The passenger block of `UnitClass::ReceiveDamage`
     /// (`0x00737F80..0x007381B6`), after the dying unit's Mark(UP) and
     /// before its crew roll. Above 0xD0 leptons (`0x00737F97..0x00737FAB`)
-    /// KillPassengers kills them all, crediting the attacker; a `Crashable=`
-    /// type (`+0xD95`) stops there (`0x00737FB0`), so lower down its Crash
-    /// kills them uncredited. Every other passenger, in cargo order, steps
-    /// out onto the unit's cell or dies. An `OpenTopped=` unit first clears
-    /// each passenger's InOpenTransport (`0x007104C0`, `+0x82`) before
-    /// either the height test or the Crashable early exit.
+    /// KillPassengers kills them all, crediting the attacker; gamemd stops
+    /// every `Crashable=` type (`+0xD95`) there (`0x00737FB0`), VERA only an
+    /// airborne one, whose Crash then kills them uncredited (#2958, below).
+    /// Every other passenger, in cargo order, steps out onto the unit's cell
+    /// or dies, the attacker taking the kill. An `OpenTopped=` unit
+    /// first clears each passenger's InOpenTransport (`0x007104C0`, `+0x82`)
+    /// before either the height test or the Crashable early exit.
     pub(crate) fn release_dying_unit_passengers(
         &mut self,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         unit_id: u64,
         dying: DyingTransport,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
         let Some(unit) = self.substrate.entities.get(unit_id) else {
             return;
@@ -895,21 +950,30 @@ impl Simulation {
             });
         let height = crate::sim::movement::air_movement::current_fly_height(
             unit,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         );
         // UnitClass::ReceiveDamage737F80..737F92 runs this before any
         // passenger kill/escape callback, even when Crashable exits below.
         if open_topped {
-            self.clear_all_in_open_transport(unit_id);
+            clear_all_in_open_transport(&mut self.substrate.entities, unit_id);
         }
         if height > 0xD0 {
             self.kill_passengers(
                 unit_id,
                 dying.attacker,
-                UninitContext::new(rules, registry).with_effects(effects),
+                UninitContext::new(rules).with_effects(effects),
             );
         }
-        if crashable {
+        // VERA fix of a gamemd bug, in every build (#2958, after NPExt's
+        // changelog item 29): gamemd exits here for every `Crashable=` type
+        // (`0x00737FB0`) and leaves the passengers to its Crash, but Crash
+        // refuses a unit on the ground (`0x004DEBB6`), so ReceiveDamage
+        // UnInits it (`0x0073847F`) and UnInit kills the cargo with no kill
+        // credit (`KillPassengers(NULL)`, `0x005F660D`): a Night Hawk shot
+        // after landing killed everyone aboard. A grounded one here lets them
+        // out like any other transport; an airborne one still crashes with
+        // them.
+        if crashable && height > 0 {
             return;
         }
         // `FootClass::RemoveFirstPassenger @ 0x004DE710` (`0x00737FD4`) until
@@ -917,10 +981,9 @@ impl Simulation {
         while crate::sim::passenger::depart_cargo_head(
             self,
             rules,
-            registry,
             unit_id,
             crate::sim::passenger::DepartureRoute::DeathEscape,
-            |sim, passenger| {
+            |sim, passenger, effects| {
                 sim.escape_dying_unit(rules, registry, unit_id, passenger, dying, effects);
                 Ok(())
             },
@@ -946,7 +1009,7 @@ impl Simulation {
         unit_id: u64,
         passenger: u64,
         dying: DyingTransport,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
         use crate::sim::movement::ground_pose::{ground_surface_z_at, position_world_coord};
         // VERA's carrier relation keeps the passenger off its cell's
@@ -955,8 +1018,8 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get_mut(passenger) else {
             return;
         };
-        if entity.passenger_role.inside_transport_id() == Some(unit_id) {
-            entity.passenger_role.clear_carrier_relation();
+        if entity.passenger_role().inside_transport_id() == Some(unit_id) {
+            entity.passenger_role_mut().clear_carrier_relation();
         }
         let infantry = entity.category() == EntityCategory::Infantry;
         let passenger_owner = entity.owner();
@@ -980,15 +1043,30 @@ impl Simulation {
         // `0x00737FE3..0x0073802E`: the passenger's Can_Enter_Cell (vtable
         // `+0x1AC`) for the cell under the unit's Location, direction and
         // level -1, no previous cell.
-        let code = match self.resolved_terrain.as_ref() {
+        let code = match self.map.resolved_terrain.as_ref() {
             Some(terrain) => {
                 let cell = terrain.native_cell_identity((rx as i16, ry as i16));
-                self.foot_can_enter(
+                foot_can_enter(
+                    self.playfield_bounds(),
+                    self.object_placement_scope_depth(),
+                    &self.substrate.occupancy,
+                    &self.substrate.raw_cell_occupation,
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &self.fog,
+                    &self.house_alliances,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
                     passenger,
                     cell,
                     crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
                     rules,
-                    registry,
                 )
             }
             None => Err("no map cells".into()),
@@ -1010,19 +1088,20 @@ impl Simulation {
             self.record_kill_and_uninit(
                 passenger,
                 dying.attacker,
-                UninitContext::new(rules, registry).with_effects(effects),
+                UninitContext::new(rules).with_effects(effects),
             );
             return;
         }
 
         //738030..7381A8: preserve the counter through every successful or
         //failed Unlimbo exit, including Scatter's immediate Walk Process.
-        self.with_object_placement_scope(|sim| {
+        let bracket = self.object_placement_scope.open();
+        let _ = 'placement: {
             // `0x00738047..0x0073809F`: the unit's XY at the Z of its cell's
             // CellClass::GetCoords (`0x00486840`, the floor at the cell centre),
             // or on a bridge the unit's own coordinate.
-            let terrain = sim.resolved_terrain.as_ref();
-            let path_grid = sim.path_grid();
+            let terrain = self.map.resolved_terrain.as_ref();
+            let path_grid = self.path_grid();
             let level = terrain
                 .and_then(|terrain| terrain.cell(rx, ry))
                 .map_or(0, |cell| cell.level);
@@ -1052,7 +1131,7 @@ impl Simulation {
                     on_bridge,
                 }
             };
-            if let Some(locomotor) = sim
+            if let Some(locomotor) = self
                 .substrate
                 .entities
                 .get_mut(passenger)
@@ -1061,49 +1140,57 @@ impl Simulation {
                 locomotor.store_ground_layer(false);
             }
             // `0x007380EC..0x007380F4`: a refused Unlimbo kills.
-            if !sim.unlimbo_crew(rules, passenger, unlimbo, Some(facing), registry, effects) {
-                sim.record_kill_and_uninit(
+            if !self.unlimbo_crew(rules, passenger, unlimbo, Some(facing), effects) {
+                self.record_kill_and_uninit(
                     passenger,
                     dying.attacker,
-                    UninitContext::new(rules, registry).with_effects(effects),
+                    UninitContext::new(rules).with_effects(effects),
                 );
-                return;
+                break 'placement;
             }
             // `0x007380FA`: Transporter (`+0x11C`) = NULL.
-            if let Some(entity) = sim.substrate.entities.get_mut(passenger) {
-                entity.passenger_role.clear_transporter();
+            if let Some(entity) = self.substrate.entities.get_mut(passenger) {
+                entity.passenger_role_mut().clear_transporter();
             }
 
             // `0x00738104..0x0073812A`: Assign_Target(NULL).
             if open_topped && passenger_owner != unit_owner {
-                let _ = sim.assign_target_represented(passenger, None, rules, registry, effects);
+                let _ = self.assign_target_represented(passenger, None, rules, effects);
             }
             // `0x00738130..0x0073813D`: Scatter(&EmptyCoord, 1, 0).
             // The virtual receiver includes Unit passengers. Its destination
             // can let the following vehicle enter this still-occupied cell.
-            sim.scatter_crew(rules, registry, passenger, effects);
+            self.scatter_crew(rules, registry, passenger, effects);
             // `0x00738143..0x0073816E`: a computer passenger joins the unit's Team
             // (`TeamClass::Add_Member @ 0x006EA500`), or Hunts without one.
-            if !sim.owner_is_human(passenger_owner) {
-                match sim.team_script_vm.team_for_member(unit_id) {
-                    Some((team_id, _)) => {
-                        sim.team_add_member(team_id, passenger, false, rules, registry, effects);
+            if !owner_is_human(&self.session, &self.houses, passenger_owner) {
+                match self.team_script_vm.team_of(unit_id) {
+                    Some(team_id) => {
+                        self.team_add_member(team_id, passenger, false, rules, effects);
                     }
-                    None => sim
+                    None => self
                         .substrate
                         .queue_crew_mission(passenger, MissionType::Hunt),
                 }
             }
-            // `0x00738174..0x00738180`: Select (vtable `+0x14C`), voice latch
-            // set.
+            // `0x00738174..0x00738180`: Select (vtable `+0x14C`) inherits the voice latch.
             if dying.selected_by_player {
-                sim.techno_select(
+                techno_select(
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.interner,
+                    &self.session,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_outputs,
+                    &self.houses,
                     passenger,
-                    true,
-                    UninitContext::new(rules, registry).with_effects(effects),
+                    UninitContext::new(rules).with_effects(effects),
                 );
+                self.apply_call_follow_ups(rules, effects);
             }
-        });
+        };
+        self.object_placement_scope.close(bracket);
     }
 
     /// `new InfantryClass(type, Owner)` (the TechnoClass constructor's
@@ -1115,12 +1202,11 @@ impl Simulation {
         crew: &str,
         owner: InternedId,
         unlimbo: CrewUnlimbo,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) -> Option<u64> {
         let (rx, ry, z) = unlimbo.cell_level();
         let id = self.construct_crew_limbo(rules, crew, owner, (rx, ry), z, effects)?;
-        if !self.unlimbo_crew(rules, id, unlimbo, None, registry, effects) {
+        if !self.unlimbo_crew(rules, id, unlimbo, None, effects) {
             self.discard_constructed_limbo(id, rules, effects);
             return None;
         }
@@ -1136,19 +1222,9 @@ impl Simulation {
         owner: InternedId,
         cell: (u16, u16),
         z: u8,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) -> Option<u64> {
-        let owner_name = self.interner.resolve(owner).to_string();
-        self.construct_object_limbo_at_height(
-            crew,
-            &owner_name,
-            cell.0,
-            cell.1,
-            0,
-            z,
-            rules,
-            effects,
-        )
+        self.construct_object_limbo_at_height(crew, owner, cell.0, cell.1, 0, z, rules, effects)
     }
 
     /// Unlimbo a Foot in limbo as `unlimbo` says; an infantryman takes the
@@ -1163,8 +1239,7 @@ impl Simulation {
         id: u64,
         unlimbo: CrewUnlimbo,
         facing: Option<u8>,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) -> bool {
         let infantry = self
             .substrate
@@ -1191,7 +1266,7 @@ impl Simulation {
                         &self.interner,
                         &mut self.scenario_rng,
                         &self.substrate,
-                        &self.resolved_terrain,
+                        &self.map.resolved_terrain,
                         rules,
                         crate::sim::components::DriveCoord {
                             x: (i32::from(cell.0) << 8).wrapping_add(request.0.to_num::<i32>()),
@@ -1223,9 +1298,9 @@ impl Simulation {
         };
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             if holds_spot {
-                entity.sub_cell.hold_offset(sub_x, sub_y);
+                entity.seldom.sub_cell.hold_offset(sub_x, sub_y);
             } else {
-                entity.sub_cell.release();
+                entity.seldom.sub_cell.release();
             }
             // The OnBridge the native caller copies from the object being left
             // before this Unlimbo: `BuildingClass::SpawnSurvivors`
@@ -1248,29 +1323,31 @@ impl Simulation {
                 placement: PlacementEvidence::MarkSucceeded,
                 logic_eligible: true,
             },
-            UninitContext::new(rules, registry)
+            UninitContext::new(rules)
                 .with_effects(effects)
                 .with_unlimbo_facing(facing),
         );
         matches!(outcome, RevealOutcome::Revealed { .. })
     }
+}
 
-    /// A survivor's placement in a foundation cell: its request
-    /// (`0x80`, `0xA4`) on the cell's floor.
-    fn survivor_unlimbo(&self, cell: (u16, u16)) -> CrewUnlimbo {
-        let z = self.terrain_cell_level(cell.0, cell.1).unwrap_or(0);
-        CrewUnlimbo::Place {
-            cell,
-            z,
-            raw_z: None,
-            request: (
-                SimFixed::from_num(SURVIVOR_REQUEST_X),
-                SimFixed::from_num(SURVIVOR_REQUEST_Y),
-            ),
-            caller_places_first: true,
-        }
+/// A survivor's placement in a foundation cell: its request
+/// (`0x80`, `0xA4`) on the cell's floor.
+fn survivor_unlimbo(terrain: Option<&ResolvedTerrainGrid>, cell: (u16, u16)) -> CrewUnlimbo {
+    let z = terrain_cell_level(terrain, cell.0, cell.1).unwrap_or(0);
+    CrewUnlimbo::Place {
+        cell,
+        z,
+        raw_z: None,
+        request: (
+            SimFixed::from_num(SURVIVOR_REQUEST_X),
+            SimFixed::from_num(SURVIVOR_REQUEST_Y),
+        ),
+        caller_places_first: true,
     }
+}
 
+impl Simulation {
     /// Sell's stage-1 crew (`0x0044A5CF..0x0044A7A3`): `count` survivors
     /// (How_Many_Survivors, counted before the passengers left). Each takes
     /// the building's crew type (`vt+0x30C`: the Engineer roll, then
@@ -1290,7 +1367,7 @@ impl Simulation {
         building_id: u64,
         count: i32,
         cells: &[(u16, u16)],
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) -> bool {
         let Some(owner) = self
             .substrate
@@ -1380,42 +1457,45 @@ impl Simulation {
             //44A65E..44A74E: the cell pick, ordinary caller placement and
             //priority Unlimbo run raised. Sale crew Scatter44A768 is outside
             //that bracket; only QueueMove is rebracketed44A76E..44A794.
-            let escaped = self.with_object_placement_scope(|sim| {
-                let pick = sim.scenario_rng.next_range_i32_inclusive(0, last);
+            let placement_bracket = self.object_placement_scope.open();
+            let escaped = 'placement: {
+                let pick = self.scenario_rng.next_range_i32_inclusive(0, last);
                 let cell = cells[pick as usize];
-                if !sim.unlimbo_crew(
+                if !self.unlimbo_crew(
                     rules,
                     id,
-                    sim.survivor_unlimbo(cell),
+                    survivor_unlimbo(self.map.resolved_terrain.as_ref(), cell),
                     None,
-                    registry,
                     effects,
                 ) {
-                    sim.discard_constructed_limbo(id, rules, effects);
-                    return false;
+                    self.discard_constructed_limbo(id, rules, effects);
+                    break 'placement false;
                 }
                 //44A733..44A747 precedes lowering A8E7AC at44A74E.
                 //Unlimbo has already incremented the unmarked crew's count.
-                let nominal = sim
+                let nominal = self
                     .substrate
                     .entities
                     .get(id)
-                    .and_then(|entity| sim.object_type(entity.type_ref(), rules))
+                    .and_then(|entity| self.object_type(entity.type_ref(), rules))
                     .is_some_and(|object| object.nominal());
                 if nominal {
-                    sim.substrate
+                    self.substrate
                         .entities
                         .get_mut(id)
                         .expect("successfully revealed sale crew")
                         .mark_nominal_survivor();
                 }
                 true
-            });
+            };
+            self.object_placement_scope.close(placement_bracket);
             if escaped {
                 self.scatter_crew(rules, registry, id, effects);
-                self.with_object_placement_scope(|sim| {
-                    sim.substrate.queue_crew_mission(id, MissionType::Move)
-                });
+                let bracket = self.object_placement_scope.open();
+                self.substrate.queue_crew_mission(id, MissionType::Move);
+                self.object_placement_scope.close(bracket);
+                // Wasm module `Birth`, the sold building as `other`.
+                self.raise_module_birth(rules, effects, id, Some(building_id));
                 spawned = true;
             }
         }
@@ -1432,7 +1512,7 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         id: u64,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
         if let Err(cause) = self.scatter(
             id,

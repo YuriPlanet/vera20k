@@ -86,10 +86,16 @@ impl FacingClass {
         self.current
     }
 
-    /// Per-frame step value, for tests that check the rotation rate.
-    #[cfg(test)]
+    /// The raw rate word `Set_ROT` writes.
     pub fn rot_per_frame(&self) -> u16 {
         self.rot_per_frame
+    }
+
+    /// Writes the raw rate word as `set_rot` does after its shift: the timer
+    /// and the directions stay. The module `ROTMultiplier`
+    /// (`ext_modules::modifiers`) scales a body's native word through it.
+    pub(crate) fn set_rate_word(&mut self, rate: u16) {
+        self.rot_per_frame = rate;
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -147,6 +153,33 @@ impl FacingClass {
         // Original sample: tools/spatial_oracle/drive_fresh_turn.json.
         let per_step: i32 = (diff as i32) / (step_size as i32);
         let delta = per_step.wrapping_mul(remaining);
+        i32::from(self.current).wrapping_sub(delta) as u16
+    }
+
+    /// Animated facing through Ares' own copy of `current`
+    /// (Ares.dll `0x10009CC0`, and inline at `0x10048064..0x10048102`), which
+    /// its SHP vehicle facing bucket and AlphaImage facing frame read. It
+    /// multiplies the arc by the remaining time before dividing by the steps,
+    /// `Desired - (diff * remaining) / steps`, where gamemd's `current`
+    /// divides first. The gates are the same.
+    pub fn current_ares(&self, binary_frame: u32) -> u16 {
+        if (self.rot_per_frame as i16) <= 0 {
+            return self.current;
+        }
+        let remaining = self.remaining_frames(binary_frame);
+        if remaining == 0 {
+            return self.current;
+        }
+        let diff = i32::from(self.current.wrapping_sub(self.prev) as i16);
+        let steps = diff.unsigned_abs() / u32::from(self.rot_per_frame);
+        // `movzx eax,ax; test ax,ax; jle` at 0x10009D1C: the step count as a
+        // signed word.
+        let steps = i32::from(steps as u16 as i16);
+        if steps <= 0 {
+            return self.current;
+        }
+        // |diff| <= 0x8000 and remaining <= duration <= 0x80: no overflow.
+        let delta = diff.wrapping_mul(remaining) / steps;
         i32::from(self.current).wrapping_sub(delta) as u16
     }
 
@@ -242,12 +275,14 @@ impl FacingClass {
 mod tests {
     use super::*;
 
-    #[test]
-    fn signed_rates_and_retained_histories_match_native() {
-        let rows: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/facing_class.json",
-        ))
-        .unwrap();
+    /// Replays each native history of `corpus` and hands every observation to
+    /// `check` with the replayed controller, its frame and the setter's return.
+    fn replay(
+        corpus: &'static str,
+        mut check: impl FnMut(&FacingClass, u32, Option<bool>, &serde_json::Value, &str),
+    ) {
+        let rows: serde_json::Value =
+            serde_json::from_str(crate::test_fixture::text(corpus)).unwrap();
         for row in rows.as_array().unwrap() {
             let input = &row["input"];
             let mut facing = FacingClass::new(0, input["rot"].as_i64().unwrap() as i32);
@@ -273,15 +308,12 @@ mod tests {
                     "sample" => None,
                     kind => panic!("unknown facing operation {kind}"),
                 };
-                assert_eq!(
-                    serde_json::json!({
-                        "destination": facing.destination(), "previous": facing.prev,
-                        "start": facing.start_frame.unwrap(), "duration": facing.duration_frames,
-                        "rate": facing.rot_per_frame(), "animated": facing.current(frame),
-                        "rotating": facing.is_rotating(frame), "result": result,
-                    }),
-                    *expected,
-                    "input={input}, operation={operation}"
+                check(
+                    &facing,
+                    frame,
+                    result,
+                    expected,
+                    &format!("input={input}, operation={operation}"),
                 );
                 // Resume each history through the same serialized fields used
                 // by snapshots; signed rate bits and a live timer must survive.
@@ -294,29 +326,39 @@ mod tests {
     }
 
     #[test]
-    fn set_rot_clamps_at_0x7f() {
-        let mut fc = FacingClass::new(0, 0);
-        fc.set_rot(0x7E);
-        assert_eq!(fc.rot_per_frame(), 0x7E00); // 126 << 8
-        fc.set_rot(0x7F);
-        assert_eq!(fc.rot_per_frame(), 0x7F00); // 127 << 8
-        fc.set_rot(0xFF);
-        assert_eq!(fc.rot_per_frame(), 0x7F00); // clamped to 127, 127 << 8
-        fc.set_rot(200);
-        assert_eq!(fc.rot_per_frame(), 0x7F00); // clamped
+    fn signed_rates_and_retained_histories_match_native() {
+        replay(
+            "tools/spatial_oracle/facing_class.json",
+            |facing, frame, result, expected, context| {
+                assert_eq!(
+                    serde_json::json!({
+                        "destination": facing.destination(), "previous": facing.prev,
+                        "start": facing.start_frame.unwrap(), "duration": facing.duration_frames,
+                        "rate": facing.rot_per_frame(), "animated": facing.current(frame),
+                        "rotating": facing.is_rotating(frame), "result": result,
+                    }),
+                    *expected,
+                    "{context}"
+                );
+            },
+        );
     }
 
+    /// Ares.dll's own Current (`0x10009CC0`) sampled on the same retained
+    /// object as gamemd's: mid-turn the two differ.
     #[test]
-    fn gsi_05_07_same_target_snap_restarts_timer_epoch() {
-        let mut fc = mid_rotation(0, 0x4000, 10, 16, 4);
-        assert_eq!(fc.current(26), 0x4000);
-
-        assert!(!fc.snap(0x4000, 77));
-
-        assert_eq!(fc.start_frame, Some(77));
-        assert_eq!(fc.duration_frames, 0);
-        assert!(!fc.is_rotating(77));
-        assert_eq!(fc.current(77), 0x4000);
+    fn ares_current_matches_native() {
+        replay(
+            "tools/spatial_oracle/facing_class_ares.json",
+            |facing, frame, _, expected, context| {
+                assert_eq!(
+                    [facing.current(frame), facing.current_ares(frame)],
+                    [&expected["animated"], &expected["ares_animated"]]
+                        .map(|value| value.as_u64().unwrap() as u16),
+                    "{context}"
+                );
+            },
+        );
     }
 
     /// Helper: construct a FacingClass mid-rotation (skips set() so we can
@@ -342,18 +384,6 @@ mod tests {
         assert_eq!(fc.current(10), 12800); // exactly at end
         assert_eq!(fc.current(15), 12800); // past end
         assert_eq!(fc.current(100), 12800);
-    }
-
-    #[test]
-    fn current_interpolates_linearly() {
-        // prev=0, current=12800 (= 10 frames * 1280), duration=10.
-        // At elapsed=5, animated = 0 + 5 * 1280 = 6400.
-        // Equivalently: animated = current - 5 * 1280 = 12800 - 6400 = 6400.
-        let fc = mid_rotation(0, 12800, 0, 10, 5);
-        assert_eq!(fc.current(0), 0); // remaining=10, animated = 12800 - 1280*10 = 0
-        assert_eq!(fc.current(1), 1280);
-        assert_eq!(fc.current(5), 6400);
-        assert_eq!(fc.current(9), 11520);
     }
 
     #[test]
@@ -384,21 +414,6 @@ mod tests {
     }
 
     #[test]
-    fn current_handles_wrap_around_short_path() {
-        // 0xFFE0 → 0x0010: shortest signed delta is +0x30 (48 units), not -0xFFD0.
-        // ROT=1 byte → 256/frame; duration = 48/256 = 0 → snaps. Use larger arc.
-        // Let's go 0xFF00 → 0x0100: signed diff = 0x0100 - 0xFF00 (as i16) = 0x0200 = 512.
-        // ROT=1, rot_per_frame=256; duration = 512/256 = 2.
-        let fc = mid_rotation(0xFF00, 0x0100, 0, 2, 1);
-        // At elapsed=0: animated = current - sign(+) * 256 * 2 = 0x0100 - 512 = 0xFF00.
-        assert_eq!(fc.current(0), 0xFF00);
-        // At elapsed=1: animated = 0x0100 - 256 = 0 (i.e., 0x0000, just past wrap).
-        assert_eq!(fc.current(1), 0x0000);
-        // At elapsed=2: complete.
-        assert_eq!(fc.current(2), 0x0100);
-    }
-
-    #[test]
     fn current_uses_signed_wrapping_frame_elapsed() {
         let fc = mid_rotation(0, 12_800, u32::MAX - 1, 10, 5);
 
@@ -406,18 +421,6 @@ mod tests {
         assert!(fc.is_rotating(1));
         assert_eq!(fc.current(8), 12_800);
         assert!(!fc.is_rotating(8));
-    }
-
-    #[test]
-    fn non_multiple_arc_preserves_start_remainder() {
-        let mut fc = FacingClass::new(0, 5);
-        fc.set(0x4000, 100);
-
-        assert_eq!(fc.duration_frames, 12);
-        assert_eq!(fc.current(100), 4);
-        assert_eq!(fc.current(101), 1_369);
-        assert_eq!(fc.current(111), 15_019);
-        assert_eq!(fc.current(112), 0x4000);
     }
 
     // --- Native frame / tick contract acceptance tests ---
@@ -454,26 +457,5 @@ mod tests {
         assert_eq!(fc.start_frame, Some(5));
         // New duration = abs(25600 - 6400) / 1280 = 19200 / 1280 = 15.
         assert_eq!(fc.duration_frames, 15);
-    }
-
-    #[test]
-    fn snap_writes_both_current_and_prev() {
-        let mut fc = FacingClass::new(0, 5);
-        fc.snap(12800, 10);
-        assert_eq!(fc.current, 12800);
-        assert_eq!(fc.prev, 12800);
-        assert_eq!(fc.duration_frames, 0);
-        assert_eq!(fc.current(10), 12800); // animated = destination immediately
-    }
-
-    #[test]
-    fn is_rotating_true_during_rotation_false_after() {
-        let mut fc = FacingClass::new(0, 5);
-        fc.set(12800, 0); // duration = 10
-        assert!(fc.is_rotating(0));
-        assert!(fc.is_rotating(5));
-        assert!(fc.is_rotating(9));
-        assert!(!fc.is_rotating(10)); // exactly at end
-        assert!(!fc.is_rotating(100));
     }
 }

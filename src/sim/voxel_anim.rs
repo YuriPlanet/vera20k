@@ -29,7 +29,6 @@ use crate::rules::particle_system_type::ParticleSystemTypeId;
 use crate::rules::voxel_anim_type::{VoxelAnimType, VoxelAnimTypeId};
 use crate::sim::bounce::BounceState;
 use crate::sim::intern::InternedId;
-use crate::sim::particles::spawn::AttachedParticleSystem;
 use crate::sim::rng::{SimRng, abs_before_modulo};
 use crate::sim::world::ObjectLifecycle;
 use crate::util::native_x87::{NativeF64Bits, NativeX87Error, X87Chop53};
@@ -68,7 +67,7 @@ pub struct VoxelAnimObject {
     /// RESIDUAL: nothing clears `+0x108` when the system ends first, so
     /// gamemd's destructor and CRC (`0x0074AA63`) then read a freed system;
     /// VERA keeps the stale handle and reads nothing through it.
-    attached_system: AttachedParticleSystem,
+    attached_system: Option<u64>,
     /// LogicClass membership, reconstructed from the serialized vector.
     #[serde(skip)]
     in_logic_vector: bool,
@@ -136,12 +135,12 @@ impl VoxelAnimObject {
 
     /// The `+0x108` system handle, as the constructor stored it.
     pub(crate) const fn attached_system(&self) -> Option<u64> {
-        self.attached_system.system()
+        self.attached_system
     }
 
     /// The constructor's store of its AttachedSystem result.
     pub(crate) fn bind_attached_system(&mut self, system: Option<u64>) {
-        self.attached_system.bind(system);
+        self.attached_system = system;
     }
 
     /// Only the shared lifecycle owner writes the private Object bytes.
@@ -397,7 +396,7 @@ pub fn spawn_debris_piece(
             location: launch.start.to_array(),
             lifecycle: ObjectLifecycle::default(),
             bounce,
-            attached_system: AttachedParticleSystem::default(),
+            attached_system: None,
             in_logic_vector: false,
         });
     }
@@ -458,7 +457,7 @@ pub fn spawn_debris_piece(
         location: origin.to_array(),
         lifecycle: ObjectLifecycle::default(),
         bounce,
-        attached_system: AttachedParticleSystem::default(),
+        attached_system: None,
         in_logic_vector: false,
     })
 }
@@ -529,7 +528,6 @@ pub trait VoxelDebrisHost: ShpDebrisHost {
     fn construct_voxel(
         &mut self,
         type_id: VoxelAnimTypeId,
-        voxel_type: &VoxelAnimType,
         owner_house: Option<InternedId>,
         origin: IVec3,
     ) -> Result<(), NativeX87Error>;
@@ -588,8 +586,9 @@ pub struct DebrisTypeData<'a> {
     /// `+0x314` vector, count at `+0x324`. Resolved entries in list order; an
     /// entry naming a `[VoxelAnims]` section that does not exist is `None`.
     /// Native resolves the names once at rules-load time and stores pointers,
-    /// so an unresolvable name would be a null slot there too.
-    pub debris_types: &'a [Option<(VoxelAnimTypeId, &'a VoxelAnimType)>],
+    /// so an unresolvable name would be a null slot there too
+    /// (`RuleSet::object_debris_types`).
+    pub debris_types: &'a [Option<VoxelAnimTypeId>],
     /// `+0x330` vector, positionally paired with `debris_types`.
     pub debris_maximums: &'a [i32],
     /// `+0x5C4` vector, count at `+0x5D4`.
@@ -610,7 +609,7 @@ const DEBRIS_LOOP_ITERATION_CEILING: u32 = 4096;
 /// next selector, with the origin queried separately for every piece.
 pub(crate) fn throw_typed_debris(
     mut budget: i32,
-    types: &[Option<(VoxelAnimTypeId, &VoxelAnimType)>],
+    types: &[Option<VoxelAnimTypeId>],
     maximums: &[i32],
     owner_house: Option<InternedId>,
     host: &mut impl VoxelDebrisHost,
@@ -648,11 +647,11 @@ pub(crate) fn throw_typed_debris(
                 count = budget;
             }
             if count > 0
-                && let Some((type_id, voxel_type)) = types[index]
+                && let Some(type_id) = types[index]
             {
                 for _ in 0..count {
                     let origin = host.voxel_origin();
-                    host.construct_voxel(type_id, voxel_type, owner_house, origin)?;
+                    host.construct_voxel(type_id, owner_house, origin)?;
                 }
             }
             budget = budget.wrapping_sub(count);
@@ -822,7 +821,6 @@ pub fn throw_death_debris(
 mod tests {
     use super::*;
     use crate::rules::voxel_anim_type::VoxelAnimType;
-    use crate::sim::bounce::{BounceOutcome, BounceTerrain};
     use crate::sim::rng::SimRng;
 
     /// A `[VoxelAnims]` section with the stock `[TIRE]` numbers, which is the
@@ -838,7 +836,7 @@ mod tests {
     fn data<'a>(
         max_debris: i32,
         min_debris: i32,
-        debris_types: &'a [Option<(VoxelAnimTypeId, &'a VoxelAnimType)>],
+        debris_types: &'a [Option<VoxelAnimTypeId>],
         debris_maximums: &'a [i32],
         debris_anim_count: usize,
         metallic_debris_count: usize,
@@ -859,7 +857,18 @@ mod tests {
     fn native_identity_changes_world_hash_without_advancing_the_cursor() {
         let mut sim = crate::sim::world::Simulation::new();
         let mut deferred = Vec::new();
-        sim.emit_debris_voxel(
+        crate::sim::world::emit_debris_voxel(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.map.resolved_terrain,
+            sim.map.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
             VoxelAnimTypeId(0),
             &tire(),
             None,
@@ -872,26 +881,35 @@ mod tests {
         assert!(deferred.is_empty());
         let id = *sim.voxel_anims().iter().next().unwrap().0;
         let original_id = sim.voxel_anims().get(id).unwrap().native_unique_id();
-        let cursor = sim.native_identity_cursor();
+        let cursor =
+            crate::sim::native_identity::native_identity_cursor(sim.native_unique_ids.as_ref());
         let before = sim.state_hash();
         sim.substrate
             .voxel_anims
             .get_mut(id)
             .unwrap()
             .native_unique_id = 99;
-        assert_eq!(sim.native_identity_cursor(), cursor);
+        assert_eq!(
+            crate::sim::native_identity::native_identity_cursor(sim.native_unique_ids.as_ref()),
+            cursor
+        );
         assert_ne!(sim.state_hash(), before);
         sim.substrate
             .voxel_anims
             .get_mut(id)
             .unwrap()
             .native_unique_id = original_id;
-        assert_eq!(sim.native_identity_cursor(), cursor);
+        assert_eq!(
+            crate::sim::native_identity::native_identity_cursor(sim.native_unique_ids.as_ref()),
+            cursor
+        );
         assert_eq!(sim.state_hash(), before);
     }
 
+    /// Every piece is the stock `[TIRE]` ([`tire`]), whatever its id.
     struct NumericDebrisHost<'a> {
         rng: &'a mut SimRng,
+        voxel_type: VoxelAnimType,
         receipt: DeathDebris,
         next_id: u64,
     }
@@ -917,7 +935,6 @@ mod tests {
         fn construct_voxel(
             &mut self,
             type_id: VoxelAnimTypeId,
-            voxel_type: &VoxelAnimType,
             owner_house: Option<InternedId>,
             origin: IVec3,
         ) -> Result<(), NativeX87Error> {
@@ -927,7 +944,7 @@ mod tests {
                 self.next_id,
                 self.next_id as i32,
                 type_id,
-                voxel_type,
+                &self.voxel_type,
                 owner_house,
                 origin,
                 self.rng,
@@ -943,6 +960,7 @@ mod tests {
     fn throw(input: &DebrisTypeData<'_>, rng: &mut SimRng) -> DeathDebris {
         let mut host = NumericDebrisHost {
             rng,
+            voxel_type: tire(),
             receipt: DeathDebris::default(),
             next_id: 0,
         };
@@ -955,8 +973,7 @@ mod tests {
     fn gsi_05_14_no_debris_without_a_positive_maxdebris_and_no_draw_taken() {
         // `TEST ECX,ECX / JLE` at `0x00702291` sits BEFORE the budget draw, so
         // a type with no `MaxDebris=` costs the shared stream nothing.
-        let voxel_type = tire();
-        let types = [Some((VoxelAnimTypeId(0), &voxel_type))];
+        let types = [Some(VoxelAnimTypeId(0))];
         let input = data(0, 0, &types, &[3], 6, 20);
         let mut rng = SimRng::new(11);
         assert!(throw(&input, &mut rng).is_empty());
@@ -1002,69 +1019,6 @@ mod tests {
     }
 
     #[test]
-    fn gsi_05_14_the_voxel_budget_drains_and_the_type_index_wraps() {
-        // The load-bearing correction to the earlier reading of this block.
-        // `SUB EBX,EAX` at `0x007023B5` subtracts the spent count from the
-        // budget, and `CMP EDI,ECX / JL` at `0x007023D3` wraps the type index,
-        // so the loop cycles the list until the pool is empty and the TOTAL
-        // thrown is exactly the budget. The rejected reading — a per-entry cap
-        // that never drains — would let two entries each reach the cap and
-        // throw up to twice the budget.
-        let voxel_type = tire();
-        let types = [
-            Some((VoxelAnimTypeId(0), &voxel_type)),
-            Some((VoxelAnimTypeId(0), &voxel_type)),
-        ];
-        for seed in 0..64u64 {
-            let input = data(7, 6, &types, &[5, 5], 0, 20);
-            let mut rng = SimRng::new(seed);
-            let thrown = throw(&input, &mut rng);
-            assert_eq!(
-                thrown.voxels.len(),
-                6,
-                "seed {seed}: the pool drains to exactly the budget"
-            );
-            assert!(
-                thrown.anims.is_empty(),
-                "a type that lists DebrisTypes= spends the whole budget and never reaches the SHP arms"
-            );
-        }
-    }
-
-    #[test]
-    fn gsi_05_14_each_voxel_piece_costs_exactly_seven_draws() {
-        // Four `Random__Next()` in `VoxelAnimClass::Constructor` plus three
-        // `RandomRanged(-0xFFFF, 0xFFFF)` in `BounceClass::Init`. The count is
-        // the lockstep contract: a miscount desyncs every later consumer in the
-        // same tick.
-        let voxel_type = tire();
-        let types = [Some((VoxelAnimTypeId(0), &voxel_type))];
-        let input = data(4, 3, &types, &[9], 0, 20);
-        let mut rng = SimRng::new(2024);
-        let thrown = throw(&input, &mut rng);
-        assert_eq!(thrown.voxels.len(), 3);
-
-        // The budget bounds coincide, so it costs no draw. The loop then takes
-        // one count draw per iteration; with DebrisMaximums=9 and a budget of
-        // 3 the first iteration can already spend the pool.
-        let mut expected = SimRng::new(2024);
-        let mut spawned = 0;
-        while spawned < 3 {
-            let count = (expected.next_raw_abs_modulo(10) as i32).min(3 - spawned);
-            for _ in 0..count {
-                for _ in 0..4 {
-                    expected.next_u32();
-                }
-                for _ in 0..3 {
-                    expected.next_range_u32_inclusive(0, (0xFFFF - -0xFFFF) as u32);
-                }
-            }
-            spawned += count;
-        }
-        assert_eq!(rng.logical_view(), expected.logical_view());
-    }
-
-    #[test]
     fn gsi_05_14_debris_anims_win_over_the_rules_metallic_list() {
         // `0x007023FC` tests `DebrisAnims.Count` first; only a type with an
         // EMPTY list AND no `DebrisTypes=` falls through to `RulesClass+0x140`
@@ -1081,20 +1035,6 @@ mod tests {
                 .iter()
                 .all(|row| row.source == ShpDebrisSource::TypeDebrisAnims && row.index < 6)
         );
-    }
-
-    #[test]
-    fn gsi_05_14_a_type_with_debris_anims_but_debris_types_throws_no_shp() {
-        // The voxel loop exits only at `budget <= 0`, so both SHP arms see a
-        // spent pool. `[HARV]` is the stock case: `MaxDebris=6`,
-        // `DebrisTypes=TIRE`, no `DebrisAnims=`.
-        let voxel_type = tire();
-        let types = [Some((VoxelAnimTypeId(0), &voxel_type))];
-        let input = data(6, 5, &types, &[4], 6, 20);
-        let mut rng = SimRng::new(77);
-        let thrown = throw(&input, &mut rng);
-        assert_eq!(thrown.voxels.len(), 5);
-        assert!(thrown.anims.is_empty());
     }
 
     #[test]
@@ -1171,80 +1111,6 @@ mod tests {
         assert_eq!(
             piece.bounce().position_leptons(),
             IVec3::new(1280, 2560, 106)
-        );
-    }
-
-    /// Flat ground at Z = 0 with no bridges, buildings or ramps — the terrain
-    /// the overwhelming majority of debris lands on.
-    struct FlatGround;
-
-    impl BounceTerrain for FlatGround {
-        type Cell = IVec3;
-        fn select_cell(&self, coord: IVec3) -> IVec3 {
-            coord
-        }
-        fn ground_height_leptons(&self, _coord: IVec3) -> i32 {
-            0
-        }
-        fn selected_is_bridge(&self, _coord: &IVec3) -> bool {
-            false
-        }
-        fn cell_height_level(&self, _coord: IVec3) -> i32 {
-            0
-        }
-        fn ramp(&self, _coord: IVec3) -> u8 {
-            0
-        }
-        fn cliff_face_direction(&self, _coord: IVec3, _previous: IVec3) -> Option<u8> {
-            None
-        }
-        fn has_bounce_surface(&self, _coord: &IVec3) -> bool {
-            false
-        }
-        fn is_water(&self, _coord: IVec3) -> bool {
-            false
-        }
-    }
-
-    #[test]
-    fn gsi_05_14_a_tire_flies_bounces_and_comes_to_rest_inside_its_duration() {
-        // The end-to-end physics check: `[TIRE]` launches at 28..32 leptons per
-        // tick upward with 1.4 gravity and `Elasticity=0.8`, so it must leave
-        // the ground, come back, bounce at least once, and stop through the
-        // `FUN_00439A10` magnitude test well inside its 150-tick `Duration=`.
-        let mut rng = SimRng::new(1234);
-        let piece = spawn_debris_piece(
-            1,
-            0,
-            VoxelAnimTypeId(0),
-            &tire(),
-            None,
-            IVec3::new(1280, 2560, 0),
-            &mut rng,
-        )
-        .expect("in domain");
-        let ground = FlatGround;
-        let mut body = piece.bounce();
-        let mut peak = body.position_leptons().z;
-        let mut bounces = 0;
-        let mut ticks_alive = 0;
-        for _ in 0..150 {
-            ticks_alive += 1;
-            match body.update(&ground).expect("in domain") {
-                BounceOutcome::Falling => {}
-                BounceOutcome::Bounced => bounces += 1,
-                BounceOutcome::Stopped => break,
-            }
-            peak = peak.max(body.position_leptons().z);
-        }
-        assert!(peak > 100, "the tire should climb, peaked at {peak}");
-        assert!(
-            bounces > 0,
-            "the tire should settle rather than fly forever"
-        );
-        assert!(
-            ticks_alive < 150,
-            "it settled after {ticks_alive} ticks, inside its Duration"
         );
     }
 

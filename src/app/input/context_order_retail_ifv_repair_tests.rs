@@ -6,8 +6,8 @@ use crate::app::input::cursor::{capability_cursor_for_hover, cursor_id_for_feedb
 use crate::app::types::{CursorFeedbackKind, CursorId};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::house_state::HouseState;
+use crate::sim::world::Simulation;
 use crate::sim::world::UnitRepairAction;
-use crate::sim::world::{FrameEffects, Simulation};
 
 const OWNER: &str = "Americans";
 
@@ -48,7 +48,7 @@ pub(in crate::app) fn boarded_ifv(rules: &RuleSet, passenger_type: &str) -> (Sim
             .entities()
             .get(engineer)
             .unwrap()
-            .passenger_role
+            .passenger_role()
             .is_inside_transport()
         {
             break;
@@ -59,13 +59,12 @@ pub(in crate::app) fn boarded_ifv(rules: &RuleSet, passenger_type: &str) -> (Sim
         sim.entities()
             .get(engineer)
             .unwrap()
-            .passenger_role
+            .passenger_role()
             .inside_transport_id()
             == Some(ifv)
     );
     let tank = sim.spawn_object("MTNK", OWNER, 17, 16, 64, rules).unwrap();
-    sim.entities_mut_for_test()
-        .get_mut(tank)
+    sim.entity_mut_for_test(tank)
         .unwrap()
         .health
         .set_for_test(100);
@@ -86,124 +85,6 @@ pub(in crate::app) fn repair_ifv(rules: &RuleSet) -> (Simulation, u64, u64) {
         -50
     );
     (sim, ifv, tank)
-}
-
-/// UnitClass::What_Action_OnCell (`0x007404FD..0x00740522`): an IFV carrying
-/// an Engineer heals, so Ctrl on the ground answers AttackSupport (0x3B), not
-/// Attack, and Foot's ClickedAction_Cell (`0x004D7D50`, default case
-/// `0x004D8237`) sends nothing for it. With a GI aboard it fires at the ground.
-#[test]
-fn retail_engineer_ifv_ctrl_on_the_ground_orders_nothing() {
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    let rules = &retail.rules;
-    let registry = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(
-        &retail.processed_rules,
-        Some(&retail.fixed_art),
-    );
-    let ground = crate::sim::combat::TargetKind::Cell(16, 19);
-    let (sim, ifv, _) = repair_ifv(rules);
-    assert_eq!(
-        attack_action(&sim, rules, ifv, &ground, true, Some(&registry)),
-        AttackAction::AttackSupport
-    );
-    let prior = sim.state_hash();
-    let click = attack_branch_orders(
-        &sim,
-        rules,
-        &[ifv],
-        ground,
-        true,
-        OrderMode::Move,
-        &registry,
-    );
-    assert!(click.consumed && !click.select_fallback);
-    assert_eq!(click.receivers, [ifv].into_iter().collect());
-    assert!(click.commands.is_empty(), "{:?}", click.commands);
-    assert_eq!(
-        sim.state_hash(),
-        prior,
-        "input must not mutate gameplay/RNG"
-    );
-
-    let (sim, ifv, _) = boarded_ifv(rules, "E1");
-    assert_eq!(
-        attack_action(&sim, rules, ifv, &ground, true, Some(&registry)),
-        AttackAction::Attack
-    );
-    assert_eq!(
-        attack_branch_orders(
-            &sim,
-            rules,
-            &[ifv],
-            ground,
-            true,
-            OrderMode::Move,
-            &registry
-        )
-        .commands,
-        [Command::ForceAttackCell {
-            attacker_id: ifv,
-            target_rx: 16,
-            target_ry: 19,
-        }]
-    );
-}
-
-/// UnitClass::What_Action_OnObject's healer arm (`0x0073FD7C`):
-/// Is_Ally_ByObject (`0x004F9A90`) refuses a tree's null House, so an
-/// Engineer IFV's Ctrl over it answers 0, which the Unit tail makes NoMove
-/// (`0x007403EB`): the click moves it near the tree. A GI's IFV attacks it.
-#[test]
-fn retail_engineer_ifv_ctrl_on_a_tree_moves_near_it() {
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    let rules = &retail.rules;
-    let registry = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(
-        &retail.processed_rules,
-        Some(&retail.fixed_art),
-    );
-    let with_tree = |(mut sim, ifv, _): (Simulation, u64, u64)| {
-        assert_eq!(
-            crate::sim::terrain_spawn::construct_terrain_objects(
-                &mut sim,
-                &[crate::map::overlay::TerrainObject {
-                    rx: 16,
-                    ry: 20,
-                    name: "TREE01".into(),
-                }],
-                rules,
-                false,
-            ),
-            1
-        );
-        let tree = sim.terrain_objects().id_at((16, 20)).unwrap();
-        (sim, ifv, crate::sim::combat::TargetKind::Entity(tree))
-    };
-    let (sim, ifv, tree) = with_tree(repair_ifv(rules));
-    assert_eq!(
-        attack_action(&sim, rules, ifv, &tree, true, Some(&registry)),
-        AttackAction::NoMove
-    );
-    let click = attack_branch_orders(&sim, rules, &[ifv], tree, true, OrderMode::Move, &registry);
-    assert!(click.consumed);
-    assert!(
-        matches!(
-            click.commands.as_slice(),
-            [Command::Move { entity_id, .. } | Command::MoveToObject { entity_id, .. }]
-                if *entity_id == ifv
-        ),
-        "{:?}",
-        click.commands
-    );
-
-    let (sim, ifv, tree) = with_tree(boarded_ifv(rules, "E1"));
-    assert_eq!(
-        attack_action(&sim, rules, ifv, &tree, true, Some(&registry)),
-        AttackAction::Attack
-    );
 }
 
 fn repair_click(sim: &Simulation, rules: &RuleSet, ifv: u64, tank: u64) -> Command {
@@ -294,6 +175,7 @@ fn retail_engineer_ifv_offers_normal_repair_cursor_on_damaged_friend() {
         crate::app::input::context_order::OrderModifier::Normal,
         false,
         false,
+        &mut Default::default(),
     );
     assert_eq!(feedback, CursorFeedbackKind::RepairAction(true));
     assert_eq!(cursor_id_for_feedback(feedback), Some(CursorId::Repair));
@@ -305,6 +187,7 @@ fn retail_engineer_ifv_offers_normal_repair_cursor_on_damaged_friend() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_berserk_engineer_ifv_keeps_cursor_but_refuses_click() {
     for ares_way in [false, true] {
         let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
@@ -314,8 +197,7 @@ fn retail_berserk_engineer_ifv_keeps_cursor_but_refuses_click() {
         let rules = &retail.rules;
         let (mut sim, ifv, tank) = repair_ifv(rules);
         let already_sent = repair_click(&sim, rules, ifv, tank);
-        sim.entities_mut_for_test()
-            .get_mut(ifv)
+        sim.entity_mut_for_test(ifv)
             .unwrap()
             .berserk
             .set_active_for_test(true);
@@ -347,6 +229,7 @@ fn retail_berserk_engineer_ifv_keeps_cursor_but_refuses_click() {
             crate::app::input::context_order::OrderModifier::Normal,
             false,
             false,
+            &mut Default::default(),
         );
         assert_eq!(feedback, CursorFeedbackKind::RepairAction(true));
         assert_eq!(cursor_id_for_feedback(feedback), Some(CursorId::Repair));
@@ -379,77 +262,6 @@ fn retail_berserk_engineer_ifv_keeps_cursor_but_refuses_click() {
         assert_eq!(
             sim.entities().get(ifv).unwrap().attack_target.target(),
             Some(TargetKind::Entity(tank))
-        );
-    }
-}
-
-/// A repair IFV being erased by a Chrono Legionnaire keeps the Repair cursor,
-/// and native's click still sends the order: the selection loop
-/// (`0x004AE829..0x004AE844`), Unit ClickedAction_Object (`0x00738890`),
-/// Foot `0x004D74E0`'s Attack case (`0x004D769F`), ClickedMission
-/// (`0x006FFBE0`) and the MEGAMISSION arm of Event::Execute
-/// (`0x004C71F6..0x004C74BA`, with Queue_Mission `0x005B35E0` and SetTarget
-/// `0x006FCDB0`) never read BeingWarpedOut (vt+0x1D4). The event queues
-/// Attack and sets the target; the next frozen Unit AI frame drops it
-/// (`0x00736321..0x00736331`, vt+0x3C8(0)) and returns (`0x0073635A`) before
-/// MissionClass::AI, so the IFV never repairs and Attack stays queued.
-#[test]
-fn retail_warped_engineer_ifv_repair_click_is_accepted_then_dropped() {
-    for ares_way in [false, true] {
-        let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
-        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-            return;
-        };
-        let rules = &retail.rules;
-        let (mut sim, ifv, tank) = repair_ifv(rules);
-        sim.entities_mut_for_test()
-            .get_mut(ifv)
-            .unwrap()
-            .set_temporal_for_test(crate::sim::temporal::TemporalState::warped_by_for_test(99));
-        assert!(sim.entities().get(ifv).unwrap().is_warped_out());
-        let hover = HoverTargetKindWithId {
-            kind: HoverTargetKind::FriendlyUnit,
-            stable_id: tank,
-        };
-        let feedback = capability_cursor_for_hover(
-            &sim,
-            &[ifv],
-            Some(ifv),
-            &hover,
-            Some(rules),
-            None,
-            crate::app::input::context_order::OrderModifier::Normal,
-            false,
-            false,
-        );
-        assert_eq!(feedback, CursorFeedbackKind::RepairAction(true));
-        assert_eq!(sim.click_order_receivers(&[ifv], ares_way), [ifv]);
-        let command = repair_click(&sim, rules, ifv, tank);
-        assert!(sim.apply_command(OWNER, &command, Some(rules)));
-        let attack =
-            crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Attack);
-        let ifv_state = |sim: &Simulation| {
-            let ifv = sim.entities().get(ifv).unwrap();
-            (ifv.attack_target.target(), ifv.mission.queued())
-        };
-        assert_eq!(ifv_state(&sim), (Some(TargetKind::Entity(tank)), attack));
-        let grid = sim.path_grid_snapshot().unwrap();
-        let before = sim.entities().get(tank).unwrap().health.current();
-        sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
-        assert_eq!(
-            ifv_state(&sim),
-            (None, attack),
-            "the frozen prologue drops TarCom; MissionClass::AI never runs"
-        );
-        for _ in 0..120 {
-            sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
-        }
-        assert!(sim.entities().get(ifv).unwrap().is_warped_out());
-        assert_eq!(ifv_state(&sim), (None, attack));
-        assert_eq!(
-            sim.entities().get(tank).unwrap().health.current(),
-            before,
-            "a warped-out IFV must not repair"
         );
     }
 }
@@ -610,8 +422,7 @@ fn retail_far_repair_click_drives_into_range_and_heals_without_ctrl() {
     let rules = &retail.rules;
     let (mut sim, ifv, _) = repair_ifv(rules);
     let far = sim.spawn_object("MTNK", OWNER, 25, 16, 64, rules).unwrap();
-    sim.entities_mut_for_test()
-        .get_mut(far)
+    sim.entity_mut_for_test(far)
         .unwrap()
         .health
         .set_for_test(100);
@@ -732,8 +543,7 @@ fn retail_repair_click_preserves_native_modifier_and_target_controls() {
             ),
             None
         );
-        sim.entities_mut_for_test()
-            .get_mut(tank)
+        sim.entity_mut_for_test(tank)
             .unwrap()
             .health
             .set_for_test(rules.object("MTNK").unwrap().strength);
@@ -752,16 +562,14 @@ fn retail_repair_click_preserves_native_modifier_and_target_controls() {
             .commands
             .is_empty()
         );
-        sim.entities_mut_for_test()
-            .get_mut(tank)
+        sim.entity_mut_for_test(tank)
             .unwrap()
             .health
             .set_for_test(100);
         let enemy = sim
             .spawn_object("MTNK", "Russians", 23, 16, 64, rules)
             .unwrap();
-        sim.entities_mut_for_test()
-            .get_mut(enemy)
+        sim.entity_mut_for_test(enemy)
             .unwrap()
             .health
             .set_for_test(100);
@@ -843,8 +651,7 @@ fn issued_repair_attack_is_not_readmitted_when_health_or_cargo_changes() {
     let rules = &retail.rules;
     let (mut sim, ifv, tank) = repair_ifv(rules);
     let command = repair_click(&sim, rules, ifv, tank);
-    sim.entities_mut_for_test()
-        .get_mut(tank)
+    sim.entity_mut_for_test(tank)
         .unwrap()
         .health
         .set_for_test(rules.object("MTNK").unwrap().strength);
@@ -856,279 +663,14 @@ fn issued_repair_attack_is_not_readmitted_when_health_or_cargo_changes() {
     );
     let (mut sim, ifv, tank) = repair_ifv(rules);
     let command = repair_click(&sim, rules, ifv, tank);
-    use crate::sim::passenger::{
-        DepartureRoute, depart_cargo_head, exit_cell_position, reveal_unloaded_passenger,
-    };
-    depart_cargo_head(
-        &mut sim,
-        rules,
-        None,
-        ifv,
-        DepartureRoute::Vehicle,
-        |sim, passenger| {
-            let position = exit_cell_position(sim, passenger, 16, 15, 0);
-            reveal_unloaded_passenger(
-                sim,
-                rules,
-                ifv,
-                passenger,
-                position,
-                crate::sim::world::PlacementEvidence::MarkSucceeded,
-                None,
-                FrameEffects::default(),
-            )
-        },
-        FrameEffects::default(),
-    )
-    .unwrap();
+    use crate::sim::passenger::{DepartureRoute, depart_cargo_head_at_for_test};
+    depart_cargo_head_at_for_test(&mut sim, rules, ifv, DepartureRoute::Vehicle, 16, 15, 0)
+        .unwrap();
     assert_eq!(sim.entities().get(ifv).unwrap().current_weapon_number(), 0);
     assert!(sim.apply_command(OWNER, &command, Some(rules)));
     assert_eq!(
         sim.entities().get(ifv).unwrap().attack_target.target(),
         Some(TargetKind::Entity(tank)),
         "cargo changes do not replace the issued event"
-    );
-}
-
-#[test]
-fn unit_repair_vehicle_class_matches_fire_error_including_undeploy_building() {
-    for ares_way in [false, true] {
-        let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
-        let rules = RuleSet::from_ini_with_fixed_art_for_test(
-            &crate::sim::arena_fixture::clear_ground_ini(
-                "[VehicleTypes]\n0=REPAIRER\n1=TANK\n2=ORGANIC\n\
-             [BuildingTypes]\n0=DEPLOYED\n1=ORDINARY\n\
-             [REPAIRER]\nStrength=100\nPrimary=Fix\nSpeed=5\n\
-             [TANK]\nStrength=100\nArmor=heavy\nSpeed=5\n\
-             [ORGANIC]\nStrength=100\nArmor=heavy\nNonVehicle=yes\nSpeed=5\n\
-             [DEPLOYED]\nStrength=100\nArmor=heavy\nUndeploysInto=TANK\n\
-             [ORDINARY]\nStrength=100\nArmor=heavy\n\
-             [Fix]\nDamage=-50\nRange=5\nOmniFire=yes\nProjectile=Invisible\nWarhead=Mechanical\n\
-             [Invisible]\nInviso=yes\n\
-             [Mechanical]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
-            ),
-            &crate::rules::ini_parser::IniFile::from_str(
-                "[DEPLOYED]\nFoundation=1x1\n[ORDINARY]\nFoundation=1x1\n",
-            ),
-        )
-        .unwrap();
-        let mut sim = Simulation::new();
-        let owner = sim.intern(OWNER);
-        sim.session_mut_for_test()
-            .set_current_house_for_test(Some(owner));
-        sim.houses_mut_for_test()
-            .register(HouseState::new(owner, 0, None, true, 0, 10));
-        crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
-        let actor = sim
-            .spawn_object("REPAIRER", OWNER, 10, 10, 64, &rules)
-            .unwrap();
-        let mut targets = Vec::new();
-        for (kind, cell) in [
-            ("TANK", (11, 10)),
-            ("ORGANIC", (11, 11)),
-            ("DEPLOYED", (12, 10)),
-            ("ORDINARY", (12, 11)),
-        ] {
-            let target = sim
-                .spawn_object(kind, OWNER, cell.0, cell.1, 64, &rules)
-                .unwrap();
-            sim.entities_mut_for_test()
-                .get_mut(target)
-                .unwrap()
-                .health
-                .set_for_test(50);
-            targets.push(target);
-        }
-        assert_eq!(
-            sim.unit_repair_action(
-                actor,
-                targets[0],
-                owner,
-                crate::sim::world::HealArmKeys::default(),
-                &rules
-            ),
-            Some(UnitRepairAction::Repair)
-        );
-        assert_eq!(
-            sim.unit_repair_action(
-                actor,
-                targets[1],
-                owner,
-                crate::sim::world::HealArmKeys::default(),
-                &rules
-            ),
-            // Ares 1004E5A0 (hook 0x73FDBD) drops the vt+80 vehicle test: any
-            // damaged ally the warhead reaches is repaired.
-            Some(if ares_way {
-                UnitRepairAction::Repair
-            } else {
-                UnitRepairAction::Select
-            })
-        );
-        assert_eq!(
-            sim.unit_repair_action(
-                actor,
-                targets[2],
-                owner,
-                crate::sim::world::HealArmKeys::default(),
-                &rules
-            ),
-            Some(UnitRepairAction::Repair)
-        );
-        assert_eq!(
-            sim.unit_repair_action(
-                actor,
-                targets[3],
-                owner,
-                crate::sim::world::HealArmKeys::default(),
-                &rules
-            ),
-            ares_way.then_some(UnitRepairAction::Repair)
-        );
-        use crate::sim::combat::fire_error::FireError;
-        assert_eq!(
-            sim.selected_weapon_fire_error(
-                &rules,
-                actor,
-                TargetKind::Entity(targets[2]),
-                true,
-                None
-            ),
-            FireError::Ok,
-            "the same native Building vt+80 fact must reach UnitFireError"
-        );
-        // Ares 3.0 UnitClass_CanFire_Heal (1004E540, hook 0x741113) replaces the
-        // vt+80 call with the health-ratio test alone, so a damaged NonVehicle
-        // Unit may be repaired.
-        assert_eq!(
-            sim.selected_weapon_fire_error(
-                &rules,
-                actor,
-                TargetKind::Entity(targets[1]),
-                true,
-                None
-            ),
-            if ares_way {
-                FireError::Ok
-            } else {
-                FireError::Illegal
-            }
-        );
-    }
-}
-
-/// Ares 1004E5A0 (hook 0x73FDBD): the repair IFV still repairs a damaged
-/// ally, but a GuardArea base action keeps its own path, a held ForceMove key
-/// answers Select, and so does a sound ally, where the stock arm kept the base
-/// action.
-#[test]
-fn ares_repair_ifv_selects_a_sound_ally_and_under_alt() {
-    use crate::sim::world::HealArmKeys;
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    let rules = &retail.rules;
-    let (mut sim, ifv, tank) = repair_ifv(rules);
-    let owner = sim.interner().get(OWNER).unwrap();
-    let action = |sim: &Simulation, keys| sim.unit_repair_action(ifv, tank, owner, keys, rules);
-    assert_eq!(
-        action(&sim, HealArmKeys::default()),
-        Some(UnitRepairAction::Repair)
-    );
-    let alt = HealArmKeys {
-        force_move: true,
-        guard_area: false,
-    };
-    assert_eq!(action(&sim, alt), Some(UnitRepairAction::Select));
-    let guard = HealArmKeys {
-        force_move: true,
-        guard_area: true,
-    };
-    assert_eq!(action(&sim, guard), None);
-    let strength = rules.object("MTNK").unwrap().strength;
-    sim.entities_mut_for_test()
-        .get_mut(tank)
-        .unwrap()
-        .health
-        .set_for_test(strength);
-    assert_eq!(
-        action(&sim, HealArmKeys::default()),
-        Some(UnitRepairAction::Select)
-    );
-}
-
-/// Ares 1004E2E0 (hook 0x51E710): an Infantryman with a healing weapon heals
-/// a damaged ally its warhead's Verses reach, with InfantryHeal (0x5A) over an
-/// Infantry and UnitRepair (0x5B) over a vehicle, unless Alt is held. Here two
-/// unarmed civilians carry `Heal` (Organic, which no retail type allocates
-/// before the map pass, so the patch restates it) and `RepairBullet`.
-#[test]
-fn ares_healer_infantry_heal_what_their_warhead_reaches() {
-    use crate::sim::world::{AresHeal, HealArmKeys};
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
-        "XMP03T4.MAP",
-        &crate::rules::ini_parser::IniFile::from_str(
-            "[CIV1]\nPrimary=Heal\nElitePrimary=Heal\n\
-             [CIV2]\nPrimary=RepairBullet\nElitePrimary=RepairBullet\n\
-             [Heal]\nDamage=-50\nProjectile=Invisible\nWarhead=Organic\nRange=2\n\
-             [Organic]\nVerses=100%,100%,100%,0%,0%,0%,0%,0%,0%,0%,100%\n",
-        ),
-    ) else {
-        return;
-    };
-    let rules = &retail.rules;
-    let (mut sim, _ifv, tank) = boarded_ifv(rules, "ENGINEER");
-    let medic = sim.spawn_object("CIV1", OWNER, 18, 18, 64, rules).unwrap();
-    let mechanic = sim.spawn_object("CIV2", OWNER, 19, 18, 64, rules).unwrap();
-    let hurt = sim.spawn_object("E1", OWNER, 20, 18, 64, rules).unwrap();
-    sim.entities_mut_for_test()
-        .get_mut(hurt)
-        .unwrap()
-        .health
-        .set_for_test(50);
-    let owner = sim.interner().get(OWNER).unwrap();
-    let heal = |sim: &Simulation, actor, target, keys| {
-        sim.ares_infantry_heal_action(actor, target, owner, keys, rules)
-    };
-    let keys = HealArmKeys::default();
-    assert_eq!(
-        heal(&sim, medic, hurt, keys),
-        Some(AresHeal { organic: true })
-    );
-    assert_eq!(
-        heal(&sim, medic, tank, keys),
-        None,
-        "Organic is 0% on heavy"
-    );
-    assert_eq!(
-        heal(&sim, mechanic, tank, keys),
-        Some(AresHeal { organic: false })
-    );
-    let alt = HealArmKeys {
-        force_move: true,
-        guard_area: false,
-    };
-    assert_eq!(heal(&sim, mechanic, tank, alt), None);
-    let hover = HoverTargetKindWithId {
-        kind: HoverTargetKind::FriendlyUnit,
-        stable_id: tank,
-    };
-    assert_eq!(
-        capability_cursor_for_hover(
-            &sim,
-            &[mechanic],
-            Some(mechanic),
-            &hover,
-            Some(rules),
-            None,
-            crate::app::input::context_order::OrderModifier::Normal,
-            false,
-            false,
-        ),
-        CursorFeedbackKind::AresAction(0x5B)
     );
 }

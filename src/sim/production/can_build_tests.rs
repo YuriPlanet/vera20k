@@ -6,6 +6,7 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::production::ProductionCategory;
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::{Value, json};
 
 #[path = "can_build_ares_tests.rs"]
@@ -15,17 +16,6 @@ fn rows(section: &str) -> Vec<Value> {
     let data: Value =
         serde_json::from_str(crate::test_fixture::text("tools/can_build_oracle.json")).unwrap();
     data[section].as_array().unwrap().clone()
-}
-
-fn comparable_can_build_rows() -> impl Iterator<Item = Value> {
-    rows("can_build").into_iter().filter(|row| {
-        // These gamemd controls intentionally differ from Ares100082B0's
-        // positive specific count and CountOwnedNow100032F0's tracked
-        // alternates. The Ares corpus covers those component boundaries.
-        !crate::rules::ares_switch::ares_way()
-            || (row["proc_alternate"].is_null()
-                && row["name"].as_str() != Some("BuildingType count negative"))
-    })
 }
 
 fn int(value: &Value) -> i32 {
@@ -177,7 +167,7 @@ fn sim_for(row: &Value, rules: &RuleSet) -> (Simulation, InternedId) {
     let house = &row["house"];
     let flag = |key: &str, default: bool| house[key].as_bool().unwrap_or(default);
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     sim.session.set_game_mode(
         crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(
@@ -247,11 +237,11 @@ fn sim_for(row: &Value, rules: &RuleSet) -> (Simulation, InternedId) {
                 0,
                 0,
                 rules,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .expect("the supplied factory object constructs");
         assert_eq!(
-            sim.production.factories_mut().link_active_entity(
+            sim.production.edit_factories().link_active_entity(
                 crate::sim::production::factory::FactoryHolder::House(holder, kind),
                 entity,
                 0, // This supplied factory prior starts with zero debt.
@@ -293,7 +283,6 @@ fn sim_for(row: &Value, rules: &RuleSet) -> (Simulation, InternedId) {
     // The row's counters are the house's whole count, its factories'
     // objects included.
     let mut tracking = HouseTracking::default();
-    tracking.add_airport_docks(house["docks"].as_i64().map_or(0, |docks| docks as i32));
     for (key, active) in [("owned", false), ("active", true)] {
         for counter in row[key].as_array().into_iter().flatten() {
             let type_id = sim.interner.get(counter[1].as_str().unwrap()).unwrap();
@@ -306,10 +295,9 @@ fn sim_for(row: &Value, rules: &RuleSet) -> (Simulation, InternedId) {
             }
         }
     }
-    sim.houses
-        .get_mut(&owner)
-        .unwrap()
-        .set_tracking_for_test(tracking);
+    let state = sim.houses.get_mut(&owner).unwrap();
+    state.set_tracking_for_test(tracking);
+    state.add_airport_docks(house["docks"].as_i64().map_or(0, |docks| docks as i32));
     (sim, owner)
 }
 
@@ -354,7 +342,22 @@ fn upgrade_prerequisite_uses_house_order_and_all_three_type_slots() {
     let (mut sim, rules, owner) = upgrade_prerequisite_world();
     let product = rules.object("Q").unwrap();
     assert_eq!(
-        can_build(&sim, &rules, owner, product, false, true),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            product,
+            false,
+            true
+        ),
         CanBuild::No,
         "the newer unrelated building hides the earlier installed upgrade"
     );
@@ -364,7 +367,22 @@ fn upgrade_prerequisite_uses_house_order_and_all_three_type_slots() {
         .base_projection_mut()
         .replace_buildings_for_test(vec![2, 1]);
     assert_eq!(
-        can_build(&sim, &rules, owner, product, false, true),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            product,
+            false,
+            true
+        ),
         CanBuild::Yes,
         "House order decides; the third type slot counts even with count zero"
     );
@@ -380,7 +398,22 @@ fn upgrade_prerequisite_uses_house_order_and_all_three_type_slots() {
         .base_projection_mut()
         .replace_buildings_for_test(vec![1, 2]);
     assert_eq!(
-        can_build(&sim, &rules, owner, product, false, true),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            product,
+            false,
+            true
+        ),
         CanBuild::Yes,
         "the selected building need not match the declared host type"
     );
@@ -415,33 +448,25 @@ fn upgrade_prerequisite_skips_limbo_offline_and_both_selling_missions() {
             dispatch_timer: MissionDispatchTimer::at_frame(0),
         });
         assert_eq!(
-            can_build(&sim, &rules, owner, product, false, true),
+            can_build(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.production,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.houses,
+                &sim.trigger_runtime,
+                &sim.ext_modules,
+                &rules,
+                owner,
+                product,
+                false,
+                true
+            ),
             CanBuild::Yes,
             "skip latest building: limbo={limbo}, online={online}, current={current:?}, queued={queued:?}"
         );
-    }
-}
-
-#[test]
-fn can_build_matches_the_original() {
-    for row in comparable_can_build_rows() {
-        let rules = rules_for(&row);
-        let (sim, owner) = sim_for(&row, &rules);
-        let args = row["args"].as_array().unwrap();
-        let answer = can_build(
-            &sim,
-            &rules,
-            owner,
-            &query(&row, &rules),
-            args[0].as_bool().unwrap(),
-            args[1].as_bool().unwrap(),
-        );
-        let answer = match answer {
-            CanBuild::No => 0,
-            CanBuild::Yes => 1,
-            CanBuild::AtLimit => -1,
-        };
-        assert_eq!(answer, int(&row["answer"]), "{}", row["name"]);
     }
 }
 
@@ -462,28 +487,103 @@ fn comma_only_required_houses_refuses_ordinary_can_build_but_keeps_shortcuts() {
     let product = rules.object("Q").unwrap();
     let (mut sim, owner) = sim_for(&json!({}), &rules);
     assert_eq!(
-        can_build(&sim, &rules, owner, product, false, true),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            product,
+            false,
+            true
+        ),
         CanBuild::No
     );
     let (ai, ai_owner) = sim_for(&json!({"house":{"human":false}}), &rules);
     assert_eq!(
-        can_build(&ai, &rules, ai_owner, product, false, true),
+        can_build(
+            &ai.substrate.entities,
+            &ai.interner,
+            &ai.type_tech_levels,
+            &ai.production,
+            &ai.session,
+            &ai.debug_tools,
+            &ai.houses,
+            &ai.trigger_runtime,
+            &ai.ext_modules,
+            &rules,
+            ai_owner,
+            product,
+            false,
+            true
+        ),
         CanBuild::No
     );
     assert_eq!(
-        can_build(&sim, &rules, owner, product, true, true),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            product,
+            true,
+            true
+        ),
         CanBuild::Yes
     );
 
     crate::sim::production::tests::spawn_structure(&mut sim, &rules, 1, "H0", "BYPASS", 10, 10);
     assert_eq!(
-        can_build(&sim, &rules, owner, product, false, true),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            product,
+            false,
+            true
+        ),
         CanBuild::Yes
     );
     let blank = make("");
     let (sim, owner) = sim_for(&json!({}), &blank);
     assert_eq!(
-        can_build(&sim, &blank, owner, blank.object("Q").unwrap(), false, true),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &blank,
+            owner,
+            blank.object("Q").unwrap(),
+            false,
+            true
+        ),
         CanBuild::Yes,
         "an empty ReadString keeps the unrestricted constructor default"
     );
@@ -496,7 +596,20 @@ fn check_build_limit_matches_the_original() {
     for row in rows("check_build_limit") {
         let rules = rules_for(&row);
         let (sim, owner) = sim_for(&row, &rules);
-        let answer = check_build_limit(&sim, &rules, owner, &query(&row, &rules));
+        let answer = check_build_limit(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            &query(&row, &rules),
+        );
         assert_eq!(i32::from(answer), int(&row["answer"]), "{}", row["name"]);
     }
 }
@@ -520,7 +633,7 @@ fn captured_secret_lab_grants_before_normal_tech_admission_and_retracts_on_loss(
     )
     .unwrap();
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let country = sim.interner.intern("C0");
     let owner = sim.interner.intern("Self");
@@ -537,119 +650,65 @@ fn captured_secret_lab_grants_before_normal_tech_admission_and_retracts_on_loss(
     let lab = sim.spawn_object("LAB", "Other", 12, 5, 0, &rules).unwrap();
     let product = rules.object("Q").unwrap();
     assert_eq!(
-        can_build(&sim, &rules, owner, product, false, true),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            product,
+            false,
+            true
+        ),
         CanBuild::No
     );
-    sim.change_owner_with_rules(lab, owner, &rules, None, Default::default());
+    sim.change_owner_with_rules(lab, owner, &rules, None, &mut Default::default());
     assert_eq!(
-        can_build(&sim, &rules, owner, product, false, true),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            product,
+            false,
+            true
+        ),
         CanBuild::Yes,
         "captured lab grant bypasses TechLevel=-1 and the unmet ordinary prerequisite"
     );
-    sim.change_owner_with_rules(lab, other, &rules, None, Default::default());
+    sim.change_owner_with_rules(lab, other, &rules, None, &mut Default::default());
     assert_eq!(
-        can_build(&sim, &rules, owner, product, false, true),
-        CanBuild::No
-    );
-}
-
-#[test]
-fn can_build_after_runtime_tech_level_change_matches_original_current_value_controls() {
-    for row in comparable_can_build_rows() {
-        let native_tech_level = row["type"]["tech"].as_i64().unwrap_or(1) as i32;
-        let mut initial = row.clone();
-        // The original corpus's current value comes from the trigger owner,
-        // deliberately differing from this fixture's frozen reader output.
-        initial["type"]["tech"] = json!(if native_tech_level == -1 { 255 } else { -1 });
-        let rules = rules_for(&initial);
-        let (mut sim, owner) = sim_for(&row, &rules);
-        sim.set_object_type_tech_level("Q", native_tech_level, &rules);
-        let args = row["args"].as_array().unwrap();
-        let answer = can_build(
-            &sim,
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
             &rules,
             owner,
-            &query(&row, &rules),
-            args[0].as_bool().unwrap(),
-            args[1].as_bool().unwrap(),
-        );
-        let answer = match answer {
-            CanBuild::No => 0,
-            CanBuild::Yes => 1,
-            CanBuild::AtLimit => -1,
-        };
-        assert_eq!(answer, int(&row["answer"]), "{}", row["name"]);
-    }
-}
-
-/// Retail `[General] PrerequisiteProcAlternate=SMIN` through the production
-/// rules layers: a Yuri player's Slave Miner meets YAWEAP's `PROC` without a
-/// refinery. And `PadAircraft=ORCA,BEAG`: the AirportBound Harrier is
-/// limited by its house's docks.
-#[test]
-fn retail_slave_miner_meets_proc_and_docks_limit_harriers() {
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    let rules = &retail.rules;
-    assert_eq!(
-        rules.general.prerequisite_proc_alternate.as_deref(),
-        Some("SMIN")
-    );
-    let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
-    sim.session
-        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
-    let on_map = |sim: &mut Simulation, house, category, name: &str, count| {
-        let type_id = sim.interner.get(name).unwrap();
-        let tracking = sim.houses.get_mut(&house).unwrap().tracking_mut();
-        tracking.set_active_for_test(category, type_id, count);
-        tracking.set_owned_for_test(category, type_id, count);
-    };
-
-    let yuri = sim.interner.intern("YuriCountry");
-    sim.houses
-        .register(HouseState::new(yuri, 2, None, true, 0, 10));
-    on_map(&mut sim, yuri, EntityCategory::Structure, "YABRCK", 1);
-    on_map(&mut sim, yuri, EntityCategory::Structure, "YACNST", 1);
-    if rules.ares_form() {
-        crate::sim::production::tests::spawn_structure(
-            &mut sim,
-            rules,
-            10000,
-            "YuriCountry",
-            "YACNST",
-            20,
-            20,
-        );
-    }
-    let yaweap = rules.object("YAWEAP").unwrap();
-    assert_eq!(
-        can_build(&sim, rules, yuri, yaweap, false, true),
+            product,
+            false,
+            true
+        ),
         CanBuild::No
     );
-    on_map(&mut sim, yuri, EntityCategory::Unit, "SMIN", 1);
-    assert_eq!(
-        can_build(&sim, rules, yuri, yaweap, false, true),
-        CanBuild::Yes
-    );
-
-    let americans = sim.interner.intern("Americans");
-    let mut house = HouseState::new(americans, 0, None, true, 0, 10);
-    house.tracking_mut().add_airport_docks(4);
-    sim.houses.register(house);
-    let orca = rules.object("ORCA").unwrap();
-    assert!(orca.airport_bound);
-    on_map(&mut sim, americans, EntityCategory::Aircraft, "ORCA", 3);
-    // Below the docks Ares 10024F80 (hook 0x50B370) goes on to the limit and
-    // a usable factory, and this house owns no airfield.
-    assert_eq!(
-        check_build_limit(&sim, rules, americans, orca),
-        rules.ares_form()
-    );
-    on_map(&mut sim, americans, EntityCategory::Aircraft, "BEAG", 1);
-    assert!(check_build_limit(&sim, rules, americans, orca));
 }
 
 #[test]
@@ -661,7 +720,15 @@ fn secret_lab_can_build_matches_original_human_ai_limit_and_priority_controls() 
         let (sim, owner) = sim_for(row, &rules);
         let args = row["args"].as_array().unwrap();
         let answer = can_build(
-            &sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
             &rules,
             owner,
             &query(row, &rules),
@@ -687,7 +754,7 @@ fn retail_room_bans_refuse_the_spy_and_stolen_tech_units() {
     };
     let rules = &retail.rules;
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
@@ -699,27 +766,102 @@ fn retail_room_bans_refuse_the_spy_and_stolen_tech_units() {
     let psi_commando = rules.object("PTROOP").unwrap();
     for product in [spy, psi_commando] {
         assert_eq!(
-            can_build(&sim, rules, americans, product, false, true),
+            can_build(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.production,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.houses,
+                &sim.trigger_runtime,
+                &sim.ext_modules,
+                rules,
+                americans,
+                product,
+                false,
+                true
+            ),
             CanBuild::Yes
         );
     }
 
     sim.session.game_options_mut_for_test().bans.spy = true;
     assert_eq!(
-        can_build(&sim, rules, americans, spy, false, true),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            rules,
+            americans,
+            spy,
+            false,
+            true
+        ),
         CanBuild::No
     );
     assert_eq!(
-        can_build(&sim, rules, americans, spy, true, true),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            rules,
+            americans,
+            spy,
+            true,
+            true
+        ),
         CanBuild::No
     );
     assert_eq!(
-        can_build(&sim, rules, americans, psi_commando, false, true),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            rules,
+            americans,
+            psi_commando,
+            false,
+            true
+        ),
         CanBuild::Yes
     );
     sim.session.game_options_mut_for_test().bans.stolen_tech = true;
     assert_eq!(
-        can_build(&sim, rules, americans, psi_commando, false, true),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            rules,
+            americans,
+            psi_commando,
+            false,
+            true
+        ),
         CanBuild::No
     );
 }

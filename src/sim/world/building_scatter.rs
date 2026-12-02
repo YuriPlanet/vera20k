@@ -9,20 +9,26 @@ use crate::map::cell_index::NativeCellIdentity;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::NavTargetRef;
+use crate::sim::movement::foot_navigation_coordinate;
 use crate::sim::movement::{ScatterFlags, locomotor::MovementLayer};
 use crate::sim::world::FrameEffects;
 
-impl Simulation {
-    fn building_scatter_error(&self, id: u64, cause: String) -> FrameAdvanceError {
-        FrameAdvanceError::new(self.session.tick(), self.session.binary_frame(), id, cause)
-    }
+fn building_scatter_error(
+    binary_frame: u32,
+    tick: u64,
+    id: u64,
+    cause: String,
+) -> FrameAdvanceError {
+    FrameAdvanceError::new(tick, binary_frame, id, cause)
+}
 
+impl Simulation {
     pub(crate) fn scatter_building_infantry(
         &mut self,
         building: u64,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        frame_effects: FrameEffects<'_>,
+        frame_effects: &mut FrameEffects<'_>,
     ) -> Result<bool, FrameAdvanceError> {
         let mut index = 0;
         let mut changed = false;
@@ -31,11 +37,18 @@ impl Simulation {
         // indexed registry; incrementing the cursor still skips its successor.
         while let Some(id) = self.substrate.entities.infantry_registry_at(index) {
             index += 1;
-            let coord = self
-                .foot_navigation_coordinate(id)
-                .map_err(|cause| self.building_scatter_error(id, cause))?;
-            let terrain = self.resolved_terrain.as_ref().ok_or_else(|| {
-                self.building_scatter_error(
+            let coord = foot_navigation_coordinate(
+                &self.substrate.entities,
+                self.map.resolved_terrain.as_ref(),
+                id,
+            )
+            .map_err(|cause| {
+                building_scatter_error(self.session.binary_frame(), self.session.tick(), id, cause)
+            })?;
+            let terrain = self.map.resolved_terrain.as_ref().ok_or_else(|| {
+                building_scatter_error(
+                    self.session.binary_frame(),
+                    self.session.tick(),
                     id,
                     "Building coordinate requires live map cells".into(),
                 )
@@ -77,7 +90,14 @@ impl Simulation {
                     registry,
                     frame_effects,
                 )
-                .map_err(|cause| self.building_scatter_error(id, cause))?;
+                .map_err(|cause| {
+                    building_scatter_error(
+                        self.session.binary_frame(),
+                        self.session.tick(),
+                        id,
+                        cause,
+                    )
+                })?;
         }
         Ok(changed)
     }

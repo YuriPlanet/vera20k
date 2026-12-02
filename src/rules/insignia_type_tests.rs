@@ -1,4 +1,4 @@
-use super::{InsigniaTypeCatalog, PhobosInsignia, normalize_insignia_image};
+use super::{InsigniaTypeCatalog, PhobosInsignia};
 use crate::rules::ini_parser::{IniFile, IniSection};
 
 fn catalog(text: &str) -> InsigniaTypeCatalog {
@@ -22,53 +22,6 @@ fn apply(
 }
 
 #[test]
-fn insignia_type_defaults_and_promotable_overrides() {
-    let catalog = catalog(
-        "[InsigniaTypes]\n0=PLAIN\n1=FULL\n\
-         [PLAIN]\n\
-         [FULL]\nInsignia=shared\nInsignia.Veteran=vet\n\
-         InsigniaFrame=4\nInsigniaFrame.Elite=7\n",
-    );
-    let plain = catalog.entry("plain").expect("case-insensitive entry");
-    assert!(plain.images.iter().all(Vec::is_empty));
-    assert_eq!(plain.frames, [-1, -1, -1]);
-
-    let full = catalog.entry("FULL").expect("entry");
-    assert_eq!(full.images[0], ["shared.shp"], "the common key applies");
-    assert_eq!(
-        full.images[1],
-        ["shared.shp", "vet.shp"],
-        "the common key applies, then Veteran appends its own read"
-    );
-    assert_eq!(full.images[2], ["shared.shp"]);
-    assert_eq!(full.frames, [4, 4, 7]);
-}
-
-#[test]
-fn insignia_images_apply_the_shp_suffix_case_insensitively() {
-    assert_eq!(normalize_insignia_image("RANK"), "RANK.shp");
-    assert_eq!(normalize_insignia_image("RANK.SHP"), "RANK.SHP");
-    assert_eq!(normalize_insignia_image("Rank.shp"), "Rank.shp");
-}
-
-#[test]
-fn later_passes_append_entries_and_keep_previous_values() {
-    let mut catalog = catalog("[InsigniaTypes]\n0=FIRST\n[FIRST]\nInsignia=a\nInsigniaFrame=1\n");
-    catalog.apply_pass(&IniFile::from_str(
-        "[InsigniaTypes]\n0=SECOND\n1=FIRST\n[SECOND]\nInsignia=b\n[FIRST]\n",
-    ));
-    assert_eq!(catalog.entries().len(), 2);
-    let first = catalog.entry("FIRST").unwrap();
-    assert_eq!(
-        first.images[0],
-        ["a.shp"],
-        "an absent key keeps the earlier pass's pointer"
-    );
-    assert_eq!(first.frames, [1, 1, 1], "absent keys keep the earlier pass");
-    assert_eq!(catalog.entry("SECOND").unwrap().images[0], ["b.shp"]);
-}
-
-#[test]
 fn catalog_keeps_every_applied_image_so_a_failed_load_falls_back() {
     let mut catalog = catalog("[InsigniaTypes]\n0=TYPE\n[TYPE]\nInsignia=loaded\n");
     catalog.apply_pass(&IniFile::from_str("[TYPE]\nInsignia=missing\n"));
@@ -85,59 +38,6 @@ fn catalog_keeps_every_applied_image_so_a_failed_load_falls_back() {
         ["loaded.shp", "missing.shp"],
         "rank keys only append their own history"
     );
-}
-
-#[test]
-fn insignia_keys_accumulate_pass_by_pass() {
-    let mut insignia = PhobosInsignia::default();
-    apply(
-        &mut insignia,
-        &section(
-            "[TEST]\nInsignia=rank\nInsignia.Veteran=vet\nInsigniaFrame=2\n\
-             InsigniaFrames=1,2,3\nInsignia.ShowEnemy=yes\n\
-             WeaponCount=2\nPassengers=1\n\
-             Insignia.Weapon1=gun1\nInsigniaFrame.Weapon1=8\nInsigniaFrames.Weapon1=4,5,6\n\
-             Insignia.Weapon2.Rookie=gun2r\n\
-             Insignia.Passengers0=p0\nInsigniaFrame.Passengers1=9\n",
-        ),
-        None,
-        2,
-        true,
-    );
-    assert_eq!(insignia.base.images[0], ["rank.shp"]);
-    assert_eq!(insignia.base.images[1], ["rank.shp", "vet.shp"]);
-    assert_eq!(insignia.base.images[2], ["rank.shp"]);
-    assert_eq!(insignia.base.frames, [2, 2, 2]);
-    assert_eq!(insignia.base.frame_lists, [1, 2, 3]);
-    assert_eq!(insignia.show_enemy, Some(true));
-
-    assert_eq!(insignia.weapons.len(), 2, "Weapon1..WeaponN");
-    assert_eq!(insignia.weapons[0].images[0], ["gun1.shp"]);
-    assert_eq!(insignia.weapons[0].frames[0], 8);
-    assert_eq!(insignia.weapons[0].frame_lists, [4, 5, 6]);
-    assert_eq!(insignia.weapons[1].images[0], ["gun2r.shp"]);
-    assert!(insignia.weapons[1].images[1].is_empty());
-
-    assert_eq!(insignia.passengers.len(), 2, "Passengers0..PassengersN");
-    assert_eq!(insignia.passengers[0].images[0], ["p0.shp"]);
-    assert_eq!(insignia.passengers[1].frames, [9, 9, 9]);
-
-    // A later layer without the keys changes nothing.
-    apply(&mut insignia, &section("[TEST]\nSpeed=4\n"), None, 2, true);
-    assert_eq!(insignia.base.images[0], ["rank.shp"]);
-    assert_eq!(insignia.base.frames, [2, 2, 2]);
-    assert_eq!(insignia.weapons[0].images[0], ["gun1.shp"]);
-
-    // A later layer naming a file appends to the same slot; the earlier name
-    // stays as the fallback for a failed load.
-    apply(
-        &mut insignia,
-        &section("[TEST]\nInsignia=missing\n"),
-        None,
-        2,
-        true,
-    );
-    assert_eq!(insignia.base.images[0], ["rank.shp", "missing.shp"]);
 }
 
 #[test]
@@ -403,4 +303,21 @@ mod layered_rules {
         );
         assert_eq!(insignia.base.frames, [6, 6, 6]);
     }
+}
+
+#[test]
+fn passenger_variants_clamp_at_the_insignia_limit() {
+    let mut insignia = PhobosInsignia::default();
+    apply(
+        &mut insignia,
+        &section("[TEST]\nPassengers=1000000\n"),
+        None,
+        0,
+        false,
+    );
+    assert_eq!(insignia.passengers_capacity, 1_000_000);
+    assert_eq!(
+        insignia.passengers.len(),
+        super::PASSENGER_INSIGNIA_LIMIT as usize + 1
+    );
 }

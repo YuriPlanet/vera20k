@@ -2,6 +2,7 @@
 //! before the sinking descent and wake suffix at414DB6..414ED0.
 
 use super::*;
+use crate::sim::combat::parasite::parasite_can_infect;
 
 /// Supplied callback-boundary prior: living sink Stun runs before AttachTo.
 /// Ordinary attacks reject sinking targets, and a pre-sink infection is cleared
@@ -17,19 +18,32 @@ fn post_foot_dead_aircraft_skips_sink_suffix() {
     let aircraft = sim
         .spawn_object_at_height("ORCA", "Americans", 21, 21, 0, 0, &rules)
         .expect("landed stock Harrier");
-    sim.begin_living_ship_sinking(
+    begin_living_ship_sinking(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &mut sim.interner,
+        &sim.session,
+        &mut sim.sound_events,
+        &sim.houses,
         aircraft,
         LivingSinkTrigger::PostWarpValidation,
         &rules,
-        FrameEffects::default(),
     );
+    sim.apply_call_follow_ups_for_test(&rules);
     let drone = sim
         .spawn_object_at_height("DRON", "Russians", 22, 21, 0, 0, &rules)
         .expect("stock Terror Drone");
     // Supply AttachTo's prior after Stun, not a surviving pre-warp infection.
-    sim.techno_limbo_with_rules(drone, &rules, None);
-    assert!(sim.parasite_can_infect(drone, Some(aircraft), &rules));
-    sim.parasite_attach(drone, Some(aircraft), &rules, FrameEffects::default());
+    sim.techno_limbo_with_rules(drone, &rules);
+    assert!(parasite_can_infect(
+        &sim.substrate.entities,
+        &sim.interner,
+        sim.map.resolved_terrain.as_ref(),
+        drone,
+        Some(aircraft),
+        &rules
+    ));
+    sim.parasite_attach(drone, Some(aircraft), &rules, &mut FrameEffects::default());
     assert_eq!(
         sim.substrate
             .entities
@@ -42,7 +56,7 @@ fn post_foot_dead_aircraft_skips_sink_suffix() {
     // Two real damage deliveries establish Health50 with the third due at121.
     for frame in [1, 61] {
         sim.session.set_binary_frame_for_test(frame);
-        sim.parasite_ai_for_victim(aircraft, &rules, None, FrameEffects::default());
+        sim.parasite_ai_for_victim(aircraft, &rules, None, &mut FrameEffects::default());
     }
     assert_eq!(
         sim.substrate
@@ -54,7 +68,7 @@ fn post_foot_dead_aircraft_skips_sink_suffix() {
         50
     );
     sim.session.set_binary_frame_for_test(120);
-    assert!(!sim.tick_ship_sinking(aircraft, &rules, None, FrameEffects::default()));
+    assert!(!sim.tick_ship_sinking(aircraft, &rules, None, &mut FrameEffects::default()));
     let before = position_world_coord(&sim.substrate.entities.get(aircraft).unwrap().position);
     assert_eq!(before.z, -5);
     let wake_count = |sim: &Simulation| {
@@ -71,7 +85,7 @@ fn post_foot_dead_aircraft_skips_sink_suffix() {
     sim.advance_live_object_turn(
         aircraft,
         &rules,
-        super::super::techno_ai::ObjectAiCtx::default(),
+        &mut super::super::techno_ai::ObjectAiCtx::default(),
     )
     .expect("lethal parasite in the ordinary Foot tail");
     let actor = sim

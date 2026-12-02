@@ -21,8 +21,11 @@ use super::refinery_dock_oracle_tests::{Scene, cell};
 use crate::sim::combat::TargetKind;
 use crate::sim::command::Command;
 use crate::sim::house_state::HouseState;
+use crate::sim::mission::authority::mission_host_promote;
+use crate::sim::mission::authority::mission_ready_to_commence;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionTimer};
+use crate::sim::world::sim_state_access::rng_views;
 use serde_json::{Value, json};
 
 fn corpus() -> &'static Value {
@@ -115,7 +118,8 @@ impl Replay {
         // Foot+5C4: the corpus supplies MegaMission 29 with neither a
         // MegaDestination nor a MegaTarget.
         if int(&before["saved_mission"]) == 29 {
-            entity.mega_mission = crate::sim::mission::mega_mission::MegaMission::attack_move(None);
+            entity.seldom.mega_mission =
+                crate::sim::mission::mega_mission::MegaMission::attack_move(None);
         }
         entity
             .passive_scan
@@ -130,8 +134,7 @@ impl Replay {
                     scene.miner,
                     Some(TargetKind::Entity(first)),
                     &scene.rules,
-                    None,
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 )
                 .unwrap();
         }
@@ -143,7 +146,7 @@ impl Replay {
         }
         if let Some(control) = input.get("idle_control") {
             let entity = scene.sim.substrate.entities.get_mut(scene.miner).unwrap();
-            entity.weapon_burst =
+            entity.seldom.weapon_burst =
                 serde_json::from_value(json!({"index": control["burst"]})).unwrap();
             let object = scene.rules.object("HARV").unwrap();
             let entity = scene.sim.substrate.entities.get(scene.miner).unwrap();
@@ -173,12 +176,12 @@ impl Replay {
         }
         // Unit construction consumes shared stream work in Rust. All fixture
         // allocations precede the declared original Scenario seed/prestate.
-        scene.sim.scenario_rng = crate::sim::rng::SimRng::new(input["seed"].as_u64().unwrap_or(1));
+        *scene.sim.scenario_rng = crate::sim::rng::SimRng::new(input["seed"].as_u64().unwrap_or(1));
         if input["area_guard_comparison"] == true {
             // Independent native seed controls declared by the additive
             // AreaGuard corpus, installed after the scene's construction.
-            scene.sim.main_rng = crate::sim::rng::MainRng::new(31);
-            scene.sim.mapgen_rng = crate::sim::rng::SimRng::new(42);
+            *scene.sim.main_rng = crate::sim::rng::SimRng::new(31);
+            *scene.sim.mapgen_rng = crate::sim::rng::SimRng::new(42);
         }
         Self {
             scene,
@@ -211,7 +214,7 @@ impl Replay {
             "{context}: suspended"
         );
         assert_eq!(
-            e.mega_mission.is_attack_move(),
+            e.seldom.mega_mission.is_attack_move(),
             int(&native["saved_mission"]) == 29,
             "{context}: MegaMission"
         );
@@ -255,7 +258,11 @@ impl Replay {
         if let Some(index) = native.get("burst_index")
             && !s.rules.ares()
         {
-            assert_eq!(e.weapon_burst.index(), int(index), "{context}: burst index");
+            assert_eq!(
+                e.seldom.weapon_burst.index(),
+                int(index),
+                "{context}: burst index"
+            );
         }
         assert_eq!(
             e.navigation.nav_queue().len(),
@@ -290,7 +297,7 @@ impl Replay {
             "{context}: full Scenario RNG"
         );
         if let Some(other_rng) = native.get("other_rng") {
-            let views = s.sim.rng_views();
+            let views = rng_views(&s.sim.scenario_rng, &s.sim.main_rng, &s.sim.mapgen_rng);
             let main = views.main;
             let mapgen = views.mapgen;
             assert_eq!(
@@ -320,13 +327,14 @@ impl Replay {
                 .entities
                 .get(id)
                 .unwrap()
+                .seldom
                 .radio_contacts
                 .slot(0)
                 .map_or(Value::Null, |id| s.name(id));
             assert_eq!(contact, native[field], "{context}: {field}");
         }
         compare_state(s, &json!({"input": input, "state": native}), context);
-        if let Some(miner) = e.miner.as_ref() {
+        if let Some(miner) = e.miner() {
             assert_eq!(
                 u8::from(miner.unload_active()),
                 int(&native["unloading"]) as u8,
@@ -377,19 +385,40 @@ impl Replay {
                     },
                 };
                 assert!(
-                    s.sim.apply_command_with_overlays(
+                    (s.sim.apply_command_with_overlays(
+                        crate::sim::command::CommandSender::Player(None),
                         "Americans",
                         &command,
                         &s.rules,
                         Some(registry()),
-                        crate::sim::world::FrameEffects::default()
-                    ),
+                        &mut crate::sim::world::FrameEffects::default()
+                    ))
+                    .is_ok(),
                     "{context}: command admission"
                 );
             }
-            "promote" => s.sim.mission_host_promote(s.miner, now, &s.rules),
+            "promote" => mission_host_promote(
+                &s.sim.substrate.occupancy,
+                &mut s.sim.substrate.entities,
+                &s.sim.interner,
+                &s.sim.houses,
+                s.sim.map.resolved_terrain.as_ref(),
+                s.sim.session.binary_frame(),
+                s.miner,
+                now,
+                &s.rules,
+            ),
             "ready" => assert_eq!(
-                u8::from(s.sim.mission_ready_to_commence(s.miner, &s.rules)),
+                u8::from(mission_ready_to_commence(
+                    &s.sim.substrate.occupancy,
+                    &s.sim.substrate.entities,
+                    &s.sim.interner,
+                    &s.sim.houses,
+                    s.sim.map.resolved_terrain.as_ref(),
+                    s.sim.session.binary_frame(),
+                    s.miner,
+                    &s.rules
+                )),
                 int(&step["returned"]["ready_al"]) as u8,
                 "{context}: ReadyToCommence"
             ),
@@ -414,7 +443,7 @@ impl Replay {
                     &mut s.sim,
                     s.miner,
                     &s.rules,
-                    super::ObjectAiCtx {
+                    &mut super::ObjectAiCtx {
                         overlay_registry: Some(registry()),
                         ..Default::default()
                     },
@@ -436,7 +465,7 @@ impl Replay {
                     s.miner,
                     crate::sim::radio::RadioMessage::Break,
                     &s.rules,
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 );
                 assert_eq!(
                     response.code() as i32,
@@ -458,7 +487,7 @@ impl Replay {
                     s.miner,
                     &s.rules,
                     skip_land,
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 );
                 assert_eq!(
                     u8::from(result),
@@ -498,8 +527,7 @@ impl Replay {
                         PointerExpiryControl::Uninit
                     },
                     &s.rules,
-                    None,
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 );
             }
             "deadline" => {
@@ -517,6 +545,7 @@ impl Replay {
 /// The attack-expiry/idle/harvest corpus, then the area-guard transition
 /// corpus read under the same reader receipts.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn attack_expiry_idle_area_guard_and_harvest_match_original_executable_steps() {
     let corpus = corpus();
     assert_eq!(corpus["row_count"], 53);

@@ -5,6 +5,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::movement::ground_pose::position_world_xy;
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{FrameEffects, Simulation, TickLane};
 
 fn retail_fraidycat_fearless() -> Option<(Simulation, RuleSet, OverlayTypeRegistry, u64)> {
@@ -16,7 +17,7 @@ fn retail_fraidycat_fearless() -> Option<(Simulation, RuleSet, OverlayTypeRegist
     let object = rules.object("E1").unwrap();
     assert!(object.fraidycat && object.fearless);
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x518C7B);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
@@ -51,7 +52,7 @@ fn receive_hit(
                 arg6: false,
             },
         ),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     let after = sim.substrate.entities.get(actor).unwrap().health.current();
     assert!(
@@ -61,6 +62,7 @@ fn receive_hit(
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn sourced_fraidycat_damage_precedes_fearless_and_reaches_normal_escape() {
     let Some((mut sim, rules, registry, actor)) = retail_fraidycat_fearless() else {
         return;
@@ -101,7 +103,7 @@ fn sourced_fraidycat_damage_precedes_fearless_and_reaches_normal_escape() {
             67,
             TickLane::Ordinary,
             false,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         )
         .unwrap();
         if position_world_xy(&sim.substrate.entities.get(actor).unwrap().position) != origin {

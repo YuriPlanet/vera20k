@@ -6,11 +6,25 @@
 //! Live Facing readiness is deliberately independent of this retained state.
 
 use super::track_process::TrackFamily;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::NavTargetRef;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
+use crate::sim::movement::foot_path::foot_path_zone_precheck;
+use crate::sim::movement::track_path::complete_pending_order;
+use crate::sim::movement::track_path::track_navcom_stop;
+use crate::sim::movement::track_path::track_zone_drop;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// The outer Process distinguishes an immediate return from its common tail.
@@ -66,24 +80,25 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: FrameEffects<'_>,
-    ) -> TrackProcessEntry {
+        effects: &mut FrameEffects<'_>,
+        bridge_state_changed: &mut bool,
+    ) -> Result<TrackProcessEntry, crate::sim::world::FrameAdvanceError> {
         let frame = self.session.binary_frame();
         let Some(entity) = self.substrate.entities.get(id) else {
-            return TrackProcessEntry::Return;
+            return Ok(TrackProcessEntry::Return);
         };
         if entity.death.is_dying() || !entity.lifecycle.object_alive() {
-            return TrackProcessEntry::Return;
+            return Ok(TrackProcessEntry::Return);
         }
         if super::track_head::active_track_family(entity).is_some() {
-            return TrackProcessEntry::Movement;
+            return Ok(TrackProcessEntry::Movement);
         }
         if !entity
             .locomotor
             .as_ref()
             .is_some_and(|l| matches!(l.active_kind(), LocomotorKind::Drive | LocomotorKind::Ship))
         {
-            return TrackProcessEntry::Movement;
+            return Ok(TrackProcessEntry::Movement);
         }
         // Drive4B066C..4B06D2 / Ship69FD13..69FD79: a Cell NavCom naming the
         // current cell stops (or takes the next waypoint) and Process returns
@@ -93,8 +108,35 @@ impl Simulation {
             && matches!(entity.navigation.nav_com(), Some(NavTargetRef::Cell { rx, ry })
                 if (rx, ry) == (entity.position.rx(), entity.position.ry()))
         {
-            self.track_navcom_stop(id, rules, effects);
-            return TrackProcessEntry::Return;
+            track_navcom_stop(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.map.zone_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.ares_tunnels,
+                &self.trigger_runtime,
+                id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, effects);
+            return Ok(TrackProcessEntry::Return);
         }
         let loco = entity.locomotor.as_ref().unwrap();
         let family = TrackFamily::from_kind(loco.active_kind()).unwrap();
@@ -123,8 +165,35 @@ impl Simulation {
             && !valid
             && destination.is_some_and(|dest| dest == current)
         {
-            self.track_navcom_stop(id, rules, effects);
-            return TrackProcessEntry::Return;
+            track_navcom_stop(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.map.zone_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.ares_tunnels,
+                &self.trigger_runtime,
+                id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, effects);
+            return Ok(TrackProcessEntry::Return);
         }
         let rotating = entity.body_facing.is_rotating(frame);
         let was_latched = latched;
@@ -142,28 +211,44 @@ impl Simulation {
         // Drive4B0788 ->4B078C..893 / Ship69FE35: live rotation
         // returns through the Process tail, never fresh ProcessMovement.
         if rotating {
-            return TrackProcessEntry::Tail;
+            return Ok(TrackProcessEntry::Tail);
         }
         if completed {
-            self.unit_per_cell_process(
+            *bridge_state_changed |= self.per_cell_process(
                 id,
                 super::per_cell::PerCellReason::TurnComplete,
                 rules,
                 registry,
                 effects,
-            );
+            )?;
             // Native reloads these three bytes after the synchronous callback.
             if !self.substrate.entities.get(id).is_some_and(|e| {
                 e.lifecycle.object_alive() && !e.lifecycle.in_limbo() && !e.is_falling_down()
             }) {
-                return TrackProcessEntry::Return;
+                return Ok(TrackProcessEntry::Return);
             }
         }
-        if self.track_movement_gates(id, rules, effects) {
+        let movement = track_movement_gates(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.team_script_vm,
+            self.map.zone_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            id,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, effects);
+        Ok(if movement {
             TrackProcessEntry::Movement
         } else {
             TrackProcessEntry::Tail
-        }
+        })
     }
 
     /// Drive4B0828..4B0880 / Ship69FEF0..69FF47, reached only through the
@@ -176,8 +261,7 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
         if !self.substrate.entities.get(id).is_some_and(|entity| {
             entity.lifecycle.object_alive()
@@ -191,7 +275,21 @@ impl Simulation {
         // A PerCell/idle callback's restored destination ran synchronously in
         // native code. Publish the existing owed setter before reading the
         // class coordinates, as the active-track continuation already does.
-        self.complete_pending_order(id, rules, registry, effects);
+        complete_pending_order(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            id,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, effects);
         if let Some(entity) = self.substrate.entities.get_mut_if(id, |entity| {
             entity.locomotor.as_ref().is_some_and(|loco| {
                 // The speed first: a unit at rest is let go without its
@@ -214,81 +312,94 @@ impl Simulation {
                 .set_speed_fraction(crate::util::fixed_math::SIM_ZERO);
         }
     }
+}
 
-    /// Drive4B08D1..4B0A69 / Ship69FF98..6A0131: the outer Process gates
-    /// between the turn observation and fresh Process_Movement. True admits
-    /// Process_Movement (4B0A79 / 6A0142); false is the Process tail, which
-    /// skips both Process_Movement and Process_Track.
-    fn track_movement_gates(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: FrameEffects<'_>,
-    ) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        let moving = super::motion_query::is_moving(entity).unwrap_or(false);
-        let mission = entity.mission.effective().known();
-        // 4B08D1..4B08FD: Guard while not moving, or Unload, take the tail.
-        if (mission == Some(MissionType::Guard) && !moving) || mission == Some(MissionType::Unload)
-        {
-            return false;
-        }
-        if !moving
-            && entity
-                .navigation
-                .path_replay()
-                .remaining_directions()
-                .is_empty()
-        {
-            // 4B0921..4B096C: the +3CD (sinking) arm is unreachable, as
-            // FootClass::AI runs no locomotor Process while sinking (4DA81A
-            // skips 4DA877). 4B0971..4B09A6: a NavCom re-enters the
-            // locomotor's own Move_To (+0x44) with its live coordinate; either
-            // way the tail follows and Process_Movement waits for the next visit.
-            if let Some(target) = entity.navigation.nav_com()
-                && let Ok(coord) = super::navcom::nav_target_coordinate(
-                    target,
-                    Some(id),
-                    self,
-                    self.resolved_terrain.as_ref(),
-                    Some((rules, &self.interner)),
-                )
-            {
-                let terrain = self.resolved_terrain.as_ref();
-                if let Some(entity) = self.substrate.entities.get_mut(id) {
-                    super::navcom::track_move_to(
-                        entity,
-                        coord,
-                        terrain,
-                        self.session.binary_frame(),
-                    );
-                }
-            }
-            return false;
-        }
-        // 4B09AB..4B0A68: an in-playfield (+3D5), non-Enter mover whose
-        // destination fails the zone precheck clears its head, then stops or
-        // takes the next waypoint. The NULL setter and a false idle entry go
-        // on to the tail; a true one returns false without it (4B0A57).
-        // RESIDUAL: VERA runs the tail after a true idle entry too. Its rest
-        // write needs empty class coordinates, which the taken waypoint
-        // fills, and FootClass::AI ignores Process's result (4DA877). The
-        // tail's Wake (4B078C..4B0823; Ship's 69FE97..69FEEB) is
-        // `spawn_wakes_for_frame` here, which does not depend on this return:
-        // at most one invisible wake differs.
-        if entity.in_playfield() && mission != Some(MissionType::Enter) && moving {
-            let destination = super::track_path::track_destination_or_null(entity);
-            // Unrepresented precheck inputs (no zone topology or bounds in a
-            // component fixture) admit Process_Movement unchanged.
-            if let Ok(false) = self.foot_path_zone_precheck(id, destination, rules) {
-                self.track_zone_drop(id, rules, effects);
-                return false;
-            }
-        }
-        true
+/// Drive4B08D1..4B0A69 / Ship69FF98..6A0131: the outer Process gates
+/// between the turn observation and fresh Process_Movement. True admits
+/// Process_Movement (4B0A79 / 6A0142); false is the Process tail, which
+/// skips both Process_Movement and Process_Track.
+fn track_movement_gates(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    teams: &TeamScriptVm,
+    zone_grid: Option<&ZoneGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(entity) = entities.get(id) else {
+        return false;
+    };
+    let moving = super::motion_query::is_moving(entity).unwrap_or(false);
+    let mission = entity.mission.effective().known();
+    // 4B08D1..4B08FD: Guard while not moving, or Unload, take the tail.
+    if (mission == Some(MissionType::Guard) && !moving) || mission == Some(MissionType::Unload) {
+        return false;
     }
+    if !moving
+        && entity
+            .navigation
+            .path_replay()
+            .remaining_directions()
+            .is_empty()
+    {
+        // 4B0921..4B096C: the +3CD (sinking) arm is unreachable, as
+        // FootClass::AI runs no locomotor Process while sinking (4DA81A
+        // skips 4DA877). 4B0971..4B09A6: a NavCom re-enters the
+        // locomotor's own Move_To (+0x44) with its live coordinate; either
+        // way the tail follows and Process_Movement waits for the next visit.
+        if let Some(target) = entity.navigation.nav_com()
+            && let Ok(coord) = super::navcom::nav_target_coordinate(
+                target,
+                Some(id),
+                &*entities,
+                voxel_anims,
+                terrain_objects,
+                resolved_terrain,
+                Some((rules, interner)),
+            )
+        {
+            let terrain = resolved_terrain;
+            if let Some(entity) = entities.get_mut(id) {
+                super::navcom::track_move_to(entity, coord, terrain, session.binary_frame());
+            }
+        }
+        return false;
+    }
+    // Drive 0x004B0A51 / Ship 0x006A011A: on zone refusal a true
+    // queued-waypoint idle return skips the native rest/wake tail. Here
+    // the accepted waypoint supplies +4C so the rest test cannot write.
+    // No turn was active above; dropping the track clears +40, and the
+    // waypoint's Move_To sets only +4C. The immediate Is_Moving_Now
+    // wake test therefore fails. Wakes are sampled in the frame batch.
+    if entity.in_playfield() && mission != Some(MissionType::Enter) && moving {
+        let destination = super::track_path::track_destination_or_null(entity);
+        // Unrepresented precheck inputs (no zone topology or bounds in a
+        // component fixture) admit Process_Movement unchanged.
+        if let Ok(false) = foot_path_zone_precheck(
+            playfield_bounds,
+            playfield_size_height,
+            &*entities,
+            interner,
+            session,
+            teams,
+            zone_grid,
+            resolved_terrain,
+            id,
+            destination,
+            rules,
+        ) {
+            track_zone_drop(&mut *call_follow_ups, id);
+            return false;
+        }
+    }
+    true
 }
 
 #[cfg(all(test, tests_sim_movement))]

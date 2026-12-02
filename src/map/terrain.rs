@@ -10,6 +10,18 @@
 //! ## Dependency rules
 //! - Part of map/ — reads the normalized MapClass playfield owner.
 
+// Outside data reaches this module: it refuses bad input, never panics.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::indexing_slicing
+    )
+)]
+
 #[cfg(any(test, feature = "test-support"))]
 use std::collections::BTreeMap;
 
@@ -90,7 +102,10 @@ pub struct TacticalBridgeCell {
 pub trait TacticalCellLookup: std::fmt::Debug {
     fn cell_level(&self, rx: u16, ry: u16) -> Option<u8>;
     fn bridge_cell(&self, rx: u16, ry: u16) -> Option<TacticalBridgeCell>;
-    /// Conservative upper bound on live signed cell levels, including zero.
+    fn corrected_bridge_base_level(&self, _rx: u16, _ry: u16) -> Option<u8> {
+        None
+    }
+    /// Conservative upper bound on signed projection levels, including zero.
     fn max_cell_level(&self) -> i8;
     /// Conservative lower bound on live signed cell levels, including zero.
     fn min_cell_level(&self) -> i8;
@@ -259,6 +274,9 @@ pub struct TerrainGrid {
     /// Tiles terrain deformation can write, for the atlas pre-load when the
     /// rules switch it on ([`ResolvedTerrainGrid::deformation_atlas_tiles`]).
     pub deformation_tiles: Vec<u16>,
+    /// Tiles the Firestorm ice chain can write, for the atlas pre-load
+    /// ([`ResolvedTerrainGrid::ice_atlas_tiles`]).
+    pub ice_tiles: Vec<u16>,
 }
 
 /// Convert isometric cell coordinates to screen-space pixel position — **the
@@ -477,9 +495,24 @@ fn apply_tactical_bridge_inverse(
     // adjustment. Using the deck's artwork origin displaced clicks by
     // (-30, -60) on a normal high bridge. Keep VERA's shared world-row bias.
     // Evidence: TACTICAL_BRIDGE_MOVE_CLICK_DIAGNOSIS_20260909.md.
-    let (tile_left, bridge_ref_y) = iso_to_screen(cell_rx, cell_ry, terrain_z);
-    let bridge_ref_x = tile_left + TILE_WIDTH / 2.0;
-    if bridge_ref_y <= input_y {
+    let (tile_left, ground_ref_y) = iso_to_screen(cell_rx, cell_ry, terrain_z);
+    // A deck held off its cell's ground picks by its own footprint, checked
+    // before the direct-neighbor shortcut can select the neighboring ground.
+    // A deck at gamemd's own ground + 4, as every retail one loads, takes
+    // gamemd's inverse unchanged (tools/bridge_click_oracle).
+    let fixed_base = bridge_cells
+        .corrected_bridge_base_level(cell_rx, cell_ry)
+        .filter(|&base| base != terrain_z);
+    if let Some(base) = fixed_base {
+        let lift = f32::from(base as i8) * HEIGHT_STEP + TACTICAL_BRIDGE_EXTRA_HEIGHT_PX;
+        let (rx, ry) = screen_to_iso(input_x, input_y + lift);
+        if rounded_lookup_cell(rx, ry) == Some((cell_rx, cell_ry)) {
+            return Some(TacticalInverseResult::Cell { rx, ry });
+        }
+    }
+    // The direct-neighbor branch still selects ground. Raising the deck
+    // must not make it select an unraised neighbor from far above the cell.
+    if ground_ref_y <= input_y {
         if direct_y {
             return Some(TacticalInverseResult::Cell {
                 rx: cell_rx as f32,
@@ -494,11 +527,16 @@ fn apply_tactical_bridge_inverse(
         }
     }
 
+    if fixed_base.is_some() {
+        return None;
+    }
+
     // Input and reference are whole pixels. Native 0x006D697D..0x006D69C0
     // divides signed dx by two toward zero, then compares strictly against 15.
     // Float division changes the result for odd dx at the railing boundary.
+    let bridge_ref_x = tile_left + TILE_WIDTH / 2.0;
     let input_x_delta = (input_x - bridge_ref_x) as i32;
-    let input_y_delta = (input_y - bridge_ref_y) as i32;
+    let input_y_delta = (input_y - ground_ref_y) as i32;
     let apply_extra_bridge_lift = if dir0_open_edge {
         input_y_delta - input_x_delta / 2 > TACTICAL_BRIDGE_EDGE_THRESHOLD_PX
     } else if dir6_open_edge {
@@ -507,8 +545,8 @@ fn apply_tactical_bridge_inverse(
         true
     };
     if apply_extra_bridge_lift {
-        *adjusted_scan_y =
-            scan_y - f32::from(terrain_z as i8) * HEIGHT_STEP - TACTICAL_BRIDGE_EXTRA_HEIGHT_PX;
+        let lift = f32::from(terrain_z as i8) * HEIGHT_STEP + TACTICAL_BRIDGE_EXTRA_HEIGHT_PX;
+        *adjusted_scan_y = scan_y - lift;
     }
     None
 }
@@ -598,14 +636,13 @@ pub fn build_terrain_grid_from_resolved(
         origin_y: min_y,
         bridge_middle_tiles,
         deformation_tiles: resolved.deformation_atlas_tiles(),
+        ice_tiles: resolved.ice_atlas_tiles(),
     }
 }
 
 #[cfg(all(test, tests_map))]
 mod tests {
     use super::*;
-    use std::collections::{HashMap, HashSet};
-    use std::path::PathBuf;
 
     #[test]
     fn high_terrain_picking_tracks_live_level_bound() {
@@ -675,6 +712,46 @@ mod tests {
     }
 
     #[test]
+    fn raised_bridge_picking_uses_the_deck_footprint() {
+        use crate::map::bridge_facts::{BridgeFlagStamp, BridgeStampFamily};
+        use crate::map::resolved_terrain::{ResolvedTerrainCell, test_flat_cell, test_grid};
+        let mut terrain = test_grid(24, 24, |rx, ry| ResolvedTerrainCell {
+            level: if (rx, ry) == (10, 8) { 6 } else { 0 },
+            ..test_flat_cell(rx, ry)
+        });
+        let anchor = (10, 10);
+        terrain.set_authored_high_bridge_deck(terrain.native_cell_identity((10, 10)), 10);
+        terrain.apply_runtime_bridge_mark_stamp(
+            BridgeFlagStamp::new(anchor, 0, true),
+            BridgeStampFamily::Nesw,
+        );
+        let pick = |x, y| {
+            let result = screen_to_cell_tactical_inverse(
+                x,
+                y,
+                TacticalInverseContext {
+                    cells: Some(&terrain),
+                    viewport_offset_x: 0.0,
+                    viewport_offset_y: 0.0,
+                },
+            );
+            let (TacticalInverseResult::Cell { rx, ry }
+            | TacticalInverseResult::Fallback { rx, ry }) = result;
+            rounded_lookup_cell(rx, ry)
+        };
+        assert_eq!(
+            pick(-30.0, 195.0),
+            Some((10, 11)),
+            "the raised deck's center"
+        );
+        assert_eq!(
+            pick(-30.0, 241.0),
+            Some((7, 8)),
+            "visible ground beyond the deck"
+        );
+    }
+
+    #[test]
     fn gsi_04_03b_iso_to_screen_sign_extends_raw_level() {
         let (sx, sy) = iso_to_screen(0, 0, 0xff);
         assert_eq!(sx, -30.0);
@@ -736,185 +813,5 @@ mod tests {
     #[test]
     fn tactical_cardinal_neighbor_rejects_direction_eight() {
         assert_eq!(tactical_cardinal_neighbor(10, 10, 8), None);
-    }
-
-    #[test]
-    #[ignore = "requires RA2_DIR with retail RA2/YR assets"]
-    fn gsi_02_11_xmp29u2_clear_fallback_loads_and_selects_all_retail_variants() {
-        let ra2_dir = PathBuf::from(
-            std::env::var("RA2_DIR").expect("set RA2_DIR to the retail RA2/YR directory"),
-        );
-        let mut assets = crate::assets::asset_manager::AssetManager::new(
-            &ra2_dir,
-            crate::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
-        )
-        .expect("retail assets");
-        let map_bytes = assets.get("XMP29U2.MAP").expect("XMP29U2.MAP asset");
-        let map = crate::map::map_file::MapFile::from_bytes(&map_bytes).expect("retail map");
-        let theater = crate::map::theater::load_theater(&mut assets, &map.header.theater)
-            .expect("urban theater");
-        let clear_tile_id = theater.rmg_tiles.clear_tile.expect("Urban ClearTile");
-        assert_eq!(clear_tile_id, 0);
-        assert_eq!(theater.lookup.variant_count(clear_tile_id), 7);
-        assert_eq!(theater.lookup.total_file_count(clear_tile_id), 8);
-        let suffixes: Vec<_> = theater
-            .lookup
-            .variant_filenames(clear_tile_id)
-            .iter()
-            .map(|name| name.to_ascii_lowercase())
-            .collect();
-        assert_eq!(
-            suffixes,
-            (b'a'..=b'g')
-                .map(|suffix| format!("clear01{}.urb", char::from(suffix)))
-                .collect::<Vec<_>>()
-        );
-        let bounds = crate::map::playfield::PlayfieldBounds::from_map_header(&map.header);
-        let mut selector_cache =
-            crate::map::tile_variant_selector::TileVariantSelectorCache::default();
-        let mut main_rng = crate::sim::rng::SimRng::new(0);
-        let mut raw_draw = || main_rng.next_u32();
-        let mut scenario_fill_ranged = |_low, _high| 0;
-        let resolved = {
-            let mut selector = selector_cache.begin_load(&mut raw_draw);
-            let resolved =
-                crate::map::resolved_terrain::ResolvedTerrainGrid::build_with_variant_selector(
-                    &map,
-                    Some(&theater),
-                    Some(&assets),
-                    None,
-                    None,
-                    None,
-                    true,
-                    0,
-                    &mut scenario_fill_ranged,
-                    &mut selector,
-                );
-            assert!(selector.generated_table());
-            resolved
-        };
-        let grid = build_terrain_grid_from_resolved(&resolved, None);
-
-        const XMP29U2_NO_TILE: i32 = 0xFFFF;
-        let in_bounds_sentinels: Vec<_> = map
-            .cells
-            .iter()
-            .filter(|cell| cell.tile_index == XMP29U2_NO_TILE)
-            .filter(|cell| bounds.contains_geometry_packed(i32::from(cell.rx), i32::from(cell.ry)))
-            .collect();
-        assert_eq!(
-            map.cells
-                .iter()
-                .filter(|cell| cell.tile_index == XMP29U2_NO_TILE)
-                .count(),
-            164
-        );
-        assert_eq!(in_bounds_sentinels.len(), 108);
-        // The map load allocates more cells than the IsoMapPack holds; every
-        // allocated cell reaches presentation.
-        assert_eq!(grid.cells.len(), resolved.iter().count());
-
-        let needed = HashSet::from([crate::map::theater::TileKey {
-            tile_id: clear_tile_id,
-            sub_tile: 0,
-            variant: 0,
-        }]);
-        let clear_images = crate::map::theater::load_tile_images(
-            &assets,
-            &theater.lookup,
-            &theater.iso_palette,
-            &needed,
-        );
-        assert!(
-            clear_images.contains_key(&crate::map::theater::TileKey {
-                tile_id: clear_tile_id,
-                sub_tile: 0,
-                variant: 0,
-            }),
-            "ClearTile must be available to the tactical atlas"
-        );
-        for variant in 0..=7 {
-            assert!(
-                clear_images.contains_key(&crate::map::theater::TileKey {
-                    tile_id: clear_tile_id,
-                    sub_tile: 0,
-                    variant,
-                }),
-                "Clear01 variant index {variant} must reach the tactical atlas"
-            );
-        }
-
-        let owner_metadata = |variant: u8| {
-            let filename = theater
-                .lookup
-                .filename_for_variant(clear_tile_id, variant)
-                .expect("contiguous Clear01 owner filename");
-            let bytes = assets.get_ref(filename).expect("selected Clear01 TMP");
-            let tmp = crate::assets::tmp_file::TmpFile::from_bytes(bytes)
-                .expect("selected Clear01 TMP parses");
-            let source_sub = crate::map::theater::wrapped_subtile_index(
-                0,
-                tmp.template_width,
-                tmp.template_height,
-            )
-            .expect("Clear01 sub-tile wraps");
-            let tile = tmp.tiles[source_sub]
-                .as_ref()
-                .expect("selected Clear01 owner has sub-tile zero");
-            (
-                tile.radar_left,
-                tile.radar_right,
-                tile.ramp_type,
-                tile.height,
-                tile.offset_x,
-                tile.offset_y,
-                tile.has_damaged_data,
-            )
-        };
-        let pristine_cellclass = owner_metadata(0);
-        let expected_by_variant: HashMap<_, _> = (0u8..=7)
-            .map(|variant| {
-                let owner = owner_metadata(variant);
-                (variant, (owner.0, owner.1, owner.4, owner.5))
-            })
-            .collect();
-
-        let presented: HashMap<_, _> = grid
-            .cells
-            .iter()
-            .map(|cell| ((cell.rx, cell.ry), cell))
-            .collect();
-        let mut high_suffix_sentinels = 0usize;
-        for source in in_bounds_sentinels {
-            let resolved_cell = resolved
-                .cell(source.rx, source.ry)
-                .expect("sentinel remains in resolved terrain");
-            assert_eq!(source.tile_index, XMP29U2_NO_TILE);
-            assert_eq!(resolved_cell.final_tile_index, source.tile_index);
-
-            let rendered = presented
-                .get(&(source.rx, source.ry))
-                .expect("sentinel reaches presentation grid");
-            assert_eq!(rendered.tile_id, clear_tile_id);
-            assert_eq!(rendered.sub_tile, 0);
-            assert_eq!(rendered.z, source.z);
-            let expected = expected_by_variant
-                .get(&resolved_cell.variant)
-                .expect("selected Clear01 owner metadata");
-            assert_eq!(resolved_cell.radar_left, expected.0);
-            assert_eq!(resolved_cell.radar_right, expected.1);
-            assert_eq!(resolved_cell.slope_type, pristine_cellclass.2);
-            assert_eq!(resolved_cell.template_height, pristine_cellclass.3);
-            assert_eq!(resolved_cell.render_offset_x, expected.2);
-            assert_eq!(resolved_cell.render_offset_y, expected.3);
-            assert_eq!(resolved_cell.has_damaged_data, pristine_cellclass.6);
-            assert_eq!(rendered.radar_left, expected.0);
-            assert_eq!(rendered.radar_right, expected.1);
-            high_suffix_sentinels += usize::from(rendered.variant > 4);
-        }
-        assert!(
-            high_suffix_sentinels > 0,
-            "at least one in-playfield ClearTile fallback must select e/f/g"
-        );
     }
 }

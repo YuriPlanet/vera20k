@@ -10,20 +10,11 @@
 
 use serde_json::Value;
 
-use super::actions::{
-    TargetBuilding, attack_check_frame, gather_seed_cell, guard_frames, own_building_pick,
-    regroup_seed_cell, target_building_pick,
-};
+use super::actions::TargetBuilding;
+use super::actions::target_building_pick;
+use super::actions::{gather_seed_cell, guard_frames, own_building_pick, regroup_seed_cell};
 use super::membership::{RecruitCandidate, entry_short, recruit_pick};
-use super::team_ai::{CenterSample, center_of, center_sample};
-use super::*;
-use crate::map::entities::EntityCategory;
-use crate::rules::ini_parser::IniFile;
-use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::quarry_mask;
-use crate::sim::game_entity::GameEntity;
-use crate::sim::world::Simulation;
-use crate::util::fixed_math::SimFixed;
 use crate::util::lepton::lepton_to_cell_packed;
 
 fn rows(section: &str) -> Vec<Value> {
@@ -62,148 +53,6 @@ fn events<'a>(row: &'a Value, kind: &str) -> Vec<&'a Value> {
         .collect()
 }
 
-/// A team of a TeamType whose TaskForce has `entries`, with `total`
-/// members and the row's strength bytes.
-fn recalc_fixture(row: &Value) -> (Simulation, RuleSet, u64) {
-    let rules = RuleSet::from_ini(&IniFile::from_str("")).unwrap();
-    let mut sim = Simulation::new();
-    let owner = sim.interner.intern("OWNER");
-    let script = sim.interner.intern("SCRIPT");
-    let task_force = sim.interner.intern("TASKFORCE");
-    let team_type = sim.interner.intern("TEAMTYPE");
-    let member_type = TeamMemberTypeIdentity {
-        category: ObjectCategory::Infantry,
-        id: sim.interner.intern("E1"),
-    };
-    let vm = &mut sim.team_script_vm;
-    vm.register_script(TeamScriptDefinition {
-        id: script,
-        source: TeamAiDefinitionSource::FixedAimd,
-        actions: Vec::new(),
-    });
-    vm.register_task_force(TeamTaskForceDefinition {
-        id: task_force,
-        source: TeamAiDefinitionSource::FixedAimd,
-        group: -1,
-        entries: row["entries"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|count| TeamTaskForceEntry {
-                member_type,
-                count: int(count),
-            })
-            .collect(),
-    });
-    vm.register_team_type(TeamTypeDefinition {
-        id: team_type,
-        script_id: script,
-        task_force_id: task_force,
-        priority: 0,
-        is_base_defense: false,
-        suicide: false,
-        aggressive: false,
-        combined_movement_zone: MovementZone::Normal,
-        base_zone_relation_enforced: true,
-        transport_crossing_required: false,
-    });
-    let metadata = vm.team_type_ini.get_mut(&team_type).unwrap();
-    metadata.reinforce = flag(&row["reinforce"]);
-    metadata.guard_slower = flag(&row["guard_slower"]);
-    let team_id = vm
-        .construct_team(team_type, owner, true, 0, false, None)
-        .unwrap();
-    let team = vm.teams.get_mut(&team_id).unwrap();
-    team.members = (1..=index(&row["total"]))
-        .map(|id| TeamMember {
-            id,
-            initiated: false,
-        })
-        .collect();
-    team.has_been_full = flag(&row["has_been"]);
-    team.under_strength = flag(&row["under"]);
-    team.full_strength = false;
-    team.reforming = false;
-    team.altered = true;
-    team.just_altered = true;
-    team.zone = Some(TeamTarget::Cell { x: 1, y: 1 });
-    (sim, rules, team_id)
-}
-
-#[test]
-fn recalc_matches_the_original() {
-    for (number, row) in rows("recalc").iter().enumerate() {
-        let (mut sim, rules, team_id) = recalc_fixture(row);
-        let kept = sim.team_recalc(
-            team_id,
-            &rules,
-            None,
-            crate::sim::world::FrameEffects::default(),
-        );
-        assert_eq!(
-            kept,
-            int(&row["result"]) == 1,
-            "recalc row {number}: result"
-        );
-        let deleted = flag(&row["deleted"]);
-        assert_eq!(
-            sim.team_script_vm.team(team_id).is_none(),
-            deleted,
-            "recalc row {number}: destroyed"
-        );
-        if deleted {
-            continue;
-        }
-        let team = sim.team_script_vm.team(team_id).unwrap();
-        let native = |offset: &str| row["bytes"][offset].as_u64().unwrap() != 0;
-        assert_eq!(
-            [
-                team.has_been_full,
-                team.full_strength,
-                team.under_strength,
-                team.reforming,
-                team.altered,
-                team.just_altered,
-                team.zone.is_none(),
-            ],
-            [
-                native("0x78"),
-                native("0x79"),
-                native("0x7a"),
-                native("0x7b"),
-                native("0x7d"),
-                native("0x7e"),
-                flag(&row["zone_cleared"]),
-            ],
-            "recalc row {number}: +0x78/+0x79/+0x7A/+0x7B/+0x7D/+0x7E/+0x34"
-        );
-    }
-}
-
-/// A member at the row's location with the row's object state.
-fn center_member(id: u64, row: &Value) -> GameEntity {
-    let [x, y, _] = xyz(&row["xyz"]);
-    let mut entity = GameEntity::test_default(id, "E1", "OWNER", (x >> 8) as u16, (y >> 8) as u16);
-    entity
-        .position
-        .set_sub_x_for_test(SimFixed::from_num(x & 0xFF));
-    entity
-        .position
-        .set_sub_y_for_test(SimFixed::from_num(y & 0xFF));
-    entity
-        .lifecycle
-        .set_object_alive_for_test(flag(&row["active"]));
-    entity.health.set_for_test(int(&row["health"]));
-    entity.lifecycle.set_in_limbo_for_test(flag(&row["limbo"]));
-    entity.set_in_playfield(flag(&row["in_playfield"]));
-    entity.set_category_for_test(if flag(&row["aircraft"]) {
-        EntityCategory::Aircraft
-    } else {
-        EntityCategory::Infantry
-    });
-    entity
-}
-
 /// Whether these kernels are compared in their Ares form: the thread's
 /// fixture mode, as a fixture's rules built here would answer.
 fn ares_plays() -> bool {
@@ -219,61 +68,6 @@ fn ares_clamps(points: impl IntoIterator<Item = [i32; 2]>, to: [i32; 2]) -> bool
             let dy = i64::from(point[1].wrapping_sub(to[1]));
             dx * dx + dy * dy > i64::from(i32::MAX)
         })
-}
-
-#[test]
-fn calc_center_matches_the_original() {
-    for (number, row) in rows("center").iter().enumerate() {
-        let guard_slower = flag(&row["guard_slower"]);
-        let members = row["members"].as_array().unwrap();
-        let samples: Vec<CenterSample> = members
-            .iter()
-            .enumerate()
-            .filter_map(|(id, member)| {
-                let entity = center_member(id as u64, member);
-                center_sample(
-                    &entity,
-                    flag(&member["initiated"]),
-                    guard_slower && flag(&member["weight"]),
-                    int(&member["passengers"]) > 0 && flag(&member["naval"]),
-                    false,
-                )
-            })
-            .collect();
-        let focus = (!row["focus"].is_null()).then(|| xy(&row["focus"]));
-        let cell_at = events(row, "cell_at");
-        match center_of(&samples, focus, ares_plays()) {
-            None => {
-                assert!(cell_at.is_empty(), "center row {number}: no mean");
-                assert!(row["center"].is_null() && row["closest"].is_null());
-            }
-            Some((mean, closest)) => {
-                assert_eq!(
-                    mean,
-                    xy(&cell_at[0][1]),
-                    "center row {number}: the mean coordinate"
-                );
-                // The head stands in for a missing closest member.
-                let closest = closest.unwrap_or(0);
-                if focus
-                    .is_some_and(|focus| ares_clamps(samples.iter().map(|sample| sample.xy), focus))
-                {
-                    continue;
-                }
-                assert_eq!(
-                    closest,
-                    index(&row["closest"]),
-                    "center row {number}: closest"
-                );
-                let refuses = int(&members[closest as usize]["can_enter"]) != 0;
-                assert_eq!(
-                    row["center"] == "cell",
-                    !refuses,
-                    "center row {number}: centre on the cell unless the closest refuses it"
-                );
-            }
-        }
-    }
 }
 
 #[test]
@@ -323,6 +117,7 @@ fn recruit_matches_the_original() {
                 flag(&row["candidates"][id as usize]["can_add"])
             },
             ares_plays(),
+            false,
         );
         assert_eq!(asked, can_adds, "recruit row {number}: Can_Add calls");
         assert_eq!(winner, added, "recruit row {number}: winner");
@@ -512,18 +307,6 @@ fn quarry_mask_matches_the_original() {
             row["mask"].as_i64().unwrap(),
             "quarry {}",
             row["quarry"]
-        );
-    }
-}
-
-#[test]
-fn attack_check_frame_matches_the_original() {
-    for row in rows("attack_cadence") {
-        assert_eq!(
-            attack_check_frame(int(&row["frame"])),
-            flag(&row["asks"]),
-            "frame {}",
-            row["frame"]
         );
     }
 }

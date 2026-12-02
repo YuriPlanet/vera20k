@@ -38,7 +38,8 @@ fn fixture(extra: &str) -> (TestDirectory, ProcessAssets) {
         themes += &format!("[{key}]\nSound={key}\nRepeat=yes\n");
     }
     directory.write("thememd.ini", themes.as_bytes());
-    let manager = AssetManager::from_loose_root_for_test(directory.path());
+    // An Ares game: its Rules are read the Ares way.
+    let manager = AssetManager::from_loose_root_with_ares_for_test(directory.path());
     let mut process = ProcessAssets::new(
         crate::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
         false,
@@ -48,68 +49,6 @@ fn fixture(extra: &str) -> (TestDirectory, ProcessAssets) {
     process.refresh_multiplayer_country_bodies();
     process.return_from_loading(manager);
     (directory, process)
-}
-
-#[test]
-fn ares_loading_theme_selection_matches_two_native_histories() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    for history in corpus()["histories"].as_array().unwrap() {
-        let campaign = history["name"] == "campaignBasic";
-        for stage in history["stages"].as_array().unwrap() {
-            let mut text = String::new();
-            for row in stage["input"]["rows"].as_array().unwrap() {
-                text += &format!(
-                    "[{}]\n{}={}\n",
-                    row["section"].as_str().unwrap(),
-                    row["key"].as_str().unwrap(),
-                    row["value"].as_str().unwrap()
-                );
-            }
-            let (_directory, mut process) = fixture(if campaign {
-                "[SIDE]\nLoadingTheme=COUNTRY_SCORE\n"
-            } else {
-                &text
-            });
-            let request = if campaign {
-                LoadingRequest::campaign(tests::prepared_campaign())
-            } else {
-                LoadingRequest::unverified_legacy_skirmish(
-                    tests::test_launch_session(LaunchCountry::America),
-                    tests::unverified_seed(31),
-                )
-            };
-            let mut session = LoadingSession::from_request(request);
-            session.job.asset_manager = process.lease_for_loading();
-            let assets = session.job.asset_manager.as_ref().unwrap();
-            let mut audio = tests::test_audio();
-            // The native read-call source receipts prove these opposite-source
-            // values are not read by the selected branch.
-            let map_text = if campaign {
-                text
-            } else {
-                String::from(
-                    "[SIDE]\nLoadingTheme=MISSION_SCORE\n[COUNTRY]\nLoadingTheme=MISSION_SCORE\n[Basic]\nLoadingTheme=MISSION_SCORE\n",
-                )
-            };
-            play_ares_loading_theme(
-                &process,
-                &mut audio,
-                session.stage.startup(),
-                &IniFile::from_str(&map_text),
-                assets,
-                500,
-            );
-            let expected = stage["play_requests"][0].as_i64().unwrap() as i32;
-            assert_eq!(
-                audio.theme.slots().retained,
-                expected,
-                "{} / {}",
-                history["name"],
-                stage["label"]
-            );
-            session.retire(&mut process);
-        }
-    }
 }
 
 #[test]

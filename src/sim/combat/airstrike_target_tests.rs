@@ -12,6 +12,7 @@ use super::fire_error::FireError;
 use super::fire_error_world::FireSubject;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
 
 /// A Boris-shaped vehicle: primary `PRIMARY`, secondary `SECONDARY` whose
 /// warhead carries the airstrike flag under test.
@@ -42,7 +43,7 @@ fn rules_for(airstrike_targets: &str, target_flags: &str, primary_airstrike: boo
 
 fn scene(rules: &RuleSet) -> (Simulation, u64, u64) {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 1);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let scorer = sim
         .spawn_object("SCORER", "Russians", 10, 10, 0, rules)
@@ -59,8 +60,9 @@ fn chosen_weapon(rules: &RuleSet, sim: &Simulation, scorer: u64, target: u64) ->
     let facts = techno_target_facts(
         sim.substrate.entities.get(target).unwrap(),
         rules.object("TARGET").unwrap(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         false,
+        0,
         rules,
         &sim.interner,
     );
@@ -126,9 +128,19 @@ fn a_primary_airstrike_warhead_refuses_an_ineligible_target() {
     let (sim, scorer, target) = scene(&rules);
     let weapon_index = 0;
     let error = FireSubject {
-        world: &sim,
+        occupancy: &sim.substrate.occupancy,
+        entities: &sim.substrate.entities,
+        voxel_anims: &sim.substrate.voxel_anims,
+        interner: &sim.interner,
+        terrain_objects: &sim.terrain_objects,
+        session: &sim.session,
+        alliances: &sim.house_alliances,
+        active_wave_links: &sim.active_wave_links,
+        houses: &sim.houses,
+        terrain: sim.map.resolved_terrain.as_ref(),
+        overlays: sim.map.overlay_grid.as_ref(),
+        power_states: &sim.power_states,
         rules: &rules,
-        overlay_registry: None,
         fog: None,
         firer: sim.substrate.entities.get(scorer).unwrap(),
         obj: rules.object("SCORER").unwrap(),

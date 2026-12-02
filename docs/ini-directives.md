@@ -3,7 +3,7 @@
 VERA expands includes in its existing INI source-selection path. Ares
 `[#include]` runs in every build in a game read the Ares way ([Ares](ares.md)),
 as a selected mod that ships `ares.mix` makes it; Phobos `[$Include]` is
-compiled in with `--features phobos`. Other games and builds treat them as
+unported code that no build has yet. Other games treat them as
 ordinary, unused INI content. These are extension directives, not native YR syntax. Files
 without directives keep their native parsed representation, duplicate-section
 behavior, content hash and saved encoding. The raw `IniFile` byte parser and
@@ -25,11 +25,11 @@ Strength=250
 
 ## Precedence and boundaries
 
-- With `--features phobos`, a document's `[$Include]` runs and takes over from
+- In the unported Phobos code, a document's `[$Include]` runs and takes over from
   its `[#include]`, as Phobos `-Include` does by restoring the vanilla bytes at
   the Ares hooks (gamemd `0x474200`/`0x474314`). In a game read the Ares way, a
-  document without `[$Include]` expands its `[#include]`, in a `phobos` build
-  too: VERA has no `-Include` launch switch, while natively one launch runs one
+  document without `[$Include]` expands its `[#include]`, with that Phobos
+  code too: VERA has no `-Include` launch switch, while natively one launch runs one
   dialect.
 - Include lists are read in stored entry order, as Ares walks them with
   `INIClass::GetKeyName` (`0x00526CC0`). Phobos iterates the section's
@@ -123,16 +123,16 @@ does not open Include files again. The saved Rules owner and snapshot header ret
 the build capability; a build with a different capability rejects the save before
 admitting its simulation.
 
-The change does not select `rulesmo.ini`/`artmo.ini`/`aimo.ini` as game roots,
-configure an arbitrary archive stack, port other Ares/Phobos gameplay tags, or
-establish full MO compatibility. Raw metadata helpers without an asset provider
+The change does not select other game roots, configure an arbitrary archive
+stack, port other Ares/Phobos gameplay tags, or establish compatibility with any
+one mod. Raw metadata helpers without an asset provider
 remain physical readers. It does not load Ares or Phobos DLLs.
 
 ## Read-only probe
 
 ```text
 asset ini-expand rulesmd.ini --ra2-dir <YR directory> --strict
-asset ini-expand rulesmo.ini --ra2-dir <MO directory> --source-only --all-mixes --strict
+asset ini-expand rulesmod.ini --ra2-dir <mod directory> --source-only --all-mixes --strict
 asset ini-expand root.ini --ra2-dir <game directory> --max-depth 16
 ```
 
@@ -145,7 +145,7 @@ The explicit read-only `asset ini-expand` probe remains available without either
 feature and asks for both dialects (`DirectiveOptions::default`), preferring
 `$Include` when both sections exist. It uses the same parser, provider and
 traversal as enabled gameplay. Neither probe success nor a passing regression is
-an in-game MO acceptance test.
+an in-game acceptance test for a mod.
 
 `--source-only` creates an explicit INI-tool resource root without the normal
 game's required archive bootstrap (for example a MOD directory without

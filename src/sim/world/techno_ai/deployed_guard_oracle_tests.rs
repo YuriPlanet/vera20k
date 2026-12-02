@@ -31,6 +31,7 @@ use crate::sim::radiation::RadiationState;
 use crate::sim::rng::SimRng;
 use crate::sim::stage::StageClass;
 use crate::sim::timer::CdTimer;
+use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::{ObjectAiCtx, Simulation};
 
 fn corpus() -> &'static Value {
@@ -190,7 +191,7 @@ fn supplied_fixture(row: &Value) -> (Simulation, RuleSet, u64) {
             0,
             0,
             &rules,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
     let mut terrain = crate::map::resolved_terrain::test_grid(32, 32, |x, y| {
@@ -200,11 +201,11 @@ fn supplied_fixture(row: &Value) -> (Simulation, RuleSet, u64) {
     });
     let current = terrain.native_cell_identity((10, 10));
     terrain.write_native_cell_flags(current, input["cell_flags"].as_u64().unwrap() as u32);
-    sim.resolved_terrain = Some(terrain);
+    *sim.map.resolved_terrain = Some(terrain);
     if input["site"].is_object() {
         // Supplied retained site words; no detonation/activation producer is
         // certified by this component fixture. Its owner maintains membership.
-        sim.radiation = RadiationState::from_retained_site_for_test(
+        *sim.radiation = RadiationState::from_retained_site_for_test(
             (10, 10),
             signed(&input["site"]["level"]),
             signed(&input["site"]["duration"]),
@@ -246,7 +247,7 @@ fn supplied_fixture(row: &Value) -> (Simulation, RuleSet, u64) {
             signed(&before["reload"][0]) as u32,
             signed(&before["reload"][1]) as u32,
         ));
-    actor.rearm_timer.set_for_test(CdTimer::from_raw(
+    actor.seldom.rearm_timer.set_for_test(CdTimer::from_raw(
         signed(&before["rearm"][0]),
         signed(&before["rearm"][1]),
     ));
@@ -297,10 +298,10 @@ fn supplied_fixture(row: &Value) -> (Simulation, RuleSet, u64) {
     }
     // All three original Random2Class objects execute Seed(input.seed) after
     // the supplied actor is prepared. Constructor draws are outside this seam.
-    sim.main_rng = SimRng::new(input["seed"].as_u64().unwrap()).into();
-    sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap());
-    sim.mapgen_rng = SimRng::new(input["seed"].as_u64().unwrap());
-    sim.resolve_type_handles(&rules);
+    *sim.main_rng = SimRng::new(input["seed"].as_u64().unwrap());
+    *sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap());
+    *sim.mapgen_rng = SimRng::new(input["seed"].as_u64().unwrap());
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     assert_actor(sim.substrate.entities.get(id).unwrap(), before, row, true);
     assert_rng(
         &sim,
@@ -366,8 +367,8 @@ fn assert_actor(actor: &GameEntity, expected: &Value, row: &Value, rearm: bool) 
     if rearm {
         assert_eq!(
             json!([
-                actor.rearm_timer.start_frame(),
-                actor.rearm_timer.duration()
+                actor.seldom.rearm_timer.start_frame(),
+                actor.seldom.rearm_timer.duration()
             ]),
             expected["rearm"],
             "{name}: rearm"
@@ -409,7 +410,7 @@ fn native_gi_reacquire_uses_deployed_weapon_range_and_clears_firing_latch() {
     assert_eq!(rows.len(), 10);
     for row in rows {
         let (mut sim, rules, id) = supplied_fixture(row);
-        dispatch_foot_mission(&mut sim, id, &rules, ObjectAiCtx::default()).unwrap();
+        dispatch_foot_mission(&mut sim, id, &rules, &mut ObjectAiCtx::default()).unwrap();
         assert_actor(
             sim.substrate.entities.get(id).unwrap(),
             &row["guard_after"],
@@ -439,6 +440,7 @@ fn native_gi_reacquire_uses_deployed_weapon_range_and_clears_firing_latch() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn stock_deployed_guard_readers_bind_physical_type_weapon_and_raw_action_gates() {
     let Some(rules_bytes) = crate::rules::retail_ini_fixture::retail_ini_bytes("rulesmd.ini")
     else {
@@ -551,7 +553,7 @@ fn native_deployed_guard_full_returns_match_state_cadence_and_three_rng_streams(
             );
         }
         let (_, observations) = trace_fire_visits(|| {
-            dispatch_foot_mission(&mut sim, id, &rules, ObjectAiCtx::default()).unwrap()
+            dispatch_foot_mission(&mut sim, id, &rules, &mut ObjectAiCtx::default()).unwrap()
         });
         assert!(
             observations.iter().all(|state| state["phase"] != "entry"),
@@ -607,7 +609,7 @@ fn native_deployed_guard_accepted_prefix_matches_actual_fireat_entry() {
         assert!(row["return_signed"].is_null());
         let (mut sim, rules, id) = supplied_fixture(row);
         let (_, observations) = trace_fire_visits(|| {
-            dispatch_foot_mission(&mut sim, id, &rules, ObjectAiCtx::default()).unwrap()
+            dispatch_foot_mission(&mut sim, id, &rules, &mut ObjectAiCtx::default()).unwrap()
         });
         let entry = observation(&observations, "entry", row);
         let _return = observation(&observations, "return", row);
@@ -637,7 +639,7 @@ fn native_deployed_guard_callback_tail_matches_projected_class_effects() {
         assert_eq!(row["execution"]["base_fire_callback_count"], 1);
         let (mut sim, rules, id) = supplied_fixture(row);
         let (_, observations) = trace_fire_visits(|| {
-            dispatch_foot_mission(&mut sim, id, &rules, ObjectAiCtx::default()).unwrap()
+            dispatch_foot_mission(&mut sim, id, &rules, &mut ObjectAiCtx::default()).unwrap()
         });
         let _entry = observation(&observations, "entry", row);
         let _return = observation(&observations, "return", row);

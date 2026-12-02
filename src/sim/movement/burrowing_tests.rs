@@ -4,6 +4,7 @@ use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
 use crate::rules::retail_ini_fixture::{art_registry, retail_assets, retail_rules_and_art};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::NavTargetRef;
+use crate::sim::movement::ground_pose::set_object_height;
 use crate::sim::world::FrameEffects;
 
 /// Unit741970 ->7447B0 (!S,U,!DB,!T) inserts a burrowable intermediate;
@@ -16,7 +17,7 @@ fn below_ground_drive_routes_through_burrowable_cell_then_resumes_object_target(
     let mut layers = RulesLayerStack::new(root);
     layers.push(
         RulesLayerKind::Scenario,
-        IniFile::from_str("[HTNK]\nMovementZone=Subterannean\n"),
+        IniFile::from_str("[HTNK]\nMovementZone=Subterranean\n"),
     );
     let processed = layers.process_with_fixed_art(&art).unwrap();
     let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
@@ -73,12 +74,30 @@ fn below_ground_drive_routes_through_burrowable_cell_then_resumes_object_target(
             rules.overlay_registry(),
         )
         .unwrap();
-    sim.set_object_height(
+    set_object_height(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.building_upgrade_art_names,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        &mut sim.map.resolved_terrain,
+        sim.map.bridge_state.as_ref(),
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         mover,
         -1,
         &rules,
-        Some(rules.overlay_registry()),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert_eq!(
         super::air_movement::current_fly_height(
@@ -89,7 +108,7 @@ fn below_ground_drive_routes_through_burrowable_cell_then_resumes_object_target(
     );
     let requested = NavTargetRef::object(target);
     let rng_before = sim.scenario_rng.native_state_hex();
-    assert!(sim.set_unit_destination(mover, requested, &rules, true, FrameEffects::default()));
+    assert!(sim.set_unit_destination(mover, requested, &rules, true, &mut FrameEffects::default()));
     let navigation = &sim.substrate.entities.get(mover).unwrap().navigation;
     let Some(NavTargetRef::Cell { rx, ry }) = navigation.nav_com() else {
         panic!("the burrowing planner must choose an intermediate Cell before the object");
@@ -118,7 +137,7 @@ fn below_ground_drive_routes_through_burrowable_cell_then_resumes_object_target(
         mover,
         &rules,
         Some(rules.overlay_registry()),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     ));
     let navigation = &sim.substrate.entities.get(mover).unwrap().navigation;
     assert_eq!(navigation.nav_com(), Some(requested));

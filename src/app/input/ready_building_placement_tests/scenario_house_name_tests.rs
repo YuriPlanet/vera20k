@@ -10,6 +10,7 @@ use crate::headless_scenario::{battle_session, load_session};
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition};
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn authored_computer_barracks_is_captured_and_delivers_paid_e2() {
     let Some((root, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;
@@ -141,7 +142,6 @@ fn authored_computer_barracks_is_captured_and_delivers_paid_e2() {
     let mut fixture = Fixture {
         sim: scene.runtime.simulation,
         rules: scene.runtime.resources.rules.clone(),
-        overlays: scene.runtime.resources.overlay_registry.clone(),
         owner: local,
         input: MatchInputState::new(HotkeyBindings::default()),
         projection: SidebarProjectionState::default(),

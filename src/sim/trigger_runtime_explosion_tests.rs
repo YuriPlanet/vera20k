@@ -8,6 +8,8 @@ use crate::map::map_file::MapFile;
 use crate::rules::process_owner::NativeScenarioRulesPrefix;
 use crate::sim::combat::CombatLightRequest;
 use crate::sim::projectile::ProjectileCoord;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::trigger_waypoint_coord;
 use serde_json::{Value, json};
 
 fn native() -> &'static Value {
@@ -54,7 +56,7 @@ fn authored_waypoint_explosions_detonate_the_selected_weapon_at_the_waypoint() {
         let waypoint = entry.waypoint_index.unwrap() as i32;
 
         let mut sim = Simulation::with_seed(0);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         sim.session
             .set_map_width_for_test(map.header.width.try_into().unwrap());
@@ -87,7 +89,7 @@ fn authored_waypoint_explosions_detonate_the_selected_weapon_at_the_waypoint() {
                 &mut Vec::new(),
                 &rules,
                 None,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             )
         });
         assert!(returned, "{map_name}: 6E2513 returns true");
@@ -96,7 +98,9 @@ fn authored_waypoint_explosions_detonate_the_selected_weapon_at_the_waypoint() {
         // Warhead feed every consumer; no House or attacker modifiers.
         let weapon = rules.weapon_by_array_index(index).unwrap();
         let warhead = rules.warhead(weapon.warhead.as_deref().unwrap()).unwrap();
-        let [x, y, z] = sim.trigger_waypoint_coord(waypoint).unwrap();
+        let [x, y, z] =
+            trigger_waypoint_coord(&sim.session, sim.map.resolved_terrain.as_ref(), waypoint)
+                .unwrap();
         let coord = ProjectileCoord::new(x, y, z);
 
         // 6E2468..6E24B8: SelectAnim's type is constructed immediately with
