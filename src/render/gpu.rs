@@ -560,6 +560,8 @@ impl GpuContext {
         let fallback = gl_fallback;
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         watch_device_loss(&device);
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        crate::web::graphics_loss::watch(&device);
 
         // Pick the best texture format for the surface.
         // This is usually Bgra8UnormSrgb on Windows, Bgra8Unorm on some other platforms.
@@ -797,6 +799,22 @@ impl GpuContext {
         lost_device()
     }
 
+    /// The window the canvas belongs to, for the device that replaces a
+    /// lost WebGL context (`App::recover_graphics`).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub(crate) fn window(&self) -> Arc<Window> {
+        self.window
+            .clone()
+            .expect("a browser context draws on its canvas's window")
+    }
+
+    /// What happened once the browser has lost the canvas's WebGL context
+    /// (`web::graphics_loss`); `None` while it works.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub(crate) fn device_lost(&self) -> Option<&str> {
+        crate::web::graphics_loss::lost()
+    }
+
     /// Whether this device draws from the system's memory
     /// ([`shared_memory_graphics`]).
     pub(crate) fn shared_memory_graphics(&self) -> bool {
@@ -973,6 +991,12 @@ impl GpuContext {
     /// occlusion skip this redraw. Validation failures remain errors.
     /// https://docs.rs/wgpu/30.0.1/wgpu/enum.CurrentSurfaceTexture.html
     pub fn acquire_frame(&self) -> Result<Option<GpuFrame>> {
+        // The canvas has no context to draw into until the graphics are built
+        // again on a new device (`web::graphics_loss`).
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        if self.device_lost().is_some() {
+            return Ok(None);
+        }
         // A surface gives out one frame at a time, and drawing keeps plain
         // queue clones that do not wait for themselves (`HandoffQueue`).
         self.handoff.waiter().wait();

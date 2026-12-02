@@ -280,6 +280,13 @@ set_lifecycle_callback(event => {
 - `engine-error`: a best-effort panic notification with error text. It does
   not promise orderly teardown. Browser termination or a Wasm trap that never
   reaches the panic hook cannot guarantee a callback.
+- `graphics-lost`: the browser lost the canvas's WebGL context and the engine
+  could not build its graphics again on a new device: the context stayed away
+  10 seconds, was lost a fourth time on the page, or the rebuild failed (a
+  loss while a match loads or a movie plays, or a wgpu error on the rebuilt
+  graphics). `error` holds the reason. The match keeps running undrawn, still
+  in its network game, until the host reloads the page and returns to it. A
+  loss the engine recovers from (`App::recover_graphics`) sends nothing.
 
 A `start_spawn` launch skips the result-screen Continue button and campaign
 continuation. It freezes its result, completes the existing network finish/leave
