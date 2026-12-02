@@ -912,16 +912,14 @@ fn retail_magnetron_lifts_a_docked_aircraft_through_its_attack_order() {
                 plane.lift,
                 plane.seldom.drop_credit,
                 plane.navigation.nav_com(),
-                plane.seldom.radio_contacts.clone(),
+                (*plane.seldom.radio_contacts).clone(),
                 crate::sim::movement::ground_pose::position_world_coord(&plane.position),
             )
         };
         let saved_state = held_state(&runtime.simulation);
         let saved_holder_lift = entity(&runtime.simulation, magnetron).lift;
-        let saved_pad_contacts = entity(&runtime.simulation, airfield)
-            .seldom
-            .radio_contacts
-            .clone();
+        let saved_pad_contacts =
+            (*entity(&runtime.simulation, airfield).seldom.radio_contacts).clone();
         let saved =
             crate::sim::snapshot::GameSnapshot::save(&runtime.simulation, 0, 0, "held aircraft", 0);
         let mut restored = crate::sim::snapshot::GameSnapshot::load(&saved)
@@ -974,7 +972,7 @@ fn retail_magnetron_lifts_a_docked_aircraft_through_its_attack_order() {
             saved_holder_lift
         );
         assert_eq!(
-            entity(&runtime.simulation, airfield).seldom.radio_contacts,
+            *entity(&runtime.simulation, airfield).seldom.radio_contacts,
             saved_pad_contacts
         );
         eprintln!(

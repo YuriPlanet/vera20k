@@ -812,7 +812,7 @@ mod tests {
             Path::new("sdmc:/switch/vera20k/config.toml"),
         )
         .unwrap();
-        assert_eq!(config.paths.ra2_dir(), Path::new("sdmc:/game"));
+        assert_eq!(config.paths.ra2_dir, Path::new("sdmc:/game"));
         assert_eq!(
             config.paths.settings_dir(),
             Path::new("sdmc:/switch/vera20k")

@@ -1127,20 +1127,8 @@ fn reinforcement_busy_exit_deletes_the_member_without_breaking_the_existing_cont
         &mut FrameEffects::default(),
     );
     let before = sim.entities().len();
-    let producer_contacts = sim
-        .entities()
-        .get(building)
-        .unwrap()
-        .seldom
-        .radio_contacts
-        .clone();
-    let member_contacts = sim
-        .entities()
-        .get(contact)
-        .unwrap()
-        .seldom
-        .radio_contacts
-        .clone();
+    let producer_contacts = (*sim.entities().get(building).unwrap().seldom.radio_contacts).clone();
+    let member_contacts = (*sim.entities().get(contact).unwrap().seldom.radio_contacts).clone();
     assert!(producer_contacts.first_free().is_none());
     let team_type = sim.interner.get("TT").unwrap();
     let (returned, review) = sim.spawn_team_reinforcements(
@@ -1157,11 +1145,11 @@ fn reinforcement_busy_exit_deletes_the_member_without_breaking_the_existing_cont
     assert_eq!(review, None);
     assert_eq!(sim.entities().len(), before);
     assert_eq!(
-        sim.entities().get(building).unwrap().seldom.radio_contacts,
+        *sim.entities().get(building).unwrap().seldom.radio_contacts,
         producer_contacts
     );
     assert_eq!(
-        sim.entities().get(contact).unwrap().seldom.radio_contacts,
+        *sim.entities().get(contact).unwrap().seldom.radio_contacts,
         member_contacts
     );
 }

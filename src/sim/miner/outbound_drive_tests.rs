@@ -1055,17 +1055,17 @@ fn production_stock_harv_far_return_preserves_existing_navcom_owner() {
                 .clone(),
             miner.cargo.clone(),
             *entity.native_stage(),
-            entity.seldom.radio_contacts.clone(),
+            (*entity.seldom.radio_contacts).clone(),
             entity.seldom.tether.partner(),
         )
     };
-    let refinery_contacts_before = sim
+    let refinery_contacts_before = (*sim
         .substrate
         .entities
         .get(refinery_id)
         .expect("GAREFN")
         .seldom
-        .radio_contacts
+        .radio_contacts)
         .clone();
     let sound_count_before = sim.sound_events.len();
     assert!(!crate::sim::miner::miner_dock::test_support::dock_test_is_occupied(&sim, refinery_id));
@@ -1092,10 +1092,10 @@ fn production_stock_harv_far_return_preserves_existing_navcom_owner() {
     );
     assert_eq!(miner.cargo, cargo_before);
     assert_eq!(timers_after, timers_before);
-    assert_eq!(entity.seldom.radio_contacts, miner_contacts_before);
+    assert_eq!(*entity.seldom.radio_contacts, miner_contacts_before);
     assert_eq!(entity.seldom.tether.partner(), dock_entered_before);
     assert_eq!(
-        sim.substrate
+        *sim.substrate
             .entities
             .get(refinery_id)
             .expect("GAREFN")
