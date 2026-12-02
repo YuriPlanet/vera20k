@@ -162,7 +162,15 @@ V2 中继票据为 98 字节：版本 2 位于 0；对局 UUID 1..17；来源 17
 
 更早释放的情况：来自该会话自身网络的登录，会在会话 30 秒内没有请求且没有打开的流时收回其名称——运行中的游戏至少每 15 秒访问一次大厅，因此这样的会话属于已关闭或崩溃的游戏。其对该局会被判定为完成，其 Bearer 返回 401。大厅中断或过载不算玩家沉默：这些间隔从玩家最后一次请求与大厅在 90 秒后第一次请求两者中较晚者开始计算；这 90 秒内大厅既未处理请求，也未运行每分钟一次的警报，或其最近一次 429 `busy` 拒绝。
 
-在线比赛进入比赛状态的游戏会将 `network_quality` 添加到该比赛的 `finish` 中：它自己的比赛进行情况记录，也记录为 `Network quality:`。它是`{played_seconds,catch_up:{episodes,seconds,max_backlog_frames,skipped_draws},``network:{gaps,repair_pulls,command_round_trip_ms,max_jitter_reserve_ms,underruns,``underrun_wait_ms,max_underrun_wait_ms,link},``performance:{tick_ms_p50,tick_ms_p99,fps_p50,fps_p5,unfocused_seconds},``pacing:{slowdowns,slowed_by,slowed_seconds},outcome:{desync_frame,reconnects,started,failure,start_hash}}`。时间是秒，或者是毫秒（顾名思义）； `command_round_trip_ms` 为 `{mean,max,samples}` 或 null，`tick_ms_p50`、`tick_ms_p99`、`fps_p50`、`fps_p5` 和 `desync_frame` 可能为 null，`slowed_by` 列出了每个中继减速命名的 House。 `started` 表示比赛中继时钟开始。 `failure` 为空，或命名结束本场比赛的错误：`agreement_mismatch`、`start_cancelled`、`modified_retry`、`invalid_cursor`、`refused`、`history_expired`、`invalid_timeline`、`desync`、`unavailable`、`federation_lost`（标记的比赛结束中继失去联系后）、`absent`（中继十分钟内没有应答）、`queue_full`、`newer_client_required` 或`local_error`。一旦中继时钟启动，`start_hash` 为空；在此之前，它将游戏开始时的每个部分（最多 64 个）映射到 16 个十六进制数字，因此一场比赛的两个游戏的报告在不同部分有所不同：`setup_*` 部分、`world` 与世界自己的部分、`build`、`rules` 以及来自证明它的游戏的`asset_files`（模拟从图片和模型中读取的内容）文件）。这些字段之前的游戏均不发送。 `fps_p50`和`fps_p5`读取了一幅运动图像的呈现：站在帧之间的呈现不再被绘制，并且在它开始新的间隔之后呈现。 `underruns` 计算等待但尚未收到的帧的次数； `underrun_wait_ms` 总结每个等待帧在其截止日期之后到达的时间，`max_underrun_wait_ms` 是最长的，忽略以重新连接或追赶而结束的等待。 `link` 是游戏中继客户端测量的中继跳，`{rtt_ms_p50,max_up_loss_permille,up_lossy_seconds,up_congested_seconds,rto_timeouts,` `gaps_repaired_by_push,max_arrival_jitter_ms}`（`rtt_ms_p50` 可能为空），或者没有 1 的空（`services/relay/adaptive-transport/spec.md` §10.1）。较旧的游戏不会发送这三项中的任何一项，因此服务会读取包含或不包含它们的报告。比赛前取消开始，并且外部启动器形成的比赛不发送任何信息。该服务可能会为其运营商保存没有玩家姓名或地址的报告；无法读取的内容将被丢弃，比赛仍会结束。拒绝该字段的服务在没有它的情况下会再次获得相同的结果。 `tests/fixtures/lobby/network_quality.json` 是游戏发送的报告，每个字段都已填充，游戏的测试会保持最新状态。
+在线对局进入实际游戏后，其 `finish` 会附加 `network_quality`：这是该游戏对局运行情况的记录，同时也会以 `Network quality:` 写入日志。结构为 `{played_seconds,catch_up:{episodes,seconds,max_backlog_frames,skipped_draws},network:{gaps,repair_pulls,command_round_trip_ms,max_jitter_reserve_ms,underruns,underrun_wait_ms,max_underrun_wait_ms,link},performance:{tick_ms_p50,tick_ms_p99,fps_p50,fps_p5,unfocused_seconds},pacing:{slowdowns,slowed_by,slowed_seconds},outcome:{desync_frame,reconnects,started,failure,start_hash}}`。
+
+时间单位为秒，名称含 `_ms` 的则为毫秒；`command_round_trip_ms` 为 `{mean,max,samples}` 或 null；`tick_ms_p50`、`tick_ms_p99`、`fps_p50`、`fps_p5` 和 `desync_frame` 可以为 null；`slowed_by` 列出每次中继减速所指名的 House。`started` 表示中继为该对局启动的时钟。`failure` 为 null，或点名在本游戏中结束该对局的错误：`agreement_mismatch`、`start_cancelled`、`modified_retry`、`invalid_cursor`、`refused`、`history_expired`、`invalid_timeline`、`desync`、`unavailable`、`federation_lost`（被标记的对局在中继失去联系后结束）、`absent`（中继十分钟无应答）、`queue_full`、`newer_client_required` 或 `local_error`。
+
+一旦中继时钟启动，`start_hash` 为 null；在此之前，它把本游戏向中继提供的每个开局部分（最多 64 个）映射为 16 个十六进制数字，因此同一对局的两个游戏报告会在实际不同的部分上不同：`setup_*` 各部分、`world` 及其自身各部分、`build`、`rules`，以及由能证明它的游戏提供的 `asset_files`（模拟从图片和模型文件读取的内容）。早于这些字段的游戏不会发送它们。
+
+`fps_p50` 和 `fps_p5` 读取的是动态画面的呈现：停留帧之间的画面不会重绘，而它之后的呈现会开启一个新的间隔。`underruns` 统计等待已到期但尚未收到的帧的次数；`underrun_wait_ms` 累加每个等待帧超过截止时间后到达的延迟，`max_underrun_wait_ms` 是其中最长者，不计以重连或追赶结束的等待。`link` 是游戏中继客户端测得的中继跳，结构为 `{rtt_ms_p50,max_up_loss_permille,up_lossy_seconds,up_congested_seconds,rto_timeouts,gaps_repaired_by_push,max_arrival_jitter_ms}`（`rtt_ms_p50` 可为 null）；没有中继跳时为 null（`services/relay/adaptive-transport/spec.md` §10.1）。较旧的游戏不会发送这三项中的任何一项，因此服务读取报告时须兼容有无它们。
+
+开局在进入游戏前取消的对局，以及由外部启动器组建的对局，都不会发送该字段。服务可以为运营方保留报告，但不含玩家姓名或地址；无法读取的报告会被丢弃，对局仍会正常结束。若服务拒绝该字段，游戏会在不带它的情况下再次发送同一 `finish`。`tests/fixtures/lobby/network_quality.json` 是游戏发送的报告样本，所有字段均已填充，并由游戏测试保持最新。
 
 `POST /v1/translate` 需要 Bearer，精确接受 `{text,target}`，返回 `{text}`：即把 `text` 翻译为 `target`，语言标记如 `en` 或 `zh-Hans`。回复开头可以有一段该语言的短括号注释，说明译文来自哪种语言。当该来源语言也是翻译目标之一时，回复还可携带 `source`（该语言的标记）；客户端会隐藏 `source` 与 `target` 相同的译文。`text` 不能为空白，最多 2048 个 UTF-8 字节，即聊天上限。客户端只有在玩家选择加入后才翻译收到的聊天，并始终保留原文可见。若部署没有翻译器、模型调用失败或耗时超过 10 秒、已有 8 条消息在等待模型时又来新消息，或每日翻译预算（服务总量或某网段份额，见上文）耗尽，则返回 503 `translation_unavailable`；不支持的目标返回 400 `invalid_request`。每位玩家每分钟最多请求 60 次。成功回复按 `target` 和 `text` 缓存 24 小时；同一条消息在翻译期间的其他请求会共享一次模型调用。翻译从不等待或延迟房间命令。
 
@@ -188,26 +196,26 @@ V2 中继票据为 98 字节：版本 2 位于 0；对局 UUID 1..17；来源 17
 
 ## 登录请求头 <a id="sign-in-headers"></a>
 
-一款游戏在 `POST /v1/sessions` 的标题中说明了它是什么以及它可以做什么，每个选项都是可选的：大厅会忽略丢失或格式错误的大厅，以及它不知道的旧大厅。
+游戏会在 `POST /v1/sessions` 的请求头中说明自己是什么、能做什么；每个头都是可选的：大厅会忽略缺失或格式错误的头，以及它不认识的旧头。
 
-- `Vera-Version: <MAJOR.MINOR.PATCH>`：它的版本。已发布的游戏将其命名为`User-Agent: VERA20k/<version> multiplayer-client`，当此标头不存在时，大厅会读取该名称；浏览器无法设置其用户代理。
-- `Vera-Build: <build>`：协议`version`、其`ready` 和`map_status` 携带([build check](Networking.md#build-check))、`0-9A-Za-z.:_+-` 的1–128 个字符，一个版本的两个构建（两个nightly，或一个nightly 和发布版）不共享。
-- `Vera-Language: <tag>`：其玩家的语言，两个或三个字母的 BCP 47 标签，最多三个子标签，例如`zh-CN`。操作员的欢迎、通知和维护消息在操作员编写时以该语言显示：该标签的翻译，或者单独的语言 (`zh`)，或者该语言的另一个区域的翻译，或者操作员的 `text`，这是丢失或格式错误的标签得到的。
-- `Vera-Changes: <percent-encoded JSON>`：游戏相对于原始游戏的变化，房间的规则行名称：带有`mod`（模组标题）的对象，当启动规则启用Kratos时可选`kratos: true`，`ini_roots: true`（config.toml命名其他规则，艺术，AI，模式名册或地图目录文件，或其他地形后缀，或者[RA2 Mode](ra2-mode.md)打开）， `ares`（`on` 或 `off`，玩家的 Ares 设置，决定打开哪个游戏：打开，除非选定的 mod 安装 `ares.mix`，只有这样的 mod 或持有 Ares 键的规则才关闭）和 `files` 和 `count`（最多 32 个更改网络比较规则的游戏文件夹文件名称， `count`)，每个未更改时均被省略：`{}` 为原始游戏。文本为 1-64 字节的格式正确的 UTF-16，不带控制或格式字符（例如 bidi 覆盖），`count` 最多 65535 个字符，标头最多 8192 个字符；大堂忽略了一个畸形的整体。
-- `Vera-Quick-Match: 1` ([Quick Match](#quick-match))、`Vera-Host-Handover: 1` (主机切换)、`Vera-Watch-AI: 1` ([Watching](#watching)) 和`Vera-Relay-Federation: 1` (RelayGrant 的`federation`)：它能做什么。浏览器游戏会发送除最后一个标头之外的所有标头，其网关也不会转发该标头（`tools/wasm/gateway/server.mjs` 中的`FORWARDED_HEADERS`）。
+- `Vera-Version: <MAJOR.MINOR.PATCH>`：其版本。已发布的游戏会在 `User-Agent: VERA20k/<version> multiplayer-client` 中给出该版本；缺少此头时，大厅会读取该名称；浏览器无法设置 User-Agent。
+- `Vera-Build: <build>`：其 `ready` 和 `map_status` 携带的协议 `version`（[构建检查](Networking.md#build-check)），由 1–128 个 `0-9A-Za-z.:_+-` 字符组成；同一版本的两个构建（两个 nightly，或一个 nightly 与发布版）不会共享它。
+- `Vera-Language: <tag>`：其玩家的语言，为两或三个字母、最多三个子标签的 BCP 47 标签，如 `zh-CN`。运营方的欢迎、通知和维护消息若由运营方撰写，会以该语言显示：先找该标签的译文，再找其纯语言（`zh`），再找该语言其他区域的译文，最后回退到运营方的 `text`；缺失或格式错误的标签也使用 `text`。
+- `Vera-Changes: <百分号编码 JSON>`：游戏相对原版游戏所做的更改，房间规则行会点名这些更改。对象含 `mod`（模组标题）；启动规则启用 Kratos 时可带 `kratos: true`；`ini_roots: true` 表示 config.toml 指定了其他 Rules、Art、AI、模式名单或地图目录文件，或其他 theater 后缀，或开启了 [RA2 模式](ra2-mode.md)；`ares`（`on` 或 `off`，即玩家的 Ares 设置，用于决定打开哪个游戏：除非所选模组本就挂载 `ares.mix`，否则为 On；只有此类模组或规则中含 Ares 键时才为 Off）；以及 `files`，含 `count`（游戏文件夹中会改变网络所比较规则的至多 32 个文件名，共 `count` 个）。未更改的项省略；原版游戏为 `{}`。文本为 1–64 字节的合法 UTF-16，不含控制或格式字符（如双向覆盖）；`count` 至多 65535，整个头至多 8192 个字符；大厅会整体忽略格式错误的头。
+- `Vera-Quick-Match: 1`（[快速匹配](#quick-match)）、`Vera-Host-Handover: 1`（房主移交）、`Vera-Watch-AI: 1`（[观看](#watching)）和 `Vera-Relay-Federation: 1`（RelayGrant 的 `federation`）表示它能做什么。浏览器游戏会发送除最后一个之外的所有头；其网关也不会转发最后一个（`tools/wasm/gateway/server.mjs` 中的 `FORWARDED_HEADERS`）。
 
-两款游戏会比较它们的构建，当它们都命名一个时，否则它们的版本。他们处于另一个版本，双方都说出了他们所比较的内容，但情况有所不同：他们永远无法一起开始比赛，因此两人都看不到对方的游戏室或比赛。快速匹配仅配对比较值相等的游戏，其中两个没有名称的游戏相等。
+两个游戏都会在双方都标明构建时比较构建，否则比较版本。当双方都标明所比较的值且值不同时，它们处于不同版本：它们永远无法一起开局，因此彼此都看不到对方的游戏房间或可观看对局。快速匹配只配对比较值相等的游戏；两个都未标明任何值的游戏视为相等。
 
 <a id="room-list-summaries"></a>
 ## 房间列表摘要
 
-公共游戏室列表（`kind=41`）和每场列出的可观看比赛也可以携带`room_summary: {map?, teams?, forming?, observers?, computers?}`。大厅根据主持人发布的选项和当前会员资格得出房间的数据。正在运行的比赛使用其冻结选项。这些字段仅供显示。客户端绝不会在创建或广播时发送它们。
+公共游戏房间列表（`kind=41`）和每个列出的可观看对局还可以携带 `room_summary: {map?, teams?, forming?, observers?, computers?}`。大厅根据房主发布的选项和当前成员关系推导房间数据；进行中的对局使用其冻结选项。这些字段仅用于显示；客户端在创建或广播时绝不发送它们。
 
-`map` 为地图命名。 `teams` 按队伍编号顺序列出每支队伍的占用座位，计算参加比赛的人类和人工智能。例如，`[0,4,0,4]` 表示第 2 组有 4 个，第 4 组有 4 个。空数组表示已知的混战。 `forming:true`表示开放房间仍在搭建中。如果还包含部分团队计数，则列表会显示“团队形成”，并且列表下方的详细信息显示已占用的席位。缺少队伍数据导致布局未知，包括敌对队伍分配共享起始阵营的设置。 `observers` 计算坐着的人类观战者，`computers` 计算人工智能。远程观战者仍保留在现有的 `watchers` 字段中。老客户端会忽略额外的摘要；在较旧的大厅或回滚中，新客户端使用其拥有的原始地图和占用信息。没有摘要的观察名单仍然可以提供坐在座位上的观战者，并且人工智能可以根据比赛本身进行判断。这些计数没有确定团队分配。
+`map` 指名地图。`teams` 按队伍编号顺序列出每支队伍占用的座位数，计入参与游戏的人类和 AI。例如 `[0,4,0,4]` 表示第 2 队 4 人、第 4 队 4 人；空数组表示已知的混战。`forming:true` 表示开放房间仍在设置中；若同时带有部分队伍计数，列表会显示“队伍组建中”，列表下方的详情显示已占座位。缺少队伍数据会使布局未知，包括敌对队伍分配共享起始 House 的设置。`observers` 统计已入座的人类观战者，`computers` 统计 AI。远程观战者仍保留在现有的 `watchers` 字段中。旧客户端会忽略额外的摘要；在旧大厅或回滚环境中，新客户端使用其已有的原始地图和占用信息。没有摘要的观看列表仍可在对局本身上提供已入座观战者和 AI 的数量；这些计数不确立任何队伍分配。
 
 ## 进入大厅 <a id="visiting-the-lobby"></a>
 
-VERA 游戏室的成员在开始之前可能会`visit_lobby`：他们也会加入公共大厅并留在房间里，一切都像以前一样进行（聊天、选择、准备、主机更改和开始都到达他们）。他们通过 `visit:true` 获得公共大厅的 `joined`，对于任何加入，大厅的其他人获得 `member_joined`。当访问持续时，公共大厅的`chat`、`member_joined` 和`member_left` 到达标记为`visit:true` 的访客，并且他们的`chat` 和`visit:true` 前往大厅而不是房间。 `end_visit` 离开大厅（`member_left` 在那里，对访客没有任何影响）；离开房间、加入或创建另一个房间、注销、过期会话以及房间的`start`（位于`game_started` 之前）也是如此。踢球 (`kicked`) 或房间关闭 (`channel_left`) 会将访客留在公共大厅作为他们的通道。关闭事件属于房间。大厅不再列出的访客在`kicked`之后获得`channel_left`并且不在任何频道中。重复的`visit_lobby`再次回答`joined`；快速匹配房间，也在其第一次启动后，或经过大厅阶段后拒绝它（409 `room_busy`）。之前的大厅在登录的 `features` 中没有列出 `visit_lobby`，并以未知为由拒绝该命令。 `locate` 命名访客的房间，而不是大厅。
+VERA 游戏房间的成员在开局前可以 `visit_lobby`：他们会同时加入公共大厅并留在房间中，房间照常运行（聊天、选择、就绪、房主变更和开局仍会到达他们）。他们会收到公共大厅的 `joined` 并带 `visit:true`；大厅其他成员则会像任何加入一样收到 `member_joined`。访问期间，公共大厅的 `chat`、`member_joined` 和 `member_left` 会以 `visit:true` 到达访客，而访客带 `visit:true` 的 `chat` 会发往大厅而非房间。`end_visit` 会离开大厅（大厅收到 `member_left`，访客无感）；离开房间、加入或创建另一个房间、退出登录、会话过期，以及房间的 `start`（在其 `game_started` 之前）也会如此。被踢（`kicked`）或房间关闭（`channel_left`）时，访客会留在公共大厅作为其频道；关闭事件属于房间。大厅不再列出的访客会在 `kicked` 后收到 `channel_left`，且不在任何频道中。重复 `visit_lobby` 会再次应答 `joined`；快速匹配房间（即使已首次开局）或已过大厅阶段的房间会拒绝它（409 `room_busy`）。早于该功能的大厅不会在登录的 `features` 中列出 `visit_lobby`，并会把该命令当作未知命令拒绝。`locate` 指名访客所在的房间，而不是大厅。
 
 ## 观战 <a id="watching"></a>
 
