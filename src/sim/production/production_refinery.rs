@@ -57,6 +57,7 @@ const FREE_UNIT_FALLBACK_ATTEMPTS: [NearbySearchOptions; 2] = [
 /// The original spatial FreeUnit corpus bounds placement below. Answers the
 /// building's site for the free unit, which the caller spawns
 /// ([`try_spawn_building_free_unit`]).
+#[must_use = "spawn the free unit there (try_spawn_building_free_unit)"]
 pub(crate) fn building_free_unit_site(
     entities: &EntityStore,
     interner: &StringInterner,

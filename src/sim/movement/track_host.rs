@@ -1998,6 +1998,7 @@ impl Simulation {
 /// Foot vt+0x504 (0x004DB9B0) calls the owner's vt+0x484 at 0x004DBA15
 /// when NavCom and TarCom are both null: true then, and the caller enters
 /// idle mode ([`crate::sim::world::enter_idle_mode`]).
+#[must_use = "enter idle mode when true (enter_idle_mode)"]
 fn track_navigation_idles(entities: &EntityStore, id: u64) -> bool {
     // Enter with a UnitRepair building contact passes (0,0) instead of
     // (0,1). The second flag only controls a legacy waypoint path

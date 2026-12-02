@@ -769,6 +769,7 @@ impl Simulation {
 /// on Clear plays there (`0x0048A4F0`, `0x2600`). Answers the hit, the
 /// damage and the Warhead, which the caller blasts
 /// ([`Simulation::drop_pod_blast`]).
+#[must_use = "blast the hit (drop_pod_blast)"]
 fn drop_pod_strafe<'r>(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,

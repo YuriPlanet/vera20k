@@ -607,6 +607,7 @@ pub(crate) fn can_install_building_upgrade(
 /// and, when this answers true, the consumed upgrade's UnInit: the
 /// ordinary power-up path has no satellite flag (the satellite-upgrade
 /// mechanism remains separate), so generic pointer disposal always runs.
+#[must_use = "UnInit the consumed upgrade when true"]
 pub(crate) fn try_install_building_upgrade(
     substrate: &mut ObjectSubstrate,
     interner: &mut StringInterner,

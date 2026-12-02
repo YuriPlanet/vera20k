@@ -499,6 +499,7 @@ fn naval_rally_walk_candidate(
 /// boundary as every Unit constructor; there is no production +1AC port.
 /// Answers the Cell's GetCoords (`0x00486840`), where the caller unlimbos the
 /// unit ([`Simulation::reveal_constructed_object_at_coord_with_overlay_context`]).
+#[must_use = "unlimbo the unit there"]
 pub(super) fn held_naval_unit_coord(
     map: &WorldMap,
     cell: (u16, u16),

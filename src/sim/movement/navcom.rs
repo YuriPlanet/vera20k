@@ -1054,6 +1054,7 @@ fn ship_stop_moving(entity: &mut GameEntity) {
 /// to that call, for both Infantry and Unit receivers: this answers
 /// whether it follows, and the caller runs it
 /// ([`Simulation::hover_move_to_path_step`]).
+#[must_use = "run the Hover path step when true (hover_move_to_path_step)"]
 pub(super) fn ground_foot_move_to(
     entities: &mut EntityStore,
     map: &WorldMap,

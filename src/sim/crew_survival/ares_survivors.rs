@@ -29,6 +29,7 @@ use crate::util::fixed_math::SimFixed;
 ///100445E0 picks one Scenario direction, then CellPlace481180(0,0,0).
 /// It answers the returned XY with the original Z, and the spot, which its
 /// callers pass to `10044690` ([`Simulation::ares_survivor_unlimbo`]).
+#[must_use = "unlimbo the survivor there (ares_survivor_unlimbo)"]
 pub(crate) fn ares_survivor_spot(
     substrate: &ObjectSubstrate,
     interner: &StringInterner,

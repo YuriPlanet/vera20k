@@ -32,6 +32,7 @@ pub(in crate::sim) struct LiveTypeStore(());
 /// in-place conversion owner. A self pointer must not reset health,
 /// attachments, spotlight or tracking on every AI visit. Answers the Type
 /// to convert into; the caller converts ([`Simulation::convert_techno_type`]).
+#[must_use = "convert into it (convert_techno_type)"]
 pub(crate) fn ares_surface_conversion(
     entities: &EntityStore,
     interner: &StringInterner,

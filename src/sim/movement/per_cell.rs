@@ -2064,6 +2064,7 @@ impl Simulation {
 /// [`Simulation::unit_per_cell_enter_refused`]. Either returns before the rest
 /// of the visit. Answers that transport, which the caller asks
 /// ([`Simulation::unit_per_cell_board`]).
+#[must_use = "board it (unit_per_cell_board)"]
 fn unit_per_cell_transport(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,

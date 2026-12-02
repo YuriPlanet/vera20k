@@ -185,6 +185,7 @@ pub(crate) enum MechHead {
 /// Mech ProcessMovement 0x005B01C0 waits for a turning hull before even
 /// requesting a path. With a head, 0x005B118B..0x005B178E pays one step.
 /// With no head it falls through to the shared fresh/retry path (`None`).
+#[must_use = "run a completed step (run_completed_walk_step)"]
 pub(crate) fn process_mech_head(
     playfield_bounds: Option<PlayfieldBounds>,
     substrate: &mut ObjectSubstrate,

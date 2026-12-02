@@ -198,6 +198,7 @@ pub fn techno_refund(
 /// human-player lines cannot speak here: in mode 0 `IsHumanPlayer` is this
 /// same predicate, and otherwise only the player's own house, which is
 /// controlled by a human.
+#[must_use = "sell the contact when true (foot_on_sold)"]
 pub(crate) fn sells_useless_repair_contact(
     entities: &EntityStore,
     session: &ScenarioSession,
@@ -217,7 +218,8 @@ pub(crate) fn sells_useless_repair_contact(
 }
 
 /// `FootClass::On_Sold @ 0x004D9F70` (vt+0x1A0) with a nonzero control, as
-/// the depot's computer sale ([`sells_useless_repair_contact`]) and, with
+/// the depot's computer sale (`building_dock::mission_repair`, when
+/// [`sells_useless_repair_contact`] answers true) and, with
 /// Ares, the SELL event's unit arm (`EventClass::Execute 0x004C6F5A..
 /// 0x004C6F96`) call it: for the owner's player (`IsHumanPlayer @
 /// 0x0050B6F0`, `0x004D9F81..0x004D9FB0`) `EVA_UnitSold` and the global

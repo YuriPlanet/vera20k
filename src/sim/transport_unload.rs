@@ -1121,6 +1121,7 @@ pub(crate) fn building_mission_unload_absorber(
 /// does ([`ares_tunnel_unload_one`]), and returns the Unload epilogue
 /// (`0x0044DC84`, [`unload_epilogue`]), whatever the unload did. Answers the
 /// owner, the network and its last member; `None` takes the stock arms.
+#[must_use = "unload the member and return the Unload epilogue"]
 pub(crate) fn ares_tunnel_unload_member(
     entities: &EntityStore,
     interner: &StringInterner,
