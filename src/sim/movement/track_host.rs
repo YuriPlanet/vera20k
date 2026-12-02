@@ -1963,8 +1963,15 @@ impl Simulation {
                 )
         });
         // Wasm module `IdleMission` (`ext_modules::unit_ai`).
-        let selection =
-            selection.and_then(|selection| self.module_idle_mission(rules, id, Some(selection)));
+        let selection = selection.and_then(|selection| {
+            let answer = crate::sim::ext_modules::idle_mission_ask(
+                &self.trigger_runtime,
+                id,
+                Some(selection),
+            )
+            .and_then(|ask| self.decide(rules, ask).answer);
+            crate::sim::ext_modules::idle_mission_answer(Some(selection), answer)
+        });
         if let Some(selection) = selection {
             let _ = self.mission_queue_exact(
                 id,

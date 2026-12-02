@@ -87,12 +87,14 @@ use vera20k_wasm_ext::triggers::{
     EVENT_CLOAKED, EVENT_DECLOAKED, EVENT_DEPLOYED, EVENT_PROMOTED, EVENT_TARGET_CHANGED,
 };
 
-use super::decide::allow;
+use super::decide::{DecideAsk, allow};
 use super::{ModuleEvent, Ref, cell_ref, decode_ref};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::NavTargetRef;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::map_cell_in_bounds;
 use crate::sim::world::{FrameEffects, Simulation};
@@ -138,174 +140,197 @@ fn cell_or_none(answer: i64) -> Option<i64> {
     }
 }
 
+/// `FireAllowed` for `shooter` about to fire weapon slot `slot` (weapon ID
+/// `weapon`, −1 unknown) at `target` (module docs): the request, `None`
+/// without a decider. A refusal
+/// ([`Decided::refuses`](super::decide::Decided::refuses)) answers Rearm.
+pub(crate) fn fire_allowed_ask(
+    trigger_runtime: &TriggerRuntime,
+    entities: &EntityStore,
+    rules: &RuleSet,
+    shooter: u64,
+    target: TargetKind,
+    slot: i32,
+    weapon: Option<&str>,
+) -> Option<DecideAsk<'static>> {
+    if !trigger_runtime.module_decides(EVENT_FIRE_ALLOWED) {
+        return None;
+    }
+    let (other, cell) = target_fields(entities, Some(target));
+    let event = ModuleEvent {
+        other,
+        cell,
+        value: i64::from(slot),
+        id: weapon
+            .and_then(|name| rules.weapon_index(name))
+            .map_or(-1, |index| index as i32),
+        ..ModuleEvent::new(EVENT_FIRE_ALLOWED, shooter)
+    };
+    Some(DecideAsk::new(event, 1, allow))
+}
+
+/// `Retaliate` for `victim` hit by `source` with warhead `warhead` (module
+/// docs), whose native ShouldRetaliate answered `native`: the request,
+/// `None` without a decider. An answer of 1 retaliates, 0 does not.
+pub(crate) fn retaliate_ask(
+    trigger_runtime: &TriggerRuntime,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    victim: u64,
+    source: u64,
+    warhead: InternedId,
+    native: bool,
+) -> Option<DecideAsk<'static>> {
+    if !trigger_runtime.module_decides(EVENT_RETALIATE) {
+        return None;
+    }
+    let event = ModuleEvent {
+        other: source,
+        id: rules
+            .warhead_index(interner.resolve(warhead))
+            .map_or(-1, |index| index as i32),
+        ..ModuleEvent::new(EVENT_RETALIATE, victim)
+    };
+    Some(DecideAsk::new(event, i64::from(native), allow))
+}
+
+/// `DestinationSet` for `subject` handed the non-null `native` destination
+/// (module docs): the request, `None` without a decider
+/// ([`destination_set_answer`]).
+pub(crate) fn destination_set_ask(
+    trigger_runtime: &TriggerRuntime,
+    entities: &EntityStore,
+    subject: u64,
+    native: NavTargetRef,
+) -> Option<DecideAsk<'static>> {
+    if !trigger_runtime.module_decides(EVENT_DESTINATION_SET) {
+        return None;
+    }
+    let native_ref = destination_ref(native);
+    let (other, cell) = match native {
+        NavTargetRef::Cell { rx, ry } => (0, Some((rx, ry))),
+        NavTargetRef::Object { id } => target_fields(entities, Some(TargetKind::Entity(id))),
+    };
+    let event = ModuleEvent {
+        other,
+        cell,
+        value: native_ref,
+        ..ModuleEvent::new(EVENT_DESTINATION_SET, subject)
+    };
+    Some(DecideAsk::new(event, native_ref, object_or_cell))
+}
+
+/// What `DestinationSet`'s `answer` (`None` when no link answered) makes of
+/// the `native` destination: `None` keeps it, `Some(None)` asks for no
+/// destination, `Some(Some(_))` replaces it with a live object or an
+/// on-map cell. The setter's own admission of a replacement is the
+/// caller's.
+pub(crate) fn destination_set_answer(
+    entities: &EntityStore,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    native: NavTargetRef,
+    answer: Option<i64>,
+) -> Option<Option<NavTargetRef>> {
+    let answer = answer?;
+    if answer == destination_ref(native) {
+        return None;
+    }
+    match decode_ref(answer).ok()? {
+        None => Some(None),
+        Some(Ref::Object(id)) if entities.get(id).is_some() => Some(Some(NavTargetRef::object(id))),
+        Some(Ref::Cell { x, y })
+            if map_cell_in_bounds(
+                playfield_bounds,
+                playfield_size_height,
+                (x as i16, y as i16),
+            ) =>
+        {
+            Some(Some(NavTargetRef::cell(x, y)))
+        }
+        _ => None,
+    }
+}
+
+/// `CrushAllowed` for `crusher` about to crush `victim` (module docs): the
+/// request, `None` without a decider. A refusal
+/// ([`Decided::refuses`](super::decide::Decided::refuses)) leaves the victim.
+pub(crate) fn crush_allowed_ask(
+    trigger_runtime: &TriggerRuntime,
+    crusher: u64,
+    victim: u64,
+) -> Option<DecideAsk<'static>> {
+    if !trigger_runtime.module_decides(EVENT_CRUSH_ALLOWED) {
+        return None;
+    }
+    let event = ModuleEvent {
+        other: crusher,
+        ..ModuleEvent::new(EVENT_CRUSH_ALLOWED, victim)
+    };
+    Some(DecideAsk::new(event, 1, allow))
+}
+
+/// `HarvestCell` for `harvester`, whose scan answered `native` (module
+/// docs): the request, `None` without a decider ([`harvest_cell_answer`]).
+pub(crate) fn harvest_cell_ask(
+    trigger_runtime: &TriggerRuntime,
+    harvester: u64,
+    native: Option<(u16, u16)>,
+) -> Option<DecideAsk<'static>> {
+    if !trigger_runtime.module_decides(EVENT_HARVEST_CELL) {
+        return None;
+    }
+    let native_ref = native.map_or(0, |(x, y)| cell_ref(x, y));
+    let event = ModuleEvent {
+        cell: native,
+        value: native_ref,
+        ..ModuleEvent::new(EVENT_HARVEST_CELL, harvester)
+    };
+    Some(DecideAsk::new(event, native_ref, cell_or_none))
+}
+
+/// The cell to harvest, or `None`, once `HarvestCell` answered `answer`
+/// (`None` when no link did) on the scan's `native`.
+pub(crate) fn harvest_cell_answer(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    native: Option<(u16, u16)>,
+    answer: Option<i64>,
+) -> Option<(u16, u16)> {
+    let Some(answer) = answer else {
+        return native;
+    };
+    match decode_ref(answer) {
+        Ok(None) => None,
+        Ok(Some(Ref::Cell { x, y }))
+            if map_cell_in_bounds(
+                playfield_bounds,
+                playfield_size_height,
+                (x as i16, y as i16),
+            ) =>
+        {
+            Some((x, y))
+        }
+        _ => native,
+    }
+}
+
+/// `DeployAllowed` for `deployer` (module docs): the request, `None`
+/// without a decider. A refusal
+/// ([`Decided::refuses`](super::decide::Decided::refuses)) keeps it from
+/// deploying.
+pub(crate) fn deploy_allowed_ask(
+    trigger_runtime: &TriggerRuntime,
+    deployer: u64,
+) -> Option<DecideAsk<'static>> {
+    if !module_decides_deploy(trigger_runtime) {
+        return None;
+    }
+    let event = ModuleEvent::new(EVENT_DEPLOY_ALLOWED, deployer);
+    Some(DecideAsk::new(event, 1, allow))
+}
+
 impl Simulation {
-    /// `FireAllowed` for `shooter` about to fire weapon slot `slot` (weapon
-    /// ID `weapon`, −1 unknown) at `target` (module docs): false when a
-    /// decider refuses.
-    pub(crate) fn module_allows_fire(
-        &mut self,
-        rules: &RuleSet,
-        shooter: u64,
-        target: TargetKind,
-        slot: i32,
-        weapon: Option<&str>,
-    ) -> bool {
-        if !self.trigger_runtime.module_decides(EVENT_FIRE_ALLOWED) {
-            return true;
-        }
-        let (other, cell) = target_fields(&self.substrate.entities, Some(target));
-        let event = ModuleEvent {
-            other,
-            cell,
-            value: i64::from(slot),
-            id: weapon
-                .and_then(|name| rules.weapon_index(name))
-                .map_or(-1, |index| index as i32),
-            ..ModuleEvent::new(EVENT_FIRE_ALLOWED, shooter)
-        };
-        self.decide_module_event(rules, &event, None, None, 1, allow) != Some(0)
-    }
-
-    /// `Retaliate` for `victim` hit by `source` with warhead ID `warhead`
-    /// (module docs): the native ShouldRetaliate answer `native`, or a
-    /// decider's.
-    pub(crate) fn module_retaliates(
-        &mut self,
-        rules: &RuleSet,
-        victim: u64,
-        source: u64,
-        warhead: crate::sim::intern::InternedId,
-        native: bool,
-    ) -> bool {
-        if !self.trigger_runtime.module_decides(EVENT_RETALIATE) {
-            return native;
-        }
-        let event = ModuleEvent {
-            other: source,
-            id: rules
-                .warhead_index(self.interner.resolve(warhead))
-                .map_or(-1, |index| index as i32),
-            ..ModuleEvent::new(EVENT_RETALIATE, victim)
-        };
-        self.decide_module_event(rules, &event, None, None, i64::from(native), allow)
-            .map_or(native, |answer| answer == 1)
-    }
-
-    /// `DestinationSet` for `subject` handed the non-null `native`
-    /// destination (module docs): `None` keeps it, `Some(None)` asks for no
-    /// destination, `Some(Some(_))` replaces it with a live object or an
-    /// on-map cell. The setter's own admission of a replacement is the
-    /// caller's.
-    pub(crate) fn module_destination(
-        &mut self,
-        rules: &RuleSet,
-        subject: u64,
-        native: NavTargetRef,
-    ) -> Option<Option<NavTargetRef>> {
-        if !self.trigger_runtime.module_decides(EVENT_DESTINATION_SET) {
-            return None;
-        }
-        let native_ref = destination_ref(native);
-        let (other, cell) = match native {
-            NavTargetRef::Cell { rx, ry } => (0, Some((rx, ry))),
-            NavTargetRef::Object { id } => {
-                target_fields(&self.substrate.entities, Some(TargetKind::Entity(id)))
-            }
-        };
-        let event = ModuleEvent {
-            other,
-            cell,
-            value: native_ref,
-            ..ModuleEvent::new(EVENT_DESTINATION_SET, subject)
-        };
-        let answer =
-            self.decide_module_event(rules, &event, None, None, native_ref, object_or_cell)?;
-        if answer == native_ref {
-            return None;
-        }
-        match decode_ref(answer).ok()? {
-            None => Some(None),
-            Some(Ref::Object(id)) if self.entities().get(id).is_some() => {
-                Some(Some(NavTargetRef::object(id)))
-            }
-            Some(Ref::Cell { x, y })
-                if map_cell_in_bounds(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    (x as i16, y as i16),
-                ) =>
-            {
-                Some(Some(NavTargetRef::cell(x, y)))
-            }
-            _ => None,
-        }
-    }
-
-    /// `CrushAllowed` for `crusher` about to crush `victim` (module docs):
-    /// false when a decider refuses.
-    pub(crate) fn module_allows_crush(
-        &mut self,
-        rules: &RuleSet,
-        crusher: u64,
-        victim: u64,
-    ) -> bool {
-        if !self.trigger_runtime.module_decides(EVENT_CRUSH_ALLOWED) {
-            return true;
-        }
-        let event = ModuleEvent {
-            other: crusher,
-            ..ModuleEvent::new(EVENT_CRUSH_ALLOWED, victim)
-        };
-        self.decide_module_event(rules, &event, None, None, 1, allow) != Some(0)
-    }
-
-    /// `HarvestCell` for `harvester`, whose scan answered `native` (module
-    /// docs): the cell to harvest, or `None`.
-    pub(crate) fn module_harvest_cell(
-        &mut self,
-        rules: &RuleSet,
-        harvester: u64,
-        native: Option<(u16, u16)>,
-    ) -> Option<(u16, u16)> {
-        if !self.trigger_runtime.module_decides(EVENT_HARVEST_CELL) {
-            return native;
-        }
-        let native_ref = native.map_or(0, |(x, y)| cell_ref(x, y));
-        let event = ModuleEvent {
-            cell: native,
-            value: native_ref,
-            ..ModuleEvent::new(EVENT_HARVEST_CELL, harvester)
-        };
-        let Some(answer) =
-            self.decide_module_event(rules, &event, None, None, native_ref, cell_or_none)
-        else {
-            return native;
-        };
-        match decode_ref(answer) {
-            Ok(None) => None,
-            Ok(Some(Ref::Cell { x, y }))
-                if map_cell_in_bounds(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    (x as i16, y as i16),
-                ) =>
-            {
-                Some((x, y))
-            }
-            _ => native,
-        }
-    }
-
-    /// `DeployAllowed` for `deployer` (module docs): false when a decider
-    /// refuses.
-    pub(crate) fn module_allows_deploy(&mut self, rules: &RuleSet, deployer: u64) -> bool {
-        if !module_decides_deploy(&self.trigger_runtime) {
-            return true;
-        }
-        let event = ModuleEvent::new(EVENT_DEPLOY_ALLOWED, deployer);
-        self.decide_module_event(rules, &event, None, None, 1, allow) != Some(0)
-    }
-
     /// `TargetChanged` on `subject` when its TarCom no longer holds `before`
     /// (module docs).
     pub(crate) fn raise_module_target_changed(
@@ -339,7 +364,7 @@ impl Simulation {
 }
 
 /// Whether a module trigger decides `DeployAllowed`: without one
-/// [`Simulation::module_allows_deploy`] asks nothing and allows every deploy.
+/// [`deploy_allowed_ask`] asks nothing and every deploy is allowed.
 #[inline]
 pub(crate) fn module_decides_deploy(trigger_runtime: &TriggerRuntime) -> bool {
     trigger_runtime.module_decides(EVENT_DEPLOY_ALLOWED)

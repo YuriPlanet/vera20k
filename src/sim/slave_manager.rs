@@ -87,6 +87,7 @@ use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::{harvest_cell_answer, harvest_cell_ask};
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -684,7 +685,14 @@ impl Simulation {
                 )?;
                 // Wasm module `HarvestCell` on the scan's answer
                 // (`ext_modules::control`).
-                match self.module_harvest_cell(rules, slave, native) {
+                let answer = harvest_cell_ask(&self.trigger_runtime, slave, native)
+                    .and_then(|ask| self.decide(rules, ask).answer);
+                match harvest_cell_answer(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    native,
+                    answer,
+                ) {
                     Some(cell) => {
                         send_slave(
                             &mut self.substrate,
@@ -1024,27 +1032,33 @@ impl Simulation {
                 )?;
                 // Wasm module `HarvestCell` on the scan's answer
                 // (`ext_modules::control`).
-                let target = self
-                    .module_harvest_cell(rules, master, native)
-                    .and_then(|field| {
-                        find_deploy_cell(
-                            self.playfield_bounds(),
-                            self.playfield_size_height(),
-                            &self.substrate.occupancy,
-                            &self.substrate.raw_cell_occupation,
-                            &self.substrate.entities,
-                            &self.interner,
-                            &self.terrain_objects,
-                            self.map.zone_grid.as_ref(),
-                            self.map.path_grid.as_deref(),
-                            self.map.resolved_terrain.as_ref(),
-                            self.map.overlay_grid.as_ref(),
-                            self.session.binary_frame(),
-                            master,
-                            field,
-                            rules,
-                        )
-                    });
+                let answer = harvest_cell_ask(&self.trigger_runtime, master, native)
+                    .and_then(|ask| self.decide(rules, ask).answer);
+                let target = harvest_cell_answer(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    native,
+                    answer,
+                )
+                .and_then(|field| {
+                    find_deploy_cell(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        &self.substrate.occupancy,
+                        &self.substrate.raw_cell_occupation,
+                        &self.substrate.entities,
+                        &self.interner,
+                        &self.terrain_objects,
+                        self.map.zone_grid.as_ref(),
+                        self.map.path_grid.as_deref(),
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
+                        self.session.binary_frame(),
+                        master,
+                        field,
+                        rules,
+                    )
+                });
                 match target {
                     None => self
                         .substrate
@@ -1146,7 +1160,15 @@ impl Simulation {
                 )?;
                 // Wasm module `HarvestCell` on each scan's answer
                 // (`ext_modules::control`).
-                if self.module_harvest_cell(rules, master, native).is_none() {
+                let answer = harvest_cell_ask(&self.trigger_runtime, master, native)
+                    .and_then(|ask| self.decide(rules, ask).answer);
+                let field = harvest_cell_answer(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    native,
+                    answer,
+                );
+                if field.is_none() {
                     // 0x006B00B2: the relocation test's long scan. Ares 3.0
                     // 1004D470 (hooks 0x6B00BD/0x6B02CC): Harvester.LongScan.
                     let long = crate::sim::miner::ore_scan::scan_cells(
@@ -1180,7 +1202,14 @@ impl Simulation {
                         master,
                         long,
                     )?;
-                    let field = self.module_harvest_cell(rules, master, native);
+                    let answer = harvest_cell_ask(&self.trigger_runtime, master, native)
+                        .and_then(|ask| self.decide(rules, ask).answer);
+                    let field = harvest_cell_answer(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        native,
+                        answer,
+                    );
                     if refinery_should_relocate(
                         self.playfield_bounds(),
                         self.playfield_size_height(),
@@ -1422,8 +1451,8 @@ pub(crate) enum Recall {
 }
 
 impl Recall {
-    /// The answer, `harvest_cell` deciding a scan's
-    /// ([`Simulation::module_harvest_cell`]).
+    /// The answer, `harvest_cell` deciding a scan's (Wasm module
+    /// `HarvestCell`, [`harvest_cell_ask`]).
     pub(crate) fn decide(
         self,
         harvest_cell: impl FnOnce(Option<(u16, u16)>) -> Option<(u16, u16)>,

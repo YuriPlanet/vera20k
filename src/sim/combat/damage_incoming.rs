@@ -2,8 +2,10 @@
 //! (`world_receiver::commit_entity`).
 
 use super::*;
+use crate::sim::ext_modules::DecideAsk;
 use crate::sim::ext_modules::modifiers::Immunity;
-use crate::sim::world::Simulation;
+use crate::sim::houses::Houses;
+use crate::sim::trigger_runtime::TriggerRuntime;
 
 /// Wasm module `DamageIncoming` (RFC 0001 appendix 4.5, preview) at the
 /// Techno receiver's entry: the incoming damage continuing into the native
@@ -24,44 +26,52 @@ use crate::sim::world::Simulation;
 /// index for the subject's, and `MaxDamage=`); with bit 0 of the event's
 /// `value` a positive `previous` first goes through the subject's armor
 /// divides, truncated toward zero, without their minimum of 1.
-pub(super) fn decide_damage_incoming(
-    world: &mut Simulation,
-    rules: &RuleSet,
+///
+/// Returns the request, `None` for the native flow; an accepted answer,
+/// through `i32`, is the incoming damage.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn damage_incoming_ask<'r>(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    house_alliances: &HouseAlliances,
+    houses: &Houses,
+    trigger_runtime: &TriggerRuntime,
+    rules: &'r RuleSet,
     event: &EntityDamageEvent,
     incoming: i32,
     scenario_no_damage: bool,
     current_tick: u64,
-) -> Option<i32> {
+) -> Option<DecideAsk<'r>> {
     use crate::rules::armor::{ArmorId, RETAIL_ARMOR_NAMES};
     use vera20k_wasm_ext::decide::EVENT_DAMAGE_INCOMING;
-    if !world.trigger_runtime.module_decides(EVENT_DAMAGE_INCOMING)
+    if !trigger_runtime.module_decides(EVENT_DAMAGE_INCOMING)
         || incoming == 0
         || event.receiver_flags.ignore_defenses
     {
         return None;
     }
-    let warhead = world.interner.warhead_type(event.warhead_ref, rules)?;
+    let warhead = interner.warhead_type(event.warhead_ref, rules)?;
     if warhead.psychedelic || warhead.temporal {
         return None;
     }
-    let target = world.substrate.entities.get(event.target_id)?;
-    let target_type = world.interner.object_type(target.type_ref(), rules);
+    let target = entities.get(event.target_id)?;
+    let target_type = interner.object_type(target.type_ref(), rules);
     let attacker = (event.attacker_id != RAD_NO_ATTACKER)
-        .then(|| world.substrate.entities.get(event.attacker_id))
+        .then(|| entities.get(event.attacker_id))
         .flatten();
     let allied_attacker = attacker.is_some_and(|attacker| {
-        world
-            .house_alliances
-            .is_allied(&world.interner, attacker.owner(), target.owner())
+        house_alliances.is_allied(interner, attacker.owner(), target.owner())
     });
     // The receiver's gates, with a module's `ImmunityFlags` over the type's.
-    let type_flag = |flag: fn(&crate::rules::object_type::ObjectType) -> bool| {
-        target_type.is_some_and(flag)
-    };
+    let type_flag =
+        |flag: fn(&crate::rules::object_type::ObjectType) -> bool| target_type.is_some_and(flag);
     let immune = (warhead.radiation
         && target.module_immune(Immunity::Radiation, type_flag(|o| o.immune_to_radiation)))
         || (warhead.psychic_damage
-            && target.module_immune(Immunity::Psychic, type_flag(|o| o.immune_to_psionic_weapons)))
+            && target.module_immune(
+                Immunity::Psychic,
+                type_flag(|o| o.immune_to_psionic_weapons),
+            ))
         || (warhead.poison
             && target.module_immune(Immunity::Poison, type_flag(|o| o.immune_to_poison)));
     let curtained = incoming > 0
@@ -76,13 +86,13 @@ pub(super) fn decide_damage_incoming(
         target,
         target_type,
         rules,
-        &world.interner,
-        &world.houses,
+        interner,
+        houses,
         target.phobos_armor_multiplier(),
     );
     let subject_armor = target_type.map_or(ArmorId::NONE, |object| object.armor_id());
     let warhead_id = rules
-        .warhead_index(world.interner.resolve(event.warhead_ref))
+        .warhead_index(interner.resolve(event.warhead_ref))
         .map_or(-1, |index| index as i32);
     let distance = event.distance_leptons;
     let max_damage = rules.combat_damage.max_damage;
@@ -114,9 +124,6 @@ pub(super) fn decide_damage_incoming(
         at_subject: true,
         ..crate::sim::ext_modules::ModuleEvent::new(EVENT_DAMAGE_INCOMING, event.target_id)
     };
-    world
-        .decide_module_event_shaped(rules, &request, i64::from(incoming), &shape, |answer| {
-            i32::try_from(answer).ok().map(i64::from)
-        })
-        .and_then(|answer| i32::try_from(answer).ok())
+    let accept = |answer: i64| i32::try_from(answer).ok().map(i64::from);
+    Some(DecideAsk::new(request, i64::from(incoming), accept).shaped(shape))
 }

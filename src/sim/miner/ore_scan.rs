@@ -152,8 +152,8 @@ pub(crate) enum SearchScan {
 /// `FootClass::Search_For_Tiberium_And_Move @ 0x004DCFE0` up to its scan.
 /// The caller holding the world asks a Wasm module deciding `HarvestCell`
 /// about the scan's answer right after it
-/// ([`Simulation::module_harvest_cell`](crate::sim::world::Simulation::module_harvest_cell)) and goes on with
-/// [`search_for_tiberium_move`].
+/// ([`harvest_cell_ask`](crate::sim::ext_modules::harvest_cell_ask)) and goes
+/// on with [`search_for_tiberium_move`].
 pub(crate) fn search_for_tiberium(
     playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -303,7 +303,14 @@ pub(crate) fn search_for_tiberium_and_move_for_test(
     else {
         return Ok(false);
     };
-    let cell = sim.module_harvest_cell(rules, id, native);
+    let answer = crate::sim::ext_modules::harvest_cell_ask(&sim.trigger_runtime, id, native)
+        .and_then(|ask| sim.decide(rules, ask).answer);
+    let cell = crate::sim::ext_modules::harvest_cell_answer(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        native,
+        answer,
+    );
     Ok(
         match search_for_tiberium_move(
             &sim.substrate.entities,
@@ -336,7 +343,7 @@ pub(crate) fn search_for_tiberium_and_move_for_test(
 /// `0x006B00BB`) is read by neither body. `None` is the `(0,0)` no-cell
 /// answer. A Wasm module deciding `HarvestCell` has the last word on it: each
 /// caller holding the world asks right after the scan
-/// ([`Simulation::module_harvest_cell`](crate::sim::world::Simulation::module_harvest_cell)).
+/// ([`harvest_cell_ask`](crate::sim::ext_modules::harvest_cell_ask)).
 pub(crate) fn scan_for_tiberium(
     playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
     playfield_size_height: Option<i32>,

@@ -41,10 +41,20 @@ pub(crate) fn handle_death(
         if !run.handled_deaths.contains(&dead_id) {
             run.handled_deaths.push(dead_id);
         }
-        let Some(plan) = super::super::death_plan::death_plan(world, rules, dead_id, damage_events)
-        else {
+        let Some((native, ask)) = super::super::death_plan::death_plan(
+            &world.substrate.entities,
+            &world.interner,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
+            &world.trigger_runtime,
+            rules,
+            dead_id,
+            damage_events,
+        ) else {
             continue;
         };
+        let answer = ask.and_then(|ask| world.decide(rules, ask).answer);
+        let plan = super::super::death_plan::decided_death_plan(native, rules, answer);
         plans.push((dead_id, plan));
         let dead_info = world.substrate.entities.get(dead_id).map(|e| {
             if e.category() == EntityCategory::Structure {

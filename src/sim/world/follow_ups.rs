@@ -1204,7 +1204,8 @@ impl Simulation {
                 }
                 CallFollowUp::PendingDeploy { id } => {
                     if self.substrate.entities.contains(id)
-                        && self.module_allows_deploy(rules, id)
+                        && !crate::sim::ext_modules::deploy_allowed_ask(&self.trigger_runtime, id)
+                            .is_some_and(|ask| self.decide(rules, ask).refuses())
                         && let Err(cause) = self.infantry_do_action(
                             id,
                             crate::sim::movement::infantry_action::DO_DEPLOY,

@@ -139,7 +139,18 @@ fn harvest_mission_step(
             // Wasm module `HarvestCell` on the scan's answer
             // (`ext_modules::control`), asked right after the scan.
             MinerAsk::HarvestCell { native, then } => {
-                then.resume(sim.module_harvest_cell(rules, snap.entity_id, native))
+                let answer = crate::sim::ext_modules::harvest_cell_ask(
+                    &sim.trigger_runtime,
+                    snap.entity_id,
+                    native,
+                )
+                .and_then(|ask| sim.decide(rules, ask).answer);
+                then.resume(crate::sim::ext_modules::harvest_cell_answer(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    native,
+                    answer,
+                ))
             }
         };
     }

@@ -933,7 +933,9 @@ impl Simulation {
             if rules.ares() {
                 delay = 1;
             }
-        } else if self.module_allows_deploy(rules, id) {
+        } else if !crate::sim::ext_modules::deploy_allowed_ask(&self.trigger_runtime, id)
+            .is_some_and(|ask| self.decide(rules, ask).refuses())
+        {
             // The forced Do_Action(Deploy 0x1B), once the Wasm module
             // `DeployAllowed` (veto, `ext_modules::control`) allows it:
             // Mission_Unload holds the world and asks first.
