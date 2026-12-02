@@ -119,7 +119,7 @@ mod tests {
 
     #[test]
     fn windows_paths_are_escaped_for_the_filter_graph() {
-        let escaped = filter_path(Path::new(r"C:\Users\haojun\Temp\a,b'c.ttf"));
-        assert_eq!(escaped, r"C\:/Users/haojun/Temp/a\,b\'c.ttf");
+        let escaped = filter_path(Path::new(r"C:\Fonts\Temp\a,b'c.ttf"));
+        assert_eq!(escaped, r"C\:/Fonts/Temp/a\,b\'c.ttf");
     }
 }
