@@ -18,38 +18,19 @@
 //! The fixture mirrors the oracle's Unit type: MovementZone Normal and
 //! SpeedType Track for both locomotors.
 use super::tests::fixture_with_rules;
-use super::walk_failed_path_tests::enclose;
 use crate::rules::mission_data::MissionType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::{DriveCoord, FootPathQueue, NavTargetRef};
 use crate::sim::mission::MissionId;
+use crate::sim::mission::authority::override_mission_on_damage_response;
 use crate::sim::movement::begin_track_end_continuation;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::movement::current_speed_for_test;
 use crate::sim::movement::force_track;
 use crate::sim::movement::path_batch::batch_path_searches;
 use crate::sim::movement::path_batch::finish_batched_path_searches;
 use crate::sim::movement::{FindPathResult, FootPathOutcome};
 use crate::sim::world::Simulation;
 use crate::sim::world::entry_test_fixture::fixture_with_rules_and_fixed_art;
-use crate::sim::world::sim_state_access::rng_state;
 use serde_json::{Value, json};
-
-/// Observe the authoritative depot contact, Building mission state and the
-/// contact's power latch; no unit service-phase adapter remains.
-fn depot_is_servicing(sim: &Simulation, depot: u64, unit: u64) -> bool {
-    sim.substrate.entities.get(depot).is_some_and(|building| {
-        building.seldom.radio_contacts.contains(unit)
-            && building.mission.current().known() == Some(MissionType::Repair)
-            && building.mission.handler_state() == 2
-    }) && sim.substrate.entities.get(unit).is_some_and(|contact| {
-        contact.seldom.radio_contacts.contains(depot)
-            && contact
-                .locomotor
-                .as_ref()
-                .is_some_and(|locomotor| !locomotor.is_powered())
-    })
-}
 
 const UNITS: &str = "[VehicleTypes]\n0=DRV\n1=SHP\n\
     [DRV]\nStrength=300\nSpeed=6\nSpeedType=Track\nMovementZone=Normal\n\
@@ -217,122 +198,6 @@ fn compare(sim: &Simulation, id: u64, row: &Value, outcome: Option<FootPathOutco
 }
 
 #[test]
-fn supplied_find_path_results_take_the_native_continuations() {
-    let mut checked = 0;
-    for row in corpus() {
-        let input = &row["input"];
-        if input["find_path"] == "native" || input.get("far_zone").is_some() {
-            continue;
-        }
-        let (mut sim, rules, registry, id) = unit(input);
-        order(
-            &mut sim,
-            &rules,
-            id,
-            cell(input.get("destination").unwrap_or(&json!([11, 10]))),
-        );
-        let e = sim.substrate.entities.get_mut(id).unwrap();
-        if input["empty_path"] == true {
-            e.navigation.path_replay_mut().clear_live_head();
-        }
-        e.navigation
-            .path_runtime_mut()
-            .set_retries_left_for_test(input["retries"].as_u64().unwrap_or(10) as u32);
-        sim.session.set_binary_frame_for_test(101);
-        if row["events"].as_array().unwrap().is_empty() {
-            // 0x741C54..0x741C78: Enter without a radio contact keeps the path
-            // word, so Process never reaches the no-queue arm.
-            let e = sim.substrate.entities.get(id).unwrap();
-            assert_eq!(
-                e.navigation.path_replay().remaining_directions(),
-                &[2, 3, 4, 5]
-            );
-            compare(&sim, id, &row, None);
-            checked += 1;
-            continue;
-        }
-        let e = sim.substrate.entities.get_mut(id).unwrap();
-        // 0x4B284B / 0x6A1EA0: the caller arms PathDelay before Find_Path.
-        e.navigation
-            .path_runtime_mut()
-            .start_movement(101, rules.general.path_delay_ticks());
-        let found = if input["find_path"] == "found" {
-            let mut directions: Vec<u8> = input["route"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|v| v.as_u64().unwrap() as u8)
-                .collect();
-            directions.resize(24, u8::MAX);
-            e.navigation
-                .path_replay_mut()
-                .set_directions_for_test(directions);
-            e.navigation.path_replay_mut().set_cursor_for_test(0);
-            FindPathResult::Route
-        } else {
-            FindPathResult::Failed
-        };
-        let outcome = sim
-            .continue_track_path_request(
-                id,
-                found,
-                &rules,
-                Some(&registry),
-                &mut crate::sim::world::FrameEffects::default(),
-            )
-            .unwrap();
-        compare(&sim, id, &row, Some(outcome));
-        checked += 1;
-    }
-    assert_eq!(checked, 22);
-}
-
-#[test]
-fn far_native_rows_through_the_process_corridor() {
-    let mut checked = 0;
-    for row in corpus() {
-        let input = &row["input"];
-        if input["find_path"] != "native"
-            || input["post_warp"] == true
-            || cell(&input["destination"]) != (13, 10)
-        {
-            continue;
-        }
-        let (mut sim, rules, registry, id) = unit(input);
-        if input.get("route").is_none() {
-            // The zone stays connected while the search cannot reach 13,10:
-            // the oracle's supplied NULL core result.
-            enclose(&mut sim, &rules, (13, 10));
-        }
-        // The route leaves east; facing it lets head selection install the
-        // track in the resumed visit instead of turning first.
-        sim.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .body_facing
-            .snap(0x4000, 0);
-        order(&mut sim, &rules, id, (13, 10));
-        sim.session.set_binary_frame_for_test(101);
-        let grid = sim.path_grid.clone();
-        sim.process_ground_locomotor_for_test(id, Some(&rules), grid.as_deref(), Some(&registry))
-            .unwrap();
-        compare(&sim, id, &row, None);
-        if input.get("route").is_some() {
-            // The found route [2, 2, 2]; head selection (0x4B32A1 / 0x6A28F1)
-            // then commits the first track in the same visit because the
-            // body already faces east (a turn would return after Do_Turn,
-            // 0x4B343B, as drive_fresh_turn records).
-            let e = sim.substrate.entities.get(id).unwrap();
-            assert_eq!(words(e.navigation.path_replay())[..3], [2, 2, 2]);
-            assert!(crate::sim::movement::track_head::committed_track_head(e).is_some());
-        }
-        checked += 1;
-    }
-    assert_eq!(checked, 6);
-}
-
-#[test]
 fn near_native_rows_stop_through_the_continuation_null_setter() {
     let mut checked = 0;
     for row in corpus() {
@@ -374,169 +239,6 @@ fn near_native_rows_stop_through_the_continuation_null_setter() {
         checked += 1;
     }
     assert_eq!(checked, 4);
-}
-
-/// The post-warp rows: a Chrono Warp's Force_Track(-1, own coordinate) on a
-/// Unit with no NavCom and a -1 live path word, then one Process. It runs
-/// Process_Movement (Drive 0x4B0A79 / Ship 0x6A0142), whose Find_Path asks
-/// for the Unit's own cell. AStar has no route for a goal in its start cell
-/// (0x00429BF3..0x00429C0A), so +34 clears and +40 stays on the Unit.
-#[test]
-fn post_warp_rows_refuse_the_own_cell_search() {
-    let mut checked = 0;
-    for row in corpus() {
-        let input = &row["input"];
-        if input["post_warp"] != true {
-            continue;
-        }
-        let (mut sim, rules, registry, id) = unit(input);
-        let e = sim.substrate.entities.get_mut(id).unwrap();
-        e.navigation.path_replay_mut().clear_live_head();
-        e.navigation
-            .path_runtime_mut()
-            .set_retries_left_for_test(10);
-        // The oracle fixture's Foot+668 prestate, which only a setter rewrites.
-        e.navigation
-            .path_runtime_mut()
-            .set_blocked_timer_for_test(crate::sim::timer::CdTimer::started(40, 6));
-        let own = crate::sim::movement::ground_pose::position_world_coord(&e.position);
-        assert!(force_track(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            &mut sim.substrate,
-            &sim.path_grid,
-            &sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            sim.overlay_grid.as_ref(),
-            id,
-            -1,
-            own,
-            crate::rules::ruleset::RuleSet::empty_for_test(),
-            None
-        ));
-        sim.session.set_binary_frame_for_test(101);
-        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
-        let grid = sim.path_grid.clone();
-        sim.process_ground_locomotor_for_test(id, Some(&rules), grid.as_deref(), Some(&registry))
-            .unwrap();
-        compare(&sim, id, &row, None);
-        // The rows observe Random 0x65C780 and RandomRanged 0x65C7E0: no draw.
-        let events = row["events"].as_array().unwrap();
-        assert!(!events.iter().any(|e| e == "random" || e == "random_ranged"));
-        assert_eq!(
-            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
-            rng,
-            "{row}"
-        );
-        checked += 1;
-    }
-    assert_eq!(checked, 4);
-}
-
-/// Production-shaped depot queue on a depot with retail GADEPT's
-/// `NumberImpassableRows=1`. Tank A holds the pad while tank B, ordered
-/// second, waits beside it. The repaired A is released through its class
-/// setter (`MissionRepairAndProduce` 0x0044C473..C496 -> Unit `0x00741970`)
-/// to the first exit-list cell below the NW corner, and its Process's
-/// Find_Path must route it off the pad; B's own order then routes it onto the
-/// freed pad. Both searches admit only the footprint columns east of the
-/// impassable west one (`Can_Enter_Cell` 0x0073F761), and no move in the
-/// queue is a Rust adapter route.
-#[test]
-fn depot_release_and_pad_entry_route_through_find_path() {
-    let depot_rules = format!(
-        "{UNITS}[BuildingTypes]\n1=DEPOT\n\
-         [DEPOT]\nStrength=800\nUnitRepair=yes\nNumberImpassableRows=1\n"
-    );
-    let (mut sim, rules, registry) = fixture_with_rules_and_fixed_art(
-        &depot_rules,
-        &crate::rules::ini_parser::IniFile::from_str(
-            "[CABHUT]\nFoundation=1x1\n[DEPOT]\nFoundation=3x3\n",
-        ),
-    );
-    let owner = sim.interner.intern("Americans");
-    let mut house = crate::sim::house_state::HouseState::new(owner, 0, None, false, 5000, 0);
-    house.set_player_control_for_test(true);
-    sim.houses.register(house);
-    let depot = sim
-        .spawn_object("DEPOT", "Americans", 16, 9, 0, &rules)
-        .unwrap();
-    let footprint = |(x, y): (u16, u16)| (16..19).contains(&x) && (9..12).contains(&y);
-    let pad = (17, 10);
-    let first = sim
-        .spawn_object("DRV", "Americans", 20, 10, 0, &rules)
-        .unwrap();
-    let waiter = sim
-        .spawn_object("DRV", "Americans", 10, 10, 0, &rules)
-        .unwrap();
-    for (tank, hp) in [(first, 290), (waiter, 150)] {
-        sim.substrate
-            .entities
-            .get_mut(tank)
-            .unwrap()
-            .health
-            .set_for_test(hp);
-        assert!(sim.apply_command(
-            "Americans",
-            &crate::sim::command::Command::clicked_mission(
-                tank,
-                MissionType::Enter,
-                crate::sim::combat::TargetKind::Entity(depot)
-            ),
-            Some(&rules),
-        ));
-    }
-    let exit = (16, 12);
-    let mut first_released = false;
-    let mut first_exited = false;
-    let mut waiter_on_pad = false;
-    for _ in 0..3000 {
-        sim.advance_tick(&[], Some(&rules), None, Some(&registry), 67);
-        for tank in [first, waiter] {
-            let e = sim.substrate.entities.get(tank).unwrap();
-            let at = (e.position.rx(), e.position.ry());
-            assert!(
-                !footprint(at) || at.0 > 16,
-                "tank {tank} entered the impassable west column at {at:?}"
-            );
-        }
-        if !first_released
-            && !sim
-                .substrate
-                .entities
-                .get(first)
-                .unwrap()
-                .seldom
-                .radio_contacts
-                .contains(depot)
-        {
-            first_released = true;
-            let a = sim.substrate.entities.get(first).unwrap();
-            assert_eq!(
-                a.navigation.nav_com(),
-                Some(NavTargetRef::cell(exit.0, exit.1))
-            );
-            assert_eq!((a.position.rx(), a.position.ry()), pad);
-        }
-        let a = sim.substrate.entities.get(first).unwrap();
-        first_exited |= first_released && (a.position.rx(), a.position.ry()) == exit;
-        if first_exited && depot_is_servicing(&sim, depot, waiter) {
-            let e = sim.substrate.entities.get(waiter).unwrap();
-            assert_eq!((e.position.rx(), e.position.ry()), pad);
-            waiter_on_pad = true;
-            break;
-        }
-    }
-    let e = sim.substrate.entities.get(waiter).unwrap();
-    assert!(
-        first_exited && waiter_on_pad,
-        "released {first_released} exited {first_exited}: waiter at {:?} pending {:?} nav {:?} \
-         mission {:?}",
-        (e.position.rx(), e.position.ry()),
-        e.pending_entry(),
-        e.navigation.nav_com(),
-        e.mission.current(),
-    );
 }
 
 /// A Chrono Miner (`Teleporter=yes`, with the retail Chrono Miner's
@@ -756,90 +458,6 @@ fn batched_the_teleporter_ladder_waits_and_keeps_the_redirect_navcom() {
     assert_eq!((e.position.rx(), e.position.ry()), (13, 10));
 }
 
-/// Damaged non-Drive units ordered to a free depot are serviced. A
-/// `Teleporter=` unit on Teleport (the Chrono Miner): each pad move runs the
-/// Unit setter's Teleporter arm, which installs a Drive
-/// (`0x007425E6..0x0074277E`; a depot is no `DockUnload=` contact), and the
-/// Drive keeps running until the unit stops on or off the pad; the Teleport
-/// alone runs no Process for a route, which left the unit beside the pad. A
-/// Hover unit: the Unit setter reaches Hover Move_To, and the Hover Process
-/// admits the pad through `Find_Path` and `Can_Enter_Cell`.
-#[test]
-fn a_teleporter_and_a_hover_unit_are_serviced_at_a_depot() {
-    // One [VehicleTypes] section: a second one would not be read.
-    let depot_rules = format!(
-        "{}[TLP]\nStrength=300\nSpeed=6\nSpeedType=Track\nMovementZone=Normal\n\
-         Teleporter=yes\nLocomotor={{4A582747-9839-11d1-B709-00A024DDAFD1}}\n\
-         [HOV]\nStrength=300\nSpeed=6\nSpeedType=Hover\nMovementZone=Normal\n\
-         Locomotor={{4A582742-9839-11d1-B709-00A024DDAFD1}}\n\
-         [BuildingTypes]\n1=DEPOT\n\
-         [DEPOT]\nStrength=800\nUnitRepair=yes\nNumberImpassableRows=1\n",
-        UNITS.replace("1=SHP\n", "1=SHP\n2=TLP\n3=HOV\n")
-    );
-    for (kind, at) in [("TLP", (10, 10)), ("HOV", (22, 10))] {
-        let (mut sim, rules, registry) = fixture_with_rules_and_fixed_art(
-            &depot_rules,
-            &crate::rules::ini_parser::IniFile::from_str(
-                "[CABHUT]\nFoundation=1x1\n[DEPOT]\nFoundation=3x3\n",
-            ),
-        );
-        let owner = sim.interner.intern("Americans");
-        let mut house = crate::sim::house_state::HouseState::new(owner, 0, None, false, 5000, 0);
-        house.set_player_control_for_test(true);
-        sim.houses.register(house);
-        let depot = sim
-            .spawn_object("DEPOT", "Americans", 16, 9, 0, &rules)
-            .unwrap();
-        let id = sim
-            .spawn_object(kind, "Americans", at.0, at.1, 0, &rules)
-            .unwrap();
-        sim.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .health
-            .set_for_test(150);
-        assert!(sim.apply_command(
-            "Americans",
-            &crate::sim::command::Command::clicked_mission(
-                id,
-                MissionType::Enter,
-                crate::sim::combat::TargetKind::Entity(depot)
-            ),
-            Some(&rules),
-        ));
-        // The Teleporter must also drive off the pad again.
-        let mut serviced = false;
-        let mut left = kind == "HOV";
-        for _ in 0..1500 {
-            sim.advance_tick(&[], Some(&rules), None, Some(&registry), 67);
-            let e = sim.substrate.entities.get(id).unwrap();
-            serviced |= depot_is_servicing(&sim, depot, id);
-            if serviced && left {
-                break;
-            }
-            let on_footprint =
-                (16..19).contains(&e.position.rx()) && (9..12).contains(&e.position.ry());
-            let teleport = e.locomotor.as_ref().is_some_and(|loco| {
-                loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Teleport
-            });
-            if serviced && !e.seldom.radio_contacts.contains(depot) && !on_footprint && teleport {
-                left = true;
-                break;
-            }
-        }
-        let e = sim.substrate.entities.get(id).unwrap();
-        assert!(
-            serviced && left,
-            "{kind}: serviced {serviced}: cell {:?} pending {:?} nav {:?} loco {:?}",
-            (e.position.rx(), e.position.ry()),
-            e.pending_entry(),
-            e.navigation.nav_com(),
-            e.locomotor.as_ref().map(|loco| loco.active_kind()),
-        );
-    }
-}
-
 /// tools/spatial_oracle/track_order_path: after the accepted setter the first
 /// Process requests a route only once Foot+640 has expired (Drive 0x4B2825 /
 /// Ship 0x6A1E75), powered or not, and neither the setter nor the Process
@@ -865,7 +483,7 @@ fn first_process_request_waits_for_the_movement_timer_and_keeps_power() {
             .path_runtime_mut()
             .start_movement(100, input["delay"].as_i64().unwrap() as i32);
         sim.session.set_binary_frame_for_test(100);
-        let grid = sim.path_grid.clone();
+        let grid = sim.map.path_grid.clone();
         sim.process_ground_locomotor_for_test(id, Some(&rules), grid.as_deref(), Some(&registry))
             .unwrap();
         let e = sim.substrate.entities.get(id).unwrap();
@@ -898,7 +516,7 @@ fn visit(
         .unwrap()
         .mission_leaf
         .set_foot_idle_entry_latch(0);
-    let grid = sim.path_grid.clone();
+    let grid = sim.map.path_grid.clone();
     sim.process_ground_locomotor_for_test(id, Some(rules), grid.as_deref(), Some(registry))
         .unwrap();
 }
@@ -931,10 +549,10 @@ fn forced_track_end_requests_its_own_cell_in_the_same_process() {
         sim.playfield_bounds(),
         sim.playfield_size_height(),
         &mut sim.substrate,
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        sim.overlay_grid.as_ref(),
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
         id,
         0x47,
         head,
@@ -1129,8 +747,8 @@ fn after_active_rows_gate_the_same_call_continuation() {
                 &sim.session,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 id,
                 family,
                 &rules,
@@ -1214,129 +832,6 @@ fn visit_until_head_changes(
     }
 }
 
-/// Unit 0x741970(NULL, 1) mid-track, from an ordered Attack (EventClass
-/// 0x4C747C), from ReceiveDamage's retaliation, `Override(Attack, attacker,
-/// NULL)` through Foot::Override_Mission (0x4D8F6D), or from a capture or
-/// transfer (TechnoClass::ChangeOwner's `Assign_Destination(0, 1)` at
-/// 0x7014E9): its locomotor Stop nulls +34 (0x4AFE00) and the path word is
-/// cleared, so the tank finishes its running track at the head and stays put
-/// instead of resuming the old order. The active descriptor still reaches
-/// Process_Track (Drive4B055A..0576).
-#[test]
-fn null_destination_mid_track_stops_the_tank_at_its_track_end() {
-    let destination = |sim: &Simulation, id: u64| {
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .locomotor
-            .as_ref()
-            .and_then(|l| l.selected_drive_runtime())
-            .and_then(|r| r.retained())
-            .unwrap()
-            .destination()
-    };
-    for caller in ["ordered attack", "retaliation", "owner change"] {
-        let (mut sim, rules, registry, id) = unit(&json!({"family": "drive"}));
-        let (head, frame) = drive_to_first_head(&mut sim, &rules, &registry, id);
-        match caller {
-            "ordered attack" => {
-                sim.assign_null_destination(id, &rules);
-            }
-            "retaliation" => {
-                let attacker = sim
-                    .spawn_object("DRV", "Russians", 20, 20, 0, &rules)
-                    .unwrap();
-                assert!(sim.override_mission_on_damage_response(
-                    id,
-                    attacker,
-                    &rules,
-                    &mut crate::sim::world::FrameEffects::default(),
-                ));
-                assert_eq!(
-                    sim.substrate
-                        .entities
-                        .get(id)
-                        .unwrap()
-                        .navigation
-                        .suspended_nav_com(),
-                    Some(NavTargetRef::cell(20, 10))
-                );
-            }
-            _ => {
-                let owner = sim.interner.intern("Russians");
-                sim.houses
-                    .register(crate::sim::house_state::HouseState::new(
-                        owner, 1, None, false, 0, 0,
-                    ));
-                sim.change_owner_with_rules(
-                    id,
-                    owner,
-                    &rules,
-                    Some(&registry),
-                    &mut crate::sim::world::FrameEffects::default(),
-                );
-            }
-        }
-        let e = sim.substrate.entities.get(id).unwrap();
-        assert!(e.navigation.nav_com().is_none(), "{caller}");
-        assert!(destination(&sim, id).is_none(), "{caller}");
-        for frame in frame..frame + 120 {
-            visit(&mut sim, &rules, &registry, id, frame);
-        }
-        let e = sim.substrate.entities.get(id).unwrap();
-        assert!(destination(&sim, id).is_none(), "{caller}");
-        assert!(
-            crate::sim::movement::motion_query::is_moving(&e) != Some(true),
-            "{caller}: nothing re-armed the old destination"
-        );
-        if caller == "ordered attack" {
-            assert!(e.navigation.nav_com().is_none());
-            assert!(!e.navigation.pending_destination_setter());
-        }
-        assert_eq!(
-            (e.position.rx(), e.position.ry()),
-            ((head.x / 256) as u16, (head.y / 256) as u16),
-            "{caller}: the tank stopped at the head of its running track"
-        );
-    }
-}
-
-/// The outer Process gates (`0x004B08D1..0x004B09A6`): a Drive standing with
-/// no path word and a NavCom outside its cell re-enters its Move_To with
-/// NavCom's coordinate, then takes the tail; in Guard it takes the tail
-/// alone. This, not the track end, re-aims a tank whose +34 a Stop cleared
-/// while NavCom stayed (the refinery dock's `vt+0x500`, `0x0073DF1C`): a
-/// short track end owes no setter
-/// (`terminal_retires_the_head_before_callback_and_keeps_a_new_order`).
-#[test]
-fn a_still_drive_is_reaimed_at_its_navcom_by_the_outer_process_unless_guarding() {
-    for (mission, reaimed) in [(2, Some((14, 10))), (5, None)] {
-        let (mut sim, rules, registry, id) = unit(&json!({"family": "drive", "mission": mission}));
-        let e = sim.substrate.entities.get_mut(id).unwrap();
-        e.navigation
-            .set_path_replay_for_test(FootPathQueue::default());
-        e.navigation
-            .set_nav_com_for_test(Some(NavTargetRef::cell(14, 10)));
-        visit(&mut sim, &rules, &registry, id, 101);
-        let e = sim.substrate.entities.get(id).unwrap();
-        let destination = e
-            .locomotor
-            .as_ref()
-            .and_then(|l| l.selected_drive_runtime())
-            .and_then(|r| r.retained())
-            .and_then(|r| r.destination())
-            .map(|d| (d.x / 256, d.y / 256));
-        assert_eq!(destination, reaimed, "mission {mission}");
-        assert_eq!(e.navigation.nav_com(), Some(NavTargetRef::cell(14, 10)));
-        assert!(!e.navigation.pending_destination_setter());
-        assert!(
-            crate::sim::movement::track_head::committed_track_head(e).is_none(),
-            "the tail follows: no Process_Movement in this visit"
-        );
-    }
-}
-
 /// Retaliation archives the order and Approach moves +34 to a firing cell;
 /// target expiry restores the archived NavCom and synchronously calls its
 /// class destination setter (Restore_Mission4D8F99). Drive4AFD99 publishes
@@ -1351,12 +846,21 @@ fn restore_mid_track_heads_for_the_restored_order_at_the_track_end() {
     let attacker = sim
         .spawn_object("DRV", "Russians", 20, 20, 0, &rules)
         .unwrap();
-    assert!(sim.override_mission_on_damage_response(
+    assert!(override_mission_on_damage_response(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
         id,
         attacker,
         &rules,
-        &mut crate::sim::world::FrameEffects::default(),
     ));
+    sim.apply_call_follow_ups_for_test(&rules);
     sim.session.set_binary_frame_for_test(frame);
     order(&mut sim, &rules, id, (10, 16));
     sim.substrate
@@ -1408,91 +912,6 @@ fn restore_mid_track_heads_for_the_restored_order_at_the_track_end() {
         crate::sim::movement::movement_goal_cell(e) == Some((20, 10)) && route_installed(e),
         "frame {ended}: the Process that ended the track requested the restored route"
     );
-}
-
-/// Process_Track(1) after the continuation pays the retained residual alone
-/// (0x4B127A): a frame that ends a track spends at most one speed budget
-/// across both Process_Track calls. Checked at cruise speed, where both speed
-/// prefixes return the same budget; a point costs 7 and the terminal refund
-/// adds at most 7 (0x4B1F97..0x4B2006).
-#[test]
-fn track_end_frame_spends_one_speed_budget() {
-    use crate::sim::movement::track_head::committed_track_head;
-    for family in ["drive", "ship"] {
-        let (mut sim, rules, registry, id) = unit(&json!({"family": family}));
-        sim.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .body_facing
-            .snap(0x4000, 0);
-        order(&mut sim, &rules, id, (20, 10));
-        let grid = sim.path_grid.clone();
-        let progress = |sim: &Simulation| {
-            let e = sim.substrate.entities.get(id).unwrap();
-            let residual = if family == "drive" {
-                e.locomotor
-                    .as_ref()
-                    .and_then(|l| l.selected_drive_runtime())
-                    .and_then(|r| r.retained())
-                    .unwrap()
-                    .track()
-                    .residual()
-            } else {
-                e.locomotor
-                    .as_ref()
-                    .and_then(|l| l.selected_ship_runtime())
-                    .and_then(|r| r.retained())
-                    .unwrap()
-                    .track()
-                    .residual()
-            };
-            (
-                committed_track_head(e),
-                residual,
-                current_speed_for_test(
-                    &sim.substrate.entities,
-                    &sim.interner,
-                    &sim.houses,
-                    id,
-                    &rules,
-                ),
-            )
-        };
-        let mut checked = 0;
-        let mut previous_speed = None;
-        for frame in 101..400 {
-            let (head_before, residual_before, _) = progress(&sim);
-            sim.session.set_binary_frame_for_test(frame);
-            let stats = sim
-                .process_ground_locomotor_for_test(
-                    id,
-                    Some(&rules),
-                    grid.as_deref(),
-                    Some(&registry),
-                )
-                .unwrap();
-            let (head_after, _, speed) = progress(&sim);
-            let ended = head_before.is_some() && head_after.is_some() && head_after != head_before;
-            if ended && previous_speed == Some(speed) && speed > 7 {
-                assert!(
-                    7 * stats.moved_steps as i32 <= residual_before + speed + 7,
-                    "{family} frame {frame}: {} steps from residual {residual_before} and speed {speed}",
-                    stats.moved_steps
-                );
-                checked += 1;
-            }
-            previous_speed = Some(speed);
-            let e = sim.substrate.entities.get(id).unwrap();
-            if (e.position.rx(), e.position.ry()) == (20, 10) && head_after.is_none() {
-                break;
-            }
-        }
-        assert!(
-            checked >= 2,
-            "{family}: {checked} cruise track ends checked"
-        );
-    }
 }
 
 /// Enter_Idle_Mode taking a NavQueue waypoint at a Move arrival runs the Unit

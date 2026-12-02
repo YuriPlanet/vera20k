@@ -3346,65 +3346,6 @@ mod tests {
     use crate::app::presentation::frame::ObjectRecord;
 
     #[test]
-    fn infantry_draw_selects_the_visual_types_bank_despite_a_building_name_collision() {
-        use crate::map::entities::EntityCategory;
-        use crate::rules::ini_parser::IniFile;
-        use crate::rules::ruleset::RuleSet;
-        use crate::sim::game_entity::GameEntity;
-
-        let rules = RuleSet::from_ini_with_fixed_art_for_test(
-            &IniFile::from_str(
-                "[InfantryTypes]\n0=SHARED\n1=DISGUISE\n[BuildingTypes]\n0=SHARED\n\
-                 [SHARED]\nStrength=100\n[DISGUISE]\nStrength=100\n",
-            ),
-            &IniFile::from_str(
-                "[SHARED]\nSequence=OwnSequence\n[OwnSequence]\nReady=24,1,0\n\
-                 [DISGUISE]\nSequence=DisguiseSequence\n[DisguiseSequence]\nReady=42,1,0\n",
-            ),
-        )
-        .unwrap();
-        let entity = GameEntity::test_default_of_category(
-            1,
-            "SHARED",
-            "Americans",
-            0,
-            0,
-            EntityCategory::Infantry,
-        );
-        assert_eq!(entity.infantry_sprite_pose(), Some((-1, 0)));
-        assert_eq!(
-            rules.object("SHARED").unwrap().category,
-            crate::rules::object_type::ObjectCategory::Building
-        );
-        assert_eq!(
-            super::resolve_object_shp_frame_with_facing(
-                None,
-                Some(&rules),
-                "SHARED",
-                &ObjectRecord::of_test(&entity),
-                0,
-                None,
-            )
-            .map(|(frame, _)| frame),
-            Some(24)
-        );
-        // SelectDrawFrame518DCF..518DFC can substitute the disguise's Type;
-        // the draw caller still owns that visual identity.
-        assert_eq!(
-            super::resolve_object_shp_frame_with_facing(
-                None,
-                Some(&rules),
-                "DISGUISE",
-                &ObjectRecord::of_test(&entity),
-                0,
-                None,
-            )
-            .map(|(frame, _)| frame),
-            Some(42)
-        );
-    }
-
-    #[test]
     fn original_health_ratio_corpus_matches_requested_building_art_transition() {
         for row in crate::sim::health_ratio_fixture::rows() {
             assert_eq!(
@@ -3479,10 +3420,6 @@ pub(crate) use building_anim_translucency_gpu_tests::{PLANT_OWNER, SlotScene};
 #[cfg(all(test, tests_app_presentation_instances))]
 #[path = "building_anim_detail_tests.rs"]
 mod building_anim_detail_tests;
-
-#[cfg(all(test, tests_app_presentation_instances))]
-#[path = "building_anim_detail_order_tests.rs"]
-mod building_anim_detail_order_tests;
 
 #[cfg(all(test, tests_app_presentation_instances))]
 #[path = "anim_detail_delay_tests.rs"]

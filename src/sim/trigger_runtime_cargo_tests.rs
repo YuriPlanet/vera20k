@@ -239,7 +239,8 @@ fn live_house_trigger_enables_train_cargo_before_fatal_receiver_and_pickup() {
         .unwrap();
     let cell = (slot.cell_x as u16, slot.cell_y as u16);
     assert_eq!(
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_ref()
             .unwrap()
             .cell(cell.0, cell.1)
@@ -264,7 +265,8 @@ fn live_house_trigger_enables_train_cargo_before_fatal_receiver_and_pickup() {
     // retain the already-established crate owner and its timer semantics.
     assert_eq!(crate_count(&sim), 1);
     assert!(
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_ref()
             .unwrap()
             .cell(cell.0, cell.1)

@@ -65,7 +65,7 @@ impl Simulation {
                 }
             });
             let dummy = pointer
-                .zip(self.resolved_terrain.as_ref())
+                .zip(self.map.resolved_terrain.as_ref())
                 .and_then(|(pointer, terrain)| pointer.cell_identity(terrain))
                 == Some(crate::map::cell_index::NativeCellIdentity::Dummy);
             if dummy {

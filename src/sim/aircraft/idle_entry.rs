@@ -396,13 +396,13 @@ fn enter_idle_mode_with(
     let landed = entity_display_layer(
         &sim.substrate.entities,
         &sim.interner,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         id,
         rules,
     ) == Some(DisplayLayer::GROUND)
         || crate::sim::movement::air_movement::current_fly_height(
             entity,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         ) <= landing
         || object.missile_spawn;
     let facts = IdleFacts {
@@ -563,7 +563,7 @@ impl IdleHost for WorldIdle<'_> {
     fn in_air(&mut self) -> bool {
         crate::sim::movement::air_movement::is_high_flying(
             self.entity(),
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
             Some((self.rules, &self.sim.interner)),
         )
     }
@@ -590,8 +590,8 @@ impl IdleHost for WorldIdle<'_> {
             &self.sim.house_alliances,
             &mut self.sim.lifecycle_test_events,
             &self.sim.houses,
-            self.sim.zone_grid.as_ref(),
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.zone_grid.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
             &self.sim.ares_tunnels,
             self.id,
             self.rules,
@@ -606,7 +606,7 @@ impl IdleHost for WorldIdle<'_> {
             &self.sim.houses,
             &self.sim.ares_tunnels,
             &self.sim.terrain_objects,
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
             self.sim.session.binary_frame(),
             &mut self.sim.lifecycle_test_events,
             self.id,
@@ -631,10 +631,10 @@ impl IdleHost for WorldIdle<'_> {
             &self.sim.interner,
             &self.sim.terrain_objects,
             &self.sim.houses,
-            self.sim.zone_grid.as_ref(),
-            self.sim.path_grid.as_deref(),
-            self.sim.resolved_terrain.as_ref(),
-            self.sim.overlay_grid.as_ref(),
+            self.sim.map.zone_grid.as_ref(),
+            self.sim.map.path_grid.as_deref(),
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.map.overlay_grid.as_ref(),
             self.sim.session.binary_frame(),
             self.id,
             self.rules,
@@ -665,7 +665,7 @@ impl IdleHost for WorldIdle<'_> {
             &self.sim.substrate.entities,
             &self.sim.interner,
             &self.sim.houses,
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
             self.sim.session.binary_frame(),
             self.id,
             self.rules,

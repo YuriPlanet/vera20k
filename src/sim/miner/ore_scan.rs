@@ -39,8 +39,10 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
+use crate::sim::world::WorldMap;
 use crate::sim::world::foot_can_enter;
 use crate::sim::world::gated::DebugTools;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 
 /// A `[General]` harvester value one of Ares' `Hooks.Harvester.cpp` hooks
 /// replaces with a TechnoTypeExt `Harvester.*` key of the type it names
@@ -153,13 +155,50 @@ pub(crate) fn search_for_tiberium_and_move(
         return Ok(false);
     }
     let own = (entity.position.rx(), entity.position.ry());
-    let Some(cell) = scan_for_tiberium(sim, rules, overlay_registry, id, range)? else {
+    let native = scan_for_tiberium(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.object_placement_scope,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        &sim.map,
+        &sim.ares_firestorm,
+        rules,
+        overlay_registry,
+        id,
+        range,
+    )?;
+    // Wasm module `HarvestCell` on the scan's answer (`ext_modules::control`).
+    let Some(cell) = sim.module_harvest_cell(rules, id, native) else {
         return Ok(false);
     };
     if cell == own {
         return Ok(true);
     }
-    super::miner_system::assign_miner_cell_destination(sim, rules, id, cell, frame_effects);
+    super::miner_system::assign_miner_cell_destination(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
+        rules,
+        id,
+        cell,
+    );
+    sim.apply_call_follow_ups(rules, frame_effects);
     Ok(false)
 }
 
@@ -168,23 +207,40 @@ pub(crate) fn search_for_tiberium_and_move(
 /// Building ([`techno_scan_for_tiberium`]). Its third argument (0 for
 /// `SlaveMinerShortScan`, 1 for `SlaveMinerLongScan` at `0x006B006B` and
 /// `0x006B00BB`) is read by neither body. `None` is the `(0,0)` no-cell
-/// answer.
+/// answer. A Wasm module deciding `HarvestCell` has the last word on it: each
+/// caller holding the world asks right after the scan
+/// ([`Simulation::module_harvest_cell`]).
 pub(crate) fn scan_for_tiberium(
-    sim: &mut Simulation,
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_firestorm: &FirestormHouses,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
     id: u64,
     range: i32,
 ) -> Result<Option<(u16, u16)>, TiberiumImageError> {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some(entity) = entities.get(id) else {
         return Ok(None);
     };
     let native = if entity.category() == crate::map::entities::EntityCategory::Structure {
         techno_scan_for_tiberium(
-            &sim.substrate.entities,
-            &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            entities,
+            terrain_objects,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
             rules,
             overlay_registry,
             id,
@@ -192,32 +248,31 @@ pub(crate) fn scan_for_tiberium(
         )?
     } else {
         foot_scan_for_tiberium(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            sim.object_placement_scope_depth(),
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.fog,
-            &sim.house_alliances,
-            &sim.team_script_vm,
-            &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
-            &sim.ares_firestorm,
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope.depth(),
+            occupancy,
+            raw_occupation,
+            entities,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            fog,
+            alliances,
+            teams,
+            houses,
+            map.zone_grid.as_ref(),
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            ares_firestorm,
             rules,
             overlay_registry,
             id,
             range,
         )?
     };
-    // Wasm module `HarvestCell` on the scan's answer (`ext_modules::control`).
-    Ok(sim.module_harvest_cell(rules, id, native))
+    Ok(native)
 }
 
 /// `FootClass::Scan_For_Tiberium @ 0x004DD0A0`: the mover's own cell when
@@ -614,8 +669,8 @@ mod tests {
             let input = &row["input"];
             let terrain = native::terrain(input);
             let mut sim = Simulation::new();
-            *sim.zone_grid = Some(native::zones(&terrain, row).into());
-            *sim.resolved_terrain = Some(terrain);
+            *sim.map.zone_grid = Some(native::zones(&terrain, row).into());
+            *sim.map.resolved_terrain = Some(terrain);
             sim.substrate
                 .entities
                 .insert(native::candidate(input, 1, "MINER"));
@@ -623,7 +678,7 @@ mod tests {
             let reach = harvest_reach(
                 &sim.substrate.entities,
                 &sim.interner,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &rules,
                 1,
             )
@@ -638,7 +693,7 @@ mod tests {
                 row["output"]["source_on_bridge"].as_bool().unwrap(),
                 "{input}: layer"
             );
-            let terrain = sim.resolved_terrain.as_ref().unwrap();
+            let terrain = sim.map.resolved_terrain.as_ref().unwrap();
             native::assert_dummy(
                 terrain,
                 &row["output"]["dummy_at_reach"],
@@ -647,6 +702,7 @@ mod tests {
             let cells = NativeCellQuery::canonical(terrain);
             let target = &row["clicked_cell"];
             let answer = sim
+                .map
                 .zone_grid
                 .as_ref()
                 .unwrap()

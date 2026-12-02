@@ -156,7 +156,7 @@ impl App {
         Self::replace_saved_game_browser(state, browser);
     }
 
-    fn close_saved_game_browser(state: &mut AppState) {
+    pub(super) fn close_saved_game_browser(state: &mut AppState) {
         if let Some(source) = Self::saved_game_browser_slot(
             &mut state.frontend,
             &mut state.match_state.match_presentation,

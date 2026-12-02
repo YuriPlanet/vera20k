@@ -1365,7 +1365,7 @@ pub(crate) fn exit_building(
             &sim.substrate,
             &sim.session,
             &mut sim.houses,
-            sim.overlay_grid.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             rules,
             owner,
             index,
@@ -1385,10 +1385,10 @@ pub(crate) fn exit_building(
         &sim.session,
         &sim.debug_tools,
         &mut sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         rules,
         owner,
         ty,
@@ -1404,7 +1404,7 @@ pub(crate) fn exit_building(
         &sim.terrain_objects,
         &sim.house_alliances,
         &sim.houses,
-        sim.overlay_grid.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         rules,
         ty,
         site,
@@ -1569,8 +1569,8 @@ fn place_building(
         &sim.session,
         &sim.debug_tools,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         rules,
         registry,
         ty,
@@ -1618,7 +1618,7 @@ fn place_building(
         crate::sim::production::autofill_walls(sim, rules, registry, ty, (rx, ry), owner, effects);
         return true;
     }
-    let z = terrain_cell_level(sim.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
+    let z = terrain_cell_level(sim.map.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
     if sim
         .reveal_constructed_object_at_height(
             product,

@@ -112,7 +112,7 @@ Einstellungen in `VERA.INI`. Die VERA-spezifischen Optionen stehen im Abschnitt 
 Lobby-Einstellungen, Mods und Karten können die Regeln einer Partie ändern. Mods und Karten können
 über ihre INI-Dateien unterstützte Funktionen von [Ares](docs/ares.md), [Phobos](docs/phobos.md) und [Kratos](docs/kratos.md)
 aktivieren. Eine Mod kann Ares auch aktivieren, indem sie `ares.mix` mitliefert. Einige
-Phobos-Funktionen erfordern weiterhin eine mit `--features phobos` kompilierte Spielversion.
+Phobos-Funktionen sind noch nicht im Spiel, weil sie erst noch portiert werden.
 
 Wie du deine eigene Mod erstellst, zeigt die [Modding-Anleitung](docs/modding.md).
 

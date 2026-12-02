@@ -67,12 +67,16 @@
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::building_power::ares_update_factory_queues;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::{DescendingIds, EntityStore};
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
-use crate::sim::movement::foot_stop_driver;
+use crate::sim::mission::retask::reset_orders_to_guard;
 use crate::sim::movement::ground_pose::object_location;
 use crate::sim::movement::locomotion::power::locomotor_power_off;
 use crate::sim::movement::locomotor::MovementLayer;
@@ -82,17 +86,26 @@ use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::powered_by::ares_is_powered;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vehicle_theft::ares_is_operated;
+use crate::sim::vision::FogState;
+use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
+use crate::sim::world::construct_spotlight;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::object_deselect;
 use crate::sim::world::techno_select;
@@ -183,7 +196,38 @@ impl Simulation {
             .building_powered_center
             .counted = operational;
         if operational {
-            self.house_gained_powered_center(owner, powers_unit, rules, effects);
+            let reactivated = house_gained_powered_center(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.object_placement_scope,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &mut self.houses,
+                &self.map,
+                &self.ares_firestorm,
+                &self.ares_tunnels,
+                &self.trigger_runtime,
+                owner,
+                powers_unit,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, effects);
+            // RobotTanksBackOnline's line, after the last Reactivate.
+            if reactivated {
+                self.sound_events.emit(SimSoundEvent::HouseEva {
+                    owner,
+                    event: EVA_ROBOT_TANKS_BACK_ONLINE,
+                });
+            }
         } else {
             self.house_lost_powered_center(owner, Some(powers_unit), rules, effects);
         }
@@ -219,36 +263,80 @@ impl Simulation {
             .counted = false;
         self.house_lost_powered_center(owner, unit_type, rules, effects);
     }
+}
 
-    /// `HouseClass::RobotTanksBackOnline @ 0x0050E010`: the first powered
-    /// center Reactivates the house's `unit_type` objects.
-    fn house_gained_powered_center(
-        &mut self,
-        owner: InternedId,
-        unit_type: &str,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(house) = self.houses.get_mut(&owner) else {
-            return;
-        };
-        if house.gain_powered_center() != 1 {
-            return;
-        }
-        let mut units = PoweredUnits::new(owner, unit_type);
-        let mut matched = false;
-        while let Some(id) = units.next(&self.substrate.entities, &self.interner) {
-            self.techno_reactivate(id, rules, effects);
-            matched = true;
-        }
-        if matched {
-            self.sound_events.emit(SimSoundEvent::HouseEva {
-                owner,
-                event: EVA_ROBOT_TANKS_BACK_ONLINE,
-            });
-        }
+/// `HouseClass::RobotTanksBackOnline @ 0x0050E010`: the first powered
+/// center Reactivates the house's `unit_type` objects. Whether one matched,
+/// for its caller to play the EVA line once their notes have applied.
+///
+/// Sim-scale deviation (notes wait for the world caller): every object's
+/// vetoes and ResetOrdersToGuard run before the first object's notes and
+/// its [`CallFollowUp::ReactivateTail`] apply; the vetoes read the
+/// object, its passengers, its PoweredBy scan and the house's centers, and
+/// each object's notes act on that object, so the next Reactivate reads
+/// only its own. The EVA line still follows them all.
+fn house_gained_powered_center(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &mut Houses,
+    map: &WorldMap,
+    ares_firestorm: &FirestormHouses,
+    ares_tunnels: &AresTunnels,
+    triggers: &TriggerRuntime,
+    owner: InternedId,
+    unit_type: &str,
+    rules: &RuleSet,
+) -> bool {
+    let Some(house) = houses.get_mut(&owner) else {
+        return false;
+    };
+    if house.gain_powered_center() != 1 {
+        return false;
     }
+    let mut units = PoweredUnits::new(owner, unit_type);
+    let mut matched = false;
+    while let Some(id) = units.next(&substrate.entities, &*interner) {
+        techno_reactivate(
+            playfield_bounds,
+            playfield_size_height,
+            substrate,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            object_placement_scope,
+            rng,
+            fog,
+            alliances,
+            lifecycle_test_events,
+            sounds,
+            teams,
+            &*houses,
+            map,
+            ares_firestorm,
+            ares_tunnels,
+            triggers,
+            id,
+            rules,
+        );
+        matched = true;
+    }
+    matched
+}
 
+impl Simulation {
     /// `HouseClass::LostPoweredCenter @ 0x0050E0E0`: losing the last
     /// powered center Deactivates the house's `unit_type` objects.
     fn house_lost_powered_center(
@@ -369,7 +457,29 @@ impl Simulation {
         }
         let foot = entity.category().is_foot();
         let was_offline = entity.deactivated.is_offline();
-        self.reset_orders_to_guard(id, rules, effects);
+        reset_orders_to_guard(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            &self.map,
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            id,
+            rules,
+        );
         self.apply_call_follow_ups(rules, effects);
         object_deselect(
             &mut self.substrate.entities,
@@ -389,10 +499,10 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &self.team_script_vm,
                 &self.houses,
-                self.zone_grid.as_ref(),
-                self.path_grid.as_deref(),
-                &self.resolved_terrain,
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                self.map.path_grid.as_deref(),
+                &self.map.resolved_terrain,
+                self.map.overlay_grid.as_ref(),
                 id,
                 rules,
             );
@@ -549,155 +659,222 @@ pub(crate) fn update_ares_operator_operability(
     }
 }
 
+/// Ares TechnoClass_Update1004B320's Deactivated Unit block, after the
+/// operator update: a Unit with a NavCom, held by no Magnetron (+2B0),
+/// whose locomotor still moves (ILocomotion+10) drops the destination
+/// (vt+0x480(0, 1)) and stops its driver (vt+0x500), both left as notes
+/// in that order.
+pub(crate) fn stop_ares_deactivated_unit_driving(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    if !entity.deactivated.is_offline()
+        || entity.category() != EntityCategory::Unit
+        || entity.navigation.nav_com().is_none()
+        || entity.lift.source().is_some()
+        || crate::sim::movement::motion_query::is_moving(entity) != Some(true)
+    {
+        return;
+    }
+    if let Err(cause) = crate::sim::mission::authority::leave_destination_represented(
+        entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        id,
+        None,
+        rules,
+        false,
+    ) {
+        log::warn!("Deactivated unit {id} destination: {cause}");
+    }
+    call_follow_ups.push(crate::sim::world::CallFollowUp::StopDriver { id });
+}
+
+/// `TechnoClass::Reactivate @ 0x0070FBE0`: ResetOrdersToGuard
+/// (vt+0x3D0), a Foot's ILocomotion Power_On (the base `0x0055A8F0` in
+/// every family), its type's `ActivateSound=` where it stands if it was
+/// offline (`0x0070FC18..0x0070FC68`), and the latch cleared
+/// (`0x0070FC6D`, `0x0070FC7A`).
+///
+/// Ares replaces the body (`1004CCB0`, hook `0x70FBE0`, resuming at the
+/// return `0x70FC85`): its vetoes below, then the same steps, no sound
+/// under the IKnowWhatImDoing mutex, and on the transition the light
+/// and a Building's factory queue refresh (`10013250`).
+///
+/// This runs the vetoes and ResetOrdersToGuard, and leaves the rest
+/// (`0x0070FC00..0x0070FC7A`, Ares's light and queues) as a
+/// [`CallFollowUp::ReactivateTail`] behind the notes ResetOrdersToGuard
+/// leaves (the null destination setter's, then the Target clear), so they
+/// apply first, as gamemd makes them before Power_On: Fly's Move_To
+/// refuses the re-target while its owner is unpowered (`0x004CCD35`).
+pub(crate) fn techno_reactivate(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_firestorm: &FirestormHouses,
+    ares_tunnels: &AresTunnels,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    // Installed Ares Activate1004CCB0 replaces70FBE0 and vetoes before
+    // ResetOrders/Power_On/sound. Keep this admission in the shared owner:
+    // House50E010's power-center recovery also calls this function.
+    if rules.ares_form() {
+        // vt+0x37C: Techno70EFD0 tests signed +504 > 0, Unit746C90 also
+        // a running DeathFrames= counter.
+        if entity.is_under_emp() {
+            return;
+        }
+        //100454F0: a PoweredUnit= center or the PoweredBy source.
+        if !ares_is_powered(&substrate.entities, &*interner, houses, id, rules) {
+            return;
+        }
+        // Activate1004CCE2..1004CCF4 applies this after power admission.
+        if !ares_is_operated(&substrate.entities, &*interner, id, rules) {
+            return;
+        }
+    }
+    let was_offline = entity.deactivated.is_offline();
+    reset_orders_to_guard(
+        playfield_bounds,
+        playfield_size_height,
+        &mut *substrate,
+        &mut *interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        object_placement_scope,
+        &mut *rng,
+        fog,
+        alliances,
+        &mut *lifecycle_test_events,
+        &mut *sounds,
+        teams,
+        houses,
+        map,
+        ares_firestorm,
+        ares_tunnels,
+        triggers,
+        id,
+        rules,
+    );
+    // The mutex as it stands for this call, which the tail reads.
+    substrate
+        .call_follow_ups
+        .push(CallFollowUp::ReactivateTail {
+            id,
+            was_offline,
+            placement_depth: object_placement_scope.depth(),
+        });
+}
+
+/// The rest of [`techno_reactivate`] after ResetOrdersToGuard
+/// ([`CallFollowUp::ReactivateTail`]): a Foot's Power_On, the
+/// `ActivateSound=` and the latch (`0x0070FC00..0x0070FC7A`), then, with
+/// Ares on the transition, the light and the factory queues. The
+/// IKnowWhatImDoing mutex is `placement_depth`, read when Reactivate began.
+pub(crate) fn techno_reactivate_tail(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    session: &ScenarioSession,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    map: &WorldMap,
+    id: u64,
+    was_offline: bool,
+    placement_depth: u32,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get_mut(id) else {
+        return;
+    };
+    if entity.category().is_foot()
+        && let Some(locomotor) = entity.locomotor.as_mut()
+    {
+        locomotor.power_on();
+    }
+    let quiet = ares_activation_sound_mutex(placement_depth, rules);
+    Simulation::latch_deactivated(
+        interner,
+        &mut *substrate,
+        &mut *sounds,
+        id,
+        false,
+        quiet,
+        rules,
+    );
+    if rules.ares_form() && was_offline {
+        // Ares Activate1004CD1E..1004CD85 recreates the light after
+        // clearing Deactivated, through the same construction owner.
+        construct_spotlight(
+            &mut *substrate,
+            interner,
+            terrain_objects,
+            placement_depth,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            projectiles,
+            waves,
+            map.resolved_terrain.as_ref(),
+            &map.shared_cell_dummy,
+            map.smudge_grid.as_ref(),
+            session.binary_frame(),
+            id,
+            rules,
+        );
+        // Then a Building's factory queues (`10013250`): a factory back
+        // online resumes a system hold.
+        ares_update_factory_queues(
+            &substrate.entities,
+            &mut substrate.call_follow_ups,
+            interner,
+            id,
+            rules,
+        );
+    }
+}
+
 impl Simulation {
-    /// Ares TechnoClass_Update1004B320's Deactivated Unit block, after the
-    /// operator update: a Unit with a NavCom, held by no Magnetron (+2B0),
-    /// whose locomotor still moves (ILocomotion+10) drops the destination
-    /// (vt+0x480(0, 1)) and stops its driver (vt+0x500).
-    pub(crate) fn stop_ares_deactivated_unit_driving(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if !entity.deactivated.is_offline()
-            || entity.category() != EntityCategory::Unit
-            || entity.navigation.nav_com().is_none()
-            || entity.lift.source().is_some()
-            || crate::sim::movement::motion_query::is_moving(entity) != Some(true)
-        {
-            return;
-        }
-        if let Err(cause) = self.assign_destination_represented(id, None, rules, effects) {
-            log::warn!("Deactivated unit {id} destination: {cause}");
-        }
-        let answer = foot_stop_driver(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &self.team_script_vm,
-            &self.houses,
-            self.zone_grid.as_ref(),
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            &self.trigger_runtime,
-            id,
-            rules,
-        );
-        if let Err(cause) = answer {
-            log::warn!("Deactivated unit {id} driver: {cause}");
-        }
-    }
-
-    /// `TechnoClass::Reactivate @ 0x0070FBE0`: ResetOrdersToGuard
-    /// (vt+0x3D0), a Foot's ILocomotion Power_On (the base `0x0055A8F0` in
-    /// every family), its type's `ActivateSound=` where it stands if it was
-    /// offline (`0x0070FC18..0x0070FC68`), and the latch cleared
-    /// (`0x0070FC6D`, `0x0070FC7A`).
-    ///
-    /// Ares replaces the body (`1004CCB0`, hook `0x70FBE0`, resuming at the
-    /// return `0x70FC85`): its vetoes below, then the same steps, no sound
-    /// under the IKnowWhatImDoing mutex, and on the transition the light
-    /// and a Building's factory queue refresh (`10013250`).
-    pub(crate) fn techno_reactivate(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let ares = rules.ares_form();
-        let Some(foot) = self
-            .substrate
-            .entities
-            .get(id)
-            .map(|entity| entity.category().is_foot())
-        else {
-            return;
-        };
-        // Installed Ares Activate1004CCB0 replaces70FBE0 and vetoes before
-        // ResetOrders/Power_On/sound. Keep this admission in the shared owner:
-        // House50E010's power-center recovery also calls this function.
-        if ares {
-            let entity = self.substrate.entities.get(id).expect("same receiver");
-            // vt+0x37C: Techno70EFD0 tests signed +504 > 0, Unit746C90 also
-            // a running DeathFrames= counter.
-            if entity.is_under_emp() {
-                return;
-            }
-            //100454F0: a PoweredUnit= center or the PoweredBy source.
-            if !ares_is_powered(
-                &self.substrate.entities,
-                &self.interner,
-                &self.houses,
-                id,
-                rules,
-            ) {
-                return;
-            }
-            // Activate1004CCE2..1004CCF4 applies this after power admission.
-            if !ares_is_operated(&self.substrate.entities, &self.interner, id, rules) {
-                return;
-            }
-        }
-        let was_offline = self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.deactivated.is_offline());
-        self.reset_orders_to_guard(id, rules, effects);
-        self.apply_call_follow_ups(rules, effects);
-        if foot
-            && let Some(locomotor) = self
-                .substrate
-                .entities
-                .get_mut(id)
-                .and_then(|entity| entity.locomotor.as_mut())
-        {
-            locomotor.power_on();
-        }
-        let quiet = ares_activation_sound_mutex(self.object_placement_scope_depth(), rules);
-        Self::latch_deactivated(
-            &self.interner,
-            &mut self.substrate,
-            &mut self.sound_events,
-            id,
-            false,
-            quiet,
-            rules,
-        );
-        if ares && was_offline {
-            // Ares Activate1004CD1E..1004CD85 recreates the light after
-            // clearing Deactivated, through the same construction owner.
-            self.construct_spotlight(id, rules);
-            // Then a Building's factory queues (`10013250`): a factory back
-            // online resumes a system hold.
-            ares_update_factory_queues(
-                &self.substrate.entities,
-                &mut self.substrate.call_follow_ups,
-                &self.interner,
-                id,
-                rules,
-            );
-            self.apply_call_follow_ups(rules, effects);
-        }
-    }
-
     /// The two bodies' tails: the type's sound for a change of state, at the
     /// object's Location, unless `quiet` (the Ares mutex), then the latch.
     /// `TechnoClass::Deactivate @ 0x0070FC90` (`0x0070FD0E..0x0070FD62`) and
@@ -848,6 +1025,67 @@ pub(crate) fn deactivated_unit_sparks(
         None,
         rules,
     );
+}
+
+impl Simulation {
+    /// The applier's call of [`techno_reactivate`]
+    /// ([`CallFollowUp::Reactivate`](crate::sim::world::CallFollowUp::Reactivate)),
+    /// out of line: its owners would widen the applier's frame, which the
+    /// 2 MB Tag chain test bounds in unoptimized builds.
+    #[inline(never)]
+    pub(crate) fn techno_reactivate(&mut self, id: u64, rules: &RuleSet) {
+        techno_reactivate(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            &self.map,
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            id,
+            rules,
+        );
+    }
+
+    /// The applier's call of [`techno_reactivate_tail`]
+    /// ([`CallFollowUp::ReactivateTail`]), out of line for the same frame.
+    #[inline(never)]
+    pub(crate) fn techno_reactivate_tail(
+        &mut self,
+        id: u64,
+        was_offline: bool,
+        placement_depth: u32,
+        rules: &RuleSet,
+    ) {
+        techno_reactivate_tail(
+            &mut self.substrate,
+            &self.interner,
+            &mut self.terrain_objects,
+            &self.session,
+            &mut self.native_unique_ids,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &self.map,
+            id,
+            was_offline,
+            placement_depth,
+            rules,
+        );
+    }
 }
 
 #[cfg(all(test, tests_sim_p_s))]

@@ -50,6 +50,8 @@ pub(crate) use live_service::{
     local_choices_agreed, online_cleanup_pending, online_match_id, relay_pass_lapsed,
 };
 pub(crate) use login::{account_form_layout, login_layout, status_key as login_status_key};
+/// Android: BACK on the lobby's Create Game or password box.
+pub(crate) use lobby::cancel_popup;
 pub(crate) use service::{
     NET_STATUS_LOST, SERVER_STATUS_READY, WolApiStatus, WolHighScoreRecord, WolLadderRecord,
     WolLoginAccepted, WolMatch, WolProvider, WolServer, WolServerList, WolServiceEvent,
@@ -1070,6 +1072,94 @@ impl App {
                 WolPage::Buddy(dialog) => dialog.ui.add.is_none(),
                 _ => true,
             }
+    }
+
+    /// Android: BACK on the WOL lobby and its pages, which is the page's own
+    /// Back: a popup cancels first, the Options and Quick Match pages close as
+    /// their backs do, the chat view returns to the games, and the games leave
+    /// to the welcome page.
+    pub(crate) fn back_pressed(state: &mut AppState) -> bool {
+        if cancel_popup(state) {
+            Self::clear_back_help(state);
+            return true;
+        }
+        let page = match state.frontend.wol.as_ref().map(|visit| &visit.page) {
+            Some(WolPage::Options(_)) => 1,
+            Some(WolPage::QuickMatch(_)) => 2,
+            Some(WolPage::Message { .. }) => 4,
+            Some(WolPage::Lobby) => 3,
+            _ => return false,
+        };
+        match page {
+            // The Options page's Cancel: it slides out and the lobby comes back.
+            1 => {
+                use crate::app::frontend::shell_transition::ShellSlideKind;
+                let step = crate::app::shell_main_menu::ClientStep::Leave(
+                    ShellSlideKind::WolOptions,
+                    Box::new(|state: &mut AppState| {
+                        options::commit_close(
+                            &mut state.frontend,
+                            state.platform.game_config.as_ref(),
+                            &mut state.persistence.options_profile,
+                            &mut state.audio,
+                            None,
+                        )
+                    }),
+                );
+                App::apply_step(state, step);
+            }
+            // Quick Match's Cancel: its runner leaves the search.
+            2 => {
+                let step = quick_match::cancel(
+                    &mut state.frontend,
+                    state.platform.game_config.as_ref(),
+                    &state.match_state,
+                    &state.process_assets,
+                    &state.renderer,
+                    &state.persistence.options_profile,
+                );
+                if let Some(step) = step {
+                    App::apply_step(state, step);
+                }
+            }
+            // A message box (a failed connect, a lost connection) answers its
+            // OK: its `then` decides where the flow lands.
+            4 => {
+                service::box_command(state, 0);
+            }
+            // The lobby's Back button: the chat view returns to the games, and
+            // the games leave to the welcome page.
+            _ => {
+                let Some(action) = state
+                    .frontend
+                    .wol
+                    .as_mut()
+                    .and_then(|visit| visit.lobby_mut())
+                    .and_then(|lobby| lobby.ui.activate(crate::ui::wol_lobby::BACK))
+                else {
+                    return false;
+                };
+                let step = lobby::dispatch(state, action);
+                if let Some(step) = step {
+                    App::apply_step(state, step);
+                }
+            }
+        }
+        // BACK is not a hover: the opener's help must not stay on the status line.
+        Self::clear_back_help(state);
+        true
+    }
+
+    /// The pointer still reads as over the control BACK came from; move it off
+    /// so the status line's next paint is empty.
+    fn clear_back_help(state: &mut AppState) {
+        if let Some(visit) = state.frontend.wol.as_mut()
+            && let Some(lobby) = visit.lobby_mut()
+        {
+            let _ = lobby.ui.pointer(-1, -1, None);
+        }
+        state.frontend.shell_status_line.reset();
+        state.platform.window.request_redraw();
     }
 
     /// Keys while a WOL page shows. `0x10E` ignores IDOK/IDCANCEL

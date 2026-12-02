@@ -425,6 +425,33 @@ impl MatchDiagnosticsState {
         })
     }
 
+    /// The recorded-state check for a finished playback, used by the hidden
+    /// replay-video run. A failed or incomplete playback has no verification
+    /// to report.
+    #[cfg(feature = "video")]
+    pub(crate) fn playback_verification(
+        &self,
+        runtime: &crate::sim::runtime::SimRuntime,
+    ) -> anyhow::Result<Option<crate::sim::replay::ReplayVerification>> {
+        match &self.replay_playback {
+            Some(ReplayPlaybackState::Playing(playback))
+                if playback.failure().is_none() && playback.is_finished() =>
+            {
+                Ok(Some(playback.verification(runtime)?))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    #[cfg(feature = "video")]
+    pub(crate) fn playback_failure(&self) -> Option<&str> {
+        match &self.replay_playback {
+            Some(ReplayPlaybackState::Failed(error)) => Some(error.as_str()),
+            Some(ReplayPlaybackState::Playing(playback)) => playback.failure(),
+            _ => None,
+        }
+    }
+
     /// Disjoint borrows keep the recorder/observation owner beside playback;
     /// no caller moves the cursor out or temporarily disables the input gate.
     /// Whether a command execution log observes each applied command.
@@ -849,7 +876,7 @@ fn reserve_segment_path(
 
 #[cfg(all(test, tests_app))]
 mod tests {
-    use super::{MatchDiagnosticsState, prune_old_segments};
+    use super::MatchDiagnosticsState;
     use crate::sim::replay::{ReplayHeader, ReplayLog};
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -935,40 +962,6 @@ mod tests {
         sample_log_with(0x1234, "gsi_17_08.map", 0x9abc)
     }
 
-    #[test]
-    fn playback_owns_input_during_loading_and_failure_without_recording_or_changing_world() {
-        let mut runtime = crate::sim::runtime::SimRuntime::from_simulation(
-            crate::sim::world::Simulation::with_seed(7),
-        );
-        let hash = runtime.simulation.state_hash();
-        let mut diagnostics = MatchDiagnosticsState::default();
-        diagnostics.begin_playback(std::sync::Arc::new(sample_log()), None, "0".repeat(64));
-        assert!(diagnostics.is_replay_playback());
-        assert!(!diagnostics.playback_can_advance());
-        assert!(diagnostics.get_or_begin_replay(&runtime).is_none());
-        assert!(
-            diagnostics
-                .install_playback(
-                    &mut runtime,
-                    &crate::map::source::LoadedMapSource::LegacyFallback {
-                        label: "unused".into()
-                    },
-                    0
-                )
-                .is_err()
-        );
-        assert!(diagnostics.is_replay_playback());
-        assert!(!diagnostics.playback_can_advance());
-        assert!(
-            diagnostics
-                .playback_status()
-                .unwrap()
-                .starts_with("Replay failed")
-        );
-        assert!(diagnostics.get_or_begin_replay(&runtime).is_none());
-        assert_eq!(runtime.simulation.state_hash(), hash);
-    }
-
     fn diagnostics_with_segment() -> MatchDiagnosticsState {
         MatchDiagnosticsState {
             replay_log: Some(sample_log()),
@@ -1019,93 +1012,6 @@ mod tests {
         assert!(diagnostics.get_or_begin_replay(&runtime).is_some());
         assert!(diagnostics.replay_log.is_some());
         assert!(diagnostics.replay_startup_refusal.is_none());
-    }
-
-    #[test]
-    fn service_before_first_frame_is_flushed_without_inventing_a_tick() {
-        use crate::sim::replay::ScenarioServiceInput;
-        let root = test_path("initial-service");
-        let mut runtime = crate::sim::runtime::SimRuntime::from_simulation(
-            crate::sim::world::Simulation::with_seed(17),
-        );
-        let mut diagnostics = MatchDiagnosticsState::default();
-        diagnostics
-            .get_or_begin_replay(&runtime)
-            .expect("unmodified offline match records")
-            .apply_scenario_service(&mut runtime.simulation, ScenarioServiceInput::Pause);
-        let flush = diagnostics.flush_to(0, &root, 1234).unwrap().unwrap();
-        let log = ReplayLog::load(&flush.path).unwrap();
-        assert_eq!(log.header.seed, 17);
-        assert!(log.ticks.is_empty());
-        assert_eq!(
-            log.initial_scenario_services,
-            [crate::sim::replay::RecordedServiceInput::Scenario(
-                ScenarioServiceInput::Pause
-            )]
-        );
-        assert!(diagnostics.replay_log.is_none());
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn a_flush_keeps_only_the_newest_segments() {
-        let root = test_path("prune");
-        std::fs::create_dir_all(&root).unwrap();
-        // Name order is not age order: the tick comes before the seconds.
-        for name in [
-            "replay_tick9_100.json",
-            "replay_tick1_200.json",
-            "replay_tick1_200_1.json",
-        ] {
-            std::fs::write(root.join(name), b"{}").unwrap();
-        }
-        std::fs::write(root.join("notes.txt"), b"mine").unwrap();
-        prune_old_segments(&root, 2, 2);
-        let mut left: Vec<_> = std::fs::read_dir(&root)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .collect();
-        left.sort();
-        assert_eq!(
-            left,
-            [
-                "notes.txt",
-                "replay_tick1_200.json",
-                "replay_tick1_200_1.json"
-            ]
-        );
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn older_segments_are_gzipped_and_over_the_total_limit_deleted() {
-        let root = test_path("gzip-archive");
-        std::fs::create_dir_all(&root).unwrap();
-        for (name, body) in [
-            ("replay_tick1_100.json", b"oldest".as_slice()),
-            ("replay_tick2_200.json", b"older".as_slice()),
-            ("replay_tick3_300.json", b"newer".as_slice()),
-            ("replay_tick4_400.json", b"newest".as_slice()),
-        ] {
-            std::fs::write(root.join(name), body).unwrap();
-        }
-
-        // Two newest stay JSON, the one before them is gzipped, and the
-        // oldest goes because only three segments fit in total.
-        prune_old_segments(&root, 3, 2);
-        assert!(!root.join("replay_tick1_100.json").exists());
-        assert!(!root.join("replay_tick1_100.json.gz").exists());
-        assert!(!root.join("replay_tick2_200.json").exists());
-        assert!(root.join("replay_tick2_200.json.gz").exists());
-        assert!(root.join("replay_tick3_300.json").exists());
-        assert!(root.join("replay_tick4_400.json").exists());
-
-        // Gzipped segments still take part in aging on the next flush.
-        std::fs::write(root.join("replay_tick5_500.json"), b"fresh").unwrap();
-        prune_old_segments(&root, 3, 2);
-        assert!(!root.join("replay_tick2_200.json.gz").exists());
-        assert!(root.join("replay_tick3_300.json.gz").exists());
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

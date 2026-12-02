@@ -75,9 +75,134 @@ pub(crate) struct RendererState {
     /// frame eases the wheel zoom to `render::hd_switch::DEFAULT_ZOOM`. A loaded
     /// game keeps its saved zoom.
     pub(crate) hd_art_zoom_pending: bool,
+    /// Replay-video-only presentation gates. They stay false for every game
+    /// launch: a hidden video run may ask for a picture without the HUD or
+    /// the software cursor while leaving the production renderer unchanged.
+    #[cfg(feature = "video")]
+    pub(crate) video_hide_ui: bool,
+    #[cfg(feature = "video")]
+    pub(crate) video_hide_cursor: bool,
+    /// Replay video's virtual tick clock, in milliseconds. When present the
+    /// audio service uses it instead of the wall clock so sound events land
+    /// on the same timeline as the pictures being encoded.
+    #[cfg(feature = "video")]
+    pub(crate) video_audio_clock_ms: Option<u64>,
+}
+
+/// The renderers a graphics device starts with, before any art is read: built
+/// at startup (`App::initialize_with_gpu`) and, in the browser, again on the
+/// device that replaces a lost WebGL context (`App::recover_graphics`).
+pub(crate) struct RendererParts {
+    pub(crate) batch_renderer: BatchRenderer,
+    pub(crate) status_screen_fill: crate::render::batch::BatchTexture,
+    pub(crate) status_card_glow: crate::render::batch::BatchTexture,
+    pub(crate) terrain_draw_renderer: crate::render::terrain_draw::TerrainDrawRenderer,
+    pub(crate) combat_light_renderer: crate::render::combat_light::CombatLightRenderer,
+    pub(crate) performance_overlay:
+        crate::app::diagnostics::performance_overlay::PerformanceOverlay,
+    pub(crate) window_ui: crate::app::presentation::window_ui::WindowUi,
+    pub(crate) depth_view: wgpu::TextureView,
+    pub(crate) shell_surface_presenter: crate::render::shell_surface_present::ShellSurfacePresenter,
+}
+
+impl RendererParts {
+    pub(crate) fn new(gpu: &GpuContext) -> anyhow::Result<Self> {
+        let batch_renderer: BatchRenderer = BatchRenderer::new(gpu);
+        let status_screen_fill = batch_renderer.create_texture(gpu, &[255; 4], 1, 1);
+        let status_card_glow =
+            crate::app::frontend::status_screen::build_button_glow(gpu, &batch_renderer);
+        let mut terrain_draw_renderer = crate::render::terrain_draw::TerrainDrawRenderer::new(
+            &gpu.device,
+            &gpu.queue,
+            gpu.surface_format,
+            &batch_renderer,
+        );
+        terrain_draw_renderer.generate_ion_blast_frames(&gpu.device, &gpu.queue);
+        terrain_draw_renderer.set_gpu_timer(gpu.timer.clone());
+        if gpu.shared_memory_graphics() {
+            terrain_draw_renderer.set_passes_per_submission(
+                crate::render::terrain_draw::SHARED_MEMORY_PASSES_PER_SUBMISSION,
+            );
+        }
+        let combat_light_renderer = crate::render::combat_light::CombatLightRenderer::new(gpu);
+        let performance_overlay =
+            crate::app::diagnostics::performance_overlay::PerformanceOverlay::new(
+                gpu,
+                &batch_renderer,
+            );
+        let window_ui =
+            crate::app::presentation::window_ui::WindowUi::new(&gpu.device, &batch_renderer);
+        let depth_view: wgpu::TextureView = gpu.create_depth_texture();
+        let shell_surface_presenter =
+            crate::render::shell_surface_present::ShellSurfacePresenter::new(gpu)?;
+        Ok(Self {
+            batch_renderer,
+            status_screen_fill,
+            status_card_glow,
+            terrain_draw_renderer,
+            combat_light_renderer,
+            performance_overlay,
+            window_ui,
+            depth_view,
+            shell_surface_presenter,
+        })
+    }
 }
 
 impl RendererState {
+    /// The renderer owner over `gpu`, with its per-device caches empty.
+    pub(crate) fn assemble(
+        gpu: GpuContext,
+        parts: RendererParts,
+        bit_font: BitFont,
+        outcome_banner_art: Option<crate::app::presentation::outcome_banner::OutcomeBannerArt>,
+    ) -> Self {
+        let RendererParts {
+            batch_renderer,
+            status_screen_fill,
+            status_card_glow,
+            terrain_draw_renderer,
+            combat_light_renderer,
+            performance_overlay,
+            window_ui,
+            depth_view,
+            shell_surface_presenter,
+        } = parts;
+        Self {
+            gpu,
+            batch_renderer,
+            performance_overlay,
+            combat_light_renderer,
+            screen_presentation: crate::render::screen_presentation::ScreenPresentationPass::new(),
+            terrain_draw_renderer,
+            pass_log: Default::default(),
+            instance_pool: crate::render::batch::InstanceBufferPool::new(),
+            depth_view,
+            shell_surface_presenter,
+            upscale_pass: None,
+            sidebar_surface: None,
+            in_game_shell_surface: None,
+            status_screen_fill,
+            status_card_glow,
+            bit_font,
+            window_ui,
+            outcome_banner_art,
+            vxl_pose_frame_cache: std::cell::RefCell::new(Default::default()),
+            model_frame: Default::default(),
+            retail_screenshot_frame_cache: Default::default(),
+            terrain_picture: Default::default(),
+            native_z_seed: Default::default(),
+            hd_voxels_seen: false,
+            hd_art_zoom_pending: true,
+            #[cfg(feature = "video")]
+            video_hide_ui: false,
+            #[cfg(feature = "video")]
+            video_hide_cursor: false,
+            #[cfg(feature = "video")]
+            video_audio_clock_ms: None,
+        }
+    }
+
     /// Current projection on `screen`: frontend/result use physical window
     /// pixels; tactical rendering and pending tactical installation use the
     /// optional zoom pass. Loading artwork explicitly uses GPU/window

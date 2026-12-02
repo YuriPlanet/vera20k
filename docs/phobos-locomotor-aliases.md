@@ -1,7 +1,7 @@
 # Optional Phobos semantic locomotor aliases
 
-Build with `--features phobos` to let `Locomotor=` name a movement class in
-words instead of a braced CLSID.
+This Phobos feature is not ported yet, so no build has it. Once ported, it will
+let `Locomotor=` name a movement class in words instead of a braced CLSID.
 
 ```ini
 [TANK]                         ; rulesmd.ini / artmd.ini type sections

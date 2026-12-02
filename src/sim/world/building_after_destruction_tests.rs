@@ -121,8 +121,8 @@ fn sim() -> Simulation {
     let owner = sim.interner.intern("Americans");
     sim.houses
         .register(HouseState::new(owner, 0, None, false, 0, 10));
-    *sim.overlay_grid = Some(OverlayGrid::new(32, 32));
-    *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
+    *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
+    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
         32,
         32,
         crate::map::resolved_terrain::test_clear_cell,

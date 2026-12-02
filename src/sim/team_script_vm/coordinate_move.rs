@@ -2,6 +2,7 @@
 //! leader's quarry threat the script actions ask for.
 
 use super::*;
+use crate::sim::team_script_vm::team_ai::team_member_join_up;
 
 impl Simulation {
     /// `Coordinate_Move @ 0x006EBAD0`: moves the team to its move target
@@ -70,7 +71,26 @@ impl Simulation {
                 let mut initiated = team.member_initiated(position, member);
                 let mut stray = team.stray(vm, rules);
                 if member_awaits_join_up(entity, initiated, self.object_placement_scope_active()) {
-                    if self.team_member_join_up(team_id, position, member, rules, frame_effects) {
+                    let sent = team_member_join_up(
+                        &self.substrate.occupancy,
+                        &mut self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.substrate.voxel_anims,
+                        &self.interner,
+                        &self.terrain_objects,
+                        &self.session,
+                        &self.object_placement_scope,
+                        &self.house_alliances,
+                        &mut self.team_script_vm,
+                        &self.houses,
+                        &self.map,
+                        team_id,
+                        position,
+                        member,
+                        rules,
+                    );
+                    self.apply_call_follow_ups(rules, frame_effects);
+                    if sent {
                         finished = false;
                     }
                     let Some(joining) = self.substrate.entities.get(member) else {
@@ -96,7 +116,7 @@ impl Simulation {
                 {
                     continue;
                 }
-                let terrain = self.resolved_terrain.as_ref();
+                let terrain = self.map.resolved_terrain.as_ref();
                 if crate::sim::movement::air_movement::is_high_flying(
                     entity,
                     terrain,
@@ -110,7 +130,7 @@ impl Simulation {
                     &self.substrate.entities,
                     &self.substrate.voxel_anims,
                     &self.terrain_objects,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     entity,
                     Some(focus),
                 );
@@ -123,7 +143,7 @@ impl Simulation {
                 }
                 if near && aircraft && position_world_coord(&entity.position).z > 0 {
                     //6EBD25..6EBD33: GetCoords+48 -> one Map565730 lookup.
-                    let same_cell = self.resolved_terrain.as_ref().map_or_else(
+                    let same_cell = self.map.resolved_terrain.as_ref().map_or_else(
                         || {
                             NavTargetRef::cell(entity.position.rx(), entity.position.ry())
                                 .same_pointer(focus.target_kind().into(), None)
@@ -146,7 +166,7 @@ impl Simulation {
                                 &self.substrate.entities,
                                 &self.substrate.voxel_anims,
                                 &self.terrain_objects,
-                                self.resolved_terrain.as_ref(),
+                                self.map.resolved_terrain.as_ref(),
                                 entity,
                                 Some(nav_target(nav)),
                             ) > rules.general.close_enough
@@ -163,8 +183,8 @@ impl Simulation {
                                 &self.session,
                                 &self.house_alliances,
                                 &self.houses,
-                                self.resolved_terrain.as_ref(),
-                                self.overlay_grid.as_ref(),
+                                self.map.resolved_terrain.as_ref(),
+                                self.map.overlay_grid.as_ref(),
                                 member,
                                 None,
                                 rules,
@@ -199,8 +219,8 @@ impl Simulation {
                             &self.session,
                             &self.house_alliances,
                             &self.houses,
-                            self.resolved_terrain.as_ref(),
-                            self.overlay_grid.as_ref(),
+                            self.map.resolved_terrain.as_ref(),
+                            self.map.overlay_grid.as_ref(),
                             member,
                             rules,
                         );
@@ -216,7 +236,7 @@ impl Simulation {
                             &mut self.substrate.entities,
                             &self.interner,
                             &self.houses,
-                            self.resolved_terrain.as_ref(),
+                            self.map.resolved_terrain.as_ref(),
                             self.session.binary_frame(),
                             member,
                             MissionType::Move,
@@ -226,7 +246,7 @@ impl Simulation {
                             &mut self.substrate,
                             &self.interner,
                             &self.houses,
-                            self.resolved_terrain.as_ref(),
+                            self.map.resolved_terrain.as_ref(),
                             self.session.binary_frame(),
                             member,
                             rules,
@@ -246,8 +266,8 @@ impl Simulation {
                             &self.session,
                             &self.house_alliances,
                             &self.houses,
-                            self.resolved_terrain.as_ref(),
-                            self.overlay_grid.as_ref(),
+                            self.map.resolved_terrain.as_ref(),
+                            self.map.overlay_grid.as_ref(),
                             member,
                             Some(focus),
                             rules,
@@ -264,10 +284,10 @@ impl Simulation {
                     let resend = entity.navigation.nav_com().is_some_and(|nav| {
                         !nav.same_pointer(
                             focus.target_kind().into(),
-                            self.resolved_terrain.as_ref(),
+                            self.map.resolved_terrain.as_ref(),
                         ) && (balloon_hover
                             || (aircraft
-                                && self.resolved_terrain.as_ref().map_or_else(
+                                && self.map.resolved_terrain.as_ref().map_or_else(
                                     || {
                                         nav.same_pointer(
                                             NavTargetRef::cell(
@@ -302,8 +322,8 @@ impl Simulation {
                             &self.session,
                             &self.house_alliances,
                             &self.houses,
-                            self.resolved_terrain.as_ref(),
-                            self.overlay_grid.as_ref(),
+                            self.map.resolved_terrain.as_ref(),
+                            self.map.overlay_grid.as_ref(),
                             member,
                             Some(focus),
                             rules,
@@ -319,7 +339,7 @@ impl Simulation {
                 //6EBEC1 repeats Object+1BC after the destination setter, even
                 //with a NULL NavCom; its ordered Dummy lookups still take effect.
                 let aircraft_on_it = aircraft
-                    && self.resolved_terrain.as_ref().map_or_else(
+                    && self.map.resolved_terrain.as_ref().map_or_else(
                         || {
                             nav.is_some_and(|nav| {
                                 nav.same_pointer(

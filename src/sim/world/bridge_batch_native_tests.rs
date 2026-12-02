@@ -114,12 +114,12 @@ fn bridge_batch_simulation(case: &serde_json::Value) -> Simulation {
     );
     let mut sim = Simulation::with_seed(0x586990);
     *sim.playfield_bounds = Some(bounds);
-    *sim.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
+    *sim.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
         &terrain, true, 300, size,
     ));
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(width, width));
-    *sim.path_grid = Some(Arc::new(path));
-    *sim.zone_grid = Some(zones.into());
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(width, width));
+    *sim.map.path_grid = Some(Arc::new(path));
+    *sim.map.zone_grid = Some(zones.into());
     sim.install_resolved_terrain_for_new_map(terrain);
     sim
 }
@@ -144,7 +144,7 @@ fn live_bridge_batch_matches_original_order_recalc_cache_and_hierarchy() {
         }
         let label = input["name"].as_str().unwrap();
         let mut sim = bridge_batch_simulation(case);
-        let width = sim.resolved_terrain.as_ref().unwrap().width();
+        let width = sim.map.resolved_terrain.as_ref().unwrap().width();
         let size = (
             input["size"][0].as_i64().unwrap() as i32,
             input["size"][1].as_i64().unwrap() as i32,
@@ -178,7 +178,7 @@ fn live_bridge_batch_matches_original_order_recalc_cache_and_hierarchy() {
                     live.write_raw_bridge_level(cell, value.as_u64().unwrap() as u8)
                         .unwrap();
                 }
-                let terrain = sim.resolved_terrain.as_mut().unwrap();
+                let terrain = sim.map.resolved_terrain.as_mut().unwrap();
                 if let Some(value) = change.get("tile") {
                     terrain.cells_mut_for_test()[i].final_tile_index =
                         value.as_i64().unwrap() as i32;
@@ -195,7 +195,7 @@ fn live_bridge_batch_matches_original_order_recalc_cache_and_hierarchy() {
                         .collect();
                     terrain.test_set_native_allocated_cells(&allocated);
                 }
-                let zones = sim.zone_grid.as_mut().unwrap();
+                let zones = sim.map.zone_grid.as_mut().unwrap();
                 let base = zones.base_topology_mut_for_test();
                 if let Some(value) = change.get("class") {
                     base.movement_classes_mut_for_test()[i] = value.as_u64().unwrap() as u8;
@@ -250,8 +250,8 @@ fn live_bridge_batch_matches_original_order_recalc_cache_and_hierarchy() {
                 "{label}: current fine IDs select patches"
             );
             let recalcs = trace.recalcs;
-            let terrain = sim.resolved_terrain.as_ref().unwrap();
-            let zones = sim.zone_grid.as_mut().unwrap();
+            let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+            let zones = sim.map.zone_grid.as_mut().unwrap();
             assert_native_hierarchy_graphs(
                 zones.hierarchy_for(MovementZone::Normal).unwrap(),
                 terrain,
@@ -333,6 +333,7 @@ fn live_raw_bridge_height_keeps_retained_cache_until_native_batch_publication() 
     let mut sim = bridge_batch_simulation(case);
     let before_path = sim.path_grid_snapshot().unwrap();
     let before = sim
+        .map
         .zone_grid
         .as_mut()
         .unwrap()
@@ -355,9 +356,12 @@ fn live_raw_bridge_height_keeps_retained_cache_until_native_batch_publication() 
         ),
         "the actual raw Cell+11B writer publishes its value before later sampling"
     );
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     assert_eq!(terrain.cell(12, 10).unwrap().level, 4);
-    assert_eq!(sim.dynamic_terrain_cells.get(&(12, 10)).unwrap().level, 4);
+    assert_eq!(
+        sim.map.dynamic_terrain_cells.get(&(12, 10)).unwrap().level,
+        4
+    );
     assert_eq!(
         sim.path_grid().unwrap().cell(12, 10).unwrap().ground_level,
         4
@@ -371,7 +375,7 @@ fn live_raw_bridge_height_keeps_retained_cache_until_native_batch_publication() 
         sim.path_grid().unwrap().cell(11, 10),
         before_path.cell(11, 10)
     );
-    let zones = sim.zone_grid.as_mut().unwrap();
+    let zones = sim.map.zone_grid.as_mut().unwrap();
     assert_native_hierarchy_graphs(
         zones.hierarchy_for(MovementZone::Normal).unwrap(),
         terrain,
@@ -391,8 +395,8 @@ fn live_raw_bridge_height_keeps_retained_cache_until_native_batch_publication() 
     };
     live.recalculate_bridge_zones(&[(10, 10), (12, 10)])
         .unwrap();
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
-    let zones = sim.zone_grid.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+    let zones = sim.map.zone_grid.as_mut().unwrap();
     let expected = &case["states"][0];
     assert_native_hierarchy_graphs(
         zones.hierarchy_for(MovementZone::Normal).unwrap(),
@@ -414,6 +418,7 @@ fn live_raw_bridge_height_keeps_retained_cache_until_native_batch_publication() 
     // registered entry for this additional level-override publication check.
     let resolved = live
         .sim
+        .map
         .resolved_terrain
         .as_mut()
         .unwrap()
@@ -514,7 +519,7 @@ fn live_bridge_batch_recovers_rust_append_capacity_without_replacing_base_connec
         .find(|case| case["input"]["name"] == "clear_local")
         .unwrap();
     let mut sim = bridge_batch_simulation(case);
-    let zones = sim.zone_grid.as_mut().unwrap();
+    let zones = sim.map.zone_grid.as_mut().unwrap();
     let before = zones.base_topology_mut_for_test().clone();
     let (_, hierarchy) = zones.base_and_hierarchy_mut();
     let fine = &mut hierarchy.levels_mut()[0];
@@ -535,8 +540,8 @@ fn live_bridge_batch_recovers_rust_append_capacity_without_replacing_base_connec
     }
     .recalculate_bridge_zones(&[(10, 10)])
     .unwrap();
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
-    let zones = sim.zone_grid.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+    let zones = sim.map.zone_grid.as_mut().unwrap();
     // The supplied invalid TMP leaves class/height unchanged, so complete
     // reconstruction must reproduce the original native full-build snapshot.
     assert_native_hierarchy_graphs(

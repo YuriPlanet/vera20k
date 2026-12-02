@@ -91,21 +91,34 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::building_art::disable_returned_tech_building;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::house_diplomacy::computer_paranoid;
 use crate::sim::house_state::HouseOutcomeKind;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
+use crate::sim::mission::retask::reset_orders_to_guard;
+use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::temporal::temporal_release_chain_no_idle;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
+use crate::sim::vision::RevealViewers;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
 use crate::sim::world::client_world;
 use crate::sim::world::follow_ups::has_world_follow_ups;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::shroud_refresh::reveal_entire_map;
 use crate::sim::world::shroud_refresh::update_initial_house_sight;
 use crate::sim::world::sim_frame_upkeep::update_house_anger_and_activation;
@@ -187,11 +200,6 @@ impl CivilianSideHouse {
     pub(crate) fn end(&mut self) {
         self.remembering = false;
         self.answer = None;
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn walks(&self) -> u32 {
-        self.walks
     }
 }
 
@@ -453,10 +461,32 @@ impl Simulation {
                     registry,
                     frame_effects,
                 );
-                generated.extend(self.mplayer_defeated(
+                generated.extend(mplayer_defeated(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &mut self.session,
+                    &self.object_placement_scope,
+                    &mut self.fog,
+                    &mut self.house_alliances,
+                    &mut self.lifecycle_outputs,
+                    &mut self.trigger_effects,
+                    &mut self.sound_events,
+                    &self.projectiles,
+                    &self.team_script_vm,
+                    &mut self.houses,
+                    &mut self.reveal_viewers,
+                    &mut self.map,
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.super_weapons,
+                    &self.trigger_runtime,
                     owner,
                     UninitContext::new(rules).with_effects(frame_effects),
                 ));
+                self.apply_call_follow_ups(rules, frame_effects);
             }
             self.raise_house_tags(owner, rules, registry, frame_effects);
             crate::sim::house_strategy::update_strategy(
@@ -480,10 +510,10 @@ impl Simulation {
                 &mut self.scenario_rng,
                 &self.team_script_vm,
                 &mut self.houses,
-                self.zone_grid.as_ref(),
-                self.path_grid.as_deref(),
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                self.map.path_grid.as_deref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 &self.power_states,
                 &self.trigger_runtime,
                 &self.ext_modules,
@@ -506,8 +536,8 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.houses,
                 &self.reveal_viewers,
-                &self.path_grid,
-                &self.resolved_terrain,
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
                 &mut self.dirty_cells,
                 &mut self.power_states,
                 &self.trigger_runtime,
@@ -671,141 +701,207 @@ fn house_holds_nothing(
     )
 }
 
-impl Simulation {
-    /// `HouseClass::MPlayer_Defeated @ 0x004FC0B0`, the represented part:
-    /// - the Defeated flag (`+0x1F5`, `0x004FC0C2`);
-    /// - for a computer house at `[IQ] MaxIQLevels` under `[AI] Paranoid`,
-    ///   Computer_Paranoid (`0x004FC10D`, `sim::house_diplomacy`);
-    /// - for the current house (`PlayerPtr`, `0x004FC1B0..0x004FC1B7`), the
-    ///   local planning exit (`0x004FC1EE`) through its existing client owner,
-    ///   whole-map reveal ([`Self::reveal_entire_map`] at `0x004FC20F`, which
-    ///   also writes the map-clear byte `+0x241`) and the radar switched on
-    ///   (`RadarClass::SetTacticalMapAvailable(1)` at `0x004FC21B`), which
-    ///   Session `+0x300` keeps on ([`Self::local_player_defeated`]);
-    /// - for any other house, the map-clear byte alone (`0x004FC328`), behind
-    ///   a `MultiplayPassive=` test (`0x004FC30F`) that the defeat gate's own
-    ///   ([`Self::house_holds_nothing`]) already passed;
-    /// - the announcement (`0x004FC262..0x004FC2EA` for the current house,
-    ///   `0x004FC343..0x004FC3BC` for another; the app decides which) and the
-    ///   loss.
-    fn mplayer_defeated(
-        &mut self,
-        owner: InternedId,
-        mut context: UninitContext<'_>,
-    ) -> Option<crate::sim::command::CommandEnvelope> {
-        if let Some(house) = self.houses.get_mut(&owner) {
-            house.mark_defeated();
-        }
-        // 0x004FC0BC..0x004FC10D: a computer house at the skirmish IQ, defeated
-        // under `[AI] Paranoid` in a nonzero game mode, turns the computers
-        // left paranoid.
-        let rules = context.rules();
-        if self.session.rule_policy().permits_paranoid_reactions()
-            && rules.general.paranoid
-            && self.houses.get(&owner).is_some_and(|house| {
-                house.current_iq() == rules.general.max_iq_levels && !house.is_human()
-            })
-        {
-            self.computer_paranoid(rules, context.registry(), context.effects());
-        }
-        // The sidebar part is the app's: PlayerPtr's beacons, command bar and
-        // chat mask (0x004FC1BD..0x004FC23E, an observer's too), and the bar's
-        // reopening by any defeat that ends the match (0x004FC591..0x004FC59F).
-        let match_decided = multiplayer_decision(
-            &self.interner,
-            &self.session,
-            &self.house_alliances,
-            &self.houses,
-        )
-        .is_some();
-        self.lifecycle_outputs
-            .emit(super::LifecycleOutput::MultiplayerHouseDefeated {
-                owner,
-                match_decided,
-            });
-        let planning_commit = if self.session.current_house() == Some(owner) {
-            // Original gamemd:4FC1EE ->637A10, before Session+300/reveal
-            // and the loss announcement. Input owns the exit and2B event;
-            // House returns it to MainTick's existing post-Logic dispatcher.
-            // Earlier death cues precede EndPlanningModeSound; the reached
-            // Radar setter then delivers it before RadarOn and the local EVA.
-            // Executable controls: spatial_oracle/planning_local_defeat.
-            let rules = context.rules();
-            context.effects().flush_sound(|| self.client_world(), rules);
-            let commit = context
-                .effects()
-                .leave_local_planning(self.client_world(), rules);
-            commit
-        } else {
-            None
-        };
-        // MPlayer_Defeated4FC205/20F/21B reveals PlayerPtr's map and keeps
-        // its tactical radar on. VERA represents every human's view: update
-        // the defeated human's own plane/radar on all network peers while
-        // local planning/input above remains tied to the actual client.
-        // Source: original gamemd.exe4FC1B0..4FC328.
-        let represented_view = if self.session.execution_topology().is_lockstep() {
-            self.houses
-                .get(&owner)
-                .is_some_and(|house| house.is_human())
-        } else {
-            self.session.current_house() == Some(owner)
-        };
-        if represented_view {
-            reveal_entire_map(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &self.substrate.occupancy,
-                &mut self.substrate.entities,
-                &mut self.substrate.discovery_follow_ups,
-                &self.interner,
-                &self.session,
-                &mut self.fog,
-                &mut self.houses,
-                self.resolved_terrain.as_ref(),
-                &mut self.native_allocated_cell_cursor,
-                &mut self.dirty_cells,
-                &mut self.power_states,
-                &self.trigger_runtime,
-                Some(owner),
-                context.reborrow(),
-            );
-            self.power_states
-                .house_mut(owner)
-                .set_tactical_map_available();
-            // Local MPlayerDefeated4FC21B reaches Radar656DF0 immediately,
-            // including an Off -> On reversal within this same House visit.
-            // Other network viewers retain their own canonical radar state;
-            // this presentation receiver belongs to the actual local client.
-            if self.session.current_house() == Some(owner) {
-                context
-                    .effects()
-                    .set_tactical_radar_available(self.client_world(), rules, true);
-            }
-        } else if let Some(house) = self.houses.get_mut(&owner) {
-            house.mark_map_clear();
-        }
-        if !self.session.is_observer_house(owner) {
-            self.sound_events
-                .emit(SimSoundEvent::PlayerDefeated { house: owner });
-        }
-        complete_multiplayer_after_defeat(
-            &self.substrate.entities,
-            &self.interner,
-            &mut self.session,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.trigger_effects,
-            &mut self.sound_events,
-            &mut self.houses,
-            self.resolved_terrain.as_ref(),
-            &self.super_weapons,
-            context.rules(),
+/// `HouseClass::MPlayer_Defeated @ 0x004FC0B0`, the represented part:
+/// - the Defeated flag (`+0x1F5`, `0x004FC0C2`);
+/// - for a computer house at `[IQ] MaxIQLevels` under `[AI] Paranoid`,
+///   Computer_Paranoid (`0x004FC10D`, `sim::house_diplomacy`);
+/// - for the current house (`PlayerPtr`, `0x004FC1B0..0x004FC1B7`), the
+///   local planning exit (`0x004FC1EE`) through its existing client owner,
+///   whole-map reveal ([`Self::reveal_entire_map`] at `0x004FC20F`, which
+///   also writes the map-clear byte `+0x241`) and the radar switched on
+///   (`RadarClass::SetTacticalMapAvailable(1)` at `0x004FC21B`), which
+///   Session `+0x300` keeps on ([`Self::local_player_defeated`]);
+/// - for any other house, the map-clear byte alone (`0x004FC328`), behind
+///   a `MultiplayPassive=` test (`0x004FC30F`) that the defeat gate's own
+///   ([`Self::house_holds_nothing`]) already passed;
+/// - the announcement (`0x004FC262..0x004FC2EA` for the current house,
+///   `0x004FC343..0x004FC3BC` for another; the app decides which) and the
+///   loss.
+fn mplayer_defeated(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &mut ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    fog: &mut FogState,
+    alliances: &mut HouseAlliances,
+    lifecycle_outputs: &mut FrameChannel<crate::sim::world::lifecycle::LifecycleOutput>,
+    trigger_effects: &mut FrameChannel<crate::sim::trigger_runtime::TriggerEffect>,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &ProjectileStore,
+    teams: &TeamScriptVm,
+    houses: &mut Houses,
+    reveal_viewers: &mut RevealViewers,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    super_weapons: &SuperWeapons,
+    triggers: &TriggerRuntime,
+    owner: InternedId,
+    mut context: UninitContext<'_>,
+) -> Option<crate::sim::command::CommandEnvelope> {
+    if let Some(house) = houses.get_mut(&owner) {
+        house.mark_defeated();
+    }
+    // 0x004FC0BC..0x004FC10D: a computer house at the skirmish IQ, defeated
+    // under `[AI] Paranoid` in a nonzero game mode, turns the computers
+    // left paranoid.
+    let rules = context.rules();
+    if session.rule_policy().permits_paranoid_reactions()
+        && rules.general.paranoid
+        && houses.get(&owner).is_some_and(|house| {
+            house.current_iq() == rules.general.max_iq_levels && !house.is_human()
+        })
+    {
+        computer_paranoid(
+            playfield_bounds,
+            playfield_size_height,
+            substrate,
+            interner,
+            terrain_objects,
+            &*session,
+            object_placement_scope,
+            fog,
+            alliances,
+            sounds,
+            projectiles,
+            teams,
+            houses,
+            reveal_viewers,
+            &*map,
+            dirty_cells,
+            power_states,
+            triggers,
+            rules,
+            context.registry(),
             context.effects(),
         );
-        planning_commit
     }
+    // The sidebar part is the app's: PlayerPtr's beacons, command bar and
+    // chat mask (0x004FC1BD..0x004FC23E, an observer's too), and the bar's
+    // reopening by any defeat that ends the match (0x004FC591..0x004FC59F).
+    let match_decided = multiplayer_decision(interner, &*session, &*alliances, &*houses).is_some();
+    lifecycle_outputs.emit(super::LifecycleOutput::MultiplayerHouseDefeated {
+        owner,
+        match_decided,
+    });
+    let planning_commit = if session.current_house() == Some(owner) {
+        // Original gamemd:4FC1EE ->637A10, before Session+300/reveal
+        // and the loss announcement. Input owns the exit and2B event;
+        // House returns it to MainTick's existing post-Logic dispatcher.
+        // Earlier death cues precede EndPlanningModeSound; the reached
+        // Radar setter then delivers it before RadarOn and the local EVA.
+        // Executable controls: spatial_oracle/planning_local_defeat.
+        let rules = context.rules();
+        context.effects().flush_sound(
+            || {
+                client_world(
+                    &*session,
+                    interner,
+                    &*houses,
+                    &*alliances,
+                    &*fog,
+                    map.resolved_terrain.as_ref(),
+                    &substrate.entities,
+                    &*sounds,
+                    super_weapons,
+                )
+            },
+            rules,
+        );
+        let commit = context.effects().leave_local_planning(
+            client_world(
+                &*session,
+                interner,
+                &*houses,
+                &*alliances,
+                &*fog,
+                map.resolved_terrain.as_ref(),
+                &substrate.entities,
+                &*sounds,
+                super_weapons,
+            ),
+            rules,
+        );
+        commit
+    } else {
+        None
+    };
+    // MPlayer_Defeated4FC205/20F/21B reveals PlayerPtr's map and keeps
+    // its tactical radar on. VERA represents every human's view: update
+    // the defeated human's own plane/radar on all network peers while
+    // local planning/input above remains tied to the actual client.
+    // Source: original gamemd.exe4FC1B0..4FC328.
+    let represented_view = if session.execution_topology().is_lockstep() {
+        houses.get(&owner).is_some_and(|house| house.is_human())
+    } else {
+        session.current_house() == Some(owner)
+    };
+    if represented_view {
+        reveal_entire_map(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope.depth(),
+            &substrate.occupancy,
+            &mut substrate.entities,
+            &mut substrate.discovery_follow_ups,
+            interner,
+            &*session,
+            &mut *fog,
+            &mut *houses,
+            map.resolved_terrain.as_ref(),
+            &mut map.native_allocated_cell_cursor,
+            &mut *dirty_cells,
+            &mut *power_states,
+            triggers,
+            Some(owner),
+            context.reborrow(),
+        );
+        power_states.house_mut(owner).set_tactical_map_available();
+        // Local MPlayerDefeated4FC21B reaches Radar656DF0 immediately,
+        // including an Off -> On reversal within this same House visit.
+        // Other network viewers retain their own canonical radar state;
+        // this presentation receiver belongs to the actual local client.
+        if session.current_house() == Some(owner) {
+            context.effects().set_tactical_radar_available(
+                client_world(
+                    &*session,
+                    interner,
+                    &*houses,
+                    &*alliances,
+                    &*fog,
+                    map.resolved_terrain.as_ref(),
+                    &substrate.entities,
+                    &*sounds,
+                    super_weapons,
+                ),
+                rules,
+                true,
+            );
+        }
+    } else if let Some(house) = houses.get_mut(&owner) {
+        house.mark_map_clear();
+    }
+    if !session.is_observer_house(owner) {
+        sounds.emit(SimSoundEvent::PlayerDefeated { house: owner });
+    }
+    complete_multiplayer_after_defeat(
+        &substrate.entities,
+        interner,
+        &mut *session,
+        &*fog,
+        &*alliances,
+        &mut *trigger_effects,
+        &mut *sounds,
+        &mut *houses,
+        map.resolved_terrain.as_ref(),
+        super_weapons,
+        context.rules(),
+        context.effects(),
+    );
+    planning_commit
 }
 
 /// MPlayer_Defeated4FC3DE..6B7 completes the match at this House's defeat,
@@ -1281,7 +1377,7 @@ impl Simulation {
             &mut self.trigger_effects,
             &mut self.sound_events,
             &mut self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             &self.super_weapons,
             rules,
             kind,
@@ -1504,7 +1600,29 @@ impl Simulation {
         if self.substrate.entities.get(id).map(|entity| entity.owner()) != Some(first_owner) {
             return false;
         }
-        self.reset_orders_to_guard(id, rules, frame_effects);
+        reset_orders_to_guard(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            &self.map,
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            id,
+            rules,
+        );
         self.apply_call_follow_ups(rules, frame_effects);
         if needs_engineer {
             disable_returned_tech_building(

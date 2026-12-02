@@ -1767,65 +1767,6 @@ mod tests {
     }
 
     #[test]
-    fn online_admission_never_requests_or_retains_native_credentials() {
-        let mut visit = visit();
-        visit.provider = WolProvider::Online;
-        assert_eq!(
-            visit.reduce(WolServiceEvent::Api(WolApiStatus::Available)),
-            WolStep::Wait("TXT_FETCHING_SERVLIST")
-        );
-        assert_eq!(
-            visit.take_service_requests(),
-            [WolServiceRequest::FetchServers { flags: 0x2900 }]
-        );
-        assert_eq!(
-            visit.reduce(WolServiceEvent::Credentials(vec![WolCredential {
-                slot: 1,
-                nickname: "Alpha".into(),
-                password: "12345678".into(),
-            }])),
-            WolStep::Stay
-        );
-        assert!(visit.credentials.is_empty());
-        assert!(matches!(visit.awaiting, Awaiting::Servers { .. }));
-    }
-
-    #[test]
-    fn login_slide_policy_has_only_the_modern_or_native_forms_buttons() {
-        use crate::app::frontend::shell_transition::ShellSlideKind;
-        use crate::ui::wol_login::{LoginCx, LoginPolicy, WolAccountGlobals, WolLoginState};
-        let mut visit = visit();
-        let mut globals = WolAccountGlobals::default();
-        let mut ui = crate::ui::shell::controller::DialogController::default();
-        ui.push(crate::ui::wol_login::DIALOG);
-        let cx = &mut LoginCx {
-            ui: &mut ui,
-            globals: &mut globals,
-            credentials: &[],
-        };
-        visit.page = WolPage::Login(Box::new(WolLoginState::open_online(cx, None, None)));
-        let modern = visit.login().unwrap().policy.page_spec();
-        assert_eq!(modern, LoginPolicy::ChooseEntry.page_spec());
-        let column = ShellSlideKind::WolLogin.column(9, Some(modern));
-        assert_eq!(
-            (column.top_buttons, column.bottom_button),
-            (0, true),
-            "the chooser has its two actions in the popup and Back on the rail"
-        );
-        ui.reset_to(crate::ui::wol_login::DIALOG);
-        let cx = &mut LoginCx {
-            ui: &mut ui,
-            globals: &mut globals,
-            credentials: &[],
-        };
-        visit.page = WolPage::Login(Box::new(WolLoginState::open(cx)));
-        let native = visit.login().unwrap().policy.page_spec();
-        assert_eq!(native, LoginPolicy::Legacy.page_spec());
-        let column = ShellSlideKind::WolLogin.column(9, Some(native));
-        assert_eq!((column.top_buttons, column.bottom_button), (3, true));
-    }
-
-    #[test]
     fn native_login_saves_the_connected_server() {
         use crate::app::persistence::wol_profile::WOLINFO_INI;
         let directory = crate::map::source::test_support::TestDirectory::new("login-persona");

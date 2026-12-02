@@ -37,6 +37,7 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::WorldMap;
 use crate::sim::world::aircraft_fire_location::fire_location_center;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::object_entry::aircraft_can_enter;
@@ -82,6 +83,14 @@ impl Simulation {
     }
 }
 
+/// Whether the hunter `id` holds a Target (`+0x2B4`), which its landing
+/// and Process block test before and after the search (1004D8A0).
+fn hunter_has_target(entities: &EntityStore, id: u64) -> bool {
+    entities
+        .get(id)
+        .is_some_and(|entity| entity.attack_target.target().is_some())
+}
+
 pub(super) fn fly_building_at(
     occupancy: &OccupancyGrid,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
@@ -95,93 +104,117 @@ pub(super) fn fly_building_at(
     occupancy.first_building_on_layer(x as u16, y as u16, MovementLayer::Ground)
 }
 
-impl Simulation {
-    /// Ares 3.0 FlyLocomotionClass_UpdateLanding 1004D8A0 (hook 0x4CE85A)
-    /// replaces a `HunterSeeker=` type's landing (to 0x4CE852): it never
-    /// lands. Without a Target (+0x2B4) it asks Acquire_Hunter_Seeker_Target
-    /// (Fly vt+0x94, [`crate::sim::hunter_seeker::acquire_hunter_seeker_target`]); when that
-    /// finds one, the Fly stops landing (+0x51) and takes the type's flight
-    /// level (vt+0xBC into +0x38), the hunter sends NotifyUnlink to its first
-    /// contact (vt+0x274(3)), queues Attack (vt+0x1E8(1, 0)) and commences
-    /// it (vt+0x1EC). Process (1004D7A0, hook 0x4CCB84) runs the same block.
-    pub(crate) fn ares_hunter_seeker_reacquire(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        use crate::sim::mission::{MissionId, MissionType};
-        let has_target = |sim: &Self| {
-            sim.substrate
-                .entities
-                .get(id)
-                .is_some_and(|entity| entity.attack_target.target().is_some())
-        };
-        if has_target(self) {
-            return;
-        }
-        acquire_hunter_seeker_target(
-            &self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.substrate.voxel_anims,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &mut self.scenario_rng,
-            &self.house_alliances,
-            &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
-            id,
-            rules,
-        );
-        self.apply_call_follow_ups(rules, frame_effects);
-        if !has_target(self) {
-            return;
-        }
-        let flight_level = self.substrate.entities.get(id).map_or(0, |entity| {
-            air_movement::type_flight_level(entity, Some((rules, &self.interner)))
-        });
-        if let Some(fly) = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .and_then(|entity| entity.locomotor.as_mut())
-            .and_then(|locomotor| locomotor.fly_runtime_mut())
-        {
-            fly.resume_hunt(flight_level);
-        }
-        crate::sim::radio::transmit_object_message_to_contact(
-            &mut self.substrate,
-            &self.interner,
-            &self.house_alliances,
-            &self.houses,
-            &self.ares_tunnels,
-            &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
-            &mut self.lifecycle_test_events,
-            id,
-            crate::sim::radio::RadioMessage::Break,
-            rules,
-        );
-        let frame = self.session.binary_frame();
-        let _ = mission_queue_exact(
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &self.interner,
-            &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
-            id,
-            MissionId::from_known(MissionType::Attack),
-            0,
-            frame,
-            &crate::sim::mission::authority::LiveReadyInputProvider { rules },
-        );
-        let _ = self.substrate.mission_commence_exact(id, frame);
+/// Ares 3.0 FlyLocomotionClass_UpdateLanding 1004D8A0 (hook 0x4CE85A)
+/// replaces a `HunterSeeker=` type's landing (to 0x4CE852): it never
+/// lands. Without a Target (+0x2B4) it asks Acquire_Hunter_Seeker_Target
+/// (Fly vt+0x94, [`crate::sim::hunter_seeker::acquire_hunter_seeker_target`]); when that
+/// finds one, the Fly stops landing (+0x51) and takes the type's flight
+/// level (vt+0xBC into +0x38), the hunter sends NotifyUnlink to its first
+/// contact (vt+0x274(3)), queues Attack (vt+0x1E8(1, 0)) and commences
+/// it (vt+0x1EC). Process (1004D7A0, hook 0x4CCB84) runs the same block.
+///
+/// Answers whether it asked. What the search leaves is left for the
+/// caller, which applies it and then calls
+/// [`Self::ares_hunter_seeker_resume`] for the rest of the block.
+pub(crate) fn ares_hunter_seeker_reacquire(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    rng: &mut crate::sim::rng::SimRng,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    if hunter_has_target(entities, id) {
+        return false;
     }
+    acquire_hunter_seeker_target(
+        entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        &mut *rng,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        id,
+        rules,
+    );
+    true
+}
 
+/// The rest of [`Self::ares_hunter_seeker_reacquire`]'s block once what
+/// the search left is applied: with a Target now, the Fly stops landing
+/// and takes the flight level, the hunter sends NotifyUnlink to its
+/// first contact, and queues and commences Attack (1004D8A0).
+pub(crate) fn ares_hunter_seeker_resume(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_tunnels: &AresTunnels,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) {
+    use crate::sim::mission::{MissionId, MissionType};
+    if !hunter_has_target(&substrate.entities, id) {
+        return;
+    }
+    let flight_level = substrate.entities.get(id).map_or(0, |entity| {
+        air_movement::type_flight_level(entity, Some((rules, interner)))
+    });
+    if let Some(fly) = substrate
+        .entities
+        .get_mut(id)
+        .and_then(|entity| entity.locomotor.as_mut())
+        .and_then(|locomotor| locomotor.fly_runtime_mut())
+    {
+        fly.resume_hunt(flight_level);
+    }
+    crate::sim::radio::transmit_object_message_to_contact(
+        &mut *substrate,
+        interner,
+        alliances,
+        houses,
+        ares_tunnels,
+        terrain_objects,
+        map.resolved_terrain.as_ref(),
+        binary_frame,
+        &mut *lifecycle_test_events,
+        id,
+        crate::sim::radio::RadioMessage::Break,
+        rules,
+    );
+    let frame = binary_frame;
+    let _ = mission_queue_exact(
+        &substrate.occupancy,
+        &mut substrate.entities,
+        interner,
+        houses,
+        map.resolved_terrain.as_ref(),
+        binary_frame,
+        id,
+        MissionId::from_known(MissionType::Attack),
+        0,
+        frame,
+        &crate::sim::mission::authority::LiveReadyInputProvider { rules },
+    );
+    let _ = substrate.mission_commence_exact(id, frame);
+}
+
+impl Simulation {
     /// Fly takeoff (`0x004CE696..0x004CE6DF`) and landing (`0x004CE8AF`)
     /// use height over the structural deck when the aircraft has reached it.
     /// The stock landing branch also subtracts the rise for OnBridge owners.
@@ -231,7 +264,35 @@ impl Simulation {
                 .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
                 .is_some_and(|object| object.hunter_seeker)
         {
-            self.ares_hunter_seeker_reacquire(id, rules, frame_effects);
+            if ares_hunter_seeker_reacquire(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &mut self.scenario_rng,
+                &self.house_alliances,
+                &self.houses,
+                &self.map,
+                id,
+                rules,
+            ) {
+                self.apply_call_follow_ups(rules, frame_effects);
+                ares_hunter_seeker_resume(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &self.houses,
+                    &self.map,
+                    &self.ares_tunnels,
+                    self.session.binary_frame(),
+                    id,
+                    rules,
+                );
+            }
             return;
         }
         let entity = self
@@ -239,7 +300,8 @@ impl Simulation {
             .entities
             .get(id)
             .expect("admitted Fly landing");
-        let height = Self::fly_bridge_relative_height(entity, self.resolved_terrain.as_ref(), true);
+        let height =
+            Self::fly_bridge_relative_height(entity, self.map.resolved_terrain.as_ref(), true);
         let object = self.interner.object_type(entity.type_ref(), rules);
         let dropship = object.is_some_and(|o| o.is_dropship);
         let carryall =
@@ -279,7 +341,7 @@ impl Simulation {
         let admitted = if airport_bound {
             fly_building_at(
                 &self.substrate.occupancy,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 destination,
             )
             .is_some_and(|building| {
@@ -299,7 +361,7 @@ impl Simulation {
                 &self.session,
                 &self.fog,
                 &self.team_script_vm,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 id,
                 cell,
             ) == 0
@@ -313,10 +375,10 @@ impl Simulation {
                 &self.terrain_objects,
                 &self.session,
                 &mut self.sound_events,
-                self.zone_grid.as_ref(),
-                self.path_grid.as_deref(),
-                &self.resolved_terrain,
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                self.map.path_grid.as_deref(),
+                &self.map.resolved_terrain,
+                self.map.overlay_grid.as_ref(),
                 id,
                 rules,
             ) {
@@ -362,7 +424,7 @@ impl Simulation {
             let ground = ground_pose::ground_surface_z_at(
                 [coord.x, coord.y],
                 false,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 None,
             )
             .unwrap_or(0);
@@ -400,10 +462,10 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     rules,
@@ -433,7 +495,7 @@ impl Simulation {
         }
         let coord = ground_pose::position_world_coord(&entity.position);
         //4CECAF queries the CURRENT cell again after refusal/effect callbacks.
-        if let Some(terrain) = self.resolved_terrain.as_ref() {
+        if let Some(terrain) = self.map.resolved_terrain.as_ref() {
             let cells = NativeCellQuery::canonical(terrain);
             let cell = cells.lookup_world(coord.x, coord.y);
             if cells.flags(cell) & BRIDGE_FLAG_STRUCTURAL != 0
@@ -462,13 +524,13 @@ impl Simulation {
             &self.fog,
             &mut self.lifecycle_test_events,
             &mut self.houses,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &mut self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            self.bridge_state.as_ref(),
-            &mut self.overlay_grid,
-            &mut self.smudge_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &mut self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            self.map.bridge_state.as_ref(),
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
             &mut self.dirty_cells,
             &mut self.power_states,
             &self.trigger_runtime,
@@ -490,8 +552,8 @@ impl Simulation {
         entity.foot_speed.set_speed_fraction(SIM_ZERO);
         Self::foot_neighbors_after_fly_landing(
             &mut self.substrate,
-            &self.resolved_terrain,
-            &mut self.overlay_grid,
+            &self.map.resolved_terrain,
+            &mut self.map.overlay_grid,
             id,
         );
         let entity = self.substrate.entities.get(id).unwrap();
@@ -508,7 +570,7 @@ impl Simulation {
         if same
             || fly_building_at(
                 &self.substrate.occupancy,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 destination,
             ) == entity.seldom.radio_contacts.slot(0)
         {
@@ -526,7 +588,7 @@ impl Simulation {
                 &mut self.substrate.entities,
                 &mut self.substrate.call_follow_ups,
                 &self.interner,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 id,
                 rules,
             );
@@ -980,6 +1042,7 @@ mod tests {
                 .then_some((64, 64)),
         );
         let cell = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -987,8 +1050,9 @@ mod tests {
             .unwrap();
         cell.level = input["level"].as_u64().unwrap_or(0) as u8;
         cell.slope_type = input["slope"].as_u64().unwrap_or(0) as u8;
-        *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(128, 128));
-        sim.overlay_grid
+        *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(128, 128));
+        sim.map
+            .overlay_grid
             .as_mut()
             .unwrap()
             .seed_neighbor_counts_for_tests(input["neighbor_seed"].as_u64().unwrap_or(0) as u8);
@@ -1032,7 +1096,7 @@ mod tests {
         Simulation::submit_entity_display(
             &sim.interner,
             &mut sim.substrate,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             id,
             &rules,
             None,
@@ -1103,7 +1167,7 @@ mod tests {
                     &sim.session,
                     &mut sim.substrate,
                     &mut sim.sound_events,
-                    &sim.resolved_terrain,
+                    &sim.map.resolved_terrain,
                     1,
                     DriveCoord {
                         x: 16768,
@@ -1119,7 +1183,7 @@ mod tests {
                     &sim.session,
                     &mut sim.substrate,
                     &mut sim.sound_events,
-                    &sim.resolved_terrain,
+                    &sim.map.resolved_terrain,
                     1,
                     &rules,
                 );
@@ -1238,7 +1302,8 @@ mod tests {
             let target = crate::sim::movement::target_cell_coord(
                 (request.x / 256) as i16 as u16,
                 (request.y / 256) as i16 as u16,
-                sim.resolved_terrain
+                sim.map
+                    .resolved_terrain
                     .as_ref()
                     .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
                     .as_ref(),
@@ -1256,7 +1321,7 @@ mod tests {
                     &sim.session,
                     &sim.fog,
                     &sim.team_script_vm,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     1,
                     cell
                 )),
@@ -1301,7 +1366,7 @@ mod tests {
                 .semantics_for_land_type(crate::rules::terrain_rules::LandType::Clear.as_index())
                 .expect("[Clear]")
                 .speed_costs;
-            let terrain = sim.resolved_terrain.as_mut().unwrap();
+            let terrain = sim.map.resolved_terrain.as_mut().unwrap();
             terrain.set_land_speed_rules_for_test(&rules.terrain_rules);
             for cell in terrain.cells_mut_for_test() {
                 cell.speed_costs = clear;
@@ -1418,9 +1483,9 @@ mod tests {
                     &sim.substrate.voxel_anims,
                     &sim.interner,
                     &sim.terrain_objects,
-                    sim.zone_grid.as_ref(),
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.zone_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     1,
                     NavTargetRef::cell(
                         query[0].as_u64().unwrap() as u16,
@@ -1489,7 +1554,7 @@ mod tests {
         row["input"]["level"] = serde_json::json!(6);
         row["before"]["coordinates"][2] = serde_json::json!(deck_z + 1);
         let (mut sim, rules) = fixture(&row);
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         let cell = terrain.native_cell_identity((64, 64));
         terrain.set_authored_high_bridge_deck(cell, 8);
 
@@ -1602,6 +1667,7 @@ mod tests {
                 );
             }
             let plane = sim
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -1659,11 +1725,11 @@ mod tests {
             &mut restored.session,
             &mut restored.main_rng,
             &mut restored.mapgen_rng,
-            &mut restored.resolved_terrain,
-            &mut restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
             crate::sim::world::SnapshotProcessState::Live(&sim),
         );
-        *restored.resolved_terrain = (*sim.resolved_terrain).clone();
+        *restored.map.resolved_terrain = (*sim.map.resolved_terrain).clone();
         restored.restore_after_snapshot_load().unwrap();
         assert_eq!(sim.state_hash(), restored.state_hash());
         for frame in 101..126 {

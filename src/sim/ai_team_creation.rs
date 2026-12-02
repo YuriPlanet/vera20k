@@ -64,6 +64,7 @@ use crate::sim::superweapon::SuperWeapons;
 use crate::sim::superweapon::{super_nearly_ready, super_types_with_type};
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::create_team;
+use crate::sim::team_script_vm::destroy_team;
 use crate::sim::team_script_vm::team_type_can_recruit;
 use crate::sim::team_script_vm::{
     TeamAiTriggerDefinition, TeamAiTriggerOwner, TeamMemberTypeIdentity, TeamTypeDefinition,
@@ -182,7 +183,7 @@ pub(crate) fn update_team_creation(
             &mut sim.scenario_rng,
             &mut sim.team_script_vm,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.trigger_runtime,
             team_type,
             Some(owner),
@@ -248,8 +249,8 @@ fn select_team_types(
                 &sim.debug_tools,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.zone_grid.as_ref(),
-                sim.resolved_terrain.as_ref(),
+                sim.map.zone_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
                 &sim.super_weapons,
                 &sim.trigger_runtime,
@@ -295,7 +296,17 @@ pub(crate) fn select_team_types_with(
         } else if let Some(oldest) = oldest_defense_team(&sim.team_script_vm, owner) {
             teams -= 1;
             defense_full = true;
-            sim.destroy_team(oldest, rules, frame_effects);
+            destroy_team(
+                &mut sim.substrate,
+                &sim.session,
+                &sim.object_placement_scope,
+                &mut sim.team_script_vm,
+                &sim.houses,
+                &mut sim.trigger_runtime,
+                oldest,
+                rules,
+            );
+            sim.apply_call_follow_ups(rules, frame_effects);
         }
         if teams < team_cap {
             picked = draw_ai_trigger(sim, rules, owner, enemy, defense_full, eligible, draw);

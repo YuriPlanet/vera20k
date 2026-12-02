@@ -101,19 +101,19 @@ fn world(rules: &RuleSet) -> Simulation {
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
     sim.session.publish_started();
-    *sim.overlay_grid = Some(OverlayGrid::new(32, 32));
-    *sim.bridge_state = Some(bridges);
-    *sim.zone_grid = Some(zones.into());
-    *sim.path_grid = Some(Arc::new(path));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
+    *sim.map.bridge_state = Some(bridges);
+    *sim.map.zone_grid = Some(zones.into());
+    *sim.map.path_grid = Some(Arc::new(path));
     install_resolved_terrain_for_new_map(
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         terrain,
     );
     let owner = sim.interner.intern("Americans");
@@ -304,7 +304,7 @@ fn vehicle_passenger_escape_matches_native_caller_scatter() {
             "{name}: Scenario RNG"
         );
         assert!(
-            !object_placement_scope_active(*sim.object_placement_scope_depth),
+            !object_placement_scope_active(sim.object_placement_scope.depth()),
             "{name}: the completed Rust caller balances its placement scope"
         );
         assert_eq!(

@@ -86,7 +86,7 @@ fn authored_retail_trailer_keeps_global_cadence_and_outlives_its_aircraft() {
     assert_eq!((first.owner_entity(), first.owner_house()), (None, None));
 
     // Preserve the still-delayed child through the normal snapshot restore.
-    let terrain = sim.resolved_terrain.as_ref().unwrap().clone();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
     let saved = GameSnapshot::save(&sim, 0, 0, "aircraft trailer", 0);
     let mut sim = GameSnapshot::load(&saved).unwrap().sim;
     sim.restore_after_snapshot_load().unwrap();
@@ -159,10 +159,10 @@ fn trailer_invalid_divisors_stop_before_construction_and_fail_the_frame() {
         &mut sim.sound_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &mut sim.alpha_shapes,
         plane,
@@ -188,10 +188,10 @@ fn trailer_invalid_divisors_stop_before_construction_and_fail_the_frame() {
             &mut sim.sound_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             plane,
@@ -231,10 +231,10 @@ fn trailer_invalid_divisors_stop_before_construction_and_fail_the_frame() {
             &mut sim.sound_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             plane,

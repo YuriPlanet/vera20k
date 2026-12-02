@@ -93,39 +93,6 @@ impl ParasiteState {
     }
 }
 
-impl Simulation {
-    /// [`reset_parasite_grapple`] on the world's owners, for callers that hold the world.
-    pub(crate) fn reset_parasite_grapple(&mut self, owner: u64, rules: &RuleSet) {
-        reset_parasite_grapple(
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &self.building_upgrade_art_names,
-            &mut self.terrain_objects,
-            &self.ore_growth_config,
-            &mut self.ore_growth_state,
-            &self.session,
-            &mut self.scenario_rng,
-            &mut self.native_unique_ids,
-            &mut self.fog,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &mut self.projectiles,
-            &mut self.waves,
-            &mut self.expiry_listeners,
-            &mut self.resolved_terrain,
-            &self.shared_cell_dummy,
-            &mut self.overlay_grid,
-            &mut self.smudge_grid,
-            &mut self.dirty_cells,
-            &self.power_states,
-            &mut self.alpha_shapes,
-            owner,
-            rules,
-        )
-    }
-}
-
 /// Shared AttachTo/ExitUnit/grapple cleanup. Delete broadcasts expiry before
 /// the held pointer and invalidation latch clear (62A7E0..62A84B).
 pub(crate) fn reset_parasite_grapple(
@@ -342,7 +309,7 @@ impl Simulation {
         };
         //62983A: a present unsuitable Cell releases. MapClass's shared dummy
         // is present too; only an absent map in a component fixture skips it.
-        if self.resolved_terrain.as_ref().is_some_and(|terrain| {
+        if self.map.resolved_terrain.as_ref().is_some_and(|terrain| {
             !terrain.native_cell_is_water_set_tile(
                 terrain.native_cell_identity((
                     target.position.rx() as i16,
@@ -398,10 +365,10 @@ impl Simulation {
                         &mut self.sound_events,
                         &mut self.projectiles,
                         &mut self.waves,
-                        &mut self.resolved_terrain,
-                        &self.shared_cell_dummy,
-                        &mut self.overlay_grid,
-                        &mut self.smudge_grid,
+                        &mut self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        &mut self.map.overlay_grid,
+                        &mut self.map.smudge_grid,
                         &mut self.dirty_cells,
                         &mut self.alpha_shapes,
                         rules,
@@ -434,10 +401,10 @@ impl Simulation {
                         &mut self.sound_events,
                         &mut self.projectiles,
                         &mut self.waves,
-                        &mut self.resolved_terrain,
-                        &self.shared_cell_dummy,
-                        &mut self.overlay_grid,
-                        &mut self.smudge_grid,
+                        &mut self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        &mut self.map.overlay_grid,
+                        &mut self.map.smudge_grid,
                         &mut self.dirty_cells,
                         &mut self.alpha_shapes,
                         owner,
@@ -490,10 +457,10 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     victim,
@@ -549,10 +516,10 @@ impl Simulation {
                         &mut self.sound_events,
                         &mut self.projectiles,
                         &mut self.waves,
-                        &mut self.resolved_terrain,
-                        &self.shared_cell_dummy,
-                        &mut self.overlay_grid,
-                        &mut self.smudge_grid,
+                        &mut self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        &mut self.map.overlay_grid,
+                        &mut self.map.smudge_grid,
                         &mut self.dirty_cells,
                         &mut self.alpha_shapes,
                         owner,
@@ -578,10 +545,10 @@ impl Simulation {
                         &mut self.projectiles,
                         &mut self.waves,
                         &mut self.expiry_listeners,
-                        &mut self.resolved_terrain,
-                        &self.shared_cell_dummy,
-                        &mut self.overlay_grid,
-                        &mut self.smudge_grid,
+                        &mut self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        &mut self.map.overlay_grid,
+                        &mut self.map.smudge_grid,
                         &mut self.dirty_cells,
                         &self.power_states,
                         &mut self.alpha_shapes,
@@ -610,7 +577,7 @@ impl Simulation {
                 &mut self.substrate,
                 &self.interner,
                 &mut self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 anim,
                 Some(victim),
                 rules,
@@ -972,10 +939,10 @@ impl Simulation {
             &mut self.projectiles,
             &mut self.waves,
             &mut self.expiry_listeners,
-            &mut self.resolved_terrain,
-            &self.shared_cell_dummy,
-            &mut self.overlay_grid,
-            &mut self.smudge_grid,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
             &mut self.dirty_cells,
             &self.power_states,
             &mut self.alpha_shapes,

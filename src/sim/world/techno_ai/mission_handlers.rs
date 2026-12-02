@@ -7,8 +7,11 @@ use super::{Simulation, can_acquire_target};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::building_entry::foot_enter_battle_bunker;
 use crate::sim::building_entry::foot_enter_bio_reactor;
+use crate::sim::building_entry::foot_enter_nearest_occupiable;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::deploy::own_map_cell;
 use crate::sim::entity_store::EntityStore;
@@ -23,8 +26,10 @@ use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::authority::mission_ready_to_commence;
 use crate::sim::mission::authority::{LiveReadyInputProvider, rate_epilogue};
 use crate::sim::mission::{MISSION_STUB_FRAMES, MissionId, MissionType};
+use crate::sim::movement::area_guard_navigation_head;
 use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::ground_pose::object_distance_to;
+use crate::sim::movement::handle_navigation_list;
 use crate::sim::movement::infantry_action::infantry_do_action;
 use crate::sim::movement::owns_foot_approach;
 use crate::sim::movement::set_infantry_null_destination;
@@ -36,14 +41,25 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::slave_manager::begin_slave_hunt;
+use crate::sim::slave_manager::infantry_mission_harvest;
 use crate::sim::slave_manager::reset_slave_manager;
+use crate::sim::slave_manager::slave_master_kick_due;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::tesla_charging::acquire_adjacent_tesla_coil;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUps;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::TypeTechLevels;
+use crate::sim::world::WorldMap;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::sim_house_ownership::owner_is_human;
 use crate::sim::world::unit_repair_seek::unit_mission_repair;
 use crate::sim::world::world_spawn::building_enter_idle_mode;
@@ -214,8 +230,8 @@ pub(crate) fn dispatch_foot_mission(
                 &sim.house_alliances,
                 &mut sim.lifecycle_test_events,
                 &sim.houses,
-                sim.zone_grid.as_ref(),
-                sim.resolved_terrain.as_ref(),
+                sim.map.zone_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.ares_tunnels,
                 id,
                 rules,
@@ -292,11 +308,11 @@ pub(crate) fn dispatch_foot_mission(
                 &mut sim.sound_events,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.zone_grid.as_ref(),
-                &sim.path_grid,
-                &sim.resolved_terrain,
-                &sim.shared_cell_dummy,
-                sim.overlay_grid.as_ref(),
+                sim.map.zone_grid.as_ref(),
+                &sim.map.path_grid,
+                &sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
                 &sim.trigger_runtime,
                 id,
@@ -341,11 +357,11 @@ pub(crate) fn dispatch_foot_mission(
                 &mut sim.sound_events,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.zone_grid.as_ref(),
-                &sim.path_grid,
-                &sim.resolved_terrain,
-                &sim.shared_cell_dummy,
-                sim.overlay_grid.as_ref(),
+                sim.map.zone_grid.as_ref(),
+                &sim.map.path_grid,
+                &sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
                 &sim.trigger_runtime,
                 id,
@@ -459,8 +475,8 @@ pub(crate) fn dispatch_foot_mission(
                 &sim.session,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 id,
                 rules,
             );
@@ -478,7 +494,7 @@ pub(crate) fn dispatch_foot_mission(
                 &sim.session,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.ext_modules,
                 id,
                 rules,
@@ -496,8 +512,8 @@ pub(crate) fn dispatch_foot_mission(
                 &sim.session,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &sim.ext_modules,
                 id,
                 rules,
@@ -526,7 +542,24 @@ pub(crate) fn dispatch_foot_mission(
             MissionHandlerEvaluation { delay, queue }
         }
         (EntityCategory::Unit | EntityCategory::Infantry, Some(MissionType::Attack)) => {
-            hover_attack_reanchor(sim, rules, id, ctx);
+            hover_attack_reanchor(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.houses,
+                &sim.map,
+                rules,
+                id,
+            );
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
             // Foot4D4E0D..4D4E53 asks Greatest_Threat(mask1) while charging,
             // without passive scan gates or timer writes. A failed scan keeps
             // its coil; a successful scan clears the flag even on setter refusal.
@@ -550,10 +583,10 @@ pub(crate) fn dispatch_foot_mission(
                     &sim.team_script_vm,
                     &sim.houses,
                     &mut sim.scan_batch,
-                    sim.zone_grid.as_ref(),
-                    sim.path_grid.as_deref(),
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.zone_grid.as_ref(),
+                    sim.map.path_grid.as_deref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     &sim.power_states,
                     rules,
                     ctx.overlay_registry,
@@ -608,7 +641,7 @@ pub(crate) fn dispatch_foot_mission(
                 &sim.substrate.voxel_anims,
                 &sim.interner,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 rules,
                 id,
             ) {
@@ -628,7 +661,30 @@ pub(crate) fn dispatch_foot_mission(
             Some(mission @ (MissionType::Guard | MissionType::Sticky | MissionType::AreaGuard)),
         ) if !input.infantry_deployed_do_type => {
             infantry_guard_handled = true;
-            let delay = infantry_automatic_guard_delay(sim, id, rules, mission);
+            let delay = infantry_automatic_guard_delay(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.object_placement_scope,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &sim.team_script_vm,
+                &sim.houses,
+                &sim.map,
+                &sim.ares_firestorm,
+                &sim.trigger_runtime,
+                &sim.ext_modules,
+                id,
+                rules,
+                mission,
+            );
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
             MissionHandlerEvaluation::cadence(delay)
         }
@@ -686,11 +742,11 @@ pub(crate) fn dispatch_foot_mission(
                     &mut sim.sound_events,
                     &sim.team_script_vm,
                     &sim.houses,
-                    sim.zone_grid.as_ref(),
-                    &sim.path_grid,
-                    &sim.resolved_terrain,
-                    &sim.shared_cell_dummy,
-                    sim.overlay_grid.as_ref(),
+                    sim.map.zone_grid.as_ref(),
+                    &sim.map.path_grid,
+                    &sim.map.resolved_terrain,
+                    &sim.map.shared_cell_dummy,
+                    sim.map.overlay_grid.as_ref(),
                     &sim.ares_firestorm,
                     &sim.trigger_runtime,
                     id,
@@ -710,9 +766,11 @@ pub(crate) fn dispatch_foot_mission(
             } else {
                 //52139A..5213EE: native GetCell/MapCell, Cell's site and
                 // fixed GetWeapon1. This lookup never substitutes the deck.
-                let Some(at) =
-                    own_map_cell(&sim.substrate.entities, sim.resolved_terrain.as_ref(), id)
-                else {
+                let Some(at) = own_map_cell(
+                    &sim.substrate.entities,
+                    sim.map.resolved_terrain.as_ref(),
+                    id,
+                ) else {
                     return Ok(bridge_changed);
                 };
                 let target = crate::sim::combat::TargetKind::Cell(at.0, at.1);
@@ -748,8 +806,8 @@ pub(crate) fn dispatch_foot_mission(
                         alliances: &sim.house_alliances,
                         active_wave_links: &sim.active_wave_links,
                         houses: &sim.houses,
-                        terrain: sim.resolved_terrain.as_ref(),
-                        overlays: sim.overlay_grid.as_ref(),
+                        terrain: sim.map.resolved_terrain.as_ref(),
+                        overlays: sim.map.overlay_grid.as_ref(),
                         power_states: &sim.power_states,
                         rules,
                         fog: None,
@@ -798,11 +856,11 @@ pub(crate) fn dispatch_foot_mission(
                         &mut sim.sound_events,
                         &sim.team_script_vm,
                         &sim.houses,
-                        sim.zone_grid.as_ref(),
-                        &sim.path_grid,
-                        &sim.resolved_terrain,
-                        &sim.shared_cell_dummy,
-                        sim.overlay_grid.as_ref(),
+                        sim.map.zone_grid.as_ref(),
+                        &sim.map.path_grid,
+                        &sim.map.resolved_terrain,
+                        &sim.map.shared_cell_dummy,
+                        sim.map.overlay_grid.as_ref(),
                         &sim.ares_firestorm,
                         &sim.trigger_runtime,
                         id,
@@ -946,7 +1004,39 @@ pub(crate) fn dispatch_foot_mission(
             // Miner's kick (`0x00740815..0x0074084F`, `sim::slave_manager`),
             // then the harvester arms and the Construction Yard maker's Unload
             // arm, in that order.
-            let kick = sim.slave_master_mission_kick(id, mission, rules, ctx.overlay_registry);
+            // ShouldRecallSlaves's scan goes to the Wasm module `HarvestCell`
+            // first (`ext_modules::control`).
+            let kick = slave_master_kick_due(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.object_placement_scope,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                &sim.map,
+                &sim.ares_firestorm,
+                id,
+                rules,
+                ctx.overlay_registry,
+            )
+            .map(|due| {
+                due.decide(|native| sim.module_harvest_cell(rules, id, native))
+                    .then(|| {
+                        crate::sim::slave_manager::slave_master_kick(
+                            &mut sim.substrate,
+                            &mut sim.scenario_rng,
+                            rules,
+                            id,
+                            mission,
+                        )
+                    })
+            });
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
             if let Some(delay) = kick? {
                 MissionHandlerEvaluation::cadence(delay)
@@ -988,7 +1078,34 @@ pub(crate) fn dispatch_foot_mission(
         // `InfantryClass::Mission_Harvest @ 0x00522E70` (Infantry `vt+0x224`),
         // the slave's dig (`sim::slave_manager`).
         (EntityCategory::Infantry, Some(MissionType::Harvest)) => {
-            match sim.infantry_mission_harvest(id, rules, ctx.overlay_registry, &mut ctx.effects)? {
+            let harvest = infantry_mission_harvest(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.object_placement_scope,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &sim.team_script_vm,
+                &sim.houses,
+                &mut sim.map,
+                &mut sim.dirty_cells,
+                &sim.ares_firestorm,
+                &sim.trigger_runtime,
+                id,
+                rules,
+                ctx.overlay_registry,
+            );
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
+            match harvest? {
                 (delay, true) => MissionHandlerEvaluation::queue(delay, MissionType::Guard),
                 (delay, false) => MissionHandlerEvaluation::cadence(delay),
             }
@@ -1019,12 +1136,39 @@ pub(crate) fn dispatch_foot_mission(
         // `RandomRanged(0, 2)`; anything else runs the Foot body, which
         // starts an idle manager's hunt itself (`evaluate_foot_area_guard`).
         (EntityCategory::Unit, Some(MissionType::AreaGuard)) => {
-            let kick = sim.slave_master_mission_kick(
+            // ShouldRecallSlaves's scan goes to the Wasm module `HarvestCell`
+            // first (`ext_modules::control`).
+            let kick = slave_master_kick_due(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.object_placement_scope,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                &sim.map,
+                &sim.ares_firestorm,
                 id,
-                MissionType::AreaGuard,
                 rules,
                 ctx.overlay_registry,
-            );
+            )
+            .map(|due| {
+                due.decide(|native| sim.module_harvest_cell(rules, id, native))
+                    .then(|| {
+                        crate::sim::slave_manager::slave_master_kick(
+                            &mut sim.substrate,
+                            &mut sim.scenario_rng,
+                            rules,
+                            id,
+                            MissionType::AreaGuard,
+                        )
+                    })
+            });
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
             match kick? {
                 Some(delay) => MissionHandlerEvaluation::cadence(delay),
@@ -1095,11 +1239,11 @@ pub(crate) fn dispatch_foot_mission(
                 &mut sim.sound_events,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.zone_grid.as_ref(),
-                &sim.path_grid,
-                &sim.resolved_terrain,
-                &sim.shared_cell_dummy,
-                sim.overlay_grid.as_ref(),
+                sim.map.zone_grid.as_ref(),
+                &sim.map.path_grid,
+                &sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
                 &sim.trigger_runtime,
                 id,
@@ -1227,7 +1371,7 @@ pub(crate) fn dispatch_foot_mission(
             &mut sim.substrate.entities,
             &sim.interner,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             id,
             MissionId::from_known(queued_mission),
@@ -1329,18 +1473,36 @@ fn deploy_shim_desolator(object: &crate::rules::object_type::ObjectType, ares: b
 /// The shared class callers treat only signed-1 as the Foot fallback. Native
 /// executions and stop-before-latch observations: infantry_auto_deploy.json.
 fn infantry_automatic_guard_delay(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut crate::sim::rng::SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
     id: u64,
     rules: &RuleSet,
     mission: MissionType,
 ) -> i32 {
-    let Some(actor) = sim.substrate.entities.get(id) else {
+    let Some(actor) = substrate.entities.get(id) else {
         return -1;
     };
-    let Some(house) = sim.houses.get(&actor.owner()) else {
+    let Some(house) = houses.get(&actor.owner()) else {
         return -1;
     };
-    let Some(object) = sim.interner.object_type_in_category(
+    let Some(object) = interner.object_type_in_category(
         actor.type_ref(),
         crate::rules::object_type::ObjectCategory::Infantry,
         rules,
@@ -1349,10 +1511,10 @@ fn infantry_automatic_guard_delay(
     };
     // VERA: a house whose `Abilities` a Wasm module claimed deploys by order
     // (RFC 0001 6i, `sim::ext_modules::claims`).
-    if house.is_controlled_by_human(sim.session.rule_policy())
+    if house.is_controlled_by_human(session.rule_policy())
         || module_claims(
-            &sim.houses,
-            &sim.ext_modules,
+            houses,
+            ext_modules,
             actor.owner(),
             vera20k_wasm_ext::DOMAIN_ABILITIES,
         )
@@ -1367,19 +1529,19 @@ fn infantry_automatic_guard_delay(
     // of unsigned elapsed frames changes admission across the sign boundary.
     let deadline = (actor.mission.mission_start_frame() as i32)
         .wrapping_add(house.difficulty_value(&rules.general.ai_auto_deploy_frame_delay));
-    if deadline >= sim.session.binary_frame() as i32 {
+    if deadline >= session.binary_frame() as i32 {
         return -1;
     }
     if let Some(archive) = actor.archive_target() {
         use crate::sim::movement::ground_pose::{object_get_coords, target_get_coords};
         use crate::util::lepton::lepton_to_cell_packed;
-        let terrain = sim.resolved_terrain.as_ref();
+        let terrain = map.resolved_terrain.as_ref();
         let here = object_get_coords(actor, terrain);
         let Some(post) = target_get_coords(
             archive,
-            &sim.substrate.entities,
-            &sim.substrate.voxel_anims,
-            &sim.terrain_objects,
+            &substrate.entities,
+            &substrate.voxel_anims,
+            terrain_objects,
             terrain
                 .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
                 .as_ref(),
@@ -1403,7 +1565,32 @@ fn infantry_automatic_guard_delay(
     if !moving {
         //521631..521659 returns raw signed Count27 even when DoAction refuses
         // (or the Wasm module `DeployAllowed` does).
-        let _ = sim.infantry_request_deploy(id, false, rules);
+        let _ = crate::sim::deploy::infantry_request_deploy(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope.depth(),
+            &mut *substrate,
+            &mut *interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            &mut *rng,
+            fog,
+            alliances,
+            &mut *lifecycle_test_events,
+            &mut *sounds,
+            teams,
+            houses,
+            map.zone_grid.as_ref(),
+            &map.path_grid,
+            &map.resolved_terrain,
+            &map.shared_cell_dummy,
+            map.overlay_grid.as_ref(),
+            ares_firestorm,
+            triggers,
+            id,
+            rules,
+        );
         return rules
             .animation_sequence_in_category(
                 crate::rules::object_type::ObjectCategory::Infantry,
@@ -1415,28 +1602,28 @@ fn infantry_automatic_guard_delay(
     // Stock GI/GGI use Walk. Stop75ADA0 retains a paid head; with no head
     // it synchronously invokes521B40 before this producer writes6E4=1.
     let stopped = walk_stop_moving(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &mut sim.scenario_rng,
-        &sim.fog,
-        &sim.house_alliances,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &sim.team_script_vm,
-        &sim.houses,
-        sim.zone_grid.as_ref(),
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        sim.overlay_grid.as_ref(),
-        &sim.ares_firestorm,
-        &sim.trigger_runtime,
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope.depth(),
+        &mut *substrate,
+        &mut *interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        &mut *rng,
+        fog,
+        alliances,
+        &mut *lifecycle_test_events,
+        &mut *sounds,
+        teams,
+        houses,
+        map.zone_grid.as_ref(),
+        &map.path_grid,
+        &map.resolved_terrain,
+        &map.shared_cell_dummy,
+        map.overlay_grid.as_ref(),
+        ares_firestorm,
+        triggers,
         id,
         rules,
     );
@@ -1446,13 +1633,13 @@ fn infantry_automatic_guard_delay(
     // Sim-scale deviation (notes wait for the world caller): a Wasm
     // `DeployAllowed` deploy the Stop callback (0x00521B40) left applies after
     // the latch write and the epilogue draw below.
-    sim.substrate
+    substrate
         .entities
         .get_mut(id)
         .expect("Guard Stop retains its Infantry receiver")
         .mission_leaf
         .set_infantry_pending_deploy(1);
-    rate_epilogue(rules, mission, &mut sim.scenario_rng)
+    rate_epilogue(rules, mission, &mut *rng)
 }
 
 /// Scalar native-policy fixtures use the same selector as the concrete idle
@@ -1590,7 +1777,20 @@ impl Simulation {
         if entity.mission.effective().known() != Some(MissionType::Deliberate)
             && entity.attack_target.target().is_none()
         {
-            self.handle_navigation_list(id, rules, effects);
+            handle_navigation_list(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &self.houses,
+                &self.map,
+                id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, effects);
         }
         let Some(entity) = self.substrate.entities.get(id) else {
             return saved_base_return;
@@ -1664,10 +1864,10 @@ pub(crate) fn enter_idle_mode(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
             &sim.interner,
-            *sim.object_placement_scope_depth,
+            sim.object_placement_scope.depth(),
             *sim.buildup_bypass,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             id,
             false,
@@ -1722,10 +1922,10 @@ pub(crate) fn techno_unlimbo_idle_mode(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
                 &sim.interner,
-                *sim.object_placement_scope_depth,
+                sim.object_placement_scope.depth(),
                 *sim.buildup_bypass,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 id,
                 true,
@@ -1942,7 +2142,18 @@ fn evaluate_foot_hunt(
         {
             let _ = sim.infantry_idle_action(id, rules, ctx.overlay_registry, &mut ctx.effects);
         } else {
-            hunt_march_on_player(sim, id, rules, ctx);
+            hunt_march_on_player(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.houses,
+                &sim.map,
+                &sim.ext_modules,
+                id,
+                rules,
+            );
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
         }
     }
@@ -1959,15 +2170,20 @@ fn evaluate_foot_hunt(
 /// player's base. House50DEF0 owns alternate/primary selection; Map5657A0
 /// resolves the returned cell before the class destination setter runs.
 fn hunt_march_on_player(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    ext_modules: &ExtModules,
     id: u64,
     rules: &RuleSet,
-    ctx: &mut super::ObjectAiCtx<'_>,
 ) {
-    let Some(cell) = sim
-        .session
+    let Some(cell) = session
         .current_house()
-        .and_then(|owner| sim.houses.get(&owner))
+        .and_then(|owner| houses.get(&owner))
         .map(|house| house.base_origin())
         .filter(|cell| *cell != (0, 0))
     else {
@@ -1975,37 +2191,49 @@ fn hunt_march_on_player(
     };
     // A house whose `Forces` a Wasm module claims (RFC 0001 6i) does not
     // march its hunters on the player.
-    if sim.substrate.entities.get(id).is_some_and(|entity| {
+    if substrate.entities.get(id).is_some_and(|entity| {
         module_claims(
-            &sim.houses,
-            &sim.ext_modules,
+            houses,
+            ext_modules,
             entity.owner(),
             vera20k_wasm_ext::DOMAIN_FORCES,
         )
     }) {
         return;
     }
-    reset_slave_manager(&mut sim.substrate, &sim.session, id);
+    reset_slave_manager(&mut *substrate, session, id);
     // Sim-scale deviation (notes wait for the world caller): the slaves'
     // resets apply after the destination's preflight below (Foot4D5506..5576).
-    let (rx, ry) = sim.resolved_terrain.as_ref().map_or(cell, |terrain| {
+    let (rx, ry) = map.resolved_terrain.as_ref().map_or(cell, |terrain| {
         let identity = terrain.native_cell_identity((cell.0 as i16, cell.1 as i16));
         let (x, y) = terrain.native_cell_coord(identity);
         (x as u16, y as u16)
     });
-    let _ = sim.assign_destination_represented(
+    let _ = crate::sim::mission::authority::leave_destination_represented(
+        &substrate.entities,
+        &mut substrate.call_follow_ups,
+        &substrate.voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
         id,
         Some(crate::sim::components::NavTargetRef::cell(rx, ry)),
         rules,
-        &mut ctx.effects,
+        false,
     );
-    let _ = sim.mission_queue_exact(
-        id,
-        MissionId::from_known(MissionType::Move),
-        1,
-        sim.session.binary_frame(),
-        &crate::sim::mission::authority::LiveReadyInputProvider { rules },
-    );
+    // Queue_Mission(Move, 1) after the setter, which its note before this
+    // one makes.
+    substrate
+        .call_follow_ups
+        .push(crate::sim::world::CallFollowUp::QueueMission {
+            id,
+            mission: MissionType::Move,
+            commence: true,
+        });
 }
 
 /// Whether Mission_Hunt scans (`0x004D5367`): its type is not `StupidHunt=`.
@@ -2108,8 +2336,8 @@ fn hunt_infantry_arm(
             &sim.substrate.entities,
             &sim.interner,
             &sim.terrain_objects,
-            sim.zone_grid.as_ref(),
-            &sim.resolved_terrain,
+            sim.map.zone_grid.as_ref(),
+            &sim.map.resolved_terrain,
             id,
             rules,
         )
@@ -2132,11 +2360,11 @@ fn hunt_infantry_arm(
             &mut sim.sound_events,
             &sim.team_script_vm,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            &sim.path_grid,
-            &sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             &sim.ares_tunnels,
             &sim.trigger_runtime,
@@ -2161,7 +2389,7 @@ fn hunt_infantry_arm(
         &sim.substrate.entities,
         &sim.interner,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         id,
         rules,
@@ -2610,10 +2838,43 @@ pub(super) fn evaluate_foot_area_guard(
         );
         return MissionHandlerEvaluation::cadence(1);
     }
-    if let Some(head) = foot_building_entry_head(sim, rules, id, MissionType::AreaGuard, ctx) {
-        return head;
+    if foot_building_entry_head(
+        sim.playfield_bounds(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &sim.houses,
+        &sim.map,
+        &sim.ares_tunnels,
+        rules,
+        id,
+    ) {
+        sim.apply_call_follow_ups(rules, &mut ctx.effects);
+        return foot_building_entry_cadence(
+            &sim.substrate.entities,
+            rules,
+            id,
+            MissionType::AreaGuard,
+        );
     }
-    sim.area_guard_navigation_head(id, rules, &mut ctx.effects);
+    area_guard_navigation_head(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
+        id,
+        rules,
+    );
+    sim.apply_call_follow_ups(rules, &mut ctx.effects);
     area_guard_post_off_building(
         sim.playfield_bounds(),
         sim.playfield_size_height(),
@@ -2625,10 +2886,10 @@ pub(super) fn evaluate_foot_area_guard(
         &sim.session,
         &sim.house_alliances,
         &sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.ext_modules,
         id,
     );
@@ -2665,7 +2926,7 @@ pub(super) fn evaluate_foot_area_guard(
     if needs_post {
         let post = crate::sim::movement::ground_pose::physical_cell_target(
             &sim.substrate.entities,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             id,
         );
         if let Some(entity) = sim.substrate.entities.get_mut(id) {
@@ -2717,7 +2978,7 @@ pub(super) fn evaluate_foot_area_guard(
             &sim.substrate.entities,
             &sim.substrate.voxel_anims,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             id,
             post,
         )
@@ -2746,7 +3007,7 @@ pub(super) fn evaluate_foot_area_guard(
             &sim.terrain_objects,
             &sim.session,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             id,
             rules,
             archive,
@@ -2783,9 +3044,9 @@ pub(super) fn evaluate_foot_area_guard(
         &sim.session,
         &sim.house_alliances,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
         id,
         rules,
     );
@@ -2827,7 +3088,7 @@ pub(super) fn evaluate_foot_area_guard(
         &sim.substrate.voxel_anims,
         &sim.interner,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         rules,
         id,
     ) {
@@ -2848,63 +3109,97 @@ pub(super) fn evaluate_foot_area_guard(
 /// once a garrison seek has commenced it. `+0x691` (vt+0x34C) follows,
 /// seeking across the entire Building registry for script64's civilian
 /// garrison teams (`sim::building_entry`).
+///
+/// Answers whether a seek ran. Its notes are left for the caller, which
+/// applies them and then answers [`foot_building_entry_cadence`], as the
+/// seek's own calls finish before gamemd reads the mission.
 fn foot_building_entry_head(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_tunnels: &AresTunnels,
+    rules: &RuleSet,
+    id: u64,
+) -> bool {
+    let Some(entity) = substrate.entities.get(id) else {
+        return false;
+    };
+    let latches = entity.seldom.building_entry;
+    if latches.should_enter_absorber() {
+        let _ = foot_enter_bio_reactor(
+            &mut *substrate,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            &mut *lifecycle_test_events,
+            houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            ares_tunnels,
+            id,
+            rules,
+        );
+    } else if latches.should_enter_occupiable() {
+        let _ = foot_enter_battle_bunker(
+            playfield_bounds,
+            &mut substrate.entities,
+            &mut substrate.call_follow_ups,
+            &substrate.voxel_anims,
+            interner,
+            type_tech_levels,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            id,
+            rules,
+        );
+    } else if latches.should_enter_nearest_occupiable() {
+        let _ = foot_enter_nearest_occupiable(
+            playfield_bounds,
+            &mut substrate.entities,
+            &mut substrate.call_follow_ups,
+            &substrate.voxel_anims,
+            interner,
+            type_tech_levels,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map,
+            id,
+            rules,
+        );
+    } else {
+        return false;
+    }
+    true
+}
+
+/// The building-entry head's answer once its seek's notes are applied: the
+/// then-current mission's `ftol(Rate × 900)` (`0x005B3A00`), `mission`'s
+/// when the object has none.
+fn foot_building_entry_cadence(
+    entities: &crate::sim::entity_store::EntityStore,
     rules: &RuleSet,
     id: u64,
     mission: MissionType,
-    ctx: &mut super::ObjectAiCtx<'_>,
-) -> Option<MissionHandlerEvaluation> {
-    let latches = sim.substrate.entities.get(id)?.seldom.building_entry;
-    if latches.should_enter_absorber() {
-        let _ = foot_enter_bio_reactor(
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.house_alliances,
-            &mut sim.lifecycle_test_events,
-            &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
-            &sim.ares_tunnels,
-            id,
-            rules,
-        );
-        sim.apply_call_follow_ups(rules, &mut ctx.effects);
-    } else if latches.should_enter_occupiable() {
-        let _ = foot_enter_battle_bunker(
-            sim.playfield_bounds(),
-            &mut sim.substrate.entities,
-            &mut sim.substrate.call_follow_ups,
-            &sim.substrate.voxel_anims,
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.house_alliances,
-            &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
-            id,
-            rules,
-        );
-        sim.apply_call_follow_ups(rules, &mut ctx.effects);
-    } else if latches.should_enter_nearest_occupiable() {
-        let _ = sim.foot_enter_nearest_occupiable(id, rules, &mut ctx.effects);
-        sim.apply_call_follow_ups(rules, &mut ctx.effects);
-    } else {
-        return None;
-    }
-    let current = sim
-        .substrate
-        .entities
+) -> MissionHandlerEvaluation {
+    let current = entities
         .get(id)
         .and_then(|entity| entity.mission.current().known())
         .unwrap_or(mission);
-    Some(MissionHandlerEvaluation::cadence(mission_cadence(
-        rules, current,
-    )))
+    MissionHandlerEvaluation::cadence(mission_cadence(rules, current))
 }
 
 /// `FootClass::Mission_Guard` 0x004D5070, the body Guard(5) and Sticky(6) share.
@@ -2958,8 +3253,23 @@ pub(super) fn evaluate_foot_guard_cadence(
     mission: MissionType,
     ctx: &mut super::ObjectAiCtx<'_>,
 ) -> MissionHandlerEvaluation {
-    if let Some(head) = foot_building_entry_head(sim, rules, id, mission, ctx) {
-        return head;
+    if foot_building_entry_head(
+        sim.playfield_bounds(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &sim.houses,
+        &sim.map,
+        &sim.ares_tunnels,
+        rules,
+        id,
+    ) {
+        sim.apply_call_follow_ups(rules, &mut ctx.effects);
+        return foot_building_entry_cadence(&sim.substrate.entities, rules, id, mission);
     }
     // FootGuard4D50DB: a held Target takes the HoverAttack arm (4D51E0);
     // none, the adjacency scan and idle action. Both precede the rearm-timer
@@ -2970,7 +3280,24 @@ pub(super) fn evaluate_foot_guard_cadence(
         .get(id)
         .is_some_and(|entity| entity.attack_target.target().is_some())
     {
-        hover_attack_reanchor(sim, rules, id, ctx);
+        hover_attack_reanchor(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.map,
+            rules,
+            id,
+        );
+        sim.apply_call_follow_ups(rules, &mut ctx.effects);
     } else {
         let charging = acquire_adjacent_tesla_coil(
             &sim.substrate.occupancy,
@@ -2982,9 +3309,9 @@ pub(super) fn evaluate_foot_guard_cadence(
             &sim.session,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            sim.map.overlay_grid.as_ref(),
             id,
             rules,
         );
@@ -3098,53 +3425,73 @@ fn guard_queues_sabotage(
 /// concrete destination setter (4D4DFF/4D5217). The Jumpjet then owns its
 /// own placement search, NavCom rewrite and moving byte.
 fn hover_attack_reanchor(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
     rules: &RuleSet,
     id: u64,
-    ctx: &mut super::ObjectAiCtx<'_>,
 ) {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some(entity) = entities.get(id) else {
         return;
     };
-    if !sim
-        .interner
+    if !interner
         .object_type(entity.type_ref(), rules)
         .is_some_and(|object| object.hover_attack)
         || crate::sim::movement::air_movement::current_fly_height(
             entity,
-            sim.resolved_terrain.as_ref(),
+            map.resolved_terrain.as_ref(),
         ) != 0
     {
         return;
     }
     let (rx, ry) = techno_nearby_location(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.terrain_objects,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
-        sim.session.binary_frame(),
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        map.zone_grid.as_ref(),
+        map.path_grid.as_deref(),
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        session.binary_frame(),
         id,
         Some(id),
         rules,
     )
     .unwrap_or((0, 0));
-    if let Some(terrain) = sim.resolved_terrain.as_ref() {
+    if let Some(terrain) = map.resolved_terrain.as_ref() {
         terrain.native_cell_identity((rx, ry));
     }
-    if let Err(error) = sim.assign_destination_represented(
+    if let Err(error) = crate::sim::mission::authority::leave_destination_represented(
+        entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
         id,
         Some(crate::sim::components::NavTargetRef::cell(
             rx as u16, ry as u16,
         )),
         rules,
-        &mut ctx.effects,
+        false,
     ) {
         log::debug!("HoverAttack {id} kept its destination: {error}");
     }
@@ -3497,8 +3844,8 @@ fn infantry_deployed_attack_reacquire(
         &sim.interner,
         &sim.terrain_objects,
         &sim.house_alliances,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         sim.session.binary_frame(),
         rules,
         id,
@@ -3521,8 +3868,8 @@ fn infantry_deployed_attack_reacquire(
             &sim.house_alliances,
             &sim.active_wave_links,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.power_states,
             rules,
             id,
@@ -3781,7 +4128,7 @@ mod terrain_target_tests {
             &sim.substrate.voxel_anims,
             &sim.interner,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &rules,
             1
         ));
@@ -3802,7 +4149,7 @@ mod terrain_target_tests {
             &sim.substrate.voxel_anims,
             &sim.interner,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &rules,
             1
         ));
@@ -3840,7 +4187,7 @@ mod terrain_target_tests {
             &sim.substrate.voxel_anims,
             &sim.interner,
             &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &rules,
             1
         ));

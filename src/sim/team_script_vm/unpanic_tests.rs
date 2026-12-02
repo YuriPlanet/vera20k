@@ -148,7 +148,7 @@ fn unpanic_uses_the_type_gate_and_preserves_stance_and_clocks() {
 
 fn tick(sim: &mut Simulation, rules: &RuleSet) {
     let commands = sim.take_due_commands();
-    let grid = path_grid_snapshot(&sim.path_grid);
+    let grid = path_grid_snapshot(&sim.map.path_grid);
     sim.advance_tick(&commands, Some(rules), grid.as_deref(), None, 33);
 }
 

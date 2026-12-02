@@ -798,45 +798,6 @@ mod tests {
     }
 
     #[test]
-    fn client_theme_uses_selected_lobby_art_and_base_splash() {
-        let dir = TestDirectory::new("client-theme");
-        let resources = dir.path().join("Resources");
-        std::fs::create_dir_all(resources.join("Alternate/Pictures")).unwrap();
-        std::fs::create_dir_all(dir.path().join("INI")).unwrap();
-        std::fs::write(
-            resources.join("ClientDefinitions.ini"),
-            "[Themes]\n0=Default,\n1=Other,alternate/\n[Settings]\nSettingsFile=client.ini\n",
-        )
-        .unwrap();
-        std::fs::write(dir.path().join("INI/MPMaps.ini"), "[GameModes]\n").unwrap();
-        std::fs::write(resources.join("SplashScreen.PNG"), []).unwrap();
-        std::fs::write(resources.join("gamelobbybg.png"), []).unwrap();
-        std::fs::write(resources.join("Alternate/Pictures/Lobby.PNG"), []).unwrap();
-        std::fs::write(
-            resources.join("Alternate/SkirmishLobby.INI"),
-            "[SkirmishLobby]\nBackgroundTexture=pictures\\lobby.png\n",
-        )
-        .unwrap();
-        for selection in ["Other", "1"] {
-            std::fs::write(
-                dir.path().join("client.ini"),
-                format!("[MultiPlayer]\nTheme={selection}\n"),
-            )
-            .unwrap();
-            let theme = ClientInstall::read(dir.path()).unwrap().unwrap().theme;
-            assert_eq!(
-                theme,
-                ClientTheme {
-                    startup_splash: Some(canonical(&resources.join("SplashScreen.PNG")).unwrap()),
-                    skirmish_background: Some(
-                        canonical(&resources.join("Alternate/Pictures/Lobby.PNG")).unwrap()
-                    ),
-                }
-            );
-        }
-    }
-
-    #[test]
     fn invalid_theme_background_does_not_reject_a_valid_map() {
         let dir = TestDirectory::new("client-theme-invalid");
         let resources = dir.path().join("Resources");

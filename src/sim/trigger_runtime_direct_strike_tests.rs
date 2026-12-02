@@ -246,11 +246,11 @@ fn direct_strikes_reject_missing_safe_prerequisites() {
     // An unset *valid* waypoint is native (0,0), not a missing input. The
     // absent terrain adapter, unlike an unset slot, is a safe rejection.
     assert!(run(&mut sim, &rules, 109));
-    let terrain = sim.resolved_terrain.take();
+    let terrain = sim.map.resolved_terrain.take();
     for kind in [96, 109] {
         assert!(!run(&mut sim, &rules, kind));
     }
-    *sim.resolved_terrain = terrain;
+    *sim.map.resolved_terrain = terrain;
     waypoint(&mut sim, (40, 40));
     let missing = RuleSet::from_ini(&IniFile::from_str("")).unwrap();
     assert!(!run(&mut sim, &missing, 96));

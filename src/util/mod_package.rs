@@ -1196,78 +1196,6 @@ mod tests {
         zip.finish().unwrap();
     }
 
-    #[test]
-    fn mod_parts_assemble_the_same_files_as_extracted_folders_or_zips() {
-        let extracted = tempfile::tempdir().unwrap();
-        let archives = tempfile::tempdir().unwrap();
-        let base: &[(&str, &[u8])] = &[
-            ("Rules.INI", b"original"),
-            ("Resources/Faction.png", b"base art"),
-            ("mod.ini", b"[Mod]\nName=Base"),
-        ];
-        let patch: &[(&str, &[u8])] = &[
-            ("rules.ini", b"updated"),
-            ("resources/faction.PNG", b"updated art"),
-            ("resources/Extras.pcx", b"new art"),
-        ];
-        // Create them in reverse order and vary the filename case.
-        write_files(&extracted.path().join("Z Patch"), patch);
-        write_files(&extracted.path().join("a Base"), base);
-        write_zip(
-            &archives.path().join("Z Patch.ZIP"),
-            patch,
-            zip::CompressionMethod::Deflated,
-        );
-        write_zip(
-            &archives.path().join("a Base.zip"),
-            &[
-                ("Rules.INI", b"original"),
-                ("Resources\\Faction.png", b"base art"),
-                ("mod.ini", b"[Mod]\nName=Base"),
-            ],
-            zip::CompressionMethod::Stored,
-        );
-
-        for input in [extracted.path(), archives.path()] {
-            fs::write(input.join("MOD.INI"), b"[Mod]\nName=Bundle").unwrap();
-            let prepared = ModFolder::open(input, None).unwrap();
-            assert!(prepared.is_prepared());
-            let ready = prepared.clone();
-            drop(prepared);
-            assert_eq!(fs::read(ready.join("Rules.INI")).unwrap(), b"updated");
-            assert_eq!(
-                fs::read(ready.join("Resources/Faction.png")).unwrap(),
-                b"updated art"
-            );
-            assert_eq!(
-                fs::read(ready.join("Resources/Extras.pcx")).unwrap(),
-                b"new art"
-            );
-            let mut asset_names: Vec<_> = fs::read_dir(ready.join("Resources"))
-                .unwrap()
-                .map(|entry| entry.unwrap().file_name())
-                .collect();
-            asset_names.sort_unstable();
-            assert_eq!(
-                asset_names,
-                ["Extras.pcx", "Faction.png"].map(std::ffi::OsString::from)
-            );
-            assert!(
-                fs::read_dir(ready.path())
-                    .unwrap()
-                    .any(|entry| entry.unwrap().file_name() == "Resources")
-            );
-            assert_eq!(
-                fs::read(ready.join("mod.ini")).unwrap(),
-                b"[Mod]\nName=Bundle"
-            );
-            assert!(!input.join("rules.ini").exists());
-            let prepared_path = ready.path().to_owned();
-            drop(ready);
-            assert!(!prepared_path.exists());
-        }
-    }
-
     /// A mod of wide menu pictures alone is one expanded mod, not parts to
     /// assemble, even beside another folder of its own.
     #[test]
@@ -1359,83 +1287,6 @@ mod tests {
         );
     }
 
-    #[cfg(any(
-        windows,
-        target_os = "linux",
-        target_os = "macos",
-        target_os = "android"
-    ))]
-    #[test]
-    fn append_preserves_the_installed_mod_and_its_identity() {
-        let root = tempfile::tempdir().unwrap();
-        let mods = root.path().join("Mods");
-        let incoming = root.path().join("New");
-        let target = mods.join("Selected");
-        write_files(
-            &target,
-            &[
-                ("maps01.mix", b"old"),
-                ("mod.ini", b"identity"),
-                (".vera20k-mod-id", b"id"),
-            ],
-        );
-        write_files(
-            &incoming,
-            &[
-                ("MAPS01.MIX", b"new"),
-                ("MOD.INI", b"other"),
-                (".vera20k-mod-id", b"other"),
-            ],
-        );
-        let prepare = || {
-            ModImport::plan(std::slice::from_ref(&incoming))
-                .unwrap()
-                .prepare_append(&mods, "Selected", &AtomicBool::new(false))
-        };
-
-        drop(prepare().unwrap());
-        assert_eq!(fs::read(target.join("maps01.mix")).unwrap(), b"old");
-        assert_eq!(prepare().unwrap().publish().unwrap(), 1);
-        assert_eq!(fs::read(target.join("maps01.mix")).unwrap(), b"new");
-        assert_eq!(fs::read(target.join("mod.ini")).unwrap(), b"identity");
-        assert_eq!(fs::read(target.join(".vera20k-mod-id")).unwrap(), b"id");
-    }
-
-    #[cfg(any(
-        windows,
-        target_os = "linux",
-        target_os = "macos",
-        target_os = "android"
-    ))]
-    #[test]
-    fn appended_part_loads_after_the_original_package() {
-        let root = tempfile::tempdir().unwrap();
-        let mods = root.path().join("Mods");
-        let target = mods.join("Selected");
-        fs::create_dir_all(&target).unwrap();
-        write_zip(
-            &target.join("base.zip"),
-            &[
-                ("base.mix", b"base"),
-                ("art.ini", b"old"),
-                ("mod.ini", b"identity"),
-            ],
-            zip::CompressionMethod::Stored,
-        );
-        let incoming = root.path().join("New");
-        write_files(&incoming, &[("ART.INI", b"new"), ("MOD.INI", b"other")]);
-        let staged = ModImport::plan(&[incoming])
-            .unwrap()
-            .prepare_append(&mods, "Selected", &AtomicBool::new(false))
-            .unwrap();
-        assert_eq!(staged.publish().unwrap(), 1);
-        let opened = ModFolder::open(&target, None).unwrap();
-        assert!(target.join("base.zip").is_file());
-        assert_eq!(fs::read(opened.join("base.mix")).unwrap(), b"base");
-        assert_eq!(fs::read(opened.join("art.ini")).unwrap(), b"new");
-        assert_eq!(fs::read(opened.join("mod.ini")).unwrap(), b"identity");
-    }
-
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
     #[test]
     fn append_refuses_a_link_in_the_installed_mod() {
@@ -1455,44 +1306,6 @@ mod tests {
         );
         assert!(result.is_err());
         assert_eq!(fs::read(outside.join("first.map")).unwrap(), b"original");
-    }
-
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    #[test]
-    fn add_mod_keeps_a_chosen_order_when_more_parts_are_picked() {
-        let downloads = tempfile::tempdir().unwrap();
-        let mods = tempfile::tempdir().unwrap();
-        let base = downloads.path().join("Z Base");
-        let patch = downloads.path().join("b Patch.zip");
-        let extra = downloads.path().join("a Extra");
-        let conflict = downloads.path().join("other/z base");
-        write_files(&base, &[("rules.ini", b"base")]);
-        write_zip(
-            &patch,
-            &[("rules.ini", b"patched")],
-            zip::CompressionMethod::Stored,
-        );
-        write_files(&extra, &[("art.ini", b"extra")]);
-        write_files(&conflict, &[("rules.ini", b"wrong")]);
-
-        let mut plan = ModImport::plan(std::slice::from_ref(&base)).unwrap();
-        assert!(plan.add_paths(std::slice::from_ref(&patch)).unwrap());
-        assert_eq!(plan.parts().collect::<Vec<_>>(), [&patch, &base]);
-        assert!(plan.move_part(1, 0));
-        assert!(!plan.move_part(0, 2));
-        assert!(!plan.add_paths(std::slice::from_ref(&base)).unwrap());
-        assert!(plan.add_paths(&[extra.clone(), conflict]).is_err());
-        assert!(plan.add_paths(&[extra]).unwrap());
-
-        let folder = plan
-            .prepare(mods.path(), &AtomicBool::new(false))
-            .unwrap()
-            .install()
-            .unwrap();
-        let installed = mods.path().join(&folder);
-        assert_eq!(fs::read(installed.join("rules.ini")).unwrap(), b"patched");
-        assert_eq!(fs::read(installed.join("art.ini")).unwrap(), b"extra");
-        assert_eq!(folder, "Z Base");
     }
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]

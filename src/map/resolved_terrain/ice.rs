@@ -230,8 +230,9 @@ pub(super) fn build_ice_catalog(
 }
 
 impl ResolvedTerrainGrid {
-    /// Whether a saved map needs VERA's embedded tiles when rebinding the theater.
-    pub(crate) fn uses_bundled_ice(&self) -> bool {
+    /// Whether a saved map needs VERA's embedded tiles when rebinding the
+    /// theater, as the browser's graphics rebuild does too.
+    pub fn uses_bundled_ice(&self) -> bool {
         self.ice_catalog
             .as_ref()
             .is_some_and(|catalog| catalog.bundled)

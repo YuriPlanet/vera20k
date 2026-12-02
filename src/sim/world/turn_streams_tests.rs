@@ -93,7 +93,7 @@ fn turns_draw_their_own_streams_in_any_logic_order() {
                 &mut sim.terrain_objects,
                 &mut sim.projectiles,
                 &mut sim.waves,
-                sim.smudge_grid.as_ref(),
+                sim.map.smudge_grid.as_ref(),
                 order,
             );
         }

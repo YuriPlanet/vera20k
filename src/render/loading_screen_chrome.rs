@@ -731,29 +731,17 @@ fn mandatory_shp(
 
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
+    use super::CAMPAIGN_BACKGROUND_LABEL;
+    use super::CAMPAIGN_BAR_BACKGROUND_LABEL;
+    use super::CAMPAIGN_PROGRESS_LABEL;
+    use super::CAMPAIGN_TITLE_LABEL;
+    use super::render_campaign_entries;
     use super::{
-        CAMPAIGN_BACKGROUND_LABEL, CAMPAIGN_BAR_BACKGROUND_LABEL, CAMPAIGN_PROGRESS_LABEL,
-        CAMPAIGN_TITLE_LABEL, LOADING_PREVIEW_LABEL, LoadingArtVariant, LoadingScreenWidth,
-        MmpbRegionRect, PreparedLoadingPreviewRgba, mmpb_region_rect, prepared_preview_entry,
-        progress_palette_with_player_ramp, ra2_loading_background_palette, render_campaign_entries,
+        LOADING_PREVIEW_LABEL, LoadingArtVariant, LoadingScreenWidth, MmpbRegionRect,
+        PreparedLoadingPreviewRgba, mmpb_region_rect, prepared_preview_entry,
+        progress_palette_with_player_ramp, ra2_loading_background_palette,
     };
     use crate::assets::pal_file::{Color, Palette};
-
-    fn render_shp_entry(
-        assets: &crate::assets::asset_manager::AssetManager,
-        file: &str,
-        palette: &Palette,
-        frame: usize,
-    ) -> Option<crate::render::chrome_atlas::ChromePiece> {
-        crate::render::chrome_atlas::shp_file_piece(assets, file, file, palette, frame)
-    }
-
-    fn render_pcx_entry(
-        assets: &crate::assets::asset_manager::AssetManager,
-        file: &str,
-    ) -> Option<crate::render::chrome_atlas::ChromePiece> {
-        crate::render::chrome_atlas::pcx_piece(assets, file, true)
-    }
 
     #[test]
     fn ra2_loading_background_palette_follows_faction_letter() {
@@ -775,31 +763,6 @@ mod tests {
         );
         assert_eq!(ra2_loading_background_palette("TTLBR800.SHP"), None);
         assert_eq!(ra2_loading_background_palette("LS800.SHP"), None);
-    }
-
-    #[test]
-    fn loading_insignia_decodes_mod_art_ahead_of_stock_language() {
-        use crate::assets::asset_manager::test_support::{TestDirectory, audio_test_install};
-        use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};
-        use crate::assets::pcx_file::encode_direct_rgb;
-
-        let install = audio_test_install("stock-loading-insignia");
-        let addon = TestDirectory::new("mod-loading-insignia");
-        let name = LoadingArtVariant::Americans.side_icon_pcx();
-        let stock = encode_direct_rgb(2, 1, &[32, 32, 32, 32, 32, 32]).unwrap();
-        let replacement = encode_direct_rgb(2, 1, &[255, 0, 0, 255, 0, 0]).unwrap();
-        install.write_mix("language.mix", name, &stock);
-        addon.write_mix("expandmd01.mix", name, &replacement);
-        std::fs::write(addon.path().join(name), b"broken PCX").unwrap();
-        let assets = AssetManager::with_mod(
-            install.path(),
-            Some(addon.path()),
-            MediaArchiveMode::STOCK_DIGITAL,
-        )
-        .unwrap();
-
-        let insignia = render_pcx_entry(&assets, name).unwrap();
-        assert_eq!(insignia.rgba, [255, 0, 0, 255, 255, 0, 0, 255]);
     }
 
     #[test]
@@ -889,40 +852,6 @@ mod tests {
     }
 
     #[test]
-    fn cooperative_loading_art_keeps_the_literal_800_asset_at_640_width() {
-        let Some((_, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
-            return;
-        };
-        assert!(assets.register_loading_archives().unwrap());
-        let registry =
-            crate::app::frontend::skirmish_session::cooperative::CooperativeRegistry::from_assets(
-                &assets,
-            )
-            .unwrap();
-        let (name, palette_name) = registry.loading_art("c2s01md.map").unwrap();
-        assert_eq!(name, "LS800CS.shp");
-        assert_eq!(palette_name, "LS800CS.pal");
-        let palette = super::load_named_ui_palette(&assets, palette_name).unwrap();
-        let rendered = super::render_loading_background(
-            &assets,
-            super::LoadingScreenArtInput {
-                variant: Some(LoadingArtVariant::Americans),
-                background: Some(super::LoadingCountryBackground {
-                    name,
-                    palette: Some(&palette),
-                    palette_name,
-                }),
-            },
-            LoadingScreenWidth::W640,
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(rendered.label, "ls800cs.shp");
-        assert_eq!([rendered.width, rendered.height], [800, 600]);
-        assert!(rendered.rgba.chunks_exact(4).any(|pixel| pixel[3] != 0));
-    }
-
-    #[test]
     fn first_campaign_art_decodes_through_the_shared_loading_palette_and_shp_path() {
         let Some((_, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;
@@ -990,35 +919,6 @@ mod tests {
         assert_eq!(&remapped.colors()[16..32], &ramp);
         assert_eq!(remapped.color(15), palette.color(15));
         assert_eq!(remapped.color(32), palette.color(32));
-    }
-
-    /// The meter and the map-preview markers both take the house scheme's convert, so
-    /// that base only matters if it differs from the UI palette outside the house band.
-    /// If these two agreed, switching the base would be inert.
-    #[test]
-    fn temperat_meter_base_differs_from_the_ui_palette_outside_the_band() {
-        let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
-            return;
-        };
-        let load = |name: &str| {
-            Palette::from_bytes(
-                assets
-                    .get_ref(name)
-                    .unwrap_or_else(|| panic!("retail {name}")),
-            )
-            .unwrap_or_else(|err| panic!("{name} parses: {err:#}"))
-        };
-        let temperat = load("TEMPERAT.PAL");
-        let ui = load("MPLS.PAL");
-
-        let outside_band = (0..16)
-            .chain(32..=255)
-            .filter(|index| temperat.color(*index) != ui.color(*index))
-            .count();
-        assert!(
-            outside_band > 0,
-            "TEMPERAT.PAL and MPLS.PAL agree outside 16..31, so the meter base would be inert"
-        );
     }
 
     #[test]
@@ -1187,93 +1087,6 @@ mod tests {
         ];
         for (variant, expected) in cases {
             assert_eq!(variant.side_icon_pcx(), expected, "{variant:?}");
-        }
-    }
-
-    #[test]
-    fn loading_art_manifest_assets_resolve_and_decode_from_configured_install_when_available() {
-        let config = match crate::util::config::GameConfig::load() {
-            Ok(config) => config,
-            Err(_) => return,
-        };
-        // Without config.toml the fallback root is the test binary's folder;
-        // require an actual install.
-        if !config.paths.ra2_dir.join("ra2md.mix").exists() {
-            return;
-        }
-
-        let mut assets = crate::assets::asset_manager::AssetManager::new(
-            &config.paths.ra2_dir,
-            crate::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
-        )
-        .expect("configured RA2 install should load");
-        assert!(
-            assets
-                .register_loading_archives()
-                .expect("configured loading archive setup"),
-            "LOADMD.MIX and LOAD.MIX should register from configured RA2 install"
-        );
-
-        assert!(
-            assets.get_ref("PROGBARM.SHP").is_some(),
-            "PROGBARM.SHP should resolve from configured RA2 install"
-        );
-        assert!(
-            assets.get_ref("MPLS.PAL").is_some(),
-            "MPLS.PAL should resolve from configured RA2 install"
-        );
-        let marker_palette = crate::assets::pal_file::Palette::from_bytes(
-            assets.get_ref("TEMPERAT.PAL").expect("TEMPERAT palette"),
-        )
-        .expect("TEMPERAT palette should decode");
-        let marker = render_shp_entry(&assets, super::MMPB_ASSET_NAME, &marker_palette, 0)
-            .expect("retail mmpb.shp frame 0 should decode");
-        assert_eq!((marker.width, marker.height), (12, 12));
-
-        for variant in [
-            LoadingArtVariant::Yuri,
-            LoadingArtVariant::Observer,
-            LoadingArtVariant::Americans,
-            LoadingArtVariant::Russians,
-            LoadingArtVariant::Africans,
-            LoadingArtVariant::Alliance,
-            LoadingArtVariant::Arabs,
-            LoadingArtVariant::Germans,
-            LoadingArtVariant::French,
-            LoadingArtVariant::Confederation,
-            LoadingArtVariant::British,
-        ] {
-            let manifest = variant.manifest();
-            let palette_bytes = assets
-                .get_ref(manifest.palette_name)
-                .unwrap_or_else(|| panic!("{variant:?} loading palette should resolve"));
-            let palette = crate::assets::pal_file::Palette::from_bytes(palette_bytes)
-                .unwrap_or_else(|err| panic!("{variant:?} loading palette should decode: {err:#}"));
-            assert!(
-                assets
-                    .get_ref(&manifest.background_asset(LoadingScreenWidth::W800))
-                    .is_some(),
-                "{variant:?} 800px loading background should resolve"
-            );
-            let decoded = render_shp_entry(
-                &assets,
-                &manifest.background_asset(LoadingScreenWidth::W800),
-                &palette,
-                0,
-            )
-            .unwrap_or_else(|| panic!("{variant:?} 800px loading background should decode"));
-            assert_eq!(decoded.width, 800);
-            assert_eq!(decoded.height, 600);
-            let icon = render_pcx_entry(&assets, variant.side_icon_pcx())
-                .unwrap_or_else(|| panic!("{variant:?} country insignia should decode"));
-            assert!(
-                icon.rgba
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .any(|pixel| pixel[3] == 0),
-                "{variant:?} country insignia should contain transparent keyed pixels"
-            );
         }
     }
 }

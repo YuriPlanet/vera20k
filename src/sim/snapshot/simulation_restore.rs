@@ -321,7 +321,7 @@ impl Simulation {
                 });
             }
         }
-        if let Some(grid) = &*self.smudge_grid {
+        if let Some(grid) = &*self.map.smudge_grid {
             for (object_id, object) in grid.objects() {
                 if object.object_alive() || !object.in_limbo() {
                     return Err(SnapshotRestoreError::InvalidSmudgeLifetime { object_id });
@@ -343,7 +343,7 @@ impl Simulation {
         let cell_grid = crate::sim::world::cell_grid(
             self.playfield_bounds(),
             self.playfield_size_height(),
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         );
         self.terrain_objects.configure_cell_grid(cell_grid);
         self.houses.configure_cell_grid(cell_grid);
@@ -450,7 +450,7 @@ impl Simulation {
             &mut self.terrain_objects,
             &mut self.projectiles,
             &mut self.waves,
-            self.smudge_grid.as_ref(),
+            self.map.smudge_grid.as_ref(),
         );
         self.substrate.rebuild_building_anim_slot_indices();
         Self::rebuild_bomb_carriers(&self.substrate, &mut self.bombs);
@@ -531,7 +531,7 @@ impl Simulation {
         // TerrainLoad71CDA0 preserves the separately saved Display/Logic
         // vectors. Only ObjectUnlimbo5F4FEF..5F5040's eligible spawners need
         // Logic; validate with restored type state without rebuilding order.
-        if let Some(grid) = self.resolved_terrain.as_ref() {
+        if let Some(grid) = self.map.resolved_terrain.as_ref() {
             for &(x, y) in self.terrain_objects.cell_index().keys() {
                 if grid.native_fixed_cell_index(x as i16, y as i16).is_none() {
                     return Err(SnapshotRestoreError::InvalidCellMembership {
@@ -597,6 +597,7 @@ impl Simulation {
                 },
             )?;
         let (overlay_width, overlay_height, overlay_cell_count, retained_wall_count) = self
+            .map
             .overlay_grid
             .as_ref()
             .map(|grid| {
@@ -628,6 +629,7 @@ impl Simulation {
             });
         }
         let (terrain_width, terrain_height) = self
+            .map
             .resolved_terrain
             .as_ref()
             .map(|terrain| (terrain.width(), terrain.height()))
@@ -647,7 +649,7 @@ impl Simulation {
             // MouseLoad restores Map+68/raw rows before LoadContent67E8CD's
             // hierarchy pass. A user file cannot invent that saved topology
             // from the Cell+4C values which CellLoad has just reset to zero.
-            let zones = self.zone_grid.as_ref().ok_or(
+            let zones = self.map.zone_grid.as_ref().ok_or(
                 SnapshotRestoreError::MissingMapAuthorityComponent {
                     component: "ZoneGrid",
                 },
@@ -666,9 +668,11 @@ impl Simulation {
 
         // Reproject runtime isometric replacements onto the pristine
         // app-supplied map before overlay, bridge, and zone reconstruction.
-        self.dynamic_terrain_cells
+        self.map
+            .dynamic_terrain_cells
             .apply_to(
-                self.resolved_terrain
+                self.map
+                    .resolved_terrain
                     .as_mut()
                     .expect("validated terrain cache"),
             )
@@ -687,7 +691,8 @@ impl Simulation {
                     },
                 )?;
             prepare_terrain_assets(
-                self.resolved_terrain
+                self.map
+                    .resolved_terrain
                     .as_mut()
                     .expect("validated terrain cache"),
                 &mut self.main_rng,
@@ -701,10 +706,11 @@ impl Simulation {
         // not route through GetCell or SetBridgeDirection: those would stamp
         // the process-global dummy that Resize reconstructs at commit.
         if !self
+            .map
             .resolved_terrain
             .as_mut()
             .expect("validated terrain cache")
-            .restore_real_cell_bridge_flags_0x1180(&self.real_cell_bridge_flags_0x1180)
+            .restore_real_cell_bridge_flags_0x1180(&self.map.real_cell_bridge_flags_0x1180)
         {
             return Err(SnapshotRestoreError::RealCellBridgeFlagAuthorityMismatch);
         }
@@ -714,6 +720,7 @@ impl Simulation {
         // its CellClass-derived cache before overlay and zone reconstruction.
         if let Some(bounds) = self.playfield_bounds() {
             let _ = self
+                .map
                 .resolved_terrain
                 .as_mut()
                 .expect("validated terrain cache")
@@ -721,8 +728,13 @@ impl Simulation {
         }
 
         {
-            let overlay_grid = self.overlay_grid.as_mut().expect("validated overlay cache");
+            let overlay_grid = self
+                .map
+                .overlay_grid
+                .as_mut()
+                .expect("validated overlay cache");
             let resolved_terrain = self
+                .map
                 .resolved_terrain
                 .as_mut()
                 .expect("validated terrain cache");
@@ -740,7 +752,8 @@ impl Simulation {
         }
 
         if let Some(saved_land) = saved_land {
-            self.resolved_terrain
+            self.map
+                .resolved_terrain
                 .as_mut()
                 .expect("validated terrain cache")
                 .restore_user_loaded_land(&saved_land)
@@ -756,7 +769,7 @@ impl Simulation {
                 &self.substrate.voxel_anims,
                 &self.interner,
                 &self.terrain_objects,
-                &mut self.resolved_terrain,
+                &mut self.map.resolved_terrain,
                 &self.ares_firestorm,
                 rules,
             );
@@ -766,6 +779,7 @@ impl Simulation {
         }
 
         let occupied_overlays = self
+            .map
             .overlay_grid
             .as_ref()
             .expect("validated overlay cache")
@@ -780,8 +794,8 @@ impl Simulation {
                 &self.terrain_objects,
                 &self.ore_growth_config,
                 &mut self.ore_growth_state,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 self.session.binary_frame(),
                 rules,
                 overlay_registry,
@@ -803,8 +817,8 @@ impl Simulation {
             &self.waves,
             &self.team_script_vm,
             &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.smudge_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.smudge_grid.as_ref(),
             &self.trigger_runtime,
             rules.ares_form(),
         )

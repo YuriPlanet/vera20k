@@ -7,6 +7,7 @@ use crate::sim::ore_growth::queue_oracle_tests::{
     prepare_native_dummy, supplied_fixture,
 };
 use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_map_services::tick_ore_growth_rungs;
 use serde_json::{Value, json};
 
 fn world(
@@ -34,7 +35,7 @@ fn world(
         &crate::rules::ini_parser::IniFile::from_str("[Clear]\nBuildable=yes\n"),
         |base| *base = terrain,
     );
-    *sim.overlay_grid = Some(grid);
+    *sim.map.overlay_grid = Some(grid);
     *sim.ore_growth_state = state;
     *sim.scenario_rng = rng;
     *sim.substrate.entities = entities;
@@ -63,7 +64,7 @@ fn world(
         input["spreads"] == true,
         input["fast_growth"] == true,
     );
-    prepare_native_dummy(sim.resolved_terrain.as_ref().unwrap());
+    prepare_native_dummy(sim.map.resolved_terrain.as_ref().unwrap());
     (sim, rules, registry)
 }
 
@@ -80,31 +81,65 @@ fn ore_rung_publishes_native_cell_attributes_before_live_object_turns() {
     let name = row["input"]["name"].as_str().unwrap();
     sim.session
         .set_binary_frame_for_test(row["input"]["frame"].as_i64().unwrap() as u32);
-    sim.tick_ore_growth_rungs(&rules, Some(&registry)).unwrap();
+    tick_ore_growth_rungs(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &sim.debug_tools,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.load_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.lighting_sources,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &mut sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        Some(&registry),
+    )
+    .unwrap();
     compare_overlay_state(&sim, &row["steps"][0]["state"], name);
     compare_dummy(
-        sim.resolved_terrain.as_ref().unwrap(),
+        sim.map.resolved_terrain.as_ref().unwrap(),
         &row["steps"][0]["state"],
         name,
     );
     compare_cells(
-        sim.overlay_grid.as_ref().unwrap(),
-        sim.resolved_terrain.as_ref().unwrap(),
+        sim.map.overlay_grid.as_ref().unwrap(),
+        sim.map.resolved_terrain.as_ref().unwrap(),
         &row["cells"],
         name,
     );
-    let marked = sim.overlay_grid.as_ref().unwrap().pending_dirty_cells();
+    let marked = sim.map.overlay_grid.as_ref().unwrap().pending_dirty_cells();
     assert!(
         !marked.is_empty(),
         "inline projection must retain render updates"
     );
     for &(x, y) in marked {
-        let cell = sim.resolved_terrain.as_ref().unwrap().cell(x, y).unwrap();
-        assert!(sim.path_grid.as_ref().unwrap().resolved_cell_is_current(
-            cell,
-            sim.overlay_grid.as_ref(),
-            false
-        ));
+        let cell = sim
+            .map
+            .resolved_terrain
+            .as_ref()
+            .unwrap()
+            .cell(x, y)
+            .unwrap();
+        assert!(
+            sim.map
+                .path_grid
+                .as_ref()
+                .unwrap()
+                .resolved_cell_is_current(cell, sim.map.overlay_grid.as_ref(), false)
+        );
     }
 }
 
@@ -166,10 +201,14 @@ fn app_frames_match_original_ore_driver_histories_and_rng_continuation() {
                 capacity,
                 &format!("{name}: step {index}"),
             );
-            compare_dummy(sim.resolved_terrain.as_ref().unwrap(), &step["state"], name);
+            compare_dummy(
+                sim.map.resolved_terrain.as_ref().unwrap(),
+                &step["state"],
+                name,
+            );
             compare_cells(
-                sim.overlay_grid.as_ref().unwrap(),
-                sim.resolved_terrain.as_ref().unwrap(),
+                sim.map.overlay_grid.as_ref().unwrap(),
+                sim.map.resolved_terrain.as_ref().unwrap(),
                 &step["cells"],
                 name,
             );
@@ -218,8 +257,8 @@ fn app_ore_constructor_terminal_cleanup_matches_original_deferred_drain() {
         assert!(output.tick.frame_committed, "{name}: admitted app frame");
         compare_overlay_state(&sim, &row["after_drains"][0]["state"], name);
         compare_cells(
-            sim.overlay_grid.as_ref().unwrap(),
-            sim.resolved_terrain.as_ref().unwrap(),
+            sim.map.overlay_grid.as_ref().unwrap(),
+            sim.map.resolved_terrain.as_ref().unwrap(),
             &row["after_drains"][0]["cells"],
             name,
         );
@@ -268,16 +307,16 @@ fn ore_rung_spreads_no_ore_under_a_landed_aircraft() {
             });
         *sim.native_unique_ids =
             Some(crate::sim::native_identity::NativeUniqueIdCursor::test_at_current_value(0));
-        let grid = sim.overlay_grid.as_mut().expect("overlay grid");
+        let grid = sim.map.overlay_grid.as_mut().expect("overlay grid");
         grid.place_overlay(source.0, source.1, tib01, 11);
         let _ = grid.take_dirty_cells();
         let mut state = crate::sim::ore_growth::OreGrowthState::new(33, 33);
         state
             .rebuild_native_tiberium_queues_from_overlays(
-                sim.overlay_grid.as_ref().expect("overlay grid"),
+                sim.map.overlay_grid.as_ref().expect("overlay grid"),
                 &registry,
                 &rules.tiberium_types,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &std::collections::BTreeSet::new(),
                 true,
                 true,
@@ -299,8 +338,35 @@ fn ore_rung_spreads_no_ore_under_a_landed_aircraft() {
                 "the aircraft stands landed on the cell"
             );
         }
-        sim.tick_ore_growth_rungs(&rules, Some(&registry)).unwrap();
-        sim.overlay_grid
+        tick_ore_growth_rungs(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.load_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            Some(&registry),
+        )
+        .unwrap();
+        sim.map
+            .overlay_grid
             .as_ref()
             .expect("overlay grid")
             .cell(target.0, target.1)

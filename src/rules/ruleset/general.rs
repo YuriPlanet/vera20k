@@ -376,6 +376,12 @@ pub struct GeneralRules {
     /// array, and equal anger goes to the nearer house
     /// ([docs/ai-nearest-enemy.md]).
     pub ai_nearest_enemy: bool,
+    /// VERA: `[General] AIMassTeamPhase=` (default no). When set, the native
+    /// `TeamDelays + 175 * HouseIndex` team-creation phase reuses the eight
+    /// retail seat phases (`175 * (index % 8)`) instead of stacking one per
+    /// house, so a hundred-house mass game does not make the last seats wait
+    /// half an hour for their first team ([docs/ai-mass-team-phase.md]).
+    pub ai_mass_team_phase: bool,
     /// `[General] HoverHeight=`, Rules+0x5CC: the Hover altitude controller's
     /// cruise height in leptons (0x00513D20). Constructor 120 (0x00665E2B).
     pub hover_height: i32,
@@ -1948,6 +1954,7 @@ impl Default for GeneralRules {
             jumpjet_smooth_facing: false,
             jumpjet_land_nearby: 0,
             ai_nearest_enemy: false,
+            ai_mass_team_phase: false,
             // Rules constructor 0x00665E2B..0x00665E81.
             hover_height: 120,
             hover_bob: NativeF64Bits::from_bits(0x403e_0000_0000_0000),
@@ -2567,6 +2574,10 @@ impl GeneralRules {
         let ai_nearest_enemy = ini
             .section("General")
             .is_some_and(|s| s.read_bool("AINearestEnemy", false));
+        // VERA key; absent keeps the original's 175-frames-per-house phase.
+        let ai_mass_team_phase = ini
+            .section("General")
+            .is_some_and(|s| s.read_bool("AIMassTeamPhase", false));
         // VERA key; absent keeps the per-key NPatch detection.
         let npatch_enabled = ini
             .section("General")
@@ -2667,6 +2678,7 @@ impl GeneralRules {
                 jumpjet_smooth_facing,
                 jumpjet_land_nearby,
                 ai_nearest_enemy,
+                ai_mass_team_phase,
                 condition_yellow: condition_yellow_native,
                 condition_red: condition_red_native,
                 path_delay,
@@ -2897,6 +2909,7 @@ impl GeneralRules {
             jumpjet_smooth_facing,
             jumpjet_land_nearby,
             ai_nearest_enemy,
+            ai_mass_team_phase,
             npatch_enabled,
             // ReadGeneral 0x0066EDC5..0x0066EE83 reads these into their
             // fields with the current value as default (%-aware ReadDouble).

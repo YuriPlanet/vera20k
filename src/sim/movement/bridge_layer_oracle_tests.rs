@@ -270,7 +270,7 @@ fn native_bridge_fresh_drive_ship_queries_survive_snapshot() {
         let terrain = terrain(input);
         let mut sim = Simulation::new();
         *sim.interner = crate::sim::intern::test_interner();
-        *sim.resolved_terrain = Some(terrain.clone());
+        *sim.map.resolved_terrain = Some(terrain.clone());
         let mut entity = candidate(input, 1, "DEFENDER");
         // Drive4AF540/Ship69EC50, including base55A6C0, initialize a null
         // retained head. The Rust owner stores that fresh payload lazily.
@@ -291,11 +291,11 @@ fn native_bridge_fresh_drive_ship_queries_survive_snapshot() {
             &crate::sim::runtime::SimResources::empty().rules,
         );
         for state in [&sim, &restored] {
-            let terrain = state.resolved_terrain.as_ref().unwrap();
+            let terrain = state.map.resolved_terrain.as_ref().unwrap();
             reset_dummy(terrain, input);
             let navigation = foot_navigation_coordinate(
                 &state.substrate.entities,
-                state.resolved_terrain.as_ref(),
+                state.map.resolved_terrain.as_ref(),
                 1,
             )
             .unwrap();
@@ -342,12 +342,16 @@ fn native_bridge_layers_match_all_416_original_rows() {
             super::foot_coordinate::head_or_current(Some(coord(&input["stored_head"])), current)
         } else {
             let mut sim = Simulation::new();
-            *sim.resolved_terrain = Some(terrain.clone());
+            *sim.map.resolved_terrain = Some(terrain.clone());
             sim.substrate
                 .entities
                 .insert(candidate(input, 1, "DEFENDER"));
-            foot_navigation_coordinate(&sim.substrate.entities, sim.resolved_terrain.as_ref(), 1)
-                .unwrap()
+            foot_navigation_coordinate(
+                &sim.substrate.entities,
+                sim.map.resolved_terrain.as_ref(),
+                1,
+            )
+            .unwrap()
         };
         assert_eq!(
             navigation,

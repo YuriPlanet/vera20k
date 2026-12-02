@@ -6,14 +6,17 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::intern::StringInterner;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::projectile::{ProjectileDetonation, ProjectilePayload, ProjectileTarget};
 use crate::sim::rng::SimRng;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::WorldMap;
 
 /// The shared tail calls this after damage/debris, using live Bullet fields.
 /// Installed Ares replaces the whole tail with `1001A090` (hook `0x469EBA`,
@@ -26,7 +29,20 @@ use crate::sim::world::Simulation;
 )]
 pub(super) fn emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDetonation) {
     if rules.ares() {
-        ares_emit(world, rules, detonation);
+        ares_emit(
+            &mut world.substrate,
+            &mut world.interner,
+            &world.terrain_objects,
+            &mut world.scenario_rng,
+            &mut world.native_unique_ids,
+            &world.house_alliances,
+            &world.projectiles,
+            &world.map,
+            rules,
+            detonation,
+        );
+        // The children's Fires, which `ares_emit` leaves.
+        world.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::empty());
     } else {
         stock_emit(world, rules, detonation);
     }
@@ -69,13 +85,13 @@ fn stock_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDe
     let Some(warhead) = rules.weapon_warhead(weapon) else {
         return;
     };
-    let Some(terrain) = world.resolved_terrain.as_ref() else {
+    let Some(terrain) = world.map.resolved_terrain.as_ref() else {
         return;
     };
     let center = NativeCellQuery::canonical(terrain).lookup_world(location.x, location.y);
     for direction in 0..9 {
         let target = {
-            let cells = NativeCellQuery::canonical(world.resolved_terrain.as_ref().unwrap());
+            let cells = NativeCellQuery::canonical(world.map.resolved_terrain.as_ref().unwrap());
             let cell = cells.neighbor(center, direction);
             match cell {
                 NativeCellIdentity::Real(_) => {
@@ -112,8 +128,8 @@ fn stock_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDe
             &world.substrate.entities,
             &world.interner,
             &world.terrain_objects,
-            world.resolved_terrain.as_ref(),
-            &world.shared_cell_dummy,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
             rules,
             native_unique_id,
             live.source_id,
@@ -158,15 +174,26 @@ fn stock_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDe
     feature = "phobos",
     expect(dead_code, reason = "Phobos owns Airburst=")
 )]
-fn ares_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDetonation) {
-    let Some(parent) = world.projectiles.get(detonation.projectile_id) else {
+fn ares_emit(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    alliances: &HouseAlliances,
+    projectiles: &ProjectileStore,
+    map: &WorldMap,
+    rules: &RuleSet,
+    detonation: &ProjectileDetonation,
+) {
+    let Some(parent) = projectiles.get(detonation.projectile_id) else {
         return;
     };
     let location = parent.position();
     let Some(kind) = parent
         .payload()
         .projectile_type()
-        .and_then(|id| world.interner.projectile_type(id, rules))
+        .and_then(|id| interner.projectile_type(id, rules))
         .filter(|kind| kind.airburst_arm())
     else {
         return;
@@ -191,18 +218,14 @@ fn ares_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDet
     let ext = &kind.bullet_type_ext;
     let splits = ext.splits;
     // The source can have expired in the parent's synchronous AreaDamage.
-    let live = world.projectiles.current_detonation(*detonation);
+    let live = projectiles.current_detonation(*detonation);
     let firer = live.source_id;
-    let firer_house = world
-        .substrate
-        .entities
-        .get(firer)
-        .map(|entity| entity.owner());
+    let firer_house = substrate.entities.get(firer).map(|entity| entity.owner());
     let destination = if ext.around_target.unwrap_or(splits) {
         target_get_coords(
-            &world.substrate.entities,
-            &world.terrain_objects,
-            world.resolved_terrain.as_ref(),
+            &substrate.entities,
+            terrain_objects,
+            map.resolved_terrain.as_ref(),
             live.target,
         )
         .unwrap_or(location)
@@ -214,7 +237,7 @@ fn ares_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDet
     let mut targets = Vec::new();
     let cluster = if !splits {
         targets = cell_range(
-            world.resolved_terrain.as_ref(),
+            map.resolved_terrain.as_ref(),
             center,
             f64::from_bits(ext.airburst_spread.bits()),
         );
@@ -222,8 +245,8 @@ fn ares_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDet
     } else {
         let defaults = crate::rules::ares_warhead::AresWarheadRules::default();
         let affects = warhead.ares_rules().unwrap_or(&defaults);
-        let terrain = world.resolved_terrain.as_ref();
-        for candidate in world.substrate.entities.values_sorted() {
+        let terrain = map.resolved_terrain.as_ref();
+        for candidate in substrate.entities.values_sorted() {
             if !candidate.in_playfield()
                 || !candidate.lifecycle.cell_marked()
                 || candidate.health.current() <= 0
@@ -233,8 +256,8 @@ fn ares_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDet
             }
             let allied = firer_house.is_some_and(|house| {
                 crate::sim::combat::combat_weapon::is_ally_by_object(
-                    Some(&world.house_alliances),
-                    &world.interner,
+                    Some(alliances),
+                    &*interner,
                     house,
                     candidate.owner(),
                 )
@@ -261,7 +284,7 @@ fn ares_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDet
                 || !crate::sim::movement::air_movement::is_high_flying(
                     candidate,
                     terrain,
-                    Some((rules, &world.interner)),
+                    Some((rules, &*interner)),
                 )
             {
                 targets.push(ProjectileTarget::Entity(candidate.stable_id()));
@@ -269,14 +292,14 @@ fn ares_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDet
         }
         let cluster = usize::try_from(kind.cluster).unwrap_or(0);
         while targets.len() < cluster {
-            let x = world.scenario_rng.next_range_i32_inclusive(-3, 3);
-            let y = world.scenario_rng.next_range_i32_inclusive(-3, 3);
+            let x = rng.next_range_i32_inclusive(-3, 3);
+            let y = rng.next_range_i32_inclusive(-3, 3);
             let cell = (
                 (center.0 as i16).wrapping_add(x as i16),
                 (center.1 as i16).wrapping_add(y as i16),
             );
             targets.push(
-                map_cell_target(world.resolved_terrain.as_ref(), cell)
+                map_cell_target(map.resolved_terrain.as_ref(), cell)
                     .unwrap_or(ProjectileTarget::DummyCell),
             );
         }
@@ -288,30 +311,26 @@ fn ares_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDet
             targets[index]
         } else {
             let accuracy = f64::from_bits(ext.retarget_accuracy.bits());
-            if live.target != ProjectileTarget::None
-                && accuracy >= world.scenario_rng.random_double()
-            {
+            if live.target != ProjectileTarget::None && accuracy >= rng.random_double() {
                 live.target
             } else {
                 let last = targets.len() as i32 - 1;
-                let mut pick = world.scenario_rng.next_range_i32_inclusive(0, last) as usize;
-                if targets[pick] == ProjectileTarget::Entity(firer)
-                    && world.scenario_rng.random_double() > 0.5
-                {
-                    pick = world.scenario_rng.next_range_i32_inclusive(0, last) as usize;
+                let mut pick = rng.next_range_i32_inclusive(0, last) as usize;
+                if targets[pick] == ProjectileTarget::Entity(firer) && rng.random_double() > 0.5 {
+                    pick = rng.next_range_i32_inclusive(0, last) as usize;
                 }
                 targets.swap_remove(pick)
             }
         };
         if target != ProjectileTarget::None {
             spawn_ares_child(
-                &mut world.substrate,
-                &mut world.interner,
-                &world.terrain_objects,
-                &mut world.scenario_rng,
-                &mut world.native_unique_ids,
-                world.resolved_terrain.as_ref(),
-                &world.shared_cell_dummy,
+                &mut *substrate,
+                &mut *interner,
+                terrain_objects,
+                &mut *rng,
+                &mut *native_unique_ids_slot,
+                map.resolved_terrain.as_ref(),
+                &map.shared_cell_dummy,
                 rules,
                 weapon,
                 child,
@@ -320,8 +339,13 @@ fn ares_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDet
                 target,
                 location,
             );
-            // The child's Fire, before the next child's draws.
-            world.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::empty());
+            // Sim-scale deviation (notes wait for the world caller): the
+            // child's Fire applies when `emit`'s call returns, after every
+            // child's target and velocity draws, not before the next
+            // child's (1001A090); an Inviso child's Fire makes its two
+            // `FlakScatter=` Scenario draws there (`0x00468734..0x004688A5`).
+            // A pick reads only the target list, built before the loop, and
+            // its Scenario draws.
         }
     }
 }

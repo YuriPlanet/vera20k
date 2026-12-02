@@ -1,9 +1,10 @@
 # Optional Phobos centred pause-menu background
 
-Build with `--features phobos` and set `[Sidebar] CenterPauseMenuBackground=yes`
-in `uimd.ini` to place the active-scenario modal background at its own size at
-the centre of the battlefield. Default is `no`, where VERA stretches the art over
-the whole battlefield instead, since VERA's frames take any size
+This Phobos feature is not ported yet, so no build has it. Once ported, setting
+`[Sidebar] CenterPauseMenuBackground=yes` in `uimd.ini` will place the
+active-scenario modal background at its own size at the centre of the
+battlefield. Default is `no`, where VERA stretches the art over the whole
+battlefield instead, since VERA's frames take any size
 (`InGameShellLayout::with_battlefield_background`).
 
 ```ini

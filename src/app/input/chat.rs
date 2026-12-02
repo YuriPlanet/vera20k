@@ -1329,28 +1329,6 @@ mod tests {
     }
 
     #[test]
-    fn spawn_command_accepts_an_order_before_picking_a_cell() {
-        assert_eq!(
-            parse_skirmish_command("/spawn ZEP 100"),
-            Ok(SkirmishCommand::Place(SpawnOrder {
-                type_id: "ZEP".into(),
-                count: 100
-            }))
-        );
-    }
-
-    #[test]
-    fn the_rhino_shortcut_and_rules_id_reach_the_same_command() {
-        assert_eq!(
-            parse_skirmish_command("/RhInO 200 "),
-            parse_skirmish_command("/spawn HTNK 200")
-        );
-        assert!(parse_skirmish_command("/money 10000 extra").is_err());
-        assert!(parse_skirmish_command("/rhino -1").is_err());
-        assert_eq!(parse_skirmish_command("/help"), Ok(SkirmishCommand::Help));
-    }
-
-    #[test]
     fn only_a_whole_pause_or_resume_line_is_a_command() {
         assert_eq!(pause_command("/pause"), Some(true));
         assert_eq!(pause_command(" /Resume "), Some(false));

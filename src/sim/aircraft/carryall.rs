@@ -57,6 +57,7 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::production::production_spawn::is_weapons_factory;
 use crate::sim::radio::{RadioMessage, RadioResponse};
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::team_add_member;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::world::CallFollowUps;
@@ -580,7 +581,7 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        let terrain = self.resolved_terrain.as_ref();
+        let terrain = self.map.resolved_terrain.as_ref();
         let Some(carrier) = self.substrate.entities.get(aircraft) else {
             return;
         };
@@ -652,9 +653,9 @@ impl Simulation {
                     &sim.house_alliances,
                     &sim.team_script_vm,
                     &sim.houses,
-                    sim.path_grid.as_deref(),
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.path_grid.as_deref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     &sim.ares_firestorm,
                     cargo,
                     requested,
@@ -730,8 +731,8 @@ impl Simulation {
             &self.house_alliances,
             &mut self.houses,
             &self.reveal_viewers,
-            &self.path_grid,
-            self.resolved_terrain.as_ref(),
+            &self.map.path_grid,
+            self.map.resolved_terrain.as_ref(),
             &mut self.dirty_cells,
             &mut self.power_states,
             &self.trigger_runtime,
@@ -767,7 +768,7 @@ impl Simulation {
             &mut self.fog,
             &self.houses,
             &self.reveal_viewers,
-            &self.resolved_terrain,
+            &self.map.resolved_terrain,
             cargo,
             UninitContext::new(rules).with_effects(effects),
         );
@@ -779,10 +780,10 @@ impl Simulation {
             &self.substrate.entities,
             &self.interner,
             &self.terrain_objects,
-            self.zone_grid.as_ref(),
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            self.map.path_grid.as_deref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             self.session.binary_frame(),
             aircraft,
             None,
@@ -802,7 +803,7 @@ impl Simulation {
                 &self.houses,
                 &self.ares_tunnels,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 self.session.binary_frame(),
                 &mut self.lifecycle_test_events,
                 aircraft,
@@ -816,7 +817,7 @@ impl Simulation {
                 &self.houses,
                 &self.ares_tunnels,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 self.session.binary_frame(),
                 &mut self.lifecycle_test_events,
                 aircraft,
@@ -839,7 +840,32 @@ impl Simulation {
                 &crate::sim::mission::authority::LiveReadyInputProvider { rules },
             );
             if let Some(team) = self.team_script_vm.team_of(cargo) {
-                self.team_add_member(team, cargo, false, rules, effects);
+                team_add_member(
+                    self.playfield_bounds(),
+                    &self.substrate.occupancy,
+                    &self.substrate.raw_cell_occupation,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.type_tech_levels,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &self.object_placement_scope,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.team_script_vm,
+                    &self.houses,
+                    &self.map,
+                    &self.ares_firestorm,
+                    &mut self.trigger_runtime,
+                    team,
+                    cargo,
+                    false,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, effects);
             }
         }
         let destination = nearby

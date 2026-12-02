@@ -387,10 +387,10 @@ impl Simulation {
             &mut self.projectiles,
             &mut self.waves,
             &mut self.expiry_listeners,
-            &mut self.resolved_terrain,
-            &self.shared_cell_dummy,
-            &mut self.overlay_grid,
-            &mut self.smudge_grid,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
             &mut self.dirty_cells,
             &self.power_states,
             &mut self.alpha_shapes,
@@ -410,7 +410,7 @@ impl Simulation {
         if !parasite_can_infect(
             &self.substrate.entities,
             &self.interner,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             owner,
             victim,
             rules,
@@ -430,10 +430,10 @@ impl Simulation {
             self.playfield_bounds(),
             self.playfield_size_height(),
             &mut self.substrate,
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
             owner,
             -1,
             victim_coord,
@@ -476,7 +476,8 @@ impl Simulation {
         let coords = target_cell_coord(
             cell.0 as u16,
             cell.1 as u16,
-            self.resolved_terrain
+            self.map
+                .resolved_terrain
                 .as_ref()
                 .map(NativeCellQuery::canonical)
                 .as_ref(),
@@ -502,8 +503,8 @@ impl Simulation {
             &self.house_alliances,
             &mut self.houses,
             &self.reveal_viewers,
-            &self.path_grid,
-            self.resolved_terrain.as_ref(),
+            &self.map.path_grid,
+            self.map.resolved_terrain.as_ref(),
             &mut self.dirty_cells,
             &mut self.power_states,
             &self.trigger_runtime,
@@ -560,11 +561,11 @@ impl Simulation {
                 &mut self.sound_events,
                 &self.team_script_vm,
                 &self.houses,
-                self.zone_grid.as_ref(),
-                &self.path_grid,
-                &self.resolved_terrain,
-                &self.shared_cell_dummy,
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
                 &self.ares_firestorm,
                 &self.ares_tunnels,
                 &self.trigger_runtime,
@@ -718,8 +719,8 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    self.resolved_terrain.as_ref(),
-                    self.smudge_grid.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.smudge_grid.as_ref(),
                     &mut self.alpha_shapes,
                     system,
                     glam::IVec3::new(location.x, location.y, location.z),
@@ -770,10 +771,10 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     rules,
@@ -905,9 +906,9 @@ impl Simulation {
         };
         let cell = if cell_clear_for(
             &self.substrate.raw_cell_occupation,
-            self.zone_grid.as_ref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             requested,
             speed_type,
             movement_zone,
@@ -922,10 +923,10 @@ impl Simulation {
                 &self.substrate.entities,
                 &self.interner,
                 &self.terrain_objects,
-                self.zone_grid.as_ref(),
-                self.path_grid.as_deref(),
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                self.map.path_grid.as_deref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 self.session.binary_frame(),
                 victim,
                 None,
@@ -937,7 +938,8 @@ impl Simulation {
             let coords = target_cell_coord(
                 cell.0 as u16,
                 cell.1 as u16,
-                self.resolved_terrain
+                self.map
+                    .resolved_terrain
                     .as_ref()
                     .map(NativeCellQuery::canonical)
                     .as_ref(),
@@ -947,8 +949,8 @@ impl Simulation {
                 &self.substrate.entities,
                 &self.interner,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 owner,
                 victim,
                 rules,
@@ -1003,10 +1005,10 @@ impl Simulation {
                 &mut self.projectiles,
                 &mut self.waves,
                 &mut self.expiry_listeners,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &self.power_states,
                 &mut self.alpha_shapes,
@@ -1074,8 +1076,8 @@ impl Simulation {
             &self.interner,
             &self.terrain_objects,
             &mut self.scenario_rng,
-            &self.resolved_terrain,
-            self.overlay_grid.as_ref(),
+            &self.map.resolved_terrain,
+            self.map.overlay_grid.as_ref(),
             self.session.binary_frame(),
             owner,
             victim,
@@ -1086,7 +1088,7 @@ impl Simulation {
         // at least two levels up (GetHeight 208) drops from the victim's
         // Location as a bomb (+0x8D, +0x8F).
         let coords = if rules.ares() {
-            let terrain = self.resolved_terrain.as_ref();
+            let terrain = self.map.resolved_terrain.as_ref();
             let falls =
                 self.substrate
                     .entities
@@ -1119,15 +1121,16 @@ impl Simulation {
         };
         // 0x0062A2F8..0x0062A379: the 0xA8E7AC bracket around Unlimbo.
         let placed = coords.is_some_and(|coords| {
-            self.with_object_placement_scope(|sim| {
-                sim.parasite_unlimbo_owner(
-                    owner,
-                    coords,
-                    round_facing16_to_8(victim_raw),
-                    rules,
-                    effects,
-                )
-            })
+            let bracket = self.object_placement_scope.open();
+            let result = self.parasite_unlimbo_owner(
+                owner,
+                coords,
+                round_facing16_to_8(victim_raw),
+                rules,
+                effects,
+            );
+            self.object_placement_scope.close(bracket);
+            result
         });
         if placed {
             parasite_reselect(
@@ -1429,7 +1432,8 @@ impl Simulation {
         // The stored level beside the coordinate: a deck release from
         // GetReleaseCoords (`0x0062AC60..0x0062ACF6`) uses the selected deck
         // with the owner's OnBridge; a cell's GetCoords is its ground.
-        let ground_level = terrain_cell_level(self.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
+        let ground_level =
+            terrain_cell_level(self.map.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
         let coord_level =
             u8::try_from(coord.z.max(0) / crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS)
                 .unwrap_or(u8::MAX);
@@ -1456,9 +1460,9 @@ impl Simulation {
             &self.house_alliances,
             &self.team_script_vm,
             &self.houses,
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.path_grid.as_deref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             owner,
             requested,
@@ -1561,7 +1565,7 @@ impl Simulation {
                 &mut self.terrain_objects,
                 &mut self.projectiles,
                 &mut self.waves,
-                self.smudge_grid.as_ref(),
+                self.map.smudge_grid.as_ref(),
                 bullet,
             ) {
                 self.projectiles.set_owner(bullet, firer);

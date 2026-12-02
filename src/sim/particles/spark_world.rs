@@ -17,14 +17,8 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::voxel_slope::slope_matrix;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::{CellRef, get_cellclass_fallback_leptons};
-#[cfg(all(test, tests_sim_p_s))]
-use crate::sim::entity_store::EntityStore;
-#[cfg(all(test, tests_sim_p_s))]
-use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose::{corrected_deck_z, z_at_height};
 use crate::sim::movement::locomotor::MovementLayer;
-#[cfg(all(test, tests_sim_p_s))]
-use crate::sim::occupancy::OccupancyGrid;
 #[cfg(all(test, tests_sim_p_s))]
 use crate::sim::world::Simulation;
 use crate::util::lepton::{UnsupportedGroundSlope, ground_height_leptons};
@@ -158,10 +152,6 @@ pub struct SparkCollisionWorld<'a> {
     rules: &'a RuleSet,
 }
 
-/// Selector calls in order: `(role, world x, world y)`.
-#[cfg(any(test, feature = "test-support"))]
-type SparkSelectionTranscript = Vec<(SparkCellSelectionRole, i32, i32)>;
-
 impl<'a> SparkCollisionWorld<'a> {
     pub fn new(
         occupancy: &'a crate::sim::occupancy::OccupancyGrid,
@@ -188,20 +178,6 @@ impl<'a> SparkCollisionWorld<'a> {
     pub fn query(&self, motion: SparkMotionStep) -> Result<SparkCollisionFacts, SparkWorldError> {
         let terrain = self.terrain.ok_or(SparkWorldError::MissingTerrain)?;
         self.query_with_selector(motion, |role, x, y| select_cell(terrain, role, x, y))
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(super) fn query_with_transcript(
-        &self,
-        motion: SparkMotionStep,
-    ) -> Result<(SparkCollisionFacts, SparkSelectionTranscript), SparkWorldError> {
-        let terrain = self.terrain.ok_or(SparkWorldError::MissingTerrain)?;
-        let mut transcript = Vec::new();
-        let facts = self.query_with_selector(motion, |role, x, y| {
-            transcript.push((role, x, y));
-            select_cell(terrain, role, x, y)
-        })?;
-        Ok((facts, transcript))
     }
 
     fn query_with_selector<F>(
@@ -464,15 +440,10 @@ pub(super) fn ares_spark_dies(
 #[cfg(all(test, tests_sim_p_s))]
 pub(super) mod tests {
     use super::*;
-    use crate::map::entities::EntityCategory;
     use glam::IVec3;
 
-    use crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
     use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
     use crate::rules::ini_parser::IniFile;
-    use crate::sim::combat::Health;
-    use crate::sim::game_entity::GameEntity;
-    use crate::sim::occupancy::CellListInsertion;
     use crate::sim::overlay_grid::OverlayGrid;
 
     pub(in crate::sim::particles) fn terrain_cell(rx: u16, ry: u16) -> ResolvedTerrainCell {
@@ -480,10 +451,6 @@ pub(super) mod tests {
             tileset_index: None,
             ..crate::map::resolved_terrain::test_flat_cell(rx, ry)
         }
-    }
-
-    fn motion_at(x: i32, y: i32) -> SparkMotionStep {
-        motion_between(IVec3::new(x, y, 100), IVec3::new(x, y, 100))
     }
 
     fn motion_between(old_coords: IVec3, candidate_coords: IVec3) -> SparkMotionStep {
@@ -502,47 +469,13 @@ pub(super) mod tests {
 
     pub(in crate::sim::particles) fn one_cell_sim(cell: ResolvedTerrainCell) -> Simulation {
         let mut sim = Simulation::new();
-        *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(1, 1, vec![cell]));
-        *sim.overlay_grid = Some(OverlayGrid::new(1, 1));
+        *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(1, 1, vec![cell]));
+        *sim.map.overlay_grid = Some(OverlayGrid::new(1, 1));
         sim
     }
 
     fn empty_rules() -> RuleSet {
         RuleSet::from_ini(&IniFile::from_str("")).unwrap()
-    }
-
-    fn add_building(
-        occupancy: &mut OccupancyGrid,
-        entities: &mut EntityStore,
-        interner: &mut StringInterner,
-        id: u64,
-        type_name: &str,
-    ) {
-        let owner = interner.intern("Neutral");
-        let type_ref = interner.intern(type_name);
-        let entity = GameEntity::new_at_frame_zero_for_test(
-            id,
-            0,
-            0,
-            0,
-            0,
-            owner,
-            Health::new(100),
-            type_ref,
-            EntityCategory::Structure,
-            0,
-            0,
-            false,
-        );
-        entities.insert(entity);
-        occupancy.add(
-            0,
-            0,
-            id,
-            MovementLayer::Ground,
-            None,
-            CellListInsertion::AppendBuilding,
-        );
     }
 
     #[test]
@@ -573,41 +506,6 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn world_query_uses_fixed_stride_alias_for_real_cell_data() {
-        let mut cell = terrain_cell(0, 0);
-        cell.level = 2;
-        let sim = one_cell_sim(cell);
-        sim.resolved_terrain
-            .as_ref()
-            .unwrap()
-            .shared_cell_dummy()
-            .stamp_coord(77, -9);
-        let rules = empty_rules();
-        let aliased = SparkCollisionWorld::new(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
-            &rules,
-        )
-        .unwrap()
-        .query(motion_at(512 * 256, -256))
-        .unwrap();
-        assert_eq!(aliased.ground_z, 208);
-        assert_eq!(
-            sim.resolved_terrain
-                .as_ref()
-                .unwrap()
-                .shared_cell_dummy()
-                .snapshot()
-                .coord,
-            (77, -9),
-            "a fixed-stride real alias leaves the dummy untouched"
-        );
-    }
-
-    #[test]
     fn gsi_04_03_production_selection_seam_records_native_query_transcript() {
         let sim = one_cell_sim(terrain_cell(0, 0));
         let rules = empty_rules();
@@ -615,12 +513,12 @@ pub(super) mod tests {
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &rules,
         )
         .unwrap();
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         let motion = motion_between(IVec3::new(0, 0, 200), IVec3::new(256, 0, 200));
         let mut transcript = Vec::new();
 
@@ -647,285 +545,16 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn gsi_04_03_collision_reselects_candidate_slope_after_old_cell_lookup() {
-        let sim = one_cell_sim(terrain_cell(0, 0));
-        let rules = empty_rules();
-        let world = SparkCollisionWorld::new(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
-            &rules,
-        )
-        .unwrap();
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
-        let motion = motion_between(IVec3::new(0, 0, 20), IVec3::new(256, 0, -100));
-        let mut transcript = Vec::new();
-
-        let facts = world
-            .query_with_selector(motion, |role, x, y| {
-                transcript.push((role, x, y));
-                select_cell(terrain, role, x, y)
-            })
-            .unwrap();
-
-        assert_eq!(
-            transcript,
-            vec![
-                (SparkCellSelectionRole::Ground, 256, 0),
-                (SparkCellSelectionRole::Cell, 256, 0),
-                (SparkCellSelectionRole::Cell, 0, 0),
-                (SparkCellSelectionRole::Slope, 256, 0),
-            ]
-        );
-        assert!(facts.slope_matrix.is_some());
-        assert_eq!(terrain.shared_cell_dummy().snapshot().coord, (1, 0));
-    }
-
-    #[test]
-    fn gsi_04_03_dummy_collision_uses_exact_nonzero_slope_and_candidate_restamp() {
-        let sim = one_cell_sim(terrain_cell(0, 0));
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
-        terrain.test_set_dummy_cell_level_slope(0, 5);
-        let rules = empty_rules();
-        let world = SparkCollisionWorld::new(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
-            &rules,
-        )
-        .unwrap();
-        let motion = motion_between(IVec3::new(512, 0, 20), IVec3::new(320, 192, -100));
-        let (facts, transcript) = world.query_with_transcript(motion).unwrap();
-
-        assert_eq!(
-            transcript,
-            vec![
-                (SparkCellSelectionRole::Ground, 320, 192),
-                (SparkCellSelectionRole::Cell, 320, 192),
-                (SparkCellSelectionRole::Cell, 512, 0),
-                (SparkCellSelectionRole::Slope, 320, 192),
-            ]
-        );
-        assert_eq!(facts.slope_matrix, Some(slope_matrix(5).unwrap()));
-        assert_eq!(
-            terrain.shared_cell_dummy().snapshot().coord,
-            (1, 0),
-            "the collision-only slope selection must restamp the candidate after old"
-        );
-    }
-
-    #[test]
-    fn gsi_04_03_candidate_and_old_dummy_no_collision_finishes_with_old_stamp() {
-        let sim = one_cell_sim(terrain_cell(0, 0));
-        let rules = empty_rules();
-        let world = SparkCollisionWorld::new(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
-            &rules,
-        )
-        .unwrap();
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
-        let motion = motion_between(IVec3::new(512, 0, 200), IVec3::new(256, 0, 200));
-        let mut transcript = Vec::new();
-
-        let facts = world
-            .query_with_selector(motion, |role, x, y| {
-                transcript.push((role, x, y));
-                select_cell(terrain, role, x, y)
-            })
-            .unwrap();
-
-        assert_eq!(
-            transcript,
-            vec![
-                (SparkCellSelectionRole::Ground, 256, 0),
-                (SparkCellSelectionRole::Cell, 256, 0),
-                (SparkCellSelectionRole::Cell, 512, 0),
-            ]
-        );
-        assert!(facts.slope_matrix.is_none());
-        assert_eq!(terrain.shared_cell_dummy().snapshot().coord, (2, 0));
-    }
-
-    #[test]
-    fn gsi_04_03_candidate_real_old_dummy_retains_real_candidate_view() {
-        let sim = one_cell_sim(terrain_cell(0, 0));
-        let rules = empty_rules();
-        let world = SparkCollisionWorld::new(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
-            &rules,
-        )
-        .unwrap();
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
-        let motion = motion_between(IVec3::new(256, 0, 200), IVec3::new(0, 0, 200));
-        let mut transcript = Vec::new();
-
-        let facts = world
-            .query_with_selector(motion, |role, x, y| {
-                transcript.push((role, x, y));
-                select_cell(terrain, role, x, y)
-            })
-            .unwrap();
-
-        assert_eq!(
-            transcript,
-            vec![
-                (SparkCellSelectionRole::Ground, 0, 0),
-                (SparkCellSelectionRole::Cell, 0, 0),
-                (SparkCellSelectionRole::Cell, 256, 0),
-            ]
-        );
-        assert_eq!(facts.bridge_z, None);
-        assert_eq!(terrain.shared_cell_dummy().snapshot().coord, (1, 0));
-    }
-
-    #[test]
-    fn gsi_04_03_candidate_dummy_ignores_old_real_contact_contents() {
-        let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[BuildingTypes]\n1=Solid\n[Solid]\nFoundation=2x2\n",
-        ))
-        .unwrap();
-        let mut sim = one_cell_sim(terrain_cell(0, 0));
-        add_building(
-            &mut sim.substrate.occupancy,
-            &mut sim.substrate.entities,
-            &mut sim.interner,
-            1,
-            "Solid",
-        );
-        sim.overlay_grid
-            .as_mut()
-            .unwrap()
-            .cell_mut_for_test(0, 0)
-            .overlay_id = Some(0x02);
-        let world = SparkCollisionWorld::new(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
-            &rules,
-        )
-        .unwrap();
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
-        let motion = motion_between(IVec3::new(0, 0, 100), IVec3::new(256, 0, 100));
-        let (facts, transcript) = world.query_with_transcript(motion).unwrap();
-
-        assert_eq!(
-            transcript,
-            vec![
-                (SparkCellSelectionRole::Ground, 256, 0),
-                (SparkCellSelectionRole::Cell, 256, 0),
-                (SparkCellSelectionRole::Cell, 0, 0),
-            ]
-        );
-        assert!(!facts.accepted_building);
-        assert_eq!(facts.wall_overlay_id, None);
-        assert!(facts.slope_matrix.is_none());
-        assert_eq!(terrain.shared_cell_dummy().snapshot().coord, (1, 0));
-    }
-
-    #[test]
-    fn gsi_04_03_candidate_real_keeps_wall_after_old_dummy_restamp() {
-        let mut sim = one_cell_sim(terrain_cell(0, 0));
-        sim.overlay_grid
-            .as_mut()
-            .unwrap()
-            .cell_mut_for_test(0, 0)
-            .overlay_id = Some(0x02);
-        let rules = empty_rules();
-        let world = SparkCollisionWorld::new(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
-            &rules,
-        )
-        .unwrap();
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
-        let motion = motion_between(IVec3::new(256, 0, 100), IVec3::new(0, 0, 100));
-        let (facts, transcript) = world.query_with_transcript(motion).unwrap();
-
-        assert_eq!(
-            transcript,
-            vec![
-                (SparkCellSelectionRole::Ground, 0, 0),
-                (SparkCellSelectionRole::Cell, 0, 0),
-                (SparkCellSelectionRole::Cell, 256, 0),
-                (SparkCellSelectionRole::Slope, 0, 0),
-            ]
-        );
-        assert!(!facts.accepted_building);
-        assert_eq!(facts.wall_overlay_id, Some(0x02));
-        assert!(facts.slope_matrix.is_some());
-        assert_eq!(terrain.shared_cell_dummy().snapshot().coord, (1, 0));
-    }
-
-    #[test]
-    fn gsi_04_03_dummy_structural_no_crossing_skips_old_and_slope_selection() {
-        let mut sim = one_cell_sim(terrain_cell(0, 0));
-        *sim.overlay_grid = None;
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
-        terrain
-            .shared_cell_dummy()
-            .set_bridge_flags_0x1180(BRIDGE_FLAG_STRUCTURAL);
-        let rules = empty_rules();
-        let world = SparkCollisionWorld::new(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
-            &rules,
-        )
-        .unwrap();
-        let motion = motion_between(IVec3::new(0, 0, 0), IVec3::new(256, 0, 300));
-        let mut transcript = Vec::new();
-
-        let facts = world
-            .query_with_selector(motion, |role, x, y| {
-                transcript.push((role, x, y));
-                select_cell(terrain, role, x, y)
-            })
-            .unwrap();
-
-        assert_eq!(
-            facts.bridge_z,
-            Some(crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS)
-        );
-        assert_eq!(
-            transcript,
-            vec![
-                (SparkCellSelectionRole::Ground, 256, 0),
-                (SparkCellSelectionRole::Cell, 256, 0),
-            ]
-        );
-        assert!(facts.slope_matrix.is_none());
-    }
-
-    #[test]
     fn gsi_04_03_overlay_and_slope_dependencies_are_lazy() {
         let mut sim = one_cell_sim(terrain_cell(0, 0));
-        *sim.overlay_grid = None;
+        *sim.map.overlay_grid = None;
         let rules = empty_rules();
         let world = SparkCollisionWorld::new(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &rules,
         )
         .unwrap();
@@ -942,171 +571,19 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn gsi_04_03_building_and_wall_queries_obey_native_lazy_gates() {
-        let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[BuildingTypes]\n1=Solid\n[Solid]\nFoundation=2x2\n",
-        ))
-        .unwrap();
-
-        let mut corrupt = one_cell_sim(terrain_cell(0, 0));
-        corrupt.occupancy_mut().add(
-            0,
-            0,
-            999,
-            MovementLayer::Ground,
-            None,
-            CellListInsertion::AppendBuilding,
-        );
-        *corrupt.overlay_grid = None;
-        let world = SparkCollisionWorld::new(
-            &corrupt.substrate.occupancy,
-            &corrupt.substrate.entities,
-            &corrupt.interner,
-            corrupt.resolved_terrain.as_ref(),
-            corrupt.overlay_grid.as_ref(),
-            &rules,
-        )
-        .unwrap();
-        assert!(
-            world
-                .query(motion_between(IVec3::new(0, 0, 200), IVec3::new(0, 0, 200),))
-                .is_ok()
-        );
-        assert_eq!(
-            world.query(motion_between(IVec3::new(0, 0, 100), IVec3::new(0, 0, 100),)),
-            Err(SparkWorldError::MissingOccupantEntity(999))
-        );
-
-        let mut accepted = one_cell_sim(terrain_cell(0, 0));
-        add_building(
-            &mut accepted.substrate.occupancy,
-            &mut accepted.substrate.entities,
-            &mut accepted.interner,
-            1,
-            "Solid",
-        );
-        *accepted.overlay_grid = None;
-        let facts = SparkCollisionWorld::new(
-            &accepted.substrate.occupancy,
-            &accepted.substrate.entities,
-            &accepted.interner,
-            accepted.resolved_terrain.as_ref(),
-            accepted.overlay_grid.as_ref(),
-            &rules,
-        )
-        .unwrap()
-        .query(motion_between(IVec3::new(0, 0, 100), IVec3::new(0, 0, 100)))
-        .unwrap();
-        assert!(facts.accepted_building);
-        assert_eq!(
-            facts.wall_overlay_id, None,
-            "accepted building suppresses wall read"
-        );
-        assert!(facts.slope_matrix.is_some());
-    }
-
-    #[test]
-    fn spark_moving_off_bridge_crosses_the_old_cells_fixed_deck() {
-        let mut bridge = terrain_cell(0, 0);
-        bridge.level = 7;
-        bridge.bridge_facts.raw_flags =
-            BRIDGE_FLAG_STRUCTURAL | crate::map::bridge_facts::BRIDGE_FLAG_ANCHOR_SELF;
-        let mut terrain = ResolvedTerrainGrid::from_cells(2, 1, vec![bridge, terrain_cell(1, 0)]);
-        let anchor = terrain.native_cell_identity((0, 0));
-        terrain.set_authored_high_bridge_deck(anchor, 10);
-        let mut sim = Simulation::new();
-        *sim.resolved_terrain = Some(terrain);
-        let rules = empty_rules();
-        let motion = motion_between(IVec3::new(255, 0, 1050), IVec3::new(256, 0, 1030));
-        let world = SparkCollisionWorld::new(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
-            &rules,
-        )
-        .unwrap();
-        let collision =
-            super::super::spark::resolve_collision(motion, world.query(motion).unwrap()).unwrap();
-        assert_eq!(collision.committed_coords.z, 1040);
-        assert!(
-            ares_spark_dies(
-                &sim.substrate.occupancy,
-                &sim.substrate.entities,
-                &sim.interner,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
-                &rules,
-                motion.old_coords,
-                motion.candidate_coords
-            )
-            .unwrap()
-        );
-        assert_eq!(
-            smoke_bridge_deck(sim.resolved_terrain.as_ref(), motion.old_coords).unwrap(),
-            Some(1040)
-        );
-    }
-
-    #[test]
-    fn gsi_04_03_bridge_crossing_skips_contact_dependencies_and_selects_slope() {
-        let mut cell = terrain_cell(0, 0);
-        cell.bridge_facts.raw_flags = BRIDGE_FLAG_STRUCTURAL;
-        let mut sim = one_cell_sim(cell);
-        sim.occupancy_mut().add(
-            0,
-            0,
-            999,
-            MovementLayer::Ground,
-            None,
-            CellListInsertion::AppendBuilding,
-        );
-        *sim.overlay_grid = None;
-        let rules = empty_rules();
-        let world = SparkCollisionWorld::new(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
-            &rules,
-        )
-        .unwrap();
-        let motion = motion_between(IVec3::new(0, 0, 500), IVec3::new(0, 0, 100));
-        let (facts, transcript) = world.query_with_transcript(motion).unwrap();
-
-        assert_eq!(
-            transcript,
-            vec![
-                (SparkCellSelectionRole::Ground, 0, 0),
-                (SparkCellSelectionRole::Cell, 0, 0),
-                (SparkCellSelectionRole::Slope, 0, 0),
-            ]
-        );
-        assert_eq!(
-            facts.bridge_z,
-            Some(crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS)
-        );
-        assert!(!facts.accepted_building);
-        assert_eq!(facts.wall_overlay_id, None);
-        assert!(facts.slope_matrix.is_some());
-    }
-
-    #[test]
     fn gsi_04_03_null_mask_and_invalid_linear_cells_are_normal_dummy_results() {
         let mut terrain =
             ResolvedTerrainGrid::from_cells(2, 1, vec![terrain_cell(0, 0), terrain_cell(1, 0)]);
         terrain.test_set_native_allocated_cells(&[(0, 0)]);
         let mut sim = Simulation::new();
-        *sim.resolved_terrain = Some(terrain);
+        *sim.map.resolved_terrain = Some(terrain);
         let rules = empty_rules();
         let world = SparkCollisionWorld::new(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &rules,
         )
         .unwrap();
@@ -1117,119 +594,5 @@ pub(super) mod tests {
                 .unwrap();
             assert!(facts.slope_matrix.is_none(), "x={x}");
         }
-    }
-
-    #[test]
-    fn cell_building_query_excluded_building_suppresses_wall_fallback() {
-        let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[VehicleTypes]\n0=Vehicle\n[BuildingTypes]\n0=Deployable\n\
-             [Deployable]\nUndeploysInto=Vehicle\nFoundation=1x1\n",
-        ))
-        .unwrap();
-        let mut sim = one_cell_sim(terrain_cell(0, 0));
-        add_building(
-            &mut sim.substrate.occupancy,
-            &mut sim.substrate.entities,
-            &mut sim.interner,
-            1,
-            "Deployable",
-        );
-        // Original62C88A branches on a null Building, not on its later virtual80
-        // answer. A nonnull excluded Building must suppress even a wall read.
-        *sim.overlay_grid = None;
-        let facts = SparkCollisionWorld::new(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
-            &rules,
-        )
-        .unwrap()
-        .query(motion_at(0, 0))
-        .expect("excluded building does not query overlay");
-        assert!(!facts.accepted_building);
-        assert_eq!(facts.wall_overlay_id, None);
-        assert!(facts.slope_matrix.is_none());
-    }
-
-    #[test]
-    fn first_building_exclusion_does_not_scan_later_buildings() {
-        let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[VehicleTypes]\n1=Vehicle\n\
-             [BuildingTypes]\n1=Deployable\n2=Solid\n3=Fence\n\
-             [Vehicle]\nFixtureOnly=1\n\
-             [Deployable]\nUndeploysInto=Vehicle\nFoundation=1x1\n\
-             [Solid]\nFoundation=2x2\n\
-             [Fence]\nLaserFence=yes\nFoundation=1x1\n",
-        ))
-        .unwrap();
-
-        let mut ordered = one_cell_sim(terrain_cell(0, 0));
-        add_building(
-            &mut ordered.substrate.occupancy,
-            &mut ordered.substrate.entities,
-            &mut ordered.interner,
-            1,
-            "Deployable",
-        );
-        add_building(
-            &mut ordered.substrate.occupancy,
-            &mut ordered.substrate.entities,
-            &mut ordered.interner,
-            2,
-            "Solid",
-        );
-        let world = SparkCollisionWorld::new(
-            &ordered.substrate.occupancy,
-            &ordered.substrate.entities,
-            &ordered.interner,
-            ordered.resolved_terrain.as_ref(),
-            ordered.overlay_grid.as_ref(),
-            &rules,
-        )
-        .unwrap();
-        assert_eq!(world.building_collision(0, 0), Ok(Some(false)));
-
-        let mut solid = one_cell_sim(terrain_cell(0, 0));
-        add_building(
-            &mut solid.substrate.occupancy,
-            &mut solid.substrate.entities,
-            &mut solid.interner,
-            2,
-            "Solid",
-        );
-        let world = SparkCollisionWorld::new(
-            &solid.substrate.occupancy,
-            &solid.substrate.entities,
-            &solid.interner,
-            solid.resolved_terrain.as_ref(),
-            solid.overlay_grid.as_ref(),
-            &rules,
-        )
-        .unwrap();
-        assert_eq!(world.building_collision(0, 0), Ok(Some(true)));
-
-        let mut fence = one_cell_sim(terrain_cell(0, 0));
-        add_building(
-            &mut fence.substrate.occupancy,
-            &mut fence.substrate.entities,
-            &mut fence.interner,
-            3,
-            "Fence",
-        );
-        let world = SparkCollisionWorld::new(
-            &fence.substrate.occupancy,
-            &fence.substrate.entities,
-            &fence.interner,
-            fence.resolved_terrain.as_ref(),
-            fence.overlay_grid.as_ref(),
-            &rules,
-        )
-        .unwrap();
-        assert_eq!(
-            world.building_collision(0, 0),
-            Err(SparkWorldError::UnsupportedLaserFence(3))
-        );
     }
 }

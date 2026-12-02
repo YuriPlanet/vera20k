@@ -9,11 +9,13 @@ use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::anim_class::spawn_anim_at_world;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::{AnimClassSpawnDescriptor, NavTargetRef};
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::techno_nearby_location;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
@@ -32,8 +34,10 @@ use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::WorldMap;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::{FrameEffects, Simulation};
 
 pub(crate) fn is_simple_deployer(
@@ -74,7 +78,33 @@ impl Simulation {
         // takes Guard below as a finished one does.
         let starting = !deployed && !entity.unit_deploying() && !entity.landing_for_deploy();
         if !(starting && !self.module_allows_deploy(rules, id)) {
-            self.update_unit_simple_deploy(id, !deployed, rules, effects)?;
+            let updated = update_unit_simple_deploy(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &self.object_placement_scope,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &self.houses,
+                &mut self.map,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                id,
+                !deployed,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, effects);
+            updated?;
         }
         // Wasm module `Deployed` once the updater finished either way.
         if self
@@ -139,217 +169,241 @@ impl Simulation {
             .map_err(|error| error.to_string())?;
         Ok(450)
     }
+}
 
-    /// UpdateSimpleDeployState739AC0 and Undeploy739CD0. The two native bodies
-    /// share an attachment/Stage setup but have different admission/completion
-    /// effects. AnimClass advances its own forward/reverse display clock.
-    pub(crate) fn update_unit_simple_deploy(
-        &mut self,
-        id: u64,
-        deploying: bool,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
-        let entity = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("simple deploy receiver retired")?;
-        let object = self
-            .object_type(entity.type_ref(), rules)
-            .ok_or("simple deploy type missing")?;
-        let leaf = entity
-            .mission_leaf
-            .as_unit()
-            .ok_or("simple deploy requires Unit")?;
-        // GetHeight (vt+0x1C8) at `0x00739ADE` and `0x00739B22`.
-        let height = crate::sim::movement::air_movement::current_fly_height(
-            entity,
-            self.resolved_terrain.as_ref(),
-        );
-        // Ares 3.0 UnitClass_SimpleDeploy_Height (1004C380, hook 0x739ADA)
-        // drops the airborne non-DeployToLand refusal: such a deployer
-        // deploys where it is.
-        let airborne_refused = !rules.ares() && height > 0 && !object.deploy_to_land;
-        if deploying {
-            if !object.is_simple_deployer || airborne_refused || leaf.deployed() != 0 {
-                return Ok(());
-            }
-        } else if leaf.deployed() == 0 {
+/// UpdateSimpleDeployState739AC0 and Undeploy739CD0. The two native bodies
+/// share an attachment/Stage setup but have different admission/completion
+/// effects. AnimClass advances its own forward/reverse display clock.
+pub(crate) fn update_unit_simple_deploy(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    deploying: bool,
+    rules: &RuleSet,
+) -> Result<(), String> {
+    let entity = substrate
+        .entities
+        .get(id)
+        .ok_or("simple deploy receiver retired")?;
+    let object = interner
+        .object_type(entity.type_ref(), rules)
+        .ok_or("simple deploy type missing")?;
+    let leaf = entity
+        .mission_leaf
+        .as_unit()
+        .ok_or("simple deploy requires Unit")?;
+    // GetHeight (vt+0x1C8) at `0x00739ADE` and `0x00739B22`.
+    let height = crate::sim::movement::air_movement::current_fly_height(
+        entity,
+        map.resolved_terrain.as_ref(),
+    );
+    // Ares 3.0 UnitClass_SimpleDeploy_Height (1004C380, hook 0x739ADA)
+    // drops the airborne non-DeployToLand refusal: such a deployer
+    // deploys where it is.
+    let airborne_refused = !rules.ares() && height > 0 && !object.deploy_to_land;
+    if deploying {
+        if !object.is_simple_deployer || airborne_refused || leaf.deployed() != 0 {
             return Ok(());
         }
-        let deploy_to_land = object.deploy_to_land;
-        let configured_anim = object.deploying_anim.as_deref();
-        let object_has_deploying_anim = configured_anim.is_some();
-        let active = if deploying {
-            leaf.deploy_begin_active()
-        } else {
-            leaf.deploy_reverse_active()
-        } != 0;
-        let retained = entity.deploy_anim();
-        // The same hook raises InAir only for a `DeployToLand=` type.
-        if deploying
-            && !entity.landing_for_deploy()
-            && height > 0
-            && (!rules.ares() || deploy_to_land)
-        {
-            self.substrate
-                .entities
-                .get_mut(id)
-                .expect("same Unit")
-                .request_landing_for_deploy();
+    } else if leaf.deployed() == 0 {
+        return Ok(());
+    }
+    let deploy_to_land = object.deploy_to_land;
+    let configured_anim = object.deploying_anim.as_deref();
+    let object_has_deploying_anim = configured_anim.is_some();
+    let active = if deploying {
+        leaf.deploy_begin_active()
+    } else {
+        leaf.deploy_reverse_active()
+    } != 0;
+    let retained = entity.deploy_anim();
+    // The same hook raises InAir only for a `DeployToLand=` type.
+    if deploying && !entity.landing_for_deploy() && height > 0 && (!rules.ares() || deploy_to_land)
+    {
+        substrate
+            .entities
+            .get_mut(id)
+            .expect("same Unit")
+            .request_landing_for_deploy();
+    }
+    if active && let Some(anim_id) = retained {
+        let anim = substrate
+            .anims
+            .get(anim_id)
+            .ok_or("Unit retained an expired deployment animation")?;
+        let config = rules
+            .art()
+            .anim_runtime_config(interner.resolve(anim.type_id()))
+            .ok_or("retained deployment animation type is unbound")?;
+        // Original ADD/SUB wrap before a signed comparison. Owner Stage
+        // increments positively even for the separately reversed Anim.
+        let threshold = config
+            .start
+            .wrapping_add(config.end)
+            .wrapping_sub(if deploying { 1 } else { 2 });
+        let entity = substrate.entities.get_mut(id).expect("same Unit");
+        if entity.native_stage().value() >= threshold {
+            entity.mission_leaf.set_unit_deployed(u8::from(deploying));
+            if deploying {
+                entity.mission_leaf.set_unit_deploy_begin_active(0);
+            } else {
+                entity.mission_leaf.set_unit_deploy_reverse_active(0);
+                //739D4F..739D62: animated completion passes even Empty
+                //through a fresh Map lookup and the concrete Unit setter.
+                if deploy_to_land {
+                    let (rx, ry) = techno_nearby_location(
+                        playfield_bounds,
+                        playfield_size_height,
+                        &substrate.occupancy,
+                        &substrate.raw_cell_occupation,
+                        &substrate.entities,
+                        &*interner,
+                        &*terrain_objects,
+                        map.zone_grid.as_ref(),
+                        map.path_grid.as_deref(),
+                        map.resolved_terrain.as_ref(),
+                        map.overlay_grid.as_ref(),
+                        session.binary_frame(),
+                        id,
+                        Some(id),
+                        rules,
+                    )
+                    .unwrap_or((0, 0));
+                    if let Some(terrain) = map.resolved_terrain.as_ref() {
+                        terrain.native_cell_identity((rx, ry));
+                    }
+                    crate::sim::mission::authority::leave_destination_represented(
+                        &substrate.entities,
+                        &mut substrate.call_follow_ups,
+                        &substrate.voxel_anims,
+                        &*interner,
+                        &*terrain_objects,
+                        session,
+                        alliances,
+                        houses,
+                        map.resolved_terrain.as_ref(),
+                        map.overlay_grid.as_ref(),
+                        id,
+                        Some(NavTargetRef::cell(rx as u16, ry as u16)),
+                        rules,
+                        false,
+                    )
+                    .map_err(|error| error.to_string())?;
+                }
+            }
         }
-        if active && let Some(anim_id) = retained {
-            let anim = self
-                .anim(anim_id)
-                .ok_or("Unit retained an expired deployment animation")?;
+    } else if !deploying
+        || !substrate
+            .entities
+            .get(id)
+            .expect("same Unit")
+            .landing_for_deploy()
+    {
+        if let Some(name) = configured_anim
+            && !(deploying
+                && ares_simple_deploy_turning(
+                    &mut substrate.entities,
+                    &*interner,
+                    houses,
+                    session.binary_frame(),
+                    id,
+                    rules,
+                ))
+        {
+            let anim_id = if let Some(anim_id) = retained {
+                anim_id
+            } else {
+                start_unit_deploy_anim(
+                    object_placement_scope.depth(),
+                    &mut *substrate,
+                    &mut *interner,
+                    &mut *terrain_objects,
+                    ore_growth_config,
+                    &mut *ore_growth_state,
+                    session,
+                    &mut *rng,
+                    &mut *native_unique_ids_slot,
+                    &mut *lifecycle_test_events,
+                    &mut *sounds,
+                    &mut *projectiles,
+                    &mut *waves,
+                    &mut map.resolved_terrain,
+                    &map.shared_cell_dummy,
+                    &mut map.overlay_grid,
+                    &mut map.smudge_grid,
+                    &mut *dirty_cells,
+                    &mut *alpha_shapes,
+                    id,
+                    name,
+                    !deploying,
+                    rules,
+                )?
+            };
+            let anim = substrate
+                .anims
+                .get(anim_id)
+                .ok_or("deployment animation missing after construction")?;
             let config = rules
                 .art()
-                .anim_runtime_config(self.interner.resolve(anim.type_id()))
-                .ok_or("retained deployment animation type is unbound")?;
-            // Original ADD/SUB wrap before a signed comparison. Owner Stage
-            // increments positively even for the separately reversed Anim.
-            let threshold = config
-                .start
-                .wrapping_add(config.end)
-                .wrapping_sub(if deploying { 1 } else { 2 });
-            let entity = self.substrate.entities.get_mut(id).expect("same Unit");
-            if entity.native_stage().value() >= threshold {
-                entity.mission_leaf.set_unit_deployed(u8::from(deploying));
-                if deploying {
-                    entity.mission_leaf.set_unit_deploy_begin_active(0);
-                } else {
-                    entity.mission_leaf.set_unit_deploy_reverse_active(0);
-                    //739D4F..739D62: animated completion passes even Empty
-                    //through a fresh Map lookup and the concrete Unit setter.
-                    if deploy_to_land {
-                        let (rx, ry) = techno_nearby_location(
-                            self.playfield_bounds(),
-                            self.playfield_size_height(),
-                            &self.substrate.occupancy,
-                            &self.substrate.raw_cell_occupation,
-                            &self.substrate.entities,
-                            &self.interner,
-                            &self.terrain_objects,
-                            self.zone_grid.as_ref(),
-                            self.path_grid.as_deref(),
-                            self.resolved_terrain.as_ref(),
-                            self.overlay_grid.as_ref(),
-                            self.session.binary_frame(),
-                            id,
-                            Some(id),
-                            rules,
-                        )
-                        .unwrap_or((0, 0));
-                        if let Some(terrain) = self.resolved_terrain.as_ref() {
-                            terrain.native_cell_identity((rx, ry));
-                        }
-                        self.assign_destination_represented(
-                            id,
-                            Some(NavTargetRef::cell(rx as u16, ry as u16)),
-                            rules,
-                            effects,
-                        )
-                        .map_err(|error| error.to_string())?;
-                    }
-                }
+                .anim_runtime_config(interner.resolve(anim.type_id()))
+                .ok_or("deployment animation type is unbound")?;
+            let (start, rate) = (config.start, i32::from(config.rate_logic_frames));
+            let entity = substrate.entities.get_mut(id).expect("same Unit");
+            entity.restart_native_stage(start, session.binary_frame() as i32, rate);
+            if deploying {
+                entity.mission_leaf.set_unit_deploy_begin_active(1);
+            } else {
+                entity.mission_leaf.set_unit_deploy_reverse_active(1);
             }
-        } else if !deploying
-            || !self
-                .substrate
-                .entities
-                .get(id)
-                .expect("same Unit")
-                .landing_for_deploy()
-        {
-            if let Some(name) = configured_anim
-                && !(deploying
-                    && ares_simple_deploy_turning(
-                        &mut self.substrate.entities,
-                        &self.interner,
-                        &self.houses,
-                        self.session.binary_frame(),
-                        id,
-                        rules,
-                    ))
-            {
-                let anim_id = if let Some(anim_id) = retained {
-                    anim_id
-                } else {
-                    start_unit_deploy_anim(
-                        self.object_placement_scope_depth(),
-                        &mut self.substrate,
-                        &mut self.interner,
-                        &mut self.terrain_objects,
-                        &self.ore_growth_config,
-                        &mut self.ore_growth_state,
-                        &self.session,
-                        &mut self.scenario_rng,
-                        &mut self.native_unique_ids,
-                        &mut self.lifecycle_test_events,
-                        &mut self.sound_events,
-                        &mut self.projectiles,
-                        &mut self.waves,
-                        &mut self.resolved_terrain,
-                        &self.shared_cell_dummy,
-                        &mut self.overlay_grid,
-                        &mut self.smudge_grid,
-                        &mut self.dirty_cells,
-                        &mut self.alpha_shapes,
-                        id,
-                        name,
-                        !deploying,
-                        rules,
-                    )?
-                };
-                let anim = self
-                    .anim(anim_id)
-                    .ok_or("deployment animation missing after construction")?;
-                let config = rules
-                    .art()
-                    .anim_runtime_config(self.interner.resolve(anim.type_id()))
-                    .ok_or("deployment animation type is unbound")?;
-                let (start, rate) = (config.start, i32::from(config.rate_logic_frames));
-                let entity = self.substrate.entities.get_mut(id).expect("same Unit");
-                entity.restart_native_stage(start, self.session.binary_frame() as i32, rate);
-                if deploying {
-                    entity.mission_leaf.set_unit_deploy_begin_active(1);
-                } else {
-                    entity.mission_leaf.set_unit_deploy_reverse_active(1);
-                }
-            } else if !(deploying && object_has_deploying_anim) {
-                self.substrate
-                    .entities
-                    .get_mut(id)
-                    .expect("same Unit")
-                    .mission_leaf
-                    .set_unit_deployed(u8::from(deploying));
-            }
-        }
-        // Undeploy739E56..739E6C: IsDisguised41C010 then ClearDisguise746720.
-        // The latter's radar invalidation callback changes no simulation state.
-        if !deploying
-            && let Some(disguise) = self
-                .substrate
+        } else if !(deploying && object_has_deploying_anim) {
+            substrate
                 .entities
                 .get_mut(id)
-                .and_then(|e| e.seldom.disguise.as_mut())
-            && disguise.is_disguised()
-        {
-            disguise.clear_unit();
+                .expect("same Unit")
+                .mission_leaf
+                .set_unit_deployed(u8::from(deploying));
         }
-        // The native updaters request these sounds on every admitted visit,
-        // independently of whether this call finished or merely waited.
-        Self::emit_deploy_action_sound(
-            &mut self.interner,
-            &self.substrate,
-            self.resolved_terrain.as_ref(),
-            &mut self.sound_events,
-            id,
-            if deploying { 27 } else { 31 },
-            rules,
-        )
     }
+    // Undeploy739E56..739E6C: IsDisguised41C010 then ClearDisguise746720.
+    // The latter's radar invalidation callback changes no simulation state.
+    if !deploying
+        && let Some(disguise) = substrate
+            .entities
+            .get_mut(id)
+            .and_then(|e| e.seldom.disguise.as_mut())
+        && disguise.is_disguised()
+    {
+        disguise.clear_unit();
+    }
+    // The native updaters request these sounds on every admitted visit,
+    // independently of whether this call finished or merely waited.
+    Simulation::emit_deploy_action_sound(
+        &mut *interner,
+        &*substrate,
+        map.resolved_terrain.as_ref(),
+        &mut *sounds,
+        id,
+        if deploying { 27 } else { 31 },
+        rules,
+    )
 }
 
 /// Ares 3.0 UnitClass_SimpleDeploy_Facing (1004C2D0, hook 0x739B8A): a

@@ -628,6 +628,23 @@ replays and saves are as above. These rules live in the relay alone: games of
 any version play under a relay with either set, and rolling the relay back
 brings back the earlier rules for matches it starts.
 
+Slowing has limits, so the relay also tells everyone who still cannot keep up. A
+player whose game has lagged for 10 seconds (each report catching up or behind)
+and then reports it is behind is named in every player's status until their
+game has reported keeping up for 5 seconds (relay README "Behind"). The others
+read "<name> can't keep up with the match." and later "<name> has caught up.";
+that player reads "Your computer can't keep up with the match." and "Your
+computer has caught up." A player who only catches up, as after a hitch, is not
+named, and one who goes silent or leaves meanwhile has not caught up. A
+minimized, covered or rejoining game reports keeping up, so after 5 seconds of
+it the others read that its player caught up; a game rejoining or leaving shows
+its own player neither line. Watchers read neither. Pace
+reports from released games (0.4.0 and later) count, so a slow player on a
+released game is named to the others; a released game ignores the names, and an
+older relay names nobody. In a match spread over several relays, each relay
+names its own players and tells the others; players homed on an older relay are
+never named. Rolling the relay back stops the lines; it changes no match.
+
 The lobby enables continuous pacing only after every participating relay and
 every admitted game build support bit 2. An older game rejects the grant with
 “invalid gameplay clock”. An older relay silently drops the Ready request, so

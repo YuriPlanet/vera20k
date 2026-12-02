@@ -113,6 +113,11 @@ python3 -m unittest tools.tests.test_wasm_build
   `error`，`error` 携带错误文本或 `null`。资源加载失败后点击退出也携带原错误。
 - `engine-error`：panic 的尽力通知，不能视为已正常收尾。浏览器终止页面或
   没有经过 panic hook 的 Wasm trap 无法保证回调。
+- `graphics-lost`：浏览器丢失了画布的 WebGL 上下文，且引擎无法在新设备上重建
+  画面：上下文 10 秒内没有恢复、同一页面第四次丢失，或重建失败（对局加载中或
+  播放影片时丢失，或重建后的画面遇到 wgpu 错误）。`error` 携带原因。对局仍在
+  网络对局中运行但不再绘制，直到宿主重新加载页面并回到对局。引擎自行恢复的
+  丢失（`App::recover_graphics`）不发送事件。
 
 外部 `start_spawn` 启动的对局跳过结算页“继续”和战役下一关，在已有网络
 finish/leave 收尾完成后发送 `match-ended`，随即请求退出引擎，然后通知

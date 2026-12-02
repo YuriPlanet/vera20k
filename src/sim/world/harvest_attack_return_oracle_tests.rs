@@ -402,7 +402,7 @@ impl Replay {
                 &mut s.sim.substrate.entities,
                 &s.sim.interner,
                 &s.sim.houses,
-                s.sim.resolved_terrain.as_ref(),
+                s.sim.map.resolved_terrain.as_ref(),
                 s.sim.session.binary_frame(),
                 s.miner,
                 now,
@@ -414,7 +414,7 @@ impl Replay {
                     &s.sim.substrate.entities,
                     &s.sim.interner,
                     &s.sim.houses,
-                    s.sim.resolved_terrain.as_ref(),
+                    s.sim.map.resolved_terrain.as_ref(),
                     s.sim.session.binary_frame(),
                     s.miner,
                     &s.rules

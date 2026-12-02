@@ -118,7 +118,7 @@ fn fixture(row: &Value) -> Simulation {
     });
     let base = row["input"]["bridge_base"].as_i64().unwrap_or(-1);
     grid.test_set_high_bridge_set_starts(u16::try_from(base).ok(), None);
-    *sim.resolved_terrain = Some(grid);
+    *sim.map.resolved_terrain = Some(grid);
     sim.session
         .set_binary_frame_for_test(signed(&row["frame"]) as u32);
     *sim.scenario_rng =
@@ -179,7 +179,7 @@ fn assert_visit(sim: &mut Simulation, rules: &RuleSet, row: &Value) {
         &mut sim.scenario_rng,
         &sim.house_alliances,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         1,
         rules,
     )
@@ -361,7 +361,7 @@ fn native_mirage_acquisition_gates_and_retained_identity() {
                 &mut sim.scenario_rng,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 1,
                 &rules,
             )
@@ -457,7 +457,7 @@ fn mirage_full_snapshot_preserves_wait_and_uses_the_restored_scenario_owner() {
     loaded.resolve_type_handles(&retail.rules);
     // Resolved terrain is an immutable app-provided map input, not snapshot
     // data. Bind that same map before the resumed Unit visit.
-    *loaded.resolved_terrain = sim.resolved_terrain.take();
+    *loaded.map.resolved_terrain = sim.map.resolved_terrain.take();
     assert_state(&loaded, &row["after_load"], "full restore");
     assert_eq!(
         loaded.scenario_rng.logical_state(),
@@ -471,7 +471,7 @@ fn mirage_full_snapshot_preserves_wait_and_uses_the_restored_scenario_owner() {
         &mut loaded.scenario_rng,
         &loaded.house_alliances,
         &loaded.houses,
-        loaded.resolved_terrain.as_ref(),
+        loaded.map.resolved_terrain.as_ref(),
         1,
         &retail.rules,
     )

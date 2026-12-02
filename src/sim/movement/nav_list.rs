@@ -12,7 +12,7 @@
 //!   computer Foot ([`Simulation::area_guard_navigation_head`]), and Unit
 //!   Per_Cell_Process's building Scatter tail, which reads the count
 //!   (`0x0073ABAE`, `Simulation::unit_per_cell_building_scatter`).
-//! - Clears: the MEGAMISSION event (`0x004C7453`, `Simulation::queue_megamission`),
+//! - Clears: the MEGAMISSION event (`0x004C7453`, `crate::sim::mission::retask::queue_megamission`),
 //!   the IDLE event (`0x004C758B`, `0x004C759C`), the Unit setter's
 //!   WeaponsFactory arm (`0x00742DFF`) and Unit Receive_Radio's message 7
 //!   (`0x00737546`, an arm with no represented sender). PointerExpired
@@ -36,11 +36,16 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::NavTargetRef;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
 use crate::sim::production::production_spawn::is_weapons_factory;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUps;
-use crate::sim::world::{FrameEffects, Simulation};
+use crate::sim::world::WorldMap;
 
 /// `FootClass::Queue_Navigation_List @ 0x004DA0E0`: the list takes
 /// `target` ([`NavigationState::queue_nav_list`]). Then a Foot with no
@@ -82,79 +87,136 @@ pub(crate) fn queue_navigation_list(
     }
 }
 
-impl Simulation {
-    /// `FootClass::Handle_Navigation_List @ 0x004DA030`: a Foot without a
-    /// NavCom whose list has a head is sent there
-    /// ([`Self::send_to_navigation_head`]).
-    pub(crate) fn handle_navigation_list(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if entity.navigation.nav_com().is_some() {
-            return;
-        }
-        let Some(&head) = entity.navigation.nav_list().first() else {
-            return;
-        };
-        self.send_to_navigation_head(id, head, rules, effects);
+/// `FootClass::Handle_Navigation_List @ 0x004DA030`: a Foot without a
+/// NavCom whose list has a head is sent there
+/// ([`Self::send_to_navigation_head`]).
+pub(crate) fn handle_navigation_list(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    if entity.navigation.nav_com().is_some() {
+        return;
     }
+    let Some(&head) = entity.navigation.nav_list().first() else {
+        return;
+    };
+    send_to_navigation_head(
+        entities,
+        call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map,
+        id,
+        head,
+        rules,
+    );
+}
 
-    /// `FootClass::Mission_Area_Guard`'s list head (`0x004D6B23..0x004D6B8D`),
-    /// after the tank bunker and building-entry heads: a Foot whose owner is
-    /// not controlled by a human (`0x0050B730`), with no NavCom, whose list
-    /// head is its ArchiveTarget (`+0x218`), is sent there
-    /// ([`Self::send_to_navigation_head`]). The mission body follows either
-    /// way. A missing House sends nothing.
-    pub(crate) fn area_guard_navigation_head(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let computer = self
-            .houses
-            .get(&entity.owner())
-            .is_some_and(|house| !house.is_controlled_by_human(self.session.rule_policy()));
-        if !computer || entity.navigation.nav_com().is_some() {
-            return;
-        }
-        let Some(&head) = entity.navigation.nav_list().first() else {
-            return;
-        };
-        if entity.archive_target() != Some(TargetKind::from(head)) {
-            return;
-        }
-        self.send_to_navigation_head(id, head, rules, effects);
+/// `FootClass::Mission_Area_Guard`'s list head (`0x004D6B23..0x004D6B8D`),
+/// after the tank bunker and building-entry heads: a Foot whose owner is
+/// not controlled by a human (`0x0050B730`), with no NavCom, whose list
+/// head is its ArchiveTarget (`+0x218`), is sent there
+/// ([`Self::send_to_navigation_head`]). The mission body follows either
+/// way. A missing House sends nothing.
+pub(crate) fn area_guard_navigation_head(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    let computer = houses
+        .get(&entity.owner())
+        .is_some_and(|house| !house.is_controlled_by_human(session.rule_policy()));
+    if !computer || entity.navigation.nav_com().is_some() {
+        return;
     }
+    let Some(&head) = entity.navigation.nav_list().first() else {
+        return;
+    };
+    if entity.archive_target() != Some(TargetKind::from(head)) {
+        return;
+    }
+    send_to_navigation_head(
+        entities,
+        call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map,
+        id,
+        head,
+        rules,
+    );
+}
 
-    /// The send both consumers make: vt+0x480(head, 1) (`0x004DA062`,
-    /// `0x004D6B65`), then the list rotates
-    /// ([`NavigationState::rotate_nav_list`]).
-    ///
-    /// [`NavigationState::rotate_nav_list`]: super::navcom::NavigationState::rotate_nav_list
-    fn send_to_navigation_head(
-        &mut self,
-        id: u64,
-        head: NavTargetRef,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
+/// The send both consumers make: vt+0x480(head, 1) (`0x004DA062`,
+/// `0x004D6B65`), then the list rotates
+/// ([`NavigationState::rotate_nav_list`]), both left for the world
+/// caller in that order.
+///
+/// [`NavigationState::rotate_nav_list`]: super::navcom::NavigationState::rotate_nav_list
+fn send_to_navigation_head(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    id: u64,
+    head: NavTargetRef,
+    rules: &RuleSet,
+) {
+    if let Err(cause) = crate::sim::mission::authority::leave_destination_represented(
+        entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        id,
+        Some(head),
+        rules,
+        false,
     ) {
-        if let Err(cause) = self.assign_destination_represented(id, Some(head), rules, effects) {
-            log::debug!("Foot {id} navigation list head: {cause}");
-        }
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            let note = entity.note_names();
-            entity.navigation.rotate_nav_list(head, note);
-        }
+        log::debug!("Foot {id} navigation list head: {cause}");
     }
+    call_follow_ups.push(crate::sim::world::CallFollowUp::NavListRotate { id, head });
 }
 
 #[cfg(all(test, tests_sim_movement))]

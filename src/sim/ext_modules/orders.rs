@@ -244,7 +244,7 @@ impl Host<'_, '_> {
 impl Reader<'_> {
     /// A waypoint's cell; `None` for a waypoint the map does not set.
     pub(crate) fn waypoint_cell(&self, number: i32) -> Option<(u16, u16)> {
-        waypoint_cell(&self.sim.session, number)
+        waypoint_cell(self.session, number)
     }
 }
 
@@ -886,7 +886,7 @@ impl Simulation {
             &self.interner,
             &self.session,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             rules,
             &command.payload,
         ) else {

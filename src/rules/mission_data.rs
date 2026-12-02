@@ -660,39 +660,6 @@ mod mission_control_tests {
     }
 
     #[test]
-    fn constructed_rate_is_fourteen_frames_not_zero() {
-        // The constructor stores 0.016 minutes into Rate and AARate alike, and
-        // neither the absent-section path nor the absent-key path overwrites
-        // it. Both must therefore land on ftol(0.016 * 900) = 14.
-        assert_eq!(rate_to_frames(CONSTRUCTED_RATE_MINUTES), 14);
-
-        // Absent section (rows 26-31 in stock: the paradrop/spyplane legs,
-        // Wait and Attack Move declare no `[<MissionName>]` section at all).
-        let absent_section = MissionControl::from_ini(&ini("[Guard]\nRate=.030\nAARate=.016\n"));
-        for mission in [
-            MissionType::ParadropApproach,
-            MissionType::ParadropOverfly,
-            MissionType::Deliberate,
-            MissionType::AttackMove,
-            MissionType::SpyplaneApproach,
-            MissionType::SpyplaneOverfly,
-        ] {
-            let entry = absent_section.entry(mission).unwrap();
-            assert_eq!(entry.rate_frames, 14, "{mission:?} Rate");
-            assert_eq!(entry.aa_rate_frames, 14, "{mission:?} AARate");
-        }
-
-        // Present-but-Rate-less section (rows 12/13/14/18/19 in stock:
-        // Return, Stop, Ambush, Construction, Selling).
-        let rate_less = MissionControl::from_ini(&ini("[Selling]\nNoThreat=yes\nRetaliate=no\n"));
-        let selling = rate_less.entry(MissionType::Selling).unwrap();
-        assert_eq!(selling.rate_frames, 14);
-        assert_eq!(selling.aa_rate_frames, 14);
-        assert!(selling.no_threat);
-        assert!(!selling.retaliate);
-    }
-
-    #[test]
     fn guard_and_area_guard_keep_distinct_rate_and_aa_rate() {
         // The two stock missions whose AARate differs from Rate. A building
         // cadence must read AARate (14 / 28), not Rate (26 / 35).

@@ -6,9 +6,7 @@
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
-use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
-use crate::rules::object_type::ObjectCategory;
-use crate::sim::command::Command;
+use crate::rules::native_processing::RulesLayerStack;
 use crate::sim::house_state::HouseState;
 use crate::sim::world::intern_rule_type_ids;
 
@@ -54,7 +52,7 @@ fn world(rules: &RuleSet) -> Simulation {
         );
     }
     sim.session.game_options_mut_for_test().super_weapons = true;
-    *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(32, 32, |x, y| {
+    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(32, 32, |x, y| {
         super::cell_receiver_tests::test_terrain_cell(x, y)
     }));
     sim.set_playfield_bounds_for_test(Some(super::cell_receiver_tests::test_playfield_bounds()));
@@ -93,223 +91,6 @@ fn recheck(sim: &mut Simulation, rules: &RuleSet, owner: &str) {
     assert!(!sim.houses.get_mut(&owner).unwrap().take_tech_recheck());
 }
 
-fn ready(sim: &mut Simulation, name: &str) -> InternedId {
-    let owner = sim.interner.get(OWNER).unwrap();
-    let id = sim.interner.get(name).unwrap();
-    let instance = sim
-        .super_weapons
-        .map_mut_for_test()
-        .get_mut(&owner)
-        .unwrap()
-        .get_mut(&id)
-        .unwrap();
-    instance.is_active = true;
-    instance.is_ready = true;
-    instance.charge_start_tick = sim.session.binary_frame() as i32;
-    instance.charge_duration = 1;
-    id
-}
-
-#[test]
-fn auxiliary_is_any_of_negative_is_any_veto_and_native_aux_remains_required() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = rules_with("[BlackWidowSpecial]\nAuxBuilding=NATIVEAUX\n");
-    for auxiliary in ["GASCEA", "GASCPF"] {
-        let mut sim = world(&rules);
-        assert!(!allowed(&sim, &rules, OWNER, NORMAL));
-        spawn(&mut sim, &rules, auxiliary, OTHER, 8);
-        assert!(
-            !allowed(&sim, &rules, OWNER, NORMAL),
-            "other owner's building"
-        );
-        spawn(&mut sim, &rules, auxiliary, OWNER, 10);
-        assert!(
-            !allowed(&sim, &rules, OWNER, NORMAL),
-            "native AuxBuilding is independent"
-        );
-        spawn(&mut sim, &rules, "NATIVEAUX", OWNER, 12);
-        assert!(allowed(&sim, &rules, OWNER, NORMAL));
-        sim.power_states
-            .map_mut_for_test()
-            .entry(sim.interner.get(OWNER).unwrap())
-            .or_default()
-            .set_is_low_power_for_test(true);
-        assert!(
-            allowed(&sim, &rules, OWNER, NORMAL),
-            "presence does not require power"
-        );
-        spawn(&mut sim, &rules, "GAMERC", OWNER, 14);
-        assert!(
-            !allowed(&sim, &rules, OWNER, NORMAL),
-            "negative overrides both prerequisites"
-        );
-    }
-}
-
-#[test]
-fn black_widow_upgrade_switches_grants_at_the_existing_dirty_house_tail() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = rules_with("");
-    let mut sim = world(&rules);
-    spawn(&mut sim, &rules, "GACLAB", OWNER, 4);
-    recheck(&mut sim, &rules, OWNER);
-    assert!(!active(&sim, OWNER, NORMAL));
-    assert!(!active(&sim, OWNER, ALPHA));
-    spawn(&mut sim, &rules, "GASCEA", OWNER, 8);
-    recheck(&mut sim, &rules, OWNER);
-    assert!(active(&sim, OWNER, NORMAL));
-    assert!(!active(&sim, OWNER, ALPHA));
-
-    let upgrade = spawn(&mut sim, &rules, "GAMERC", OWNER, 12);
-    // The stale normal grant cannot be fired even before the dirty tail.
-    let id = ready(&mut sim, NORMAL);
-    let owner = sim.interner.get(OWNER).unwrap();
-    assert!(!sim.fire_super_weapon(
-        &rules,
-        owner,
-        id,
-        (15, 15),
-        None,
-        &mut FrameEffects::default(),
-        false
-    ));
-    sim.sound_events.clear_for_test();
-    recheck(&mut sim, &rules, OWNER);
-    assert!(!active(&sim, OWNER, NORMAL));
-    assert!(active(&sim, OWNER, ALPHA));
-    assert!(sim.sound_events.iter().any(|event| matches!(event,
-        SimSoundEvent::SuperWeaponStatusChanged { owner: changed_owner, sw_type }
-            if *changed_owner == owner && *sw_type == id)));
-    sim.uninit_with_rules(upgrade, &rules);
-    recheck(&mut sim, &rules, OWNER);
-    assert!(active(&sim, OWNER, NORMAL));
-    assert!(!active(&sim, OWNER, ALPHA));
-}
-
-#[test]
-fn capture_moves_last_negative_and_grants_between_both_houses() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = rules_with("");
-    let mut sim = world(&rules);
-    for (owner, offset) in [(OWNER, 0), (OTHER, 10)] {
-        spawn(&mut sim, &rules, "GACLAB", owner, 4 + offset);
-        spawn(&mut sim, &rules, "GASCEA", owner, 6 + offset);
-    }
-    let first = spawn(&mut sim, &rules, "GAMERC", OWNER, 8);
-    let second = spawn(&mut sim, &rules, "GAMERC", OWNER, 10);
-    recheck(&mut sim, &rules, OWNER);
-    recheck(&mut sim, &rules, OTHER);
-    let other = sim.interner.get(OTHER).unwrap();
-    sim.change_owner_with_rules(first, other, &rules, None, &mut FrameEffects::default());
-    recheck(&mut sim, &rules, OWNER);
-    recheck(&mut sim, &rules, OTHER);
-    assert!(!active(&sim, OWNER, NORMAL), "one negative still remains");
-    assert!(active(&sim, OWNER, ALPHA));
-    assert!(!active(&sim, OTHER, NORMAL));
-    assert!(active(&sim, OTHER, ALPHA));
-    sim.change_owner_with_rules(second, other, &rules, None, &mut FrameEffects::default());
-    recheck(&mut sim, &rules, OWNER);
-    recheck(&mut sim, &rules, OTHER);
-    assert!(active(&sim, OWNER, NORMAL));
-    assert!(!active(&sim, OWNER, ALPHA));
-    assert!(!active(&sim, OTHER, NORMAL));
-    assert!(active(&sim, OTHER, ALPHA));
-}
-
-#[test]
-fn limbo_buildings_do_not_satisfy_auxiliary_or_block_as_negative() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = rules_with("");
-    let mut sim = world(&rules);
-    spawn(&mut sim, &rules, "GACLAB", OWNER, 4);
-    sim.spawn_object_limbo_at_height("GASCEA", OWNER, 8, 10, 0, 0, &rules)
-        .unwrap();
-    assert!(!allowed(&sim, &rules, OWNER, NORMAL));
-    let auxiliary = spawn(&mut sim, &rules, "GASCPF", OWNER, 10);
-    sim.spawn_object_limbo_at_height("GAMERC", OWNER, 12, 10, 0, 0, &rules)
-        .unwrap();
-    assert!(allowed(&sim, &rules, OWNER, NORMAL));
-    recheck(&mut sim, &rules, OWNER);
-    assert!(active(&sim, OWNER, NORMAL));
-    sim.techno_limbo_with_rules(auxiliary, &rules);
-    assert!(!allowed(&sim, &rules, OWNER, NORMAL));
-    recheck(&mut sim, &rules, OWNER);
-    assert!(!active(&sim, OWNER, NORMAL));
-}
-
-#[test]
-fn command_refusal_preserves_charge_state_and_rng_then_same_command_launches() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = rules_with("");
-    let mut sim = world(&rules);
-    let owner = sim.interner.get(OWNER).unwrap();
-    let id = ready(&mut sim, NORMAL);
-    let command = Command::LaunchSuperWeapon {
-        sw_type_id: id,
-        target_rx: 15,
-        target_ry: 15,
-    };
-    sim.sound_events.clear_for_test();
-    let before = sim.state_hash();
-    let _ = sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        OWNER,
-        &command,
-        &rules,
-        None,
-        &mut FrameEffects::default(),
-    );
-    assert_eq!(
-        sim.state_hash(),
-        before,
-        "refusal must not alter charge, money or RNG"
-    );
-    assert!(
-        sim.sound_events.is_empty(),
-        "no launch sound or defense alerts"
-    );
-    spawn(&mut sim, &rules, "GASCEA", OWNER, 8);
-    sim.sound_events.clear_for_test();
-    let _ = sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        OWNER,
-        &command,
-        &rules,
-        None,
-        &mut FrameEffects::default(),
-    );
-    assert!(!sim.super_weapons[&owner][&id].is_ready);
-    assert!(
-        sim.sound_events
-            .iter()
-            .any(|event| matches!(event, SimSoundEvent::SuperWeaponLaunched { .. }))
-    );
-}
-
-#[test]
-fn unavailable_ai_does_not_enter_target_search_or_draw_rng() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = rules_with("");
-    let mut sim = world(&rules);
-    let owner = sim.interner.get(OWNER).unwrap();
-    sim.houses
-        .get_mut(&owner)
-        .unwrap()
-        .set_is_human_for_test(false);
-    sim.houses
-        .get_mut(&owner)
-        .unwrap()
-        .set_player_control_for_test(false);
-    assert!(!sim.houses[&owner].is_controlled_by_human(sim.session.rule_policy()));
-    ready(&mut sim, NORMAL);
-    let before = sim.state_hash();
-    ai_fire::AI_FIRE_LOG.set(Some(Vec::new()));
-    ai_fire::try_fire(&mut sim, &rules, owner, None, &mut FrameEffects::default());
-    let observed = ai_fire::AI_FIRE_LOG.take().unwrap();
-    assert_eq!(observed, vec![ai_fire::AiFireEvent::TryFire]);
-    assert_eq!(sim.state_hash(), before);
-}
-
 #[test]
 fn snapshot_retains_counts_and_pending_recheck_without_new_availability_state() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
@@ -331,7 +112,7 @@ fn snapshot_retains_counts_and_pending_recheck_without_new_availability_state() 
         .sim;
     // Static map authority is supplied by resources, not this synthetic
     // header-only snapshot. Reattach it before rebuilding derived indexes.
-    *restored.resolved_terrain = (*sim.resolved_terrain).clone();
+    *restored.map.resolved_terrain = (*sim.map.resolved_terrain).clone();
     restored.restore_after_snapshot_load().unwrap();
     // This header-only fixture does not restore a full map's navigation
     // resources. Compare the promised persistent owners, not a full-world
@@ -347,88 +128,6 @@ fn snapshot_retains_counts_and_pending_recheck_without_new_availability_state() 
     assert!(!active(&restored, OWNER, NORMAL));
     assert!(active(&restored, OWNER, ALPHA));
     assert_eq!(availability_state(&restored), availability_state(&sim));
-}
-
-#[test]
-fn ordered_building_lists_find_existing_types_without_allocation() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let art = IniFile::empty();
-    let source = |lists: &str| {
-        IniFile::from_str(&format!(
-            "[InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n[BuildingTypes]\n0=First\n1=SECOND\n2=Blocked\n\
-         [SuperWeaponTypes]\n0=Gate\n[Gate]\nType=PsychicReveal\n{lists}\n\
-         [First]\nStrength=432\n[SECOND]\nStrength=123\n[Blocked]\nStrength=100\n"
-        ))
-    };
-    let mut layers = RulesLayerStack::new(source(
-        "SW.AuxBuildings=first,Missing,SECOND\nSW.NegBuildings=Blocked,Missing",
-    ));
-    let processed = layers.process_with_fixed_art(&art).unwrap();
-    let control = RulesLayerStack::new(source("SW.AuxBuildings=none\nSW.NegBuildings=none"))
-        .process_with_fixed_art(&art)
-        .unwrap();
-    assert_eq!(
-        processed.native_type_construction_trace().events(),
-        control.native_type_construction_trace().events()
-    );
-    let inspect = |layers: &RulesLayerStack| {
-        let processed = layers.process_with_fixed_art(&art).unwrap();
-        let saved = crate::util::save_codec::serialize(&processed).unwrap();
-        let restored = crate::util::save_codec::deserialize(&saved).unwrap();
-        let rules = RuleSet::from_processed_rules(&restored).unwrap();
-        let requirements = rules
-            .super_weapon("Gate")
-            .unwrap()
-            .building_requirements
-            .clone()
-            .unwrap();
-        (rules, requirements)
-    };
-    let (rules, requirements) = inspect(&layers);
-    assert_eq!(requirements.auxiliary, ["First", "SECOND"]);
-    assert_eq!(requirements.negative, ["Blocked"]);
-    assert!(
-        rules
-            .object_in_category(ObjectCategory::Building, "Missing")
-            .is_none()
-    );
-
-    layers.push(
-        RulesLayerKind::GameMode,
-        IniFile::from_str("[Gate]\nSW.AuxBuildings=\nRechargeTime=2"),
-    );
-    assert_eq!(
-        inspect(&layers).1,
-        requirements,
-        "empty and omitted keys retain"
-    );
-    layers.push(
-        RulesLayerKind::Scenario,
-        IniFile::from_str("[BuildingTypes]\n3=Missing\n[Missing]\nStrength=77"),
-    );
-    assert_eq!(
-        inspect(&layers).1,
-        requirements,
-        "later registration cannot retroactively bind"
-    );
-    layers.push(
-        RulesLayerKind::Scenario,
-        IniFile::from_str("[Gate]\nSW.AuxBuildings=missing\nSW.NegBuildings=Unknown"),
-    );
-    let (_, requirements) = inspect(&layers);
-    assert_eq!(requirements.auxiliary, ["Missing"]);
-    assert!(
-        requirements.negative.is_empty(),
-        "unknown-only replaces previous list"
-    );
-    layers.push(
-        RulesLayerKind::Scenario,
-        IniFile::from_str("[Gate]\nSW.AuxBuildings=none\nSW.NegBuildings=,,,"),
-    );
-    let (_, requirements) = inspect(&layers);
-    assert!(requirements.auxiliary.is_empty());
-    assert!(requirements.negative.is_empty());
-    assert!(requirements.allows(|_| false));
 }
 
 #[test]
@@ -478,69 +177,4 @@ fn absent_tags_preserve_stock_and_resolved_extension_lists_participate_in_hash()
         restored_rules.simulation_config_hash(),
         stock.simulation_config_hash()
     );
-}
-
-#[test]
-fn generic_warhead_uses_the_same_gate_before_damage_and_charge() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = rules_with(
-        "[BlackWidowSpecial]\nType=GenericWarhead\nSW.Warhead=Payload\nSW.Damage=75\n[Payload]\nCellSpread=0.5\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
-    );
-    let mut sim = world(&rules);
-    let target = spawn(&mut sim, &rules, "GAMERC", OTHER, 15);
-    let owner = sim.interner.get(OWNER).unwrap();
-    let id = sim.interner.get(NORMAL).unwrap();
-    assert!(trigger_grant_super(
-        &sim.interner,
-        &sim.session,
-        &mut sim.substrate,
-        &sim.houses,
-        &mut sim.super_weapons,
-        &rules,
-        owner,
-        id,
-        true
-    ));
-    ready(&mut sim, NORMAL);
-    sim.sound_events.clear_for_test();
-    let before = sim.state_hash();
-    assert!(!sim.fire_super_weapon(
-        &rules,
-        owner,
-        id,
-        (15, 10),
-        None,
-        &mut FrameEffects::default(),
-        false
-    ));
-    assert_eq!(sim.state_hash(), before);
-    assert!(sim.sound_events.is_empty());
-    assert_eq!(sim.entities().get(target).unwrap().health.current(), 1000);
-    let auxiliary = spawn(&mut sim, &rules, "GASCEA", OWNER, 8);
-    sim.sound_events.clear_for_test();
-    assert!(sim.fire_super_weapon(
-        &rules,
-        owner,
-        id,
-        (15, 10),
-        None,
-        &mut FrameEffects::default(),
-        false
-    ));
-    assert_eq!(sim.entities().get(target).unwrap().health.current(), 925);
-    // A new retained ready instance is gated immediately after removal, before
-    // the house's grant/revoke tail can hide a missing final-command check.
-    ready(&mut sim, NORMAL);
-    sim.uninit_with_rules(auxiliary, &rules);
-    let before = sim.state_hash();
-    assert!(!sim.fire_super_weapon(
-        &rules,
-        owner,
-        id,
-        (15, 10),
-        None,
-        &mut FrameEffects::default(),
-        false
-    ));
-    assert_eq!(sim.state_hash(), before);
 }

@@ -69,6 +69,9 @@ pub(crate) struct PlatformState {
     /// freezes the match is `focus_freeze_active`; input admission and the
     /// `WM_ACTIVATEAPP` audio-output gate read this flag directly.
     pub(crate) window_active: bool,
+    /// Recheck X11 input focus while a keyboard grab masks real focus events.
+    #[cfg(target_os = "linux")]
+    pub(crate) x11_focus_recheck: Option<crate::util::time::Instant>,
     /// `[gameplay] pause_on_focus_loss`: whether a deactivated window freezes
     /// the match the way native does. Off, the match runs on in the background.
     pub(crate) pause_on_focus_loss: bool,
@@ -172,6 +175,8 @@ impl PlatformState {
             ime: Default::default(),
             touch_send: true,
             window_active: true,
+            #[cfg(target_os = "linux")]
+            x11_focus_recheck: None,
             pause_on_focus_loss,
             window_hidden: false,
             attention_requested: false,

@@ -372,8 +372,8 @@ fn authored_drain_provider_commands_effects_and_saved_phase_follow_native_conver
         &mut loaded.session,
         &mut loaded.main_rng,
         &mut loaded.mapgen_rng,
-        &mut loaded.resolved_terrain,
-        &mut loaded.shared_cell_dummy,
+        &mut loaded.map.resolved_terrain,
+        &mut loaded.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Live(&sim),
     );
     crate::sim::arena_fixture::flat_ground(&mut loaded, &rebuilt);

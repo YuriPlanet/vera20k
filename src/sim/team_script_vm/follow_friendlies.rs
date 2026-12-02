@@ -134,8 +134,8 @@ impl Simulation {
             &self.house_alliances,
             &mut self.team_script_vm,
             &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             team_id,
             rules,
@@ -183,7 +183,7 @@ impl Simulation {
             if let Some(held) = entity.attack_target.target()
                 && !target.is_some_and(|target| {
                     NavTargetRef::from(held)
-                        .same_pointer(target.into(), self.resolved_terrain.as_ref())
+                        .same_pointer(target.into(), self.map.resolved_terrain.as_ref())
                 })
             {
                 team_member_clear_target(
@@ -195,8 +195,8 @@ impl Simulation {
                     &self.session,
                     &self.house_alliances,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     id,
                     rules,
                 );
@@ -234,7 +234,7 @@ impl Simulation {
                     &mut self.substrate.entities,
                     &self.interner,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     self.session.binary_frame(),
                     id,
                     MissionType::Attack,
@@ -249,8 +249,8 @@ impl Simulation {
                     &self.session,
                     &self.house_alliances,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     id,
                     target.into(),
                     rules,

@@ -463,8 +463,8 @@ fn tick_building_cloak(
                 &mut sim.lifecycle_test_events,
                 &mut sim.projectiles,
                 &mut sim.waves,
-                &sim.resolved_terrain,
-                sim.smudge_grid.as_ref(),
+                &sim.map.resolved_terrain,
+                sim.map.smudge_grid.as_ref(),
                 &mut sim.alpha_shapes,
                 id,
                 rules,
@@ -484,8 +484,8 @@ fn tick_building_cloak(
         &sim.fog,
         &sim.house_alliances,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.power_states,
         id,
         rules,
@@ -501,7 +501,7 @@ fn tick_building_cloak(
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
                 &sim.interner,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 id,
                 rules,
             )
@@ -530,7 +530,7 @@ fn tick_building_cloak(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.interner,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             id,
             rules,
         )
@@ -690,8 +690,10 @@ pub(crate) fn sensor_reevaluate_stock_cloak(
 /// `0x004524A3`, [`set_building_stuff_enabled`]) after the rest of
 /// DisableStuff (`0x00452480`: its light, gap and anim writes). A caller that
 /// walks twice (a remove, then an add) applies the first walk's entries
-/// before the second. An entry reads its own object, its cell's bit and
-/// counts and its targeters. Dormant: VERA never writes the `CloakedByHouses`
+/// before the second, except the PerCell refresh
+/// ([`Simulation::refresh_unit_sensor_at_per_cell`], `0x004D8611`), whose
+/// remove walk's entries apply after its add walk. An entry reads its own
+/// object, its cell's bit and counts and its targeters. Dormant: VERA never writes the `CloakedByHouses`
 /// plane outside tests (`FogState::is_cloaked_by_house`), as no stock
 /// building sets `CloakGenerator=`.
 ///
@@ -722,8 +724,8 @@ pub(super) fn cloak_field_entry(
         &sim.fog,
         &sim.house_alliances,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.power_states,
         id,
         rules,
@@ -1118,8 +1120,8 @@ fn original_health_ratio_corpus_populates_cloak_tick_facts() {
             &sim.fog,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             &sim.power_states,
             1,
             &rules,
@@ -1202,8 +1204,8 @@ pub(super) fn tick_stock_cloak_producer(
         &sim.fog,
         &sim.house_alliances,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.power_states,
         id,
         rules,

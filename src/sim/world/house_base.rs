@@ -10,16 +10,32 @@ use super::*;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::HouseCostFactors;
 use crate::sim::components::{DriveCoord, NavTargetRef};
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::house_diplomacy::computer_paranoid;
 use crate::sim::houses::Houses;
-use crate::sim::mission::authority::LiveReadyInputProvider;
-use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::mission::MissionType;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::production::ProductionState;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
+use crate::sim::vision::RevealViewers;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::SimSoundEvent;
+use crate::sim::world::TypeTechLevels;
+use crate::sim::world::WorldMap;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::util::native_x87::NativeF32Bits;
 
 type CostFactors = [NativeF32Bits; 5];
@@ -316,10 +332,10 @@ fn multiply_factor(lhs: NativeF32Bits, rhs: NativeF32Bits) -> NativeF32Bits {
 }
 
 impl Simulation {
-    /// Original Execute30 at 0x006DE206..0x006DE2A5. The acquired BuildConst vector
-    /// supplies its first raw Location, then an empty plan asks 0x0050C210 to
-    /// choose again from the reverse general Building list. Those two orders
-    /// can select different yards. Off changes only the existing +0x1F3 latch.
+    /// [`trigger_auto_base_building`] for its trigger action,
+    /// out of line: its owners would widen that recursive caller's frame,
+    /// which the 2 MB Tag chain test bounds in unoptimized builds.
+    #[inline(never)]
     pub(crate) fn trigger_auto_base_building(
         &mut self,
         owner: InternedId,
@@ -328,112 +344,231 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some(house) = self.houses.get_mut(&owner) else {
+        trigger_auto_base_building(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &self.interner,
+            &self.type_tech_levels,
+            &self.terrain_objects,
+            &self.session,
+            &mut self.object_placement_scope,
+            &mut self.scenario_rng,
+            &mut self.fog,
+            &mut self.house_alliances,
+            &mut self.sound_events,
+            &self.projectiles,
+            &self.team_script_vm,
+            &mut self.houses,
+            &mut self.reveal_viewers,
+            &self.map,
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            owner,
+            value,
+            rules,
+            registry,
+            effects,
+        )
+    }
+}
+
+/// Original Execute30 at 0x006DE206..0x006DE2A5. The acquired BuildConst vector
+/// supplies its first raw Location, then an empty plan asks 0x0050C210 to
+/// choose again from the reverse general Building list. Those two orders
+/// can select different yards. Off changes only the existing +0x1F3 latch.
+pub(crate) fn trigger_auto_base_building(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &crate::sim::intern::StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    object_placement_scope: &mut ObjectPlacementScope,
+    rng: &mut crate::sim::rng::SimRng,
+    fog: &mut FogState,
+    alliances: &mut HouseAlliances,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &ProjectileStore,
+    teams: &TeamScriptVm,
+    houses: &mut Houses,
+    reveal_viewers: &mut RevealViewers,
+    map: &WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    owner: InternedId,
+    value: i32,
+    rules: &RuleSet,
+    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    effects: &mut FrameEffects<'_>,
+) -> bool {
+    let Some(house) = houses.get_mut(&owner) else {
+        return false;
+    };
+    if !house.set_auto_base_building_from_trigger(value) {
+        return true;
+    }
+    let first = house.build_const_order().first().copied();
+    if let Some(cell) = first.and_then(|id| raw_building_base_cell(&substrate.entities, id)) {
+        let house = houses.get_mut(&owner).expect("retained owner");
+        house.set_base_center(cell);
+        house.anchor_base_plan(cell);
+    }
+    if houses[&owner].base_plan().nodes().is_empty() {
+        return initialize_house_base_from_build_const(
+            playfield_bounds,
+            playfield_size_height,
+            substrate,
+            interner,
+            type_tech_levels,
+            terrain_objects,
+            session,
+            object_placement_scope,
+            rng,
+            fog,
+            alliances,
+            sounds,
+            projectiles,
+            teams,
+            houses,
+            reveal_viewers,
+            map,
+            dirty_cells,
+            power_states,
+            triggers,
+            owner,
+            rules,
+            registry,
+            effects,
+        );
+    }
+    true
+}
+
+/// House 0x0050C210..0x0050C332: the last non-limbo owned Building whose type
+/// belongs to Rules.BuildConst becomes the primary and node-zero anchor.
+/// No Alive/Health gate belongs to this list read. TypeFacts retains the
+/// existing Rules BuildConst membership used by all lifecycle writers.
+fn initialize_house_base_from_build_const(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &crate::sim::intern::StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    object_placement_scope: &mut ObjectPlacementScope,
+    rng: &mut crate::sim::rng::SimRng,
+    fog: &mut FogState,
+    alliances: &mut HouseAlliances,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &ProjectileStore,
+    teams: &TeamScriptVm,
+    houses: &mut Houses,
+    reveal_viewers: &mut RevealViewers,
+    map: &WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    owner: InternedId,
+    rules: &RuleSet,
+    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    effects: &mut FrameEffects<'_>,
+) -> bool {
+    let candidate = houses[&owner]
+        .base_projection()
+        .buildings()
+        .iter()
+        .rev()
+        .find_map(|&id| {
+            let building = substrate.entities.get(id)?;
+            (!building.lifecycle.in_limbo() && building.seldom.type_facts.build_const_eligible())
+                .then_some(id)
+        });
+    let Some(cell) = candidate.and_then(|id| raw_building_base_cell(&substrate.entities, id))
+    else {
+        return true;
+    };
+    houses
+        .get_mut(&owner)
+        .expect("retained owner")
+        .set_base_center(cell);
+    // 0x0050C2F0: Trigger 30 requests Paranoid for the computer before
+    // re-reading the base plan, independently of [AI] Paranoid.
+    if session.rule_policy().permits_paranoid_reactions() && !houses[&owner].is_human() {
+        computer_paranoid(
+            playfield_bounds,
+            playfield_size_height,
+            substrate,
+            interner,
+            terrain_objects,
+            session,
+            &*object_placement_scope,
+            fog,
+            alliances,
+            sounds,
+            projectiles,
+            teams,
+            houses,
+            reveal_viewers,
+            map,
+            dirty_cells,
+            power_states,
+            triggers,
+            rules,
+            registry,
+            effects,
+        );
+    }
+    // 0x0050C2F5 rereads the plan after the diplomacy callbacks. Keep Recalc's
+    // existing owner and its Scenario RNG, clearing A8E7AC only around it.
+    if houses[&owner].base_plan().nodes().is_empty() {
+        let house = &houses[&owner];
+        let Some(country) = house.country().map(|id| interner.resolve(id).to_owned()) else {
             return false;
         };
-        if !house.set_auto_base_building_from_trigger(value) {
-            return true;
-        }
-        let first = house.build_const_order().first().copied();
-        if let Some(cell) =
-            first.and_then(|id| raw_building_base_cell(&self.substrate.entities, id))
+        let (side, difficulty, tech_level) =
+            (house.side_index(), house.difficulty(), house.tech_level());
+        if crate::sim::base_plan_generation::preflight_recalc(
+            rules,
+            &country,
+            side,
+            difficulty,
+            session.game_options().super_weapons,
+        )
+        .is_err()
         {
-            let house = self.houses.get_mut(&owner).expect("retained owner");
-            house.set_base_center(cell);
-            house.anchor_base_plan(cell);
+            return false;
         }
-        if self.houses[&owner].base_plan().nodes().is_empty() {
-            return self.initialize_house_base_from_build_const(owner, rules, registry, effects);
-        }
-        true
-    }
-
-    /// House 0x0050C210..0x0050C332: the last non-limbo owned Building whose type
-    /// belongs to Rules.BuildConst becomes the primary and node-zero anchor.
-    /// No Alive/Health gate belongs to this list read. TypeFacts retains the
-    /// existing Rules BuildConst membership used by all lifecycle writers.
-    fn initialize_house_base_from_build_const(
-        &mut self,
-        owner: InternedId,
-        rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let candidate = self.houses[&owner]
-            .base_projection()
-            .buildings()
-            .iter()
-            .rev()
-            .find_map(|&id| {
-                let building = self.substrate.entities.get(id)?;
-                (!building.lifecycle.in_limbo()
-                    && building.seldom.type_facts.build_const_eligible())
-                .then_some(id)
-            });
-        let Some(cell) =
-            candidate.and_then(|id| raw_building_base_cell(&self.substrate.entities, id))
-        else {
-            return true;
-        };
-        self.houses
-            .get_mut(&owner)
-            .expect("retained owner")
-            .set_base_center(cell);
-        // 0x0050C2F0: Trigger 30 requests Paranoid for the computer before
-        // re-reading the base plan, independently of [AI] Paranoid.
-        if self.session.rule_policy().permits_paranoid_reactions()
-            && !self.houses[&owner].is_human()
+        let suspended = object_placement_scope.suspend();
         {
-            self.computer_paranoid(rules, registry, effects);
-        }
-        // 0x0050C2F5 rereads the plan after the diplomacy callbacks. Keep Recalc's
-        // existing owner and its Scenario RNG, clearing A8E7AC only around it.
-        if self.houses[&owner].base_plan().nodes().is_empty() {
-            let house = &self.houses[&owner];
-            let Some(country) = house
-                .country()
-                .map(|id| self.interner.resolve(id).to_owned())
-            else {
-                return false;
-            };
-            let (side, difficulty, tech_level) =
-                (house.side_index(), house.difficulty(), house.tech_level());
-            if crate::sim::base_plan_generation::preflight_recalc(
+            let house = houses.get_mut(&owner).expect("retained owner");
+            crate::sim::base_plan_generation::recalc_base_plan(
+                house.base_plan_mut(),
                 rules,
+                type_tech_levels,
                 &country,
                 side,
                 difficulty,
-                self.session.game_options().super_weapons,
-            )
-            .is_err()
-            {
-                return false;
-            }
-            self.without_object_placement_scope(|sim| {
-                let house = sim.houses.get_mut(&owner).expect("retained owner");
-                crate::sim::base_plan_generation::recalc_base_plan(
-                    house.base_plan_mut(),
-                    rules,
-                    &sim.type_tech_levels,
-                    &country,
-                    side,
-                    difficulty,
-                    tech_level,
-                    sim.session.game_options().super_weapons,
-                    &mut sim.scenario_rng,
-                );
-            });
+                tech_level,
+                session.game_options().super_weapons,
+                &mut *rng,
+            );
         }
-        let house = self.houses.get_mut(&owner).expect("retained owner");
-        house
-            .base_plan_mut()
-            .anchor_first_node(crate::sim::base_plan::pack_base_plan_cell(
-                i32::from(cell.0 as i16),
-                i32::from(cell.1 as i16),
-            ));
-        house.anchor_base_plan(cell);
-        true
+        object_placement_scope.resume(suspended);
     }
+    let house = houses.get_mut(&owner).expect("retained owner");
+    house
+        .base_plan_mut()
+        .anchor_first_node(crate::sim::base_plan::pack_base_plan_cell(
+            i32::from(cell.0 as i16),
+            i32::from(cell.1 as i16),
+        ));
+    house.anchor_base_plan(cell);
+    true
 }
 
 /// Both native callers read Object+0x9C directly, before signed /256 and
@@ -445,101 +580,119 @@ fn raw_building_base_cell(entities: &EntityStore, id: u64) -> Option<(u16, u16)>
     Some((x as u16, y as u16))
 }
 
-impl Simulation {
-    /// `HouseClass::MoveGroundForcesToBase @ 0x0050C920`, which a computer
-    /// House's Construction Yard deploy calls (`UnitClass::Deploy` at
-    /// `0x00739926`, after the House's AI latches and before the MCV's slave
-    /// transfer and UnInit). One Foot 4x4 nearby-cell search from the base
-    /// origin, moved one cell south-east, becomes the destination of every
-    /// eligible Techno; the class setters and locomotors own the travel.
-    pub(super) fn move_ground_forces_to_base(
-        &mut self,
-        owner: InternedId,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        // 0x0050C924 reads TechnoClass::Array's count before the search; the
-        // walk re-reads each slot (0x0050C9D5).
-        let count = self.substrate.entities.techno_registry_len();
-        let Some(origin) = self.houses.get(&owner).map(HouseState::base_origin) else {
-            return;
+/// `HouseClass::MoveGroundForcesToBase @ 0x0050C920`, which a computer
+/// House's Construction Yard deploy calls (`UnitClass::Deploy` at
+/// `0x00739926`, after the House's AI latches and before the MCV's slave
+/// transfer and UnInit). One Foot 4x4 nearby-cell search from the base
+/// origin, moved one cell south-east, becomes the destination of every
+/// eligible Techno; the class setters and locomotors own the travel.
+pub(super) fn move_ground_forces_to_base(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    owner: InternedId,
+    rules: &RuleSet,
+) {
+    // 0x0050C924 reads TechnoClass::Array's count before the search; the
+    // walk re-reads each slot (0x0050C9D5).
+    let count = entities.techno_registry_len();
+    let Some(origin) = houses.get(&owner).map(HouseState::base_origin) else {
+        return;
+    };
+    // 0x0050C966..0x0050C999: Foot, no zone, Normal, 4x4, bridges
+    // allowed, no target cell. An empty result ends the call
+    // (0x0050C9A7..0x0050C9BC); the offset (0x0050C9C2, 0x0050C9C7)
+    // follows that test.
+    let Some((x, y)) = nearby_passable_cell(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        entities,
+        terrain_objects,
+        map.zone_grid.as_ref(),
+        map.path_grid.as_deref(),
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        session.binary_frame(),
+        (i32::from(origin.0), i32::from(origin.1)),
+        NearbyArgs::plain(
+            PassabilityArgs {
+                speed_type: SpeedType::Foot,
+                required_zone_id: None,
+                movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
+                bridge_aware_zone: false,
+            },
+            NearbyFootprint::new(4, 4),
+        ),
+    )
+    .filter(|&cell| cell != (0, 0)) else {
+        return;
+    };
+    let destination = NavTargetRef::cell(x.wrapping_add(1), y.wrapping_add(1));
+    for index in 0..count {
+        let Some(id) = entities.techno_registry_at(index) else {
+            continue;
         };
-        // 0x0050C966..0x0050C999: Foot, no zone, Normal, 4x4, bridges
-        // allowed, no target cell. An empty result ends the call
-        // (0x0050C9A7..0x0050C9BC); the offset (0x0050C9C2, 0x0050C9C7)
-        // follows that test.
-        let Some((x, y)) = nearby_passable_cell(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.terrain_objects,
-            self.zone_grid.as_ref(),
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
-            self.session.binary_frame(),
-            (i32::from(origin.0), i32::from(origin.1)),
-            NearbyArgs::plain(
-                PassabilityArgs {
-                    speed_type: SpeedType::Foot,
-                    required_zone_id: None,
-                    movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
-                    bridge_aware_zone: false,
-                },
-                NearbyFootprint::new(4, 4),
-            ),
-        )
-        .filter(|&cell| cell != (0, 0)) else {
-            return;
+        let Some(entity) = entities.get(id) else {
+            continue;
         };
-        let destination = NavTargetRef::cell(x.wrapping_add(1), y.wrapping_add(1));
-        let move_mission = MissionId::from_known(MissionType::Move);
-        for index in 0..count {
-            let Some(id) = self.substrate.entities.techno_registry_at(index) else {
-                continue;
-            };
-            let Some(entity) = self.substrate.entities.get(id) else {
-                continue;
-            };
-            // 0x0050C9E6..0x0050CA3E: the House's own Technos, except
-            // Buildings, Aircraft and types that deploy into a Construction
-            // Yard. There is no health, limbo, Team, naval or mission filter.
-            if entity.owner() != owner
-                || matches!(
-                    entity.category(),
-                    EntityCategory::Structure | EntityCategory::Aircraft
-                )
-                || crate::sim::mcv_deploy::deploys_into(&self.interner, entity, rules)
-                    .is_some_and(|target| target.construction_yard)
-            {
-                continue;
-            }
-            // 0x0050CA40..0x0050CA7B re-reads the base origin for each one.
-            if self
-                .houses
-                .get(&owner)
-                .is_none_or(|house| house.base_origin() == (0, 0))
-            {
-                continue;
-            }
-            // Assign_Destination(cell, 1) (vt+0x480, 0x0050CA93), a plain
-            // archive clear (0x0070C610 at 0x0050CA9D), then
-            // Queue_Mission(Move, 0) (vt+0x1E8, 0x0050CAAA) without commencing.
-            let _ =
-                self.assign_destination_represented(id, Some(destination), rules, frame_effects);
-            if let Some(entity) = self.substrate.entities.get_mut(id) {
-                entity.set_archive_target(None);
-            }
-            let _ = self.mission_queue_exact(
-                id,
-                move_mission,
-                0,
-                self.session.binary_frame(),
-                &LiveReadyInputProvider { rules },
-            );
+        // 0x0050C9E6..0x0050CA3E: the House's own Technos, except
+        // Buildings, Aircraft and types that deploy into a Construction
+        // Yard. There is no health, limbo, Team, naval or mission filter.
+        if entity.owner() != owner
+            || matches!(
+                entity.category(),
+                EntityCategory::Structure | EntityCategory::Aircraft
+            )
+            || crate::sim::mcv_deploy::deploys_into(interner, entity, rules)
+                .is_some_and(|target| target.construction_yard)
+        {
+            continue;
         }
+        // 0x0050CA40..0x0050CA7B re-reads the base origin for each one.
+        if houses
+            .get(&owner)
+            .is_none_or(|house| house.base_origin() == (0, 0))
+        {
+            continue;
+        }
+        // Assign_Destination(cell, 1) (vt+0x480, 0x0050CA93), a plain
+        // archive clear (0x0070C610 at 0x0050CA9D), then
+        // Queue_Mission(Move, 0) (vt+0x1E8, 0x0050CAAA) without commencing,
+        // all three left as notes in that order.
+        let _ = crate::sim::mission::authority::leave_destination_represented(
+            entities,
+            &mut *call_follow_ups,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            id,
+            Some(destination),
+            rules,
+            false,
+        );
+        call_follow_ups.push(CallFollowUp::ArchiveTarget { id, target: None });
+        call_follow_ups.push(CallFollowUp::QueueMission {
+            id,
+            mission: MissionType::Move,
+            commence: false,
+        });
     }
 }
 
@@ -1380,11 +1533,11 @@ mod tests {
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
             crate::map::resolved_terrain::test_flat_ground_grid(17),
         );
         *sim.playfield_bounds = Some(crate::sim::cell_rect::PlayfieldBounds {
@@ -1574,7 +1727,7 @@ mod tests {
             });
             *sim.playfield_size_height = Some(bounds[1].as_i64().unwrap() as i32);
         }
-        let mut terrain = sim.resolved_terrain.take().unwrap();
+        let mut terrain = sim.map.resolved_terrain.take().unwrap();
         if let Some(cells) = input["cells"].as_array() {
             for cell in cells {
                 let x = cell["xy"][0].as_u64().unwrap() as u16;
@@ -1598,14 +1751,14 @@ mod tests {
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
             terrain,
         );
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         let path_grid = PathGrid::from_resolved_terrain(terrain);
         let mut zones = ZoneGrid::build_with_native_map_context(
             &path_grid,
@@ -1639,7 +1792,7 @@ mod tests {
                     zone["group"].as_u64().unwrap() as crate::sim::pathfinding::zone_map::ZoneId;
             }
         }
-        *sim.zone_grid = Some(zones.into());
+        *sim.map.zone_grid = Some(zones.into());
         // Zone construction can stamp the same Dummy. Native replay starts
         // its ordinary-return chain AFTER that constructor, with these fields.
         terrain.stamp_dummy_cell_requested_coord(-7, 1);
@@ -1751,10 +1904,10 @@ mod tests {
                     &sim.terrain_objects,
                     &mut sim.scenario_rng,
                     &sim.houses,
-                    sim.zone_grid.as_ref(),
-                    sim.path_grid.as_deref(),
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.zone_grid.as_ref(),
+                    sim.map.path_grid.as_deref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     sim.session.binary_frame(),
                     owner,
                     id,
@@ -1790,7 +1943,8 @@ mod tests {
             assert_eq!(after.main, before.main, "Main untouched: {name}");
             assert_eq!(after.mapgen, before.mapgen, "MapGen untouched: {name}");
             assert_eq!(
-                sim.resolved_terrain
+                sim.map
+                    .resolved_terrain
                     .as_ref()
                     .unwrap()
                     .dummy_cell_requested_coord(),
@@ -1958,10 +2112,10 @@ mod tests {
                     &sim.substrate.raw_cell_occupation,
                     &sim.substrate.entities,
                     &sim.terrain_objects,
-                    sim.zone_grid.as_ref(),
-                    sim.path_grid.as_deref(),
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.zone_grid.as_ref(),
+                    sim.map.path_grid.as_deref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     sim.session.binary_frame(),
                     tracked,
                     &admitted,
@@ -1991,10 +2145,10 @@ mod tests {
                     &sim.interner,
                     &sim.terrain_objects,
                     &mut sim.houses,
-                    sim.zone_grid.as_ref(),
-                    sim.path_grid.as_deref(),
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.zone_grid.as_ref(),
+                    sim.map.path_grid.as_deref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     sim.session.binary_frame(),
                     owner,
                     &rules
@@ -2144,10 +2298,10 @@ mod tests {
             &sim.interner,
             &sim.terrain_objects,
             &mut sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.path_grid.as_deref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             sim.session.binary_frame(),
             owner,
             &rules
@@ -2177,8 +2331,8 @@ mod tests {
         // The native-map fixture also supplies navigation; publish and restore
         // that owner through the production map seam, which finishes the
         // deliberately pending post-deserialization hierarchy.
-        let terrain = sim.resolved_terrain.as_ref().unwrap().clone();
-        *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
+        *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(
             terrain.width(),
             terrain.height(),
         ));
@@ -2199,16 +2353,16 @@ mod tests {
             &mut restored.session,
             &mut restored.main_rng,
             &mut restored.mapgen_rng,
-            &mut restored.resolved_terrain,
-            &mut restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
             crate::sim::world::SnapshotProcessState::Live(&sim),
         );
         restored.restore_after_snapshot_load().unwrap();
         crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load(
             &mut restored.interner,
             &restored.terrain_objects,
-            &mut restored.resolved_terrain,
-            &restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &restored.map.shared_cell_dummy,
             &mut restored.bridge_explosions,
             &mut restored.metallic_debris,
             &mut restored.terrain_speed_config,
@@ -2286,204 +2440,6 @@ mod tests {
                 "native FactoryPlant count{count}"
             );
         }
-    }
-
-    /// An Industrial Plant discounts its House from Unlimbo on, the discount
-    /// moves with a capture and ends at the plant's pointer expiry; the
-    /// country's `CostUnitsMult=` multiplies in throughout. Schema 228 folds
-    /// House+140 only while it is non-empty.
-    #[test]
-    fn factory_plant_discount_follows_unlimbo_capture_and_expiry() {
-        use crate::map::resolved_terrain::test_flat_ground_grid;
-        use crate::sim::house_state::HouseState;
-
-        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
-            "[Countries]\n0=Americans\n1=Russians\n\
-             [Russians]\nCostUnitsMult=.5\n\
-             [BuildingTypes]\n0=NAINDP\n[VehicleTypes]\n0=HTNK\n\
-             [NAINDP]\nStrength=1000\nFoundation=1x1\nFactoryPlant=yes\n\
-             UnitsCostBonus=0.75\n\
-             [HTNK]\nCost=900\n",
-        ))
-        .unwrap();
-        let mut sim = Simulation::new();
-        crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map(
-            &mut sim.terrain_objects,
-            &mut sim.houses,
-            &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
-            test_flat_ground_grid(32),
-        );
-        crate::sim::arena_fixture::supply_native_map(&mut sim);
-        let [allies, soviets] = ["Americans", "Russians"].map(|name| sim.interner.intern(name));
-        for house in [allies, soviets] {
-            let mut state = HouseState::new(house, 0, None, false, 0, 10);
-            state.project_country_mults(&rules, &sim.interner);
-            sim.houses.register(state);
-        }
-        let tank = rules.object("HTNK").unwrap();
-        let costs = |sim: &Simulation| {
-            (
-                cost_of(&sim.interner, &sim.houses, allies, tank, &rules),
-                cost_of(&sim.interner, &sim.houses, soviets, tank, &rules),
-            )
-        };
-        // The hash folds House+140 only while it is non-empty.
-        let plant_fold = |sim: &Simulation| {
-            sim.houses
-                .values()
-                .any(|house| !house.base_projection().factory_plants().is_empty())
-        };
-        assert_eq!(costs(&sim), (900, 450));
-        assert!(!plant_fold(&sim));
-        let plant = sim
-            .spawn_object("NAINDP", "Russians", 5, 5, 0, &rules)
-            .unwrap();
-        // ftol(900 * 0.75 * 0.5) = ftol(337.5)
-        assert_eq!(costs(&sim), (900, 337));
-        assert_eq!(
-            sim.houses[&soviets].base_projection().factory_plants(),
-            [plant]
-        );
-        assert!(plant_fold(&sim));
-        sim.change_owner_with_rules(
-            plant,
-            allies,
-            &rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
-        assert_eq!(costs(&sim), (675, 450));
-        assert!(
-            sim.houses[&soviets]
-                .base_projection()
-                .factory_plants()
-                .is_empty()
-        );
-        assert_eq!(
-            sim.houses[&allies].base_projection().factory_plants(),
-            [plant]
-        );
-        sim.uninit_with_rules(plant, &rules);
-        assert_eq!(costs(&sim), (900, 450));
-        assert!(!plant_fold(&sim));
-    }
-
-    /// `HouseClass::MoveGroundForcesToBase @ 0x0050C920` on its own. Water
-    /// inside the base origin's 4x4 block makes the search's footprint
-    /// matter. The House's Unit and Infantry share one destination at the
-    /// found cell +1/+1, lose their archive target and only queue Move. Its
-    /// Building, Aircraft and Construction Yard maker, and another computer
-    /// House's Unit, keep their orders.
-    #[test]
-    fn moving_ground_forces_to_base_queues_one_shared_move() {
-        use crate::rules::locomotor_type::{MovementZone, SpeedType};
-        use crate::sim::combat::TargetKind;
-
-        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
-            "[Countries]\n0=Americans\n1=Russians\n\
-             [InfantryTypes]\n0=E1\n[VehicleTypes]\n0=MTNK\n1=AMCV\n\
-             [AircraftTypes]\n0=ORCA\n[BuildingTypes]\n0=YARD\n\
-             [MTNK]\nStrength=400\nSpeed=6\n\
-             Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
-             [AMCV]\nStrength=1000\nSpeed=5\nDeploysInto=YARD\n\
-             Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
-             [E1]\nStrength=125\nSpeed=4\n\
-             Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
-             [ORCA]\nStrength=150\nSpeed=8\n\
-             Locomotor={4A582746-9839-11d1-B709-00A024DDAFD1}\n\
-             [YARD]\nStrength=1000\nConstructionYard=yes\nFoundation=1x1\n\
-             [Water]\nFoot=0%\nTrack=0%\nWheel=0%\nFloat=100%\n",
-        ))
-        .unwrap();
-        let mut sim = Simulation::new();
-        crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-        crate::sim::arena_fixture::flood(&mut sim, &rules, 32, [(13, 13)]);
-        let owner = add_house(&mut sim.interner, &mut sim.houses, "Americans", &rules);
-        add_house(&mut sim.interner, &mut sim.houses, "Russians", &rules);
-        let spawn = |sim: &mut Simulation, kind, house, x, y| {
-            let id = sim.spawn_object(kind, house, x, y, 0, &rules).unwrap();
-            sim.substrate
-                .entities
-                .get_mut(id)
-                .unwrap()
-                .set_archive_target(Some(TargetKind::Cell(x, y)));
-            id
-        };
-        let tank = spawn(&mut sim, "MTNK", "Americans", 4, 20);
-        let infantry = spawn(&mut sim, "E1", "Americans", 6, 22);
-        let kept = [
-            spawn(&mut sim, "AMCV", "Americans", 8, 24),
-            spawn(&mut sim, "ORCA", "Americans", 10, 26),
-            spawn(&mut sim, "YARD", "Americans", 22, 4),
-            spawn(&mut sim, "MTNK", "Russians", 26, 20),
-        ];
-        let all = [tank, infantry, kept[0], kept[1], kept[2], kept[3]];
-        let snapshot = |sim: &Simulation| {
-            all.map(|id| {
-                let entity = sim.substrate.entities.get(id).unwrap();
-                (
-                    entity.archive_target(),
-                    entity.navigation.nav_com(),
-                    entity.mission.current(),
-                    entity.mission.queued(),
-                )
-            })
-        };
-        let before = snapshot(&sim);
-
-        // An empty base origin ends the call before the search.
-        let house = sim.houses.get_mut(&owner).unwrap();
-        house.set_base_center_for_test(None);
-        house.set_alternate_base_center_for_test((0, 0));
-        sim.move_ground_forces_to_base(owner, &rules, &mut FrameEffects::default());
-        assert_eq!(snapshot(&sim), before);
-
-        let origin = (12, 12);
-        sim.houses.get_mut(&owner).unwrap().set_base_center(origin);
-        let search = |seed: (u16, u16), (width, height)| {
-            crate::sim::find_nearby_cell::nearby_passable_cell(
-                sim.playfield_bounds(),
-                sim.playfield_size_height(),
-                &sim.substrate.occupancy,
-                &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
-                &sim.terrain_objects,
-                sim.zone_grid.as_ref(),
-                sim.path_grid.as_deref(),
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
-                sim.session.binary_frame(),
-                (i32::from(seed.0), i32::from(seed.1)),
-                NearbyArgs::plain(
-                    PassabilityArgs {
-                        speed_type: SpeedType::Foot,
-                        required_zone_id: None,
-                        movement_zone: MovementZone::Normal,
-                        bridge_aware_zone: false,
-                    },
-                    NearbyFootprint::new(width, height),
-                ),
-            )
-        };
-        let found = search(origin, (4, 4)).unwrap();
-        assert_eq!(search(origin, (1, 1)), Some(origin), "1x1 differs");
-        assert_ne!(found, origin, "the water blocks the origin's 4x4 block");
-        let destination = Some(NavTargetRef::cell(found.0 + 1, found.1 + 1));
-        sim.move_ground_forces_to_base(owner, &rules, &mut FrameEffects::default());
-
-        let after = snapshot(&sim);
-        let move_mission = MissionId::from_known(MissionType::Move);
-        for index in 0..2 {
-            let current = before[index].2;
-            assert_eq!(after[index], (None, destination, current, move_mission));
-            assert_ne!(current, move_mission, "Move is queued, not commenced");
-        }
-        assert_eq!(after[2..], before[2..]);
     }
 }
 

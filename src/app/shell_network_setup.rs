@@ -567,6 +567,11 @@ pub(crate) fn quick_match(protocol: Option<&NetworkSetupProtocol>) -> bool {
     protocol.is_some_and(|protocol| protocol.quick_match)
 }
 
+/// Android: Start Game's verify dialog `0x130` is up.
+pub(crate) fn verify_up(protocol: Option<&NetworkSetupProtocol>) -> bool {
+    wol::verify(protocol).is_some()
+}
+
 /// The admitted setup's start; Idle without a setup.
 pub(crate) fn start_phase(protocol: Option<&NetworkSetupProtocol>) -> StartPhase {
     protocol.map_or(StartPhase::Idle, |protocol| protocol.start_phase)

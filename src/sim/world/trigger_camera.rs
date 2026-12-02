@@ -17,7 +17,7 @@ impl Simulation {
     /// tools/input_oracle/fast_scroll.{py,json,meta.json}.
     #[cfg(test)]
     pub(crate) fn trigger_waypoint_ground_coord(&self, index: i32) -> Option<[i32; 3]> {
-        trigger_waypoint_ground_coord(&self.session, self.resolved_terrain.as_ref(), index)
+        trigger_waypoint_ground_coord(&self.session, self.map.resolved_terrain.as_ref(), index)
     }
 }
 
@@ -70,7 +70,7 @@ impl Simulation {
     /// [`Self::trigger_waypoint_coord`] for a cell (a Wasm module's cell
     /// target).
     pub fn trigger_cell_coord(&self, cell: (i16, i16)) -> Option<[i32; 3]> {
-        trigger_cell_coord(self.resolved_terrain.as_ref(), cell)
+        trigger_cell_coord(self.map.resolved_terrain.as_ref(), cell)
     }
 }
 
@@ -99,7 +99,7 @@ impl Simulation {
     /// B054BC=416; the Cell coordinate kernel owns all height arithmetic.
     #[cfg(test)]
     pub(crate) fn trigger_waypoint_location(&self, index: i32) -> Option<[i32; 3]> {
-        trigger_waypoint_location(&self.session, self.resolved_terrain.as_ref(), index)
+        trigger_waypoint_location(&self.session, self.map.resolved_terrain.as_ref(), index)
     }
 }
 

@@ -95,8 +95,6 @@ pub use object::{AnimDrawRuntime, AnimObject, AnimRemap, AnimRuntime};
 pub use spawn::AnimConstructorDraws;
 pub(crate) use spawn::anim_stage_and_frames;
 pub(crate) use spawn::effect_anim_constructor;
-#[cfg(test)]
-pub(crate) use spawn::psi_warning_detected_by;
 pub(crate) use spawn::refresh_animated_tiberium_after_load;
 pub(crate) use spawn::scalar_delete_load_terrain_anims;
 pub(crate) use spawn::spawn_anim_at_world;
@@ -211,8 +209,6 @@ pub const COMBAT_EXPLOSION_DRAW_FLAGS: u32 = 0x2600;
 /// value and ignores it, always yielding `-15`.
 pub const COMBAT_EXPLOSION_Z_ADJUST: i32 = -15;
 
-#[cfg(any(test, feature = "test-support"))]
-const LEPTONS_PER_CELL: i32 = crate::util::lepton::LEPTONS_PER_CELL_I32;
 /// The native level height. `AnimClass` coordinates are ordinary world
 /// `CoordStruct` leptons, so a producer that places an anim by height level
 /// multiplies by the level step, 104 (`util::lepton::LEPTONS_PER_LEVEL` records

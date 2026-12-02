@@ -193,8 +193,8 @@ fn original_spark_birth_and_first_live_visit_preserve_ids_rng_and_particle_state
         let cells = (43..=47)
             .flat_map(|x| (47..=51).map(move |y| test_flat_cell(x, y)))
             .collect();
-        *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(64, 64, cells));
-        *sim.overlay_grid = Some(OverlayGrid::new(64, 64));
+        *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(64, 64, cells));
+        *sim.map.overlay_grid = Some(OverlayGrid::new(64, 64));
         let id = spawn_particle_system(
             &mut sim.substrate,
             &sim.interner,
@@ -203,8 +203,8 @@ fn original_spark_birth_and_first_live_visit_preserve_ids_rng_and_particle_state
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            sim.resolved_terrain.as_ref(),
-            sim.smudge_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             ParticleSystemTypeId(0),
             IVec3::from_array(position),

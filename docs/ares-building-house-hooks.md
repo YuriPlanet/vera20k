@@ -147,7 +147,7 @@ DLL removed are not listed.
 | `44E855` | BuildingClass_PowerProduced_EMP | `10014440` | ported: an EMP'd plant outputs no power (`power_system`) |
 | `4509B4` | BuildingClass_UpdateRepair_Funds | `10014630` | ported earlier |
 | `451A54` | BuildingClass_PlayAnim_NeedsEngineer | `10014400` | ported: same for a new slot anim (`building_art`) |
-| `4521C8` | BuildingClass_Disable_Temporal_Factories | `10013FA0` | ported: `ObjectSubstrate::set_building_online_for_temporal` queues the refresh, run before the factory sweep (`Simulation::ares_refresh_temporal_factories`) |
+| `4521C8` | BuildingClass_Disable_Temporal_Factories | `10013FA0` | ported: `ObjectSubstrate::set_building_online_for_temporal` queues the refresh, run before the factory sweep (`building_power::ares_refresh_temporal_factories`) |
 | `452210` | BuildingClass_Enable_TogglePower | `10013FB0` | ported: a Temporal release restores it instead of forcing the latch on |
 | `452218` | BuildingClass_Enable_Temporal_Factories | `10013FA0` | ported: with `4521C8`. LetGo (0x71ABC0) runs from ~15 rule-less call sites, so the refresh waits for the sweep; a queue order in between reads the old hold |
 | `452287` | BuildingClass_GoOnline_TogglePower | `10014090` | ported: GoOnline records TogglePower_HasPower (`building_power`) |

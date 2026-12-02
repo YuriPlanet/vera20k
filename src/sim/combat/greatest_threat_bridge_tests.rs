@@ -300,7 +300,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
     );
     terrain.test_set_native_allocated_cells(&[(10, 20)]);
     world.install_resolved_terrain_for_new_map(terrain);
-    let terrain = world.resolved_terrain.as_ref().unwrap();
+    let terrain = world.map.resolved_terrain.as_ref().unwrap();
     let dummy = terrain.shared_cell_dummy();
     dummy.stamp_coord(111, -222);
     let firer = world.substrate.entities.get(1).unwrap();
@@ -342,10 +342,10 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
                 active_wave_links: &world.active_wave_links,
                 teams: &world.team_script_vm,
                 houses: &world.houses,
-                zone_grid: world.zone_grid.as_ref(),
-                path_grid: world.path_grid.as_deref(),
-                terrain: world.resolved_terrain.as_ref(),
-                overlays: world.overlay_grid.as_ref(),
+                zone_grid: world.map.zone_grid.as_ref(),
+                path_grid: world.map.path_grid.as_deref(),
+                terrain: world.map.resolved_terrain.as_ref(),
+                overlays: world.map.overlay_grid.as_ref(),
                 power_states: &world.power_states,
             }),
             &snapshot,
@@ -373,10 +373,10 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
             active_wave_links: &world.active_wave_links,
             teams: &world.team_script_vm,
             houses: &world.houses,
-            zone_grid: world.zone_grid.as_ref(),
-            path_grid: world.path_grid.as_deref(),
-            terrain: world.resolved_terrain.as_ref(),
-            overlays: world.overlay_grid.as_ref(),
+            zone_grid: world.map.zone_grid.as_ref(),
+            path_grid: world.map.path_grid.as_deref(),
+            terrain: world.map.resolved_terrain.as_ref(),
+            overlays: world.map.overlay_grid.as_ref(),
             power_states: &world.power_states,
         }),
         scanner_facts: attacker_facts(firer, obj),
@@ -426,8 +426,8 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
             alliances: &world.house_alliances,
             active_wave_links: &world.active_wave_links,
             houses: &world.houses,
-            terrain: world.resolved_terrain.as_ref(),
-            overlays: world.overlay_grid.as_ref(),
+            terrain: world.map.resolved_terrain.as_ref(),
+            overlays: world.map.overlay_grid.as_ref(),
             power_states: &world.power_states,
             rules: &rules,
             fog: None,

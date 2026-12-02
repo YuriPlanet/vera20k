@@ -110,7 +110,7 @@ sparar dina inställningar i `VERA.INI`, med VERA:s egna alternativ i avsnittet 
 Lobbyinställningar, moddar och kartor kan ändra reglerna för en match. Via sina INI-filer kan
 moddar och kartor aktivera de funktioner i [Ares](docs/ares.md), [Phobos](docs/phobos.md) och [Kratos](docs/kratos.md)
 som VERA20K stöder. En modd kan också aktivera Ares genom att inkludera `ares.mix`. Vissa
-Phobos-funktioner kräver fortfarande en version som byggts med `--features phobos`.
+Phobos-funktioner finns ännu inte i spelet, eftersom de inte har porterats än.
 
 Vill du skapa en egen modd kan du börja med [moddningsguiden](docs/modding.md).
 

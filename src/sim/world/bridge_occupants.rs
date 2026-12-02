@@ -78,7 +78,7 @@ impl BridgeOccupantHost for Occupants<'_, '_> {
             &self.live.sim.substrate.occupancy,
             &self.live.sim.substrate.entities,
             &self.live.sim.terrain_objects,
-            self.live.sim.resolved_terrain.as_ref(),
+            self.live.sim.map.resolved_terrain.as_ref(),
             member.object,
         )?;
         next_cell_object(
@@ -87,7 +87,7 @@ impl BridgeOccupantHost for Occupants<'_, '_> {
             &self.live.sim.substrate.occupancy,
             &self.live.sim.substrate.entities,
             &self.live.sim.terrain_objects,
-            self.live.sim.resolved_terrain.as_ref(),
+            self.live.sim.map.resolved_terrain.as_ref(),
             member.object,
         )
         .map(|object| Member {

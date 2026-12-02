@@ -242,8 +242,8 @@ fn chem_missile(scene: &mut HeadlessScenario) -> Option<(u64, u32)> {
         &runtime.simulation.terrain_objects,
         &runtime.simulation.session,
         &mut runtime.simulation.native_unique_ids,
-        runtime.simulation.resolved_terrain.as_ref(),
-        &runtime.simulation.shared_cell_dummy,
+        runtime.simulation.map.resolved_terrain.as_ref(),
+        &runtime.simulation.map.shared_cell_dummy,
         &runtime.resources.rules,
         waypoint
     ));

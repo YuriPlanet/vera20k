@@ -291,6 +291,13 @@ struct CallOutput {
 }
 
 impl UiModules {
+    /// Forget the pictures, drawn on a device that is gone: the nodes name
+    /// them again on the next paint (`App::recover_graphics`).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub(crate) fn forget_art(&mut self) {
+        self.art = Default::default();
+    }
+
     /// What a module's `ItemTooltips` on cameo grid `grid` adds to type
     /// `type_name`'s tooltip (appendix 7.10), for the sidebar's cameo tips.
     pub(crate) fn item_tooltip(

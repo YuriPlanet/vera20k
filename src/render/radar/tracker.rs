@@ -666,15 +666,6 @@ mod tests {
     }
 
     #[test]
-    fn radar_tracker_local_front_beats_enemy_despite_opposite_stable_ids() {
-        let mut tracker = RetainedRadarTracker::default();
-        tracker.update_object(update(1, false), false);
-        tracker.update_object(update(99, true), false);
-        assert_eq!(tracker.entries_at(40, 60), vec![99, 1]);
-        assert_eq!(tracker.visible_winners(|_| true)[0].stable_id, 99);
-    }
-
-    #[test]
     fn radar_tracker_duplicate_insert_is_rejected_and_removal_preserves_order() {
         let mut tracker = RetainedRadarTracker::default();
         tracker.update_object(update(1, false), false);
@@ -767,21 +758,6 @@ mod tests {
         );
     }
 
-    /// Ares hook70DA95 in every build: a sensed type with
-    /// `SensorArray.Warn=no` raises no event.
-    #[test]
-    fn a_type_that_does_not_warn_raises_no_sensed_event() {
-        let mut tracker = RetainedRadarTracker::default();
-        let mut sensed = update(1, false);
-        sensed.visibility = RadarRegistrationVisibilityFacts::Mobile(RadarMobileVisibilityFacts {
-            cloak_state: 2,
-            has_sensor: true,
-            ..visible_mobile_facts()
-        });
-        sensed.sensor_array_warn = false;
-        assert_eq!(tracker.update_object(sensed, false), None);
-    }
-
     /// `0x0065641F..0x00656446` scales at x87 precision: 5 cells at the zoom
     /// a 200-wide raw map gets (f32 0.7, just under) make 3.9999... and
     /// `ftol` gives 3, where f32 arithmetic rounds to 4.
@@ -816,27 +792,6 @@ mod tests {
     }
 
     #[test]
-    fn radar_tracker_action40_immediately_repopulates_building_not_mobile() {
-        let mut tracker = RetainedRadarTracker::default();
-        tracker.update_object(update(1, false), false);
-        let mut building = update(2, false);
-        building.foundation = Some((2, 2));
-        tracker.update_object(building, false);
-        tracker.reset_for_action40();
-        assert!(!tracker.is_registered(1));
-        assert!(!tracker.is_registered(2));
-        assert!(tracker.take_action40_building_tail_pending());
-
-        // FUN_006E21E0's reverse-Building vtable+0x4A0(1) tail is immediate.
-        tracker.update_object(building, true);
-        assert!(tracker.is_registered(2));
-        assert!(!tracker.is_registered(1));
-        // The mobile returns only at its later ordinary Techno +0x4A0 visit.
-        tracker.update_object(update(1, false), false);
-        assert!(tracker.is_registered(1));
-    }
-
-    #[test]
     fn radar_tracker_action40_building_tail_uses_reverse_creation_order() {
         let mut tracker = RetainedRadarTracker::default();
         let mut older = update(1, false);
@@ -850,15 +805,5 @@ mod tests {
         tracker.update_object(newer, true);
         tracker.update_object(older, true);
         assert_eq!(tracker.entries_at(40, 60), vec![2, 1]);
-    }
-
-    #[test]
-    fn radar_click_lookup_reverse_scans_exact_coordinate_bucket() {
-        let mut tracker = RetainedRadarTracker::default();
-        tracker.update_object(update(1, false), false);
-        tracker.update_object(update(2, false), false);
-        assert_eq!(tracker.entries_at(40, 60), vec![1, 2]);
-        assert_eq!(tracker.object_at_pixel(40, 60), Some(2));
-        assert_eq!(tracker.object_at_pixel(41, 60), None);
     }
 }

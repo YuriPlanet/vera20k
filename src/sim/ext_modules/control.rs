@@ -35,16 +35,18 @@
 //!   crush codes 4 and 5 (`0x0073F0A0`, a path query the RFC keeps free of
 //!   module calls) are not asked, so the crusher still drives in.
 //! - `HarvestCell`: `Scan_For_Tiberium` (vt+0x338, `miner::ore_scan`) for a
-//!   miner or slave manager: the result is the cell to harvest, a cell
+//!   miner or slave manager, asked by the scan's caller holding the world
+//!   right after the scan: the result is the cell to harvest, a cell
 //!   reference (`native` the scanned cell's, 0 for none) or 0 for none; an
 //!   off-map cell keeps the native answer.
 //! - `DeployAllowed` (veto): before UnitClass::Deploy's transaction
 //!   (`0x007393C0`, after its placement test), at a simple deployer's
 //!   deploy admission (`0x00739AC0`) and before every infantryman's
-//!   Do_Action(Deploy) (`deploy::infantry_request_deploy`: the pending
-//!   deploy `0x00521B40` once the stop that called it has returned,
-//!   Mission_Unload `0x0051F6E0`, the computer's automatic deploy
-//!   `0x00521631`, the Approach arm `0x00522472`). A
+//!   Do_Action(Deploy): Mission_Unload `0x0051F6E0` asks first; the
+//!   unforced requests (`deploy::infantry_request_deploy`: the pending
+//!   deploy `0x00521B40`, the computer's automatic deploy `0x00521631`, the
+//!   Approach arm `0x00522472`) wait as a note that the first caller
+//!   holding the world asks about right after the call. A
 //!   refusal leaves the object as a refused deploy does: a DeploysInto unit
 //!   queues Guard (without the EVA), a simple deployer's or an
 //!   infantryman's Unload ends in Guard without deploying, the others stay

@@ -295,27 +295,6 @@ thread_local! {
 #[cfg(test)]
 type FirstCellReceiver = Box<dyn FnOnce(&mut EntityStore, &mut FogState)>;
 
-#[cfg(test)]
-fn with_first_cell_receiver<T>(
-    receiver: impl FnOnce(&mut EntityStore, &mut FogState) + 'static,
-    run: impl FnOnce() -> T,
-) -> T {
-    FIRST_CELL_RECEIVER.with_borrow_mut(|hook| {
-        assert!(hook.is_none());
-        *hook = Some(Box::new(receiver));
-    });
-    struct Reset;
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            FIRST_CELL_RECEIVER.with_borrow_mut(|hook| *hook = None);
-        }
-    }
-    let reset = Reset;
-    let result = run();
-    drop(reset);
-    result
-}
-
 /// Native PlayerPtr names one process's map. The network simulation keeps
 /// every human's map in immutable House order; local input identity never
 /// selects shared fog. Offline/campaign retains its one current viewpoint.
@@ -442,7 +421,7 @@ impl Simulation {
         let rules = context.rules();
         let cell = self.session.waypoint_cell(index).unwrap_or((0, 0));
         let coord = {
-            let Some(terrain) = context.terrain().or(self.resolved_terrain.as_ref()) else {
+            let Some(terrain) = context.terrain().or(self.map.resolved_terrain.as_ref()) else {
                 return false;
             };
             let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
@@ -475,7 +454,7 @@ impl Simulation {
             for &cell in &cells {
                 let native_cells = context
                     .terrain()
-                    .or(self.resolved_terrain.as_ref())
+                    .or(self.map.resolved_terrain.as_ref())
                     .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
                 self.fog
                     .conceal_map_cell(viewer, cell, native_cells.as_ref());
@@ -542,7 +521,7 @@ impl Simulation {
                 &sim.session,
                 &mut sim.fog,
                 &mut sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &mut sim.dirty_cells,
                 &mut sim.power_states,
                 &sim.trigger_runtime,
@@ -565,7 +544,7 @@ impl Simulation {
         let order = map_size_diamond(self.playfield_bounds(), self.playfield_size_height())
             .filter(|_| !vision::visit_every_cell())
             .and_then(|(width, _)| {
-                let terrain = context.terrain().or(self.resolved_terrain.as_ref())?;
+                let terrain = context.terrain().or(self.map.resolved_terrain.as_ref())?;
                 Some((
                     terrain.allocated_cell_order(width)?,
                     (terrain.width(), terrain.height()),
@@ -595,21 +574,21 @@ impl Simulation {
                         self.playfield_bounds(),
                         self.playfield_size_height(),
                         &self.fog,
-                        self.resolved_terrain.as_ref(),
-                        &mut self.native_allocated_cell_cursor,
+                        self.map.resolved_terrain.as_ref(),
+                        &mut self.map.native_allocated_cell_cursor,
                         &context,
                     );
                     while let Some(cell) = next_allocated_map_cell_of(
                         self.playfield_bounds(),
                         self.playfield_size_height(),
-                        self.resolved_terrain.as_ref(),
-                        &mut self.native_allocated_cell_cursor,
+                        self.map.resolved_terrain.as_ref(),
+                        &mut self.map.native_allocated_cell_cursor,
                         &mut cells,
                         &context,
                     ) {
                         if let Some(change) = Self::visit_edge_cell(
                             &mut self.fog,
-                            &self.resolved_terrain,
+                            &self.map.resolved_terrain,
                             viewer,
                             cell,
                             refresh,
@@ -623,7 +602,7 @@ impl Simulation {
         }
         #[cfg(any(test, feature = "test-support"))]
         if let Some((order, _)) = &order
-            && let Some(terrain) = context.terrain().or(self.resolved_terrain.as_ref())
+            && let Some(terrain) = context.terrain().or(self.map.resolved_terrain.as_ref())
         {
             let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(terrain);
             let missing = order.missing_neighbors_through(u32::MAX);
@@ -698,7 +677,7 @@ impl Simulation {
         while let Some(rank) = ranks.pop() {
             let Some(change) = Self::visit_edge_cell(
                 &mut self.fog,
-                &self.resolved_terrain,
+                &self.map.resolved_terrain,
                 viewer,
                 order.cell(rank),
                 refresh,
@@ -709,7 +688,7 @@ impl Simulation {
             if refresh {
                 restamp_edge_dummy(
                     &self.fog,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     viewer,
                     order,
                     notified,
@@ -718,11 +697,11 @@ impl Simulation {
                 );
             }
             let cursor = order.cursor_after(rank);
-            *self.native_allocated_cell_cursor = Some(cursor);
+            *self.map.native_allocated_cell_cursor = Some(cursor);
             let mark = self.fog.edge_cells_listed(viewer, refresh);
             notify(self, change, &mut context);
             notified = Some(rank);
-            if *self.native_allocated_cell_cursor != Some(cursor) {
+            if *self.map.native_allocated_cell_cursor != Some(cursor) {
                 // A nested walk moved the shared cursor: the complete walk
                 // goes on from there, and the cells it may skip wait for
                 // the next update.
@@ -731,13 +710,13 @@ impl Simulation {
                 while let Some(cell) = next_allocated_map_cell(
                     self.playfield_bounds(),
                     self.playfield_size_height(),
-                    self.resolved_terrain.as_ref(),
-                    &mut self.native_allocated_cell_cursor,
+                    self.map.resolved_terrain.as_ref(),
+                    &mut self.map.native_allocated_cell_cursor,
                     &context,
                 ) {
                     if let Some(change) = Self::visit_edge_cell(
                         &mut self.fog,
-                        &self.resolved_terrain,
+                        &self.map.resolved_terrain,
                         viewer,
                         cell,
                         refresh,
@@ -754,7 +733,7 @@ impl Simulation {
         if refresh && let Some(last) = order.len().checked_sub(1) {
             restamp_edge_dummy(
                 &self.fog,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 viewer,
                 order,
                 notified,
@@ -762,7 +741,7 @@ impl Simulation {
                 context,
             );
         }
-        *self.native_allocated_cell_cursor = Some(order.end());
+        *self.map.native_allocated_cell_cursor = Some(order.end());
     }
 }
 
@@ -821,8 +800,8 @@ impl Simulation {
             &self.session,
             &mut self.fog,
             &mut self.houses,
-            &self.path_grid,
-            self.resolved_terrain.as_ref(),
+            &self.map.path_grid,
+            self.map.resolved_terrain.as_ref(),
             &mut self.dirty_cells,
             &mut self.power_states,
             &self.trigger_runtime,
@@ -952,10 +931,10 @@ impl Simulation {
             &self.session,
             &mut self.fog,
             &mut self.houses,
-            self.zone_grid.as_ref(),
-            &self.path_grid,
-            self.resolved_terrain.as_ref(),
-            &mut self.native_local_cell_cursor,
+            self.map.zone_grid.as_ref(),
+            &self.map.path_grid,
+            self.map.resolved_terrain.as_ref(),
+            &mut self.map.native_local_cell_cursor,
             &mut self.dirty_cells,
             &mut self.power_states,
             &self.trigger_runtime,
@@ -1250,7 +1229,7 @@ impl Simulation {
             &self.session,
             &mut self.fog,
             &mut self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             &mut self.dirty_cells,
             &mut self.power_states,
             &self.trigger_runtime,
@@ -1634,8 +1613,8 @@ impl Simulation {
             &self.session,
             &mut self.fog,
             &mut self.houses,
-            self.resolved_terrain.as_ref(),
-            &mut self.native_allocated_cell_cursor,
+            self.map.resolved_terrain.as_ref(),
+            &mut self.map.native_allocated_cell_cursor,
             &mut self.dirty_cells,
             &mut self.power_states,
             &self.trigger_runtime,
@@ -1774,8 +1753,8 @@ impl Simulation {
             &self.session,
             &mut self.fog,
             &mut self.houses,
-            self.resolved_terrain.as_ref(),
-            &mut self.native_allocated_cell_cursor,
+            self.map.resolved_terrain.as_ref(),
+            &mut self.map.native_allocated_cell_cursor,
             &mut self.dirty_cells,
             &mut self.power_states,
             &self.trigger_runtime,
@@ -2096,9 +2075,9 @@ impl Simulation {
             &self.house_alliances,
             &mut self.houses,
             &self.reveal_viewers,
-            &self.path_grid,
-            &self.resolved_terrain,
-            &mut self.native_allocated_cell_cursor,
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &mut self.map.native_allocated_cell_cursor,
             &mut self.dirty_cells,
             &mut self.power_states,
             &self.trigger_runtime,
@@ -2179,9 +2158,9 @@ impl Simulation {
             &self.house_alliances,
             &mut self.houses,
             &self.reveal_viewers,
-            &self.path_grid,
-            &self.resolved_terrain,
-            &mut self.native_allocated_cell_cursor,
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &mut self.map.native_allocated_cell_cursor,
             &mut self.dirty_cells,
             &mut self.power_states,
             &self.trigger_runtime,
@@ -2263,9 +2242,9 @@ impl Simulation {
             &self.house_alliances,
             &mut self.houses,
             &self.reveal_viewers,
-            &self.path_grid,
-            &self.resolved_terrain,
-            &mut self.native_allocated_cell_cursor,
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &mut self.map.native_allocated_cell_cursor,
             &mut self.dirty_cells,
             &mut self.power_states,
             &self.trigger_runtime,
@@ -2369,9 +2348,9 @@ impl Simulation {
             &self.house_alliances,
             &mut self.houses,
             &self.reveal_viewers,
-            &self.path_grid,
-            &self.resolved_terrain,
-            &mut self.native_allocated_cell_cursor,
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &mut self.map.native_allocated_cell_cursor,
             &mut self.dirty_cells,
             &mut self.power_states,
             &self.trigger_runtime,
@@ -2466,9 +2445,9 @@ impl Simulation {
             &self.house_alliances,
             &mut self.houses,
             &mut self.reveal_viewers,
-            &self.path_grid,
-            &self.resolved_terrain,
-            &mut self.native_allocated_cell_cursor,
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &mut self.map.native_allocated_cell_cursor,
             &mut self.dirty_cells,
             &mut self.power_states,
             &self.trigger_runtime,
@@ -3199,8 +3178,8 @@ impl Simulation {
             &mut self.lifecycle_outputs,
             &self.houses,
             &self.reveal_viewers,
-            self.resolved_terrain.as_ref(),
-            &mut self.native_allocated_cell_cursor,
+            self.map.resolved_terrain.as_ref(),
+            &mut self.map.native_allocated_cell_cursor,
             context,
         )
     }
@@ -3529,8 +3508,8 @@ impl Simulation {
             &mut self.fog,
             &self.house_alliances,
             &mut self.houses,
-            &self.path_grid,
-            self.resolved_terrain.as_ref(),
+            &self.map.path_grid,
+            self.map.resolved_terrain.as_ref(),
             &mut self.dirty_cells,
             &mut self.power_states,
             &self.trigger_runtime,
@@ -3709,8 +3688,8 @@ impl Simulation {
             &self.house_alliances,
             &mut self.houses,
             &mut self.reveal_viewers,
-            &self.path_grid,
-            &self.resolved_terrain,
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
             &mut self.dirty_cells,
             &mut self.power_states,
             &self.trigger_runtime,

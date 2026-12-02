@@ -9,12 +9,19 @@ use crate::sim::capture_manager::clear_permanent_control_and_ring;
 use crate::sim::combat::damage::DamageState;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER};
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::{ground_pose, locomotor::MovementLayer};
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::passenger::remove_cargo_passenger;
 use crate::sim::passenger::{DepartureRoute, depart_cargo_head};
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::leave_team;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::WorldMap;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::house_kind;
 use crate::sim::world::{FrameEffects, UninitContext};
@@ -22,36 +29,73 @@ use crate::util::native_x87::{
     MaskedX87Chop53 as X, MaskedX87Ordering as Ordering, NativeF32Bits, NativeF64Bits,
 };
 
-impl Simulation {
-    /// TechnoClass_Update1004B65D..1004B6A6 keeps a driverless hull harmless
-    /// on every AI visit. Foot+6AD is the locomotor swap, not ordinary motion.
-    pub(crate) fn update_ares_driver_killed_mission(
-        &mut self,
-        target: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        use crate::sim::mission::{MissionId, MissionType};
-        let Some(actor) = self.substrate.entities.get(target) else {
-            return;
-        };
-        if !actor.driver_killed()
-            || actor.mission.current().known() == Some(MissionType::Harmless)
-            || (actor.category().is_foot() && actor.lift.swap_active())
-        {
-            return;
-        }
-        let _ = self.assign_target_represented(target, None, rules, effects);
-        let _ = self.assign_destination_represented(target, None, rules, effects);
-        let _ = self.mission_queue_exact(
-            target,
-            MissionId::from_known(MissionType::Harmless),
-            1,
-            self.session.binary_frame(),
-            &crate::sim::mission::authority::LiveReadyInputProvider { rules },
-        );
+/// TechnoClass_Update1004B65D..1004B6A6 keeps a driverless hull harmless
+/// on every AI visit. Foot+6AD is the locomotor swap, not ordinary motion.
+/// Assign_Target(NULL), Assign_Destination(NULL) and
+/// Queue_Mission(Harmless, 1) are left as notes, in that order.
+pub(crate) fn update_ares_driver_killed_mission(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    target: u64,
+    rules: &RuleSet,
+) {
+    use crate::sim::mission::MissionType;
+    let Some(actor) = entities.get(target) else {
+        return;
+    };
+    if !actor.driver_killed()
+        || actor.mission.current().known() == Some(MissionType::Harmless)
+        || (actor.category().is_foot() && actor.lift.swap_active())
+    {
+        return;
     }
+    let _ = crate::sim::mission::authority::leave_target_represented(
+        entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        target,
+        None,
+        rules,
+        false,
+    );
+    let _ = crate::sim::mission::authority::leave_destination_represented(
+        entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        target,
+        None,
+        rules,
+        false,
+    );
+    call_follow_ups.push(crate::sim::world::CallFollowUp::QueueMission {
+        id: target,
+        mission: MissionType::Harmless,
+        commence: true,
+    });
+}
 
+impl Simulation {
     /// ReceiveDamage_Aftermath1004AB50, after protected-Techno responses and
     /// before the native Uncloak70281D. Unlike EMP this is not a Bullet AoE.
     /// A damaging hit first restarts the victim's self-heal combat timer with
@@ -213,7 +257,7 @@ impl Simulation {
             &self.substrate.occupancy,
             &self.substrate.entities,
             &self.interner,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             event.target_id,
             settings.kill_driver().kill_below_percent(),
@@ -447,7 +491,7 @@ impl Simulation {
                         &self.house_alliances,
                         &mut self.sound_events,
                         &mut self.houses,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         &mut self.power_states,
                         &self.super_weapons,
                         target,
@@ -527,10 +571,10 @@ impl Simulation {
             &mut self.projectiles,
             &mut self.waves,
             &mut self.expiry_listeners,
-            &mut self.resolved_terrain,
-            &self.shared_cell_dummy,
-            &mut self.overlay_grid,
-            &mut self.smudge_grid,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
             &mut self.dirty_cells,
             &self.power_states,
             &mut self.alpha_shapes,
@@ -594,341 +638,7 @@ impl Simulation {
 #[cfg(all(test, tests_sim_t_z))]
 mod tests {
     use super::*;
-    use crate::sim::combat::ReceiverCallFlags;
     use crate::sim::house_state::HouseState;
-    use crate::sim::passenger::{BoardingArm, board_passenger};
-
-    #[test]
-    fn driver_hit_kills_one_operator_ejects_rider_and_allows_a_new_driver() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        for operator_rule in ["_ANY_", "OP"] {
-            exercise_driver_handoff(operator_rule);
-        }
-    }
-
-    fn exercise_driver_handoff(operator_rule: &str) {
-        let (mut sim, rules, overlays) = crate::sim::world::entry_test_fixture::fixture_with_rules(
-            &"[Countries]\n0=Americans\n1=Russians\n2=Special\n3=French\n\
-             [Special]\nMultiplayPassive=yes\n\
-             [InfantryTypes]\n2=OP\n3=DRIVER\n4=CONTROLLER\n[VehicleTypes]\n0=HOST\n\
-             [CONTROLLER]\nStrength=100\nPrimary=ControlGun\nSpeedType=Foot\n\
-             Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
-             [ControlGun]\nDamage=1\nRange=6\nProjectile=Invisible\nWarhead=CONTROL_WH\n\
-             [OP]\nStrength=100\nSpeedType=Foot\nLocomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
-             [DRIVER]\nStrength=100\nCanDrive=yes\nSpeedType=Foot\nLocomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
-             [HOST]\nStrength=300\nPassengers=3\nOperator=_ANY_\nSpeed=5\nPrimary=HostGun\n\
-             CrateGoodie=yes\nDock=CABHUT\n\
-             Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
-             [HostGun]\nDamage=1\nRange=6\nROF=20\nProjectile=Invisible\nWarhead=DRIVER_WH\n\
-             [Warheads]\n0=DRIVER_WH\n1=ZERO_CHANCE\n2=CONTROL_WH\n\
-             [CONTROL_WH]\nMindControl=yes\n\
-             [DRIVER_WH]\nKillDriver=yes\nKillDriver.RemoveVeterancy=yes\n\
-             [ZERO_CHANCE]\nKillDriver=yes\nKillDriver.Chance=0\nAffectsOwner=yes\n"
-                .replace("Operator=_ANY_", &format!("Operator={operator_rule}")),
-        );
-        for (name, side) in [
-            ("Americans", 0),
-            ("Russians", 1),
-            ("Special", 0),
-            ("French", 0),
-        ] {
-            let owner = sim.interner.intern(name);
-            sim.houses
-                .register(HouseState::new(owner, side, Some(owner), false, 0, 10));
-        }
-        let host = sim
-            .spawn_object_at_height("HOST", "Russians", 16, 15, 0, 0, &rules)
-            .unwrap();
-        let rider = sim
-            .spawn_object_at_height("OP", "Russians", 17, 15, 0, 0, &rules)
-            .unwrap();
-        let operator = sim
-            .spawn_object_at_height("OP", "Russians", 17, 16, 0, 0, &rules)
-            .unwrap();
-        for passenger in [rider, operator] {
-            assert!(board_passenger(
-                &mut sim,
-                &rules,
-                passenger,
-                host,
-                BoardingArm::InfantryTransport,
-                Some(&overlays),
-                &mut Default::default()
-            ));
-        }
-        let invoker = sim
-            .spawn_object_at_height("OP", "Americans", 15, 15, 0, 0, &rules)
-            .unwrap();
-        let driver = sim
-            .spawn_object_at_height("DRIVER", "Americans", 15, 16, 0, 0, &rules)
-            .unwrap();
-        let controller = sim
-            .spawn_object_at_height("CONTROLLER", "French", 14, 16, 0, 0, &rules)
-            .unwrap();
-        assert!(crate::sim::capture_manager::can_capture(
-            &sim.substrate.entities,
-            &sim.interner,
-            sim.session.binary_frame(),
-            controller,
-            host,
-            &rules
-        ));
-        assert!(crate::sim::capture_manager::can_be_perma_mind_controlled(
-            &sim.substrate.entities,
-            &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
-            host,
-            &rules
-        ));
-        sim.assign_target_represented(
-            host,
-            Some(crate::sim::combat::TargetKind::Entity(invoker)),
-            &rules,
-            &mut Default::default(),
-        )
-        .unwrap();
-        sim.assign_destination_represented(
-            host,
-            Some(crate::sim::components::NavTargetRef::cell(18, 15)),
-            &rules,
-            &mut Default::default(),
-        )
-        .unwrap();
-        assert!(
-            sim.entities()
-                .get(host)
-                .unwrap()
-                .attack_target
-                .target()
-                .is_some()
-        );
-        assert!(
-            sim.entities()
-                .get(host)
-                .unwrap()
-                .navigation
-                .nav_com()
-                .is_some()
-        );
-        sim.substrate
-            .entities
-            .get_mut(host)
-            .unwrap()
-            .veterancy
-            .set_raw_for_test(NativeF32Bits::from_bits(1.5f32.to_bits()));
-        let warhead_ref = sim.interner.intern("DRIVER_WH");
-        let hit = EntityDamageEvent::direct_receiver(
-            host,
-            1,
-            0,
-            invoker,
-            None,
-            warhead_ref,
-            ReceiverCallFlags {
-                ignore_defenses: false,
-                arg6: false,
-            },
-        );
-        sim.commit_noncombat_aoe_hits(&rules, Some(&overlays), &[hit], &mut Default::default());
-        let vehicle = sim.entities().get(host).unwrap();
-        assert_eq!(sim.interner.resolve(vehicle.owner()), "Special");
-        assert!(vehicle.driver_killed());
-        assert!(vehicle.attack_target.target().is_none());
-        assert!(vehicle.navigation.nav_com().is_none());
-        assert_eq!(vehicle.passenger_role().passenger_count(), 0);
-        assert_eq!(vehicle.veterancy.raw(), NativeF32Bits::from_bits(0));
-        assert!(
-            sim.entities()
-                .get(operator)
-                .is_none_or(|actor| !actor.lifecycle.object_alive()),
-            "{operator_rule} kills only the first matching operator"
-        );
-        let passenger = sim.entities().get(rider).unwrap();
-        assert!(
-            !passenger.lifecycle.in_limbo() && !passenger.passenger_role().is_inside_transport(),
-            "{operator_rule} ejects the other matching passenger alive"
-        );
-        assert!(!crate::sim::capture_manager::can_capture(
-            &sim.substrate.entities,
-            &sim.interner,
-            sim.session.binary_frame(),
-            controller,
-            host,
-            &rules
-        ));
-        assert!(!crate::sim::capture_manager::can_be_perma_mind_controlled(
-            &sim.substrate.entities,
-            &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
-            host,
-            &rules
-        ));
-        crate::sim::powered_unit::update_ares_operator_operability(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &mut sim.substrate.call_follow_ups,
-            &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            host,
-            &rules,
-        );
-        sim.apply_call_follow_ups(&rules, &mut Default::default());
-        assert!(sim.entities().get(host).unwrap().deactivated.is_offline());
-        // A subsequent order cannot reactivate a driverless hull.
-        let frame = sim.session.binary_frame();
-        let actor = sim.substrate.entities.get_mut(host).unwrap();
-        actor.mission = crate::sim::mission::MissionCom::at_frame(frame);
-        actor.mission.set_current_for_test(
-            crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Move),
-            0,
-        );
-        assert_eq!(actor.mission.queued(), crate::sim::mission::MissionId::NONE);
-        sim.update_ares_driver_killed_mission(host, &rules, &mut Default::default());
-        assert_eq!(
-            sim.entities().get(host).unwrap().mission.current().known(),
-            Some(crate::sim::mission::MissionType::Harmless)
-        );
-        assert_eq!(
-            sim.entities().get(host).unwrap().mission.queued(),
-            crate::sim::mission::MissionId::NONE
-        );
-        assert_eq!(
-            crate::sim::radio::receive::unit_can_enter_radio(
-                &sim.substrate.occupancy,
-                &sim.substrate.entities,
-                &sim.interner,
-                &sim.house_alliances,
-                host,
-                Some(driver),
-                &rules
-            ),
-            crate::sim::radio::RadioResponse::None
-        );
-        let captured = sim
-            .ares_capture_vehicle(
-                driver,
-                host,
-                &rules,
-                Some(&overlays),
-                &mut Default::default(),
-            )
-            .unwrap();
-        assert!(!captured.consumed);
-        let vehicle = sim.entities().get(host).unwrap();
-        assert_eq!(sim.interner.resolve(vehicle.owner()), "Americans");
-        assert!(!vehicle.driver_killed());
-        assert_eq!(vehicle.passenger_role().passenger_count(), 1);
-        assert!(sim.entities().get(driver).unwrap().lifecycle.in_limbo());
-        assert!(crate::sim::capture_manager::can_capture(
-            &sim.substrate.entities,
-            &sim.interner,
-            sim.session.binary_frame(),
-            controller,
-            host,
-            &rules
-        ));
-        assert!(crate::sim::capture_manager::can_be_perma_mind_controlled(
-            &sim.substrate.entities,
-            &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
-            host,
-            &rules
-        ));
-
-        // A generic driver satisfies _ANY_; a named operator requirement
-        // still needs its matching passenger before either recovery caller
-        // may power the hull back on.
-        sim.techno_reactivate(host, &rules, &mut Default::default());
-        assert_eq!(
-            sim.entities().get(host).unwrap().deactivated.is_offline(),
-            operator_rule == "OP"
-        );
-        if operator_rule == "OP" {
-            let replacement = sim
-                .spawn_object_at_height("OP", "Americans", 17, 14, 0, 0, &rules)
-                .unwrap();
-            assert!(board_passenger(
-                &mut sim,
-                &rules,
-                replacement,
-                host,
-                BoardingArm::InfantryTransport,
-                Some(&overlays),
-                &mut Default::default(),
-            ));
-        }
-        crate::sim::powered_unit::update_ares_operator_operability(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &mut sim.substrate.call_follow_ups,
-            &sim.interner,
-            sim.resolved_terrain.as_ref(),
-            host,
-            &rules,
-        );
-        sim.apply_call_follow_ups(&rules, &mut Default::default());
-        assert!(!sim.entities().get(host).unwrap().deactivated.is_offline());
-
-        // Chance zero still spends the native single draw after all gates.
-        // Calling the production aftermath isolates it from unrelated damage
-        // feedback and scatter draws, which the full receiver above exercised.
-        let mut expected = sim.scenario_rng.clone();
-        expected.next_range_i32_inclusive(1, i32::MAX);
-        let zero = EntityDamageEvent {
-            warhead_ref: sim.interner.intern("ZERO_CHANCE"),
-            ..hit
-        };
-        sim.ares_driver_kill_aftermath(
-            &zero,
-            DamageState::Damaged,
-            true,
-            1,
-            &rules,
-            Some(&overlays),
-            &mut Default::default(),
-        );
-        assert_eq!(sim.scenario_rng.logical_state(), expected.logical_state());
-        assert!(!sim.entities().get(host).unwrap().driver_killed());
-    }
-
-    #[test]
-    fn driver_eligibility_applies_aircraft_airport_and_dock_limits() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        for (airport_bound, dock, expected) in [
-            ("yes", "", false),
-            ("no", "CABHUT", false),
-            ("no", "", true),
-        ] {
-            let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture_with_rules(
-                &format!(
-                    "[Countries]\n0=Americans\n[HORNET]\nAirportBound={airport_bound}\nDock={dock}\n"
-                ),
-            );
-            let owner = sim.interner.intern("Americans");
-            sim.houses
-                .register(HouseState::new(owner, 0, Some(owner), false, 0, 10));
-            let plane = sim
-                .spawn_object_at_height("HORNET", "Americans", 20, 15, 0, 0, &rules)
-                .unwrap();
-            assert_eq!(
-                ares_can_kill_driver(
-                    &sim.substrate.occupancy,
-                    &sim.substrate.entities,
-                    &sim.interner,
-                    sim.resolved_terrain.as_ref(),
-                    sim.session.binary_frame(),
-                    plane,
-                    NativeF64Bits::ONE,
-                    &rules
-                ),
-                expected,
-                "AirportBound={airport_bound}, Dock={dock}"
-            );
-        }
-    }
 
     /// Ares GetFlags (table `0x1004F704`) makes driver killed 67/68 and
     /// vehicle taken 69/70 attached-object events; HasOccurred

@@ -28,7 +28,7 @@ fn retail_blocking_wall_restores_the_move_in_the_detonation_frame() {
     set_input_delay_ticks(&mut sim.input_delay_ticks, 0);
     intern_rule_type_ids(&mut sim.interner, rules);
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
     let wall = registry.id_for_name("GAWALL").unwrap();
     assert!(!registry.flags(wall).unwrap().crushable);
     // A complete enemy wall line makes shooting the wall the admitted route;
@@ -58,7 +58,7 @@ fn retail_blocking_wall_restores_the_move_in_the_detonation_frame() {
     let mut blocker = None;
     for _ in 0..3600 {
         let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
-        let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+        let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
         sim.advance_tick(&commands, Some(rules), Some(&grid), Some(&registry), 33);
         let actor = sim.substrate.entities.get(tank).unwrap();
         if blocker.is_none()
@@ -69,13 +69,14 @@ fn retail_blocking_wall_restores_the_move_in_the_detonation_frame() {
             assert_eq!(x, 16);
             assert_eq!(actor.navigation.suspended_nav_com(), Some(goal));
             assert_eq!(
-                sim.overlay_grid.as_ref().unwrap().cell(x, y).overlay_id,
+                sim.map.overlay_grid.as_ref().unwrap().cell(x, y).overlay_id,
                 Some(wall)
             );
             blocker = Some((x, y));
         }
         if let Some((x, y)) = blocker
             && sim
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -124,7 +125,7 @@ fn ore_removal_runs_the_outer_sweep_but_an_empty_cell_does_not() {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 43);
     intern_rule_type_ids(&mut sim.interner, rules);
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
     let ore = registry.id_for_name("TIB01").unwrap();
     let flags = registry.flags(ore).unwrap();
     assert!(flags.tiberium && flags.chain_reaction && !flags.wall);
@@ -136,7 +137,8 @@ fn ore_removal_runs_the_outer_sweep_but_an_empty_cell_does_not() {
     let target = Some(TargetKind::Cell(16, 16));
     let mut effects = crate::sim::world::FrameEffects::default();
     let he = sim.interner.intern("HE");
-    sim.overlay_grid
+    sim.map
+        .overlay_grid
         .as_mut()
         .unwrap()
         .place_overlay(16, 16, ore, 0);
@@ -156,7 +158,12 @@ fn ore_removal_runs_the_outer_sweep_but_an_empty_cell_does_not() {
         &mut effects,
     );
     assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(16, 16).overlay_id,
+        sim.map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(16, 16)
+            .overlay_id,
         None
     );
     assert_eq!(removed.cell_target_detaches.len(), 1);

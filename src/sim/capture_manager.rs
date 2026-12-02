@@ -87,14 +87,19 @@ use crate::sim::anim_class::anim_owner_coords;
 use crate::sim::anim_class::destroy_anim;
 use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::anim_class::{AnimId, AnimWorldCoord};
+use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::building_entry::foot_enter_bio_reactor;
 use crate::sim::building_entry::foot_enter_grinder;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ExtModules;
 use crate::sim::ext_modules::modifiers::Immunity::MindControl;
 use crate::sim::ext_modules::module_claims;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
@@ -105,14 +110,18 @@ use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::particles::spawn::spawn_particle_system;
+use crate::sim::passenger::open_topped_passengers_take_target;
 use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::projectile::{ProjectileDetonation, ProjectileTarget};
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::leave_team;
+use crate::sim::team_script_vm::team_add_member;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
@@ -120,10 +129,14 @@ use crate::sim::world::CallFollowUps;
 use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::TypeTechLevels;
+use crate::sim::world::WorldMap;
 use crate::sim::world::announce_building_capture;
 use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::house_is_human_player;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// The manager constructor's overload check countdown (`+0x4C = 30`).
@@ -473,8 +486,8 @@ impl Simulation {
             &self.substrate.entities,
             &self.interner,
             &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
-            &self.shared_cell_dummy,
+            self.map.resolved_terrain.as_ref(),
+            &self.map.shared_cell_dummy,
             self.session.binary_frame(),
             id,
             rules,
@@ -521,8 +534,8 @@ impl Simulation {
             &self.substrate.entities,
             &self.interner,
             &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
-            &self.shared_cell_dummy,
+            self.map.resolved_terrain.as_ref(),
+            &self.map.shared_cell_dummy,
             self.session.binary_frame(),
             id,
             rules,
@@ -803,15 +816,6 @@ impl MindControlLink {
         Self {
             house_controller: Some(controller),
             house_original_owner: Some(original),
-            ..Self::default()
-        }
-    }
-
-    /// The Dominator's hold (`+0x2C4`) with no controller or ring.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn permanent_for_test() -> Self {
-        Self {
-            permanent: true,
             ..Self::default()
         }
     }
@@ -1179,7 +1183,7 @@ impl Simulation {
             &self.substrate.entities,
             &self.terrain_objects,
             &self.projectiles,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
         );
         if distance.is_some_and(|distance| distance > limit) {
             self.free_unit(controller_id, id, rules, registry, frame_effects);
@@ -1448,7 +1452,32 @@ impl Simulation {
             rules,
         );
         self.apply_call_follow_ups(rules, frame_effects);
-        self.decide_unit_fate(controller_id, target_id, rules, frame_effects);
+        decide_unit_fate(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &self.type_tech_levels,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.team_script_vm,
+            &mut self.houses,
+            &self.map,
+            &mut self.power_states,
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &mut self.trigger_runtime,
+            &self.ext_modules,
+            controller_id,
+            target_id,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, frame_effects);
         let ring = ring_anim
             .filter(|name| {
                 let upper = name.to_ascii_uppercase();
@@ -1470,10 +1499,10 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 target_id,
@@ -1566,10 +1595,10 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 id,
@@ -1641,10 +1670,10 @@ impl Simulation {
                 &mut self.projectiles,
                 &mut self.waves,
                 &mut self.expiry_listeners,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &self.power_states,
                 &mut self.alpha_shapes,
@@ -1667,10 +1696,10 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 id,
@@ -1729,10 +1758,10 @@ impl Simulation {
                 &mut self.projectiles,
                 &mut self.waves,
                 &mut self.expiry_listeners,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &self.power_states,
                 &mut self.alpha_shapes,
@@ -1755,10 +1784,10 @@ impl Simulation {
                 &mut self.sound_events,
                 &mut self.projectiles,
                 &mut self.waves,
-                &mut self.resolved_terrain,
-                &self.shared_cell_dummy,
-                &mut self.overlay_grid,
-                &mut self.smudge_grid,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 id,
@@ -1949,7 +1978,7 @@ impl Simulation {
             ProjectileTarget::Entity(id) => self.substrate.entities.get(id).map(|target| {
                 let location = crate::sim::movement::ground_pose::object_location(
                     target,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                 );
                 AnimWorldCoord {
                     x: location.x,
@@ -2215,10 +2244,10 @@ impl Simulation {
                     &mut self.projectiles,
                     &mut self.waves,
                     &mut self.expiry_listeners,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &self.power_states,
                     &mut self.alpha_shapes,
@@ -2267,7 +2296,32 @@ impl Simulation {
                 frame_effects,
             );
             // DecideUnitFate runs while `+0x2C0` still names the controller.
-            self.decide_unit_fate(controller_id, victim_id, rules, frame_effects);
+            decide_unit_fate(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &self.interner,
+                &self.type_tech_levels,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.object_placement_scope,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.team_script_vm,
+                &mut self.houses,
+                &self.map,
+                &mut self.power_states,
+                &self.ares_firestorm,
+                &self.ares_tunnels,
+                &mut self.trigger_runtime,
+                &self.ext_modules,
+                controller_id,
+                victim_id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
             if let Some(victim) = self.substrate.entities.get_mut(victim_id) {
                 victim.seldom.mind_control.controller = None;
             }
@@ -2301,209 +2355,375 @@ impl Simulation {
             self.free_unit(controller_id, victim, rules, registry, frame_effects);
         }
     }
+}
 
-    /// `CaptureManagerClass::DecideUnitFate @ 0x004723B0`, called with the
-    /// unit's house already changed (to the controller's on capture, back to
-    /// the original on release). The unit first leaves its team
-    /// (`0x004723DF`). A controller in a team whose TeamType sets
-    /// `MindControlDecision=` decides by it instead of the roll, which is
-    /// still drawn (`0x00472586..0x004725A9`). "Add To Team" puts a unit that
-    /// did not change house on this call into the controller's team
-    /// (constrained `Add_Member @ 0x006EA4F0`), else it hunts; "Put in Bio
-    /// Reactor" sends it to the house's nearest absorber that takes it
-    /// (`sim::building_entry`), else it hunts. "Put in Grinder" shares
-    /// that module's Foot seek and also hunts only when no Grinder is found.
-    fn decide_unit_fate(
+/// `CaptureManagerClass::DecideUnitFate @ 0x004723B0`, called with the
+/// unit's house already changed (to the controller's on capture, back to
+/// the original on release). The unit first leaves its team
+/// (`0x004723DF`). A controller in a team whose TeamType sets
+/// `MindControlDecision=` decides by it instead of the roll, which is
+/// still drawn (`0x00472586..0x004725A9`). "Add To Team" puts a unit that
+/// did not change house on this call into the controller's team
+/// (constrained `Add_Member @ 0x006EA4F0`), else it hunts; "Put in Bio
+/// Reactor" sends it to the house's nearest absorber that takes it
+/// (`sim::building_entry`), else it hunts. "Put in Grinder" shares
+/// that module's Foot seek and also hunts only when no Grinder is found.
+///
+/// The idle entry the team leave leaves (`0x004723DF`) applies before the
+/// rest ([`decide_unit_fate_tail`]), which reads the unit's team
+/// and mission: when there is one, the rest waits behind it as
+/// [`CallFollowUp::FateTail`](crate::sim::world::CallFollowUp::FateTail).
+/// The notes are left for the caller, which applies them right after
+/// the call.
+fn decide_unit_fate(
+    playfield_bounds: Option<PlayfieldBounds>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    teams: &mut TeamScriptVm,
+    houses: &mut Houses,
+    map: &WorldMap,
+    power_states: &mut PowerStates,
+    ares_firestorm: &FirestormHouses,
+    ares_tunnels: &AresTunnels,
+    triggers: &mut TriggerRuntime,
+    ext_modules: &ExtModules,
+    controller_id: u64,
+    unit_id: u64,
+    rules: &RuleSet,
+) {
+    let Some(unit) = substrate.entities.get(unit_id) else {
+        return;
+    };
+    if unit.category() != EntityCategory::Structure {
+        let left = substrate.call_follow_ups.len();
+        leave_team(
+            object_placement_scope.depth(),
+            &mut substrate.entities,
+            &mut substrate.call_follow_ups,
+            session,
+            &mut *teams,
+            &*houses,
+            &mut *triggers,
+            unit_id,
+            false,
+        );
+        if substrate.call_follow_ups.len() > left {
+            substrate
+                .call_follow_ups
+                .push(crate::sim::world::CallFollowUp::FateTail {
+                    controller: controller_id,
+                    unit: unit_id,
+                });
+            return;
+        }
+    }
+    decide_unit_fate_tail(
+        playfield_bounds,
+        substrate,
+        interner,
+        type_tech_levels,
+        terrain_objects,
+        session,
+        debug_tools,
+        object_placement_scope,
+        rng,
+        fog,
+        alliances,
+        lifecycle_test_events,
+        teams,
+        houses,
+        map,
+        power_states,
+        ares_firestorm,
+        ares_tunnels,
+        triggers,
+        ext_modules,
+        controller_id,
+        unit_id,
+        rules,
+    );
+}
+
+impl Simulation {
+    /// The applier's call of [`decide_unit_fate_tail`]
+    /// ([`CallFollowUp::FateTail`](crate::sim::world::CallFollowUp::FateTail)),
+    /// out of line: its owners would widen the applier's frame, which the
+    /// 2 MB Tag chain test bounds in unoptimized builds.
+    #[inline(never)]
+    pub(crate) fn decide_unit_fate_tail(
         &mut self,
         controller_id: u64,
         unit_id: u64,
         rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
     ) {
-        let Some(unit) = self.substrate.entities.get(unit_id) else {
-            return;
-        };
-        let unit_is_foot = unit.category() != EntityCategory::Structure;
-        if unit_is_foot {
-            leave_team(
-                self.object_placement_scope_depth(),
-                &mut self.substrate.entities,
-                &mut self.substrate.call_follow_ups,
-                &self.session,
-                &mut self.team_script_vm,
-                &self.houses,
-                &mut self.trigger_runtime,
-                unit_id,
-                false,
-            );
-            self.apply_call_follow_ups(rules, frame_effects);
-        }
-        // 0x004723E4..0x004723F3: a unit holding a Temporal target lets go.
-        Self::temporal_release_if_warping(
+        decide_unit_fate_tail(
+            self.playfield_bounds(),
             &mut self.substrate,
+            &self.interner,
+            &self.type_tech_levels,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.team_script_vm,
             &mut self.houses,
+            &self.map,
             &mut self.power_states,
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &mut self.trigger_runtime,
+            &self.ext_modules,
+            controller_id,
             unit_id,
-            rules.ares_form(),
-        );
-        let Some(unit) = self.substrate.entities.get(unit_id) else {
-            return;
-        };
-        let Some(object) = self.object_type(unit.type_ref(), rules) else {
-            return;
-        };
-        let strength = object.strength;
-        // 0x00472405: an OpenTopped unit's passengers drop their targets
-        // (`0x00710550(unit, 0)`).
-        self.open_topped_passengers_take_target(unit_id, None, rules, frame_effects);
-        let Some(unit) = self.substrate.entities.get(unit_id) else {
-            return;
-        };
-        let (unit_owner, health) = (unit.owner(), unit.health);
-        // 0x0047242A: an object of a human house keeps its orders; no draw.
-        if self
-            .houses
-            .get(&unit_owner)
-            .is_none_or(|house| house.is_human())
-        {
-            return;
-        }
-        // Ares 3.0 CaptureManagerClass_DecideUnitFate_BuildingFate
-        // (1005C680, hook 0x47243F): a building queues Guard, with no roll;
-        // the other fates do nothing for a building.
-        if rules.ares_form() && !unit_is_foot {
-            let now = self.session.binary_frame();
-            let _ = mission_queue_exact(
-                &self.substrate.occupancy,
-                &mut self.substrate.entities,
-                &self.interner,
-                &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                unit_id,
-                MissionId::from_known(MissionType::Guard),
-                0,
-                now,
-                &crate::sim::mission::authority::LiveReadyInputProvider { rules },
-            );
-            return;
-        }
-        let Some(controller_owner) = self
-            .substrate
-            .entities
-            .get(controller_id)
-            .map(GameEntity::owner)
-        else {
-            return;
-        };
-        // 0x00472414..0x0047242C: whether this call changed the unit's house.
-        let changed_house = unit_owner != controller_owner;
-        let reason = capture_reason(
-            &self.houses,
-            &self.power_states,
-            controller_owner,
-            health,
-            strength,
             rules,
         );
-        // 0x004724E3: `RandomRanged(1, 100)` on the Scenario stream.
-        let roll = self.scenario_rng.next_range_i32_inclusive(1, 100);
-        // A house whose `Forces` a Wasm module claims (RFC 0001 6i) keeps
-        // the unit's orders, as a human's does; the roll is still drawn so
-        // the Scenario stream does not move.
-        if module_claims(
-            &self.houses,
-            &self.ext_modules,
-            unit_owner,
-            vera20k_wasm_ext::DOMAIN_FORCES,
-        ) {
-            return;
-        }
-        let Some(choice) = capture_decision(rules.mind_control.ai_capture_table(reason), roll)
-        else {
-            return;
-        };
-        let mut choice = i32::from(choice);
-        let controller_team = self.team_script_vm.team_of(controller_id);
-        if let Some(decision) = controller_team
-            .and_then(|team_id| self.team_script_vm.mind_control_decision(team_id))
-            .filter(|&decision| decision != 0)
-        {
-            choice = decision;
-        }
-        // 5 "Do Nothing" keeps orders.
-        if choice == 5 {
-            return;
-        }
-        if choice == 1
-            && !changed_house
-            && unit_is_foot
-            && let Some(team_id) = controller_team
-            && self.team_add_member(team_id, unit_id, true, rules, frame_effects)
-        {
-            return;
-        }
-        // 47260E..47261D ->4725E5: preserve PutInGrinder's Eaten and
-        // destination on success; only a failed seek falls through to Hunt.
-        if choice == 2 && unit_is_foot {
-            let found = foot_enter_grinder(
-                &self.substrate.entities,
-                &mut self.substrate.call_follow_ups,
-                &self.substrate.voxel_anims,
-                &self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.house_alliances,
-                &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
-                unit_id,
-                rules,
-            );
-            self.apply_call_follow_ups(rules, frame_effects);
-            if found {
-                return;
-            }
-        }
-        // `0x0047261F..0x0047262E` -> `0x004725E5`: 3 "Put in Bio Reactor"
-        // keeps the seek's orders when it found one (a building's vt+0x340
-        // is the `0x00459E00` stub, false); otherwise the unit hunts.
-        let entered = choice == 3
-            && unit_is_foot
-            && foot_enter_bio_reactor(
-                &mut self.substrate,
-                &self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
-                &self.ares_tunnels,
-                unit_id,
-                rules,
-            );
-        self.apply_call_follow_ups(rules, frame_effects);
-        if entered {
-            return;
-        }
-        let now = self.session.binary_frame();
-        let readiness = crate::sim::mission::authority::LiveReadyInputProvider { rules };
+    }
+}
+
+/// The rest of `CaptureManagerClass::DecideUnitFate` after the unit left
+/// its team (`0x004723E4..0x0047263C`): run by
+/// [`decide_unit_fate`], or behind the leave's idle entry as
+/// [`CallFollowUp::FateTail`](crate::sim::world::CallFollowUp::FateTail).
+/// Its notes are left for the caller; each fate's notes are its last act.
+///
+/// Sim-scale deviation (notes wait for the world caller): an OpenTopped
+/// unit's riders drop their targets (`0x00472405`, each passenger's
+/// `Assign_Target(NULL)` through `0x00710550`) after the roll
+/// (`0x004724E3`) and the fate's own writes, not before them. The clears
+/// draw nothing (Infantry `0x0051B1F0` asks `Do_Action` for no draw;
+/// `0x006FCDB0` has none) and write only the riders, which the rest
+/// (`0x00472414..0x0047263C`) never reads. A Wasm module's target hook
+/// runs after the roll too.
+pub(crate) fn decide_unit_fate_tail(
+    playfield_bounds: Option<PlayfieldBounds>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    teams: &mut TeamScriptVm,
+    houses: &mut Houses,
+    map: &WorldMap,
+    power_states: &mut PowerStates,
+    ares_firestorm: &FirestormHouses,
+    ares_tunnels: &AresTunnels,
+    triggers: &mut TriggerRuntime,
+    ext_modules: &ExtModules,
+    controller_id: u64,
+    unit_id: u64,
+    rules: &RuleSet,
+) {
+    // 0x004723E4..0x004723F3: a unit holding a Temporal target lets go.
+    Simulation::temporal_release_if_warping(
+        &mut *substrate,
+        &mut *houses,
+        &mut *power_states,
+        unit_id,
+        rules.ares_form(),
+    );
+    let Some(unit) = substrate.entities.get(unit_id) else {
+        return;
+    };
+    let unit_is_foot = unit.category() != EntityCategory::Structure;
+    let Some(object) = interner.object_type(unit.type_ref(), rules) else {
+        return;
+    };
+    let strength = object.strength;
+    // 0x00472405: an OpenTopped unit's passengers drop their targets
+    // (`0x00710550(unit, 0)`).
+    open_topped_passengers_take_target(
+        &substrate.entities,
+        &mut substrate.call_follow_ups,
+        &substrate.voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        &*houses,
+        map,
+        unit_id,
+        None,
+        rules,
+    );
+    let Some(unit) = substrate.entities.get(unit_id) else {
+        return;
+    };
+    let (unit_owner, health) = (unit.owner(), unit.health);
+    // 0x0047242A: an object of a human house keeps its orders; no draw.
+    if houses.get(&unit_owner).is_none_or(|house| house.is_human()) {
+        return;
+    }
+    // Ares 3.0 CaptureManagerClass_DecideUnitFate_BuildingFate
+    // (1005C680, hook 0x47243F): a building queues Guard, with no roll;
+    // the other fates do nothing for a building.
+    if rules.ares_form() && !unit_is_foot {
+        let now = session.binary_frame();
         let _ = mission_queue_exact(
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &self.interner,
-            &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
+            &substrate.occupancy,
+            &mut substrate.entities,
+            interner,
+            &*houses,
+            map.resolved_terrain.as_ref(),
+            session.binary_frame(),
             unit_id,
-            MissionId::from_known(MissionType::Hunt),
+            MissionId::from_known(MissionType::Guard),
             0,
             now,
-            &readiness,
+            &crate::sim::mission::authority::LiveReadyInputProvider { rules },
         );
+        return;
     }
+    let Some(controller_owner) = substrate.entities.get(controller_id).map(GameEntity::owner)
+    else {
+        return;
+    };
+    // 0x00472414..0x0047242C: whether this call changed the unit's house.
+    let changed_house = unit_owner != controller_owner;
+    let reason = capture_reason(
+        &*houses,
+        &*power_states,
+        controller_owner,
+        health,
+        strength,
+        rules,
+    );
+    // 0x004724E3: `RandomRanged(1, 100)` on the Scenario stream.
+    let roll = rng.next_range_i32_inclusive(1, 100);
+    // A house whose `Forces` a Wasm module claims (RFC 0001 6i) keeps
+    // the unit's orders, as a human's does; the roll is still drawn so
+    // the Scenario stream does not move.
+    if module_claims(
+        &*houses,
+        ext_modules,
+        unit_owner,
+        vera20k_wasm_ext::DOMAIN_FORCES,
+    ) {
+        return;
+    }
+    let Some(choice) = capture_decision(rules.mind_control.ai_capture_table(reason), roll) else {
+        return;
+    };
+    let mut choice = i32::from(choice);
+    let controller_team = teams.team_of(controller_id);
+    if let Some(decision) = controller_team
+        .and_then(|team_id| teams.mind_control_decision(team_id))
+        .filter(|&decision| decision != 0)
+    {
+        choice = decision;
+    }
+    // 5 "Do Nothing" keeps orders.
+    if choice == 5 {
+        return;
+    }
+    if choice == 1
+        && !changed_house
+        && unit_is_foot
+        && let Some(team_id) = controller_team
+        && team_add_member(
+            playfield_bounds,
+            &substrate.occupancy,
+            &substrate.raw_cell_occupation,
+            &mut substrate.entities,
+            &mut substrate.call_follow_ups,
+            &substrate.voxel_anims,
+            interner,
+            type_tech_levels,
+            terrain_objects,
+            session,
+            debug_tools,
+            object_placement_scope,
+            fog,
+            alliances,
+            &mut *teams,
+            &*houses,
+            map,
+            ares_firestorm,
+            &mut *triggers,
+            team_id,
+            unit_id,
+            true,
+            rules,
+        )
+    {
+        return;
+    }
+    // 47260E..47261D ->4725E5: preserve PutInGrinder's Eaten and
+    // destination on success; only a failed seek falls through to Hunt.
+    if choice == 2 && unit_is_foot {
+        let found = foot_enter_grinder(
+            &substrate.entities,
+            &mut substrate.call_follow_ups,
+            &substrate.voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            &*houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            unit_id,
+            rules,
+        );
+        if found {
+            return;
+        }
+    }
+    // `0x0047261F..0x0047262E` -> `0x004725E5`: 3 "Put in Bio Reactor"
+    // keeps the seek's orders when it found one (a building's vt+0x340
+    // is the `0x00459E00` stub, false); otherwise the unit hunts.
+    let entered = choice == 3
+        && unit_is_foot
+        && foot_enter_bio_reactor(
+            &mut *substrate,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            &mut *lifecycle_test_events,
+            &*houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            ares_tunnels,
+            unit_id,
+            rules,
+        );
+    if entered {
+        return;
+    }
+    let now = session.binary_frame();
+    let readiness = crate::sim::mission::authority::LiveReadyInputProvider { rules };
+    let _ = mission_queue_exact(
+        &substrate.occupancy,
+        &mut substrate.entities,
+        interner,
+        &*houses,
+        map.resolved_terrain.as_ref(),
+        session.binary_frame(),
+        unit_id,
+        MissionId::from_known(MissionType::Hunt),
+        0,
+        now,
+        &readiness,
+    );
 }
 
 /// DecideUnitFate's reason (`0x00472438..0x004724D5`), read from the
@@ -2677,8 +2897,8 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    self.resolved_terrain.as_ref(),
-                    self.smudge_grid.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.smudge_grid.as_ref(),
                     &mut self.alpha_shapes,
                     system_type,
                     glam::IVec3::new(

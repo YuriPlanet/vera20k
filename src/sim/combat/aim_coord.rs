@@ -141,6 +141,7 @@ mod tests {
             .spawn_object("MTNK", "Americans", 8, 10, 0, rules)
             .expect("retail MTNK in the existing arena");
         world
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -170,7 +171,7 @@ mod tests {
                 &world.interner,
                 &world.terrain_objects,
                 &world.houses,
-                world.resolved_terrain.as_ref(),
+                world.map.resolved_terrain.as_ref(),
                 world.session.binary_frame(),
                 rules,
                 firer,
@@ -182,6 +183,7 @@ mod tests {
         // Terrain+58 forwards its retained Object+48, rather than sampling
         // the new ground height as a Cell target would.
         world
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -192,6 +194,7 @@ mod tests {
         let before_rng =
             crate::sim::world::rng_state(&world.scenario_rng, &world.main_rng, &world.mapgen_rng);
         let before_dummy = world
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -204,7 +207,7 @@ mod tests {
                 &world.interner,
                 &world.terrain_objects,
                 &world.houses,
-                world.resolved_terrain.as_ref(),
+                world.map.resolved_terrain.as_ref(),
                 world.session.binary_frame(),
                 rules,
                 firer,
@@ -220,7 +223,7 @@ mod tests {
                 &world.substrate.voxel_anims,
                 &world.interner,
                 &world.terrain_objects,
-                world.resolved_terrain.as_ref(),
+                world.map.resolved_terrain.as_ref(),
                 crate::sim::components::NavTargetRef::object(tree),
                 requester,
                 rules,
@@ -235,6 +238,7 @@ mod tests {
         );
         assert_eq!(
             world
+                .map
                 .resolved_terrain
                 .as_ref()
                 .unwrap()

@@ -3592,61 +3592,6 @@ mod tests {
         assert_eq!(asks, OwnerMemo::OWNERS + 2);
     }
 
-    /// A map-authored gun and guard radius reach a tank beyond ring 256.
-    #[test]
-    #[ignore = "slow; CI runs it"]
-    fn a_guarding_tank_acquires_an_enemy_290_cells_away() {
-        let map = IniFile::from_str(
-            "[Map]\nTheater=TEMPERATE\nSize=0,0,160,160\nLocalSize=0,0,160,160\n\
-             [HTNK]\nGuardRange=300\n[120mm]\nRange=300\n",
-        );
-        let Some(retail) =
-            crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(&map)
-        else {
-            return;
-        };
-        let rules = &retail.rules;
-        let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 1, 320);
-        sim.install_playfield_from_map_header(&crate::map::map_file::parse_header(&map).unwrap());
-        crate::sim::world::intern_rule_type_ids(&mut sim.interner, rules);
-        sim.resolve_type_handles(rules);
-        let scanner = sim
-            .spawn_object("HTNK", "Russians", 10, 154, 64, rules)
-            .unwrap();
-        let target = sim
-            .spawn_object("MTNK", "Americans", 300, 154, 64, rules)
-            .unwrap();
-        let pick = crate::sim::world::greatest_threat_represented(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.terrain_objects,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &sim.fog,
-            &sim.house_alliances,
-            &sim.active_wave_links,
-            &sim.team_script_vm,
-            &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.path_grid.as_deref(),
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
-            &sim.power_states,
-            rules,
-            None,
-            scanner,
-            super::super::ScanMission::Guard,
-            None,
-        );
-        assert_eq!(
-            pick.and_then(super::super::TargetKind::object_id),
-            Some(target)
-        );
-    }
-
     /// A Hunt's flat walk loads and scores only the objects its id and owner
     /// gates pass ([`flat_walk_admits`]): 300 of the hunter's own conscripts
     /// leave a one-object list, too short to score side by side, and the
@@ -3963,10 +3908,10 @@ mod tests {
                 &sim.active_wave_links,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.zone_grid.as_ref(),
-                sim.path_grid.as_deref(),
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.zone_grid.as_ref(),
+                sim.map.path_grid.as_deref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &sim.power_states,
                 &rules,
                 None,

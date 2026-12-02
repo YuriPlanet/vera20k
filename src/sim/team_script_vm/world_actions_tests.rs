@@ -22,6 +22,11 @@ fn scene(scripts: &str) -> (Simulation, RuleSet, InternedId) {
 
 /// [`scene`] with `rules` merged over its rules.
 fn scene_with(scripts: &str, rules: &str) -> (Simulation, RuleSet, InternedId) {
+    scene_keyed(scripts, rules, "")
+}
+
+/// [`scene_with`] with `team_keys` in both TeamTypes' sections.
+fn scene_keyed(scripts: &str, rules: &str, team_keys: &str) -> (Simulation, RuleSet, InternedId) {
     let unit = format!("Speed=4\nSpeedType=Track\nMovementZone=Normal\nLocomotor={DRIVE}\n");
     let mut ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
         "[Countries]\n0=Americans\n1=Russians\n\
@@ -35,7 +40,7 @@ fn scene_with(scripts: &str, rules: &str) -> (Simulation, RuleSet, InternedId) {
     ini.merge(&IniFile::from_str(rules));
     let rules = RuleSet::from_ini(&ini).unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x6E_9140);
-    *sim.overlay_grid = Some(OverlayGrid::new(32, 32));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
     *sim.ore_growth_config = OreGrowthConfig::for_test(false, false, false);
     *sim.ore_growth_state = OreGrowthState::new(32, 32);
     sim.fog.set_width_for_test(32);
@@ -48,8 +53,8 @@ fn scene_with(scripts: &str, rules: &str) -> (Simulation, RuleSet, InternedId) {
         "{scripts}\n\
          [TaskForces]\n0=TRUCKS\n[TRUCKS]\nGroup=-1\n0=2,TRUCKA\n1=2,TRUCKB\n\
          [TeamTypes]\n0=OLDTEAM\n1=NEWTEAM\n\
-         [OLDTEAM]\nHouse=Americans\nScript=RUN\nTaskForce=TRUCKS\nMax=1\n\
-         [NEWTEAM]\nHouse=Americans\nScript=IDLE\nTaskForce=TRUCKS\nMax=0\n"
+         [OLDTEAM]\nHouse=Americans\nScript=RUN\nTaskForce=TRUCKS\nMax=1\n{team_keys}\
+         [NEWTEAM]\nHouse=Americans\nScript=IDLE\nTaskForce=TRUCKS\nMax=0\n{team_keys}"
     ));
     let registry =
         TeamAiIniRegistry::from_sources(&IniFile::from_str(""), &map, RulePolicy::stock_campaign());
@@ -104,6 +109,36 @@ fn script18_moves_members_into_a_new_team_and_deletes_the_old_one() {
     let mut members: Vec<u64> = new[0].members().collect();
     members.sort_unstable();
     assert_eq!(members, trucks);
+}
+
+/// Case 18 joins every member before the old team's destructor
+/// (`0x006E96BD..0x006E972B`). A human House's member keeps the old team's
+/// Tag when it leaves (`0x006EA892..0x006EA8B5`) and drops it when it joins,
+/// so the destructor finds the Tag unreferenced and queues it for delete
+/// (`0x006E8E75..0x006E8EAB`).
+#[test]
+fn script18_deletes_a_human_teams_tag_after_its_members_join() {
+    let (mut sim, rules, owner) =
+        scene_keyed(&format!("{SCRIPTS}[RUN]\n0=18,1\n"), "", "Tag=TEAMTAG\n");
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .set_is_human_for_test(true);
+    let truck = sim
+        .spawn_object("TRUCKA", "Americans", 4, 4, 0, &rules)
+        .unwrap();
+    let old_type = sim.interner.get("OLDTEAM").unwrap();
+    let old = sim.create_team(old_type, Some(owner), &rules).unwrap();
+    assert!(sim.team_add_member(old, truck, false, &rules));
+    sim.apply_call_follow_ups(&rules, &mut FrameEffects::empty());
+    let old_tag = sim.trigger_runtime.object_tag(truck).unwrap();
+
+    run(&mut sim, &rules, old);
+
+    assert!(sim.team_script_vm.team(old).is_none());
+    assert_ne!(sim.trigger_runtime.object_tag(truck), Some(old_tag));
+    let queued = sim.substrate.pending_delete.tickets();
+    assert!(queued.contains(&crate::sim::world::DeferredDeleteTicket::Tag(old_tag)));
 }
 
 /// Native indexes past the TeamType array; VERA keeps the team on the step.
@@ -224,15 +259,15 @@ fn script28_reduces_ore_under_each_member() {
         .spawn_object("TRUCKA", "Americans", 8, 8, 0, &rules)
         .unwrap();
     for cell in [(8, 8), (8, 9)] {
-        let grid = sim.overlay_grid.as_mut().unwrap();
+        let grid = sim.map.overlay_grid.as_mut().unwrap();
         grid.place_overlay(cell.0, cell.1, ore, 255);
-        grid.recalculate_runtime_cell(sim.resolved_terrain.as_mut().unwrap(), registry, cell);
+        grid.recalculate_runtime_cell(sim.map.resolved_terrain.as_mut().unwrap(), registry, cell);
     }
     let team = team(&mut sim, owner, &[truck]);
 
     run(&mut sim, &rules, team);
 
-    let grid = sim.overlay_grid.as_ref().unwrap();
+    let grid = sim.map.overlay_grid.as_ref().unwrap();
     assert_eq!(grid.cell(8, 8).overlay_data, 146);
     assert_eq!(grid.cell(8, 9).overlay_data, 255);
     assert!(sim.team_script_vm.team(team).unwrap().advance_pending());

@@ -3,6 +3,7 @@
 //! human-player gates.
 
 use super::*;
+use crate::sim::mission::authority::mission_override_movement_blocker;
 use crate::sim::world::sim_navigation_rebuild::finalize_frame_overlays_and_navigation;
 use crate::sim::world::sim_navigation_rebuild::rebuild_zone_grid_full;
 
@@ -25,7 +26,7 @@ fn wall_sale_detach_restores_without_resetting_the_archived_targets_burst() {
     let wall_owner = sim.interner.get("Americans").unwrap();
     let mut grid = crate::sim::overlay_grid::OverlayGrid::new(32, 32);
     grid.place_owned_wall(4, 4, overlays.id_for_name("GAWALL").unwrap(), 0, wall_owner);
-    *sim.overlay_grid = Some(grid);
+    *sim.map.overlay_grid = Some(grid);
     let mut actors = Vec::new();
     for x in [2, 3] {
         let id = sim
@@ -50,12 +51,21 @@ fn wall_sale_detach_restores_without_resetting_the_archived_targets_burst() {
             dispatch_timer: MissionDispatchTimer::at_frame(0),
         });
         // Use the actual archive producer, not a supplied suspended target.
-        assert!(sim.mission_override_movement_blocker(
+        assert!(mission_override_movement_blocker(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.map,
             id,
             TargetKind::Cell(4, 4),
             &rules,
-            &mut FrameEffects::default(),
         ));
+        sim.apply_call_follow_ups_for_test(&rules);
         // Nonzero burst is an explicit component prior. Native6FCF5B resets
         // it only if the changed-to-NULL setter actually runs; stock MTNK's
         // single-shot burst does not by itself expose that difference.
@@ -153,11 +163,11 @@ fn gsi_04_07_wall_sell_ordered_cleanup_detach_navigation_and_zero_refund_rng() {
     // removes north first, then east, preserving each stale owner.
     grid.place_owned_wall(4, 3, 2, 0x24, wall_owner);
     grid.place_owned_wall(5, 4, 2, 0x28, wall_owner);
-    *sim.overlay_grid = Some(grid);
-    *sim.resolved_terrain = Some(terrain);
+    *sim.map.overlay_grid = Some(grid);
+    *sim.map.resolved_terrain = Some(terrain);
     {
-        let grid = sim.overlay_grid.as_mut().unwrap();
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let grid = sim.map.overlay_grid.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         for cell in [(4, 4), (4, 3), (5, 4)] {
             let _ = crate::sim::overlay_grid::recalc_overlay_passability(
                 grid, terrain, &overlays, cell.0, cell.1,
@@ -165,20 +175,21 @@ fn gsi_04_07_wall_sell_ordered_cleanup_detach_navigation_and_zero_refund_rng() {
         }
         let _ = grid.take_dirty_cells();
     }
-    let path = PathGrid::from_resolved_terrain(sim.resolved_terrain.as_ref().unwrap());
+    let path = PathGrid::from_resolved_terrain(sim.map.resolved_terrain.as_ref().unwrap());
     assert!(!path.is_walkable(4, 4));
     assert!(!path.is_walkable(4, 3));
     assert!(!path.is_walkable(5, 4));
     rebuild_zone_grid_full(
         sim.playfield_bounds(),
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        sim.resolved_terrain.as_ref(),
-        sim.bridge_state.as_ref(),
-        sim.overlay_grid.as_ref(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         std::sync::Arc::new(path.clone()),
     );
     let ground_zone_before = sim
+        .map
         .zone_grid
         .as_ref()
         .and_then(|zones| zones.map_for(crate::rules::locomotor_type::MovementZone::Normal))
@@ -198,7 +209,7 @@ fn gsi_04_07_wall_sell_ordered_cleanup_detach_navigation_and_zero_refund_rng() {
         expected_ground_zone,
         crate::sim::pathfinding::zone_map::ZONE_INVALID
     );
-    *sim.path_grid = Some(std::sync::Arc::new(path.clone()));
+    *sim.map.path_grid = Some(std::sync::Arc::new(path.clone()));
 
     for (id, target) in [(10, (4, 4)), (20, (4, 3))] {
         let mut listener = GameEntity::test_default(id, "E1", "Receiver", 2, 2);
@@ -224,19 +235,20 @@ fn gsi_04_07_wall_sell_ordered_cleanup_detach_navigation_and_zero_refund_rng() {
         .is_ok()
     );
 
-    let sold = sim.overlay_grid.as_ref().unwrap().cell(4, 4);
+    let sold = sim.map.overlay_grid.as_ref().unwrap().cell(4, 4);
     assert_eq!(
         (sold.overlay_id, sold.overlay_data, sold.wall_owner),
         (None, 0, None)
     );
-    let cleanup = sim.overlay_grid.as_ref().unwrap().cell(4, 3);
+    let cleanup = sim.map.overlay_grid.as_ref().unwrap().cell(4, 3);
     assert_eq!(cleanup.overlay_id, None);
     assert_eq!(cleanup.wall_owner, Some(wall_owner));
-    let east_cleanup = sim.overlay_grid.as_ref().unwrap().cell(5, 4);
+    let east_cleanup = sim.map.overlay_grid.as_ref().unwrap().cell(5, 4);
     assert_eq!(east_cleanup.overlay_id, None);
     assert_eq!(east_cleanup.wall_owner, Some(wall_owner));
     assert_eq!(
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_ref()
             .unwrap()
             .retained_neighbor_counts(),
@@ -277,27 +289,29 @@ fn gsi_04_07_wall_sell_ordered_cleanup_detach_navigation_and_zero_refund_rng() {
         Some(TargetKind::Cell(4, 3)),
         "sale sweeps its source Cell; recursive cleanup does not sweep the neighbor"
     );
-    assert!(sim.path_grid.as_deref().unwrap().is_walkable(4, 4));
-    assert!(sim.path_grid.as_deref().unwrap().is_walkable(4, 3));
-    assert!(sim.path_grid.as_deref().unwrap().is_walkable(5, 4));
+    assert!(sim.map.path_grid.as_deref().unwrap().is_walkable(4, 4));
+    assert!(sim.map.path_grid.as_deref().unwrap().is_walkable(4, 3));
+    assert!(sim.map.path_grid.as_deref().unwrap().is_walkable(5, 4));
     let projected = PathGrid::from_resolved_terrain_with_bridges(
-        sim.resolved_terrain.as_ref().expect("terrain"),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref().expect("terrain"),
+        sim.map.overlay_grid.as_ref(),
     );
     assert_eq!(
-        sim.path_grid.as_deref().unwrap().diff_cells(&projected),
+        sim.map.path_grid.as_deref().unwrap().diff_cells(&projected),
         Some(Vec::new()),
         "wall-sale tail must already publish the final path cells"
     );
     assert!(
-        sim.zone_grid
+        sim.map
+            .zone_grid
             .as_ref()
             .expect("zone grid")
-            .movement_classes_match(sim.resolved_terrain.as_ref().expect("terrain")),
+            .movement_classes_match(sim.map.resolved_terrain.as_ref().expect("terrain")),
         "ordered wall-sale repair must publish every reduced movement class"
     );
     let (zone_ids_ptr, repaired_zone_ids) = {
         let map = sim
+            .map
             .zone_grid
             .as_ref()
             .and_then(|zones| zones.map_for(crate::rules::locomotor_type::MovementZone::Normal))
@@ -313,12 +327,12 @@ fn gsi_04_07_wall_sell_ordered_cleanup_detach_navigation_and_zero_refund_rng() {
             &sim.substrate.entities,
             &sim.interner,
             &mut sim.frame_overlay_removals,
-            &mut sim.zone_grid,
-            &mut sim.path_grid,
-            &mut sim.structure_navigation_cells,
-            &mut sim.resolved_terrain,
-            sim.bridge_state.as_ref(),
-            &mut sim.overlay_grid,
+            &mut sim.map.zone_grid,
+            &mut sim.map.path_grid,
+            &mut sim.map.structure_navigation_cells,
+            &mut sim.map.resolved_terrain,
+            sim.map.bridge_state.as_ref(),
+            &mut sim.map.overlay_grid,
             &rules,
             Some(&overlays),
             false,
@@ -328,6 +342,7 @@ fn gsi_04_07_wall_sell_ordered_cleanup_detach_navigation_and_zero_refund_rng() {
         "the sold and cleanup cells are cleared, so no occupied render update remains"
     );
     let ground_zone_after = sim
+        .map
         .zone_grid
         .as_ref()
         .and_then(|zones| zones.map_for(crate::rules::locomotor_type::MovementZone::Normal))
@@ -453,8 +468,8 @@ fn wall_sale_cleanup_reaches_fixed_stride_alias_and_reverses_that_source_only() 
             ry,
         );
     }
-    *sim.overlay_grid = Some(grid);
-    *sim.resolved_terrain = Some(terrain);
+    *sim.map.overlay_grid = Some(grid);
+    *sim.map.resolved_terrain = Some(terrain);
 
     assert!(
         (sim.apply_command_with_overlays(
@@ -467,7 +482,7 @@ fn wall_sale_cleanup_reaches_fixed_stride_alias_and_reverses_that_source_only() 
         ))
         .is_ok()
     );
-    let grid = sim.overlay_grid.as_ref().expect("overlay authority");
+    let grid = sim.map.overlay_grid.as_ref().expect("overlay authority");
     assert_eq!(grid.cell(0, 1).overlay_id, None);
     assert_eq!(grid.cell(511, 0).overlay_id, None);
     assert_eq!(
@@ -484,7 +499,7 @@ fn gsi_04_07_wall_sell_eligibility_gate_matrix_rejects_without_mutation() {
     let (rules, overlays) = gsi_04_07_wall_sell_rules(false, false);
     let mut sim = Simulation::new();
     let (wall_owner, _) = gsi_04_07_wall_sell_seed_houses(&mut sim);
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(3, 3));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(3, 3));
 
     let sell = |sim: &mut Simulation, rules: &RuleSet| {
         sim.apply_command_with_overlays(
@@ -498,11 +513,16 @@ fn gsi_04_07_wall_sell_eligibility_gate_matrix_rejects_without_mutation() {
     };
 
     assert!((sell(&mut sim, &rules)).is_err(), "absent overlay rejects");
-    sim.overlay_grid.as_mut().unwrap().place_overlay(1, 1, 2, 0);
+    sim.map
+        .overlay_grid
+        .as_mut()
+        .unwrap()
+        .place_overlay(1, 1, 2, 0);
     assert!((sell(&mut sim, &rules)).is_err(), "absent owner rejects");
 
     let missing_house = sim.interner.intern("MissingHouse");
-    sim.overlay_grid
+    sim.map
+        .overlay_grid
         .as_mut()
         .unwrap()
         .place_owned_wall(1, 1, 2, 0, missing_house);
@@ -511,7 +531,8 @@ fn gsi_04_07_wall_sell_eligibility_gate_matrix_rejects_without_mutation() {
         "unregistered owner rejects"
     );
 
-    sim.overlay_grid
+    sim.map
+        .overlay_grid
         .as_mut()
         .unwrap()
         .place_owned_wall(1, 1, 0, 0, wall_owner);
@@ -520,7 +541,8 @@ fn gsi_04_07_wall_sell_eligibility_gate_matrix_rejects_without_mutation() {
         "non-wall overlay rejects"
     );
 
-    sim.overlay_grid
+    sim.map
+        .overlay_grid
         .as_mut()
         .unwrap()
         .place_owned_wall(1, 1, 2, 0, wall_owner);
@@ -535,7 +557,7 @@ fn gsi_04_07_wall_sell_eligibility_gate_matrix_rejects_without_mutation() {
         "missing ToOverlay match rejects"
     );
     assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(1, 1).overlay_id,
+        sim.map.overlay_grid.as_ref().unwrap().cell(1, 1).overlay_id,
         Some(2)
     );
 }
@@ -547,7 +569,7 @@ fn gsi_04_07_wall_sell_first_match_and_split_human_gate_are_exact() {
     let (wall_owner, _) = gsi_04_07_wall_sell_seed_houses(&mut sim);
     let mut grid = crate::sim::overlay_grid::OverlayGrid::new(3, 3);
     grid.place_owned_wall(0, 2, 2, 0, wall_owner);
-    *sim.overlay_grid = Some(grid);
+    *sim.map.overlay_grid = Some(grid);
     assert!(
         (sim.apply_command_with_overlays(
             crate::sim::command::CommandSender::Player(None),
@@ -560,7 +582,7 @@ fn gsi_04_07_wall_sell_first_match_and_split_human_gate_are_exact() {
         .is_err()
     );
     assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(0, 2).overlay_id,
+        sim.map.overlay_grid.as_ref().unwrap().cell(0, 2).overlay_id,
         Some(2)
     );
 
@@ -578,7 +600,8 @@ fn gsi_04_07_wall_sell_first_match_and_split_human_gate_are_exact() {
     );
     assert!(sim.sound_events.is_empty());
 
-    sim.overlay_grid
+    sim.map
+        .overlay_grid
         .as_mut()
         .unwrap()
         .place_owned_wall(0, 2, 2, 0, wall_owner);

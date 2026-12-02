@@ -5,6 +5,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::capture_manager::can_capture;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
+use crate::sim::team_script_vm::destroy_team;
 use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
 use crate::sim::world::rng_state;
 use crate::sim::world::techno_original_owner;
@@ -322,13 +323,13 @@ fn house_directive_base_control_and_saved_return_use_reverse_live_lists_and_shar
     reconstruct_cellclass_dummy_for_map_resize(
         &mut loaded.substrate.raw_cell_occupation,
         &mut loaded.substrate.base_reservations,
-        loaded.resolved_terrain.as_ref(),
-        &loaded.shared_cell_dummy,
+        loaded.map.resolved_terrain.as_ref(),
+        &loaded.map.shared_cell_dummy,
         &mut loaded.trigger_runtime,
     );
     loaded.restore_after_snapshot_load().unwrap();
     loaded.rebuild_caches_after_load(
-        sim.resolved_terrain.as_ref().unwrap().clone(),
+        sim.map.resolved_terrain.as_ref().unwrap().clone(),
         crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
         &rules,
     );
@@ -675,7 +676,17 @@ fn house_directive_target_kind_reaches_first_own_team_threat_scan_and_real_super
         .get_mut(&houses[0])
         .unwrap()
         .clear_preferred_super_weapon_target();
-    sim.destroy_team(team, &rules, &mut FrameEffects::default());
+    destroy_team(
+        &mut sim.substrate,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        &mut sim.trigger_runtime,
+        team,
+        &rules,
+    );
+    sim.apply_call_follow_ups_for_test(&rules);
     sim.sound_events.clear_for_test();
     crate::sim::superweapon::chronosphere_tests::charge_super(&mut sim, houses[0], "REVEAL");
     let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);

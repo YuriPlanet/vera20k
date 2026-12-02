@@ -130,7 +130,7 @@ pub(super) fn mission_repair(
                     &mut sim.substrate.entities,
                     &sim.interner,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     sim.session.binary_frame(),
                     hospital,
                     MissionId::from_known(MissionType::Guard),

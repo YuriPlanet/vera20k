@@ -72,7 +72,7 @@ impl Simulation {
             &self.substrate.voxel_anims,
             &self.interner,
             &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             coordinate,
             warhead.cell_spread_f64,
             rules,

@@ -18,6 +18,7 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
@@ -25,6 +26,7 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
 use crate::sim::world::client_world;
 use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
@@ -196,7 +198,19 @@ impl Simulation {
             return;
         }
         if m.busy {
-            self.airstrike_reset_target(owner, target, rules, effects);
+            airstrike_reset_target(
+                &mut self.substrate,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &self.houses,
+                &self.map,
+                owner,
+                target,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, effects);
         } else {
             self.airstrike_start(owner, target, rules, effects);
         }
@@ -254,7 +268,7 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.sound_events,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 &self.super_weapons,
                 first,
                 voice,
@@ -282,148 +296,213 @@ impl Simulation {
             e.airstrike_tint.start(frame, 100000);
         }
     }
+}
 
-    fn airstrike_reset_target(
-        &mut self,
-        owner: u64,
-        target: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let m = self.substrate.airstrike_manager(owner).unwrap();
-        // A copy: each aircraft's target and mission below go through
-        // `&mut self`, as do this list's writers (pointer expiry, a mission
-        // effect's clear), so the walk keeps the list the reset read.
-        let aircraft = m.aircraft.clone();
-        let old_target = m.target;
-        let remaining = m.remaining.max(0) as usize;
-        let ammo = |id| {
-            self.substrate
-                .entities
-                .get(id)
-                .and_then(|e| e.ammo())
-                .map_or(0, |a| a.current())
-        };
-        if aircraft
-            .first()
-            .is_some_and(|&first| aircraft.iter().any(|&id| ammo(id) != ammo(first)))
-        {
-            self.airstrike_clear_target(owner, rules, effects);
-            return;
-        }
-        if let Some(old) = old_target
-            .and_then(|id| self.substrate.entities.get_mut(id))
-            .filter(|e| e.category() == EntityCategory::Structure)
-        {
-            old.seldom.airstrike.link = None;
-            old.airstrike_tint.stop(self.session.binary_frame() as i32);
-        }
-        self.substrate.airstrike_manager_mut(owner).unwrap().target = None;
-        Self::airstrike_mark_target(&self.session, &mut self.substrate, owner, target);
-        self.substrate.airstrike_manager_mut(owner).unwrap().target = Some(target);
-        for aircraft in aircraft.into_iter().take(remaining) {
-            if self
-                .substrate
-                .entities
-                .get(aircraft)
-                .and_then(|e| e.ammo())
-                .is_some_and(|a| a.current() > 0)
-            {
-                let _ = self.assign_target_represented(
-                    aircraft,
-                    Some(TargetKind::Entity(target)),
-                    rules,
-                    effects,
-                );
-                let _ = self.mission_queue_exact(
-                    aircraft,
-                    MissionId::from_known(MissionType::Attack),
-                    0,
-                    self.session.binary_frame(),
-                    &crate::sim::mission::authority::LiveReadyInputProvider { rules },
-                );
-                self.substrate.airstrike_manager_mut(owner).unwrap().active = true;
-            }
-        }
+fn airstrike_reset_target(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    owner: u64,
+    target: u64,
+    rules: &RuleSet,
+) {
+    let m = substrate.airstrike_manager(owner).unwrap();
+    // A copy: each aircraft's target and mission below go through
+    // `&mut self`, as do this list's writers (pointer expiry, a mission
+    // effect's clear), so the walk keeps the list the reset read.
+    let aircraft = m.aircraft.clone();
+    let old_target = m.target;
+    let remaining = m.remaining.max(0) as usize;
+    let ammo = |id| {
+        substrate
+            .entities
+            .get(id)
+            .and_then(|e| e.ammo())
+            .map_or(0, |a| a.current())
+    };
+    if aircraft
+        .first()
+        .is_some_and(|&first| aircraft.iter().any(|&id| ammo(id) != ammo(first)))
+    {
+        airstrike_clear_target(
+            substrate,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map,
+            owner,
+            rules,
+        );
+        return;
     }
-
-    /// Clear41DB40 leaves busy/count/list intact until aircraft removal.
-    pub(crate) fn airstrike_clear_target(
-        &mut self,
-        owner: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(m) = self.substrate.airstrike_manager(owner) else {
-            return;
-        };
-        // A copy: the Retreat orders below go through `&mut self`, as do
-        // this list's writers (pointer expiry, a mission effect's clear), so
-        // the walk keeps the list the clear read.
-        let aircraft = m.aircraft.clone();
-        let target = m.target;
-        let empty = aircraft.iter().any(|&id| {
-            self.substrate
-                .entities
-                .get(id)
-                .and_then(|e| e.ammo())
-                .is_some_and(|a| a.current() == 0)
-        });
-        if empty {
-            for &id in &aircraft {
-                if let Some(ammo) = self
-                    .substrate
-                    .entities
-                    .get_mut(id)
-                    .and_then(|e| e.ammo_mut())
-                {
-                    ammo.empty();
-                }
-            }
-        }
-        for &id in aircraft.iter().take(101) {
-            let _ = self.mission_queue_exact(
-                id,
-                MissionId::from_known(MissionType::Retreat),
+    if let Some(old) = old_target
+        .and_then(|id| substrate.entities.get_mut(id))
+        .filter(|e| e.category() == EntityCategory::Structure)
+    {
+        old.seldom.airstrike.link = None;
+        old.airstrike_tint.stop(session.binary_frame() as i32);
+    }
+    substrate.airstrike_manager_mut(owner).unwrap().target = None;
+    Simulation::airstrike_mark_target(session, &mut *substrate, owner, target);
+    substrate.airstrike_manager_mut(owner).unwrap().target = Some(target);
+    for aircraft in aircraft.into_iter().take(remaining) {
+        if substrate
+            .entities
+            .get(aircraft)
+            .and_then(|e| e.ammo())
+            .is_some_and(|a| a.current() > 0)
+        {
+            let _ = crate::sim::mission::authority::leave_target_represented(
+                &substrate.entities,
+                &mut substrate.call_follow_ups,
+                &substrate.voxel_anims,
+                interner,
+                terrain_objects,
+                session,
+                alliances,
+                houses,
+                map.resolved_terrain.as_ref(),
+                map.overlay_grid.as_ref(),
+                aircraft,
+                Some(TargetKind::Entity(target)),
+                rules,
+                false,
+            );
+            let _ = mission_queue_exact(
+                &substrate.occupancy,
+                &mut substrate.entities,
+                interner,
+                houses,
+                map.resolved_terrain.as_ref(),
+                session.binary_frame(),
+                aircraft,
+                MissionId::from_known(MissionType::Attack),
                 0,
-                self.session.binary_frame(),
+                session.binary_frame(),
                 &crate::sim::mission::authority::LiveReadyInputProvider { rules },
             );
-            let _ = self.assign_target_represented(id, None, rules, effects);
-            let _ = self.assign_destination_represented(id, None, rules, effects);
+            substrate.airstrike_manager_mut(owner).unwrap().active = true;
         }
-        self.substrate.airstrike_manager_mut(owner).unwrap().active = false;
-        if let Some(target) = target.filter(|&id| {
-            self.substrate.entities.get(id).is_some_and(|e| {
-                e.category() == EntityCategory::Structure && e.seldom.airstrike.link == Some(owner)
-            })
-        }) {
-            // Native registry order equals manager construction order. Each
-            // owner creates its manager in its constructor, before Unlimbo.
-            let replacement = self
-                .substrate
-                .entities
-                .iter_sorted()
-                .filter_map(|(id, e)| {
-                    (id != owner
-                        && e.seldom
-                            .airstrike
-                            .manager
-                            .as_ref()
-                            .is_some_and(|m| m.target == Some(target)))
-                    .then_some(id)
-                })
-                .next_back();
-            self.substrate
-                .entities
-                .get_mut(target)
-                .unwrap()
-                .seldom
-                .airstrike
-                .link = replacement;
-        }
-        self.substrate.airstrike_manager_mut(owner).unwrap().target = None;
     }
+}
+
+/// Clear41DB40 leaves busy/count/list intact until aircraft removal.
+pub(crate) fn airstrike_clear_target(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    owner: u64,
+    rules: &RuleSet,
+) {
+    let Some(m) = substrate.airstrike_manager(owner) else {
+        return;
+    };
+    // A copy: the Retreat orders below go through `&mut self`, as do
+    // this list's writers (pointer expiry, a mission effect's clear), so
+    // the walk keeps the list the clear read.
+    let aircraft = m.aircraft.clone();
+    let target = m.target;
+    let empty = aircraft.iter().any(|&id| {
+        substrate
+            .entities
+            .get(id)
+            .and_then(|e| e.ammo())
+            .is_some_and(|a| a.current() == 0)
+    });
+    if empty {
+        for &id in &aircraft {
+            if let Some(ammo) = substrate.entities.get_mut(id).and_then(|e| e.ammo_mut()) {
+                ammo.empty();
+            }
+        }
+    }
+    for &id in aircraft.iter().take(101) {
+        let _ = mission_queue_exact(
+            &substrate.occupancy,
+            &mut substrate.entities,
+            interner,
+            houses,
+            map.resolved_terrain.as_ref(),
+            session.binary_frame(),
+            id,
+            MissionId::from_known(MissionType::Retreat),
+            0,
+            session.binary_frame(),
+            &crate::sim::mission::authority::LiveReadyInputProvider { rules },
+        );
+        let _ = crate::sim::mission::authority::leave_target_represented(
+            &substrate.entities,
+            &mut substrate.call_follow_ups,
+            &substrate.voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            id,
+            None,
+            rules,
+            false,
+        );
+        let _ = crate::sim::mission::authority::leave_destination_represented(
+            &substrate.entities,
+            &mut substrate.call_follow_ups,
+            &substrate.voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            id,
+            None,
+            rules,
+            false,
+        );
+    }
+    substrate.airstrike_manager_mut(owner).unwrap().active = false;
+    if let Some(target) = target.filter(|&id| {
+        substrate.entities.get(id).is_some_and(|e| {
+            e.category() == EntityCategory::Structure && e.seldom.airstrike.link == Some(owner)
+        })
+    }) {
+        // Native registry order equals manager construction order. Each
+        // owner creates its manager in its constructor, before Unlimbo.
+        let replacement = substrate
+            .entities
+            .iter_sorted()
+            .filter_map(|(id, e)| {
+                (id != owner
+                    && e.seldom
+                        .airstrike
+                        .manager
+                        .as_ref()
+                        .is_some_and(|m| m.target == Some(target)))
+                .then_some(id)
+            })
+            .next_back();
+        substrate
+            .entities
+            .get_mut(target)
+            .unwrap()
+            .seldom
+            .airstrike
+            .link = replacement;
+    }
+    substrate.airstrike_manager_mut(owner).unwrap().target = None;
 }
 
 /// The sound an airstrike plays as it starts (`abort` false) or is
@@ -523,94 +602,112 @@ impl Simulation {
             }
         }
     }
+}
 
-    /// Techno707B39 forwards only its owned manager, for either expiry control.
-    pub(crate) fn airstrike_pointer_expired(
-        &mut self,
-        owner: u64,
-        expired: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(m) = self.substrate.airstrike_manager(owner) else {
-            return;
-        };
-        if self
-            .substrate
-            .entities
-            .get(owner)
-            .and_then(GameEntity::airstrike_link)
-            != Some(owner)
+/// Techno707B39 forwards only its owned manager, for either expiry control.
+pub(crate) fn airstrike_pointer_expired(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    map: &WorldMap,
+    super_weapons: &SuperWeapons,
+    owner: u64,
+    expired: u64,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    let Some(m) = substrate.airstrike_manager(owner) else {
+        return;
+    };
+    if substrate
+        .entities
+        .get(owner)
+        .and_then(GameEntity::airstrike_link)
+        != Some(owner)
+    {
+        return;
+    }
+    if owner == expired {
+        // A copy: the walk below removes each aircraft from this list.
+        let aircraft = m.aircraft.clone();
+        if m.active
+            && let Some(first) = aircraft.first().copied()
+            && substrate
+                .entities
+                .get(owner)
+                .and_then(|e| houses.get(&e.owner()))
+                .is_some_and(|h| h.is_controlled_by_human(session.rule_policy()))
         {
-            return;
+            // IsHumanPlayer (`0x0041D5A5 CALL 0x0050B6F0`): in a campaign
+            // the human or `PlayerControl=` flag. In a multiplayer game it
+            // means this machine's local house; any human house passes
+            // here and the common sound boundary resolves that audience,
+            // so another human player's Boris does not play our abort voice.
+            let house = substrate.entities.get(owner).unwrap().owner();
+            let voice = airstrike_voice(&substrate.entities, interner, true, first, owner, rules);
+            airstrike_sound(
+                &substrate.entities,
+                interner,
+                session,
+                fog,
+                alliances,
+                &mut *sounds,
+                houses,
+                map.resolved_terrain.as_ref(),
+                super_weapons,
+                first,
+                voice,
+                Some([house, house]),
+                rules,
+                effects,
+            );
         }
-        if owner == expired {
-            // A copy: the walk below removes each aircraft from this list.
-            let aircraft = m.aircraft.clone();
-            if m.active
-                && let Some(first) = aircraft.first().copied()
-                && self
-                    .substrate
-                    .entities
-                    .get(owner)
-                    .and_then(|e| self.houses.get(&e.owner()))
-                    .is_some_and(|h| h.is_controlled_by_human(self.session.rule_policy()))
-            {
-                // IsHumanPlayer (`0x0041D5A5 CALL 0x0050B6F0`): in a campaign
-                // the human or `PlayerControl=` flag. In a multiplayer game it
-                // means this machine's local house; any human house passes
-                // here and the common sound boundary resolves that audience,
-                // so another human player's Boris does not play our abort voice.
-                let house = self.substrate.entities.get(owner).unwrap().owner();
-                let voice = airstrike_voice(
-                    &self.substrate.entities,
-                    &self.interner,
-                    true,
-                    first,
-                    owner,
-                    rules,
-                );
-                airstrike_sound(
-                    &self.substrate.entities,
-                    &self.interner,
-                    &self.session,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.sound_events,
-                    &self.houses,
-                    self.resolved_terrain.as_ref(),
-                    &self.super_weapons,
-                    first,
-                    voice,
-                    Some([house, house]),
-                    rules,
-                    effects,
-                );
-            }
-            self.airstrike_clear_target(owner, rules, effects);
-            for id in aircraft {
-                Self::airstrike_remove_aircraft(&self.session, &mut self.substrate, owner, id);
-            }
-        } else if self
-            .substrate
+        airstrike_clear_target(
+            substrate,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map,
+            owner,
+            rules,
+        );
+        for id in aircraft {
+            Simulation::airstrike_remove_aircraft(session, &mut *substrate, owner, id);
+        }
+    } else if substrate
+        .entities
+        .get(expired)
+        .and_then(GameEntity::airstrike_link)
+        == Some(owner)
+        && substrate
             .entities
             .get(expired)
-            .and_then(GameEntity::airstrike_link)
-            == Some(owner)
-            && self
-                .substrate
-                .entities
-                .get(expired)
-                .is_some_and(|e| e.category() != EntityCategory::Structure)
-        {
-            Self::airstrike_remove_aircraft(&self.session, &mut self.substrate, owner, expired);
-        } else if self.substrate.entities.get(expired).is_some_and(|e| {
-            e.category() == EntityCategory::Structure
-                && e.seldom.airstrike.link == Some(owner)
-                && (!e.is_object_alive() || e.health.current() < 1)
-        }) {
-            self.airstrike_clear_target(owner, rules, effects);
-        }
+            .is_some_and(|e| e.category() != EntityCategory::Structure)
+    {
+        Simulation::airstrike_remove_aircraft(session, &mut *substrate, owner, expired);
+    } else if substrate.entities.get(expired).is_some_and(|e| {
+        e.category() == EntityCategory::Structure
+            && e.seldom.airstrike.link == Some(owner)
+            && (!e.is_object_alive() || e.health.current() < 1)
+    }) {
+        airstrike_clear_target(
+            substrate,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map,
+            owner,
+            rules,
+        );
     }
 }
 
@@ -652,8 +749,8 @@ impl Simulation {
             &self.substrate.entities,
             &self.interner,
             &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
-            &self.shared_cell_dummy,
+            self.map.resolved_terrain.as_ref(),
+            &self.map.shared_cell_dummy,
             self.session.binary_frame(),
             owner,
             rules,

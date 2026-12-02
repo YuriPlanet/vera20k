@@ -557,21 +557,6 @@ impl EntryFacts {
     }
 }
 
-#[cfg(test)]
-impl EntryFacts {
-    /// Whether no ask has kept a fact since the last reset.
-    pub(crate) fn is_empty(&self) -> bool {
-        [
-            &self.cells_claimed,
-            &self.plain_kept,
-            &self.blockers_claimed,
-            &self.chains_kept,
-        ]
-        .iter()
-        .all(|kept| kept.0.iter().all(|word| word.load(Ordering::Relaxed) == 0))
-    }
-}
-
 #[cfg(all(test, tests_sim_world_c_o))]
 mod tests {
     use super::*;

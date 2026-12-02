@@ -303,6 +303,10 @@ impl App {
         frontend.skirmish_shell_state.choose_map_modal = None;
         frontend.skirmish_shell_state.validation_modal = None;
         frontend.skirmish_shell_state.game_options = None;
+        // The presets page is a sub-page of the same dialog: leaving it must not
+        // bring the page back with 遭遇戰.
+        frontend.skirmish_shell_state.random_map_setup_modal = None;
+        frontend.skirmish_shell_state.setups_browser = None;
         Self::blur_player_name(&mut frontend.shell_controller);
         frontend.skirmish_preview_texture = None;
     }
@@ -552,6 +556,13 @@ impl App {
             profile.skirmish_cheats = rules.skirmish_cheats;
             crate::app::persistence::options::persist_options_profile(platform, options_profile);
         }
+        // The pointer still reads as over the box's opener (its release may not
+        // have reached the page), so clear the help line directly rather than
+        // through the page's hover test.
+        frontend
+            .skirmish_shell_state
+            .statics
+            .hover("", Instant::now());
         platform.window.request_redraw();
     }
 
@@ -1767,7 +1778,7 @@ impl App {
         focused
     }
 
-    fn close_validation_modal_from_controller(frontend: &mut FrontendState) {
+    pub(super) fn close_validation_modal_from_controller(frontend: &mut FrontendState) {
         frontend.skirmish_shell_state.validation_modal = None;
         if frontend.shell_controller.top_id() == Some(VALIDATION_BOX) {
             frontend.shell_controller.pop();

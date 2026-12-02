@@ -306,11 +306,6 @@ impl FreshScenarioLoadContextDescriptor {
     }
 
     #[cfg(test)]
-    pub(crate) fn authored_pack_bodies_enabled(&self) -> bool {
-        self.materialization == FreshMapMaterialization::Authored && self.signed_new_ini_format > 1
-    }
-
-    #[cfg(test)]
     pub(crate) fn startup_provenance(&self) -> FreshStartupProvenance {
         self.startup_provenance
     }

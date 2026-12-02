@@ -168,7 +168,7 @@ fn idle_mission_replaces_what_an_arriving_unit_queues() {
 }
 
 /// A harvester's search heads for the module's cell, three cells east
-/// (`HarvestCell` is asked in the scan the search runs).
+/// (`HarvestCell` is asked right after the scan the search runs).
 #[test]
 #[ignore = "slow; CI runs it"]
 fn harvest_cell_sends_the_harvester_to_the_module_cell() {
@@ -250,7 +250,7 @@ fn claimed_forces_leave_the_idle_stance_to_the_unit() {
             &mut sim.substrate.entities,
             &sim.interner,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.ext_modules,
             sim.session.binary_frame(),
             &name,

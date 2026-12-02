@@ -178,8 +178,8 @@ impl OverlayMarkHost for BridgeMarkHost<'_, '_> {
 
     fn identity(&self, cell: Cell) -> i32 {
         cell_overlay(
-            self.publication.sim.resolved_terrain.as_ref(),
-            self.publication.sim.overlay_grid.as_ref(),
+            self.publication.sim.map.resolved_terrain.as_ref(),
+            self.publication.sim.map.overlay_grid.as_ref(),
             cell,
         )
         .overlay_id
@@ -201,10 +201,17 @@ impl OverlayMarkHost for BridgeMarkHost<'_, '_> {
         };
         let sim = &mut *self.publication.sim;
         let grid = sim
+            .map
             .overlay_grid
             .as_mut()
             .ok_or("missing live bridge overlay grid")?;
-        if !grid.write_mark_identity(sim.resolved_terrain.as_mut(), registry, x, y, overlay_id) {
+        if !grid.write_mark_identity(
+            sim.map.resolved_terrain.as_mut(),
+            registry,
+            x,
+            y,
+            overlay_id,
+        ) {
             return Err("live bridge Mark could not publish its real overlay".into());
         }
         self.publication.retain_real_write(cell);
@@ -217,7 +224,7 @@ impl OverlayMarkHost for BridgeMarkHost<'_, '_> {
     }
 
     fn scenario_init(&self) -> bool {
-        object_placement_scope_active(*self.publication.sim.object_placement_scope_depth)
+        object_placement_scope_active(self.publication.sim.object_placement_scope.depth())
     }
 
     fn next_scenario_raw(&mut self) -> u32 {
@@ -227,9 +234,9 @@ impl OverlayMarkHost for BridgeMarkHost<'_, '_> {
     fn passable(&mut self, cell: Cell, speed: SpeedType, ignore: bool) -> Result<bool, String> {
         Ok(crate::sim::overlay_mark_host::mark_cell_passable(
             &self.publication.sim.substrate.raw_cell_occupation,
-            self.publication.sim.zone_grid.as_ref(),
-            self.publication.sim.resolved_terrain.as_ref(),
-            self.publication.sim.overlay_grid.as_ref(),
+            self.publication.sim.map.zone_grid.as_ref(),
+            self.publication.sim.map.resolved_terrain.as_ref(),
+            self.publication.sim.map.overlay_grid.as_ref(),
             cell,
             speed,
             ignore,

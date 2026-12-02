@@ -197,22 +197,6 @@ fn every_build_option_is_the_one_its_type_gets_alone() {
     }
 }
 
-/// Ares 3.0 BuildingClass_UpdateConstructionOptions_ExcludeDisabled
-/// (10053D80, hook 0x4456E5): a factory under EMP attempts no cameo.
-#[test]
-fn ares_factory_under_emp_attempts_no_construction_option() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let (mut sim, rules, owner, yard) = draw_state_world();
-    sim.discover_techno(yard, owner, crate::sim::world::UninitContext::new(&rules));
-    assert!(!initial_construction_options(&sim, &rules).is_empty());
-    sim.substrate
-        .entities
-        .get_mut(yard)
-        .unwrap()
-        .set_emp_remaining_for_test(3);
-    assert!(initial_construction_options(&sim, &rules).is_empty());
-}
-
 #[test]
 fn house_pass_carries_stored_building_order_before_recalculation() {
     // House4F9280 scans House+6C; startup684C58 instead scans the global

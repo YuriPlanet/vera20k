@@ -512,7 +512,7 @@ fn mind_control_area(
     let general = &rules.general;
     let centre = sim.psychic_dominator.cell;
     let ground = crate::sim::projectile::cell_ground_coord(
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         centre.0 as u16,
         centre.1 as u16,
     );
@@ -532,10 +532,10 @@ fn mind_control_area(
         &mut sim.sound_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &mut sim.alpha_shapes,
         rules,
@@ -582,8 +582,8 @@ fn mind_control_area(
         // `MapClass::operator[]`'s cell; Find_Nearest_Object's alt argument 0
         // reads its ground list whatever the bridge flag.
         let Some((cell, _)) = super::cell_grid::selected_cell_list(
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
             x,
             y,
         ) else {
@@ -600,7 +600,7 @@ fn mind_control_area(
             if can_be_perma_mind_controlled(
                 &sim.substrate.entities,
                 &sim.interner,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 id,
                 rules,
@@ -615,7 +615,7 @@ fn mind_control_area(
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 CellObjectMember::Entity(id),
             ) {
                 Some(CellObjectMember::Entity(next)) => Some(next),
@@ -682,10 +682,6 @@ impl PsychicDominatorState {
 
     pub(crate) fn anim(&self) -> Option<AnimId> {
         self.anim
-    }
-
-    pub(crate) fn owner(&self) -> Option<InternedId> {
-        self.owner
     }
 }
 
@@ -803,7 +799,7 @@ fn ares_process(
         Status::Started => {
             let (rx, ry) = sim.psychic_dominator.cell;
             let ground = crate::sim::projectile::cell_ground_coord(
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 rx as u16,
                 ry as u16,
             );
@@ -831,10 +827,10 @@ fn ares_process(
                     &mut sim.sound_events,
                     &mut sim.projectiles,
                     &mut sim.waves,
-                    &mut sim.resolved_terrain,
-                    &sim.shared_cell_dummy,
-                    &mut sim.overlay_grid,
-                    &mut sim.smudge_grid,
+                    &mut sim.map.resolved_terrain,
+                    &sim.map.shared_cell_dummy,
+                    &mut sim.map.overlay_grid,
+                    &mut sim.map.smudge_grid,
                     &mut sim.dirty_cells,
                     &mut sim.alpha_shapes,
                     rules,
@@ -985,7 +981,7 @@ fn ares_fire(
     let owner = sim.psychic_dominator.owner;
     let centre = sim.psychic_dominator.cell;
     let ground = crate::sim::projectile::cell_ground_coord(
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         centre.0 as u16,
         centre.1 as u16,
     );
@@ -1027,10 +1023,10 @@ fn ares_fire(
             &mut sim.sound_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             rules,
@@ -1080,7 +1076,7 @@ fn ares_fire(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         range,
         (centre.0 as u16, centre.1 as u16),
     ) {
@@ -1104,7 +1100,7 @@ fn ares_fire(
         ) || object.balloon_hover
             || crate::sim::movement::air_movement::is_high_flying(
                 entity,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 Some((rules, &sim.interner)),
             )
             || entity.driver_killed()
@@ -1115,7 +1111,7 @@ fn ares_fire(
                 entity.owner(),
             ))
             || !super::protect::techno_affected(
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 entity,
                 targeting.affects_target(),
             )

@@ -63,7 +63,7 @@ fn inside(sim: &Simulation, actor: u64) -> bool {
         sim.playfield_bounds(),
         &sim.substrate.entities,
         actor,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     )
     .unwrap()
 }
@@ -181,7 +181,7 @@ fn reinforcement_scene(
 
 fn tick(sim: &mut Simulation, rules: &RuleSet, overlays: &OverlayTypeRegistry) {
     let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
-    let grid = path_grid_snapshot(&sim.path_grid);
+    let grid = path_grid_snapshot(&sim.map.path_grid);
     sim.advance_tick(&commands, Some(rules), grid.as_deref(), Some(overlays), 33);
 }
 

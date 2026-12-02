@@ -66,9 +66,8 @@ pub(crate) use control_groups::GroupPressAction;
 use control_groups::{GroupPress, handle_control_group_command, queue_control_group_assignment};
 #[cfg(all(test, tests_app_input_d_z))]
 use control_groups::{
-    TeamSelection, command_bar_team_press_action, control_group_action_for_input,
-    control_group_press_action, live_group_members, schedule_control_group_assignment,
-    team_selection, team_walk_members,
+    control_group_press_action, schedule_control_group_assignment, team_selection,
+    team_walk_members,
 };
 #[cfg(feature = "dev-overlays")]
 use dev_tools::handle_dev_hotkey_pressed;
@@ -98,8 +97,7 @@ use selection::{apply_selection_action_line_policy, apply_selection_mutation};
 #[cfg(all(test, tests_app_input_d_z))]
 use selection::{
     apply_selection_action_line_policy_at_frame, insert_selected_id_by_role, logic_selects,
-    reconcile_selection_order_for_sim, resolve_selection_mutation, selection_membership_committed,
-    selection_voice_recipients,
+    reconcile_selection_order_for_sim, resolve_selection_mutation, selection_voice_recipients,
 };
 pub(super) use sidebar::local_has_manageable_building;
 #[cfg(test)]
@@ -118,8 +116,6 @@ use unit_orders::{
     queue_deploy_undeploy_for_selected, queue_guard_for_selected, queue_scatter_for_selected,
     queue_stop_for_selected,
 };
-#[cfg(test)]
-pub(super) use {hotkey_dispatch::ready_tab_factory, sidebar::ready_cameo_factory};
 
 /// Handle mouse button press/release for selection and move commands.
 ///

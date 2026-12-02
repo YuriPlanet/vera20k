@@ -33,6 +33,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::mission::authority::mission_override_movement_blocker;
 use crate::sim::movement::cell_contact::uncloak_cell_contacts;
 use crate::sim::movement::foot_path::foot_path_zone_precheck;
 use crate::sim::movement::mech::mech_crush_ahead;
@@ -60,6 +61,7 @@ use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
+use crate::sim::world::WorldMap;
 use crate::sim::world::cell_overlay;
 use crate::sim::world::foot_can_enter;
 use crate::sim::world::gated::DebugTools;
@@ -97,12 +99,12 @@ impl Simulation {
             &mut self.sound_events,
             &self.team_script_vm,
             &self.houses,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            &self.shared_cell_dummy,
-            &mut self.overlay_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
             &self.ares_firestorm,
             &self.trigger_runtime,
             id,
@@ -155,6 +157,7 @@ impl Simulation {
         //queries, then75B687 looks up the retained packed candidate again.
         let mismatch = {
             let terrain = self
+                .map
                 .resolved_terrain
                 .as_ref()
                 .ok_or("Walk admission requires map cells")?;
@@ -172,7 +175,7 @@ impl Simulation {
                 .latch();
         }
         let (height, cell) = {
-            let cells = NativeCellQuery::canonical(self.resolved_terrain.as_ref().unwrap());
+            let cells = NativeCellQuery::canonical(self.map.resolved_terrain.as_ref().unwrap());
             let height = ground_pose::query_object_cell_height(&cells, physical, on_bridge);
             (height, cells.lookup(packed))
         };
@@ -190,8 +193,8 @@ impl Simulation {
             &self.house_alliances,
             &self.team_script_vm,
             &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             id,
             cell,
@@ -242,9 +245,9 @@ impl Simulation {
                 .and_then(|a| self.interner.object_type(a.type_ref(), rules))
                 .is_some_and(|ty| ty.crusher)
             && cell_overlay(
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
-                walk_lookup_cell(self.resolved_terrain.as_ref(), packed)?,
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
+                walk_lookup_cell(self.map.resolved_terrain.as_ref(), packed)?,
             )
             .overlay_id
                 == Some(0);
@@ -255,10 +258,10 @@ impl Simulation {
                 &mut self.substrate,
                 &self.interner,
                 &mut self.scenario_rng,
-                &self.path_grid,
-                &self.resolved_terrain,
-                &self.shared_cell_dummy,
-                self.overlay_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
                 id,
                 Some(candidate),
                 rules,
@@ -269,8 +272,8 @@ impl Simulation {
                 mech_crush_ahead(
                     &mut self.substrate.entities,
                     &self.interner,
-                    &self.resolved_terrain,
-                    self.overlay_grid.as_ref(),
+                    &self.map.resolved_terrain,
+                    self.map.overlay_grid.as_ref(),
                     id,
                     rules,
                 );
@@ -297,7 +300,7 @@ impl Simulation {
             1 => {
                 //75BB9D..75BBAE runs every ground resident's+FC before
                 //testing the once-only recursive retry flag.
-                let native = walk_lookup_cell(self.resolved_terrain.as_ref(), packed)?;
+                let native = walk_lookup_cell(self.map.resolved_terrain.as_ref(), packed)?;
                 uncloak_cell_contacts(
                     self.playfield_bounds(),
                     self.playfield_size_height(),
@@ -305,7 +308,7 @@ impl Simulation {
                     &self.interner,
                     &self.terrain_objects,
                     &mut self.sound_events,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     self.session.binary_frame(),
                     native,
                     rules,
@@ -324,7 +327,7 @@ impl Simulation {
                     &self.interner,
                     &self.house_alliances,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     self.session.binary_frame(),
                     (packed.0 as u16, packed.1 as u16),
                     id,
@@ -341,8 +344,9 @@ impl Simulation {
             }
             4 | 5 => {
                 //75BA46..75BA6C resolves the blocker BEFORE retry admission.
-                let native = walk_lookup_cell(self.resolved_terrain.as_ref(), packed)?;
+                let native = walk_lookup_cell(self.map.resolved_terrain.as_ref(), packed)?;
                 let at = self
+                    .map
                     .resolved_terrain
                     .as_ref()
                     .unwrap()
@@ -357,7 +361,24 @@ impl Simulation {
                 if request.allows_retry() {
                     return Self::walk_retry_admission(&self.session, &mut self.substrate, request);
                 }
-                self.walk_override_blocker(id, packed, blocker, rules, registry, frame_effects)?;
+                let overridden = walk_override_blocker(
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.house_alliances,
+                    &self.houses,
+                    &self.map,
+                    id,
+                    packed,
+                    blocker,
+                    rules,
+                    registry,
+                );
+                self.apply_call_follow_ups(rules, frame_effects);
+                overridden?;
                 //75BB59..75BB90: clear path, speed0, WalkStop. NavCom is
                 //changed only by an admitted Override, not this Stop itself.
                 self.substrate.clear_walk_admission_path(id)?;
@@ -383,11 +404,11 @@ impl Simulation {
                     &mut self.sound_events,
                     &self.team_script_vm,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
                     &self.ares_firestorm,
                     &self.trigger_runtime,
                     id,
@@ -407,7 +428,7 @@ impl Simulation {
             6 => {
                 //75B6B8..75B6C7 retains this Cell pointer across the stop
                 //band's current-cell query, including the shared Dummy alias.
-                let cell = walk_lookup_cell(self.resolved_terrain.as_ref(), packed)?;
+                let cell = walk_lookup_cell(self.map.resolved_terrain.as_ref(), packed)?;
                 if request.allows_retry() {
                     return Self::walk_retry_admission(&self.session, &mut self.substrate, request);
                 }
@@ -427,11 +448,11 @@ impl Simulation {
                     &mut self.sound_events,
                     &self.team_script_vm,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
                     &self.ares_firestorm,
                     &self.ares_tunnels,
                     &self.trigger_runtime,
@@ -546,8 +567,8 @@ impl Simulation {
         // heads for the Foot's own cell.
         if Self::defer_path_search(
             &mut self.path_batch,
-            &self.resolved_terrain,
-            &self.overlay_grid,
+            &self.map.resolved_terrain,
+            &self.map.overlay_grid,
             &self.substrate.entities,
             id,
             super::path_batch::WaitingRequest::Code2Ladder { urgency },
@@ -583,8 +604,8 @@ impl Simulation {
                 &self.interner,
                 &self.session,
                 &self.team_script_vm,
-                self.zone_grid.as_ref(),
-                self.resolved_terrain.as_ref(),
+                self.map.zone_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 id,
                 destination,
                 rules,
@@ -598,8 +619,8 @@ impl Simulation {
                     &self.session,
                     &self.house_alliances,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
                     id,
                     rules,
                 )?;
@@ -621,11 +642,11 @@ impl Simulation {
                     &mut self.sound_events,
                     &self.team_script_vm,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
                     &self.ares_firestorm,
                     &self.ares_tunnels,
                     &self.trigger_runtime,
@@ -792,83 +813,90 @@ fn walk_scatter_or_stop(
     Ok(())
 }
 
-impl Simulation {
-    fn walk_override_blocker(
-        &mut self,
-        id: u64,
-        cell: (i16, i16),
-        blocker: Option<BlockingObject>,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
-        let target = match blocker {
-            Some(BlockingObject::Entity(blocker)) => {
-                let actor = self
-                    .substrate
-                    .entities
-                    .get(id)
-                    .ok_or("retired Walk override owner")?;
-                let other = self
-                    .substrate
-                    .entities
-                    .get(blocker)
-                    .ok_or("retired Walk blocker")?;
-                if self
-                    .house_alliances
-                    .is_allied(&self.interner, actor.owner(), other.owner())
-                {
-                    return Ok(());
-                }
-                Some(TargetKind::Entity(blocker))
-            }
-            // 75BACE..75BAEB asks Is_Ally (0x004F9A90) for the tree too. A
-            // TerrainClass has no house (vt+0x3C is 0x004104A0, which returns
-            // NULL), so native orders Attack on it.
-            Some(BlockingObject::Terrain(blocker)) => Some(TargetKind::Entity(blocker)),
-            None => {
-                //75BAF3..75BB49: three lookups of the Cell, for its +0x44,
-                //its OverlayType's +0x2A8 and the Attack target.
-                let first = walk_lookup_cell(self.resolved_terrain.as_ref(), cell)?;
-                if cell_overlay(
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
-                    first,
-                )
-                .overlay_id
-                .is_none()
-                {
-                    return Ok(());
-                }
-                let second = walk_lookup_cell(self.resolved_terrain.as_ref(), cell)?;
-                let wall = cell_overlay(
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
-                    second,
-                )
-                .overlay_id
-                .and_then(|overlay| registry.and_then(|registry| registry.flags(overlay)))
-                .is_some_and(|flags| flags.wall);
-                if !wall {
-                    return Ok(());
-                }
-                let target_cell = walk_lookup_cell(self.resolved_terrain.as_ref(), cell)?;
-                let terrain = self.resolved_terrain.as_ref().unwrap();
-                let at = terrain.native_cell_coord(target_cell);
-                Some(TargetKind::Cell(at.0 as u16, at.1 as u16))
-            }
-        };
-        if let Some(target) = target {
-            #[cfg(test)]
-            if super::fresh_oracle_seam::substitute(
-                super::fresh_oracle_seam::FreshCallRecord::Override { target },
-            ) {
+fn walk_override_blocker(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    id: u64,
+    cell: (i16, i16),
+    blocker: Option<BlockingObject>,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> Result<(), String> {
+    let target = match blocker {
+        Some(BlockingObject::Entity(blocker)) => {
+            let actor = entities.get(id).ok_or("retired Walk override owner")?;
+            let other = entities.get(blocker).ok_or("retired Walk blocker")?;
+            if alliances.is_allied(interner, actor.owner(), other.owner()) {
                 return Ok(());
             }
-            self.mission_override_movement_blocker(id, target, rules, frame_effects);
+            Some(TargetKind::Entity(blocker))
         }
-        Ok(())
+        // 75BACE..75BAEB asks Is_Ally (0x004F9A90) for the tree too. A
+        // TerrainClass has no house (vt+0x3C is 0x004104A0, which returns
+        // NULL), so native orders Attack on it.
+        Some(BlockingObject::Terrain(blocker)) => Some(TargetKind::Entity(blocker)),
+        None => {
+            //75BAF3..75BB49: three lookups of the Cell, for its +0x44,
+            //its OverlayType's +0x2A8 and the Attack target.
+            let first = walk_lookup_cell(map.resolved_terrain.as_ref(), cell)?;
+            if cell_overlay(
+                map.resolved_terrain.as_ref(),
+                map.overlay_grid.as_ref(),
+                first,
+            )
+            .overlay_id
+            .is_none()
+            {
+                return Ok(());
+            }
+            let second = walk_lookup_cell(map.resolved_terrain.as_ref(), cell)?;
+            let wall = cell_overlay(
+                map.resolved_terrain.as_ref(),
+                map.overlay_grid.as_ref(),
+                second,
+            )
+            .overlay_id
+            .and_then(|overlay| registry.and_then(|registry| registry.flags(overlay)))
+            .is_some_and(|flags| flags.wall);
+            if !wall {
+                return Ok(());
+            }
+            let target_cell = walk_lookup_cell(map.resolved_terrain.as_ref(), cell)?;
+            let terrain = map.resolved_terrain.as_ref().unwrap();
+            let at = terrain.native_cell_coord(target_cell);
+            Some(TargetKind::Cell(at.0 as u16, at.1 as u16))
+        }
+    };
+    if let Some(target) = target {
+        #[cfg(test)]
+        if super::fresh_oracle_seam::substitute(
+            super::fresh_oracle_seam::FreshCallRecord::Override { target },
+        ) {
+            return Ok(());
+        }
+        mission_override_movement_blocker(
+            entities,
+            call_follow_ups,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map,
+            id,
+            target,
+            rules,
+        );
     }
+    Ok(())
 }
 
 /// Foot4DC030 (Infantry521DD0 prefix, Unit+4F4): Hunt alone clears

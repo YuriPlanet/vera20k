@@ -15,7 +15,7 @@
 
 # VERA20K
 
-VERA20K는 Red Alert 2: Yuri's Revenge를 위한 새로운 엔진입니다. 원작과 동일한 유닛, 맵, 화면으로 원작처럼 플레이할 수 있으며 Windows, macOS, Linux에서 실행됩니다. 하나의 맵에서 최대 20,000개의 유닛이 등장하는 전투를 지원합니다. 오프라인 스커미시에서는 최대 120개의 플레이어 슬롯을, LAN 및 온라인 대전에서는 최대 30개를 지원합니다.
+VERA20K는 레드얼럿 2: 유리의 복수(Red Alert 2: Yuri's Revenge)를 위한 새로운 엔진입니다. 원작의 유닛, 맵, 그래픽을 그대로 사용해 원작처럼 플레이할 수 있으며 Windows, macOS, Linux에서 실행됩니다. 하나의 맵에서 최대 20,000개의 유닛이 등장하는 전투를 지원합니다. 오프라인 스커미시에서는 최대 120개의 플레이어 슬롯을, LAN 및 온라인 대전에서는 최대 30개를 지원합니다.
 
 VERA20K는 게이머가 만들고 게이머를 위해 만드는 프로젝트이며, 나아갈 방향을 최종적으로 결정하는 것도 게이머입니다.
 
@@ -23,7 +23,7 @@ VERA20K는 게이머가 만들고 게이머를 위해 만드는 프로젝트이�
 
 ## 다운로드 및 플레이
 
-1. Steam 또는 EA 앱에서 Red Alert 2: Yuri's Revenge를 설치합니다.
+1. Steam 또는 EA 앱에서 레드얼럿 2: 유리의 복수를 설치합니다.
 2. [릴리스 페이지](https://github.com/YuriPlanet/vera20k/releases)에서 사용하는 운영체제에 맞는 VERA20K를 다운로드합니다.
 3. 다운로드한 파일을 실행합니다. 게임을 자동으로 찾아 VERA20K를 전용 폴더에 설치합니다.
 
@@ -33,13 +33,13 @@ Nintendo Switch를 사용 중이라면 chumenzuoguai가 만든 비공식 [홈브
 
 ## 현재 상태
 
-스커미시, LAN, 온라인 대전이 모두 동작하며, VERA20K에는 원작에 없던 진형 명령, 지형 변형, Red Alert 2 모드 같은 기능이 이미 포함되어 있습니다. MOD와 맵은 [Wasm 모듈](docs/wasm-modules/guide.md)을 통해 자체 코드를 추가할 수도 있습니다. 캠페인은 아직 완성되지 않았습니다. 앞으로 캠페인을 완성하고, 오래된 PC에서도 대규모 전투가 원활하게 실행되도록 개선하며, 새로운 게임 모드와 기능을 추가할 계획입니다. 버그 수정, 랜덤 맵 생성기 개선, 특히 멀티플레이를 위한 UI 개선에도 힘쓰고 있습니다.
+스커미시, LAN, 온라인 대전이 모두 동작하며, VERA20K에는 원작에 없던 대형 명령, 지형 변형, 레드얼럿 2 모드 같은 기능이 이미 포함되어 있습니다. 모드와 맵은 [Wasm 모듈](docs/wasm-modules/guide.md)을 통해 자체 코드를 추가할 수도 있습니다. 캠페인은 아직 완성되지 않았습니다. 앞으로 캠페인을 완성하고, 오래된 PC에서도 대규모 전투가 원활하게 실행되도록 개선하며, 새로운 게임 모드와 기능을 추가할 계획입니다. 버그 수정, 랜덤 맵 생성기 개선, 특히 멀티플레이를 위한 UI 개선도 계획하고 있습니다.
 
 ## 기여하기
 
-**환영하는 PR** — 리팩터링, 성능 개선, 경로 탐색, UI/UX, 랜덤 맵 생성기.
+**환영하는 기여 분야** — 리팩터링, 성능 개선, 경로 탐색, UI/UX, 랜덤 맵 생성기.
 
-기여자는 엔진의 특정 영역을 담당하며, VERA20K를 발전시키는 변경을 폭넓은 재량으로 수행할 수 있습니다.
+기여자는 엔진의 특정 영역을 맡을 수 있으며, VERA20K를 발전시키기 위해 폭넓은 재량으로 변경할 수 있습니다.
 
 메인테이너가 리뷰, 통합, 병합을 도와드립니다. 기여에 대한 공로는 모두 본인에게 귀속됩니다.
 
@@ -76,7 +76,7 @@ cp config.toml.example config.toml
 cargo run --release --bin vera20k
 ```
 
-이제 게임이 실행될 것입니다. 개발과 테스트를 즐겨보세요!
+이제 게임이 시작됩니다. 개발과 테스트를 즐겨보세요!
 
 ## 작업 방식
 
@@ -84,19 +84,19 @@ cargo run --release --bin vera20k
 
 ## 사용자 지정
 
-나만의 MOD, 맵, 음악 등을 추가할 수 있습니다. 이 파일들은 VERA20K 폴더에 넣습니다. Windows에서는 설치 폴더, macOS에서는 `~/Library/Application Support/VERA20k`, Linux에서는 `~/.local/share/VERA20k`입니다.
+나만의 모드, 맵, 음악 등을 추가할 수 있습니다. 이 파일들은 VERA20K 폴더에 넣습니다. Windows에서는 설치 폴더, macOS에서는 `~/Library/Application Support/VERA20k`, Linux에서는 `~/.local/share/VERA20k`입니다.
 
-VERA20K는 기본적으로 Yuri's Revenge 원작의 규칙을 사용합니다. **옵션(Options)**에서 사운드, 그래픽, 조작 설정을 변경하거나 VERA 고유 기능을 켤 수 있습니다. 게임은 설정을 `VERA.INI`에 저장하며, VERA 관련 항목은 `[VERA]` 섹션에 모여 있습니다.
+VERA20K는 기본적으로 유리의 복수 원작의 규칙을 사용합니다. **옵션**에서 사운드, 그래픽, 조작 설정을 변경하거나 VERA 고유 기능을 켤 수 있습니다. 게임은 설정을 `VERA.INI`에 저장하며, VERA 관련 항목은 `[VERA]` 섹션에 모여 있습니다.
 
-- **MOD:** **Options → Mods**에서 **Add Mod**로 다운로드한 MOD를 설치하고, **New Mod**로 직접 MOD를 만들 수 있습니다. 각 MOD는 `Mods` 안에 자체 폴더를 갖습니다.
+- **모드:** **옵션 → 모드**에서 **모드 추가**로 다운로드한 모드를 설치하고, **새 모드**로 직접 모드를 만들 수 있습니다. 각 모드는 `Mods` 폴더 안에 별도의 폴더를 갖습니다.
 - **맵:** `.map`, `.mpr`, `.yrm` 파일을 `Maps`에 넣으면 스커미시에서 플레이할 수 있습니다. 온라인에서 다운로드한 맵도 여기에 저장됩니다.
 - **음악:** WAV 또는 AUD 파일을 `musics`에 넣고, 같은 폴더에 `[Music]` 아래 `enable=yes`를 적은 `music.ini`를 추가합니다. 그러면 게임 음악과 함께 대전 중에 곡이 재생되며, `ExclusiveMode=yes`로 설정하면 내 곡만 재생됩니다.
-- **HD 아트:** [HD 아트 팩](docs/hd-art.md)은 MOD와 같은 방식으로 설치하고 선택합니다. 그다음 **Options**에서 **HD art**를 켭니다.
+- **HD 그래픽:** [HD 그래픽 팩](docs/hd-art.md)은 모드와 같은 방식으로 설치하고 선택합니다. 그다음 **옵션**에서 **HD 그래픽**을 켭니다.
 - **언어:** `vera20k.<language>.ini` 파일로 언어를 추가하거나 게임 문구를 변경할 수 있습니다. [번역 안내](src/i18n/README.md)를 참고하세요.
 
-로비 설정, MOD, 맵에 따라 대전 규칙이 달라질 수 있습니다. MOD와 맵은 자체 INI 파일로 VERA20K가 지원하는 [Ares](docs/ares.md), [Phobos](docs/phobos.md), [Kratos](docs/kratos.md) 기능을 활성화할 수 있습니다. MOD에 `ares.mix`를 포함해도 Ares가 활성화됩니다. 일부 Phobos 기능은 여전히 `--features phobos` 옵션으로 빌드해야 합니다.
+로비 설정, 모드, 맵에 따라 대전 규칙이 달라질 수 있습니다. 모드와 맵은 자체 INI 파일로 VERA20K가 지원하는 [Ares](docs/ares.md), [Phobos](docs/phobos.md), [Kratos](docs/kratos.md) 기능을 활성화할 수 있습니다. 모드에 `ares.mix`를 포함해도 Ares가 활성화됩니다. 일부 Phobos 기능은 아직 이식되지 않아 게임에 포함되어 있지 않습니다.
 
-MOD를 만들려면 [MOD 제작 가이드](docs/modding.md)부터 시작하세요.
+모드를 만들려면 [모드 제작 가이드](docs/modding.md)부터 시작하세요.
 
 ## 후원
 
@@ -104,7 +104,7 @@ MOD를 만들려면 [MOD 제작 가이드](docs/modding.md)부터 시작하세�
 
 받은 후원금은 모두 [TIBTRE 기여 원장](https://github.com/YuriPlanet/tibtre-ledger)에 따라 기여자에게 분배됩니다.
 
-기여자에게 지급되는 수단:
+기여자 후원금 지급 방법:
 
 <p><img src="https://img.shields.io/badge/PayPal-003087?style=flat&amp;logo=paypal&amp;logoColor=white" alt="PayPal" height="23"> <img src="https://img.shields.io/badge/China_UnionPay-E21836?style=flat&amp;logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9Ii02IC02IDI2OCAxNzIiPjxwYXRoIGQ9Ik01MC4wNDE2MzEsMC4wMDA2Njc1NjMzMDUgTDExMy44MjAyMTEsMC4wMDA2Njc1NjMzMDUgQzEyMi43MjMxMjcsMC4wMDA2Njc1NjMzMDUgMTI4LjI2MDQzOCw3LjI1NzMxMzQ1IDEyNi4xODM1NTgsMTYuMTg5NzY1NyBMOTYuNDkwMDcxNSwxNDMuNjc1NDE2IEM5NC4zOTQ1MzY1LDE1Mi41NzY3NzcgODUuNDgwNzM5LDE1OS44Mzk2NDEgNzYuNTcxNjA1LDE1OS44Mzk2NDEgTDEyLjc5OTI0MzMsMTU5LjgzOTY0MSBDMy45MDg3NjQsMTU5LjgzOTY0MSAtMS42NDA5ODQ0NCwxNTIuNTc2Nzc3IDAuNDM1ODk2MjA4LDE0My42NzU0MTYgTDMwLjE0MTgxODYsMTYuMTg5NzY1NyBDMzIuMjE4Njk5Myw3LjI1NzMxMzQ1IDQxLjEyNzgzMzMsMC4wMDA2Njc1NjMzMDUgNTAuMDQxNjMxLDAuMDAwNjY3NTYzMzA1IiBmaWxsPSIjRTIxODM2IiBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iOCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjxwYXRoIGQ9Ik0xMDguNTEzMjgzLDAuMDAwNjY3NTYzMzA1IEwxODEuODU3MDE4LDAuMDAwNjY3NTYzMzA1IEMxOTAuNzU4Mzc4LDAuMDAwNjY3NTYzMzA1IDE4Ni43NDQ1MjcsNy4yNTczMTM0NSAxODQuNjUwNTQ2LDE2LjE4OTc2NTcgTDE1NC45NjE3MjQsMTQzLjY3NTQxNiBDMTUyLjg3ODYyNSwxNTIuNTc2Nzc3IDE1My41Mjg0MjcsMTU5LjgzOTY0MSAxNDQuNjA4NDExLDE1OS44Mzk2NDEgTDcxLjI2NDY3NzUsMTU5LjgzOTY0MSBDNjIuMzQ0NjYxNSwxNTkuODM5NjQxIDU2LjgyNDQ0OTUsMTUyLjU3Njc3NyA1OC45MTk5ODUsMTQzLjY3NTQxNiBMODguNjA3MjUyNSwxNi4xODk3NjU3IEM5MC43MTUyMjQsNy4yNTczMTM0NSA5OS42MDU3MDM1LDAuMDAwNjY3NTYzMzA1IDEwOC41MTMyODMsMC4wMDA2Njc1NjMzMDUiIGZpbGw9IiMwMDQ0N0MiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSI4IiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8%2BPHBhdGggZD0iTTE3OC45NDc4MywwLjAwMDY2NzU2MzMwNSBMMjQyLjcyNjQwOSwwLjAwMDY2NzU2MzMwNSBDMjUxLjY0MTc2MiwwLjAwMDY2NzU2MzMwNSAyNTcuMTc5MDc0LDcuMjU3MzEzNDUgMjU1LjA4NTA5MywxNi4xODk3NjU3IEwyMjUuMzk2MjcxLDE0My42NzU0MTYgQzIyMy4zMDA3MzYsMTUyLjU3Njc3NyAyMTQuMzgwNzE5LDE1OS44Mzk2NDEgMjA1LjQ2NjkyMiwxNTkuODM5NjQxIEwxNDEuNzE3ODc5LDE1OS44Mzk2NDEgQzEzMi43OTc4NjMsMTU5LjgzOTY0MSAxMjcuMjY1MjE1LDE1Mi41NzY3NzcgMTI5LjM1NDUzMiwxNDMuNjc1NDE2IEwxNTkuMDQ4MDE3LDE2LjE4OTc2NTcgQzE2MS4xMjQ4OTksNy4yNTczMTM0NSAxNzAuMDI3ODE0LDAuMDAwNjY3NTYzMzA1IDE3OC45NDc4MywwLjAwMDY2NzU2MzMwNSIgZmlsbD0iIzAwN0I4NCIgc3Ryb2tlPSIjZmZmIiBzdHJva2Utd2lkdGg9IjgiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48L3N2Zz4%3D" alt="China UnionPay" height="23"> <img src="https://img.shields.io/badge/Alipay-1677FF?style=flat&amp;logo=alipay&amp;logoColor=white" alt="Alipay" height="23"> <img src="https://img.shields.io/badge/Vipps-FF5B24?style=flat&amp;logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjQzLjUgMjEuNSAyNyAyNyI%2BPHBhdGggZD0iTTU3LjMsNDAuNmMzLjcsMCw1LjgtMS44LDcuOC00LjRjMS4xLTEuNCwyLjUtMS43LDMuNS0wLjlzMS4xLDIuMywwLDMuN2MtMi45LDMuOC02LjYsNi4xLTExLjMsNi4xIGMtNS4xLDAtOS42LTIuOC0xMi43LTcuN2MtMC45LTEuMy0wLjctMi43LDAuMy0zLjRzMi41LTAuNCwzLjQsMUM1MC41LDM4LjMsNTMuNSw0MC42LDU3LjMsNDAuNnogTTY0LjIsMjguM2MwLDEuOC0xLjQsMy0zLDMgcy0zLTEuMi0zLTNzMS40LTMsMy0zQzYyLjgsMjUuMyw2NC4yLDI2LjYsNjQuMiwyOC4zeiIgZmlsbD0iI2ZmZiIvPjwvc3ZnPg%3D%3D" alt="Vipps" height="23"> <img src="https://img.shields.io/badge/SEPA-2D4B9A?style=flat&amp;logo=sepa&amp;logoColor=white" alt="SEPA" height="23"> <img src="https://img.shields.io/badge/Bitcoin-F7931A?style=flat&amp;logo=bitcoin&amp;logoColor=white" alt="Bitcoin" height="23"></p>
 
@@ -128,28 +128,28 @@ MOD를 만들려면 [MOD 제작 가이드](docs/modding.md)부터 시작하세�
 <p>
   <a href="https://github.com/996666925/ra2-map-editor"><img src="https://ra2.diy/favicon.svg" width="64" height="64" align="left" alt="YR Map Editor"></a>
   <a href="https://github.com/996666925/ra2-map-editor">YR Map Editor</a><br>
-  Yuri's Revenge 맵을 만들고 VERA20K에서 플레이테스트하세요.<br clear="all">
+  유리의 복수 맵을 만들고 VERA20K에서 플레이테스트하세요.<br clear="all">
 </p>
 
 <p>
   <a href="https://play.thaira2.com/fa2/"><img src="https://play.thaira2.com/fa2/assets/fa2/logo.png" width="64" height="64" align="left" alt="RA2:YR web map editor"></a>
   THAI RA2 LOVERS의 <a href="https://play.thaira2.com/fa2/">RA2:YR 웹 맵 편집기</a><br>
-  브라우저에서 자체 게임 파일로 Yuri's Revenge 맵을 만드세요.<br clear="all">
+  브라우저에서 보유한 게임 파일로 유리의 복수 맵을 만드세요.<br clear="all">
 </p>
 
 <p>
   <a href="https://github.com/handama/FA2sp/releases"><img src="https://avatars.githubusercontent.com/u/55939089?s=128" width="64" height="64" align="left" alt="handama"></a>
   handama의 <a href="https://github.com/handama/FA2sp/releases">FA2sp HDM Edition</a><br>
-  Windows에서 Yuri's Revenge 맵을 만들 수 있으며, 다양한 추가 도구와 수정 사항이 포함되어 있습니다.<br clear="all">
+  Windows에서 유리의 복수 맵을 만들 수 있으며, 다양한 추가 도구와 수정 사항이 포함되어 있습니다.<br clear="all">
 </p>
 
 ## 감사의 글 및 법적 사항
 
-OpenRA, XCC Mixer, ModEnc wiki, Project Perfect Mod, EA가 GPL로 공개한 Command & Conquer 및 Red Alert 소스 코드, World-Altering Editor, Final Alert, YRpp, Ares, Phobos 및 많은 분들께 감사드립니다.
+OpenRA, XCC Mixer, ModEnc 위키, Project Perfect Mod, EA가 GPL로 공개한 Command & Conquer 및 Red Alert 소스 코드, World-Altering Editor, Final Alert, YRpp, Ares, Phobos를 비롯한 많은 프로젝트와 분들께 감사드립니다.
 
 저작권 © 2026 Halvor Nikolai Rusten 및 VERA20K 기여자.
-[추가 약관](LEGAL.md#additional-terms)이 포함된 [GPLv3](LICENSE-GPL)으로 라이선스됩니다.
-플레이어는 직접 Yuri's Revenge 게임 파일을 준비해야 합니다. Command & Conquer 및 Red Alert는 Electronic Arts Inc.의 상표이며, 스크린샷과 앱 아이콘(Red Alert 2의 붉은 별)에는 Electronic Arts가 소유한 게임 아트가 포함되어 있습니다. VERA20K는 Electronic Arts와 제휴 관계가 아니며 그 승인을 받은 것도 아닙니다.
+[추가 약관](LEGAL.md#additional-terms)이 포함된 [GPLv3](LICENSE-GPL) 라이선스에 따라 배포됩니다.
+플레이어는 직접 유리의 복수 게임 파일을 준비해야 합니다. Command & Conquer 및 Red Alert는 Electronic Arts Inc.의 상표이며, 스크린샷과 앱 아이콘(Red Alert 2의 붉은 별)에는 Electronic Arts가 소유한 게임 아트가 포함되어 있습니다. VERA20K는 Electronic Arts와 제휴 관계가 아니며 그 승인을 받은 것도 아닙니다.
 
 본 제품에는 [Ares 기여자](LICENSES/Ares.txt)가 개발한 소프트웨어가 포함되어 있습니다.
 
@@ -161,14 +161,14 @@ OpenRA, XCC Mixer, ModEnc wiki, Project Perfect Mod, EA가 GPL로 공개한 Comm
 
 ## 문서
 
-- [WebAssembly 미리보기](docs/wasm.md): 브라우저에서 실행되는, 선택적으로 켤 수 있는 싱글플레이 빌드.
-- [MOD 제작 가이드](docs/modding.md): MOD로 할 수 있는 일과 없는 일, 그리고 VERA20K가 원작과 어떻게 다른지.
+- [WebAssembly 미리보기](docs/wasm.md): 브라우저에서 실행되는 싱글플레이 빌드(선택 사항).
+- [모드 제작 가이드](docs/modding.md): 모드로 할 수 있는 일과 없는 일, 그리고 VERA20K가 원작과 어떻게 다른지.
 - [INI 프로필](docs/ini-roots.md): 규칙, 아트, AI 파일 선택.
 - [Ares](docs/ares.md), [Phobos](docs/phobos.md), [Kratos](docs/kratos.md), [NPatch](docs/npatch.md), [VeraX](docs/verax.md): 확장 기능 지원 범위와 제한 사항.
 - [엔진 개요](docs/index.md): 코드 구조와 엔진의 구성 방식.
-- [개발자 도구](tools/README.md): 빌드, 테스트, 애셋 조사.
+- [개발자 도구](tools/README.md): 빌드, 테스트, 게임 리소스 분석.
 - [맵 테스트](tools/map_observation.md): 스크립트 시나리오, 스크린샷, 대전 관찰.
-- [네이티브 비교](tools/native_oracle.md): 원작 게임과의 동작 비교.
+- [원작 엔진과의 비교](tools/native_oracle.md): 원작 게임과의 동작 비교.
 - [Ghidra 워크플로](docs/ghidra-workflow.md): 원작 엔진 분석.
 
-이 문서는 [README.md](README.md)를 번역한 것입니다. 영문판과 최신 상태를 유지해 주세요.
+이 문서는 [README.md](README.md)를 번역한 것입니다. 영문판에 맞춰 최신 상태로 유지해 주세요.

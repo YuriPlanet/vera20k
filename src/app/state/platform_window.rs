@@ -60,6 +60,36 @@ impl PlatformWindow {
         self.winit().is_some_and(|window| window.has_focus())
     }
 
+    /// X11's input focus stays on the window during a global shortcut's
+    /// keyboard grab, even though winit reports `Focused(false)`.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn has_x11_input_focus(&self) -> bool {
+        use raw_window_handle::{
+            HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle,
+        };
+
+        let Some(window) = self.winit() else {
+            return false;
+        };
+        let (Ok(display), Ok(handle)) = (window.display_handle(), window.window_handle()) else {
+            return false;
+        };
+        let (RawDisplayHandle::Xlib(display), RawWindowHandle::Xlib(handle)) =
+            (display.as_raw(), handle.as_raw())
+        else {
+            return false;
+        };
+        let (Some(display), Ok(xlib)) = (display.display, x11_dl::xlib::Xlib::open()) else {
+            return false;
+        };
+        let (mut focused, mut revert_to) = (0, 0);
+        // SAFETY: winit's borrowed display handle is live, and Xlib writes
+        // the focus window and revert policy to the two stack slots.
+        let ok =
+            unsafe { (xlib.XGetInputFocus)(display.as_ptr().cast(), &mut focused, &mut revert_to) };
+        ok != 0 && focused == handle.window
+    }
+
     pub(crate) fn scale_factor(&self) -> f64 {
         self.winit().map_or(1.0, |window| window.scale_factor())
     }

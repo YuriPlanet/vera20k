@@ -201,7 +201,7 @@ fn supplied_fixture(row: &Value) -> (Simulation, RuleSet, u64) {
     });
     let current = terrain.native_cell_identity((10, 10));
     terrain.write_native_cell_flags(current, input["cell_flags"].as_u64().unwrap() as u32);
-    *sim.resolved_terrain = Some(terrain);
+    *sim.map.resolved_terrain = Some(terrain);
     if input["site"].is_object() {
         // Supplied retained site words; no detonation/activation producer is
         // certified by this component fixture. Its owner maintains membership.

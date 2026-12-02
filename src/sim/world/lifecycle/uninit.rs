@@ -14,21 +14,34 @@ use super::{LifecycleOutput, UninitContext};
 use crate::rules::sound_ini::SoundReference;
 use crate::sim::anim_class::AnimStore;
 use crate::sim::ares_tunnel::AresTunnels;
+use crate::sim::bomb::BombList;
 use crate::sim::building_art::clear_all_building_anim_slots;
+use crate::sim::building_upgrades::BuildingUpgradeArtNames;
+use crate::sim::combat::parasite::reset_parasite_grapple;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ExtModules;
 use crate::sim::ext_modules::forget_ext_module_object;
+use crate::sim::game_entity::destroy_ares_attach_effects;
 #[cfg(feature = "phobos")]
 use crate::sim::house_tracking::phobos_tracking_begin_uninit;
 #[cfg(feature = "phobos")]
 use crate::sim::house_tracking::phobos_tracking_end_uninit;
 use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::light_sources::LightingSources;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::particles::ParticleSystemStore;
 use crate::sim::passenger::pop_cargo_head;
+use crate::sim::power_system::PowerStates;
 use crate::sim::production::ProductionState;
 use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::leave_team;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
@@ -44,6 +57,7 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::LoadObjectLifecycle;
 use crate::sim::world::LogicVector;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
 use crate::sim::world::alpha_shape::delete_alpha_shape;
 use crate::sim::world::alpha_shape::delete_anim_alpha_shape;
 use crate::sim::world::disk_laser::destroy_disk_laser;
@@ -89,7 +103,7 @@ impl Simulation {
             &self.terrain_objects,
             &self.projectiles,
             &self.waves,
-            self.smudge_grid.as_ref(),
+            self.map.smudge_grid.as_ref(),
             stable_id,
         ) == Some(ObjectKind::Terrain)
         {
@@ -106,7 +120,7 @@ impl Simulation {
             &self.terrain_objects,
             &self.projectiles,
             &self.waves,
-            self.smudge_grid.as_ref(),
+            self.map.smudge_grid.as_ref(),
             stable_id,
         ) else {
             return;
@@ -279,7 +293,7 @@ impl Simulation {
                     &mut self.terrain_objects,
                     &mut self.projectiles,
                     &mut self.waves,
-                    self.smudge_grid.as_ref(),
+                    self.map.smudge_grid.as_ref(),
                     stable_id,
                 );
             }
@@ -287,7 +301,11 @@ impl Simulation {
                 // Whole Smudge6B4A50 delegates to Object5F65F0. Its Mark(0)
                 // writes no cell data; preserve its existing fused Conceal tail.
                 self.notify_pointer_expired(stable_id, context);
-                self.smudge_grid.as_mut().unwrap().finish_uninit(stable_id);
+                self.map
+                    .smudge_grid
+                    .as_mut()
+                    .unwrap()
+                    .finish_uninit(stable_id);
             }
             ObjectKind::Particle => {
                 let _ = self.object_conceal_with_context(stable_id, context);
@@ -391,7 +409,7 @@ impl Simulation {
                 &mut self.terrain_objects,
                 &mut self.projectiles,
                 &mut self.waves,
-                self.smudge_grid.as_ref(),
+                self.map.smudge_grid.as_ref(),
                 stable_id,
             );
         }
@@ -508,7 +526,7 @@ impl Simulation {
         mut context: UninitContext<'_>,
         game_state: i32,
     ) {
-        if object_placement_scope_active(*self.object_placement_scope_depth) {
+        if object_placement_scope_active(self.object_placement_scope.depth()) {
             return;
         }
         // CargoClass::RemoveFirstPassenger (0x00473430) pops one head.
@@ -539,7 +557,7 @@ impl Simulation {
             &self.terrain_objects,
             &self.projectiles,
             &self.waves,
-            self.smudge_grid.as_ref(),
+            self.map.smudge_grid.as_ref(),
             stable_id,
         );
         if kind == Some(ObjectKind::Spotlight) {
@@ -565,7 +583,7 @@ impl Simulation {
             &mut self.projectiles,
             &mut self.waves,
             &mut self.active_wave_links,
-            &mut self.smudge_grid,
+            &mut self.map.smudge_grid,
             &mut self.alpha_shapes,
             stable_id,
             &mut context,
@@ -729,7 +747,7 @@ impl Simulation {
                 &mut self.terrain_objects,
                 &mut self.projectiles,
                 &mut self.waves,
-                self.smudge_grid.as_ref(),
+                self.map.smudge_grid.as_ref(),
                 stable_id,
             );
         }
@@ -818,7 +836,7 @@ impl Simulation {
                 &mut self.projectiles,
                 &mut self.waves,
                 &mut self.expiry_listeners,
-                self.smudge_grid.as_ref(),
+                self.map.smudge_grid.as_ref(),
                 &mut self.alpha_shapes,
                 stable_id,
             );
@@ -947,7 +965,7 @@ impl Simulation {
         // use FootRemoveFirst4DE710's gunner reset on this raw Cargo pop.
         // Source: Steam gamemd, Unit destructor735780 body.
         if (game_state as u8) != 0
-            && !object_placement_scope_active(*self.object_placement_scope_depth)
+            && !object_placement_scope_active(self.object_placement_scope.depth())
             && self
                 .substrate
                 .entities
@@ -1002,7 +1020,33 @@ impl Simulation {
         context: &mut UninitContext<'_>,
         kind: Option<ObjectKind>,
     ) {
-        self.release_common_destructor_runtime_state(stable_id, context);
+        release_common_destructor_runtime_state(
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.building_upgrade_art_names,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.team_script_vm,
+            &mut self.houses,
+            &mut self.expiry_listeners,
+            &mut self.map,
+            &mut self.bombs,
+            &mut self.dirty_cells,
+            &self.power_states,
+            &mut self.alpha_shapes,
+            stable_id,
+            context,
+        );
         if kind == Some(ObjectKind::Entity) {
             self.release_entity_destructor_assets(stable_id, context);
         }
@@ -1015,7 +1059,7 @@ impl Simulation {
             &mut self.waves,
             &mut self.object_custom_sounds,
             &mut self.expiry_listeners,
-            self.smudge_grid.as_ref(),
+            self.map.smudge_grid.as_ref(),
             &mut self.ares_tunnels,
             &mut self.alpha_shapes,
             &mut self.trigger_runtime,
@@ -1025,54 +1069,123 @@ impl Simulation {
             kind,
         );
     }
+}
 
-    fn release_common_destructor_runtime_state(
-        &mut self,
-        stable_id: u64,
-        context: &mut UninitContext<'_>,
-    ) {
-        // The ObjectClass destructor's defensive Defuse (`0x005F3BA6`).
-        Self::bomb_defuse(
-            &mut self.substrate,
-            &mut self.bombs,
-            &mut self.sound_events,
-            stable_id,
-        );
-        self.team_script_vm.object_deleted(stable_id);
-        Self::release_house_base_tracking(&self.substrate, &mut self.houses, stable_id);
-        // Selected original Foot destructor4D3632..4D366E clears only its
-        // cached+564 Cell if+E0 still holds this Foot. UnInit/Limbo retain it;
-        // the block sends no notification and leaves the obsolete+564 intact.
-        self.substrate.clear_foot_air_slot_at_destruction(stable_id);
-        // Foot destructor4D3677 Release406060 follows class Remove_Tracking
-        // and Foot's cached-cell cleanup. All Foot classes share it, including
-        // constructor-complete limbo disposal. No caller-local hard stop.
-        if self
-            .substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|entity| entity.category() != EntityCategory::Structure)
-        {
-            self.sound_events
-                .emit(super::SimSoundEvent::ObjectSoundReleased { owner: stable_id });
-        }
-        // Foot's Parasite destructor6293E0 destroys its held Anim and clears
-        // progress; it neither invents a release nor rewrites the host's HP.
-        self.reset_parasite_grapple(stable_id, context.rules());
-        // The Building destructor's Release406060 on its +0x6B4 working-sound
-        // handle (43BD1A), the same most-derived destructor slot.
-        Self::release_building_working_sound(
-            &self.interner,
-            &self.substrate,
-            &mut self.sound_events,
+fn release_common_destructor_runtime_state(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    teams: &mut TeamScriptVm,
+    houses: &mut Houses,
+    expiry_listeners: &mut ExpiryListeners,
+    map: &mut WorldMap,
+    bombs: &mut BombList,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    stable_id: u64,
+    context: &mut UninitContext<'_>,
+) {
+    // The ObjectClass destructor's defensive Defuse (`0x005F3BA6`).
+    Simulation::bomb_defuse(&mut *substrate, &mut *bombs, &mut *sounds, stable_id);
+    teams.object_deleted(stable_id);
+    Simulation::release_house_base_tracking(&*substrate, &mut *houses, stable_id);
+    // Selected original Foot destructor4D3632..4D366E clears only its
+    // cached+564 Cell if+E0 still holds this Foot. UnInit/Limbo retain it;
+    // the block sends no notification and leaves the obsolete+564 intact.
+    substrate.clear_foot_air_slot_at_destruction(stable_id);
+    // Foot destructor4D3677 Release406060 follows class Remove_Tracking
+    // and Foot's cached-cell cleanup. All Foot classes share it, including
+    // constructor-complete limbo disposal. No caller-local hard stop.
+    if substrate
+        .entities
+        .get(stable_id)
+        .is_some_and(|entity| entity.category() != EntityCategory::Structure)
+    {
+        sounds.emit(super::SimSoundEvent::ObjectSoundReleased { owner: stable_id });
+    }
+    // Foot's Parasite destructor6293E0 destroys its held Anim and clears
+    // progress; it neither invents a release nor rewrites the host's HP.
+    reset_parasite_grapple(
+        object_placement_scope_depth,
+        &mut *substrate,
+        &mut *interner,
+        building_upgrade_art_names,
+        &mut *terrain_objects,
+        ore_growth_config,
+        &mut *ore_growth_state,
+        session,
+        &mut *rng,
+        &mut *native_unique_ids_slot,
+        &mut *fog,
+        &mut *lifecycle_test_events,
+        &mut *sounds,
+        &mut *projectiles,
+        &mut *waves,
+        &mut *expiry_listeners,
+        &mut map.resolved_terrain,
+        &map.shared_cell_dummy,
+        &mut map.overlay_grid,
+        &mut map.smudge_grid,
+        &mut *dirty_cells,
+        power_states,
+        &mut *alpha_shapes,
+        stable_id,
+        context.rules(),
+    );
+    // The Building destructor's Release406060 on its +0x6B4 working-sound
+    // handle (43BD1A), the same most-derived destructor slot.
+    Simulation::release_building_working_sound(
+        &*interner,
+        &*substrate,
+        &mut *sounds,
+        stable_id,
+        context.rules(),
+    );
+    if context.rules.ares() {
+        destroy_ares_attach_effects(
+            object_placement_scope_depth,
+            &mut *substrate,
+            &mut *interner,
+            building_upgrade_art_names,
+            &mut *terrain_objects,
+            ore_growth_config,
+            &mut *ore_growth_state,
+            session,
+            &mut *rng,
+            &mut *native_unique_ids_slot,
+            &mut *fog,
+            &mut *lifecycle_test_events,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut *expiry_listeners,
+            &mut map.resolved_terrain,
+            &map.shared_cell_dummy,
+            &mut map.overlay_grid,
+            &mut map.smudge_grid,
+            &mut *dirty_cells,
+            power_states,
+            &mut *alpha_shapes,
             stable_id,
             context.rules(),
         );
-        if context.rules.ares() {
-            self.destroy_ares_attach_effects(stable_id, context.rules());
-        }
     }
+}
 
+impl Simulation {
     fn release_entity_destructor_assets(
         &mut self,
         stable_id: u64,
@@ -1367,7 +1480,7 @@ impl Simulation {
                 &self.load_objects,
                 &self.projectiles,
                 &self.waves,
-                self.smudge_grid.as_ref(),
+                self.map.smudge_grid.as_ref(),
                 ticket,
             ) {
                 index += 1;

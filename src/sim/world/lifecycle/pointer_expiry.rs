@@ -24,6 +24,7 @@ use super::{
 };
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::airstrike::airstrike_detach_preserves_target;
+use crate::sim::airstrike::airstrike_pointer_expired;
 use crate::sim::anim_class::AnimStore;
 use crate::sim::intern::StringInterner;
 use crate::sim::particles::ParticleSystemStore;
@@ -351,7 +352,7 @@ impl Simulation {
             }
             if !listener_targets(
                 &self.substrate.entities,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 listener_id,
                 target,
             ) {
@@ -373,7 +374,7 @@ impl Simulation {
 
             let target_cleared = listener_targets(
                 &self.substrate.entities,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 listener_id,
                 target,
             );
@@ -405,7 +406,7 @@ impl Simulation {
             }
         }
         self.team_script_vm
-            .detach_target(target.into(), self.resolved_terrain.as_ref());
+            .detach_target(target.into(), self.map.resolved_terrain.as_ref());
         TargetingSweepReceipt {
             #[cfg(any(test, feature = "test-support"))]
             cell_detaches,
@@ -496,7 +497,7 @@ impl Simulation {
     pub(crate) fn shorten_passive_scan_timer(&mut self, id: u64) -> bool {
         shorten_passive_scan_timer(
             &mut self.substrate.entities,
-            *self.object_placement_scope_depth,
+            self.object_placement_scope.depth(),
             &mut self.scenario_rng,
             self.session.binary_frame(),
             id,
@@ -632,7 +633,7 @@ impl Simulation {
         if clears_current_target {
             shorten_passive_scan_timer(
                 &mut self.substrate.entities,
-                *self.object_placement_scope_depth,
+                self.object_placement_scope.depth(),
                 &mut self.scenario_rng,
                 self.session.binary_frame(),
                 listener_id,
@@ -780,7 +781,7 @@ impl Simulation {
         // this zero test. VERA's carrier relation follows the same test.
         let hull_gone = !expired_object_alive
             || expired_health == 0
-            || object_placement_scope_active(*self.object_placement_scope_depth);
+            || object_placement_scope_active(self.object_placement_scope.depth());
         let clear_transporter =
             hull_gone && listener.passenger_role().transporter() == Some(expired_id);
         let clear_passenger_role =
@@ -806,7 +807,7 @@ impl Simulation {
         // only inside ScenarioInit(A8E7AC), after inherited Techno cleanup.
         // It neither depends on removed/control nor rewrites the fire cursor.
         let clear_occupant = listener.category() == EntityCategory::Structure
-            && object_placement_scope_active(*self.object_placement_scope_depth)
+            && object_placement_scope_active(self.object_placement_scope.depth())
             && listener
                 .passenger_role()
                 .occupants()
@@ -956,6 +957,7 @@ impl Simulation {
             && !self.terrain_objects.objects().contains_key(&expired_id)
             && self.projectiles.get(expired_id).is_none()
             && self
+                .map
                 .smudge_grid
                 .as_ref()
                 .and_then(|grid| grid.object(expired_id))
@@ -1045,10 +1047,10 @@ impl Simulation {
             &self.substrate.particle_systems,
             &self.interner,
             &self.terrain_objects,
-            *self.object_placement_scope_depth,
+            self.object_placement_scope.depth(),
             &mut self.projectiles,
-            self.resolved_terrain.as_ref(),
-            self.smudge_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.smudge_grid.as_ref(),
             target_id,
             rules,
         )
@@ -1450,7 +1452,7 @@ impl Simulation {
                 Some((cell, tree.object_alive(), tree.health(), false, None))
             })
             .or_else(|| {
-                let smudge = self.smudge_grid.as_ref()?.object(expired_id)?;
+                let smudge = self.map.smudge_grid.as_ref()?.object(expired_id)?;
                 let location = smudge.location();
                 let cell = u16::try_from(crate::util::lepton::lepton_to_cell(location.x))
                     .ok()
@@ -1471,6 +1473,7 @@ impl Simulation {
 
         #[cfg(any(test, feature = "test-support"))]
         if let Some(smudge) = self
+            .map
             .smudge_grid
             .as_ref()
             .and_then(|grid| grid.object(expired_id))
@@ -1491,7 +1494,7 @@ impl Simulation {
                     &self.terrain_objects,
                     &self.projectiles,
                     &self.waves,
-                    &self.smudge_grid,
+                    &self.map.smudge_grid,
                     self.substrate.entities.keys_sorted(),
                 )
                 .into_iter()
@@ -1573,7 +1576,7 @@ impl Simulation {
                 &self.terrain_objects,
                 &self.projectiles,
                 &self.waves,
-                &self.smudge_grid,
+                &self.map.smudge_grid,
                 self.substrate.entities.keys_sorted(),
             )
             .into_iter()
@@ -1627,6 +1630,7 @@ impl Simulation {
                 ObjectKind::Wave => self.waves.get(listener_id).is_some(),
                 ObjectKind::Terrain => self.terrain_objects.get(listener_id).is_some(),
                 ObjectKind::Smudge => self
+                    .map
                     .smudge_grid
                     .as_ref()
                     .and_then(|grid| grid.object(listener_id))
@@ -1670,7 +1674,8 @@ impl Simulation {
                             .map(|tree| (tree.object_alive(), !tree.is_live()))
                     })
                     .or_else(|| {
-                        self.smudge_grid
+                        self.map
+                            .smudge_grid
                             .as_ref()?
                             .object(expired_id)
                             .map(|object| (object.object_alive(), object.in_limbo()))
@@ -1771,12 +1776,23 @@ impl Simulation {
                     context.rules(),
                 );
                 self.apply_call_follow_ups(context.rules(), context.effects());
-                self.airstrike_pointer_expired(
+                airstrike_pointer_expired(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.sound_events,
+                    &self.houses,
+                    &self.map,
+                    &self.super_weapons,
                     listener_id,
                     expired_id,
                     context.rules(),
                     context.effects(),
                 );
+                self.apply_call_follow_ups(context.rules(), context.effects());
                 // Then the Magnetron links (`0x00707B64..0x00707BAC`), also
                 // outside the control test.
                 self.locomotor_link_pointer_expired(
@@ -1855,9 +1871,9 @@ impl Simulation {
                         &self.substrate.particle_systems,
                         &self.interner,
                         &self.terrain_objects,
-                        *self.object_placement_scope_depth,
-                        self.resolved_terrain.as_ref(),
-                        self.smudge_grid.as_ref(),
+                        self.object_placement_scope.depth(),
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.smudge_grid.as_ref(),
                         expired_id,
                         context.reborrow(),
                     )
@@ -1900,7 +1916,7 @@ impl Simulation {
                                     &self.terrain_objects,
                                     &self.projectiles,
                                     &self.waves,
-                                    self.smudge_grid.as_ref(),
+                                    self.map.smudge_grid.as_ref(),
                                     expired_id,
                                 )
                                 .is_some(),
