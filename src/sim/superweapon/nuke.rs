@@ -48,6 +48,7 @@ use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponType;
 use crate::sim::anim_class::EffectAnims;
+use crate::sim::anim_class::spawn::spawn_bullet_warning;
 use crate::sim::anim_class::spawn_combat_explosion_anim;
 use crate::sim::components::DriveCoord;
 use crate::sim::dirty_cells::DirtyCells;
@@ -722,6 +723,7 @@ pub(super) fn ares_launch(
     sw_type_id: InternedId,
     sw: &SuperWeaponType,
     cell: (u16, u16),
+    frame_effects: &mut crate::sim::world::FrameEffects<'_>,
 ) -> bool {
     if !super::is_charged(&sim.super_weapons, owner, sw_type_id) {
         return false;
@@ -785,7 +787,33 @@ pub(super) fn ares_launch(
         }
     }
     if !fired && let Some((weapon, warhead, damage)) = ares_payload_hit(rules, sw) {
-        fired = drop_payload(sim, rules, owner, sw_type_id, weapon, warhead, damage, cell);
+        fired = drop_payload(
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &sim.object_placement_scope,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            rules,
+            owner,
+            sw_type_id,
+            weapon,
+            warhead,
+            damage,
+            cell,
+        );
+        // The bullet's Fire.
+        sim.apply_call_follow_ups(rules, frame_effects);
     }
     if !fired {
         return false;
@@ -812,9 +840,28 @@ pub(super) fn ares_launch(
 }
 
 /// Step 2 of [`ares_launch`]: CreateBullet (`0x0046B050`) over the
-/// payload's BulletType, then SetWeaponType, PsiWarn and MoveTo.
+/// payload's BulletType, then SetWeaponType, PsiWarn and MoveTo. MoveTo
+/// (the Fire) is its last act: it waits for the caller as a
+/// [`CallFollowUp::AdmitBullet`] note.
+///
+/// [`CallFollowUp::AdmitBullet`]: crate::sim::world::CallFollowUp::AdmitBullet
 fn drop_payload(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut crate::sim::intern::StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     owner: InternedId,
     sw_type_id: InternedId,
@@ -836,28 +883,46 @@ fn drop_payload(
         // Native constructs the bullet with a null warhead.
         return false;
     };
-    let target =
-        ProjectileTarget::looked_up_cell(sim.map.resolved_terrain.as_ref(), cell.0, cell.1);
+    let target = ProjectileTarget::looked_up_cell(map.resolved_terrain.as_ref(), cell.0, cell.1);
     let payload = ProjectilePayload::new(
         damage,
-        sim.interner.intern(&warhead.id),
-        Some(sim.interner.intern(&projectile.id)),
+        interner.intern(&warhead.id),
+        Some(interner.intern(&projectile.id)),
         weapon.bright,
     )
-    .with_installed_weapon(Some(sim.interner.intern(&weapon.id)));
-    let bullet_id = sim.substrate.allocate_stable_id();
-    let native_id = next_native_runtime_id(&mut sim.native_unique_ids);
+    .with_installed_weapon(Some(interner.intern(&weapon.id)));
+    let bullet_id = substrate.allocate_stable_id();
+    let native_id = next_native_runtime_id(&mut *native_unique_ids_slot);
     if let Some(psi_warning) = rules
-        .super_weapon_metadata(sim.interner.resolve(sw_type_id))
+        .super_weapon_metadata(interner.resolve(sw_type_id))
         .and_then(|metadata| metadata.launch().nuke().psi_warning.clone())
     {
         // HouseClass::PsiWarn 43B5E0: at the target Cell's GetCoords.
         let at = crate::sim::projectile::cell_ground_coord(
-            sim.map.resolved_terrain.as_ref(),
+            map.resolved_terrain.as_ref(),
             cell.0,
             cell.1,
         );
-        sim.spawn_bullet_warning(
+        spawn_bullet_warning(
+            object_placement_scope.depth(),
+            &mut *substrate,
+            &mut *interner,
+            &mut *terrain_objects,
+            ore_growth_config,
+            &mut *ore_growth_state,
+            session,
+            &mut *rng,
+            &mut *native_unique_ids_slot,
+            &mut *lifecycle_test_events,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut map.resolved_terrain,
+            &map.shared_cell_dummy,
+            &mut map.overlay_grid,
+            &mut map.smudge_grid,
+            &mut *dirty_cells,
+            &mut *alpha_shapes,
             rules,
             &psi_warning,
             crate::sim::anim_class::AnimWorldCoord {
@@ -869,7 +934,7 @@ fn drop_payload(
             owner,
         );
     }
-    let [x, y, z] = super::deck_coords(sim.map.resolved_terrain.as_ref(), cell);
+    let [x, y, z] = super::deck_coords(map.resolved_terrain.as_ref(), cell);
     let (origin, velocity) = if projectile.vertical {
         (
             ProjectileCoord::new(x, y, z.wrapping_add(20000)),
@@ -882,11 +947,11 @@ fn drop_payload(
         )
     };
     let Some(bullet) = crate::sim::combat::FiredBullet::launched(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.terrain_objects,
-        sim.map.resolved_terrain.as_ref(),
-        &sim.map.shared_cell_dummy,
+        &substrate.entities,
+        &*interner,
+        &*terrain_objects,
+        map.resolved_terrain.as_ref(),
+        &map.shared_cell_dummy,
         rules,
         native_id,
         crate::sim::combat::RAD_NO_ATTACKER,
@@ -901,6 +966,8 @@ fn drop_payload(
     // The bullet carries its superweapon type (BulletExt NukeSW) into its
     // Fire, which stores it.
     let bullet = bullet.with_ares_nuke_sw(Some(sw_type_id));
-    crate::sim::combat::admit_fired_bullet(sim, rules, weapon, bullet_id, bullet);
+    substrate
+        .call_follow_ups
+        .admit_bullet(&mut *interner, weapon, bullet_id, bullet);
     true
 }

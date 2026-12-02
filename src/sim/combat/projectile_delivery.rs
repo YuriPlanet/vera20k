@@ -474,7 +474,26 @@ fn admit_bullet(
     // Wasm module `Launch` (RFC 0001 section 9): a flying bullet, once
     // launched; an `Inviso=` one does not fly.
     if !delivery.inviso && world.projectiles.get(bullet_id).is_some() {
-        world.module_projectile_launched(rules, bullet_id);
+        let now = world.session.binary_frame();
+        if let Some(ask) = crate::sim::ext_modules::projectiles::projectile_launch_ask(
+            &world.trigger_runtime,
+            &mut world.ext_modules,
+            &world.projectiles,
+            &world.substrate.entities,
+            &world.interner,
+            now,
+            rules,
+            bullet_id,
+        ) {
+            let decided = world.decide(rules, ask);
+            crate::sim::ext_modules::projectiles::projectile_launched(
+                &mut world.ext_modules,
+                &world.projectiles,
+                now,
+                bullet_id,
+                decided,
+            );
+        }
     }
     if delivery.inviso {
         let on_bridge = bullet.target_on_bridge;

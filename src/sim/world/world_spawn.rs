@@ -82,6 +82,7 @@ use crate::sim::world::follow_ups::has_world_follow_ups;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::house_base::move_ground_forces_to_base;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
+use crate::sim::world::lifecycle::discover_techno;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::object_entry::aircraft_can_enter_cell;
 use crate::sim::world::object_entry::foot_can_enter;
@@ -1862,11 +1863,20 @@ impl Simulation {
             return Some(result);
         };
         if building {
-            self.discover_techno(
+            discover_techno(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &self.object_placement_scope,
+                &mut self.houses,
+                &mut self.power_states,
+                &self.trigger_runtime,
                 result,
                 owner,
                 super::lifecycle::UninitContext::new(rules).with_effects(effects),
             );
+            self.apply_call_follow_ups(rules, effects);
             if let Some(entity) = self.substrate.entities.get_mut(result) {
                 entity.mission_leaf.set_building_ready_latch(1);
             }
@@ -3468,7 +3478,9 @@ impl Simulation {
 
         // Wasm module `DeployAllowed` (veto, `ext_modules::control`): a
         // refusal ends as a blocked deploy does, without its EVA.
-        if !self.module_allows_deploy(rules, stable_id) {
+        if crate::sim::ext_modules::deploy_allowed_ask(&self.trigger_runtime, stable_id)
+            .is_some_and(|ask| self.decide(rules, ask).refuses())
+        {
             if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
                 entity.seldom.mcv_deploy_pending.clear();
             }
@@ -3780,11 +3792,20 @@ impl Simulation {
         // 0x00739848: DiscoveredBy(owner), which the queued Construction keeps
         // from opening it; 0x0073984E: the ready byte, so its first Update
         // commences Construction.
-        self.discover_techno(
+        discover_techno(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &self.session,
+            &self.object_placement_scope,
+            &mut self.houses,
+            &mut self.power_states,
+            &self.trigger_runtime,
             new_sid,
             owner_id,
             super::UninitContext::new(rules).with_effects(frame_effects),
         );
+        self.apply_call_follow_ups(rules, frame_effects);
         if let Some(building) = self.substrate.entities.get_mut(new_sid) {
             building.mission_leaf.set_building_ready_latch(1);
         }

@@ -741,7 +741,9 @@ impl Simulation {
             }
             // Wasm module `CrushAllowed` (veto): a refused victim stays, as
             // one `crushes` refuses does (`ext_modules::control`).
-            if !self.module_allows_crush(rules, id, victim) {
+            if crate::sim::ext_modules::crush_allowed_ask(&self.trigger_runtime, id, victim)
+                .is_some_and(|ask| self.decide(rules, ask).refuses())
+            {
                 continue;
             }
             if ares {

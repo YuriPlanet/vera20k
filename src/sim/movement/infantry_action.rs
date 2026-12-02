@@ -308,8 +308,12 @@ pub(crate) fn foot_play_idle_animation(
 impl Simulation {
     /// `InfantryClass::Do_Action` 0x0051D6F0 for `requested` with the
     /// caller's `force` and a random-frame argument 0, as the class's own
-    /// receivers request it. Answers whether the action was accepted.
-    #[cfg(any(test, feature = "test-support"))]
+    /// receivers request it. Answers whether the action was accepted. Out
+    /// of line: the applier's
+    /// [`CallFollowUp::PendingDeploy`](crate::sim::world::CallFollowUp::PendingDeploy)
+    /// arm calls it, whose frame the 2 MB Tag chain test bounds in
+    /// unoptimized builds.
+    #[inline(never)]
     pub(crate) fn infantry_do_action(
         &mut self,
         id: u64,

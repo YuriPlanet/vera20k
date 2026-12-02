@@ -21,6 +21,7 @@ use crate::sim::scenario_bootstrap::{
 use crate::sim::scenario_session::ScenarioDescriptor;
 use crate::sim::trigger_runtime::lifecycle::initialize_trigger_definitions;
 use crate::sim::trigger_runtime::lifecycle::install_team_ai_registry;
+use crate::sim::world::FrameEffects;
 use crate::sim::world::UninitContext;
 use crate::sim::world::bind_shared_cell_dummy;
 use crate::sim::world::intern_rule_type_ids;
@@ -387,6 +388,9 @@ fn stock_all01_spy_satellite_sale_reshrouds_then_reveals_waypoint() {
         })
         .expect("allocated cell outside friendly sight and waypoint reveal");
     sim.reveal_entire_map(Some(player), UninitContext::new(rules));
+    // What the reveal's discoveries left for the world (their openings)
+    // runs after it, as a frame's producer applies it.
+    sim.apply_world_follow_ups(rules, &mut FrameEffects::default());
     assert!(sim.fog.is_ground_unshrouded(player, far.0, far.1));
     assert!(sim.fog.is_ground_unshrouded(player, WAYPOINT.0, WAYPOINT.1));
     sim.trigger_runtime.action_trace.clear();
@@ -527,6 +531,11 @@ fn stock_all02_hidden_player_flak_waits_for_discovery() {
     runtime
         .simulation
         .reveal_entire_map(Some(player), UninitContext::new(&runtime.resources.rules));
+    // The discovery's opening is a world follow-up, applied right after the
+    // reveal as a frame's producer applies it.
+    runtime
+        .simulation
+        .apply_world_follow_ups(&runtime.resources.rules, &mut FrameEffects::default());
     let entity = runtime.simulation.entities().get(flak).unwrap();
     assert!(entity.seldom.discovery.discovered_by_current_house());
     assert!(

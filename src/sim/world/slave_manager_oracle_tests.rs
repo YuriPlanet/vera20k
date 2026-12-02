@@ -53,6 +53,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::slave_manager::infantry_mission_harvest;
 use crate::sim::slave_manager::slave_deposit;
 use crate::sim::slave_manager::slave_manager_hand_off;
+use crate::sim::slave_manager::slave_master_kick_due;
 use crate::sim::slave_manager::{DeployCellSearch, ManagerState, SlaveLink, SlaveNode, SlaveState};
 use crate::sim::timer::CdTimer;
 use crate::sim::world::{
@@ -838,11 +839,48 @@ fn slave_miner_kick_matches_the_original_guard_and_area_guard() {
     for (row, name) in rows(&corpus, "unit_mission") {
         let mut s = row_scene(&row["input"]);
         let mission = mission(row["input"]["owner_mission"].as_str().unwrap());
-        let kicked = s
-            .scene
-            .sim
-            .slave_master_mission_kick(s.master, mission, &s.scene.rules, Some(registry()))
-            .unwrap();
+        let sim = &mut s.scene.sim;
+        let rules = &s.scene.rules;
+        let kicked = slave_master_kick_due(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.object_placement_scope,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            &sim.map,
+            &sim.ares_firestorm,
+            s.master,
+            rules,
+            Some(registry()),
+        )
+        .unwrap()
+        .decide(|native| {
+            let answer =
+                crate::sim::ext_modules::harvest_cell_ask(&sim.trigger_runtime, s.master, native)
+                    .and_then(|ask| sim.decide(rules, ask).answer);
+            crate::sim::ext_modules::harvest_cell_answer(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                native,
+                answer,
+            )
+        })
+        .then(|| {
+            crate::sim::slave_manager::slave_master_kick(
+                &mut sim.substrate,
+                &mut sim.scenario_rng,
+                rules,
+                s.master,
+                mission,
+            )
+        });
         assert_eq!(
             kicked.is_some(),
             row["kicked"].as_bool().unwrap(),

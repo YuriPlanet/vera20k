@@ -36,6 +36,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::{SuperWeaponKind, SuperWeaponType};
+use crate::sim::ext_modules::raise_module_super_weapon_launched;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::rng::SimRng;
@@ -548,13 +549,17 @@ fn click_fire(
             );
             // Wasm module `SuperWeaponLaunched` (RFC 0001 appendix 4.3).
             if launched_by.is_some() {
-                sim.raise_module_super_weapon_launched(
+                raise_module_super_weapon_launched(
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.interner,
+                    &sim.houses,
+                    &sim.trigger_runtime,
                     rules,
-                    frame_effects,
                     owner,
                     sw_type_id,
                     cell,
                 );
+                sim.apply_call_follow_ups(rules, frame_effects);
             }
             // Launch reaches the common SWTypeExt::Launch10032ED0 for a new
             // type here too. Its money step never settles: Fire_SW refuses a
@@ -650,7 +655,17 @@ fn click_fire(
     // Wasm module `SuperWeaponLaunched` (RFC 0001 appendix 4.3), after
     // SuperClass::Launch (`0x006CC390`).
     if launched_by.is_some() {
-        sim.raise_module_super_weapon_launched(rules, frame_effects, owner, sw_type_id, cell);
+        raise_module_super_weapon_launched(
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            &sim.houses,
+            &sim.trigger_runtime,
+            rules,
+            owner,
+            sw_type_id,
+            cell,
+        );
+        sim.apply_call_follow_ups(rules, frame_effects);
     }
     // Installed Ares SWTypeExt::Launch10032ED0 calls Activate first and only
     // reaches money10032FDF after success. In particular a HunterSeeker with
@@ -868,7 +883,7 @@ fn launch(
                 frame_effects,
             ),
             SuperWeaponKind::MultiMissile => {
-                super::nuke::ares_launch(sim, rules, owner, sw_type_id, sw, (rx, ry))
+                super::nuke::ares_launch(sim, rules, owner, sw_type_id, sw, (rx, ry), frame_effects)
             }
             SuperWeaponKind::PsychicReveal => {
                 super::psychic_reveal::ares_launch(

@@ -247,6 +247,11 @@ labels. A long battle on a `test-support` build grows test-only recorders until 
 kills it. Run `python -m tools.prepare_checkout` in a new worktree or clone, and
 `rustfmt --edition 2024` only the leaf files you edited, never a `mod.rs`.
 
+Each compile leaves a multi-gigabyte Rust cache, so worktrees can fill the disk:
+check `python -m tools.cargo_run --trim-cache --dry-run` before a large build, keep
+`CARGO_TARGET_DIR` unset or shared, and rely on the runner's free-space retention
+([cache budgets](tools/README.md#cargo-ownership-and-labeled-builds)).
+
 - Working Rust: focused tests named by the module's crate and its path from the crate
   root, which builds one [test group](tools/README.md#test-groups):
   `python -m tools.cargo_run -- test -p vera20k-core --lib sim::combat::`.

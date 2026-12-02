@@ -54,10 +54,10 @@ use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::weapon_type::WeaponType;
 use crate::sim::entity_store::EntityStore;
-use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::ext_modules::projectiles::forget_module_projectile;
 use crate::sim::ext_modules::projectiles::module_projectile_data;
 use crate::sim::ext_modules::projectiles::{SpecTarget, spec_target};
+use crate::sim::ext_modules::{DecideAsk, Decided, ModuleEvent};
 use crate::sim::intern::StringInterner;
 use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::projectile::launch::{
@@ -66,6 +66,7 @@ use crate::sim::projectile::launch::{
 use crate::sim::projectile::{ProjectileCoord, ProjectileTarget, ProjectileVelocity};
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::Simulation;
 
 /// The native shot a `Fire` decision is about.
@@ -85,23 +86,25 @@ pub(super) struct NativeShot<'a> {
 /// One launched plan bullet and its target object (0 for a cell).
 pub(super) type PlanBullet = (u64, u64);
 
-/// Asks `Fire` for `shot` (module docs); `None` fires natively.
-pub(super) fn decide_fire_plan(
-    world: &mut Simulation,
+/// `Fire` for `shot` (module docs): the request, `None` without a decider
+/// ([`fire_plan`]).
+pub(super) fn fire_plan_ask(
+    trigger_runtime: &TriggerRuntime,
+    interner: &StringInterner,
     rules: &RuleSet,
     shot: &NativeShot<'_>,
-) -> Option<Vec<ProjectileSpec>> {
-    if !world.trigger_runtime.module_decides(EVENT_FIRE) || shot.weapon.limbo_launch {
+) -> Option<DecideAsk<'static>> {
+    if !trigger_runtime.module_decides(EVENT_FIRE) || shot.weapon.limbo_launch {
         return None;
     }
     let index = |found: Option<u32>| found.map_or(-1, |index| index as i32);
     let weapon = index(rules.weapon_index(shot.weapon_name));
-    let warhead = index(rules.warhead_index(world.interner.resolve(shot.bullet.payload.warhead)));
+    let warhead = index(rules.warhead_index(interner.resolve(shot.bullet.payload.warhead)));
     let projectile_type = index(
         shot.bullet
             .payload
             .projectile_type()
-            .and_then(|id| rules.projectile_index(world.interner.resolve(id))),
+            .and_then(|id| rules.projectile_index(interner.resolve(id))),
     );
     let native = ProjectileSpec {
         projectile_type,
@@ -121,8 +124,13 @@ pub(super) fn decide_fire_plan(
         projectile_type,
         ..ModuleEvent::new(EVENT_FIRE, shot.shooter)
     };
-    let mut area = native.to_bytes().to_vec();
-    let count = world.decide_module_area(rules, &event, 1, &mut area)?;
+    Some(DecideAsk::new(event, 1, Some).with_area(native.to_bytes().to_vec()))
+}
+
+/// The shot plan `Fire`'s answer `decided` gives; `None` fires natively.
+pub(super) fn fire_plan(decided: Decided) -> Option<Vec<ProjectileSpec>> {
+    let count = decided.answer?;
+    let area = decided.area;
     Some(
         (0..usize::try_from(count).ok()?)
             .filter_map(|i| ProjectileSpec::from_bytes(area.get(i * ProjectileSpec::SIZE..)?))

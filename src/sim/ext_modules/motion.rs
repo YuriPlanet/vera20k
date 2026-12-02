@@ -101,6 +101,7 @@ use vera20k_wasm_ext::Status;
 use vera20k_wasm_ext::decide::{EVENT_MOVE_FRAME, MoveStep};
 
 use super::ModuleEvent;
+use super::decide::DecideAsk;
 use super::projectiles::MAX_STEP;
 use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::LocomotorKind;
@@ -301,14 +302,12 @@ impl Simulation {
             at_subject: true,
             ..ModuleEvent::new(EVENT_MOVE_FRAME, id)
         };
-        let mut area = MoveStep::default().to_bytes().to_vec();
-        if self
-            .decide_module_area(rules, &event, 0, &mut area)
-            .is_none()
-        {
+        let ask = DecideAsk::new(event, 0, Some).with_area(MoveStep::default().to_bytes().to_vec());
+        let decided = self.decide(rules, ask);
+        if decided.answer.is_none() {
             return Ok(None);
         }
-        let Some(step) = MoveStep::from_bytes(&area) else {
+        let Some(step) = MoveStep::from_bytes(&decided.area) else {
             return Ok(None);
         };
         if step.flags & MoveStep::STOP != 0 {

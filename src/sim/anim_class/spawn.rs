@@ -1773,46 +1773,7 @@ pub(crate) fn refresh_animated_tiberium_after_load(
     Ok(())
 }
 
-impl Simulation {
-    /// Original43B5E0: caller supplies the target's GetCoords and the name;
-    /// construct delay0/loop1/flags600, then SetBullet424C90, SetHouse424CA0
-    /// and hidden+19D. PointerExpired425150 owns the eventual bullet detach.
-    pub(crate) fn spawn_bullet_warning(
-        &mut self,
-        rules: &RuleSet,
-        name: &str,
-        world: AnimWorldCoord,
-        bullet: u64,
-        house: InternedId,
-    ) -> Option<AnimId> {
-        spawn_bullet_warning(
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &mut self.terrain_objects,
-            &self.ore_growth_config,
-            &mut self.ore_growth_state,
-            &self.session,
-            &mut self.scenario_rng,
-            &mut self.native_unique_ids,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &mut self.projectiles,
-            &mut self.waves,
-            &mut self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            &mut self.map.overlay_grid,
-            &mut self.map.smudge_grid,
-            &mut self.dirty_cells,
-            &mut self.alpha_shapes,
-            rules,
-            name,
-            world,
-            bullet,
-            house,
-        )
-    }
-}
+impl Simulation {}
 
 /// Original43B5E0: caller supplies the target's GetCoords and the name;
 /// construct delay0/loop1/flags600, then SetBullet424C90, SetHouse424CA0

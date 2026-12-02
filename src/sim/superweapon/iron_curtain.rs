@@ -40,7 +40,7 @@
 //!   VERA constructs nothing. Retail sets `IRONBLST`.
 //! TAction109 (`0x006E36E0`) shares the receiver overrides below, but its
 //! ground-only cell-spread walk, null house and unraised invoke animation
-//! differ from SuperClass::Launch; see [`at_waypoint`].
+//! differ from SuperClass::Launch; see [`trigger_iron_curtain_at_waypoint`].
 //!
 //! Ledger:
 //! - Scenario draws: the invoke anim constructor's own, and those of the
@@ -60,17 +60,33 @@
 mod tests;
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::combat::EntityDamageEvent;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::radar::{RadarEventRequest, RadarEventType};
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::cell_grid::{live_successor, native_cells_3x3, selected_cell_list};
 use crate::sim::superweapon::invulnerability::{InvulnKind, techno_iron_curtain};
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUp;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// What [`launch`] called, in the oracle's terms (observation only).
@@ -212,27 +228,77 @@ pub(crate) fn launch(
     true
 }
 
+impl Simulation {
+    /// TAction109's call of [`trigger_iron_curtain_at_waypoint`] (case 109 of
+    /// `execute_live_trigger_action`), out of line: its owners would widen
+    /// the action executor's frame, which the 2 MB Tag chain test bounds in
+    /// unoptimized builds.
+    #[inline(never)]
+    pub(crate) fn trigger_iron_curtain_at_waypoint(
+        &mut self,
+        rules: &RuleSet,
+        waypoint: i32,
+    ) -> bool {
+        trigger_iron_curtain_at_waypoint(
+            &mut self.substrate,
+            &mut self.interner,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.map,
+            &mut self.dirty_cells,
+            &mut self.alpha_shapes,
+            rules,
+            waypoint,
+        )
+    }
+}
+
 /// Execute109 -> IronCurtainAtWP6E36E0..6E37E4 (Steam gamemd).
 /// GetWaypoint68BCC0, Cell486840 GetCoords +5, then the first nine entries
-/// of CellSpread ABD490 (count7ED3D4). Unlike the Super, it reads only +E4,
-/// passes (duration, NULL, 0), and does not test a Foot's +27C warp latch.
-/// Each +30 successor and Rules+FE8 duration is read after prior callbacks.
-/// No Super admission/charge/EVA/radar event and no action-value/House use.
-/// RNG, timers and detach calls remain in the shared anim/receiver owners.
-pub(crate) fn at_waypoint(
-    sim: &mut Simulation,
+/// of CellSpread ABD490 (count7ED3D4), walked by [`curtain_walk_at_waypoint`].
+/// Unlike the Super, it reads only +E4, passes (duration, NULL, 0), and does
+/// not test a Foot's +27C warp latch. Each +30 successor and Rules+FE8
+/// duration is read after prior callbacks. No Super admission/charge/EVA/radar
+/// event and no action-value/House use. RNG, timers and detach calls remain in
+/// the shared anim/receiver owners. The walk can leave notes, which the caller
+/// applies right after the call; the answer (`0x006E37DE`) is true either way.
+pub(crate) fn trigger_iron_curtain_at_waypoint(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     waypoint: i32,
-    frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
-    let Some(cell) = sim.session.waypoint_cell(waypoint) else {
+    let Some(cell) = session.waypoint_cell(waypoint) else {
         return false;
     };
-    if sim.map.resolved_terrain.is_none() {
+    if map.resolved_terrain.is_none() {
         return false;
     }
     let coord = crate::sim::cell_rect::get_cellclass_fallback(
-        sim.map.resolved_terrain.as_ref(),
+        map.resolved_terrain.as_ref(),
         i32::from(cell.0),
         i32::from(cell.1),
     )
@@ -240,78 +306,142 @@ pub(crate) fn at_waypoint(
     // looked up by coordinate does, rather than stopping the game.
     .get_coords();
     super::spawn_super_anim(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &mut sim.map.resolved_terrain,
-        &sim.map.shared_cell_dummy,
-        &mut sim.map.overlay_grid,
-        &mut sim.map.smudge_grid,
-        &mut sim.dirty_cells,
-        &mut sim.alpha_shapes,
+        object_placement_scope.depth(),
+        &mut *substrate,
+        &mut *interner,
+        &mut *terrain_objects,
+        ore_growth_config,
+        &mut *ore_growth_state,
+        session,
+        &mut *rng,
+        &mut *native_unique_ids_slot,
+        &mut *lifecycle_test_events,
+        &mut *sounds,
+        &mut *projectiles,
+        &mut *waves,
+        &mut map.resolved_terrain,
+        &map.shared_cell_dummy,
+        &mut map.overlay_grid,
+        &mut map.smudge_grid,
+        &mut *dirty_cells,
+        &mut *alpha_shapes,
         rules,
         &rules.general.iron_curtain_invoke_anim,
         [coord.x, coord.y, coord.z.wrapping_add(5)],
     );
-    for &(dx, dy) in crate::sim::combat::cell_spread::sweep(1) {
-        let (x, y) = (cell.0.wrapping_add(dx), cell.1.wrapping_add(dy));
+    curtain_walk_at_waypoint(
+        &mut *substrate,
+        &mut *interner,
+        map.resolved_terrain.as_ref(),
+        session.binary_frame(),
+        rules,
+        cell,
+        0,
+        None,
+    );
+    true
+}
+
+/// TAction109's walk (`0x006E3769..0x006E37DA`) of the cell-spread sweep
+/// around `center` from entry `spread`: each cell's ground list (`+0xE4`),
+/// every object's IronCurtain (vt+0x154, `0x006E37C9`) with
+/// `IronCurtainDuration=`, a null house and 0, then its successor (`+0x30`,
+/// `0x006E37CF`), read after the call. `after` resumes entry `spread`'s cell
+/// at that object's live successor.
+///
+/// When an IronCurtain leaves notes, which gamemd makes inside the call, the
+/// rest of the walk waits behind them as [`CallFollowUp::CurtainWalk`], so
+/// the successor read and every later object still come after them. The
+/// common path stays inline.
+pub(crate) fn curtain_walk_at_waypoint(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    rules: &RuleSet,
+    center: (i16, i16),
+    spread: u8,
+    mut after: Option<u64>,
+) {
+    let sweep = crate::sim::combat::cell_spread::sweep(1);
+    for (index, &(dx, dy)) in sweep.iter().enumerate().skip(usize::from(spread)) {
+        let resume = after.take();
+        let (x, y) = (center.0.wrapping_add(dx), center.1.wrapping_add(dy));
         let crate::sim::cell_rect::CellRef::Real(real) =
-            crate::sim::cell_rect::get_cellclass_fallback(
-                sim.map.resolved_terrain.as_ref(),
-                i32::from(x),
-                i32::from(y),
-            )
+            crate::sim::cell_rect::get_cellclass_fallback(terrain, i32::from(x), i32::from(y))
         else {
             continue;
         };
         let cell = (real.rx, real.ry);
         let layer = MovementLayer::Ground;
-        let mut next = sim
-            .substrate
-            .occupancy
-            .get(cell.0, cell.1)
-            .and_then(|cell| cell.first_on_layer(layer));
+        let mut next = match resume {
+            Some(after) => live_successor(
+                &substrate.occupancy,
+                &substrate.entities,
+                after,
+                cell,
+                layer,
+            ),
+            None => substrate
+                .occupancy
+                .get(cell.0, cell.1)
+                .and_then(|cell| cell.first_on_layer(layer)),
+        };
         while let Some(id) = next {
-            if let Some(category) = sim
-                .substrate
-                .entities
-                .get(id)
-                .map(|entity| entity.category())
-            {
+            if let Some(category) = substrate.entities.get(id).map(|entity| entity.category()) {
                 #[cfg(any(test, feature = "test-support"))]
                 observe(Observed::Curtain((x, y), id));
+                let left = substrate.call_follow_ups.len();
                 curtain_object(
-                    &mut sim.substrate,
-                    &mut sim.interner,
-                    sim.session.binary_frame(),
+                    substrate,
+                    interner,
+                    binary_frame,
                     rules,
                     id,
                     category,
                     None,
                     rules.general.iron_curtain_duration,
                 );
-                sim.apply_call_follow_ups(rules, frame_effects);
+                if substrate.call_follow_ups.len() > left {
+                    // The sweep holds nine entries (count `0x007ED3D4`).
+                    let spread = u8::try_from(index).unwrap_or(u8::MAX);
+                    substrate.call_follow_ups.push(CallFollowUp::CurtainWalk {
+                        center,
+                        spread,
+                        after: id,
+                    });
+                    return;
+                }
             }
-            next = live_successor(
-                &sim.substrate.occupancy,
-                &sim.substrate.entities,
-                id,
-                cell,
-                layer,
-            );
+            next = live_successor(&substrate.occupancy, &substrate.entities, id, cell, layer);
         }
     }
-    true
+}
+
+impl Simulation {
+    /// The rest of TAction109's walk after `after`'s IronCurtain
+    /// ([`CallFollowUp::CurtainWalk`]), called out of line: its owners would
+    /// widen the applier's frame, which the 2 MB Tag chain test bounds in
+    /// unoptimized builds.
+    #[inline(never)]
+    pub(crate) fn curtain_walk_at_waypoint(
+        &mut self,
+        rules: &RuleSet,
+        center: (i16, i16),
+        spread: u8,
+        after: u64,
+    ) {
+        curtain_walk_at_waypoint(
+            &mut self.substrate,
+            &mut self.interner,
+            self.map.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            rules,
+            center,
+            spread,
+            Some(after),
+        )
+    }
 }
 
 /// One dispatch of ObjectClass vt+154 with its duration argument, the Iron
