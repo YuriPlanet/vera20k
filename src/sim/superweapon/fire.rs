@@ -1100,7 +1100,31 @@ fn launch(
         }
         SuperWeaponKind::MultiMissile => {
             // 6CDD44 reaches local cleanup without launching a missile.
-            let launched = super::nuke::launch(sim, rules, owner, sw_type_id, sw, (rx, ry));
+            let launched = super::nuke::launch(
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &sim.object_placement_scope,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.houses,
+                &mut sim.map,
+                &mut sim.dirty_cells,
+                &sim.super_weapons,
+                &mut sim.alpha_shapes,
+                rules,
+                owner,
+                sw_type_id,
+                sw,
+                (rx, ry),
+            );
             // The one-time payload's Fire (`0x006CDA72..0x006CDC85`).
             sim.apply_call_follow_ups(rules, &mut FrameEffects::empty());
             return launched.then_some(LaunchRoute::Engine);
