@@ -2006,12 +2006,13 @@ impl Simulation {
                 let Some(waypoint) = action.waypoint_index else {
                     return false;
                 };
-                return crate::sim::superweapon::iron_curtain::at_waypoint(
+                let fired = crate::sim::superweapon::iron_curtain::at_waypoint(
                     self,
                     rules,
                     waypoint as i32,
-                    frame_effects,
                 );
+                self.apply_call_follow_ups(rules, frame_effects);
+                return fired;
             }
             46 | 47 => {
                 let locked = action.kind == 46;

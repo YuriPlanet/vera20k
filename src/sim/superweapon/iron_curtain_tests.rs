@@ -60,6 +60,14 @@ fn rules(extra: &str) -> RuleSet {
     rules
 }
 
+/// TAction109 at waypoint `waypoint`, with its notes applied right after the
+/// call, as the action's arm applies them.
+fn fire_at_waypoint(sim: &mut Simulation, rules: &RuleSet, waypoint: i32) -> bool {
+    let fired = super::at_waypoint(sim, rules, waypoint);
+    sim.apply_call_follow_ups_for_test(rules);
+    fired
+}
+
 /// Execute1096E3769..6E37DA uses ABD490[0..9], not Launch's B0C038
 /// ordering, and never selects +E8 or skips +27C. Alias input proves its
 /// Cell GetCoords uses the receiver's canonical coordinate before +5.
@@ -107,12 +115,7 @@ fn waypoint_curtain_uses_ground_spread_order_including_warped_foot() {
             )]));
         sim.sound_events.clear_for_test();
         OBSERVED.set(Some(Vec::new()));
-        assert!(super::at_waypoint(
-            &mut sim,
-            &rules,
-            1,
-            &mut crate::sim::world::FrameEffects::default()
-        ));
+        assert!(fire_at_waypoint(&mut sim, &rules, 1));
         let called: Vec<_> = OBSERVED
             .take()
             .unwrap()
@@ -169,12 +172,7 @@ fn waypoint_curtain_on_a_slope_past_the_table_plays_at_ground_zero() {
                 ry: 40,
             },
         )]));
-    assert!(super::at_waypoint(
-        &mut sim,
-        &rules,
-        1,
-        &mut crate::sim::world::FrameEffects::default()
-    ));
+    assert!(fire_at_waypoint(&mut sim, &rules, 1));
     let anim = sim.substrate.anims.iter().next().unwrap().1;
     let coord = anim.world_coord();
     assert_eq!([coord.x, coord.y, coord.z], [10368, 10368, 5]);
@@ -196,12 +194,7 @@ fn waypoint_curtain_calls_existing_infantry_and_organic_receivers_with_null_hous
             },
         )]));
     OBSERVED.set(Some(Vec::new()));
-    assert!(super::at_waypoint(
-        &mut sim,
-        &rules,
-        1,
-        &mut crate::sim::world::FrameEffects::default()
-    ));
+    assert!(fire_at_waypoint(&mut sim, &rules, 1));
     let damage: Vec<_> = OBSERVED
         .take()
         .unwrap()

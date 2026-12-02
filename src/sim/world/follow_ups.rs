@@ -417,6 +417,33 @@ pub(crate) enum CallFollowUp {
         attacker: u64,
         budget: i32,
     },
+    /// The rest of TAction109's walk around the waypoint cell `center`
+    /// ([`crate::sim::superweapon::iron_curtain::curtain_walk_at_waypoint`])
+    /// from cell-spread entry `spread`, at the live successor of `after`,
+    /// behind the notes `after`'s IronCurtain (vt+0x154, `0x006E37C9`) left,
+    /// which gamemd makes before it reads the successor (`+0x30`,
+    /// `0x006E37CF`).
+    CurtainWalk {
+        center: (i16, i16),
+        spread: u8,
+        after: u64,
+    },
+    /// The rest of `TeleportLocomotionClass::Update_Position`'s walk of the
+    /// destination cell, its tail and the calling state's use of the answer
+    /// ([`Simulation::chrono_walk_resume`]), behind the notes an object's
+    /// kill left (`ReceiveDamage` vt+0x16C at `0x0071836E`, `0x007183C8`,
+    /// `0x0071840F`), which gamemd makes before it reads on.
+    ChronoWalk(crate::sim::movement::ChronoWalk),
+    /// The rest of Walk's failed Find_Path tail for `id` from `stage`
+    /// ([`Simulation::finish_failed_walk_tail`]), behind the notes the part
+    /// before it left: the failed path receiver's (`+0x4F4`, `0x0075AFEE`),
+    /// whose destination the CloseEnough test reads, or a NULL
+    /// destination's or the exhausted retry's Target(NULL) (`0x0075B2B6`),
+    /// which come before the Stop (`0x0075B2D2`).
+    FailedWalkTail {
+        id: u64,
+        stage: crate::sim::movement::FailedWalkStage,
+    },
     /// The tech-tree recheck (House `+0x1FC`,
     /// [`HouseState::request_tech_recheck`](crate::sim::house_state::HouseState::request_tech_recheck))
     /// Ares's EMP recovery (`1004B528..575`) requests from `house` after
@@ -847,6 +874,9 @@ impl CallFollowUp {
             | Self::AresEmpRecovery { .. }
             | Self::FateTail { .. }
             | Self::BaseDefenseScan { .. }
+            | Self::CurtainWalk { .. }
+            | Self::ChronoWalk(_)
+            | Self::FailedWalkTail { .. }
             | Self::DestroyTeam { .. }
             | Self::FactoryQueues { .. }
             | Self::ExitBibNeighbours { .. }
@@ -1268,6 +1298,17 @@ impl Simulation {
                     attacker,
                     budget,
                 } => self.respond_to_base_attack_scan(rules, victim, attacker, budget),
+                CallFollowUp::CurtainWalk {
+                    center,
+                    spread,
+                    after,
+                } => self.curtain_walk_at_waypoint(rules, center, spread, after),
+                CallFollowUp::ChronoWalk(walk) => self.chrono_walk_resume(walk, rules),
+                CallFollowUp::FailedWalkTail { id, stage } => {
+                    if let Err(cause) = self.finish_failed_walk_tail(id, stage, rules) {
+                        log::debug!("{id} failed Walk tail: {cause}");
+                    }
+                }
                 CallFollowUp::TechRecheck { house } => {
                     if let Some(house) = self.houses.get_mut(&house) {
                         house.request_tech_recheck();

@@ -119,6 +119,8 @@ pub(crate) mod track_head;
 mod track_host;
 mod track_path;
 pub(crate) use track_path::SetterForceReassign;
+pub(crate) use teleport_chrono::{ChronoAnswer, ChronoWalk};
+pub(crate) use walk_path::FailedWalkStage;
 pub mod track_process;
 mod track_speed;
 pub(crate) mod track_turn;

@@ -21,6 +21,7 @@ use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::components::DriveCoord;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
+use crate::sim::movement::ChronoAnswer;
 use crate::sim::superweapon::cell_receiver_tests::test_terrain_cell;
 use crate::sim::world::Simulation;
 use crate::sim::world::intern_rule_type_ids;
@@ -443,6 +444,55 @@ fn retail_chrono_warp_telefrags_the_unit_at_the_destination() {
     assert_eq!(cell(&sim, tank), TARGET);
 }
 
+/// Two Foots on the destination: vanilla reads each object's successor
+/// after its kill (`0x0071842F`), which the first one's UnInit has cleared,
+/// so the walk ends and the second lives. Ares's MakeRoom (`1004B980`) read
+/// it before the kill and kills both.
+#[test]
+fn ares_make_room_reads_each_successor_before_the_kill() {
+    const RULES: &str = "\
+[CombatDamage]\nC4Warhead=Super\n\
+[VehicleTypes]\n0=MTNK\n\
+[Warheads]\n0=Super\n\
+[Super]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+[MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\n\
+Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n";
+    for ares in [false, true] {
+        let _ares = crate::rules::ares_switch::read_ares_way(ares);
+        let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(RULES))
+            .expect("make-room rules");
+        assert_eq!(rules.ares(), ares);
+        let (rules, mut sim, _) = world_with(rules, 64, &[]);
+        let owner = place(&mut sim, &rules, "MTNK", SOURCE, 0, false, false);
+        for _ in 0..2 {
+            place(&mut sim, &rules, "MTNK", TARGET, 0, false, false);
+        }
+        let listed: Vec<_> = sim
+            .cell_objects(
+                TARGET,
+                crate::sim::movement::locomotor::MovementLayer::Ground,
+            )
+            .collect();
+        let [
+            crate::sim::occupancy::CellObjectMember::Entity(first),
+            crate::sim::occupancy::CellObjectMember::Entity(second),
+        ] = listed[..]
+        else {
+            panic!("two Foots on the destination: {listed:?}");
+        };
+        let coord = DriveCoord {
+            x: i32::from(TARGET.0) * 256 + 128,
+            y: i32::from(TARGET.1) * 256 + 128,
+            z: 0,
+        };
+        let answer = sim.chrono_update_position(owner, coord, ChronoAnswer::WarpOut, &rules);
+        assert_eq!(answer, None, "the first kill's notes stop the walk");
+        sim.apply_call_follow_ups_for_test(&rules);
+        assert!(dead(&sim, first));
+        assert_eq!(dead(&sim, second), ares, "Ares {ares}");
+    }
+}
+
 /// The Teleport's Chronosphere states frame by frame against the native
 /// `chrono_process` rows: from the first frame after Launch case 4, each
 /// frame's state, owner bytes (`+0x270`, `+0x271`, `+0x27C`), timer and
@@ -539,11 +589,12 @@ fn retail_chrono_warp_frames_match_native_process() {
     assert_eq!(replayed, 4);
 }
 
-/// Update_Position (`Simulation::chrono_update_position`) against the native
-/// `chrono_update_position` rows, each rebuilt on the retail map: the owner
-/// armed by the two clicks, the row's levels, bridge flags, victims, Iron
-/// Curtain, OnBridge, Marked and `+0x288`; then the answer, who died, the
-/// new `+0x288`, Marked and OnBridge. A blocked row's nearby cell is the one
+/// Update_Position (`Simulation::chrono_update_position` and
+/// `chrono_place`) against the native `chrono_update_position` rows, each
+/// rebuilt on the retail map: the owner armed by the two clicks, the row's
+/// levels, bridge flags, victims, Iron Curtain, OnBridge, Marked and
+/// `+0x288`; then the answer, who died, the new `+0x288`, Marked and
+/// OnBridge. A blocked row's nearby cell is the one
 /// VERA's search picks in that world on this frame (the search draws from
 /// its pool by frame), which the oracle's stub answers. Rows this map
 /// cannot build are left out: an object on the bridge list, two objects in
@@ -640,15 +691,23 @@ fn retail_chrono_update_position_matches_native_rows() {
             runtime.set_resolved_destination(coord(&row["marked"]));
         }
 
-        let answer = sim.chrono_update_position(
-            owner,
-            target,
-            place,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
+        let answer = if place {
+            sim.chrono_place(owner, target, &rules);
+            Some(true)
+        } else {
+            let answer = sim.chrono_update_position(owner, target, ChronoAnswer::WarpOut, &rules);
+            sim.apply_call_follow_ups_for_test(&rules);
+            // A walk that waited behind a kill answers through state 2's
+            // arm, which a removed owner no longer has.
+            answer.or_else(|| {
+                let warp = sim.substrate.entities.get(owner)?.chrono_warp()?;
+                Some(warp.state() == 4)
+            })
+        };
 
-        assert_eq!(u8::from(answer), int(&row["result"]) as u8, "{row}");
+        if let Some(answer) = answer {
+            assert_eq!(u8::from(answer), int(&row["result"]) as u8, "{row}");
+        }
         let killed: Vec<&str> = row["events"]
             .as_array()
             .unwrap()
