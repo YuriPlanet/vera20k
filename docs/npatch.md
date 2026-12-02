@@ -250,6 +250,12 @@ The sections follow the behavior chains of #3024.
   suicide, and the arm treats the fired slot as numbered under the switch;
   the shot is not launched, so the Terrorist and the IFV passenger keep
   their native single blast. Stock is unchanged.
+- #2949 (NPExt changelog item 43): a Unit's `Burst=1` shot consumes a
+  two-slot parity, so the FLH lateral mirror alternates the Aegis's missile
+  launches; native's remainder wrapped the index to 0 and every shot left
+  the same side. Only units take it — the DESO and SHK are infantry and keep
+  the native slot — the stored index stays 0/1, and a multi-slot burst is
+  unchanged.
 
 ### Weapon, wave and projectile source, path and range
 

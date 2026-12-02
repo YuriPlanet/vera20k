@@ -2239,7 +2239,11 @@ pub(super) fn emit_admitted_fire(
             entity
                 .seldom
                 .weapon_burst
-                .complete_shot(weapon.burst.max(1));
+                .complete_shot(burst::npatch_burst_slots(
+                    weapon.burst,
+                    snap.category,
+                    rules.npatch_fixes(),
+                ));
         }
         let weapon_id = world.interner.intern(selected.weapon_id);
         world.fire_disk_laser(
@@ -2937,7 +2941,11 @@ pub(super) fn emit_admitted_fire(
         entity
             .seldom
             .weapon_burst
-            .complete_shot(weapon.burst.max(1));
+            .complete_shot(burst::npatch_burst_slots(
+                weapon.burst,
+                snap.category,
+                rules.npatch_fixes(),
+            ));
         entity.last_fire_frame.record(binary_frame);
     }
     // TechnoClass::FireAt6FF38F calls VocClass::PlayAt7509E0 before the
