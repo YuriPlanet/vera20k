@@ -12,8 +12,10 @@ still separate this from a release.
 
 ## Layout
 
-Everything Android-specific lives in `android/`: it is both the
-`vera20k-android` Cargo package and the Gradle project root.
+Android's activity, Java/Kotlin bridges and native libraries live in `android/`,
+which is both the `vera20k-android` Cargo package and the Gradle project root.
+The platform-neutral queues they feed (`src/util/android_*`) live in the shared
+crate so desktop builds compile them with no hooks installed.
 
 | Path | What it is |
 |---|---|
@@ -21,13 +23,19 @@ Everything Android-specific lives in `android/`: it is both the
 | `android/lib_mappic/` | The `vera20k-mappic` cdylib (`libvera20k_mappic.so`): `MapPictureService.nativeRun`, which calls `app::run_map_picture_helper` to draw the request the menus wrote. It links the client with `ui-fonts` off, so it does not embed the fallback fonts, and it declares the `android_main`/`__wrap_pthread_create` symbols the client's Android glue still references. |
 | `android/vera-activity/` | The library module (`com.android.library`, namespace `org.vera20k`): `VeraActivity`, the touch HUD, the helpers, the resources and the packaged map, the activity manifest entry with `android:process="${veraGameProcess}"`, and the `jniLibs/` the Rust libraries land in. The JVM tests live in its `src/test`. |
 | `android/app/` | The stand-alone engine APK: a thin application module (`applicationId` `org.vera20k`) over `:vera-activity` that holds the launcher-icon activity aliases, the version, signing and ABI list, and sets `veraGameProcess` to its own process, so the APK stays single-process. |
-| `android/vera-activity/src/main/java/org/vera20k/VeraActivity.kt` | Starts the system folder picker, or the file picker for a ZIP, and reads the pick through Android's `ContentResolver` ([Importing the game files](#importing-the-game-files)). It also owns BACK: an `OnBackPressedCallback` for the predictive-back gesture, and `dispatchKeyEvent` for a `KEYCODE_BACK` key, which a device with 侧滑跟手动画 (predictive back) off delivers instead of the gesture. |
+| `android/vera-activity/src/main/java/org/vera20k/VeraActivity.kt` | Starts the system folder picker, or the file picker for a ZIP, and reads the pick through Android's `ContentResolver` ([Importing the game files](#importing-the-game-files)); installs the hardware-pointer, stylus, Credential Manager and virtual-Autofill JNI methods. It also owns BACK: an `OnBackPressedCallback` for the predictive-back gesture, and `dispatchKeyEvent` for a `KEYCODE_BACK` key, which a device with 侧滑跟手动画 (predictive back) off delivers instead of the gesture. |
+| `android/vera-activity/src/main/java/org/vera20k/StylusInput.kt` | Classifies mouse/touchpad/stylus events, forwards pressure/tilt/orientation, tracks the 400 ms pen hold and registers the ColorOS double-click broadcast. |
+| `android/vera-activity/src/main/java/org/vera20k/WolCredentials.kt` | WOL sign-in's system Credential Manager client: saved-password picker and create-password save. |
+| `android/vera-activity/src/main/java/org/vera20k/AutofillOverlayView.kt` | Transparent `View` over the GameActivity surface exposing the WOL account fields as virtual `ViewStructure` nodes with screen bounds, hints and focus for Google Password Manager. |
 | `android/vera-activity/src/main/java/org/vera20k/AssetImportJob.kt` | Owns import admission, cancellation, safe destination paths, unpacking a ZIP, atomic publication of the completed copy and removing what a killed import left. Its filesystem tests run on the JVM. |
 | `android/vera-activity/src/main/jniLibs/` | Where `cargo ndk -o` writes both libraries, `libvera20k_android.so` and `libvera20k_mappic.so`. Generated, git-ignored. |
 | `src/app/input/android_back.rs` | BACK's press queue and the in-match flag. A press is stored, never dropped, and wakes the event loop through its proxy, so an idle shell page answers on its next frame; the flag only decides whether the activity leaves the system's edge gestures alone. |
 | `src/app/handler.rs` (BACK router) | `App::android_back`: the boxes first (the VERA dialogs, the network room's Game Options, Start Game's verify), then the shell's own message box, the in-match Escape edge, then the screen's page (`App::android_back_page`). Each mapping runs the same owner its on-screen control runs, so BACK and the button cannot drift apart. |
 | `src/entry.rs` | Start-up shared with the desktop binary: logging, panic hook, banner, event loop, exit status. `main.rs` is now just the CLI switches plus a call into it. |
 | `src/util/display_insets.rs` | The screen's top-left cutout and rounded-corner inset. The activity measures both from the window insets in screen pixels; `frame_offset` converts them to render-frame units, and the message lane plus the performance panels move in by them. |
+| `src/util/android_credentials.rs` | Platform-neutral queue between `WolCredentials.kt` and the WOL shell; desktop builds install no hooks. |
+| `src/util/android_autofill.rs` | Publishes the WOL form's `EditableSnapshot` to the virtual-Autofill overlay and receives filled text back. |
+| `src/util/android_editable.rs` | The shared edit snapshot: id, screen rect, text, caret, composition, focus, hint and input type; Autofill consumes it now and the IME anchor can reuse it. |
 
 The library name must stay in sync: the crate is `vera20k-android`, so the
 artifact is `libvera20k_android.so`. GameActivity carries no
@@ -662,6 +670,56 @@ button, not navigation: Android raises one for a mouse's right click, and the
 pointer bridge has already handled the button, so `dispatchKeyEvent` drops it
 rather than open the pause menu. In a menu it is the page's Back like any
 other BACK, so a mouse's back button still leaves the page.
+
+## WOL credentials
+
+The online sign-in form uses Android's Credential Manager through
+`WolCredentials.kt` (`androidx.credentials`). It needs only the Activity, not a
+real `EditText`, so it works over the GameActivity surface: opening the form
+asks the system provider for a saved password (with `CancellationSignal`
+cancellation when leaving the form or opening a popup) and fills the
+username/password Edit nodes. Offering a password to the provider runs only
+after the lobby accepts the sign-in (`http::Response::Authenticated`), covering
+sign-in, registration and password reset while skipping a redundant re-prompt
+for a credential the provider itself just supplied. The store remains the
+system's, and the existing `Account.json` sign-in token stays the fallback when
+no provider (for example a build without GMS) can answer. Missing or failing
+providers are caught and logged without crashing, leaving manual entry intact.
+
+`src/util/android_credentials.rs` is the platform-neutral queue: the Android
+crate installs its JNI hooks (`request`, `cancel`, `save`), the shell drains
+results in `shell_wol::poll`, and desktop builds have no hooks.
+
+`src/util/android_editable.rs` owns the shared `EditableSnapshot`: field id,
+screen rectangle, text, caret, composition, focus, autofill hint and input
+type. Autofill consumes it now; a future IME cursor anchor can consume the same
+snapshot without walking the GUI form again. `login::sync_autofill` builds it
+from `WolAccountForm` and the GUI edit state (omitting the remembered-token
+placeholder `********` so it is never reported as a real password); the Android
+Autofill overlay turns each field into a `ViewStructure` child.
+
+The same form also exposes virtual Autofill nodes through
+`AutofillOverlayView.kt`, a transparent View over the GameActivity surface.
+`login::sync_autofill` publishes each account field's id, hint (username,
+password, `newPassword` only on Register/Reset, email), input type, rect and
+text. On Create Account (`FormKind::Register`), the email row is isolated from
+the password rows: focusing Email exposes only `emailAddress` (so Google
+Autofill offers the user's saved email addresses instead of a previously saved
+`org.vera20k` username), focusing Password/Confirm exposes `newUsername` +
+`newPassword` without Email, and focusing Username hides Autofill.
+`AutofillVirtualState` stages each update atomically until `endFields`,
+restarts the Autofill session (`cancel()` before `notifyViewEntered`) whenever
+the visible `(id, hint)` schema changes, emits `notifyValueChanged` on text
+edits and `notifyViewExited`/`notifyViewEntered` only on focus or screen-bound
+changes, and `autofill()` delivers filled datasets as one atomic JNI batch
+(`nativeAutofillBatch`). This is what lets Google
+Password Manager offer a generated password on Create Account without polluting
+the email row, while preserving Register's fields across the email-code Verify
+step and committing the session on `connect_succeeded` (cancelling only on exit
+or failed sign-in). Each child gets parent-relative bounds via
+`ViewStructure.setDimens` (the API is `setDimens`, not `setDims`) in ascending
+virtual-id order, while `AutofillManager.notifyViewEntered` adds the overlay's
+`getLocationOnScreen` offset so multi-window and split-screen popups align.
 
 ## Touch chat
 
