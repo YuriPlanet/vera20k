@@ -29,7 +29,7 @@ ShowPowerPlantEnhancerRange=false
 当建筑物的列表非空且 `Amount` 不为 0 或 `Factor` 不为 1 时，建筑物就是增强器。Phobos 的 `BuildingClass_GetPowerOutput_Enhancer` 钩子 (`0x44E826`) 替换原版输出总和：
 
 - 没有电源 (`HasPower`) 或 EMP 输出为 0 的工厂；
-- 每个所有者的增强器都处于活动状态，有动力，命名植物（或已安装的升级）类型，位于植物的`Range`内`ObjectClass::Distance_To`（`0x5F6440`，平面，减去植物的基础），并且位于其类型的`MaxCount`乘以`Factor`并添加`Amount`（`BuildingTypeExt::GetEnhancedPower`）；
+- 每个所有者的增强器都处于活动状态，有动力，命名发电厂（或已安装的升级）类型，位于发电厂的`Range`内`ObjectClass::Distance_To`（`0x5F6440`，平面，减去发电厂的基础），并且位于其类型的`MaxCount`乘以`Factor`并添加`Amount`（`BuildingTypeExt::GetEnhancedPower`）；
 - 因子输出经过四舍五入，通过 `DamageFactor` 按健康状况进行缩放，并在健康状况缩放后添加金额。
 
 当放置建筑物时，当两个开关都打开且增强器位于基础中心 1.5 个范围内时（`TacticalClass_DrawRadialIndicator_Building_Extras`、`0x6DBEA3`），当前玩家的每个激活增强器（命名放置类型并具有范围）都会绘制其范围环。
@@ -47,4 +47,4 @@ ShowPowerPlantEnhancerRange=false
 - Phobos 的 `BuildingClass_GetRadialIndicatorRange_Extras` (`0x45670D`) 为选定的增强器提供了自己的射程环，但未移植。
 - `[AudioVisual] ShowPowerPlantEnhancerRange=` 是从每个场景的规则中读取的。 Phobos 与其他 `RulesExt` 标量（`LoadBeforeTypeData`、`0x679A15`）一起读取它，这些标量比场景寿命更长，因此只有早期地图集才会携带该值。
 - 放置环是在增强器的 `GetCoords` 高度而不是单位底板高度 (`0x578080`) 处绘制的；两人同意在平坦的地基上建造一座建筑。
-- 凭借`PowerPlant.DamageFactor=1`，VERA20K 保留了输出和健康状况的 x87 产品，这会砍掉。 Phobos 是用 `/arch:SSE2` 构建的，因此其产品四舍五入到最接近的值：在某些健康值下，受损植物提供的能量比 Phobos 少 1 个。 Phobos 通过二进制 32 产品传递的 2^24 及更多输出也没有建模。
+- 凭借`PowerPlant.DamageFactor=1`，VERA20K 保留了输出和健康状况的 x87 产品，这会砍掉。 Phobos 是用 `/arch:SSE2` 构建的，因此其产品四舍五入到最接近的值：在某些健康值下，受损发电厂提供的能量比 Phobos 少 1 个。 Phobos 通过二进制 32 产品传递的 2^24 及更多输出也没有建模。

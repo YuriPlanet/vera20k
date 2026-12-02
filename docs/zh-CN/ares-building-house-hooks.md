@@ -36,7 +36,7 @@ AllowParallelAIQueues=no         ; a computer house builds in one factory per ca
 
 ## 步兵
 
-InfDeath 表的动画（InfantryExplode、FlamingInfantry、the electrocution anim、InfantryHeadPop、InfantryNuked、InfantryBrute）采用 SetMakeInfOwner，无需调用程序； InfantryVirus 和 InfantryMutate 将其与杀手的阵营一起带走，`invoker` 病毒动画失去了其重新映射（10025D20、10025F50、10025EB0）。 paradrop 和 NotHuman 病毒动画以相同的方式拥有并在其类型没有 `SpawnsParticle` (10025EF0) 时保留。 TAction PlayAnimAt 在触发器的阵营（10025C20，0x6E232E）拥有一个 `MakeInfantry=` 动画。持有 C4 能力的等级会像 `C4=` 类型（0x51A4D2、0x51C325）一样植物并进入目标建筑物的单元格。惊慌失措的步兵不会在海滩或水上俯卧（100256F0，0x5201CC）。
+InfDeath 表的动画（InfantryExplode、FlamingInfantry、the electrocution anim、InfantryHeadPop、InfantryNuked、InfantryBrute）采用 SetMakeInfOwner，无需调用程序； InfantryVirus 和 InfantryMutate 将其与杀手的阵营一起带走，`invoker` 病毒动画失去了其重新映射（10025D20、10025F50、10025EB0）。 paradrop 和 NotHuman 病毒动画以相同的方式拥有并在其类型没有 `SpawnsParticle` (10025EF0) 时保留。 TAction PlayAnimAt 在触发器的阵营（10025C20，0x6E232E）拥有一个 `MakeInfantry=` 动画。持有 C4 能力的等级会像 `C4=` 类型（0x51A4D2、0x51C325）一样安放并进入目标建筑物的单元格。惊慌失措的步兵不会在海滩或水上俯卧（100256F0，0x5201CC）。
 
 ## 超级武器
 
@@ -272,7 +272,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 | `518434` | InfantryClass_ReceiveDamage_SkipDeathAnim | `10025640` | 剩余：驻守步兵跳过其死亡动画（驻防不保留） |
 | `519D9C` | InfantryClass_UpdatePosition_MultiEngineer | `10025880` | 较早移植 |
 | `519FAF` | InfantryClass_UpdatePosition_EngineerRepairsFriendly | `100257A0` | 较早移植 |
-| `51A4D2` | InfantryClass_UpdatePosition_C4Ability | `10025730` | 移植：C4能力等级植物(`c4_plant`) |
+| `51A4D2` | InfantryClass_UpdatePosition_C4Ability | `10025730` | 移植：C4 能力等级安放(`c4_plant`) |
 | `51C325` | InfantryClass_IsCellOccupied_C4Ability | `10025580` | 移植：C4 能力等级进入 Sabotage 的建筑单位 (`object_entry`) |
 | `51D799` | InfantryClass_PlayAnim_WaterSound | `100255F0` | 残余：水声仅适用于 AmphibiousDestroyer 外部运输（音频） |
 | `51DF38` | InfantryClass_Remove | `10025660` | 剩余：驻军在 Limbo 上发布（仅Ares驻军向后指针；VERA 驻军拥有自己的占领者列表） |

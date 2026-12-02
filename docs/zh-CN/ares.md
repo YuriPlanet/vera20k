@@ -61,7 +61,7 @@ Ares 与 `phobos` 和 `npatch` 构建功能相结合，每个实现的功能在�
 - [Fourth and later Side defaults](ares-side-defaults.md)：机组人员、工程师、技术员、伪装、幸存者除数、AI基地防御和计数、伞降列表/飞机、降落伞动画、工具提示和消息颜色以及注册端AI触发令牌。得分屏幕、对话背景和猎人探索者启动保持独立。
 - [Country presentation](ares-country-presentation.md)：`File.Flag`、`MenuText.Status`、`File.Taunt`、`ListIndex`、随机/AI 选择权重、ParentCountry 继承以及 shell/Co-Op 标志和状态消费者。观战者艺术被保留，但还没有渲染器。
 - [Paradrop overrides](ares-country-paradrop.md)：超级武器自己的`ParaDrop.*` 飞机（也包括车辆），然后是国家的`ParaDrop.Types`、`.Num`、`.Aircraft` 和`Parachute.Anim` 在SideExt 值前面。
-- [Country AI power plants](ares-country-powerplants.md)：`AI.PowerPlants=`以及人工智能在拼接一株植物时可以构建的植物之间的绘制。
+- [Country AI power plants](ares-country-powerplants.md)：`AI.PowerPlants=`以及人工智能在拼接一座发电厂时可以构建的发电厂之间的绘制。
 - [Generic production prerequisites](ares-prerequisites.md)、`Prerequisite.Lists`、`Prerequisite.Negative`、`Prerequisite.RequiredTheaters` 和 `Prerequisite.StolenTechs`。
 - [Factory-source restrictions](../../src/sim/production/can_build.rs)（`BuiltAt`、`Factory.ExplicitOnly`）和[Country plan qualification](../../tools/rules_oracle/ares_factory_owners.md)（`FactoryOwners`、禁止国家和永久计划）。
 - [Vehicle drivers](../../src/sim/vehicle_theft.rs)：`CanDrive`，国家`CanBeDriven`，车辆盗窃和驾驶员更换，乘客和幸存者交接。 [KillDriver](../../src/sim/vehicle_theft/driver_kill.rs) 尊重类型/等级保护、健康和机会门；无人驾驶船体停止工作，直到有新驾驶员进入。脚`Operator`要求停用空船体，并在合格乘客进入时通过共享电源/EMP进入恢复它。特定于建筑物的操作员更新仍然在此路径之外。每个类型`Survivor.*`、`Crew.TechnicianChance`、`Crew.EngineerChance` 和可空飞机`Crashable` 共享现有机组人员和安置所有者。这些路径在游戏玩 Ares 时运行。
@@ -82,7 +82,7 @@ Ares 与 `phobos` 和 `npatch` 构建功能相结合，每个实现的功能在�
 - [Cloak, PoweredBy, radar jammers and sensor arrays](ares-cloak-power.md)
 - [Superweapon common keys, Battery, Protect and SonarPulse](ares-superweapon-common.md)：充能消耗、`SW.AlwaysGranted`、`SW.Unstoppable`、EVA、消息和侧边栏文本键以及`SidebarPalette`。 DropPod 和原版类型选项（Chronosphere、Dominator、Lightning 等）保持独立。
 - [Veterancy, academies, build time and cloning](ares-veterancy.md)：`Promote.*`、`Experience.*`、`Academy.*`、`BuildTime.*`、`FactoryPlant.Multiplier`、`Cloneable`、`ClonedAt`、`ClonedAs` 和 `CloningFacility`。
-- [Ivan bombs, abductors and weapon extras](ares-ivan-bomb-abductor.md)：`IvanBomb.*`来自种植武器，`Abductor.*`与`ImmuneToAbduction`，`ApplyDamage`，`ProjectileRange`和玩家的引爆（`IvanBomb.CanDetonate*`）。 `Cursor.Attack*` 仍处于该链之外。
+- [Ivan bombs, abductors and weapon extras](ares-ivan-bomb-abductor.md)：`IvanBomb.*`来自安放武器，`Abductor.*`与`ImmuneToAbduction`，`ApplyDamage`，`ProjectileRange`和玩家的引爆（`IvanBomb.CanDetonate*`）。 `Cursor.Attack*` 仍处于该链之外。
 - [Building types](ares-building-types.md)：高级瓦砾（`Rubble.*`），`EngineerRepairable`，城市战斗和可突袭驻军（`UC.*`，`Bunker.Raidable`，`CanBeOccupiedBy`），`IsPassable`，`EngineerDamage`，`EngineerAlwaysCaptureTech`，以及第二部分的出售，归还，降级，电源切换和停靠键。 `SolidHeight`/`SolidLevel` 火线阻挡仍然在此链之外。
 - [Techno types](ares-techno-types.md)：定制导弹（`Missile.*`），重装和空弹药键，`Gattling.Cycle`，挤压伤害，狂暴ROF，被动捕获，`CivilianEnemy`，伤害烟雾和火花，`CrashSpin`，`PassengerTurret`，自愈率和战斗延迟，坠落率，`AirRate`， `NoManualUnload`/`NoManualEnter`、荒凉者、牛和炸弹角色、排水键和建筑重新加载。
 - [Superweapon retail types](ares-superweapon-types.md)：时空传送圈和时空扭曲（`Chronosphere.*`、`Chronoshift.*`）、核弹（`Nuke.*`、`NukeFlash.Duration`、`PreImpactAnim`）、心灵支配者（`Dominator.*`）和基因变异者（`Mutate.*`）的Ares操控者，以及`Light.*`。第 2 部分到第 4 部分介绍了构建 chronoshift、SpyPlane 和 Lightning Storm（`Lightning.*`、`LightningRod.Modifier`）以及 EMPulse 和 EMP 炮任务，第 5 部分是 DropPod 及其 AI 目标的发射。
