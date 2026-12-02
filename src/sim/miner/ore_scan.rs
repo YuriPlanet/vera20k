@@ -153,7 +153,9 @@ pub(crate) fn search_for_tiberium_and_move(
         return Ok(false);
     }
     let own = (entity.position.rx(), entity.position.ry());
-    let Some(cell) = scan_for_tiberium(sim, rules, overlay_registry, id, range)? else {
+    let native = scan_for_tiberium(sim, rules, overlay_registry, id, range)?;
+    // Wasm module `HarvestCell` on the scan's answer (`ext_modules::control`).
+    let Some(cell) = sim.module_harvest_cell(rules, id, native) else {
         return Ok(false);
     };
     if cell == own {
@@ -182,7 +184,9 @@ pub(crate) fn search_for_tiberium_and_move(
 /// Building ([`techno_scan_for_tiberium`]). Its third argument (0 for
 /// `SlaveMinerShortScan`, 1 for `SlaveMinerLongScan` at `0x006B006B` and
 /// `0x006B00BB`) is read by neither body. `None` is the `(0,0)` no-cell
-/// answer.
+/// answer. A Wasm module deciding `HarvestCell` has the last word on it: each
+/// caller holding the world asks right after the scan
+/// ([`Simulation::module_harvest_cell`]).
 pub(crate) fn scan_for_tiberium(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -230,8 +234,7 @@ pub(crate) fn scan_for_tiberium(
             range,
         )?
     };
-    // Wasm module `HarvestCell` on the scan's answer (`ext_modules::control`).
-    Ok(sim.module_harvest_cell(rules, id, native))
+    Ok(native)
 }
 
 /// `FootClass::Scan_For_Tiberium @ 0x004DD0A0`: the mover's own cell when

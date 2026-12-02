@@ -838,11 +838,21 @@ fn slave_miner_kick_matches_the_original_guard_and_area_guard() {
     for (row, name) in rows(&corpus, "unit_mission") {
         let mut s = row_scene(&row["input"]);
         let mission = mission(row["input"]["owner_mission"].as_str().unwrap());
-        let kicked = s
-            .scene
-            .sim
-            .slave_master_mission_kick(s.master, mission, &s.scene.rules, Some(registry()))
-            .unwrap();
+        let sim = &mut s.scene.sim;
+        let rules = &s.scene.rules;
+        let kicked = sim
+            .slave_master_kick_due(s.master, rules, Some(registry()))
+            .unwrap()
+            .decide(|native| sim.module_harvest_cell(rules, s.master, native))
+            .then(|| {
+                crate::sim::slave_manager::slave_master_kick(
+                    &mut sim.substrate,
+                    &mut sim.scenario_rng,
+                    rules,
+                    s.master,
+                    mission,
+                )
+            });
         assert_eq!(
             kicked.is_some(),
             row["kicked"].as_bool().unwrap(),

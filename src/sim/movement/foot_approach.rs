@@ -447,7 +447,8 @@ impl Simulation {
         if self.substrate.entities.get(id).is_some_and(|actor| {
             actor.attack_target.target().is_some() && actor.infantry_deploy_doing()
         }) {
-            self.approach_infantry_deploy_arm(id, rules, frame_effects);
+            self.approach_infantry_deploy_arm(id, rules);
+            self.apply_call_follow_ups(rules, frame_effects);
             return;
         }
         if !owns_foot_approach(
@@ -475,7 +476,8 @@ impl Simulation {
             .and_then(|actor| self.object_type(actor.type_ref(), rules))
             .is_some_and(|object| rules.infantry_auto_deploy_for(object))
         {
-            self.approach_infantry_deploy_arm(id, rules, frame_effects);
+            self.approach_infantry_deploy_arm(id, rules);
+            self.apply_call_follow_ups(rules, frame_effects);
         }
     }
 }
@@ -553,13 +555,10 @@ impl Simulation {
     /// Both arms also test the no-move argument (`0x00522411`, `0x0052243C`),
     /// which every Approach caller passes as 0. Not ported: the
     /// `Get_MissionControl` call at `0x005224A8` only supplies a pointer the
-    /// arm discards.
-    fn approach_infantry_deploy_arm(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
+    /// arm discards. What the undeploy, the deploy request or the stop leave
+    /// waits for Approach, which applies it right after the arm; the stop's
+    /// rest waits behind what it left ([`approach_deploy_tail`]).
+    fn approach_infantry_deploy_arm(&mut self, id: u64, rules: &RuleSet) {
         let Some(actor) = self.substrate.entities.get(id) else {
             return;
         };
@@ -638,7 +637,6 @@ impl Simulation {
                     false,
                     rules,
                 );
-                self.apply_call_follow_ups(rules, frame_effects);
                 if let Err(cause) = answer {
                     log::debug!("infantry {id} Approach undeploy: {cause}");
                 }
@@ -651,13 +649,38 @@ impl Simulation {
         if !crate::sim::movement::motion_query::is_moving(actor).unwrap_or(false) {
             // A deploy the Wasm module `DeployAllowed` refuses leaves him
             // standing; the next Approach asks again.
-            let deploy = self.infantry_request_deploy(id, false, rules);
-            self.apply_call_follow_ups(rules, frame_effects);
+            let deploy = crate::sim::deploy::infantry_request_deploy(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.map.zone_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.trigger_runtime,
+                id,
+                rules,
+            );
             if let Err(cause) = deploy {
                 log::debug!("infantry {id} Approach deploy: {cause}");
             }
             return;
         }
+        let left = self.substrate.call_follow_ups.len();
         let answer = locomotor_stop_moving(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -684,17 +707,32 @@ impl Simulation {
             id,
             rules,
         );
-        self.apply_call_follow_ups(rules, frame_effects);
         if let Err(cause) = answer {
             log::debug!("infantry {id} Approach deploy stop: {cause}");
         }
-        // 0x005224A1 writes the pending-deploy byte after Stop_Moving
-        // returns, so the Stop callback that just ran could not consume it.
-        if let Some(actor) = self.substrate.entities.get_mut(id) {
-            actor.mission_leaf.set_infantry_pending_deploy(1);
+        if self.substrate.call_follow_ups.len() > left {
+            self.substrate
+                .call_follow_ups
+                .push(crate::sim::world::CallFollowUp::ApproachDeployTail { id });
+            return;
         }
-        let _ = self.scenario_rng.next_range_u32_inclusive(0, 2);
+        approach_deploy_tail(&mut self.substrate.entities, &mut self.scenario_rng, id);
     }
+}
+
+/// The rest of the Approach deploy arm after its stop
+/// ([`Simulation::approach_target`]'s deploy arm): `0x005224A1` writes the
+/// pending-deploy byte (Infantry `+0x6E4`) after Stop_Moving returns, so the
+/// Stop callback that just ran could not consume it, and the arm draws one
+/// Scenario RandomRanged(0, 2) it discards (`..0x005224C1`). When the stop
+/// left notes, it waits behind them as
+/// [`CallFollowUp::ApproachDeployTail`](crate::sim::world::CallFollowUp::ApproachDeployTail):
+/// gamemd makes them inside the stop.
+pub(crate) fn approach_deploy_tail(entities: &mut EntityStore, rng: &mut SimRng, id: u64) {
+    if let Some(actor) = entities.get_mut(id) {
+        actor.mission_leaf.set_infantry_pending_deploy(1);
+    }
+    let _ = rng.next_range_u32_inclusive(0, 2);
 }
 
 /// Whether the Foot body ([`Self::approach_foot_target`]) represents

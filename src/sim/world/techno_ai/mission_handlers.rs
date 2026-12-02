@@ -973,7 +973,22 @@ pub(crate) fn dispatch_foot_mission(
             // Miner's kick (`0x00740815..0x0074084F`, `sim::slave_manager`),
             // then the harvester arms and the Construction Yard maker's Unload
             // arm, in that order.
-            let kick = sim.slave_master_mission_kick(id, mission, rules, ctx.overlay_registry);
+            // ShouldRecallSlaves's scan goes to the Wasm module `HarvestCell`
+            // first (`ext_modules::control`).
+            let kick = sim
+                .slave_master_kick_due(id, rules, ctx.overlay_registry)
+                .map(|due| {
+                    due.decide(|native| sim.module_harvest_cell(rules, id, native))
+                        .then(|| {
+                            crate::sim::slave_manager::slave_master_kick(
+                                &mut sim.substrate,
+                                &mut sim.scenario_rng,
+                                rules,
+                                id,
+                                mission,
+                            )
+                        })
+                });
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
             if let Some(delay) = kick? {
                 MissionHandlerEvaluation::cadence(delay)
@@ -1073,12 +1088,22 @@ pub(crate) fn dispatch_foot_mission(
         // `RandomRanged(0, 2)`; anything else runs the Foot body, which
         // starts an idle manager's hunt itself (`evaluate_foot_area_guard`).
         (EntityCategory::Unit, Some(MissionType::AreaGuard)) => {
-            let kick = sim.slave_master_mission_kick(
-                id,
-                MissionType::AreaGuard,
-                rules,
-                ctx.overlay_registry,
-            );
+            // ShouldRecallSlaves's scan goes to the Wasm module `HarvestCell`
+            // first (`ext_modules::control`).
+            let kick = sim
+                .slave_master_kick_due(id, rules, ctx.overlay_registry)
+                .map(|due| {
+                    due.decide(|native| sim.module_harvest_cell(rules, id, native))
+                        .then(|| {
+                            crate::sim::slave_manager::slave_master_kick(
+                                &mut sim.substrate,
+                                &mut sim.scenario_rng,
+                                rules,
+                                id,
+                                MissionType::AreaGuard,
+                            )
+                        })
+                });
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
             match kick? {
                 Some(delay) => MissionHandlerEvaluation::cadence(delay),
@@ -1457,7 +1482,32 @@ fn infantry_automatic_guard_delay(
     if !moving {
         //521631..521659 returns raw signed Count27 even when DoAction refuses
         // (or the Wasm module `DeployAllowed` does).
-        let _ = sim.infantry_request_deploy(id, false, rules);
+        let _ = crate::sim::deploy::infantry_request_deploy(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.map.zone_grid.as_ref(),
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            sim.map.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            &sim.trigger_runtime,
+            id,
+            rules,
+        );
         return rules
             .animation_sequence_in_category(
                 crate::rules::object_type::ObjectCategory::Infantry,

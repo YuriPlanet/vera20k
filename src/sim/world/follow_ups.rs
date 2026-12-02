@@ -20,7 +20,6 @@ use crate::sim::building_art::set_building_stuff_enabled;
 use crate::sim::combat::EntityDamageEvent;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::movement::DestinationTiming;
-use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::slave_manager::reset_live_slaves;
 use crate::sim::team_script_vm::team_remove_member;
@@ -279,10 +278,13 @@ pub(crate) enum CallFollowUp {
     /// base flag write (`0x0055A910`), after the re-target's Move_To, which
     /// refuses an unpowered owner.
     PowerOffTail { id: u64 },
-    /// Walk's pending deploy (Stop callback `0x00521B40`) while a Wasm
-    /// module decides `DeployAllowed`: the unforced Do_Action(Deploy) the
-    /// module is asked about first ([`Simulation::infantry_request_deploy`]),
-    /// for an owner still stored. The callback has dropped the pending byte.
+    /// An unforced deploy request
+    /// ([`crate::sim::deploy::infantry_request_deploy`]: Walk's pending
+    /// deploy, Stop callback `0x00521B40`, which has dropped the pending
+    /// byte; Guard's automatic deploy, `0x00521631`; the Approach deploy arm,
+    /// `0x00522472`) while a Wasm module decides `DeployAllowed`: the module
+    /// is asked, then Do_Action(Deploy) runs unless it refused, for an owner
+    /// still stored.
     PendingDeploy { id: u64 },
     /// `CellClass::PickupCrate` (`0x00481A00`) for Foot `id` at `cell`, which
     /// held a crate when a head commit took its step there
@@ -356,7 +358,8 @@ pub(crate) enum CallFollowUp {
     /// sets 3 after Enter_Idle_Mode, which can Commence a new mission.
     MissionState { id: u64, state: u32 },
     /// `Assign_Destination(NULL)` (vtable `+0x480`,
-    /// [`assign_null_destination`]) its callee made on `id` as its last act.
+    /// [`assign_null_destination`](crate::sim::movement::assign_null_destination))
+    /// its callee made on `id` as its last act.
     NullDestination { id: u64 },
     /// `Stun` (Foot `0x004D5660`, Techno vt+0x3A0, [`Simulation::stun`]) a
     /// sinking start made on `id` as its last act.
@@ -444,6 +447,12 @@ pub(crate) enum CallFollowUp {
         id: u64,
         stage: crate::sim::movement::FailedWalkStage,
     },
+    /// The rest of the Approach deploy arm for `id`
+    /// ([`crate::sim::movement::approach_deploy_tail`]: the pending-deploy
+    /// byte, `0x005224A1`, for an owner still stored, and the discarded
+    /// Scenario RandomRanged(0, 2)), behind the notes its stop
+    /// (ILocomotion+0x48) left, which gamemd makes inside the stop.
+    ApproachDeployTail { id: u64 },
     /// The tech-tree recheck (House `+0x1FC`,
     /// [`HouseState::request_tech_recheck`](crate::sim::house_state::HouseState::request_tech_recheck))
     /// Ares's EMP recovery (`1004B528..575`) requests from `house` after
@@ -877,6 +886,7 @@ impl CallFollowUp {
             | Self::CurtainWalk { .. }
             | Self::ChronoWalk(_)
             | Self::FailedWalkTail { .. }
+            | Self::ApproachDeployTail { .. }
             | Self::DestroyTeam { .. }
             | Self::FactoryQueues { .. }
             | Self::ExitBibNeighbours { .. }
@@ -1135,7 +1145,13 @@ impl Simulation {
                 }
                 CallFollowUp::PendingDeploy { id } => {
                     if self.substrate.entities.contains(id)
-                        && let Err(cause) = self.infantry_request_deploy(id, false, rules)
+                        && self.module_allows_deploy(rules, id)
+                        && let Err(cause) = self.infantry_do_action(
+                            id,
+                            crate::sim::movement::infantry_action::DO_DEPLOY,
+                            false,
+                            rules,
+                        )
                     {
                         log::debug!("infantry {id} pending deploy: {cause}");
                     }
@@ -1233,35 +1249,7 @@ impl Simulation {
                         entity.mission.set_handler_state(state);
                     }
                 }
-                CallFollowUp::NullDestination { id } => {
-                    assign_null_destination(
-                        self.playfield_bounds(),
-                        self.playfield_size_height(),
-                        self.object_placement_scope_depth(),
-                        &mut self.substrate,
-                        &mut self.interner,
-                        &self.terrain_objects,
-                        &self.session,
-                        &self.debug_tools,
-                        &mut self.scenario_rng,
-                        &self.fog,
-                        &self.house_alliances,
-                        &mut self.lifecycle_test_events,
-                        &mut self.sound_events,
-                        &self.team_script_vm,
-                        &self.houses,
-                        self.map.zone_grid.as_ref(),
-                        &self.map.path_grid,
-                        &self.map.resolved_terrain,
-                        &self.map.shared_cell_dummy,
-                        self.map.overlay_grid.as_ref(),
-                        &self.ares_firestorm,
-                        &self.ares_tunnels,
-                        &self.trigger_runtime,
-                        id,
-                        rules,
-                    );
-                }
+                CallFollowUp::NullDestination { id } => self.assign_null_destination(id, rules),
                 CallFollowUp::Stun { id } => {
                     self.stun(
                         id,
@@ -1308,6 +1296,13 @@ impl Simulation {
                     if let Err(cause) = self.finish_failed_walk_tail(id, stage, rules) {
                         log::warn!("{id} failed Walk tail from {stage:?}: {cause}");
                     }
+                }
+                CallFollowUp::ApproachDeployTail { id } => {
+                    crate::sim::movement::approach_deploy_tail(
+                        &mut self.substrate.entities,
+                        &mut self.scenario_rng,
+                        id,
+                    );
                 }
                 CallFollowUp::TechRecheck { house } => {
                     if let Some(house) = self.houses.get_mut(&house) {

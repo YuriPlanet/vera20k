@@ -660,9 +660,12 @@ impl Simulation {
                         rules.general.slave_miner_slave_scan,
                     ),
                 );
-                match crate::sim::miner::ore_scan::scan_for_tiberium(
+                let native = crate::sim::miner::ore_scan::scan_for_tiberium(
                     self, rules, registry, slave, range,
-                )? {
+                )?;
+                // Wasm module `HarvestCell` on the scan's answer
+                // (`ext_modules::control`).
+                match self.module_harvest_cell(rules, slave, native) {
                     Some(cell) => {
                         send_slave(
                             &mut self.substrate,
@@ -978,28 +981,32 @@ impl Simulation {
                         rules.general.slave_miner_long_scan,
                     ),
                 );
-                let target = crate::sim::miner::ore_scan::scan_for_tiberium(
+                let native = crate::sim::miner::ore_scan::scan_for_tiberium(
                     self, rules, registry, master, range,
-                )?
-                .and_then(|field| {
-                    find_deploy_cell(
-                        self.playfield_bounds(),
-                        self.playfield_size_height(),
-                        &self.substrate.occupancy,
-                        &self.substrate.raw_cell_occupation,
-                        &self.substrate.entities,
-                        &self.interner,
-                        &self.terrain_objects,
-                        self.map.zone_grid.as_ref(),
-                        self.map.path_grid.as_deref(),
-                        self.map.resolved_terrain.as_ref(),
-                        self.map.overlay_grid.as_ref(),
-                        self.session.binary_frame(),
-                        master,
-                        field,
-                        rules,
-                    )
-                });
+                )?;
+                // Wasm module `HarvestCell` on the scan's answer
+                // (`ext_modules::control`).
+                let target = self
+                    .module_harvest_cell(rules, master, native)
+                    .and_then(|field| {
+                        find_deploy_cell(
+                            self.playfield_bounds(),
+                            self.playfield_size_height(),
+                            &self.substrate.occupancy,
+                            &self.substrate.raw_cell_occupation,
+                            &self.substrate.entities,
+                            &self.interner,
+                            &self.terrain_objects,
+                            self.map.zone_grid.as_ref(),
+                            self.map.path_grid.as_deref(),
+                            self.map.resolved_terrain.as_ref(),
+                            self.map.overlay_grid.as_ref(),
+                            self.session.binary_frame(),
+                            master,
+                            field,
+                            rules,
+                        )
+                    });
                 match target {
                     None => self
                         .substrate
@@ -1077,22 +1084,39 @@ impl Simulation {
                         rules.general.slave_miner_short_scan,
                     ),
                 );
-                if crate::sim::miner::ore_scan::scan_for_tiberium(
+                let native = crate::sim::miner::ore_scan::scan_for_tiberium(
                     self, rules, registry, master, short,
-                )?
-                .is_none()
-                    && self.refinery_should_relocate(master, rules, registry)?
-                {
-                    relocate_refinery(
-                        &mut self.substrate,
-                        &self.interner,
-                        &self.houses,
-                        self.map.resolved_terrain.as_ref(),
-                        self.session.binary_frame(),
-                        master,
-                        rules,
+                )?;
+                // Wasm module `HarvestCell` on each scan's answer
+                // (`ext_modules::control`).
+                if self.module_harvest_cell(rules, master, native).is_none() {
+                    // 0x006B00B2: the relocation test's long scan. Ares 3.0
+                    // 1004D470 (hooks 0x6B00BD/0x6B02CC): Harvester.LongScan.
+                    let long = crate::sim::miner::ore_scan::scan_cells(
+                        crate::sim::miner::ore_scan::harvester_value(
+                            self.substrate.entities.get(master).and_then(|entity| {
+                                entity_object_type(&self.interner, entity, rules)
+                            }),
+                            crate::sim::miner::ore_scan::HarvesterKey::LongScan,
+                            rules.general.slave_miner_long_scan,
+                        ),
                     );
-                    return Ok(());
+                    let native = crate::sim::miner::ore_scan::scan_for_tiberium(
+                        self, rules, registry, master, long,
+                    )?;
+                    let field = self.module_harvest_cell(rules, master, native);
+                    if self.refinery_should_relocate(master, field, rules) {
+                        relocate_refinery(
+                            &mut self.substrate,
+                            &self.interner,
+                            &self.houses,
+                            self.map.resolved_terrain.as_ref(),
+                            self.session.binary_frame(),
+                            master,
+                            rules,
+                        );
+                        return Ok(());
+                    }
                 }
                 self.deploy_slaves(master, rules, registry, frame_effects);
             }
@@ -1131,7 +1155,8 @@ impl Simulation {
 
     /// State 5's relocation test (`0x006B00B2..0x006B01BF`), once no ore
     /// lies within `SlaveMinerShortScan`: the nearest field `S` within
-    /// `SlaveMinerLongScan` (the Building's Scan_For_Tiberium; a miss is
+    /// `SlaveMinerLongScan` (`field`, the Building's Scan_For_Tiberium as the
+    /// Wasm module `HarvestCell` decided it, which the caller asks; a miss is
     /// `(0,0)`, which the test uses as it is), a deploy cell `D` beside it
     /// (FindDeployCell, also run on a miss; its own miss is `(0,0)` too), and
     /// the refinery moves when `D` is `SlaveMinerScanCorrection` cells closer
@@ -1142,24 +1167,12 @@ impl Simulation {
     /// by `(0,0)`, both of `S` and `D` are `(0,0)`, so a refinery farther
     /// than the correction from the map's corner moves.
     fn refinery_should_relocate(
-        &mut self,
+        &self,
         master: u64,
+        field: Option<(u16, u16)>,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-    ) -> Result<bool, TiberiumImageError> {
-        // Ares 3.0 1004D470 (hooks 0x6B00BD/0x6B02CC): Harvester.LongScan.
-        let long =
-            crate::sim::miner::ore_scan::scan_cells(crate::sim::miner::ore_scan::harvester_value(
-                self.substrate
-                    .entities
-                    .get(master)
-                    .and_then(|entity| entity_object_type(&self.interner, entity, rules)),
-                crate::sim::miner::ore_scan::HarvesterKey::LongScan,
-                rules.general.slave_miner_long_scan,
-            ));
-        let field =
-            crate::sim::miner::ore_scan::scan_for_tiberium(self, rules, registry, master, long)?
-                .unwrap_or((0, 0));
+    ) -> bool {
+        let field = field.unwrap_or((0, 0));
         let spot = find_deploy_cell(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -1179,7 +1192,7 @@ impl Simulation {
         )
         .unwrap_or((0, 0));
         let Some(owner) = self.substrate.entities.get(master) else {
-            return Ok(false);
+            return false;
         };
         let own = owner_cell(owner);
         let (fx, fy) = (field.0 as i16, field.1 as i16);
@@ -1199,7 +1212,7 @@ impl Simulation {
                 crate::sim::miner::ore_scan::HarvesterKey::ScanCorrection,
                 rules.general.slave_miner_scan_correction,
             ));
-        Ok(correction.wrapping_add(to_spot) < to_own)
+        correction.wrapping_add(to_spot) < to_own
     }
 }
 
@@ -1299,28 +1312,55 @@ pub(crate) fn reset_live_slaves(substrate: &mut ObjectSubstrate, master: u64) {
     }
 }
 
+/// What ShouldRecallSlaves (`0x006B1020`) answers: decided, or whether its
+/// last step's Scan_For_Tiberium finds ore. A Wasm module deciding
+/// `HarvestCell` has the last word on that scan, so the scan's native answer
+/// goes to the caller holding the world, which asks the module right after
+/// the scan, as the scan's other callers do ([`Recall::decide`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Recall {
+    /// The answer, found before the scan.
+    Decided(bool),
+    /// The short scan's native answer.
+    Scanned(Option<(u16, u16)>),
+}
+
+impl Recall {
+    /// The answer, `harvest_cell` deciding a scan's
+    /// ([`Simulation::module_harvest_cell`]).
+    pub(crate) fn decide(
+        self,
+        harvest_cell: impl FnOnce(Option<(u16, u16)>) -> Option<(u16, u16)>,
+    ) -> bool {
+        match self {
+            Self::Decided(answer) => answer,
+            Self::Scanned(native) => harvest_cell(native).is_some(),
+        }
+    }
+}
+
 impl Simulation {
     /// `SlaveManagerClass::ShouldRecallSlaves @ 0x006B1020`: an idle manager
     /// (state 0) sends its owner out when the owner's house is not human
     /// (`House+0x1EC`), when the owner stands on Tiberium land (its cell's
     /// LandType 5), or once `SlaveMinerKickFrameDelay` has passed since the
     /// manager's frame stamp (`+0x60`; a signed add, strictly before now)
-    /// with ore within `SlaveMinerShortScan` of it.
+    /// with ore within `SlaveMinerShortScan` of it ([`Recall::Scanned`]).
     pub(crate) fn should_recall_slaves(
         &mut self,
         master: u64,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-    ) -> Result<bool, TiberiumImageError> {
+    ) -> Result<Recall, TiberiumImageError> {
         let Some(manager) = self.substrate.slave_manager(master) else {
-            return Ok(false);
+            return Ok(Recall::Decided(false));
         };
         if manager.state != ManagerState::Ready {
-            return Ok(false);
+            return Ok(Recall::Decided(false));
         }
         let stamp = manager.frame;
         let Some(owner) = self.substrate.entities.get(master) else {
-            return Ok(false);
+            return Ok(Recall::Decided(false));
         };
         let cell = (owner.position.rx(), owner.position.ry());
         if !self
@@ -1328,7 +1368,7 @@ impl Simulation {
             .get(&owner.owner())
             .is_some_and(|house| house.is_human())
         {
-            return Ok(true);
+            return Ok(Recall::Decided(true));
         }
         if crate::sim::miner::ore_scan::cell_is_tiberium_land(
             self.map.resolved_terrain.as_ref(),
@@ -1336,7 +1376,7 @@ impl Simulation {
             registry,
             cell,
         ) {
-            return Ok(true);
+            return Ok(Recall::Decided(true));
         }
         // Ares 3.0 1004D3F0 (hook 0x6B1065): the owner's Harvester.KickDelay,
         // where a negative delay never wakes, then its Harvester.ShortScan.
@@ -1360,12 +1400,13 @@ impl Simulation {
                     rules.general.slave_miner_short_scan,
                 ),
             );
-            return Ok(crate::sim::miner::ore_scan::scan_for_tiberium(
-                self, rules, registry, master, range,
-            )?
-            .is_some());
+            return Ok(Recall::Scanned(
+                crate::sim::miner::ore_scan::scan_for_tiberium(
+                    self, rules, registry, master, range,
+                )?,
+            ));
         }
-        Ok(false)
+        Ok(Recall::Decided(false))
     }
 }
 
@@ -1589,27 +1630,27 @@ fn find_deploy_cell(
 }
 
 impl Simulation {
-    /// The Slave Miner's kick out of Guard or Area Guard
+    /// Whether the Slave Miner kicks out of Guard or Area Guard
     /// (`UnitClass::Mission_Guard @ 0x00740815..0x0074084F`,
     /// `UnitClass::Mission_AreaGuard @ 0x00744103..0x0074416B`): once
     /// `SlaveMinerKickFrameDelay` has passed since the mission began
-    /// (MissionClass `+0xC0`, strictly before now) and ShouldRecallSlaves
-    /// answers yes, it starts its hunt (`0x006B0CC0`) and the mission
-    /// returns its Rate epilogue. `None` lets the ordinary mission run.
-    pub(crate) fn slave_master_mission_kick(
+    /// (MissionClass `+0xC0`, strictly before now), ShouldRecallSlaves's
+    /// answer ([`Recall`]); before that, or for a Unit without a manager, no.
+    /// On a yes it kicks ([`slave_master_kick`]); on a no the ordinary
+    /// mission runs.
+    pub(crate) fn slave_master_kick_due(
         &mut self,
         id: u64,
-        mission: MissionType,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-    ) -> Result<Option<i32>, TiberiumImageError> {
+    ) -> Result<Recall, TiberiumImageError> {
         let Some(entity) = self.substrate.entities.get(id) else {
-            return Ok(None);
+            return Ok(Recall::Decided(false));
         };
         // The entity's cache mirrors the manager's record; asking the
         // record would look a manager-less Unit up again on every Guard.
         if entity.slave_manager().is_none() {
-            return Ok(None);
+            return Ok(Recall::Decided(false));
         }
         let started = entity.mission.mission_start_frame() as i32;
         // Ares 3.0 1004D5F0/1004D5A0 (hooks 0x74081F/0x74410D): the Unit's
@@ -1625,24 +1666,28 @@ impl Simulation {
         if rules.ares() && delay < 0
             || delay.wrapping_add(started) >= Self::now_frame(&self.session)
         {
-            return Ok(None);
+            return Ok(Recall::Decided(false));
         }
-        if !self.should_recall_slaves(id, rules, registry)? {
-            return Ok(None);
-        }
-        begin_slave_hunt(&mut self.substrate, id);
-        // Sim-scale deviation (notes wait for the world caller): the slaves'
-        // Guard resets apply after the master's epilogue draw; a slave whose null
-        // destination draws (a Jumpjet stop's failed search, mods only) takes its
-        // draw after the master's.
-        Ok(Some(Self::mission_rate_epilogue_for(
-            &mut self.scenario_rng,
-            &self.substrate,
-            rules,
-            id,
-            mission,
-        )))
+        self.should_recall_slaves(id, rules, registry)
     }
+}
+
+/// The Slave Miner's kick, once [`Simulation::slave_master_kick_due`]
+/// answered yes: the owner starts its hunt (`0x006B0CC0`) and the mission
+/// returns its Rate epilogue.
+pub(crate) fn slave_master_kick(
+    substrate: &mut ObjectSubstrate,
+    rng: &mut SimRng,
+    rules: &RuleSet,
+    id: u64,
+    mission: MissionType,
+) -> i32 {
+    begin_slave_hunt(substrate, id);
+    // Sim-scale deviation (notes wait for the world caller): the slaves'
+    // Guard resets apply after the master's epilogue draw; a slave whose null
+    // destination draws (a Jumpjet stop's failed search, mods only) takes its
+    // draw after the master's.
+    Simulation::mission_rate_epilogue_for(rng, substrate, rules, id, mission)
 }
 
 /// The master's drop cell ([`deploy_center`]).
