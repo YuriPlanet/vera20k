@@ -1,46 +1,46 @@
 ---
 layout: default
-title: "泰伯利亚之日离子炮"
+title: "泰伯利亚之日的离子炮"
 lang: zh-CN
 ---
 
-# 泰伯利亚之日离子炮
+# 泰伯利亚之日的离子炮
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-泰伯利亚之日的 GDI 离子炮从轨道向一个单元格发射一束光束。尤里的复仇保留了爆炸，其“离子炮打击”触发动作仍在使用，但放弃了超级武器，因此gamemd将`Type=IonCannon`读取为未知名称。 VERA 将其添加回来，阅读方式与 Firestorm 2.0 的阅读方式相同。原版RULESMD.INI仍然保留泰伯利亚之日的`[IonCannonSpecial]`和`Type=IonCannon`，但没有将其列在`[SuperWeaponTypes]`下，并且没有原版地图这样做，因此原版游戏像以前一样玩。
+泰伯利亚之日的 GDI 离子炮从轨道向某一格打下一道光束。尤里的复仇保留了那次爆炸——“离子炮打击”触发动作至今仍在用——却去掉了这件超级武器，因此 gamemd 把 `Type=IonCannon` 当成未知名称。VERA 把它补了回来，读取方式与 Firestorm 2.0 相同。原版 RULESMD.INI 里仍留着泰伯利亚之日的 `[IonCannonSpecial]` 与 `Type=IonCannon`，但没把它列进 `[SuperWeaponTypes]`，也没有任何原版地图这样做，所以原版玩法与从前一致。
 
 ```ini
 ; mod 的 RULESMD.INI，或地图
 [SuperWeaponTypes]
-; ……原版条目 1 到 12，然后：
+; ……原版的第 1 到 12 项，然后：
 13=IonCannonSpecial
 
-[IonCannonSpecial] ; 原版 RULESMD.INI 有这些键；地图可重复
+[IonCannonSpecial] ; 原版 RULESMD.INI 已有这些键；地图需自行重复
 Type=IonCannon
-Action=IonCannon   ; 玩家把它瞄准某个格子
-RechargeTime=8.5   ; minutes
+Action=IonCannon   ; 由玩家瞄准某一格
+RechargeTime=8.5   ; 分钟
 IsPowered=true
 
 [MYUPLINK]         ; 授予它的建筑
 SuperWeapon=IonCannonSpecial
 
-; 爆炸读取尤里的复仇已有的键：
+; 爆炸读取的是尤里的复仇本来就有的键：
 [General]
-IonBlast=RING1     ; 环（水面上最后一个 SplashList= 动画）
+IonBlast=RING1     ; 环（水面上 SplashList= 的最后一个动画）
 IonBeam=IONBEAM
 [CombatDamage]
 IonCannonDamage=751
 IonCannonWarhead=IonCannonWH
 ```
 
-- 类型的键只能从列出该类型的文件以及该类型之后读取的文件中读取，顺序为 RULESMD、模式 INI、映射。列出 `IonCannonSpecial` 的 mod 的 RULESMD.INI 获取原版键。列出它的地图必须给出`Type=IonCannon`、`Action=IonCannon` 以及其余部分；没有它们，该类型就没有`Type=`，并且它的图标什么也不做。
-- 玩家点击图标，然后点击一个单元格。爆炸落在该格子的中心，即其水平高度；斜坡不会升高它。它与触发动作具有相同的爆炸效果：环和光束、`IonCannonDamage=` 和 `IonCannonWarhead=`（首先在桥面上，然后是地面）、闪光以及使附近单位晃动 79 帧的涟漪。
-- 使用`Action=IonCannon`。如果没有 Ares，单击会发射第一个与 `Action=` 匹配的超级武器，因此另一个超级武器使用的操作（例如 `Nuke`）会发射该超级武器；Ares游戏发射武装型。如果没有目标操作，图标会立即在单元格 0,0 处触发。
-- 它在开火时不会播放任何声音，也不会播放 EVA 线，就像《Firestorm》中那样。
-- 电脑玩家也会向敌方物体发射它。爆炸可以杀死的物体（其强度不高于`IonCannonDamage=`）值得其同类`[General] AIIonCannon*Value=`条目，至于核武器；对于建筑物来说，任何其他值都为 1 或 3。隐藏的对象会获得一个随机值。与核武器的选择不同，它还瞄准超过地图可见边缘的物体，忽略触发设置的目标单位，计算建造舰船的战争工厂，不提供技术中心值，并且仅在部署到第一个`[AI] BuildConst=`条目时才计算MCV。
-- Ares没有这个名字的类型。在 Ares 游戏中，它以同样的方式开火，并且 Ares 的瞄准键（`SW.AITargeting=` 等）不适用于它。
+- 某类型的键只从列出它的那个文件、以及该文件之后读取的文件里取，顺序是 RULESMD、模式 INI、地图。在 RULESMD.INI 里列出 `IonCannonSpecial` 的 mod 会拿到原版的键；在地图里列出的，则必须自己给出 `Type=IonCannon`、`Action=IonCannon` 等全部内容——缺了这些，该类型就没有 `Type=`，它的建造图标点了也没有反应。
+- 玩家点建造图标，再点某一格。爆炸落在该格中心，高度取该层的高度；斜坡不会把它抬高。它与触发动作的爆炸完全相同：环与光束、`IonCannonDamage=` 配 `IonCannonWarhead=`（先作用在桥面上，再作用到地面）、闪光，以及让附近单位摇晃 79 帧的涟漪。
+- 请使用 `Action=IonCannon`。没有 Ares 时，一次点击会发射第一个 `Action=` 与之匹配的超级武器，所以若某个动作已被别的超级武器占用（例如 `Nuke`），实际发射的会是那一个；Ares 对局里则发射已就绪的那个类型。若没有瞄准动作，图标会立刻朝 0,0 格发射。
+- 发射时不播任何声音，也没有 EVA 播报，与 Firestorm 相同。
+- 电脑玩家也会用它，目标是敌方对象。爆炸能杀掉的对象（强度不超过 `IonCannonDamage=`）按其类别在 `[General] AIIonCannon*Value=` 中取值，与核弹相同；其他对象记 1，建筑记 3。隐形的对象取随机值。与核弹的取舍不同，它还会瞄准地图可见边缘之外的对象，忽略触发器设定的目标格，把能造舰船的战争工厂计入，不计算科技中心的价值，并且只有当 MCV 展开成 `[AI] BuildConst=` 的第一项时才计入。
+- Ares 没有这个名称的类型。在 Ares 对局里它照常发射，Ares 的瞄准键（`SW.AITargeting=` 之类）对它不适用。
 
-Firestorm 2.0证据：名字表`0x0070FED4`（IonCannon是它的索引3）和`SuperWeaponTypeClass::Read_INI`的`Type=`读为`0x0060D215`；它的`Action=`通过ReadAction `0x0044AB90`读取`0x0060D1F6`（动作表`0x006CCC70`，IonCannon是动作37）； `SuperClass::Discharge` `0x0060B730` 和 `SuperClass::Place` `0x0060BDC0` 案例 3 (`0x0060BE21..0x0060BEC6`)，构建 IonBlast (`0x004EDB90`)； House AI 的超级循环 `0x004C9E20` 案例 3 及其目标选择器 `0x004C9F30`。代码：`sim::superweapon::ion_cannon`、`ai_fire::ion_cannon_target` 和爆炸的所有者`sim::world::ion_blast`。
+Firestorm 2.0 的证据：名称表 `0x0070FED4`（IonCannon 是索引 3）与 `SuperWeaponTypeClass::Read_INI` 中 `Type=` 的读取 `0x0060D215`；`Action=` 的读取在 `0x0060D1F6`，经 ReadAction `0x0044AB90`（动作表 `0x006CCC70`，IonCannon 是动作 37）；`SuperClass::Discharge` `0x0060B730` 与 `SuperClass::Place` `0x0060BDC0` 的第 3 号分支（`0x0060BE21..0x0060BEC6`），由它构造 IonBlast（`0x004EDB90`）；阵营 AI 的超级武器循环 `0x004C9E20` 第 3 号分支及其目标挑选器 `0x004C9F30`。代码：`sim::superweapon::ion_cannon`、`ai_fire::ion_cannon_target`，以及爆炸的所有者 `sim::world::ion_blast`。
 
-残留：它以攻击光标为目标，因为尤里的复仇没有离子炮光标。与原版十二种以上的任何超级武器一样，它无法瞄准雷达。 Firestorm 的超级武器语音键（`RechargeVoice=` 等）命名为泰伯利亚之日语音，并且不会被读取，因此没有线路表明它已准备就绪。爆炸是gamemd的；Firestorm自身的爆炸没有进行比较。电脑是通过gamemd的发射而不是Firestorm的直接放电来触发的，因此当类型设置`AIDefendAgainst=`时，电脑玩家也会收到警报。 Firestorm 发布后的侧边栏刷新未移植。
+残留：它用攻击光标瞄准，因为尤里的复仇没有离子炮专用光标。与原版十二项之后的任何超级武器一样，它无法在雷达上瞄准。Firestorm 的超级武器语音键（`RechargeVoice=` 等）指向泰伯利亚之日的语音，本作不读取，所以没有任何语音提示它就绪。爆炸走的是 gamemd 的实现；Firestorm 自己的爆炸未作比对。电脑走的是 gamemd 的发射流程而非 Firestorm 的直接放电，所以当该类型设置了 `AIDefendAgainst=` 时，电脑玩家也会被提醒。Firestorm 在发射后刷新侧边栏的行为未移植。
