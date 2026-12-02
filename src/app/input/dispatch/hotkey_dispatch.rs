@@ -1495,6 +1495,7 @@ pub(crate) fn dispatch_hud_hotkey(state: &mut AppState, command: HotkeyCommand) 
         &mut state.strings,
         &mut state.audio,
         &mut state.persistence,
+        &state.startup,
         command,
     );
 }

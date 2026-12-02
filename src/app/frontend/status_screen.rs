@@ -490,8 +490,8 @@ pub(crate) enum CardEvent {
     Passed,
     /// The card took the event.
     Taken,
-    /// The card took the event and these buttons fired: the caller commits
-    /// them in order ([`Action::commit`]), then redraws.
+    /// The card took the event, which fired these buttons (often none): the
+    /// caller commits them in order ([`Action::commit`]), then redraws.
     Pressed(Vec<Action>),
 }
 
