@@ -50,6 +50,7 @@ use crate::sim::wave::WaveStore;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::WorldMap;
+use crate::sim::world::building_after_destruction::building_after_destruction;
 use crate::sim::world::client_world;
 use crate::sim::world::damage_consequences::commit_work_pending;
 use crate::sim::world::gated::LifecycleTestEvents;
@@ -220,8 +221,12 @@ impl Simulation {
                 self.uninit_with_context(stable_id, uninit_context.reborrow());
                 // AfterDestruction's rubble arm, then its crate tail.
                 if let Some((type_id, origin)) = destroyed_building
-                    && let Some(after) =
-                        self.building_after_destruction(rules, uninit_context.registry(), type_id)
+                    && let Some(after) = building_after_destruction(
+                        &self.interner,
+                        rules,
+                        uninit_context.registry(),
+                        type_id,
+                    )
                 {
                     if let Some(foundation) = after.rubble {
                         self.leave_building_rubble(

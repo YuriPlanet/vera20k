@@ -26,6 +26,7 @@ use crate::rules::{
 };
 use crate::sim::combat::world_receiver::{ReceiverRun, commit_entities};
 use crate::sim::combat::{DeathEffects, EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::ares_cell_spread_items;
 use crate::sim::intern::InternedId;
 use crate::sim::projectile::ProjectileCoord;
@@ -180,33 +181,30 @@ impl Simulation {
             }
         }
     }
+}
 
-    /// WarheadTypeExt::applyPermaMC (installed 10052CD0), last in 100536E0:
-    /// with `MindControl.Permanent=yes`, a source house and a Techno bullet
-    /// target, answers that target and the house for TechnoExt::ApplyPermaMC
-    /// ([`Self::ares_apply_perma_mc`]), which the detonation receiver calls
-    /// next.
-    #[must_use = "capture the target for the house (ares_apply_perma_mc)"]
-    pub(crate) fn ares_perma_mc_detonation_target(
-        &self,
-        target: Option<u64>,
-        source_house: Option<InternedId>,
-        warhead: &WarheadType,
-    ) -> Option<(u64, InternedId)> {
-        if !warhead
-            .ares_combat()
-            .is_some_and(|combat| combat.mind_control_permanent())
-        {
-            return None;
-        }
-        let (Some(house), Some(target)) = (source_house, target) else {
-            return None;
-        };
-        // generic_cast<TechnoClass*>: every entity is a Techno; a terrain
-        // or cell target never reaches here.
-        self.substrate
-            .entities
-            .contains(target)
-            .then_some((target, house))
+/// WarheadTypeExt::applyPermaMC (installed 10052CD0), last in 100536E0:
+/// with `MindControl.Permanent=yes`, a source house and a Techno bullet
+/// target, answers that target and the house for TechnoExt::ApplyPermaMC
+/// ([`Simulation::ares_apply_perma_mc`]), which the detonation receiver calls
+/// next.
+#[must_use = "capture the target for the house (ares_apply_perma_mc)"]
+pub(crate) fn ares_perma_mc_detonation_target(
+    entities: &EntityStore,
+    target: Option<u64>,
+    source_house: Option<InternedId>,
+    warhead: &WarheadType,
+) -> Option<(u64, InternedId)> {
+    if !warhead
+        .ares_combat()
+        .is_some_and(|combat| combat.mind_control_permanent())
+    {
+        return None;
     }
+    let (Some(house), Some(target)) = (source_house, target) else {
+        return None;
+    };
+    // generic_cast<TechnoClass*>: every entity is a Techno; a terrain
+    // or cell target never reaches here.
+    entities.contains(target).then_some((target, house))
 }

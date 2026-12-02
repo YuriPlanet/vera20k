@@ -2,8 +2,8 @@
 //! `NotWorkingSound=` (`+0xE84`) on the building's `+0x6B4` handle.
 //!
 //! - `BuildingClass::Update @ 0x0043FB20` samples the operational state that
-//!   [`Simulation::visit_building_operational`] owns (`0x0043FB29..0x0043FB5F`)
-//!   and compares it with `+0x6C8`.
+//!   [`super::gap_generator::visit_building_operational`] owns
+//!   (`0x0043FB29..0x0043FB5F`) and compares it with `+0x6C8`.
 //! - On a change, if the type names either sound (`0x0043FB6D..0x0043FB80`),
 //!   it detaches the handle (`0x00405FD0`). It then plays the new state's
 //!   sound with `VocClass::PlayAt @ 0x007509E0` at `Location` (`+0x9C`) on

@@ -70,7 +70,7 @@ use super::{
 use crate::sim::world::sim_navigation_rebuild::publish_cell_and_assign_orphaned_zone;
 
 /// What `BuildingClass::AfterDestruction @ 0x00441F60` reads before its two
-/// arms, which [`Simulation::building_after_destruction`] answers.
+/// arms, which [`building_after_destruction`] answers.
 pub(crate) struct AfterDestruction<'r> {
     pub(super) registry: &'r OverlayTypeRegistry,
     /// The type's foundation when its rubble art answers: the rubble arm
@@ -81,32 +81,32 @@ pub(crate) struct AfterDestruction<'r> {
     object: &'r ObjectType,
 }
 
-impl Simulation {
-    /// `BuildingClass::AfterDestruction @ 0x00441F60` for a building of
-    /// `type_id`: the overlay table and the type it reads, or `None` (neither
-    /// arm runs) without them. Its caller then runs the rubble arm
-    /// ([`Self::leave_building_rubble`]) over the answered foundation at the
-    /// building's north-west cell, and then the crate tail
-    /// ([`place_crate_beneath`]).
-    #[must_use = "run leave_building_rubble for a rubble foundation, then place_crate_beneath"]
-    pub(crate) fn building_after_destruction<'r>(
-        &self,
-        rules: &'r RuleSet,
-        registry: Option<&'r OverlayTypeRegistry>,
-        type_id: InternedId,
-    ) -> Option<AfterDestruction<'r>> {
-        let registry = registry?;
-        let object = self.interner.object_type(type_id, rules)?;
-        Some(AfterDestruction {
-            registry,
-            rubble: rules
-                .building_rubble_art(&object.id)
-                .is_some()
-                .then_some(&object.foundation),
-            object,
-        })
-    }
+/// `BuildingClass::AfterDestruction @ 0x00441F60` for a building of
+/// `type_id`: the overlay table and the type it reads, or `None` (neither
+/// arm runs) without them. Its caller then runs the rubble arm
+/// ([`Simulation::leave_building_rubble`]) over the answered foundation at the
+/// building's north-west cell, and then the crate tail
+/// ([`place_crate_beneath`]).
+#[must_use = "run leave_building_rubble for a rubble foundation, then place_crate_beneath"]
+pub(crate) fn building_after_destruction<'r>(
+    interner: &StringInterner,
+    rules: &'r RuleSet,
+    registry: Option<&'r OverlayTypeRegistry>,
+    type_id: InternedId,
+) -> Option<AfterDestruction<'r>> {
+    let registry = registry?;
+    let object = interner.object_type(type_id, rules)?;
+    Some(AfterDestruction {
+        registry,
+        rubble: rules
+            .building_rubble_art(&object.id)
+            .is_some()
+            .then_some(&object.foundation),
+        object,
+    })
+}
 
+impl Simulation {
     /// The rubble arm (`0x00441F8A..0x004421A4`).
     pub(super) fn leave_building_rubble(
         &mut self,

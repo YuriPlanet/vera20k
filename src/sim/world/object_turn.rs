@@ -33,6 +33,7 @@ use crate::sim::movement::locomotor_owner::try_end_piggyback;
 use crate::sim::movement::path_batch::finish_batched_path_searches;
 use crate::sim::movement::process_mech_head;
 use crate::sim::movement::run_walk_boundary;
+use crate::sim::movement::teleport_movement::process_teleport;
 use crate::sim::movement::teleport_movement::teleport_warp_out;
 use crate::sim::movement::track_process_prefix;
 use crate::sim::movement::track_turn::track_process_rest_tail;
@@ -307,7 +308,7 @@ fn scatter_idle_infantry_from_building(
 
 /// The first ground Building in the cell under `infantry`'s physical
 /// location (Object+9C, not the virtual+4C navigation or bridge XY), which
-/// [`Self::scatter_idle_infantry_from_building`] scatters it out of. A
+/// [`scatter_idle_infantry_from_building`] scatters it out of. A
 /// sleeping infantryman is woken by one (`world::idle_sleep`).
 pub(super) fn ground_building_in_cell(
     occupancy: &OccupancyGrid,
@@ -711,7 +712,12 @@ impl Simulation {
                 rules,
             );
         }
-        if sim.process_teleport(stable_id) {
+        if process_teleport(
+            &mut sim.substrate.entities,
+            &sim.map,
+            sim.session.binary_frame(),
+            stable_id,
+        ) {
             sim.teleport_timer_check(stable_id, rules, ctx);
         }
         if teleport_relocating {

@@ -50,6 +50,7 @@ use crate::sim::cell_rect::PlayfieldBounds;
 #[cfg(feature = "debug-tools")]
 use crate::sim::cheats::debug_damage_event;
 use crate::sim::cloak_disguise::disguise_as;
+use crate::sim::combat::ares_warhead_effects::ares_perma_mc_detonation_target;
 use crate::sim::combat::destruction_effects::aircraft_death_explosion;
 use crate::sim::combat::destruction_effects::emit_debris_anim;
 use crate::sim::combat::destruction_effects::unit_dropped_bomb_water_splash;
@@ -3869,9 +3870,12 @@ fn emit_detonation_receivers<'r>(
             ProjectileTarget::Entity(id) => Some(id),
             _ => None,
         };
-        if let Some((target, house)) =
-            world.ares_perma_mc_detonation_target(target, source_house, warhead)
-            && world.ares_apply_perma_mc(target, house, rules, overlay_registry, run.effects())
+        if let Some((target, house)) = ares_perma_mc_detonation_target(
+            &world.substrate.entities,
+            target,
+            source_house,
+            warhead,
+        ) && world.ares_apply_perma_mc(target, house, rules, overlay_registry, run.effects())
         {
             return (None, false);
         }

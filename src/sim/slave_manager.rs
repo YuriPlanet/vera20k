@@ -1071,7 +1071,7 @@ impl Simulation {
                             true,
                             frame_effects,
                         );
-                        self.send_slave_master(master, cell, routed);
+                        send_slave_master(&mut self.substrate, master, cell, routed);
                         self.substrate.set_manager_state(
                             master,
                             ManagerState::Travelling,
@@ -1088,7 +1088,7 @@ impl Simulation {
                     self.substrate
                         .set_manager_state(master, ManagerState::Ready, now);
                 } else if !driving {
-                    self.presume_master_deployed(master);
+                    presume_master_deployed(&mut self.substrate, master);
                     if !self.deploy_mcv(master, rules, registry, frame_effects) {
                         self.substrate
                             .set_manager_state(master, ManagerState::Deploying, i32::MAX);
@@ -1107,7 +1107,7 @@ impl Simulation {
                     self.substrate
                         .set_manager_state(master, ManagerState::Ready, now);
                 } else {
-                    self.presume_master_deployed(master);
+                    presume_master_deployed(&mut self.substrate, master);
                     if !self.deploy_mcv(master, rules, registry, frame_effects) {
                         self.substrate
                             .set_manager_state(master, ManagerState::Scanning, i32::MAX);
@@ -1262,19 +1262,18 @@ impl Simulation {
         }
         Ok(())
     }
+}
 
-    /// States 2 and 3's write of state 4 (frame MAX) ahead of
-    /// `UnitClass::Deploy` (`deploy_mcv`), which the caller runs right after.
-    /// Natively they write it to the manager when Deploy answers yes
-    /// (`0x006AFF02`, `0x006AFF7A`). A deploy that converts moves the manager
-    /// to the refinery during the call (0x00739956), and native writes the
-    /// same manager afterwards; VERA's manager travels with the conversion,
-    /// so state 4 is written first and a refusal overwrites it. The
-    /// hand-off inside acts only on state 0, so it sees no difference.
-    fn presume_master_deployed(&mut self, master: u64) {
-        self.substrate
-            .set_manager_state(master, ManagerState::Deployed, i32::MAX);
-    }
+/// States 2 and 3's write of state 4 (frame MAX) ahead of
+/// `UnitClass::Deploy` (`deploy_mcv`), which the caller runs right after.
+/// Natively they write it to the manager when Deploy answers yes
+/// (`0x006AFF02`, `0x006AFF7A`). A deploy that converts moves the manager
+/// to the refinery during the call (0x00739956), and native writes the
+/// same manager afterwards; VERA's manager travels with the conversion,
+/// so state 4 is written first and a refusal overwrites it. The
+/// hand-off inside acts only on state 0, so it sees no difference.
+fn presume_master_deployed(substrate: &mut ObjectSubstrate, master: u64) {
+    substrate.set_manager_state(master, ManagerState::Deployed, i32::MAX);
 }
 
 /// State 5's relocation test (`0x006B00B2..0x006B01BF`), once no ore
@@ -1393,18 +1392,15 @@ fn relocate_refinery(
     substrate.set_manager_state(master, ManagerState::PackingUp, i32::MAX);
 }
 
-impl Simulation {
-    /// `Queue_Mission(Move, 0)` after the Slave Miner's class setter
-    /// (`vt+0x480(cell, 1)`, the Unit setter `0x00741970`), which the caller
-    /// runs right before (`set_unit_destination` to `cell`, clearing the
-    /// queue); `routed` is its answer.
-    fn send_slave_master(&mut self, master: u64, cell: (u16, u16), routed: bool) {
-        if !routed {
-            log::debug!("slave master {master} has no Unit setter for {cell:?}");
-        }
-        self.substrate
-            .queue_slave_mission(master, MissionType::Move);
+/// `Queue_Mission(Move, 0)` after the Slave Miner's class setter
+/// (`vt+0x480(cell, 1)`, the Unit setter `0x00741970`), which the caller
+/// runs right before (`set_unit_destination` to `cell`, clearing the
+/// queue); `routed` is its answer.
+fn send_slave_master(substrate: &mut ObjectSubstrate, master: u64, cell: (u16, u16), routed: bool) {
+    if !routed {
+        log::debug!("slave master {master} has no Unit setter for {cell:?}");
     }
+    substrate.queue_slave_mission(master, MissionType::Move);
 }
 
 /// Every live node's slave (not state 6, not empty), last first, reset
@@ -1687,7 +1683,7 @@ impl Simulation {
                         true,
                         frame_effects,
                     );
-                    self.send_slave_master(master, cell, routed);
+                    send_slave_master(&mut self.substrate, master, cell, routed);
                     self.substrate
                         .set_manager_state(master, ManagerState::Travelling, i32::MAX);
                 }

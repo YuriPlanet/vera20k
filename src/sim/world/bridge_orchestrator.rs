@@ -76,6 +76,7 @@ use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
 use crate::sim::world::WorldMap;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::lifecycle::drop_as_bomb;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use crate::sim::world::trigger_camera::trigger_waypoint_location;
@@ -308,7 +309,15 @@ pub(crate) fn dispatch_bridge_collapse_from_hut_with_overlay_registry(
             frame_effects,
         )
     });
-    let changed = finish_hut_fallback(sim, rules, fallback, rim_collapsed) || collapsed;
+    let changed = finish_hut_fallback(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.map,
+        rules,
+        fallback,
+        rim_collapsed,
+    ) || collapsed;
     if changed {
         sim.navigation_requests.bridge_changed();
     }
@@ -410,22 +419,25 @@ fn canonicalize_hut_destroy_seed(
 /// collapsed a cell as `rim_collapsed`. Returns whether the fallback asked
 /// for either.
 fn finish_hut_fallback(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    map: &mut WorldMap,
     rules: &RuleSet,
     extra: HutFallbackExecution,
     rim_collapsed: bool,
 ) -> bool {
     if extra.zones_dirty {
         publish_bridge_navigation(
-            sim.playfield_bounds(),
-            &sim.substrate.entities,
-            &sim.interner,
-            &mut sim.map.zone_grid,
-            &mut sim.map.path_grid,
-            &mut sim.map.structure_navigation_cells,
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.bridge_state.as_ref(),
-            sim.map.overlay_grid.as_ref(),
+            playfield_bounds,
+            entities,
+            interner,
+            &mut map.zone_grid,
+            &mut map.path_grid,
+            &mut map.structure_navigation_cells,
+            map.resolved_terrain.as_ref(),
+            map.bridge_state.as_ref(),
+            map.overlay_grid.as_ref(),
             rules,
         );
     }
@@ -907,7 +919,29 @@ pub(super) fn blow_up_bridge_cell_fallout(
 ) {
     kill_ground_occupants_at(sim, rules, rx, ry, overlay_registry, frame_effects);
     publish_bridge_cell_fallout(
-        sim,
+        sim.playfield_bounds(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.houses,
+        &mut sim.map,
+        &sim.bridge_explosions,
+        &sim.metallic_debris,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &mut sim.alpha_shapes,
+        &sim.trigger_runtime,
         rules,
         PendingBridgeCell {
             point: (rx as i16, ry as i16),
@@ -921,28 +955,50 @@ pub(super) fn blow_up_bridge_cell_fallout(
 /// ground receivers: the caller runs [`kill_ground_occupants_at`] at the
 /// same cell right before this.
 fn publish_bridge_cell_fallout(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &mut Houses,
+    map: &mut WorldMap,
+    bridge_explosions: &Vec<crate::sim::intern::InternedId>,
+    metallic_debris: &Vec<crate::sim::intern::InternedId>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    triggers: &TriggerRuntime,
     rules: &RuleSet,
     collapse: PendingBridgeCell,
     frame_effects: &mut FrameEffects<'_>,
 ) {
     let (rx, ry) = (collapse.point.0 as u16, collapse.point.1 as u16);
     drop_in_bridge_deck_entities(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &sim.fog,
-        &mut sim.lifecycle_test_events,
-        &mut sim.houses,
-        &mut sim.map.zone_grid,
-        &mut sim.map.path_grid,
-        &sim.map.structure_navigation_cells,
-        &mut sim.map.resolved_terrain,
-        &mut sim.map.overlay_grid,
-        &mut sim.power_states,
-        &sim.trigger_runtime,
+        playfield_bounds,
+        object_placement_scope.depth(),
+        substrate,
+        interner,
+        session,
+        fog,
+        lifecycle_test_events,
+        houses,
+        &mut map.zone_grid,
+        &mut map.path_grid,
+        &map.structure_navigation_cells,
+        &mut map.resolved_terrain,
+        &mut map.overlay_grid,
+        power_states,
+        triggers,
         rx,
         ry,
         super::UninitContext::new(rules).with_effects(frame_effects),
@@ -950,31 +1006,31 @@ fn publish_bridge_cell_fallout(
     //47DDD5..47DE2B publishes after ground/deck receivers, before debris
     //draws/constructors. Direct callers also leave pending entries for save;
     //only Map587180 owns the clear/consume bracket.
-    sim.map.pending_bridge_collapses.append(collapse);
+    map.pending_bridge_collapses.append(collapse);
     let mut one_cell = BTreeSet::new();
     one_cell.insert((rx, ry));
     spawn_bridge_debris(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &mut sim.map.resolved_terrain,
-        &sim.map.shared_cell_dummy,
-        &mut sim.map.overlay_grid,
-        &mut sim.map.smudge_grid,
-        &sim.bridge_explosions,
-        &sim.metallic_debris,
-        &mut sim.dirty_cells,
-        &mut sim.alpha_shapes,
+        object_placement_scope.depth(),
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        &mut map.resolved_terrain,
+        &map.shared_cell_dummy,
+        &mut map.overlay_grid,
+        &mut map.smudge_grid,
+        bridge_explosions,
+        metallic_debris,
+        dirty_cells,
+        alpha_shapes,
         rules,
         &one_cell,
         collapse.corrected_deck_level,

@@ -66,6 +66,7 @@ use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::WorldMap;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::infantry_can_enter;
@@ -630,7 +631,7 @@ pub fn compute_chrono_delay(rules: &GeneralRules, distance_leptons: i32) -> u32 
 /// Stop and is released before the next selection. An Infantry Cell request
 /// resolves through 718B70 -> 481180 -> 51BF90, a Unit's through its own
 /// Can_Enter_Cell and Find_Nearby_Passable_Cell
-/// ([`Self::teleport_unit_marked`]). Original controls live in
+/// ([`teleport_unit_marked`]). Original controls live in
 /// infantry_scatter_destination --teleport-cell and
 /// tools/spatial_oracle/cmin_dock (`assign_destination`).
 ///
@@ -1148,7 +1149,7 @@ pub(crate) fn teleport_move_to(
 /// Stop and is released before the next selection. An Infantry Cell request
 /// resolves through 718B70 -> 481180 -> 51BF90, a Unit's through its own
 /// Can_Enter_Cell and Find_Nearby_Passable_Cell
-/// ([`Self::teleport_unit_marked`]). Original controls live in
+/// ([`teleport_unit_marked`]). Original controls live in
 /// infantry_scatter_destination --teleport-cell and
 /// tools/spatial_oracle/cmin_dock (`assign_destination`).
 ///
@@ -1216,7 +1217,7 @@ fn teleport_place_infantry(
 /// Stop and is released before the next selection. An Infantry Cell request
 /// resolves through 718B70 -> 481180 -> 51BF90, a Unit's through its own
 /// Can_Enter_Cell and Find_Nearby_Passable_Cell
-/// ([`Self::teleport_unit_marked`]). Original controls live in
+/// ([`teleport_unit_marked`]). Original controls live in
 /// infantry_scatter_destination --teleport-cell and
 /// tools/spatial_oracle/cmin_dock (`assign_destination`).
 ///
@@ -1359,7 +1360,7 @@ fn teleport_infantry_object_fallback(
 /// Stop and is released before the next selection. An Infantry Cell request
 /// resolves through 718B70 -> 481180 -> 51BF90, a Unit's through its own
 /// Can_Enter_Cell and Find_Nearby_Passable_Cell
-/// ([`Self::teleport_unit_marked`]). Original controls live in
+/// ([`teleport_unit_marked`]). Original controls live in
 /// infantry_scatter_destination --teleport-cell and
 /// tools/spatial_oracle/cmin_dock (`assign_destination`).
 ///
@@ -1544,7 +1545,7 @@ fn teleport_unit_marked(
 /// Stop and is released before the next selection. An Infantry Cell request
 /// resolves through 718B70 -> 481180 -> 51BF90, a Unit's through its own
 /// Can_Enter_Cell and Find_Nearby_Passable_Cell
-/// ([`Self::teleport_unit_marked`]). Original controls live in
+/// ([`teleport_unit_marked`]). Original controls live in
 /// infantry_scatter_destination --teleport-cell and
 /// tools/spatial_oracle/cmin_dock (`assign_destination`).
 ///
@@ -1772,134 +1773,136 @@ impl crate::sim::world::Simulation {
         }
         true
     }
+}
 
-    /// Teleport Process (`0x007192F0`)'s own state for one owner, which the
-    /// object turn admits with Teleport as its active locomotor: Relocate moves
-    /// the owner in one frame (`0x00719631..0x007196B2`); ChronoDelay then checks
-    /// its global-frame epoch until the teleport completes. Answers true for a
-    /// ChronoDelay warp, whose check ([`Self::teleport_timer_check`]) the
-    /// caller makes next; false after a Relocate step and when the owner has
-    /// no warp armed or warping in.
-    #[must_use = "run TimerCheck when true (teleport_timer_check)"]
-    pub(crate) fn process_teleport(&mut self, id: u64) -> bool {
-        let Some(phase) = self
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|entity| entity.locomotor.as_ref())
-            .and_then(|locomotor| locomotor.teleport_runtime())
-            .and_then(|runtime| runtime.warp.as_ref())
-            .map(|warp| warp.phase)
-        else {
-            return false;
-        };
-        if phase == TeleportPhase::ChronoDelay {
-            return true;
-        }
-        let frame = self.session.binary_frame() as i32;
-        let terrain = self.map.resolved_terrain.as_ref();
-        let reached = self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| warp_destination_reached(entity, terrain));
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
-            return false;
-        };
-        // Temporarily take the same owned warp while committing Object coordinates.
-        // The persistent resolver coordinate remains in the complete payload.
-        let Some(mut teleport) = entity
-            .locomotor
-            .as_mut()
-            .and_then(|locomotor| locomotor.teleport_runtime_mut())
-            .and_then(|runtime| runtime.warp.take())
-        else {
-            return false;
-        };
-        let mut finished = false;
-
-        // Track phase before processing to detect transitions.
-        let phase_before = teleport.phase;
-
-        match teleport.phase {
-            // 0x007197AF: Stop_Moving only; the caller runs the NULL assign.
-            TeleportPhase::Relocate if reached => {
-                finished = true;
-            }
-            TeleportPhase::Relocate => {
-                teleport
-                    .delay_timer
-                    .start(frame, teleport.delay_timer.duration());
-                // Instant relocation in one frame.
-                let destination = teleport
-                    .destination
-                    .expect("armed Teleport has destination XYZ");
-                entity.position.put_world_xy([destination.x, destination.y]);
-                // Process719631..7196B2: SetCoords, resolve destination bridge,
-                // then Object+1CC/5F5FA0 SetHeight(0). An old split altitude
-                // must not reappear in the arrival XYZ.
-                // RESIDUAL: native sets the Location through
-                // FootClass::SetLocation (vt+0x1B4, 0x00719637 and again at
-                // 0x00719684); the retained Process adapter applies SetHeight(0)
-                // after its XY write and skips the OpenTopped rider tail. Trigger:
-                // an OpenTopped Foot whose active locomotor is a Teleport taking an
-                // ordinary Move_To. No retail Teleport type carries passengers. A
-                // superweapon warp (0x006CC989..0x006CC999) sets the latch and runs
-                // the Chronosphere states, whose SetLocation keeps the rider tail
-                // (`teleport_chrono.rs`), so the only window is between that warp's
-                // state 7 and its piggyback END, which the Foot AI tail normally
-                // takes in the same frame. Effect: the riders stay at the
-                // departure point.
-                if let Some(terrain) = terrain {
-                    let cell = terrain.native_cell_identity((
-                        (destination.x / 256) as i16,
-                        (destination.y / 256) as i16,
-                    ));
-                    entity
-                        .on_bridge
-                        .store(terrain.native_cell_flags(cell) & 0x100 != 0);
-                    entity.position.store_cell_level_on_deck(
-                        terrain.native_cell_ground_fields(cell).0,
-                        entity.on_bridge(),
-                        terrain.corrected_high_bridge_deck_at(cell),
-                    );
-                }
-                let on_bridge = entity.on_bridge();
-                entity.position.set_height(on_bridge, 0, terrain, None);
-                // The path layer follows the destination's OnBridge. The cell
-                // lists move through the caller's Mark pair around this
-                // relocation (`0x007195D4` UP, `0x007196B8` DOWN).
-                if let Some(locomotor) = entity.locomotor.as_mut() {
-                    locomotor.store_ground_layer(on_bridge);
-                }
-                // Harvester instant-warp: when chrono delay is 0, finish in one
-                // frame (cleanup runs at end of this frame) — no post-warp lock.
-                if teleport.delay_timer.duration() == 0 {
-                    finished = true;
-                } else {
-                    teleport.phase = TeleportPhase::ChronoDelay;
-                }
-            }
-            TeleportPhase::ChronoDelay => unreachable!("delay handled by the shared TimerCheck"),
-        }
-
-        let Some(runtime) = entity
-            .locomotor
-            .as_mut()
-            .and_then(|locomotor| locomotor.teleport_runtime_mut())
-        else {
-            return false;
-        };
-        if phase_before == TeleportPhase::Relocate && reached {
-            // 0x007197BD: Stop_Moving retires the request of a warp already on
-            // its destination. A relocation's Stop (`0x00719725`) follows the
-            // arrival Per_Cell_Process, so the object turn makes it
-            // ([`super::locomotor::LocomotorState::teleport_process_stop`]).
-            runtime.requested = false;
-        }
-        runtime.warp = (!finished).then_some(teleport);
-        false
+/// Teleport Process (`0x007192F0`)'s own state for one owner, which the
+/// object turn admits with Teleport as its active locomotor: Relocate moves
+/// the owner in one frame (`0x00719631..0x007196B2`); ChronoDelay then checks
+/// its global-frame epoch until the teleport completes. Answers true for a
+/// ChronoDelay warp, whose check
+/// ([`crate::sim::world::Simulation::teleport_timer_check`]) the caller makes
+/// next; false after a Relocate step and when the owner has no warp armed or
+/// warping in.
+#[must_use = "run TimerCheck when true (teleport_timer_check)"]
+pub(crate) fn process_teleport(
+    entities: &mut EntityStore,
+    map: &WorldMap,
+    binary_frame: u32,
+    id: u64,
+) -> bool {
+    let Some(phase) = entities
+        .get(id)
+        .and_then(|entity| entity.locomotor.as_ref())
+        .and_then(|locomotor| locomotor.teleport_runtime())
+        .and_then(|runtime| runtime.warp.as_ref())
+        .map(|warp| warp.phase)
+    else {
+        return false;
+    };
+    if phase == TeleportPhase::ChronoDelay {
+        return true;
     }
+    let frame = binary_frame as i32;
+    let terrain = map.resolved_terrain.as_ref();
+    let reached = entities
+        .get(id)
+        .is_some_and(|entity| warp_destination_reached(entity, terrain));
+    let Some(entity) = entities.get_mut(id) else {
+        return false;
+    };
+    // Temporarily take the same owned warp while committing Object coordinates.
+    // The persistent resolver coordinate remains in the complete payload.
+    let Some(mut teleport) = entity
+        .locomotor
+        .as_mut()
+        .and_then(|locomotor| locomotor.teleport_runtime_mut())
+        .and_then(|runtime| runtime.warp.take())
+    else {
+        return false;
+    };
+    let mut finished = false;
+
+    // Track phase before processing to detect transitions.
+    let phase_before = teleport.phase;
+
+    match teleport.phase {
+        // 0x007197AF: Stop_Moving only; the caller runs the NULL assign.
+        TeleportPhase::Relocate if reached => {
+            finished = true;
+        }
+        TeleportPhase::Relocate => {
+            teleport
+                .delay_timer
+                .start(frame, teleport.delay_timer.duration());
+            // Instant relocation in one frame.
+            let destination = teleport
+                .destination
+                .expect("armed Teleport has destination XYZ");
+            entity.position.put_world_xy([destination.x, destination.y]);
+            // Process719631..7196B2: SetCoords, resolve destination bridge,
+            // then Object+1CC/5F5FA0 SetHeight(0). An old split altitude
+            // must not reappear in the arrival XYZ.
+            // RESIDUAL: native sets the Location through
+            // FootClass::SetLocation (vt+0x1B4, 0x00719637 and again at
+            // 0x00719684); the retained Process adapter applies SetHeight(0)
+            // after its XY write and skips the OpenTopped rider tail. Trigger:
+            // an OpenTopped Foot whose active locomotor is a Teleport taking an
+            // ordinary Move_To. No retail Teleport type carries passengers. A
+            // superweapon warp (0x006CC989..0x006CC999) sets the latch and runs
+            // the Chronosphere states, whose SetLocation keeps the rider tail
+            // (`teleport_chrono.rs`), so the only window is between that warp's
+            // state 7 and its piggyback END, which the Foot AI tail normally
+            // takes in the same frame. Effect: the riders stay at the
+            // departure point.
+            if let Some(terrain) = terrain {
+                let cell = terrain.native_cell_identity((
+                    (destination.x / 256) as i16,
+                    (destination.y / 256) as i16,
+                ));
+                entity
+                    .on_bridge
+                    .store(terrain.native_cell_flags(cell) & 0x100 != 0);
+                entity.position.store_cell_level_on_deck(
+                    terrain.native_cell_ground_fields(cell).0,
+                    entity.on_bridge(),
+                    terrain.corrected_high_bridge_deck_at(cell),
+                );
+            }
+            let on_bridge = entity.on_bridge();
+            entity.position.set_height(on_bridge, 0, terrain, None);
+            // The path layer follows the destination's OnBridge. The cell
+            // lists move through the caller's Mark pair around this
+            // relocation (`0x007195D4` UP, `0x007196B8` DOWN).
+            if let Some(locomotor) = entity.locomotor.as_mut() {
+                locomotor.store_ground_layer(on_bridge);
+            }
+            // Harvester instant-warp: when chrono delay is 0, finish in one
+            // frame (cleanup runs at end of this frame) — no post-warp lock.
+            if teleport.delay_timer.duration() == 0 {
+                finished = true;
+            } else {
+                teleport.phase = TeleportPhase::ChronoDelay;
+            }
+        }
+        TeleportPhase::ChronoDelay => unreachable!("delay handled by the shared TimerCheck"),
+    }
+
+    let Some(runtime) = entity
+        .locomotor
+        .as_mut()
+        .and_then(|locomotor| locomotor.teleport_runtime_mut())
+    else {
+        return false;
+    };
+    if phase_before == TeleportPhase::Relocate && reached {
+        // 0x007197BD: Stop_Moving retires the request of a warp already on
+        // its destination. A relocation's Stop (`0x00719725`) follows the
+        // arrival Per_Cell_Process, so the object turn makes it
+        // ([`super::locomotor::LocomotorState::teleport_process_stop`]).
+        runtime.requested = false;
+    }
+    runtime.warp = (!finished).then_some(teleport);
+    false
 }
 
 #[cfg(all(test, tests_sim_movement))]
@@ -1928,7 +1931,12 @@ mod tests {
     /// Process as the object turn runs it: a ChronoDelay warp's TimerCheck
     /// follows.
     fn process(sim: &mut crate::sim::world::Simulation, id: u64) {
-        if sim.process_teleport(id) {
+        if process_teleport(
+            &mut sim.substrate.entities,
+            &sim.map,
+            sim.session.binary_frame(),
+            id,
+        ) {
             sim.teleport_timer_check(
                 id,
                 crate::rules::ruleset::RuleSet::empty_for_test(),

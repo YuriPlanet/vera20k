@@ -39,6 +39,7 @@ use crate::sim::snapshot::GameSnapshot;
 use crate::sim::timer::CdTimer;
 use crate::sim::world::FrameAdvanceError;
 use crate::sim::world::Simulation;
+use crate::sim::world::jumpjet_cruise::jumpjet_cruise_runtime;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
@@ -750,7 +751,7 @@ fn cruise_process_visit(
     id: u64,
     rules: &RuleSet,
 ) -> Result<Option<AirMovementTickStats>, FrameAdvanceError> {
-    let Some(mut runtime) = sim.jumpjet_cruise_runtime(id) else {
+    let Some(mut runtime) = jumpjet_cruise_runtime(&sim.substrate.entities, id) else {
         return Ok(None);
     };
     let stats = super::cruise_process(

@@ -139,6 +139,7 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::assign_null_destination;
+use crate::sim::movement::teleport_movement::process_teleport;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::ore_growth::OreGrowthConfig;
@@ -656,7 +657,7 @@ impl Simulation {
 /// `0x00465D40`, as on the damage path) notifies its house it is under
 /// attack (`0x0071B0CA`), whose call ends by raising event 6 on that
 /// House's Tags, left for the caller
-/// ([`Self::notify_house_under_attack`]).
+/// ([`notify_house_under_attack`]).
 fn temporal_warp_start_notice(
     entities: &EntityStore,
     call_follow_ups: &mut CallFollowUps,
@@ -749,7 +750,7 @@ fn temporal_warp_start_notice(
 /// `TemporalClass::CanWarpTarget @ 0x0071AE50`: a `Warpable=` type, not
 /// under the Iron Curtain or a Force Shield (vtable `+0x160`), and not a
 /// Unit still standing in its war factory
-/// ([`Self::unit_in_contact_war_factory`]).
+/// ([`unit_in_contact_war_factory`]).
 ///
 /// Installed Ares replaces the body (hook `0x71AE50`,
 /// TechnoExt::CanWarpTarget `1004F300`): the target must also lack the
@@ -1907,7 +1908,12 @@ impl Simulation {
                 // Process even in Limbo. Its71930C..719322 early arm calls the
                 // existing TimerCheck owner; FootAI's later Limbo gate remains.
                 // Native execution: infantry_teleport_prologue.json (Steam gamemd).
-                if self.process_teleport(id) {
+                if process_teleport(
+                    &mut self.substrate.entities,
+                    &self.map,
+                    self.session.binary_frame(),
+                    id,
+                ) {
                     self.teleport_timer_check(id, rules, ctx);
                 }
             }

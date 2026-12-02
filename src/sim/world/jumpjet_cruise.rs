@@ -1186,30 +1186,26 @@ pub(crate) fn airborne_jumpjet_bound_for(
         .min()
 }
 
-impl Simulation {
-    /// Process54AEC0's admission for the one private instance: an active
-    /// Jumpjet locomotor answers the working copy of its installed instance
-    /// ([`installed_jumpjet_runtime`]). The caller runs [`cruise_process`] on
-    /// it with the live owner callbacks, then puts it back
-    /// ([`reinstall_jumpjet_runtime`]) whatever Process answers.
-    ///
-    /// [`reinstall_jumpjet_runtime`]: crate::sim::movement::jumpjet_movement::reinstall_jumpjet_runtime
-    #[must_use = "the copy owes `cruise_process`, then `reinstall_jumpjet_runtime`"]
-    pub(crate) fn jumpjet_cruise_runtime(&self, stable_id: u64) -> Option<JumpjetRuntime> {
-        if !self
-            .substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(jumpjet_locomotor)
-        {
-            return None;
-        }
-        installed_jumpjet_runtime(&self.substrate.entities, stable_id)
+/// Process54AEC0's admission for the one private instance: an active
+/// Jumpjet locomotor answers the working copy of its installed instance
+/// ([`installed_jumpjet_runtime`]). The caller runs [`cruise_process`] on
+/// it with the live owner callbacks, then puts it back
+/// ([`reinstall_jumpjet_runtime`]) whatever Process answers.
+///
+/// [`reinstall_jumpjet_runtime`]: crate::sim::movement::jumpjet_movement::reinstall_jumpjet_runtime
+#[must_use = "the copy owes `cruise_process`, then `reinstall_jumpjet_runtime`"]
+pub(crate) fn jumpjet_cruise_runtime(
+    entities: &EntityStore,
+    stable_id: u64,
+) -> Option<JumpjetRuntime> {
+    if !entities.get(stable_id).is_some_and(jumpjet_locomotor) {
+        return None;
     }
+    installed_jumpjet_runtime(entities, stable_id)
 }
 
 /// One Jumpjet Process (`0x0054AEC0`) on the working copy of `stable_id`'s
-/// installed instance ([`Simulation::jumpjet_cruise_runtime`]), which the
+/// installed instance ([`jumpjet_cruise_runtime`]), which the
 /// caller puts back afterwards, on an error too.
 pub(in crate::sim::world) fn cruise_process(
     sim: &mut Simulation,
