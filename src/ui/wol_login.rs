@@ -568,6 +568,9 @@ impl WolLoginState {
         }
         build(cx.ui, LoginPolicy::Account);
         let form = WolAccountForm::sign_in(cx.ui, &cx.globals.nickname, remembered);
+        if remembered.is_none() {
+            crate::util::android_credentials::request();
+        }
         let state = Self {
             policy: LoginPolicy::Account,
             rows: Vec::new(),
@@ -739,6 +742,8 @@ impl WolLoginState {
         };
         let form = match control {
             PLAY_AS_GUEST => {
+                crate::util::android_credentials::cancel();
+                crate::util::android_autofill::cancel();
                 let globals = &mut *cx.globals;
                 globals.nickname = crate::ui::wol_account::guest_nickname();
                 globals.password.clear();
@@ -746,17 +751,32 @@ impl WolLoginState {
                 globals.generated_guest = true;
                 return Some(WolLoginAction::Close(LOGIN));
             }
+            BACK => {
+                crate::util::android_credentials::cancel();
+                return Some(WolLoginAction::Close(2));
+            }
             PLAY => {
                 let action = self.form.as_mut()?.activate(cx.ui, FORM_OK);
                 return self.form_action(cx, action);
             }
             LOGIN => return Some(WolLoginAction::Close(LOGIN)),
-            BACK => return Some(WolLoginAction::Close(2)),
             MANAGE => return Some(WolLoginAction::Manage),
             FORGET => return self.forget(cx),
-            CREATE_ACCOUNT => WolAccountForm::register(cx.ui, &last),
-            FORGOT_PASSWORD => WolAccountForm::forgot(cx.ui, &last),
-            DELETE_ACCOUNT => WolAccountForm::delete(cx.ui, &last),
+            // A new account starts empty: the sign-in page's name belongs to
+            // another account, and Google's saved-credential dataset would
+            // otherwise carry it into Create Account.
+            CREATE_ACCOUNT => {
+                crate::util::android_credentials::cancel();
+                WolAccountForm::register(cx.ui, "")
+            }
+            FORGOT_PASSWORD => {
+                crate::util::android_credentials::cancel();
+                WolAccountForm::forgot(cx.ui, &last)
+            }
+            DELETE_ACCOUNT => {
+                crate::util::android_credentials::cancel();
+                WolAccountForm::delete(cx.ui, &last)
+            }
             _ => return None,
         };
         self.account = Some(form);

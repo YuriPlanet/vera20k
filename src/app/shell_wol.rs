@@ -65,6 +65,19 @@ pub(crate) use test_service::{
 /// The wait box's reveal timer and the login drop list's scroll repeats;
 /// the caller schedules the earliest deadline with the other shell timers.
 pub(crate) fn poll(state: &mut AppState) -> Option<crate::util::time::Instant> {
+    login::poll_saved_credentials(
+        &mut state.frontend,
+        &mut state.dialogs,
+        &state.renderer,
+        &state.platform.window,
+    );
+    login::poll_autofill(
+        &mut state.frontend,
+        &mut state.dialogs,
+        &state.renderer,
+        &state.platform.window,
+    );
+    login::sync_autofill(&state.frontend, &state.dialogs, &state.renderer);
     [
         service::poll_wait(state),
         {
@@ -1492,6 +1505,9 @@ impl App {
     /// restored, and PrepareSession plays INTRO and builds a new `0xE2`
     /// (`0x0052E28E`).
     pub(super) fn return_from_wol(state: &mut AppState) {
+        crate::util::android_credentials::cancel();
+        crate::util::android_credentials::clear_loaded();
+        crate::util::android_autofill::cancel();
         // The UI visit ends here. Its same HTTPS cleanup owner moves into the
         // process frontend until logout acknowledgement/deadline + worker stop;
         // old callbacks never enter a later WOL visit.
