@@ -663,7 +663,7 @@ impl TacticalCaptureSession {
         frontend: &FrontendState,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
         output: &GameRenderOutput,
     ) -> Result<(bool, Value)> {
         validate_loaded_resources(frontend, match_state, process_assets)?;
@@ -684,7 +684,7 @@ impl TacticalCaptureSession {
             renderer,
             frontend,
             match_state,
-            persistence,
+            settings,
         );
         let camera_input_idle = crate::app::input::camera::camera_input_idle(
             renderer,
@@ -700,7 +700,7 @@ impl TacticalCaptureSession {
                 renderer,
                 frontend,
                 match_state,
-                persistence,
+                settings,
                 &crate::app::input::cursor::CursorTargets::read(platform, frontend, match_state),
             )
         );

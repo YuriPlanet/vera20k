@@ -6,7 +6,7 @@ use super::dialog_page::InGameDialog;
 use crate::app::PlatformState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
@@ -46,14 +46,14 @@ pub(crate) fn sync(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Option<ConnectionLayout> {
     let layout = super::dialog_page::layout(
         platform,
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
         connection_layout,
     )?;
     if !open_controls(match_state) {
@@ -81,7 +81,7 @@ fn pointer(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     down: Option<bool>,
 ) {
     let Some(layout) = super::dialog_page::layout(
@@ -89,7 +89,7 @@ fn pointer(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
         connection_layout,
     ) else {
         return;
@@ -99,7 +99,7 @@ fn pointer(
         renderer,
         &frontend.screen,
         match_state,
-        persistence,
+        settings,
         down,
     );
     if !open_controls(match_state) {
@@ -142,7 +142,7 @@ fn pointer(
                     renderer,
                     &frontend.screen,
                     match_state,
-                    persistence,
+                    settings,
                     strings,
                     row,
                 )
@@ -167,7 +167,7 @@ pub(crate) fn cursor_moved(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     pointer(
         platform,
@@ -176,7 +176,7 @@ pub(crate) fn cursor_moved(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         None,
     );
 }
@@ -188,7 +188,7 @@ pub(crate) fn mouse(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     button: MouseButton,
     pressed: bool,
 ) {
@@ -200,7 +200,7 @@ pub(crate) fn mouse(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             Some(pressed),
         );
     }

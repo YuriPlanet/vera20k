@@ -31,7 +31,7 @@ impl App {
             &state.renderer,
             &mut state.frontend,
             &state.process_assets,
-            &state.persistence.options_profile,
+            &state.settings,
         );
         let rows = super::shell_saved_seeds::saved_browser_rows(
             &load_saved_game_layout(&state.renderer.gpu, &state.frontend).browser,

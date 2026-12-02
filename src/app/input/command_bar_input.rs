@@ -8,6 +8,7 @@ use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -38,14 +39,14 @@ pub(crate) fn places(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> CommandBarPlaces {
     let layout = crate::app::presentation::sidebar_build::command_bar::layout_and_slots(
         platform,
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
     );
     let closed = match_state
         .match_presentation
@@ -56,7 +57,7 @@ pub(crate) fn places(
         closed,
         crate::app::state::sidebar_frame(
             platform,
-            persistence,
+            settings,
             renderer,
             &frontend.screen,
             &match_state.match_presentation.sidebar_layout_spec,
@@ -169,7 +170,8 @@ pub(super) fn apply(
     process_assets: &ProcessAssets,
     strings: &mut Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
     id: u16,
     right: bool,
@@ -224,6 +226,7 @@ pub(super) fn apply(
         strings,
         audio,
         persistence,
+        settings,
         startup,
         (id - 0xD6) as usize,
         right,

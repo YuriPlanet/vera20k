@@ -8,7 +8,7 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::input::commands::{preferred_command_owner, schedule_command};
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
@@ -28,7 +28,7 @@ pub(super) fn queue_stop_for_selected(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     let sim = match_state.sim_runtime.runtime().map(|rt| &rt.simulation);
     let selected_ids = selected_stable_ids_in_order(
@@ -54,7 +54,7 @@ pub(super) fn queue_stop_for_selected(
             frontend,
             match_state,
             strings,
-            persistence,
+            settings,
             crate::app::input::planning_mode::PlanningRefusal::Stop,
             1,
         );
@@ -68,7 +68,7 @@ pub(super) fn queue_stop_for_selected(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         selected_ids.len(),
     ) {
         return;
@@ -158,7 +158,7 @@ pub(super) fn queue_guard_for_selected(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     if match_state.input.planning.active() {
         crate::app::input::planning_mode::refuse(
@@ -168,7 +168,7 @@ pub(super) fn queue_guard_for_selected(
             frontend,
             match_state,
             strings,
-            persistence,
+            settings,
             crate::app::input::planning_mode::PlanningRefusal::Guard,
         );
         return;
@@ -193,7 +193,7 @@ pub(super) fn queue_guard_for_selected(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         selected.len(),
     ) {
         return;
@@ -224,7 +224,7 @@ pub(super) fn queue_scatter_for_selected(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     let selected = selected_stable_ids_in_order(
         match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
@@ -252,7 +252,7 @@ pub(super) fn queue_scatter_for_selected(
                 frontend,
                 match_state,
                 strings,
-                persistence,
+                settings,
                 crate::app::input::planning_mode::PlanningRefusal::Scatter,
                 1,
             );
@@ -267,7 +267,7 @@ pub(super) fn queue_scatter_for_selected(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         selected.len(),
     ) {
         return;
@@ -380,7 +380,7 @@ pub(super) fn queue_deploy_undeploy_for_selected(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     let selected_ids = selected_stable_ids_in_order(
         match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
@@ -396,7 +396,7 @@ pub(super) fn queue_deploy_undeploy_for_selected(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         selected_ids.len(),
     ) {
         return;
@@ -429,7 +429,7 @@ pub(super) fn queue_deploy_undeploy_for_selected(
             frontend,
             match_state,
             strings,
-            persistence,
+            settings,
             crate::app::input::planning_mode::PlanningRefusal::Deploy,
             commands.len(),
         );
@@ -462,7 +462,7 @@ pub(super) fn queue_deploy_undeploy_for_selected(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             &owner,
             cmd,
         );

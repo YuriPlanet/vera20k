@@ -43,7 +43,7 @@ pub(crate) fn open(state: &mut AppState, outcome: HouseOutcomeKind) {
         &mut state.frontend,
         &state.match_state.session,
         &state.process_assets,
-        &state.persistence.options_profile,
+        &state.settings,
         initial,
     );
 }
@@ -130,7 +130,7 @@ pub(crate) fn answer(state: &mut AppState, index: Option<usize>, response: usize
                 &mut state.frontend,
                 &state.match_state.session,
                 &state.process_assets,
-                &state.persistence.options_profile,
+                &state.settings,
                 (index + 1) % result.plans().len(),
             );
         }
@@ -153,7 +153,7 @@ pub(crate) fn answer(state: &mut AppState, index: Option<usize>, response: usize
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
-                &state.persistence.options_profile,
+                &state.settings,
                 shell_box,
                 ShellMessageBoxPurpose::AuthoredCampaignResult(None),
             );
@@ -310,7 +310,7 @@ fn abort(state: &mut AppState, notice: Option<&str>) {
             &mut state.frontend,
             &state.process_assets,
             &state.strings,
-            &state.persistence.options_profile,
+            &state.settings,
             crate::i18n::tr(notice),
         );
     }

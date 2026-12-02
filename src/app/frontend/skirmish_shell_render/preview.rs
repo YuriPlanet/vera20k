@@ -9,7 +9,7 @@ use std::path::Path;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::state::MatchInputState;
 use crate::app::loading::init::MapMenuEntry;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
@@ -270,7 +270,7 @@ pub(super) fn selected_preview_texture_is_current(
     skirmish_preview_texture: &Option<
         crate::app::frontend::skirmish_shell_render::SkirmishPreviewTexture,
     >,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     selected_map_idx: usize,
     preview_box: RectPx,
 ) -> bool {
@@ -281,7 +281,7 @@ pub(super) fn selected_preview_texture_is_current(
         cached.setup_preview_generation.is_none()
             && cached.received_preview.is_none()
             && cached.selected_map_idx == selected_map_idx
-            && cached.hd_setting == persistence.hd_map_previews(platform.capture.choices())
+            && cached.hd_setting == settings.shows_hd_map_previews(platform.capture.choices())
             && cached
                 .hd_picture
                 .is_none_or(|size| size == (preview_box.w, preview_box.h))
@@ -480,7 +480,7 @@ pub(super) fn ensure_selected_preview_texture(
     renderer: &RendererState,
     frontend: &mut FrontendState,
     process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     preview_box: RectPx,
 ) {
     if ensure_random_map_setup_preview_texture(renderer, frontend) {
@@ -495,7 +495,7 @@ pub(super) fn ensure_selected_preview_texture(
         renderer,
         frontend,
         process_assets,
-        persistence,
+        settings,
         selected_map_idx,
         preview_box,
     );
@@ -508,7 +508,7 @@ pub(super) fn ensure_map_preview_texture(
     renderer: &RendererState,
     frontend: &mut FrontendState,
     process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     selected_map_idx: usize,
     preview_box: RectPx,
 ) {
@@ -531,14 +531,14 @@ pub(super) fn ensure_map_preview_texture(
         && selected_preview_texture_is_current(
             platform,
             &frontend.skirmish_preview_texture,
-            persistence,
+            settings,
             selected_map_idx,
             preview_box,
         )
     {
         return;
     }
-    let hd_setting = persistence.hd_map_previews(platform.capture.choices());
+    let hd_setting = settings.shows_hd_map_previews(platform.capture.choices());
     let ra2_dir = crate::app::state::ra2_dir(platform, process_assets);
     let decoded = selected_entry
         .as_ref()

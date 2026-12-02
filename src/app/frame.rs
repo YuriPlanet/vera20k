@@ -10,7 +10,7 @@ use super::loading::transitions;
 use super::match_runtime::frame_pacer::{LocalFramePacer, MotionInterval};
 use super::match_runtime::redraw_gate::ProbeVerdict;
 use super::match_runtime::state::MatchState;
-use super::persistence::PersistenceState;
+use super::persistence::options_profile::RetailOptionsProfile;
 use super::presentation::state::MatchPresentationState;
 use super::renderer_state::RendererState;
 use super::strings::Strings;
@@ -105,7 +105,7 @@ fn shake_central_rect(
     renderer: &RendererState,
     screen: &GameScreen,
     presentation: &MatchPresentationState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     target: &wgpu::Texture,
 ) -> [u32; 4] {
     let source_height = renderer.render_height(screen);
@@ -113,7 +113,7 @@ fn shake_central_rect(
     // on the left, or the whole frame under a floating one.
     let sidebar_frame = crate::app::state::sidebar_frame(
         platform,
-        persistence,
+        settings,
         renderer,
         screen,
         &presentation.sidebar_layout_spec,
@@ -151,19 +151,13 @@ fn apply_screen_shake(
     renderer: &mut RendererState,
     screen: &GameScreen,
     presentation: &MatchPresentationState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     encoder: &mut wgpu::CommandEncoder,
     target: &wgpu::Texture,
     offset_px: [i32; 2],
 ) {
-    let central_rect = shake_central_rect(
-        platform,
-        renderer,
-        screen,
-        presentation,
-        persistence,
-        target,
-    );
+    let central_rect =
+        shake_central_rect(platform, renderer, screen, presentation, settings, target);
     let device = renderer.gpu.device();
     renderer
         .screen_presentation
@@ -306,7 +300,7 @@ impl App {
                 &state.process_assets,
                 &state.strings,
                 &mut state.audio,
-                &state.persistence,
+                &state.settings,
                 &state.random,
             );
             return RuntimeServiceResult {
@@ -334,10 +328,10 @@ impl App {
             .as_ref()
             .is_some_and(|live| live.restoring_match())
             || watcher_catching_up;
-        let profile = &state.persistence.options_profile;
+        let profile = &state.settings;
         let (sound, voice) = (
-            f64::from(profile.sound_volume),
-            f64::from(profile.voice_volume),
+            f64::from(profile.sound_volume()),
+            f64::from(profile.voice_volume()),
         );
         state.audio.mute_for_restore(restoring, sound, voice);
         let mut attempts = 0;
@@ -518,7 +512,7 @@ impl App {
                 &state.match_state,
                 &state.process_assets,
                 &mut state.audio,
-                &state.persistence,
+                &state.settings,
                 &state.random,
                 scenario_now_ms,
             );
@@ -566,7 +560,7 @@ impl App {
                 &state.match_state,
                 &state.process_assets,
                 &mut state.audio,
-                &state.persistence,
+                &state.settings,
                 &state.random,
                 scenario_now_ms,
             );
@@ -594,7 +588,7 @@ impl App {
                         &state.process_assets,
                         &state.strings,
                         &mut state.audio,
-                        &state.persistence,
+                        &state.settings,
                         scenario_now_ms,
                     );
                     crate::app::match_runtime::sim_tick::drive_local_player_outcome_exit(
@@ -634,7 +628,7 @@ impl App {
                 &state.match_state,
                 &state.process_assets,
                 &mut state.audio,
-                &state.persistence,
+                &state.settings,
                 &state.random,
                 scenario_now_ms,
             );
@@ -655,7 +649,7 @@ impl App {
                     &state.process_assets,
                     &state.strings,
                     &mut state.audio,
-                    &state.persistence,
+                    &state.settings,
                     scenario_now_ms,
                 );
                 crate::app::match_runtime::sim_tick::drive_local_player_outcome_exit(
@@ -682,7 +676,7 @@ impl App {
             &state.process_assets,
             &state.strings,
             &mut state.audio,
-            &state.persistence,
+            &state.settings,
             scenario_now_ms,
         );
         crate::app::match_runtime::sim_tick::drive_local_player_outcome_exit(
@@ -789,7 +783,7 @@ impl App {
                 &state.match_state,
                 &state.process_assets,
                 &mut state.audio,
-                &state.persistence,
+                &state.settings,
                 &state.random,
                 scenario_now_ms,
             );
@@ -803,7 +797,7 @@ impl App {
             &state.process_assets,
             &state.strings,
             &mut state.audio,
-            &state.persistence,
+            &state.settings,
             scenario_now_ms,
         );
         crate::app::commander_feedback::service(
@@ -812,7 +806,7 @@ impl App {
             &mut state.match_state,
             &state.process_assets,
             &mut state.audio,
-            &state.persistence.options_profile,
+            &state.settings,
             scenario_now_ms,
         );
 
@@ -855,7 +849,7 @@ impl App {
                 &mut state.match_state,
                 &state.strings,
                 &mut sounds,
-                &state.persistence,
+                &state.settings,
                 now_ms,
             );
             play_ui_sounds(
@@ -898,7 +892,7 @@ impl App {
                 &state.process_assets,
                 &state.strings,
                 &mut state.audio,
-                &state.persistence,
+                &state.settings,
                 now_ms,
             );
             // The House's own Vox wait has finished before its result request.
@@ -1024,7 +1018,7 @@ impl App {
         frontend: &FrontendState,
         match_state: &mut MatchState,
         strings: &Strings,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
         encoder: &mut wgpu::CommandEncoder,
         destination: &wgpu::Texture,
         page: ScreenPage,
@@ -1040,7 +1034,7 @@ impl App {
                     frontend,
                     match_state,
                     strings,
-                    persistence,
+                    settings,
                     encoder,
                     destination,
                     buttons,
@@ -1052,7 +1046,7 @@ impl App {
                 frontend,
                 match_state,
                 strings,
-                persistence,
+                settings,
                 encoder,
                 destination,
             ),
@@ -1062,7 +1056,7 @@ impl App {
                 frontend,
                 match_state,
                 strings,
-                persistence,
+                settings,
                 encoder,
                 destination,
             ),
@@ -1072,7 +1066,7 @@ impl App {
                 frontend,
                 match_state,
                 strings,
-                persistence,
+                settings,
                 encoder,
                 destination,
             ),
@@ -1083,7 +1077,7 @@ impl App {
                     frontend,
                     match_state,
                     strings,
-                    persistence,
+                    settings,
                     encoder,
                     destination,
                 )
@@ -1095,7 +1089,7 @@ impl App {
                     frontend,
                     match_state,
                     strings,
-                    persistence,
+                    settings,
                     encoder,
                     destination,
                 )
@@ -1123,7 +1117,7 @@ impl App {
         renderer: &RendererState,
         frontend: &FrontendState,
         match_state: &MatchState,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
         startup: &mut crate::app::startup::Startup,
         run: &dyn crate::app::RunHost,
         battlefield_drawn: bool,
@@ -1147,7 +1141,7 @@ impl App {
                         renderer,
                         frontend,
                         match_state,
-                        persistence,
+                        settings,
                     )
             } else {
                 status_screen_drawn
@@ -1157,7 +1151,7 @@ impl App {
                             renderer,
                             frontend,
                             match_state,
-                            persistence,
+                            settings,
                         ) && match_state.input.cursor_visibility.is_visible()
                     } else {
                         match_state.match_presentation.software_cursor.is_none()
@@ -1168,7 +1162,7 @@ impl App {
             renderer,
             frontend,
             match_state,
-            persistence,
+            settings,
             run,
             arrow,
         );
@@ -1194,7 +1188,7 @@ impl App {
         state
             .renderer
             .gpu
-            .set_color_vision_matrix(state.persistence.color_vision_matrix());
+            .set_color_vision_matrix(state.settings.color_vision_matrix());
         // An open Options page follows the system's playback devices.
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         crate::app::shell_main_menu::follow_audio_outputs(
@@ -1273,7 +1267,7 @@ impl App {
             &state.frontend,
             &mut state.match_state,
             &state.strings,
-            &state.persistence,
+            &state.settings,
         );
         // `Init_Game` plays the startup logo (`0x0052C5E2`) before it presents
         // the splash (`0x0052C5F3`): the splash waits while a movie owns the
@@ -1309,7 +1303,7 @@ impl App {
                     &state.process_assets,
                     &state.strings,
                     &mut state.audio,
-                    &state.persistence,
+                    &state.settings,
                 );
             }
             return Ok(if presented {
@@ -1398,7 +1392,7 @@ impl App {
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
-                &state.persistence,
+                &state.settings,
             );
             crate::app::input::messages::update(
                 &state.platform,
@@ -1406,7 +1400,7 @@ impl App {
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
-                &state.persistence,
+                &state.settings,
                 runtime_pass.main_tick_admitted || hidden_run.is_some(),
             )
         };
@@ -1425,7 +1419,7 @@ impl App {
         let (motion_frame, motion_clock) = unit_draw_clock(
             &state.platform,
             &state.match_state,
-            state.persistence.options_profile.render_interpolation,
+            state.settings.render_interpolation(),
             focus_frozen || shell_capture.is_some() || hidden_run.is_some(),
         );
         let verdict = (pass == FramePass::Probe).then(|| {
@@ -1444,6 +1438,7 @@ impl App {
                     &state.frontend,
                     &state.match_state,
                     &state.persistence,
+                    &state.settings,
                     false,
                     runtime_pass.screen_shake_offset,
                     picture_clock,
@@ -1501,7 +1496,7 @@ impl App {
         // arming the 0xE2 first-paint owner.
         Self::drive_shell_exit(state);
         Self::maintain_main_menu_intro(&state.frontend, &state.process_assets, &mut state.audio);
-        state.frontend.wide_menus = state.persistence.options_profile.wide_main_menu;
+        state.frontend.wide_menus = state.settings.wide_main_menu();
         if let Some(visit) = state.frontend.wol.as_mut() {
             visit.wide_menus = state.frontend.wide_menus;
         }
@@ -1511,7 +1506,7 @@ impl App {
             crate::app::frontend::shell_layout::sync_skirmish_wide(
                 &state.renderer,
                 &mut state.frontend,
-                &state.persistence.options_profile,
+                &state.settings,
             );
         }
         let entry_completed = crate::app::frontend::shell_transition::drive_shell_entry(
@@ -1553,7 +1548,7 @@ impl App {
                 &state.process_assets,
                 &state.strings,
                 &mut state.audio,
-                &state.persistence,
+                &state.settings,
             );
             return Ok(FrameRenderOutcome::Unavailable);
         };
@@ -1593,6 +1588,7 @@ impl App {
                 &state.process_assets,
                 &state.strings,
                 &state.persistence,
+                &state.settings,
             )?,
             None => false,
         };
@@ -1610,7 +1606,7 @@ impl App {
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
-                &state.persistence.options_profile,
+                &state.settings,
             );
         }
         // The main menu's chrome, dropped for the match: back before a shell
@@ -1632,7 +1628,7 @@ impl App {
             &state.renderer,
             &state.frontend,
             &state.match_state,
-            &state.persistence,
+            &state.settings,
         );
         // VERA's enlarged map preview shows only over the pages that open it.
         if page.is_some() || !matches!(screen_page, ScreenPage::Skirmish | ScreenPage::NetworkSetup)
@@ -1661,7 +1657,7 @@ impl App {
                     &mut state.match_state,
                     &state.process_assets,
                     &state.strings,
-                    &state.persistence,
+                    &state.settings,
                     &mut encoder,
                     &output.texture,
                 )?;
@@ -1672,7 +1668,7 @@ impl App {
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
-                    &state.persistence,
+                    &state.settings,
                 ) =>
             {
                 // 0xEA is pushed over whatever the game shows, in-game A3 included.
@@ -1682,7 +1678,7 @@ impl App {
                     &state.frontend,
                     &mut state.match_state,
                     &state.strings,
-                    &state.persistence,
+                    &state.settings,
                     &mut encoder,
                     &output.texture,
                 )?;
@@ -1694,7 +1690,7 @@ impl App {
                     &mut state.frontend,
                     &mut state.match_state,
                     &state.strings,
-                    &state.persistence,
+                    &state.settings,
                     &mut encoder,
                     &output.texture,
                 )?;
@@ -1704,7 +1700,7 @@ impl App {
                     &state.renderer.gpu,
                     &mut state.frontend.fullscreen_movie,
                     &mut state.audio,
-                    &state.persistence.options_profile,
+                    &state.settings,
                 );
                 if let Some(step) = step {
                     Self::apply_step(state, step);
@@ -1731,7 +1727,7 @@ impl App {
                 let step = Self::advance_credits_roll(
                     &mut state.frontend,
                     &mut state.audio,
-                    &mut state.persistence.options_profile,
+                    &mut state.settings,
                 );
                 if let Some(step) = step {
                     Self::apply_step(state, step);
@@ -1769,7 +1765,7 @@ impl App {
                         &mut state.match_state,
                         &state.process_assets,
                         &state.strings,
-                        &state.persistence,
+                        &state.settings,
                         encoder,
                         texture,
                     )?
@@ -1781,7 +1777,7 @@ impl App {
                         &mut state.match_state,
                         &state.process_assets,
                         &state.strings,
-                        &state.persistence,
+                        &state.settings,
                         encoder,
                         texture,
                     )?
@@ -1793,7 +1789,7 @@ impl App {
                         &mut state.match_state,
                         &state.process_assets,
                         &state.strings,
-                        &state.persistence,
+                        &state.settings,
                         encoder,
                         texture,
                     )?
@@ -1805,7 +1801,7 @@ impl App {
                             &mut state.frontend,
                             &mut state.match_state,
                             &state.strings,
-                            &state.persistence,
+                            &state.settings,
                             encoder,
                             texture,
                         )?;
@@ -1827,7 +1823,7 @@ impl App {
                                 &mut state.match_state,
                                 &state.process_assets,
                                 &state.strings,
-                                &state.persistence,
+                                &state.settings,
                                 encoder,
                                 texture,
                             )?;
@@ -1841,7 +1837,7 @@ impl App {
                         &mut state.match_state,
                         &state.process_assets,
                         &state.strings,
-                        &state.persistence,
+                        &state.settings,
                         &state.audio,
                         encoder,
                         texture,
@@ -1855,7 +1851,7 @@ impl App {
                             &mut state.match_state,
                             &state.process_assets,
                             &state.strings,
-                            &state.persistence,
+                            &state.settings,
                             encoder,
                             texture,
                         )?
@@ -1868,7 +1864,7 @@ impl App {
                             &mut state.frontend,
                             &mut state.match_state,
                             &state.strings,
-                            &state.persistence,
+                            &state.settings,
                             encoder,
                             texture,
                         )?;
@@ -1890,7 +1886,7 @@ impl App {
                             &mut state.match_state,
                             &state.process_assets,
                             &state.strings,
-                            &state.persistence,
+                            &state.settings,
                             encoder,
                             &output.texture,
                         )? {
@@ -1911,7 +1907,7 @@ impl App {
                         &mut state.match_state,
                         &state.process_assets,
                         &state.strings,
-                        &state.persistence,
+                        &state.settings,
                         encoder,
                         texture,
                     )? {
@@ -1944,7 +1940,7 @@ impl App {
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.strings,
-                        &state.persistence,
+                        &state.settings,
                         encoder,
                         texture,
                     );
@@ -1990,7 +1986,7 @@ impl App {
                     &state.renderer,
                     &state.frontend.screen,
                     &state.match_state.match_presentation,
-                    &state.persistence,
+                    &state.settings,
                     true,
                 )
                 .unwrap_or(crate::render::bit_font::TextRaster::NATIVE);
@@ -2001,7 +1997,7 @@ impl App {
                     &state.frontend,
                     &mut state.match_state,
                     &state.strings,
-                    &state.persistence,
+                    &state.settings,
                     &mut encoder,
                     &output.texture,
                     screen_page,
@@ -2052,7 +2048,7 @@ impl App {
                         &state.renderer,
                         &state.frontend.screen,
                         &state.match_state.match_presentation,
-                        &state.persistence,
+                        &state.settings,
                     ),
                 );
                 state
@@ -2124,7 +2120,7 @@ impl App {
                             &mut state.renderer,
                             &state.frontend.screen,
                             &state.match_state,
-                            &state.persistence,
+                            &state.settings,
                             &mut encoder,
                             &view,
                             if hide_cursor {
@@ -2171,7 +2167,7 @@ impl App {
                             &mut state.match_state,
                             &state.process_assets,
                             &state.strings,
-                            &state.persistence,
+                            &state.settings,
                             &mut encoder,
                             &output.texture,
                         )?
@@ -2184,7 +2180,7 @@ impl App {
                             &mut state.match_state,
                             &state.process_assets,
                             &state.strings,
-                            &state.persistence,
+                            &state.settings,
                             &mut encoder,
                             &output.texture,
                         )?
@@ -2197,7 +2193,7 @@ impl App {
                             &mut state.match_state,
                             &state.process_assets,
                             &state.strings,
-                            &state.persistence,
+                            &state.settings,
                             &mut encoder,
                             &output.texture,
                         )?
@@ -2233,7 +2229,7 @@ impl App {
                 &state.renderer,
                 &state.frontend.screen,
                 &state.match_state,
-                &state.persistence,
+                &state.settings,
             ),
             state.match_state.sim_runtime.simulation_thread_cpu(),
         );
@@ -2248,7 +2244,7 @@ impl App {
                 &mut state.renderer,
                 &state.frontend.screen,
                 &state.match_state.match_presentation,
-                &state.persistence,
+                &state.settings,
                 &mut encoder,
                 &output.texture,
                 offset_px,
@@ -2259,7 +2255,7 @@ impl App {
             &state.renderer,
             &state.frontend,
             &state.match_state,
-            &state.persistence,
+            &state.settings,
             &mut state.startup,
             run,
             game_render_output.is_some(),
@@ -2271,7 +2267,7 @@ impl App {
                 &state.renderer,
                 &state.frontend,
                 &state.match_state,
-                &state.persistence,
+                &state.settings,
             )?,
             None => None,
         };
@@ -2298,7 +2294,7 @@ impl App {
                     &state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
-                    &state.persistence,
+                    &state.settings,
                     render_output,
                 )?,
                 (Some(_), None) | (None, _) => false,
@@ -2357,7 +2353,7 @@ impl App {
             &state.renderer,
             &state.frontend.screen,
             &state.match_state.match_presentation,
-            &state.persistence,
+            &state.settings,
             &output.texture,
         );
         // Text drawn in the window (`window_ui`) is not in the frame the
@@ -2578,6 +2574,7 @@ impl App {
             &state.frontend,
             &state.match_state,
             &state.persistence,
+            &state.settings,
             shell_capture.is_some() || hidden_run.is_some(),
             runtime_pass.screen_shake_offset,
             picture_clock,
@@ -2587,7 +2584,7 @@ impl App {
             &state.renderer,
             &state.frontend,
             &state.match_state,
-            &state.persistence,
+            &state.settings,
             status_step,
         );
         state
@@ -2654,6 +2651,7 @@ impl App {
                     &state.strings,
                     &state.audio.sfx_player,
                     &state.persistence,
+                    &state.settings,
                     surface_format,
                     &pixels,
                 )?;
@@ -2667,7 +2665,7 @@ impl App {
                         &state.frontend,
                         &state.match_state,
                         &state.process_assets,
-                        &state.persistence,
+                        &state.settings,
                         surface_format,
                         &pixels,
                     )?

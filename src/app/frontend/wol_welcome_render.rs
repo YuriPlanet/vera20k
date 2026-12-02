@@ -27,7 +27,6 @@ use crate::app::frontend::skirmish_shell_render::{BoxLook, controller_tree, pain
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -352,7 +351,7 @@ pub(crate) fn render_wol_page(
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     audio: &AppAudioRuntime,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
@@ -361,14 +360,7 @@ pub(crate) fn render_wol_page(
         return Ok(false);
     }
     crate::app::shell_network_setup::verify_sync(&renderer.gpu, frontend, match_state);
-    let painted = painted(
-        frontend,
-        renderer,
-        process_assets,
-        strings,
-        &persistence.options_profile,
-        audio,
-    );
+    let painted = painted(frontend, renderer, process_assets, strings, settings, audio);
     let kind = painted.as_ref().map(Painted::kind);
     let page = match &painted {
         Some(painted) => painted.page.clone(),
@@ -1049,11 +1041,11 @@ pub(crate) fn render_wol_page(
                 renderer,
                 frontend,
                 match_state,
-                persistence,
+                settings,
                 CURSOR_DEPTH,
             ),
             effects: None,
-            smooth_art: persistence.smooth_online_menus(frontend.native_shell_ui),
+            smooth_art: settings.draws_smooth_online_menus(frontend.native_shell_ui),
         },
     );
     platform.window.request_redraw();

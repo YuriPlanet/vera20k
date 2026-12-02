@@ -9,6 +9,7 @@ use crate::app::match_runtime::session::SessionMode;
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -128,7 +129,7 @@ impl App {
             &state.process_assets,
             &state.strings,
             &mut state.audio,
-            &state.persistence,
+            &state.settings,
             wall_ms,
         );
         crate::app::commander_feedback::retire(&mut state.match_state.match_presentation);
@@ -156,7 +157,8 @@ impl App {
             &state.process_assets,
             &state.strings,
             &mut state.audio,
-            &mut state.persistence,
+            &state.persistence,
+            &mut state.settings,
             &state.startup,
         );
         state.match_state.match_presentation.options_page_category = None;
@@ -204,11 +206,11 @@ impl App {
         let game_speed = match_state
             .sim_runtime
             .runtime()
-            .map_or(profile.game_speed, |runtime| {
+            .map_or(profile.game_speed(), |runtime| {
                 runtime.simulation.session().game_options().game_speed
             });
         Some(campaign.restart(
-            profile.difficulty,
+            profile.difficulty(),
             game_speed,
             &mut crate::app::match_bootstrap::OrdinaryMatchSeedClock,
         ))
@@ -225,8 +227,7 @@ impl App {
     /// VERA starts a fresh clock (unproven, not player-visible until a won
     /// mission's score).
     fn restart_campaign_scenario(state: &mut AppState) {
-        let Some(startup) =
-            Self::prepare_campaign_restart(&state.match_state, &state.persistence.options_profile)
+        let Some(startup) = Self::prepare_campaign_restart(&state.match_state, &state.settings)
         else {
             log::warn!("Restart has no installed campaign start; returning to the shell");
             Self::return_to_main_menu(state);
@@ -313,7 +314,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         strings: &Strings,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
         audio: &mut AppAudioRuntime,
         active: bool,
     ) {
@@ -342,7 +343,7 @@ impl App {
             frontend,
             match_state,
             strings,
-            persistence,
+            settings,
         );
         // gamemd-derived: the `WM_ACTIVATEAPP` changed edge at 0x007778AC
         // stops/restores the primary DirectSound output through 0x00407020 /
@@ -433,7 +434,8 @@ impl App {
         process_assets: &mut ProcessAssets,
         strings: &mut Strings,
         audio: &mut AppAudioRuntime,
-        persistence: &mut PersistenceState,
+        persistence: &PersistenceState,
+        settings: &mut RetailOptionsProfile,
         startup: &crate::app::startup::Startup,
     ) {
         use crate::ui::pause_menu::InGameMenuState;
@@ -450,6 +452,7 @@ impl App {
                 strings,
                 audio,
                 persistence,
+                settings,
                 startup,
             ) || crate::app::input::pause_menu::back_from_options(
                 &mut match_state.match_presentation,
@@ -466,6 +469,7 @@ impl App {
             strings,
             audio,
             persistence,
+            settings,
             startup,
             current.on_escape(),
         );
@@ -488,7 +492,8 @@ impl App {
         process_assets: &ProcessAssets,
         strings: &Strings,
         audio: &mut AppAudioRuntime,
-        persistence: &mut PersistenceState,
+        persistence: &PersistenceState,
+        settings: &mut RetailOptionsProfile,
         startup: &crate::app::startup::Startup,
         next: crate::ui::pause_menu::InGameMenuState,
     ) {
@@ -511,6 +516,7 @@ impl App {
                 strings,
                 audio,
                 persistence,
+                settings,
                 startup,
             );
         }
@@ -526,12 +532,7 @@ impl App {
             // started: the menu's pages draw with it
             // (`native_in_game_shell_active`), so it is back before anything
             // in this frame reads the open state.
-            Self::ensure_skirmish_shell_chrome(
-                renderer,
-                frontend,
-                process_assets,
-                &persistence.options_profile,
-            );
+            Self::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, settings);
         }
         if was_open != will_be_open {
             let locked = crate::app::input::campaign_input::is_locked(match_state);
@@ -600,7 +601,7 @@ impl App {
                 strings,
                 startup,
                 audio.launcher_audio_available(),
-                &persistence.options_profile,
+                settings,
             );
         }
         if next == InGameMenuState::AbortConfirm {
@@ -684,7 +685,8 @@ impl App {
         process_assets: &ProcessAssets,
         strings: &Strings,
         audio: &mut AppAudioRuntime,
-        persistence: &mut PersistenceState,
+        persistence: &PersistenceState,
+        settings: &mut RetailOptionsProfile,
         startup: &crate::app::startup::Startup,
         outcome: crate::ui::pause_menu::ModalOutcome,
     ) {
@@ -700,6 +702,7 @@ impl App {
                 strings,
                 audio,
                 persistence,
+                settings,
                 startup,
                 next,
             ),
@@ -717,6 +720,7 @@ impl App {
                     strings,
                     audio,
                     persistence,
+                    settings,
                     startup,
                 )
             }
@@ -735,6 +739,7 @@ impl App {
                     strings,
                     audio,
                     persistence,
+                    settings,
                     startup,
                     crate::ui::pause_menu::InGameMenuState::Closed,
                 );
@@ -752,6 +757,7 @@ impl App {
                     strings,
                     audio,
                     persistence,
+                    settings,
                     startup,
                     crate::ui::pause_menu::InGameMenuState::Closed,
                 );
@@ -796,7 +802,8 @@ impl App {
         process_assets: &ProcessAssets,
         strings: &Strings,
         audio: &mut AppAudioRuntime,
-        persistence: &mut PersistenceState,
+        persistence: &PersistenceState,
+        settings: &mut RetailOptionsProfile,
         startup: &crate::app::startup::Startup,
     ) {
         // The result is already decided and only its commander clip is left.
@@ -818,7 +825,7 @@ impl App {
                 process_assets,
                 strings,
                 audio,
-                persistence,
+                settings,
                 wall_ms,
             );
             Self::enter_in_game_menu_state(
@@ -830,6 +837,7 @@ impl App {
                 strings,
                 audio,
                 persistence,
+                settings,
                 startup,
                 crate::ui::pause_menu::InGameMenuState::Closed,
             );
@@ -871,6 +879,7 @@ impl App {
             strings,
             audio,
             persistence,
+            settings,
             startup,
             crate::ui::pause_menu::InGameMenuState::Closed,
         );
@@ -888,7 +897,7 @@ impl App {
         process_assets: &ProcessAssets,
         strings: &Strings,
         audio: &mut AppAudioRuntime,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
         wall_ms: u64,
     ) {
         if Self::house_outcome_wait_pending(&match_state.sim_runtime) {
@@ -904,7 +913,7 @@ impl App {
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
         );
         crate::app::match_runtime::network_match::post_speed_changes(
             platform,
@@ -914,7 +923,7 @@ impl App {
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
         );
         crate::app::match_runtime::network_match::post_pause_changes(
             platform,
@@ -924,7 +933,7 @@ impl App {
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
         );
         crate::app::match_runtime::network_match::post_connection_changes(
             platform,
@@ -934,7 +943,7 @@ impl App {
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
         );
         crate::app::match_runtime::network_match::post_caught_up(
             platform,
@@ -944,7 +953,7 @@ impl App {
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
         );
         play_ui_sounds(
             frontend,
@@ -1018,7 +1027,7 @@ impl App {
             process_assets,
             strings,
             audio,
-            persistence,
+            settings,
             wall_ms,
         );
         crate::app::commander_feedback::retire(&mut match_state.match_presentation);
@@ -1035,7 +1044,7 @@ impl App {
             match_state,
             process_assets,
             strings,
-            &persistence.options_profile,
+            settings,
             elapsed_seconds,
         )
         .unwrap_or(crate::app::match_runtime::scenario_exit::ScenarioExitDestination::MainMenu);
@@ -1135,7 +1144,7 @@ impl App {
         process_assets: &ProcessAssets,
         strings: &Strings,
         audio: &mut AppAudioRuntime,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
     ) {
         let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
         crate::app::radar_movie::retire(
@@ -1147,7 +1156,7 @@ impl App {
             process_assets,
             strings,
             audio,
-            persistence,
+            settings,
             wall_ms,
         );
         crate::app::commander_feedback::retire(&mut match_state.match_presentation);

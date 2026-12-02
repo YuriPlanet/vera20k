@@ -237,30 +237,8 @@ fn apply_one_bridge_damage_event(
     });
 }
 
-/// Bridge-collapse dispatch from a `BridgeRepairHut` death event (C4 timer
-/// expired, demo-truck explosion). Chooses low/high from hut-local evidence;
-/// a 5x5 overlay seed runs the bounded collapse walker, and without one the
-/// fallback walk ([`run_hut_fallback`]) damages the bridge through
-/// ApplyDamageToCell. Both ordinary overlay families publish Recalc and
-/// occupant callbacks synchronously.
-///
-/// Returns `true` if a bridge cell collapsed or the fallback found an anchor,
-/// after which native always rebuilds zones (caller ORs into
-/// `bridge_state_changed` so the app rebuilds the PathGrid).
-///
-/// Caller ensures the hut itself is not damaged — the hut survives the
-/// collapse, mirroring the original game's `BridgeRepairHut` death branch.
-#[cfg(any(test, feature = "test-support"))]
-/// `MapClass::DestroyBridge_High_OnHutDeath` 0x00574000 and
-/// `DestroyBridge_Low_OnHutDeath` 0x00574C20 — the CABHUT death entry.
-/// Concrete callers are `BombClass::Detonate` 0x00438720 (0x00438982)
-/// and `BuildingClass::Update` 0x0043FB20 (0x0044031B). The wooden alternatives
-/// call574C20 at43896A/440301. The 5x5
-/// overlay scan hands its first hit to
-/// `MapClass::DestroyBridgeFromCell_Low` 0x00574780 /
-/// `_High` 0x005749C0, which classify the anchor overlay into the NS or EW
-/// band, walk back up to two cells to the canonical edge anchor, and call
-/// the matching `CollapseBridge_*`.
+/// For a test: [`dispatch_bridge_collapse_from_hut_with_overlay_registry`]
+/// outside a frame's effects.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn dispatch_bridge_collapse_from_hut(
     sim: &mut Simulation,
@@ -275,6 +253,31 @@ pub(crate) fn dispatch_bridge_collapse_from_hut(
     )
 }
 
+/// Bridge-collapse dispatch from a `BridgeRepairHut`: a bomb's blast on it or
+/// its C4 running out. Chooses low/high from hut-local evidence; a 5x5
+/// overlay seed runs the bounded collapse walker, and without one the
+/// fallback walk ([`run_hut_fallback`]) damages the bridge through
+/// ApplyDamageToCell. Both ordinary overlay families publish Recalc and
+/// occupant callbacks synchronously.
+///
+/// A bridge cell that collapsed, or a fallback that found an anchor (after
+/// which native always rebuilds zones), tells the frame's end to rebuild
+/// the bridge projection, as [`apply_bridge_damage_note`] does: the native
+/// callers read no result. Returns whether it did.
+///
+/// Caller ensures the hut itself is not damaged — the hut survives the
+/// collapse, mirroring the original game's `BridgeRepairHut` death branch.
+///
+/// `MapClass::DestroyBridge_High_OnHutDeath` 0x00574000 and
+/// `DestroyBridge_Low_OnHutDeath` 0x00574C20 — the CABHUT death entry.
+/// Concrete callers are `BombClass::Detonate` 0x00438720 (0x00438982)
+/// and `BuildingClass::Update` 0x0043FB20 (0x0044031B). The wooden alternatives
+/// call574C20 at43896A/440301. The 5x5
+/// overlay scan hands its first hit to
+/// `MapClass::DestroyBridgeFromCell_Low` 0x00574780 /
+/// `_High` 0x005749C0, which classify the anchor overlay into the NS or EW
+/// band, walk back up to two cells to the canonical edge anchor, and call
+/// the matching `CollapseBridge_*`.
 pub(crate) fn dispatch_bridge_collapse_from_hut_with_overlay_registry(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -310,7 +313,11 @@ pub(crate) fn dispatch_bridge_collapse_from_hut_with_overlay_registry(
         run_hut_fallback(&mut host, family, hut_center)
     };
     let collapsed = host.collapsed;
-    finish_hut_fallback(sim, rules, fallback, frame_effects) || collapsed
+    let changed = finish_hut_fallback(sim, rules, fallback, frame_effects) || collapsed;
+    if changed {
+        sim.navigation_requests.bridge_changed();
+    }
+    changed
 }
 
 /// Engineer WhatAction's complete Map587410 admission. Each ordinary input

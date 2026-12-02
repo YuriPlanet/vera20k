@@ -62,7 +62,7 @@ pub(crate) fn handle_type_select_key_edge(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     resolution: HotkeyResolution,
     physical_code: winit::keyboard::KeyCode,
     element_state: ElementState,
@@ -99,7 +99,7 @@ pub(crate) fn handle_type_select_key_edge(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
         );
     }
     true
@@ -113,7 +113,7 @@ fn execute_type_select_tap(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     // `TypeSelectCommand::ExecuteTap @ 0x00732950` does nothing at all while
     // A8B538 is set (0x00732961), the defeat guard P, Health and Y share.
@@ -135,7 +135,7 @@ fn execute_type_select_tap(
                 renderer,
                 &frontend.screen,
                 match_state,
-                persistence,
+                settings,
             );
         let map_order = map_entity_creation_order(sim.entities());
         let current = selected_stable_ids_in_order(
@@ -169,7 +169,7 @@ fn execute_type_select_tap(
         match_state,
         strings,
         sounds,
-        persistence,
+        settings,
         result.mutation,
         TYPE_SELECT_TAP_VOICE_POLICY,
     );
@@ -184,7 +184,7 @@ fn execute_type_select_tap(
         frontend,
         match_state,
         strings,
-        persistence,
+        settings,
         outcome.csf_key(),
     );
     // Native marks the tactical display dirty here but does not start action
@@ -228,7 +228,8 @@ fn handle_hotkey_pressed_inner(
             &state.process_assets,
             &mut state.strings,
             &mut state.audio,
-            &mut state.persistence,
+            &state.persistence,
+            &mut state.settings,
             &state.startup,
             command,
         ),
@@ -241,7 +242,8 @@ fn handle_hotkey_pressed_inner(
                 &state.process_assets,
                 &state.strings,
                 &mut state.audio,
-                &mut state.persistence,
+                &state.persistence,
+                &mut state.settings,
                 &state.startup,
                 crate::app::input::diplomacy::DiplomacyRequest::Hotkey,
             );
@@ -273,7 +275,7 @@ fn handle_hotkey_pressed_inner(
         &state.process_assets,
         &state.strings,
         &mut state.audio,
-        &state.persistence,
+        &state.settings,
     );
 }
 
@@ -294,7 +296,7 @@ fn select_sidebar_tab_command(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     index: i32,
 ) {
     if crate::app::input::campaign_input::is_locked(match_state) {
@@ -318,7 +320,7 @@ fn select_sidebar_tab_command(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             tab,
         );
     }
@@ -340,7 +342,7 @@ pub(crate) fn place_ready_building_for_tab(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     tab: SidebarTab,
 ) {
     let Some(owner_name) = preferred_command_owner(&match_state.sim_runtime) else {
@@ -379,14 +381,7 @@ pub(crate) fn place_ready_building_for_tab(
         .input
         .begin_building_placement(&held_type, held, owner_id)
     {
-        centre_placement_on_factory(
-            platform,
-            renderer,
-            frontend,
-            match_state,
-            persistence,
-            builder,
-        );
+        centre_placement_on_factory(platform, renderer, frontend, match_state, settings, builder);
         // ManualPlace4FB881 calls UnselectAll48DC90 only on entry.
         queue_selection_snapshot_command(
             platform,
@@ -396,7 +391,7 @@ pub(crate) fn place_ready_building_for_tab(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             Vec::new(),
             false,
         );
@@ -427,7 +422,7 @@ pub(super) fn centre_placement_on_factory(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     factory: u64,
 ) {
     use crate::app::match_runtime::sim_tick::{
@@ -449,7 +444,7 @@ pub(super) fn centre_placement_on_factory(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
         FoundationCentre::Cell(cell),
     );
 }
@@ -463,7 +458,8 @@ fn dispatch_retail_hotkey(
     process_assets: &ProcessAssets,
     strings: &mut Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
     command: HotkeyCommand,
 ) {
@@ -482,7 +478,7 @@ fn dispatch_retail_hotkey(
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
             crate::app::types::CategoryNavigationKind::Health,
         ),
         HotkeyCommand::CombatantSelect => selection_navigation::execute_combatant_selection(
@@ -493,7 +489,7 @@ fn dispatch_retail_hotkey(
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
         ),
         HotkeyCommand::NextObject => selection_navigation::execute_object_navigation(
             platform,
@@ -503,7 +499,7 @@ fn dispatch_retail_hotkey(
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
             selection_navigation::ObjectDirection::Next,
         ),
         HotkeyCommand::PreviousObject => selection_navigation::execute_object_navigation(
@@ -514,7 +510,7 @@ fn dispatch_retail_hotkey(
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
             selection_navigation::ObjectDirection::Previous,
         ),
         HotkeyCommand::CursorCheat => {
@@ -529,7 +525,7 @@ fn dispatch_retail_hotkey(
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
         ),
         HotkeyCommand::DeployObject => queue_deploy_undeploy_for_selected(
             platform,
@@ -539,7 +535,7 @@ fn dispatch_retail_hotkey(
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
         ),
         HotkeyCommand::GuardObject => queue_guard_for_selected(
             platform,
@@ -549,7 +545,7 @@ fn dispatch_retail_hotkey(
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
         ),
         // Set{Structure,Defense,Infantry,Unit}TabCommandClass::Execute
         // 535D90/535E50/535F10/535FA0: the target strip must hold an entry, and
@@ -562,7 +558,7 @@ fn dispatch_retail_hotkey(
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
             0,
         ),
         HotkeyCommand::DefenseTab => select_sidebar_tab_command(
@@ -573,7 +569,7 @@ fn dispatch_retail_hotkey(
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
             1,
         ),
         HotkeyCommand::InfantryTab => select_sidebar_tab_command(
@@ -584,7 +580,7 @@ fn dispatch_retail_hotkey(
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
             2,
         ),
         HotkeyCommand::UnitTab => select_sidebar_tab_command(
@@ -595,7 +591,7 @@ fn dispatch_retail_hotkey(
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
             3,
         ),
         // TypeSelect owns both edges in `handle_type_select_key_edge`.
@@ -610,6 +606,7 @@ fn dispatch_retail_hotkey(
             strings,
             audio,
             persistence,
+            settings,
             startup,
             SidebarAction::ToggleRepairMode,
         ),
@@ -623,11 +620,12 @@ fn dispatch_retail_hotkey(
             strings,
             audio,
             persistence,
+            settings,
             startup,
             SidebarAction::ToggleSellMode,
         ),
         HotkeyCommand::CenterBase => {
-            jump_camera_to_base(platform, renderer, frontend, match_state, persistence)
+            jump_camera_to_base(platform, renderer, frontend, match_state, settings)
         }
         HotkeyCommand::CenterOnRadarEvent => {
             // Native's eight-cell review ring lives in RadarClass and holds
@@ -643,7 +641,7 @@ fn dispatch_retail_hotkey(
                     renderer,
                     &frontend.screen,
                     match_state,
-                    persistence,
+                    settings,
                     rx,
                     ry,
                 );
@@ -654,7 +652,7 @@ fn dispatch_retail_hotkey(
                     renderer,
                     frontend,
                     match_state,
-                    persistence,
+                    settings,
                     crate::app::match_runtime::sim_tick::FoundationCentre::Cursor,
                 );
             }
@@ -668,7 +666,7 @@ fn dispatch_retail_hotkey(
             renderer,
             frontend,
             match_state,
-            persistence,
+            settings,
             slot,
         ),
         HotkeyCommand::SetView(slot) => crate::app::input::camera::set_view_bookmark(
@@ -676,7 +674,7 @@ fn dispatch_retail_hotkey(
             renderer,
             &frontend.screen,
             match_state,
-            persistence,
+            settings,
             slot,
         ),
         HotkeyCommand::TeamSelect(slot) => handle_control_group_command(
@@ -687,7 +685,7 @@ fn dispatch_retail_hotkey(
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
             slot,
             GroupPress::Key,
         ),
@@ -699,7 +697,7 @@ fn dispatch_retail_hotkey(
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
             slot,
             GroupPress::Fixed(GroupPressAction::AddToSelection),
         ),
@@ -711,7 +709,7 @@ fn dispatch_retail_hotkey(
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
             slot,
             GroupPress::Fixed(GroupPressAction::Assign),
         ),
@@ -723,7 +721,7 @@ fn dispatch_retail_hotkey(
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
             slot,
             GroupPress::Fixed(GroupPressAction::Center),
         ),
@@ -734,7 +732,7 @@ fn dispatch_retail_hotkey(
             renderer,
             &frontend.screen,
             match_state,
-            persistence,
+            settings,
             WheelAction::SidebarUp,
         ),
         HotkeyCommand::SidebarDown => sidebar_scroll_command(
@@ -742,7 +740,7 @@ fn dispatch_retail_hotkey(
             renderer,
             &frontend.screen,
             match_state,
-            persistence,
+            settings,
             WheelAction::SidebarDown,
         ),
         // VERA: Esc leaves the layout edit mode without saving, before it
@@ -760,7 +758,7 @@ fn dispatch_retail_hotkey(
                 process_assets,
                 strings,
                 audio,
-                persistence,
+                settings,
             )
         }
         HotkeyCommand::Options => handle_options_hotkey(
@@ -772,6 +770,7 @@ fn dispatch_retail_hotkey(
             strings,
             audio,
             persistence,
+            settings,
             startup,
         ),
         HotkeyCommand::CenterView => crate::app::input::camera::center_view_on_selection(
@@ -779,7 +778,7 @@ fn dispatch_retail_hotkey(
             renderer,
             frontend,
             match_state,
-            persistence,
+            settings,
         ),
         HotkeyCommand::Follow => {
             crate::app::input::camera::toggle_follow_target(frontend, match_state)
@@ -791,7 +790,7 @@ fn dispatch_retail_hotkey(
             frontend,
             match_state,
             strings,
-            persistence,
+            settings,
             false,
         ),
         // DeleteCommand731A10: the retained planning node, else the selected beacon.
@@ -808,7 +807,7 @@ fn dispatch_retail_hotkey(
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
         ),
         HotkeyCommand::AllToCheer => queue_house_cheer(match_state),
         HotkeyCommand::VeterancyNav => selection_navigation::execute_category_navigation(
@@ -819,7 +818,7 @@ fn dispatch_retail_hotkey(
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
             crate::app::types::CategoryNavigationKind::Veterancy,
         ),
         HotkeyCommand::ToggleAlliance => {
@@ -843,7 +842,7 @@ fn dispatch_retail_hotkey(
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
         ),
         #[cfg(feature = "phobos")]
         HotkeyCommand::FireTacticalSw(index) => {
@@ -864,7 +863,7 @@ fn dispatch_retail_hotkey(
                     match_state,
                     strings,
                     &mut sounds,
-                    persistence,
+                    settings,
                     &type_id,
                     false,
                     false,
@@ -900,7 +899,7 @@ fn dispatch_retail_hotkey(
                     process_assets,
                     strings,
                     audio,
-                    persistence,
+                    settings,
                 );
             }
         }
@@ -912,7 +911,7 @@ fn dispatch_retail_hotkey(
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
         ),
         HotkeyCommand::FpsCounter => {
             crate::app::presentation::ares_tactical_text::execute_fps_counter(frontend, match_state)
@@ -925,7 +924,7 @@ fn dispatch_retail_hotkey(
             match_state,
             strings,
             &mut sounds,
-            persistence,
+            settings,
         ),
         // A chord runs in the window owner before this dispatch; a binding on
         // a typing key reaches here, after the chat edit.
@@ -939,7 +938,7 @@ fn dispatch_retail_hotkey(
             frontend,
             match_state,
             strings,
-            &persistence.options_profile,
+            settings,
             command,
         ),
         // VERA: the mouse drags the interface's parts until Save, or until
@@ -953,7 +952,7 @@ fn dispatch_retail_hotkey(
             process_assets,
             strings,
             audio,
-            persistence,
+            settings,
         ),
         // VERA: show or hide the countdown above every provider building.
         // Presentation only, and saved under the same `[VERA]` key the old
@@ -962,11 +961,8 @@ fn dispatch_retail_hotkey(
             let timers = &mut match_state.match_presentation.superweapon_building_timers;
             *timers = !*timers;
             let on = *timers;
-            persistence.options_profile.superweapon_building_timers = on;
-            crate::app::persistence::options::persist_options_profile(
-                platform,
-                &persistence.options_profile,
-            );
+            settings.show_superweapon_building_timers(on);
+            crate::app::persistence::options::persist_options_profile(platform, settings);
             log::info!(
                 "Super weapon building timers: {}",
                 if on { "shown" } else { "hidden" }
@@ -980,12 +976,9 @@ fn dispatch_retail_hotkey(
             let help = &mut match_state.match_presentation.convenience_help;
             *help = !*help;
             let on = *help;
-            persistence.options_profile.convenience_help = on;
+            settings.show_convenience_help(on);
             match_state.sim_runtime.show_status_rows(on);
-            crate::app::persistence::options::persist_options_profile(
-                platform,
-                &persistence.options_profile,
-            );
+            crate::app::persistence::options::persist_options_profile(platform, settings);
             log::info!("Convenience help: {}", if on { "shown" } else { "hidden" });
         }
         // A held key: `input::keyboard::in_game_key_edge` tracks it.
@@ -1000,7 +993,7 @@ fn dispatch_retail_hotkey(
                 match_state,
                 strings,
                 &mut sounds,
-                persistence,
+                settings,
             );
             play_ui_sounds(
                 frontend,
@@ -1025,7 +1018,7 @@ fn dispatch_retail_hotkey(
                 match_state,
                 strings,
                 &mut sounds,
-                persistence,
+                settings,
             );
             play_ui_sounds(
                 frontend,
@@ -1069,7 +1062,7 @@ fn dispatch_retail_hotkey(
                     match_state,
                     strings,
                     &mut sounds,
-                    persistence,
+                    settings,
                     None,
                 );
                 play_ui_sounds(
@@ -1081,12 +1074,9 @@ fn dispatch_retail_hotkey(
                 );
                 return;
             }
-            let on = !crate::app::state::hd_art_on(persistence).0;
-            persistence.options_profile.hd_art_on = on;
-            crate::app::persistence::options::persist_options_profile(
-                platform,
-                &persistence.options_profile,
-            );
+            let on = !crate::app::state::hd_art_on(settings).0;
+            settings.show_hd_art(on);
+            crate::app::persistence::options::persist_options_profile(platform, settings);
             let mut sounds = UiSounds::default();
             crate::app::input::messages::post_hd_art(
                 platform,
@@ -1096,7 +1086,7 @@ fn dispatch_retail_hotkey(
                 match_state,
                 strings,
                 &mut sounds,
-                persistence,
+                settings,
                 Some(on),
             );
             play_ui_sounds(
@@ -1228,7 +1218,7 @@ pub(super) fn press_super_weapon(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     section: &str,
     right: bool,
     gui_sound: bool,
@@ -1287,7 +1277,7 @@ pub(super) fn press_super_weapon(
                 match_state,
                 strings,
                 sounds,
-                persistence,
+                settings,
                 Vec::new(),
                 false,
             );
@@ -1337,7 +1327,7 @@ pub(super) fn press_super_weapon(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
             section,
             refusal,
         );
@@ -1356,7 +1346,8 @@ pub(crate) fn dispatch_command_bar(
     process_assets: &ProcessAssets,
     strings: &mut Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
     command: usize,
     right: bool,
@@ -1380,7 +1371,7 @@ pub(crate) fn dispatch_command_bar(
                 match_state,
                 strings,
                 &mut sounds,
-                persistence,
+                settings,
                 group,
                 GroupPress::CommandBar,
             );
@@ -1403,7 +1394,7 @@ pub(crate) fn dispatch_command_bar(
                 match_state,
                 strings,
                 &mut sounds,
-                persistence,
+                settings,
             );
             play_ui_sounds(
                 frontend,
@@ -1432,7 +1423,7 @@ pub(crate) fn dispatch_command_bar(
                 match_state,
                 strings,
                 &mut sounds,
-                persistence,
+                settings,
             );
             play_ui_sounds(
                 frontend,
@@ -1452,7 +1443,7 @@ pub(crate) fn dispatch_command_bar(
                 frontend,
                 match_state,
                 strings,
-                persistence,
+                settings,
                 true,
             );
             return;
@@ -1470,6 +1461,7 @@ pub(crate) fn dispatch_command_bar(
         strings,
         audio,
         persistence,
+        settings,
         startup,
         action,
     );
@@ -1494,7 +1486,8 @@ pub(crate) fn dispatch_hud_hotkey(state: &mut AppState, command: HotkeyCommand) 
         &state.process_assets,
         &mut state.strings,
         &mut state.audio,
-        &mut state.persistence,
+        &state.persistence,
+        &mut state.settings,
         &state.startup,
         command,
     );
@@ -1516,7 +1509,7 @@ pub(crate) fn dispatch_hud_type_select(state: &mut AppState) {
         &mut state.match_state,
         &state.strings,
         &mut sounds,
-        &state.persistence,
+        &state.settings,
     );
     play_ui_sounds(
         &state.frontend,
@@ -1537,7 +1530,8 @@ pub(super) fn open_pause_menu(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
 ) {
     // Two states have no tick left to consume the event below: a network
@@ -1561,6 +1555,7 @@ pub(super) fn open_pause_menu(
             strings,
             audio,
             persistence,
+            settings,
             startup,
             crate::ui::pause_menu::InGameMenuState::Menu,
         );
@@ -1581,7 +1576,8 @@ fn handle_options_hotkey(
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
 ) {
     // Only Escape reaches a hotkey while paused, and the in-game menu takes
@@ -1605,6 +1601,7 @@ fn handle_options_hotkey(
             strings,
             audio,
             persistence,
+            settings,
             startup,
         );
     }
@@ -1617,7 +1614,7 @@ fn jump_camera_to_base(
     renderer: &mut RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     let coord = match_state.sim_runtime.runtime().and_then(|runtime| {
         let cells = runtime
@@ -1635,7 +1632,7 @@ fn jump_camera_to_base(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
         coord,
     );
 }

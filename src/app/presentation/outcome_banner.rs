@@ -13,7 +13,6 @@
 
 use crate::app::match_runtime::scenario_exit::ScenarioExitCascade;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
@@ -320,7 +319,7 @@ pub(crate) fn active_art<'a>(
     match_state: &'a MatchState,
     options_profile: &RetailOptionsProfile,
 ) -> Option<&'a OutcomeBannerArt> {
-    if !options_profile.custom_end_game_banner {
+    if !options_profile.custom_end_game_banner() {
         return None;
     }
     // A match, not a mission: the campaign's own `SCENARIO WON`/`LOST`
@@ -455,7 +454,7 @@ pub(crate) fn instances(
     screen: &GameScreen,
     match_state: &MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     outcome_kind: HouseOutcomeKind,
     huds: &mut BannerHuds,
 ) -> (Vec<SpriteInstance>, Vec<SpriteInstance>) {
@@ -465,7 +464,7 @@ pub(crate) fn instances(
         screen,
         match_state,
         strings,
-        persistence,
+        settings,
         outcome_kind,
     );
     huds.picture.begin();
@@ -517,7 +516,7 @@ fn banner_quad(
     screen: &GameScreen,
     match_state: &MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     outcome_kind: HouseOutcomeKind,
 ) -> BannerQuad {
     let campaign = !match_state
@@ -534,7 +533,7 @@ fn banner_quad(
         renderer,
         screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
         FieldPart::Banner,
     );
     let view = [width, height];
@@ -543,11 +542,10 @@ fn banner_quad(
         renderer,
         screen,
         match_state,
-        persistence,
+        settings,
         FieldPart::Banner,
     );
-    if let Some(quad) = active_art(match_state, &persistence.options_profile)
-        .and_then(|art| art.fit_quad(view, camera))
+    if let Some(quad) = active_art(match_state, settings).and_then(|art| art.fit_quad(view, camera))
     {
         return BannerQuad::Picture(quad, camera);
     }

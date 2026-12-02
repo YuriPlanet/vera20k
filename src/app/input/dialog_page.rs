@@ -13,6 +13,7 @@ use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -40,7 +41,7 @@ pub(crate) fn shell_event(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     down: Option<bool>,
 ) -> InputEvent {
     let (x, y) = crate::app::frontend::skirmish_shell_render::in_game_shell_cursor(
@@ -48,7 +49,7 @@ pub(crate) fn shell_event(
         renderer,
         screen,
         match_state,
-        persistence,
+        settings,
     );
     event_at(x, y, down)
 }
@@ -154,7 +155,7 @@ impl InGameDialog {
         frontend: &FrontendState,
         match_state: &mut MatchState,
         sounds: &mut UiSounds,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
         down: Option<bool>,
         nodes: impl FnOnce() -> NodeSpec,
         rect_of: impl Fn(u16) -> Option<RectPx>,
@@ -165,7 +166,7 @@ impl InGameDialog {
             renderer,
             &frontend.screen,
             match_state,
-            persistence,
+            settings,
             down,
         );
         let Some(ui) = (self.ui_mut)(&mut match_state.match_presentation) else {
@@ -196,7 +197,7 @@ pub(crate) fn layout<L>(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     layout: impl FnOnce(i32, i32, crate::ui::shell::in_game_shell::InGameShellLayout, [i32; 2]) -> L,
 ) -> Option<L> {
     Some(
@@ -205,7 +206,7 @@ pub(crate) fn layout<L>(
             renderer,
             frontend,
             match_state,
-            persistence,
+            settings,
         )?
         .place(layout),
     )
@@ -222,7 +223,8 @@ pub(crate) fn in_game_pointer(
     process_assets: &mut ProcessAssets,
     strings: &mut Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     startup: &crate::app::startup::Startup,
     menu: crate::ui::pause_menu::InGameMenuState,
     down: Option<bool>,
@@ -239,6 +241,7 @@ pub(crate) fn in_game_pointer(
             strings,
             audio,
             persistence,
+            settings,
             startup,
             down,
         ),
@@ -252,6 +255,7 @@ pub(crate) fn in_game_pointer(
             strings,
             audio,
             persistence,
+            settings,
             startup,
             down,
         ),
@@ -265,6 +269,7 @@ pub(crate) fn in_game_pointer(
             strings,
             audio,
             persistence,
+            settings,
             startup,
             down,
         ),
@@ -277,6 +282,7 @@ pub(crate) fn in_game_pointer(
             strings,
             audio,
             persistence,
+            settings,
             startup,
             down,
         ),
@@ -289,6 +295,7 @@ pub(crate) fn in_game_pointer(
             strings,
             audio,
             persistence,
+            settings,
             startup,
             down,
         ),
@@ -301,6 +308,7 @@ pub(crate) fn in_game_pointer(
             strings,
             audio,
             persistence,
+            settings,
             startup,
             down,
         ),

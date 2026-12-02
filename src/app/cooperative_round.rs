@@ -74,7 +74,7 @@ pub(crate) fn mission_ended(
     match_state: &mut crate::app::match_runtime::state::MatchState,
     strings: &crate::app::strings::Strings,
     sounds: &mut UiSounds,
-    persistence: &crate::app::persistence::PersistenceState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     elapsed_ticks: i32,
 ) {
     let Some(sim) = match_state
@@ -124,7 +124,7 @@ pub(crate) fn mission_ended(
                 match_state,
                 strings,
                 sounds,
-                persistence,
+                settings,
                 saved,
             );
         }

@@ -9,7 +9,6 @@ use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -50,7 +49,7 @@ pub(crate) fn received(
     let shown_in = localized
         .then(|| ChatLanguage::of_interface(&crate::i18n::selected_language()))
         .flatten();
-    let chat = options_profile.chat_translation;
+    let chat = options_profile.chat_translation();
     let in_match = matches!(line, TranslatedLine::Match { .. });
     let Some(target) = chat.target(text, in_match, shown_in) else {
         return;
@@ -84,12 +83,12 @@ pub(super) fn show(
     renderer: &RendererState,
     diag: &DiagnosticsState,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     line: TranslatedLine,
     target: ChatLanguage,
     reply: &ChatReply,
 ) {
-    let chat = persistence.options_profile.chat_translation;
+    let chat = settings.chat_translation();
     if !chat.shows(target, reply) {
         return;
     }
@@ -139,7 +138,7 @@ pub(super) fn show(
                 match_state,
                 strings,
                 sounds,
-                persistence,
+                settings,
                 &name,
                 &format!("{MARKER}{translated}"),
                 rgb,

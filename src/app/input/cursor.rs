@@ -11,7 +11,7 @@ use crate::app::input::commands::preferred_local_owner_name;
 use crate::app::input::entity_pick::HoverObject;
 use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::instances::CellVisibilityState;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
@@ -128,22 +128,13 @@ pub(crate) fn current_cursor_feedback_kind(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     targets: &CursorTargets,
 ) -> Option<CursorFeedbackKind> {
     crate::app::match_runtime::sim_host::home_answer(
         &match_state.sim_runtime,
         &match_state.input.cursor_feedback_seen,
-        || {
-            find_cursor_feedback_kind(
-                platform,
-                renderer,
-                frontend,
-                match_state,
-                persistence,
-                targets,
-            )
-        },
+        || find_cursor_feedback_kind(platform, renderer, frontend, match_state, settings, targets),
     )
 }
 
@@ -158,7 +149,7 @@ pub(crate) fn answer_kept_questions(
     frontend: &FrontendState,
     match_state: &MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     let targets = CursorTargets::read(platform, frontend, match_state);
     current_cursor_feedback_kind(
@@ -166,7 +157,7 @@ pub(crate) fn answer_kept_questions(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
         &targets,
     );
     crate::app::input::ferry::armed_click_accepted(match_state);
@@ -176,7 +167,7 @@ pub(crate) fn answer_kept_questions(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
     );
     crate::app::input::tooltips::answer_kept_tactical_tip(
         platform,
@@ -184,7 +175,7 @@ pub(crate) fn answer_kept_questions(
         frontend,
         match_state,
         strings,
-        persistence,
+        settings,
     );
 }
 
@@ -193,7 +184,7 @@ fn find_cursor_feedback_kind(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     targets: &CursorTargets,
 ) -> Option<CursorFeedbackKind> {
     // State_Machine entry (`StateMachine__EnterPause` 0x00683EB0) sets the
@@ -203,29 +194,24 @@ fn find_cursor_feedback_kind(
     }
     let (x, y) = (match_state.input.cursor_x, match_state.input.cursor_y);
     if let Some(kind) = scroll_or_arrow_cursor(
-        over_radar_top_button(
-            platform,
-            renderer,
-            &frontend.screen,
-            match_state,
-            persistence,
-        ) || command_bar_arrow_hit(
-            crate::app::state::sidebar_frame(
-                platform,
-                persistence,
-                renderer,
-                &frontend.screen,
-                &match_state.match_presentation.sidebar_layout_spec,
+        over_radar_top_button(platform, renderer, &frontend.screen, match_state, settings)
+            || command_bar_arrow_hit(
+                crate::app::state::sidebar_frame(
+                    platform,
+                    settings,
+                    renderer,
+                    &frontend.screen,
+                    &match_state.match_presentation.sidebar_layout_spec,
+                ),
+                x,
+                y,
             ),
-            x,
-            y,
-        ),
         crate::app::input::camera::right_drag_pan_cursor_state(
             platform,
             renderer,
             &frontend.screen,
             match_state,
-            persistence,
+            settings,
         ),
         match_state.input.captured_cursor(),
         crate::app::input::camera::edge_scroll_cursor_state(
@@ -233,13 +219,13 @@ fn find_cursor_feedback_kind(
             renderer,
             &frontend.screen,
             match_state,
-            persistence,
+            settings,
         ),
     ) {
         return kind;
     }
     if let Some(radar) =
-        crate::app::input::radar::cursor(platform, renderer, frontend, match_state, persistence)
+        crate::app::input::radar::cursor(platform, renderer, frontend, match_state, settings)
     {
         use crate::app::input::radar::RadarCursor;
         return match radar {
@@ -248,13 +234,7 @@ fn find_cursor_feedback_kind(
             RadarCursor::Mini(id) => Some(CursorFeedbackKind::Minimap(id)),
         };
     }
-    if current_sidebar_view_hit(
-        platform,
-        renderer,
-        &frontend.screen,
-        match_state,
-        persistence,
-    ) {
+    if current_sidebar_view_hit(platform, renderer, &frontend.screen, match_state, settings) {
         return match_state.input.sidebar_cursor();
     }
     let (x, y) = crate::app::presentation::super_timers::cursor_in_view(
@@ -262,7 +242,7 @@ fn find_cursor_feedback_kind(
         renderer,
         &frontend.screen,
         match_state,
-        persistence,
+        settings,
     );
     if match_state
         .match_presentation
@@ -277,7 +257,7 @@ fn find_cursor_feedback_kind(
             renderer,
             &frontend.screen,
             match_state,
-            persistence,
+            settings,
         )
         .is_some()
     {
@@ -473,7 +453,7 @@ fn find_cursor_feedback_kind(
         renderer,
         frontend,
         match_state,
-        persistence,
+        settings,
     )
     .is_some()
     {
@@ -2372,14 +2352,14 @@ fn over_radar_top_button(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> bool {
     crate::app::presentation::sidebar_render::current_sidebar_view(&match_state.match_presentation)
         .is_some_and(|view| {
             top_button_hit(
                 crate::app::state::sidebar_frame(
                     platform,
-                    persistence,
+                    settings,
                     renderer,
                     screen,
                     &match_state.match_presentation.sidebar_layout_spec,
@@ -2409,12 +2389,12 @@ pub(crate) fn current_sidebar_view_hit(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> bool {
     sidebar_view_hit(
         crate::app::state::sidebar_frame(
             platform,
-            persistence,
+            settings,
             renderer,
             screen,
             &match_state.match_presentation.sidebar_layout_spec,

@@ -267,7 +267,7 @@ pub(crate) fn load_process_sources(
     .map_err(anyhow::Error::msg)?;
     // The probe loads what the same start would: VERA.INI's NPatch setting
     // decides the features and fixes in the sources it reports.
-    let npatch_setting = existing_profile(config.paths.settings_dir()).npatch;
+    let npatch_setting = existing_profile(config.paths.settings_dir()).npatch();
     let mut assets = AssetManager::with_mod_and_ares(
         &config.paths.ra2_dir,
         resources.mod_folder.as_deref(),
@@ -690,9 +690,9 @@ pub(crate) fn run_desktop(
     };
     // RA2 mode as startup takes it: `-ra2` or VERA.INI's choice.
     let profile = existing_profile(config.paths.settings_dir());
-    config.use_ra2_mode(profile.ra2_mode);
+    config.use_ra2_mode(profile.ra2_mode());
     let personal_rules = existing_personal_rules(&profile);
-    let ares = ares.unwrap_or(profile.ares);
+    let ares = ares.unwrap_or(profile.ares());
     let map = map
         .map(|path| {
             ensure_file(path)?;
@@ -709,7 +709,7 @@ pub(crate) fn run_desktop(
         map.as_deref(),
         crate::app::mods::launch_mod(&config.paths, mod_switch).map_err(anyhow::Error::msg)?,
         ares,
-        profile.kratos,
+        profile.kratos(),
     )
 }
 
@@ -739,11 +739,11 @@ pub(crate) fn existing_personal_rules(
     profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) -> crate::rules::personal_rules::PersonalRules {
     let mut rules = crate::rules::personal_rules::PersonalRules::default();
-    rules.set_terrain_deformation(profile.terrain_deformation);
-    rules.set_superweapon_limit(i32::from(profile.superweapon_limit));
+    rules.set_terrain_deformation(profile.terrain_deformation());
+    rules.set_superweapon_limit(i32::from(profile.superweapon_limit()));
     // That match plays the player's own Wasm budget too (`cncnet`, which
     // shares the player's own rules), so its digest counts it.
-    rules.set_wasm_budget(profile.wasm_budget);
+    rules.set_wasm_budget(profile.wasm_budget());
     // Building Production Queue stays off: the probe reports the digest a
     // launcher's network match agrees on, which plays without it
     // (`App::start_spawn_session`).
@@ -768,10 +768,10 @@ mod tests {
     fn agreed_ini_of(directory: &Path) -> crate::app::rules_parts::AgreedIni {
         let profile = existing_profile(directory);
         crate::app::rules_parts::agreed_ini(
-            profile.ares,
-            profile.kratos,
-            profile.npatch,
-            profile.ra2_mode,
+            profile.ares(),
+            profile.kratos(),
+            profile.npatch(),
+            profile.ra2_mode(),
             &existing_personal_rules(&profile),
         )
     }

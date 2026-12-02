@@ -16,7 +16,7 @@ use crate::app::diagnostics::tactical_capture::session::TacticalCaptureSession;
 use crate::app::frontend::state::FrontendState;
 use crate::app::map_picture::session::MapPictureSession;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::render::GameRenderOutput;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -117,7 +117,7 @@ impl HiddenRun {
                 &state.renderer,
                 &state.frontend.screen,
                 &mut state.match_state,
-                &state.persistence,
+                &state.settings,
             ),
         }
     }
@@ -131,7 +131,7 @@ impl HiddenRun {
         frontend: &FrontendState,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
         output: &GameRenderOutput,
     ) -> Result<bool> {
         match self {
@@ -142,7 +142,7 @@ impl HiddenRun {
                 frontend,
                 match_state,
                 process_assets,
-                persistence,
+                settings,
                 output,
             ),
             #[cfg(feature = "video")]
@@ -153,7 +153,7 @@ impl HiddenRun {
                 frontend,
                 match_state,
                 process_assets,
-                persistence,
+                settings,
                 output,
             ),
             Self::Picture(session) => session.observe_after_render(frontend, match_state, output),
@@ -177,7 +177,7 @@ impl HiddenRun {
         frontend: &FrontendState,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
         format: wgpu::TextureFormat,
         pixels: &[u8],
     ) -> Result<bool> {
@@ -189,7 +189,7 @@ impl HiddenRun {
                     frontend,
                     match_state,
                     process_assets,
-                    persistence,
+                    settings,
                     format,
                     pixels,
                 )
@@ -210,7 +210,7 @@ impl HiddenRun {
                     frontend,
                     match_state,
                     process_assets,
-                    persistence,
+                    settings,
                     format,
                     pixels,
                 )?;

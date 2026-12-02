@@ -1944,7 +1944,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
                 &mut state.match_state,
                 &state.strings,
                 &mut sounds,
-                &state.persistence,
+                &state.settings,
                 message.record(),
             );
             play_ui_sounds(
@@ -2017,7 +2017,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
                     &mut state.match_state,
                     &state.strings,
                     &mut sounds,
-                    &state.persistence,
+                    &state.settings,
                     destroyed,
                 );
                 play_ui_sounds(
@@ -2046,7 +2046,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
                 &mut state.match_state,
                 &state.strings,
                 &mut sounds,
-                &state.persistence,
+                &state.settings,
                 &name,
                 color,
                 &chat.text(),

@@ -10,7 +10,7 @@ use crate::app::input::state::MatchInputState;
 use crate::app::match_audio::MatchAudioState;
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
@@ -264,7 +264,7 @@ pub(crate) fn key_edge(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     resolution: HotkeyResolution,
     key: KeyCode,
     edge: ElementState,
@@ -287,7 +287,7 @@ pub(crate) fn key_edge(
         frontend,
         match_state,
         strings,
-        persistence,
+        settings,
         active,
         (!repeat).then_some(false),
     );
@@ -303,7 +303,7 @@ pub(crate) fn toggle(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     button: bool,
 ) {
     let active = !match_state.input.planning.active();
@@ -314,7 +314,7 @@ pub(crate) fn toggle(
         frontend,
         match_state,
         strings,
-        persistence,
+        settings,
         active,
         Some(button),
     );
@@ -371,7 +371,7 @@ pub(crate) fn refuse(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     action: PlanningRefusal,
 ) {
     let Some(csf_key) = action.csf_key() else {
@@ -387,7 +387,7 @@ pub(crate) fn refuse(
         frontend,
         match_state,
         strings,
-        persistence,
+        settings,
         csf_key,
     );
     let sound = crate::app::state::active_rules(frontend, match_state)
@@ -407,7 +407,7 @@ pub(crate) fn refuse_clicked_event(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     action: PlanningRefusal,
     calls: usize,
 ) {
@@ -423,7 +423,7 @@ pub(crate) fn refuse_clicked_event(
             frontend,
             match_state,
             strings,
-            persistence,
+            settings,
             csf_key,
         );
     }
@@ -443,7 +443,7 @@ pub(crate) fn append_output(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     local: bool,
     message: PlanningAppendMessage,
     frame_pass: bool,
@@ -461,7 +461,7 @@ pub(crate) fn append_output(
             frontend,
             match_state,
             strings,
-            persistence,
+            settings,
             PlanningRefusal::Append(message),
         );
     }
@@ -484,7 +484,7 @@ pub(crate) fn frame_pass(
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     let empty = selected_planning_actors(frontend, match_state).is_empty();
     if let Some(message) = match_state.input.planning.begin_frame_pass(empty) {
@@ -496,7 +496,7 @@ pub(crate) fn frame_pass(
             match_state,
             strings,
             sounds,
-            persistence,
+            settings,
         );
         refuse(
             platform,
@@ -505,7 +505,7 @@ pub(crate) fn frame_pass(
             frontend,
             match_state,
             strings,
-            persistence,
+            settings,
             PlanningRefusal::Append(message),
         );
     }
@@ -521,7 +521,7 @@ fn post_help(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     csf_key: Option<&str>,
 ) {
     if let Some(csf_key) = csf_key {
@@ -532,7 +532,7 @@ fn post_help(
             frontend,
             match_state,
             strings,
-            persistence,
+            settings,
             csf_key,
         );
     }
@@ -548,7 +548,7 @@ pub(crate) fn release_on_focus_change(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     match_state.input.planning.key = None;
     set_active(
@@ -558,7 +558,7 @@ pub(crate) fn release_on_focus_change(
         frontend,
         match_state,
         strings,
-        persistence,
+        settings,
         false,
         None,
     );
@@ -581,7 +581,7 @@ fn set_active(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     active: bool,
     intro_source: Option<bool>,
 ) {
@@ -614,7 +614,7 @@ fn set_active(
             frontend,
             match_state,
             strings,
-            persistence,
+            settings,
             message,
         );
     }
@@ -630,7 +630,7 @@ pub(crate) fn queue_orders(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     selected: &[u64],
     orders: Vec<CommandEnvelope>,
     clicked_cell: Option<(u16, u16)>,
@@ -651,7 +651,7 @@ pub(crate) fn queue_orders(
                 frontend,
                 match_state,
                 strings,
-                persistence,
+                settings,
                 refusal,
             );
             false
@@ -736,14 +736,14 @@ pub(crate) fn hover_node(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Option<u64> {
     if let Some(held) = match_state.input.planning.right_hover {
         // Planning nodes are not objects: the presentation copy keeps them.
         let sim = &match_state.sim_runtime.runtime()?.simulation;
         return held.filter(|&node| sim.planning_node_exists(node));
     }
-    live_hover_node(platform, renderer, frontend, match_state, persistence)
+    live_hover_node(platform, renderer, frontend, match_state, settings)
 }
 
 fn live_hover_node(
@@ -751,12 +751,12 @@ fn live_hover_node(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Option<u64> {
     crate::app::match_runtime::sim_host::home_answer(
         &match_state.sim_runtime,
         &match_state.input.planning.hover_seen,
-        || find_hover_node(platform, renderer, frontend, match_state, persistence),
+        || find_hover_node(platform, renderer, frontend, match_state, settings),
     )
 }
 
@@ -765,15 +765,9 @@ fn find_hover_node(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Option<u64> {
-    let point = hover_native_screen(
-        platform,
-        renderer,
-        &frontend.screen,
-        match_state,
-        persistence,
-    )?;
+    let point = hover_native_screen(platform, renderer, &frontend.screen, match_state, settings)?;
     let sim = &match_state.sim_runtime.runtime()?.simulation;
     let owner = sim.control_projection().local_command_house()?;
     // Only a node under the cursor reads the selection, which walks every
@@ -793,12 +787,12 @@ pub(crate) fn node_at_cursor(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Option<u64> {
     if match_state.input.planning.right_hover.is_some() {
         return None;
     }
-    live_hover_node(platform, renderer, frontend, match_state, persistence)
+    live_hover_node(platform, renderer, frontend, match_state, settings)
 }
 
 /// ScrollClass's left press runs PlanMgr 0x0063A5A0 (0x00693187) before it
@@ -812,15 +806,11 @@ pub(crate) fn refuse_press_at_cursor(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> bool {
-    let Some(point) = hover_native_screen(
-        platform,
-        renderer,
-        &frontend.screen,
-        match_state,
-        persistence,
-    ) else {
+    let Some(point) =
+        hover_native_screen(platform, renderer, &frontend.screen, match_state, settings)
+    else {
         return false;
     };
     let selected = selected_planning_actors(frontend, match_state);
@@ -838,7 +828,7 @@ pub(crate) fn refuse_press_at_cursor(
         frontend,
         match_state,
         strings,
-        persistence,
+        settings,
         PlanningRefusal::Press(refusal),
     );
     true
@@ -850,7 +840,7 @@ pub(crate) fn hover_native_screen(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Option<[i32; 2]> {
     if !match_state.input.planning.active() {
         return None;
@@ -860,7 +850,7 @@ pub(crate) fn hover_native_screen(
         renderer,
         screen,
         match_state,
-        persistence,
+        settings,
     ) {
         return None;
     }
@@ -903,23 +893,17 @@ pub(crate) fn connect_at_cursor(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> bool {
     let selected = selected_planning_actors(frontend, match_state);
-    let Some(node) = live_hover_node(platform, renderer, frontend, match_state, persistence) else {
-        return hover_native_screen(
-            platform,
-            renderer,
-            &frontend.screen,
-            match_state,
-            persistence,
-        )
-        .is_some_and(|point| {
-            match_state
-                .sim_runtime
-                .runtime()
-                .is_some_and(|rt| rt.simulation.planning_release_refused(&selected, point))
-        });
+    let Some(node) = live_hover_node(platform, renderer, frontend, match_state, settings) else {
+        return hover_native_screen(platform, renderer, &frontend.screen, match_state, settings)
+            .is_some_and(|point| {
+                match_state
+                    .sim_runtime
+                    .runtime()
+                    .is_some_and(|rt| rt.simulation.planning_release_refused(&selected, point))
+            });
     };
     if selected.is_empty() {
         let message = match_state.input.planning.retain_clicked_node(node);
@@ -930,7 +914,7 @@ pub(crate) fn connect_at_cursor(
             frontend,
             match_state,
             strings,
-            persistence,
+            settings,
             message,
         );
         return true;
@@ -959,7 +943,7 @@ pub(crate) fn connect_at_cursor(
             frontend,
             match_state,
             strings,
-            persistence,
+            settings,
             Some("MSG:PlanningModeLoopHelp"),
         );
     }
@@ -1007,9 +991,9 @@ pub(crate) fn right_press(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
-    let hover = hover_node(platform, renderer, frontend, match_state, persistence);
+    let hover = hover_node(platform, renderer, frontend, match_state, settings);
     let empty = selected_planning_actors(frontend, match_state).is_empty();
     let point = tactical_point(&match_state.input);
     match_state.input.planning.right_press(hover, empty, point);

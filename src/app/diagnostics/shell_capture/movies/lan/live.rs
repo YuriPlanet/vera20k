@@ -966,7 +966,7 @@ impl LiveLanCapture {
                             &state.renderer,
                             &state.frontend,
                             &state.match_state,
-                            &state.persistence,
+                            &state.settings,
                         ),
                         self.latency.is_some(),
                     )? =>
@@ -1902,7 +1902,7 @@ fn click_main_menu(
 ) -> Result<()> {
     let layout = crate::app::frontend::shell_layout::main_menu_layout(
         &state.renderer.gpu,
-        state.persistence.options_profile.wide_main_menu,
+        state.settings.wide_main_menu(),
     );
     let rect = layout
         .buttons

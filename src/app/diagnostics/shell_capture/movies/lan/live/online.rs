@@ -615,7 +615,7 @@ impl LiveRoundFlow {
                             &state.renderer,
                             &state.frontend,
                             &state.match_state,
-                            &state.persistence,
+                            &state.settings,
                         ),
                         self.config.as_ref().is_some_and(|config| config.latency),
                     )? =>
@@ -1418,7 +1418,7 @@ impl LiveRoundFlow {
                             &state.renderer,
                             &state.frontend,
                             &state.match_state,
-                            &state.persistence,
+                            &state.settings,
                         ),
                         self.config.as_ref().is_some_and(|config| config.latency),
                     )? =>

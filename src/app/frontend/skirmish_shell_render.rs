@@ -447,7 +447,7 @@ fn render_skirmish_shell_with_atlas(
     crate::app::frontend::shell_layout::sync_skirmish_wide(
         &state.renderer,
         &mut state.frontend,
-        &state.persistence.options_profile,
+        &state.settings,
     );
     let layout =
         crate::app::frontend::shell_layout::skirmish_layout(&state.renderer, &state.frontend);
@@ -574,7 +574,7 @@ fn render_skirmish_shell_with_atlas(
         &state.renderer,
         &mut state.frontend,
         &state.process_assets,
-        &state.persistence,
+        &state.settings,
         preview_rect,
     );
     let zoom_layout = ensure_zoom_texture(
@@ -1079,7 +1079,7 @@ fn render_skirmish_shell_with_atlas(
         &state.renderer,
         &state.frontend,
         &mut state.match_state,
-        &state.persistence,
+        &state.settings,
         SHELL_CURSOR_DEPTH,
     )
     .map(|(_, instance)| instance)
@@ -1128,8 +1128,8 @@ fn render_skirmish_shell_with_atlas(
 
     // A game room's Choose Map is one of the online client's screens.
     let smooth_art = state
-        .persistence
-        .smooth_online_menus(state.frontend.native_shell_ui)
+        .settings
+        .draws_smooth_online_menus(state.frontend.native_shell_ui)
         && state.frontend.shell_route == crate::app::shell_route::ShellRoute::NetworkSetup;
     let mut pass = begin_shell_pass(encoder, target, "Skirmish Shell");
     if let Some((background, (buffer, count))) = wide_background.as_ref() {

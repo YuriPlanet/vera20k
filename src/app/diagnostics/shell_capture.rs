@@ -31,6 +31,7 @@ use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::persistence::SaveRepository;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -2337,7 +2338,7 @@ impl MainMenuCaptureSnapshot {
         renderer: &RendererState,
         frontend: &FrontendState,
         match_state: &MatchState,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
     ) -> Self {
         let movie_identity = frontend.main_menu_movie_identity;
         Self {
@@ -2365,7 +2366,7 @@ impl MainMenuCaptureSnapshot {
                 identity.base()
                     == crate::app::frontend::shell_layout::main_menu_layout(
                         &renderer.gpu,
-                        persistence.options_profile.wide_main_menu,
+                        settings.wide_main_menu(),
                     )
                     .movie_base
             }),
@@ -2375,7 +2376,7 @@ impl MainMenuCaptureSnapshot {
                 renderer,
                 frontend,
                 match_state,
-                persistence,
+                settings,
             ),
             cursor_x: match_state.input.cursor_x,
             cursor_y: match_state.input.cursor_y,
@@ -2727,10 +2728,9 @@ impl ShellCaptureSession {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         strings: &mut Strings,
-        persistence: &mut PersistenceState,
+        settings: &mut RetailOptionsProfile,
     ) {
-        persistence.options_profile.wide_main_menu = self.request.wide_main_menu;
-        persistence.options_profile.skirmish_panel_map = self.request.skirmish_panel_map;
+        settings.apply_capture_layout(self.request.wide_main_menu, self.request.skirmish_panel_map);
         match_state.input.cursor_x = self.request.cursor_x as f32;
         match_state.input.cursor_y = self.request.cursor_y as f32;
         frontend.native_shell_ui = self.request.native_shell_ui();
@@ -2825,6 +2825,7 @@ impl ShellCaptureSession {
         process_assets: &ProcessAssets,
         strings: &Strings,
         persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
     ) -> Result<bool> {
         if let Some(capture) = &self.movies {
             return capture.ready(
@@ -2835,6 +2836,7 @@ impl ShellCaptureSession {
                 process_assets,
                 strings,
                 persistence,
+                settings,
             );
         }
         if let Some(capture) = &self.score {
@@ -2844,14 +2846,14 @@ impl ShellCaptureSession {
             return capture.ready(frontend);
         }
         match &self.skirmish {
-            Some(capture) => capture.ready(platform, renderer, frontend, match_state, persistence),
+            Some(capture) => capture.ready(platform, renderer, frontend, match_state, settings),
             None => {
                 let mut snapshot = MainMenuCaptureSnapshot::from_state(
                     platform,
                     renderer,
                     frontend,
                     match_state,
-                    persistence,
+                    settings,
                 );
                 let window = (self.request.width, self.request.height);
                 if (snapshot.width, snapshot.height) == window {
@@ -2900,6 +2902,7 @@ impl ShellCaptureSession {
         process_assets: &ProcessAssets,
         strings: &Strings,
         persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
     ) -> Result<bool> {
         ensure!(
             self.outcome.is_none(),
@@ -2932,6 +2935,7 @@ impl ShellCaptureSession {
             process_assets,
             strings,
             persistence,
+            settings,
         )?;
         if ready {
             self.readback_started = true;
@@ -2973,7 +2977,7 @@ impl ShellCaptureSession {
         renderer: &RendererState,
         frontend: &FrontendState,
         match_state: &MatchState,
-        persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
     ) -> Result<Option<EntrySequenceFrameIdentity>> {
         let Some(sequence) = self.entry_sequence.as_ref() else {
             return Ok(None);
@@ -2996,7 +3000,7 @@ impl ShellCaptureSession {
             renderer,
             frontend,
             match_state,
-            persistence,
+            settings,
         );
         ensure!(
             snapshot.width == EXPECTED_WIDTH && snapshot.height == EXPECTED_HEIGHT,
@@ -3102,6 +3106,7 @@ impl ShellCaptureSession {
         strings: &Strings,
         sfx_player: &Option<SfxPlayer>,
         persistence: &PersistenceState,
+        settings: &RetailOptionsProfile,
         surface_format: wgpu::TextureFormat,
         pixels: &[u8],
     ) -> Result<()> {
@@ -3202,6 +3207,7 @@ impl ShellCaptureSession {
                 process_assets,
                 strings,
                 persistence,
+                settings,
             )?,
             "capture state changed before bundle write"
         );
@@ -3231,6 +3237,7 @@ impl ShellCaptureSession {
                 strings,
                 sfx_player,
                 persistence,
+                settings,
             )?),
             (None, None, Some(capture), _) => serde_json::to_vec_pretty(&capture.manifest(
                 &self.request,
