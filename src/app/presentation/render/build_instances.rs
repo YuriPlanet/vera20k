@@ -7,7 +7,7 @@
 //! ## Dependency rules
 //! - Internal to `presentation::render` — only called from mod.rs.
 
-use crate::app::diagnostics::debug_overlays;
+use crate::app::diagnostics::debug_overlays::{self, DebugOverlay, DebugOverlays};
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::commands::preferred_local_owner;
@@ -1124,13 +1124,13 @@ fn build_smudge_instances(
 
 /// Build debug visualization instances (only when toggled on via hotkeys).
 pub(super) fn build_debug_instances(
-    diag: &DiagnosticsState,
+    overlays: &DebugOverlays,
     match_state: &MatchState,
     bit_font: &crate::render::bit_font::BitFont,
     sw: f32,
     sh: f32,
 ) -> DebugInstances {
-    let foot_path = if diag.debug_show_foot_path {
+    let foot_path = if overlays.shows(DebugOverlay::FootPath) {
         debug_overlays::build_foot_path_overlay_instances(match_state, bit_font, sw, sh)
     } else {
         debug_overlays::FootPathInstances {
@@ -1140,17 +1140,17 @@ pub(super) fn build_debug_instances(
         }
     };
     DebugInstances {
-        pathgrid: if diag.debug_show_pathgrid {
-            debug_overlays::build_terrain_cost_overlay_instances(diag, match_state, sw, sh)
+        pathgrid: if overlays.shows(DebugOverlay::TerrainCosts) {
+            debug_overlays::build_terrain_cost_overlay_instances(overlays, match_state, sw, sh)
         } else {
             Vec::new()
         },
-        cell_grid: if diag.debug_show_cell_grid {
+        cell_grid: if overlays.shows(DebugOverlay::CellGrid) {
             debug_overlays::build_cell_grid_overlay_instances(match_state, sw, sh)
         } else {
             Vec::new()
         },
-        path: if diag.debug_show_pathgrid {
+        path: if overlays.shows(DebugOverlay::TerrainCosts) {
             debug_overlays::build_path_overlay_instances(match_state, sw, sh)
         } else {
             Vec::new()
@@ -1158,7 +1158,7 @@ pub(super) fn build_debug_instances(
         foot_stroke: foot_path.stroke,
         foot_nodes: foot_path.nodes,
         foot_text: foot_path.text,
-        heightmap: if diag.debug_show_heightmap {
+        heightmap: if overlays.shows(DebugOverlay::Heightmap) {
             debug_overlays::build_heightmap_overlay_instances(match_state, sw, sh)
         } else {
             Vec::new()

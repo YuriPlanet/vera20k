@@ -3563,7 +3563,7 @@ impl ApplicationHandler for App {
         } else if let Some(state) = self.state.as_mut() {
             if Self::next_online_render_frame(
                 &state.platform,
-                &state.diag,
+                &state.diag.frame_step,
                 &state.frontend,
                 &state.match_state,
             )

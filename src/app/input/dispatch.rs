@@ -74,9 +74,8 @@ use dev_tools::handle_dev_hotkey_pressed;
 pub(crate) use dev_tools::report_black_cell_causes;
 #[cfg(feature = "debug-tools")]
 pub(crate) use dev_tools::{
-    cycle_terrain_cost_speed_type, request_debug_frame_step, toggle_cell_grid_overlay,
-    toggle_debug_pause, toggle_foot_path_overlay, toggle_heightmap_overlay,
-    toggle_pathgrid_overlay,
+    cycle_terrain_cost_speed_type, request_debug_frame_step, toggle_debug_overlay,
+    toggle_debug_pause,
 };
 #[cfg(any(
     target_os = "android",

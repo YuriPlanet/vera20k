@@ -3,7 +3,7 @@
 //! Simulation admission, draw composition, submit/present, transition commits,
 //! captures, and loading-after-present remain in their original source order.
 
-use super::diagnostics::state::DiagnosticsState;
+use super::diagnostics::state::DebugFrameStep;
 use super::frontend::state::FrontendState;
 use super::input::precedence::{ModalPage, ScreenPage};
 use super::loading::transitions;
@@ -421,7 +421,7 @@ impl App {
                 let frame = session.binary_frame();
                 let inputs = crate::app::match_runtime::sim_tick::online_pacing_inputs(
                     &state.platform,
-                    &state.diag,
+                    &state.diag.frame_step,
                     &state.match_state,
                     frame,
                     crate::app::match_runtime::frame_pacer::wall_clock_ms(),
@@ -909,7 +909,7 @@ impl App {
     /// no player input, and skipping its draws changes no simulation state.
     pub(super) fn next_online_render_frame(
         platform: &PlatformState,
-        diag: &DiagnosticsState,
+        frame_step: &DebugFrameStep,
         frontend: &FrontendState,
         match_state: &MatchState,
     ) -> Option<(u32, u32)> {
@@ -917,7 +917,7 @@ impl App {
             || platform.window_hidden
             || crate::app::state::focus_freeze_active(platform, match_state)
             || match_state.paused()
-            || diag.debug_frame_step_requested
+            || frame_step.requested()
             || frontend.keyboard_dialog.is_some()
             || frontend.shell_message_box.is_some()
             || frontend.quit_cascade.is_some()
@@ -947,7 +947,7 @@ impl App {
         if let Some((timing, recovering)) =
             crate::app::match_runtime::sim_tick::online_pacing_inputs(
                 platform,
-                diag,
+                frame_step,
                 match_state,
                 frame,
                 crate::app::match_runtime::frame_pacer::wall_clock_ms(),
@@ -1467,7 +1467,7 @@ impl App {
             .then(|| {
                 Self::next_online_render_frame(
                     &state.platform,
-                    &state.diag,
+                    &state.diag.frame_step,
                     &state.frontend,
                     &state.match_state,
                 )
@@ -2455,49 +2455,21 @@ impl App {
                 + presented_at.duration_since(handoff_started)
                 + handoff_waited;
             #[cfg(feature = "telemetry-dashboard")]
-            state.diag.render_timing.record(phases);
+            state.diag.telemetry_publisher.record_render(phases);
             state
                 .renderer
                 .performance_overlay
                 .record_render_phases(phases);
             #[cfg(feature = "perf")]
             {
-                use crate::app::diagnostics::perf_recorder::PerfRow;
-                // The SIM fields come from the snapshot captured at the last
-                // committed tick's tail, not from `home_runtime()` — while a
-                // tick is lent to the SIM thread the runtime is away, and
-                // reading it here left ~99% of rows blank under load. The
-                // snapshot persists across all draws of that tick instead.
-                // It is the most recent tick, not a sum of the ticks this
-                // picture spans: a "where the frame went" diagnostic, not a
-                // billing ledger.
-                let tick_snapshot = state.diag.perf_last_tick;
-                let (tick, binary_frame, objects, houses, sim, path) = match tick_snapshot {
-                    Some(snap) => (
-                        snap.tick,
-                        snap.binary_frame,
-                        snap.objects,
-                        snap.houses,
-                        snap.sim,
-                        snap.path,
-                    ),
-                    None => (0, 0, 0, 0, None, None),
-                };
                 let wall_ms = presented_at.duration_since(draw_started).as_secs_f64() * 1000.0;
                 // The GPU read is destructive and windowed (lags a few frames);
                 // in a perf build it steals the panel's sample if both show.
                 let gpu_ms = state.renderer.gpu.timer.take_frame_ms();
-                state.diag.perf_recorder.record(PerfRow {
-                    tick,
-                    binary_frame,
-                    wall_ms,
-                    objects,
-                    houses,
-                    sim,
-                    render: Some(phases),
-                    path,
-                    gpu_ms,
-                });
+                state
+                    .diag
+                    .perf_recorder
+                    .record_frame(wall_ms, phases, gpu_ms);
             }
         }
         let battlefield = state.frontend.screen == GameScreen::InGame;

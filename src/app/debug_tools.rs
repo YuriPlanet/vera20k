@@ -84,16 +84,41 @@ impl CommandInbox {
     }
 }
 
+/// The debug session the dashboard's requests must name. Its epoch is 0 once
+/// the ids ran out, and then no session is offered.
+pub(crate) struct DebugSession {
+    epoch: u64,
+}
+
+impl Default for DebugSession {
+    fn default() -> Self {
+        Self { epoch: 1 }
+    }
+}
+
+impl DebugSession {
+    /// The current session's epoch.
+    pub(crate) fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// Start the next session, so requests queued for the last one never
+    /// apply. Epochs stay within the dashboard's safe integers.
+    fn renew(&mut self) {
+        self.epoch = self
+            .epoch
+            .checked_add(1)
+            .filter(|epoch| *epoch <= 9_007_199_254_740_991)
+            .unwrap_or(0);
+    }
+}
+
 /// A replaced world or a lost viewer invalidates every outstanding request.
 pub(crate) fn reset_session(
     diag: &mut crate::app::diagnostics::state::DiagnosticsState,
     sim_runtime: &mut crate::app::match_runtime::sim_host::SimHost,
 ) {
-    diag.debug_session_epoch = diag
-        .debug_session_epoch
-        .checked_add(1)
-        .filter(|epoch| *epoch <= 9_007_199_254_740_991)
-        .unwrap_or(0);
+    diag.debug_session.renew();
     if let Some(server) = diag.telemetry_server.as_ref() {
         server.set_debug_session(None);
     }
@@ -132,7 +157,7 @@ pub(crate) fn service(state: &mut crate::app::AppState) {
     } else {
         false
     };
-    let epoch = state.diag.debug_session_epoch;
+    let epoch = state.diag.debug_session.epoch();
     let commands = if let Some(server) = state.diag.telemetry_server.as_ref() {
         server.set_debug_session((allowed && epoch != 0).then_some(epoch));
         if allowed {
@@ -212,6 +237,7 @@ pub(crate) fn toggle_inspector(sim_runtime: &mut crate::app::match_runtime::sim_
 }
 
 fn apply(state: &mut crate::app::AppState, command: DebugCommand) {
+    use crate::app::diagnostics::debug_overlays::DebugOverlay;
     use crate::app::input::dispatch;
     match command {
         DebugCommand::SetCheats { flags } => set_flags(state, flags),
@@ -227,10 +253,18 @@ fn apply(state: &mut crate::app::AppState, command: DebugCommand) {
             }
         }
         DebugCommand::Toggle { switch } => match switch {
-            DebugSwitch::TerrainCosts => dispatch::toggle_pathgrid_overlay(&mut state.diag),
-            DebugSwitch::Heightmap => dispatch::toggle_heightmap_overlay(&mut state.diag),
-            DebugSwitch::CellGrid => dispatch::toggle_cell_grid_overlay(&mut state.diag),
-            DebugSwitch::FootPath => dispatch::toggle_foot_path_overlay(&mut state.diag),
+            DebugSwitch::TerrainCosts => {
+                dispatch::toggle_debug_overlay(&mut state.diag.overlays, DebugOverlay::TerrainCosts)
+            }
+            DebugSwitch::Heightmap => {
+                dispatch::toggle_debug_overlay(&mut state.diag.overlays, DebugOverlay::Heightmap)
+            }
+            DebugSwitch::CellGrid => {
+                dispatch::toggle_debug_overlay(&mut state.diag.overlays, DebugOverlay::CellGrid)
+            }
+            DebugSwitch::FootPath => {
+                dispatch::toggle_debug_overlay(&mut state.diag.overlays, DebugOverlay::FootPath)
+            }
             DebugSwitch::DebugPause => dispatch::toggle_debug_pause(
                 &mut state.platform.frame_pacer,
                 &mut state.match_state,
@@ -238,10 +272,14 @@ fn apply(state: &mut crate::app::AppState, command: DebugCommand) {
             DebugSwitch::UnitInspector => toggle_inspector(&mut state.match_state.sim_runtime),
         },
         DebugCommand::CycleSpeedType { forward } => {
-            dispatch::cycle_terrain_cost_speed_type(&mut state.diag, &state.match_state, forward);
+            dispatch::cycle_terrain_cost_speed_type(
+                &mut state.diag.overlays,
+                &state.match_state.sim_runtime,
+                forward,
+            );
         }
         DebugCommand::FrameStep {} => {
-            dispatch::request_debug_frame_step(&mut state.diag, &state.match_state)
+            dispatch::request_debug_frame_step(&mut state.diag.frame_step, &state.match_state)
         }
     }
 }

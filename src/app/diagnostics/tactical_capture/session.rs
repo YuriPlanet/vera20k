@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::app::AppState;
 use crate::app::PlatformState;
+use crate::app::diagnostics::debug_overlays::{DebugOverlay, DebugOverlays};
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::diagnostics::tactical_capture::evidence::{
     ArtifactEvidence, BitmapFontEvidence, BitmapFontSourceEvidence, FinalFingerprint,
@@ -1073,7 +1074,7 @@ impl TacticalCaptureSession {
             self.render_readiness(
                 platform,
                 renderer,
-                diag,
+                &diag.overlays,
                 frontend,
                 match_state,
                 persistence,
@@ -1107,7 +1108,7 @@ impl TacticalCaptureSession {
         &self,
         platform: &PlatformState,
         renderer: &RendererState,
-        diag: &DiagnosticsState,
+        overlays: &DebugOverlays,
         frontend: &FrontendState,
         match_state: &MatchState,
         persistence: &PersistenceState,
@@ -1208,9 +1209,9 @@ impl TacticalCaptureSession {
         let bound_structures_ready = self.bound_structures_ready(&match_state.sim_runtime)?;
         let no_modal_or_debug = !match_state.paused()
             && !frontend.main_menu_dialog_open()
-            && !diag.debug_show_pathgrid
-            && !diag.debug_show_cell_grid
-            && !diag.debug_show_heightmap
+            && !overlays.shows(DebugOverlay::TerrainCosts)
+            && !overlays.shows(DebugOverlay::CellGrid)
+            && !overlays.shows(DebugOverlay::Heightmap)
             && match_state.input.targeting_mode.is_none()
             && match_state.input.building_placement_preview.is_none()
             && match_state
