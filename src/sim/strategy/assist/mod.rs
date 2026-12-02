@@ -495,7 +495,8 @@ pub struct AssistBrain {
     /// money/power attempts should not crowd out an available laboratory or
     /// production-factory infiltration when the route is equally safe.
     pub(super) spy_kind_recent: BTreeMap<u8, u64>,
-    pub(super) spy_still: BTreeMap<u64, ((u16, u16), u64)>,
+    /// Per-frame infiltration proposal journal, settled by exact L2 receipt.
+    pub(super) spy_pending: BTreeMap<u64, orders::SpyProposal>,
     /// Agent -> (uniform specimen id, next legal attempt frame). An L3 request
     /// does not prove the native shot fired, so retries are bounded and logged.
     pub(super) spy_uniform_retry: BTreeMap<u64, (u64, u64)>,
@@ -748,7 +749,7 @@ impl AssistBrain {
             spy_target_retry: BTreeMap::new(),
             specialist_risk_after: BTreeMap::new(),
             spy_kind_recent: BTreeMap::new(),
-            spy_still: BTreeMap::new(),
+            spy_pending: BTreeMap::new(),
             spy_uniform_retry: BTreeMap::new(),
             specialist_waypoints: BTreeMap::new(),
             specialist_waypoint_scan_after: BTreeMap::new(),
@@ -949,6 +950,7 @@ impl AssistBrain {
                 if self.yard_commit.get(&actor)==Some(&now){self.yard_commit.remove(&actor);}
             }
             Goal::Capture{target}=>{
+                orders::settle_spy_proposal(self,now,actor,target,false);
                 self.asset_ops.settle_proposal(now,actor,target,false);
                 if self.campaign_repairs.get(&target).is_some_and(|(owner,_,until)|
                     *owner==actor&&*until==now.saturating_add(1800)){
@@ -1067,12 +1069,15 @@ impl Brain for AssistBrain {
                 unit.cell, obs.destination(unit.entity_id));
         }
         self.void_orders_the_world_does_not_show();
-        let abandoned=self.tracked.tasks.reconcile(obs.tick(),rules,obs,&self.census);
+        let (released,abandoned)=self.tracked.tasks.reconcile(obs.tick(),rules,obs,&self.census);
+        for (actor,job) in released.iter().copied(){
+            self.tracked.retire_ended_job(actor,job);
+            log::debug!("auto play: ap006_job_released tick={} actor={actor} kind={:?} target={:?}",
+                obs.tick(),job.kind,job.target);
+        }
+        if !released.is_empty(){advance::ordinary::observation_changed(self);}
         for (actor,job) in abandoned {
             if job.kind==tasks::JobKind::Counter {
-                self.tracked.forget_primary(actor);
-                for kind in [tracked::TrackedKind::Attack,tracked::TrackedKind::Engage,
-                    tracked::TrackedKind::Move] {self.tracked.void(actor,kind);}
                 if let Some(target)=job.target.filter(|id|obs.visible_enemy_contains(*id)) {
                     self.specialist_risk_after.insert((actor,target),obs.tick().saturating_add(150));
                 }
@@ -1101,7 +1106,9 @@ impl Brain for AssistBrain {
         let opponents: BTreeSet<_> = sightings.iter()
             .filter_map(|enemy| obs.visible_enemy_house(enemy.entity_id))
             .collect();
-        self.squads.regroup_focused(obs.tick(), &self.census, opponents.len() > 1);
+        self.squads.regroup_profile(obs.tick(),&self.census,
+            opponents.len()>1||self.census.enemy_houses>1,
+            doctrine::theater_profile(obs.is_campaign(),self.census.enemy_houses));
         if obs.forces_enabled() {
             // Assets first: a stale sighting may request reconnaissance, but
             // neither the director nor a scout may click an invisible object.
@@ -1111,6 +1118,12 @@ impl Brain for AssistBrain {
         self.mobilization.observe(rules, obs, &self.census);
         let attack_members = readiness::attack_members(self);
         readiness::report(self,rules,obs);
+        readiness::idle_diagnostics(self,obs);
+        if obs.tick()%600==0{
+            let profile=doctrine::theater_profile(obs.is_campaign(),self.census.enemy_houses);
+            log::info!("auto play: ap004_theater tick={} profile={profile:?} hostile_houses={} yards={} available={}",
+                obs.tick(),self.census.enemy_houses,self.census.yards,self.census.available_fighters());
+        }
         let signals = strategy::Signals::read(
             rules, obs, &self.census, attack_members,
             &self.expansion_ore, self.income.per_minute(),
@@ -1635,6 +1648,7 @@ impl Brain for AssistBrain {
             self.unsubmitted_job_effects(actor,goal);
         }
         self.asset_ops.reconcile_proposals(obs.tick(),&out.orders);
+        orders::journal_spy_output(self,rules,obs,out);
         advanced::reconcile_guard_proposals(self,out);
         let repair_lost:Vec<_>=self.campaign_repairs.iter().filter_map(|(&site,&(actor,_,until))|
             (until==obs.tick().saturating_add(1800)
@@ -1665,7 +1679,7 @@ impl Brain for AssistBrain {
         // must not survive into a later replay: otherwise command hotspots
         // can be attributed to the wrong branch during acceptance.
         if obs.tick()%600==0 {
-            log::info!("auto play: rc12_r11_revision tick={} revision=RC12-R11 parent=RC12-R10 baseline=RC11",obs.tick());
+            log::info!("auto play: ap010_revision tick={} revision=AP-010 parent=AP-009 baseline=7ba408948",obs.tick());
         }
         // L2 receipt accounting happens in orders_admitted, below.
         if let Some(nanos)=performance.finish(){
@@ -1793,7 +1807,11 @@ impl Brain for AssistBrain {
             advanced::release_asset_guard(self,*actor);
             super_ops::forget_actor(self,*actor);
             if self.chrono_trip.as_ref().is_some_and(|trip|trip.waiting_actor(*actor)) {
+                if self.chrono_trip.as_ref().is_some_and(|trip|trip.destination_sent_at.is_none()){
+                    super_ops::cancel_expected_warp(self);
+                }
                 self.chrono_trip=None;
+                super_ops::release_muster(self);
             }
             if let Some(kind) = self.tracked.live_kind(self.last_tick, *actor)
                 .filter(|kind| tracked::kinds_for(*goal).contains(kind))
@@ -1842,7 +1860,9 @@ impl Brain for AssistBrain {
             self.tracked.admit_proposal(self.last_tick,actor,goal);
             advanced::settle_guard_proposal(self,actor,goal,true);
             if let Goal::Capture{target}=goal{
-                self.asset_ops.settle_proposal(self.last_tick,actor,target,true);
+                let now=self.last_tick;
+                orders::settle_spy_proposal(self,now,actor,target,true);
+                self.asset_ops.settle_proposal(now,actor,target,true);
                 if self.capturable_last.contains_key(&target)
                     &&self.tracked.tasks.get(actor).is_some_and(|job|
                         job.kind==tasks::JobKind::Engineer&&job.target==Some(target)){

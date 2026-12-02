@@ -79,6 +79,7 @@ pub(super) struct Survey {
     bay_load:VecDeque<(u64,usize)>,
     air_load:VecDeque<(u64,usize)>,
     spent:VecDeque<(u64,i32)>,
+    pub(super) matchup:super::composition::MatchupSurvey,
 }
 
 fn line_sample(obs:&Observation<'_>,rules:&RuleSet,category:ProductionCategory)->Sample {
@@ -195,7 +196,8 @@ pub(super) fn observe(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>
     let mut d=Demand{refineries:bays.max(1),barracks:infantry.max(1),
         weapons:vehicles.max(1),repair:repairs.max(1),aircraft:airports.max(1),
         ..Demand::default()};
-    (d.infantry_floor,d.infantry_ceiling)=super::composition::capability_mix(rules,obs);
+    super::composition::refresh_matchup(&mut s.matchup,brain,rules,obs,budget.income);
+    (d.infantry_floor,d.infantry_ceiling)=s.matchup.mix.unwrap_or((40,55));
     let queued=miner_queue(census,rules,obs);
     sample_load(&mut s.bay_load,now,queued);
     let damaged=census.units.iter().filter(|u|u.slot==Slot::Vehicle&&!u.hand
@@ -215,7 +217,13 @@ pub(super) fn observe(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>
         &&!brain.director.recovering_under_fire()&&!brain.mobilization.active()
         &&!obs.power_blackout_active()&&!super::plan::power_short(rules,obs,census);
     if operating {
-        let funds=budget.reserving(brain.quality_reserve);
+        // Higher opponent counts do not imply a raid. They only raise the
+        // cash cushion for OPTIONAL new capacity, using the price of our
+        // own legal line unit. Critical recovery spending is not altered.
+        let profile=super::doctrine::theater_profile(obs.is_campaign(),census.enemy_houses);
+        let line_price=super::economy::line_vehicle_floor(rules,obs).unwrap_or(0);
+        let funds=budget.reserving(brain.quality_reserve)
+            .reserving(profile.capacity_reserve(line_price));
         if productive_factory(&s.infantry,rules,obs,&funds,burn,
             build::first_buildable(rules,obs,&rules.build_barracks_types)){
             d.barracks=infantry.saturating_add(1);

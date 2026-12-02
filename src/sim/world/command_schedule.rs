@@ -148,6 +148,13 @@ pub(crate) enum LocalCommandAdmission {
 impl Simulation {
     pub(crate) fn issue_local_command_receipt(&mut self, command: CommandEnvelope)
         -> LocalCommandAdmission {
+        self.issue_local_commands_receipt([command])
+    }
+
+    /// Same native preparation and capacity check as the UI batch API,
+    /// but preserve the reason for a cooperative L2 client's wait.
+    pub(crate) fn issue_local_commands_receipt(&mut self,
+        commands:impl IntoIterator<Item=CommandEnvelope>)->LocalCommandAdmission {
         issue_local_commands_receipt(
             &self.substrate.entities,
             &self.session,
@@ -157,7 +164,7 @@ impl Simulation {
             &self.dispatch_reserved_slots,
             &mut self.frame_command_admissions,
             *self.replaying_recorded_commands,
-            [command],
+            commands,
         )
     }
 

@@ -357,7 +357,7 @@ impl InitialMapIntel {
         map:&crate::map::map_file::MapFile)->Self {
         let mut result=Self::default();
         let registry=rules.overlay_registry();
-        if let Some(grid)=sim.overlay_grid.as_ref() {
+        if let Some(grid)=sim.overlay_grid() {
             for y in 0..grid.height() {
                 for x in 0..grid.width() {
                     let cell=grid.cell(x,y);
@@ -853,7 +853,7 @@ impl<'a> Observation<'a> {
         crate::sim::cell_rect::cell_is_in_playfield_height_aware(
             (i32::from(rx), i32::from(ry)),
             Some(bounds),
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.resolved_terrain(),
         )
     }
 
@@ -1022,6 +1022,17 @@ impl<'a> Observation<'a> {
         }
         crate::sim::combat::combat_weapon::get_weapon(e,ty,i32::try_from(slot).ok()?,
             self.sim.entities(),rules,self.sim.interner())
+    }
+
+    /// Native occupied-building range for an owned or currently visible
+    /// hostile structure. Return only the range, not the occupants' IDs.
+    /// A passive/empty building does not acquire garrison fire from its type.
+    pub(crate) fn observed_occupied_reach(&self,rules:&RuleSet,actor:u64)->Option<i32> {
+        if !(self.owns_object(actor)||self.visible_enemy_contains(actor)){return None;}
+        let entity=self.sim.entities().get(actor)?;
+        let ty=self.sim.object_type(entity.type_ref(),rules)?;
+        crate::sim::combat::combat_weapon::is_occupied(entity,ty).then(||
+            crate::sim::combat::combat_weapon::occupied_reach_cells(ty,rules))
     }
 
     /// Broad authored firing reach and mind-control reach of the live weapon
@@ -2556,7 +2567,7 @@ impl<'a> Observation<'a> {
                 found.insert((x, y));
             }
         }
-        let Some(grid) = self.sim.overlay_grid.as_ref() else {
+        let Some(grid) = self.sim.overlay_grid() else {
             return found.into_iter().collect();
         };
         // A full revealed-area scan once every 12 simulation frames catches
@@ -2603,7 +2614,7 @@ impl<'a> Observation<'a> {
     /// that a previously sighted trigger-created crate has truly disappeared.
     pub fn visible_crate_at(&self, rules: &RuleSet, cell: (u16, u16)) -> bool {
         if !self.is_cell_visible(cell.0, cell.1) { return false; }
-        match self.sim.overlay_grid.as_ref() {
+        match self.sim.overlay_grid() {
             Some(grid) if cell.0 < grid.width() && cell.1 < grid.height() => {
                 grid.cell(cell.0, cell.1).overlay_id
                     .and_then(|id| rules.overlay_registry().flags(id))
@@ -2955,7 +2966,7 @@ impl<'a> Observation<'a> {
                     && !ty.jumpjet && !ty.balloon_hover && ty.speed>0))
             .map(|u|u.entity_id).collect();
         if blockers.is_empty(){return None;}
-        let lifted=crate::sim::build_site::LiftedUnit::read_many(&self.sim.substrate, self.sim.path_grid.as_deref(), self.sim.resolved_terrain(),
+        let lifted=crate::sim::build_site::LiftedUnit::read_many(&self.sim.substrate, self.sim.path_grid(), self.sim.resolved_terrain(),
             std::iter::once(maker).chain(blockers.iter().copied()));
         crate::sim::world::autoplay_compat::can_place_building_at_sim(self.sim,rules,None,yard,origin,
             None,None,Some(&lifted)).then_some(blockers)
@@ -3015,7 +3026,7 @@ impl<'a> Observation<'a> {
         ) {
             return false;
         }
-        let lifted = crate::sim::build_site::LiftedUnit::read(&self.sim.substrate, self.sim.path_grid.as_deref(), self.sim.resolved_terrain(), actor);
+        let lifted = crate::sim::build_site::LiftedUnit::read(&self.sim.substrate, self.sim.path_grid(), self.sim.resolved_terrain(), actor);
         crate::sim::world::autoplay_compat::can_place_building_at_sim(
             self.sim, rules, Some(rules.overlay_registry()), ty, (rx as i16, ry as i16),
             Some(self.house), None, Some(&lifted),
@@ -3049,7 +3060,7 @@ impl<'a> Observation<'a> {
         ) {
             return false;
         }
-        let lifted = crate::sim::build_site::LiftedUnit::read_many(&self.sim.substrate, self.sim.path_grid.as_deref(), self.sim.resolved_terrain(), actors.iter().copied());
+        let lifted = crate::sim::build_site::LiftedUnit::read_many(&self.sim.substrate, self.sim.path_grid(), self.sim.resolved_terrain(), actors.iter().copied());
         crate::sim::world::autoplay_compat::can_place_building_at_sim(
             self.sim, rules, Some(rules.overlay_registry()), ty, (rx as i16, ry as i16),
             Some(self.house), None, Some(&lifted),
@@ -3254,7 +3265,7 @@ impl<'a> Observation<'a> {
                 id,type_id:e.type_ref(),cell:(e.position.rx(),e.position.ry()),
                 hp:e.health.current(),own:e.owner()==self.house,hostile:self.is_hostile(id),
                 ground:!crate::sim::movement::air_movement::is_high_flying(
-                    e,self.sim.resolved_terrain.as_ref(),Some((rules,self.sim.interner()))),
+                    e,self.sim.resolved_terrain(),Some((rules,self.sim.interner()))),
                 invulnerable:crate::sim::superweapon::invulnerability::is_invulnerable(
                     e.invulnerability.as_ref(),self.sim.session().binary_frame()),
                 orderable:self.sim.order_actor_admits(id)&&e.seldom.slave.owner().is_none(),
@@ -3461,8 +3472,7 @@ impl<'a> Observation<'a> {
     /// can open, and a closed cell that is a cliff is not.
     pub fn wall_at(&self, rules: &RuleSet, rx: u16, ry: u16) -> bool {
         self.sim
-            .overlay_grid
-            .as_ref()
+            .overlay_grid()
             .and_then(|grid| grid.cell(rx, ry).overlay_id)
             .and_then(|id| rules.overlay_registry().flags(id))
             .is_some_and(|flags| flags.wall)
@@ -3477,8 +3487,7 @@ impl<'a> Observation<'a> {
     /// comparing a number here.
     pub fn overlay_id_at(&self, rx: u16, ry: u16) -> Option<u8> {
         self.sim
-            .overlay_grid
-            .as_ref()
+            .overlay_grid()
             .and_then(|grid| grid.cell(rx, ry).overlay_id)
     }
 
@@ -3496,7 +3505,7 @@ impl<'a> Observation<'a> {
     /// Policies must also apply their own fog/visibility rule before treating
     /// the stage as current knowledge.
     pub fn overlay_data_at(&self, rx: u16, ry: u16) -> Option<u8> {
-        let cell = self.sim.overlay_grid.as_ref()?.cell(rx, ry);
+        let cell = self.sim.overlay_grid()?.cell(rx, ry);
         cell.overlay_id.map(|_| cell.overlay_data)
     }
 
@@ -3507,8 +3516,7 @@ impl<'a> Observation<'a> {
     /// without being a wall. The forced cell click is the same click for both.
     pub fn overlay_at(&self, rx: u16, ry: u16) -> bool {
         self.sim
-            .overlay_grid
-            .as_ref()
+            .overlay_grid()
             .and_then(|grid| grid.cell(rx, ry).overlay_id)
             .is_some()
     }
@@ -3528,7 +3536,7 @@ impl<'a> Observation<'a> {
     /// A whole-map walk, so it belongs on a slow cadence rather than in a
     /// per-frame path. Cost is the grid's cell count, not its contents.
     pub fn ore_cells(&self, rules: &RuleSet) -> Vec<(u16, u16)> {
-        let Some(grid) = self.sim.overlay_grid.as_ref() else {
+        let Some(grid) = self.sim.overlay_grid() else {
             return Vec::new();
         };
         let registry = rules.overlay_registry();
@@ -3580,7 +3588,7 @@ impl<'a> Observation<'a> {
     /// between them.
     pub(crate) fn known_water_cell(&self,x:u16,y:u16)->bool {
         self.is_cell_revealed(x,y) && self.is_cell_in_playfield(x,y)
-            && self.sim.resolved_terrain.as_ref().and_then(|t|t.cell(x,y))
+            && self.sim.resolved_terrain().and_then(|t|t.cell(x,y))
                 .is_some_and(|c|c.land_type==crate::sim::pathfinding::passability::LandType::Water.as_index())
     }
 
@@ -3651,7 +3659,7 @@ impl<'a> Observation<'a> {
     /// retained neighbour counts, so the owner is only an answer together with
     /// the overlay: a sold cell reads `None`.
     pub fn wall_owner_at(&self, rx: u16, ry: u16) -> Option<InternedId> {
-        let cell = self.sim.overlay_grid.as_ref()?.cell(rx, ry);
+        let cell = self.sim.overlay_grid()?.cell(rx, ry);
         if cell.overlay_id.is_none() {
             return None;
         }

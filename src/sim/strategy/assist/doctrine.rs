@@ -15,6 +15,71 @@ use crate::sim::control::observation::Observation;
 
 use super::AssistBrain;
 
+/// Operational scale, derived from the session and current hostile House
+/// relations, not a map's filename, size, country label or author tags.
+/// The current live hostile count is an upper bound on potential pressure;
+/// it says nothing about whether those houses are allied with each other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TheaterProfile {
+    NoHostiles,
+    Duel,
+    MultiOpponent,
+    MassOpponent,
+    Campaign,
+}
+
+pub(super) fn theater_profile(campaign:bool, hostile_houses:usize)->TheaterProfile {
+    if campaign {return TheaterProfile::Campaign;}
+    match hostile_houses {
+        0=>TheaterProfile::NoHostiles,
+        1=>TheaterProfile::Duel,
+        2..=7=>TheaterProfile::MultiOpponent,
+        _=>TheaterProfile::MassOpponent,
+    }
+}
+
+impl TheaterProfile {
+    /// Extra cash cushion for optional factory capacity. This is not an
+    /// order or a hard reserve on the ordinary production wallet.
+    pub(super) fn capacity_reserve(self,line_price:i32)->i32{
+        let waves=match self{
+            Self::MultiOpponent=>1,Self::MassOpponent=>2,_=>0,
+        };
+        line_price.max(0).saturating_mul(waves)
+    }
+
+    /// Maximum new *discretionary* fronts per planning review. Existing
+    /// fronts, real reinforcements and local emergency work are not recalled.
+    /// This is a review quota, not a permanent limit on disconnected theaters.
+    pub(super) fn new_front_quota(self)->usize {
+        match self{
+            Self::NoHostiles=>0,
+            Self::Duel=>2,
+            Self::MultiOpponent=>1,
+            Self::MassOpponent=>1,
+            Self::Campaign=>1,
+        }
+    }
+
+    /// Initial, deliberately conservative quota for NEW discretionary super
+    /// weapon musters. Never split an already selected native footprint or
+    /// recall an admitted warp because the hostile count changed.
+    /// A ready two-unit field operation may use its only pair; a charging
+    /// power may not immobilize that entire tiny force in advance.
+    pub(super) fn new_super_loan(self,ground:usize,ready:bool)->usize {
+        if self==Self::NoHostiles{return 0;}
+        if ground<3{return if ground==2&&ready{2}else{0};}
+        let share=match self {
+            Self::Duel=>ground/3*2 + (ground%3)*2/3,
+            Self::MultiOpponent=>ground/3,
+            Self::MassOpponent=>ground/4,
+            Self::Campaign=>ground/2,
+            Self::NoHostiles=>0,
+        };
+        share.max(2).min(ground-1)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Duty {
     Line,
@@ -294,6 +359,51 @@ pub(super) fn preference_penalty(rules: &RuleSet, obs: &Observation<'_>,
 #[cfg(all(test, tests_sim_p_s))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ap004_theater_uses_session_and_live_hostile_count() {
+        assert_eq!(theater_profile(false,0),TheaterProfile::NoHostiles);
+        assert_eq!(theater_profile(false,1),TheaterProfile::Duel);
+        assert_eq!(theater_profile(false,7),TheaterProfile::MultiOpponent);
+        assert_eq!(theater_profile(false,119),TheaterProfile::MassOpponent);
+        assert_eq!(theater_profile(true,1),TheaterProfile::Campaign);
+        assert_eq!(theater_profile(true,119),TheaterProfile::Campaign);
+    }
+
+    #[test]
+    fn ap008_capacity_reserve_is_bounded_and_price_based(){
+        assert_eq!(TheaterProfile::Duel.capacity_reserve(700),0);
+        assert_eq!(TheaterProfile::MultiOpponent.capacity_reserve(700),700);
+        assert_eq!(TheaterProfile::MassOpponent.capacity_reserve(700),1400);
+        assert_eq!(TheaterProfile::Campaign.capacity_reserve(700),0);
+        assert_eq!(TheaterProfile::MassOpponent.capacity_reserve(-1),0);
+        assert_eq!(TheaterProfile::MassOpponent.capacity_reserve(i32::MAX),i32::MAX);
+    }
+
+    #[test]
+    fn ap005_new_front_quota_is_not_proportional_to_the_number_of_houses(){
+        assert_eq!(theater_profile(false,1).new_front_quota(),2);
+        assert_eq!(theater_profile(false,7).new_front_quota(),1);
+        assert_eq!(theater_profile(false,119).new_front_quota(),1);
+        assert_eq!(theater_profile(true,119).new_front_quota(),1);
+    }
+
+    #[test]
+    fn ap004_discretionary_loan_keeps_a_ground_reserve() {
+        assert_eq!(TheaterProfile::Duel.new_super_loan(12,true),8);
+        assert_eq!(TheaterProfile::MultiOpponent.new_super_loan(12,true),4);
+        assert_eq!(TheaterProfile::MassOpponent.new_super_loan(12,true),3);
+        assert_eq!(TheaterProfile::Campaign.new_super_loan(12,true),6);
+        assert_eq!(TheaterProfile::Campaign.new_super_loan(2,false),0);
+        assert_eq!(TheaterProfile::Campaign.new_super_loan(2,true),2);
+        assert_eq!(TheaterProfile::NoHostiles.new_super_loan(100,true),0);
+        for profile in [TheaterProfile::Duel,TheaterProfile::MultiOpponent,
+            TheaterProfile::MassOpponent,TheaterProfile::Campaign] {
+            for ground in 3..=120 {
+                assert!(profile.new_super_loan(ground,true)<ground);
+            }
+        }
+    }
 
     #[test]
     fn stock_factions_get_line_units_before_specialists() {

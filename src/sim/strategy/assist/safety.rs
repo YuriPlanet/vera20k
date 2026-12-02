@@ -58,6 +58,8 @@ struct AirFlight {
 #[derive(Debug, Default)]
 pub(super) struct Director {
     air_flights:BTreeMap<u64,AirFlight>,
+    mobile_air_work:super::pilots::AttackWatch,
+    pub(super) mobile_air_cursor:usize,
     air_failed:BTreeMap<(crate::sim::intern::InternedId,u64),(Cell,u64)>,
     air_idle_since:Option<u64>,
     air_idle_types:BTreeMap<crate::sim::intern::InternedId,u64>,
@@ -93,6 +95,7 @@ pub(super) struct Director {
     escape_stalled:u64,
     idle_front_no_exit:u64,
     idle_control_no_exit:u64,
+    idle_specialist_no_exit:u64,
     counter_cohort_rechecked:u64,
     /// Last observed fixed AA type/cell, never a live hidden object read.
     air_batteries: BTreeMap<u64,EnemyEntity>,
@@ -134,6 +137,10 @@ impl Director {
         target:u64,cell:Cell)->bool{
         self.air_failed.get(&(ty,target)).is_none_or(|(old,at)|
             distance(*old,cell)>4||obs.tick().saturating_sub(*at)>=450)
+    }
+
+    pub(super) fn mobile_air_allowed(&self,id:u64,target:u64,now:u64)->bool{
+        self.mobile_air_work.allowed(id,target,now)
     }
 
     pub(super) fn air_attempt_stalled(&self,id:u64,target:u64)->bool{
@@ -1209,6 +1216,11 @@ pub(super) fn recall_orphans(brain:&mut AssistBrain,rules:&RuleSet,
         let id=unit.entity_id;
         let service=obs.own_repair_service(rules,id) || brain.safety.wounded.contains(&id);
         let occupied=brain.tracked.tasks.get(id).is_some()
+            // A native object-target mission may have no cell destination
+            // and outlive its bookkeeping lease. The final safety review
+            // still cancels unsafe entry; orphan recall is not that review.
+            || ((unit.traits.engineer||unit.traits.spy||unit.traits.occupier)
+                && native_capture_target(obs,&unit).is_some())
             ||super::super_ops::owns_strike_actor(brain,id)
             ||brain.specialist_waypoints.contains_key(&id)
             || super::advance::ordinary::member(brain, id)
@@ -1531,8 +1543,10 @@ fn ready_counter_commitments(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<
                 ||brain.safety.reserved(rules,obs,u)
                 ||brain.tracked.tasks.get(id).is_none_or(|job|
                     job.kind!=super::tasks::JobKind::Counter||job.target!=Some(target))
-                ||!matches!(proposed.get(&id),Some(Goal::Attack{target:t}) if *t==target)
-                    &&obs.attack_target(id)!=Some(target)
+                ||!proposed.get(&id).map_or_else(||
+                    obs.attack_target(id)==Some(target)
+                        &&u.mission.known()==Some(MissionType::Attack),
+                    |goal|*goal==(Goal::Attack{target}))
                 ||obs.engage(rules,id,target)!=Engage::Ready
                 ||!obs.can_contribute_attack(rules,id,target)
                 ||!safe_leg(&others,u.cell,u.cell,false)
@@ -2023,6 +2037,25 @@ pub(super) fn observe_air_work(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observ
         brain.safety.air_idle_types.clear();
     }
     brain.safety.air_sample_at=Some(now);
+    // Read only current native attacks; no work credit for L3 proposals.
+    let mobile:Vec<_>=if obs.forces_enabled(){
+        brain.census.units.iter().filter(|u|
+            super::siege_counter::mobile_air_available(brain,rules,obs,u)).copied().collect()
+    }else{Vec::new()};
+    let live:BTreeSet<_>=mobile.iter().map(|u|u.entity_id).collect();
+    brain.safety.mobile_air_work.retain(&live,now);
+    for u in mobile{
+        let id=u.entity_id;
+        let target=if u.mission.known()==Some(MissionType::Attack){
+            obs.attack_target(id).filter(|t|obs.visible_enemy_contains(*t)&&obs.is_hostile(*t))
+                .and_then(|t|obs.observed_object_cell(t).map(|at|(t,at)))
+        }else{None};
+        if let Some(stalled)=brain.safety.mobile_air_work.sample(now,id,u.cell,target,
+            obs.own_rearm_start(id),obs.own_ammo(id)){
+            brain.tracked.retire_primary(id,Goal::Attack{target:stalled});
+            log::info!("auto play: ap007_mobile_air_stall tick={now} actor={id} target={stalled}");
+        }
+    }
     let mut current=BTreeMap::new();
     let mut unused=0usize;
     let mut counts=BTreeMap::<crate::sim::intern::InternedId,(usize,usize)>::new();
@@ -2038,7 +2071,7 @@ pub(super) fn observe_air_work(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observ
         let old=brain.safety.air_flights.get(&id).copied();
         let mut sample=AirFlight{target,best:distance_to,progress:now,ammo,failed:false};
         if let Some(old)=old{
-            if ammo<old.ammo{
+            if ammo>=0&&old.ammo>=0&&ammo<old.ammo{
                 brain.safety.air_last_release=Some(now);
                 brain.safety.air_releases=brain.safety.air_releases
                     .saturating_add((old.ammo-ammo) as u64);
@@ -2110,6 +2143,8 @@ fn safe_air_alternative(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     let mut candidates:Vec<_>=obs.visible_enemy_entities()
         .filter(|e|!obs.visible_enemy_invulnerable(e.entity_id)
             &&brain.safety.air_target_allowed(obs,u.type_id,e.entity_id,e.cell)
+            &&brain.safety.mobile_air_allowed(u.entity_id,e.entity_id,obs.tick())
+            &&!super::advanced::protect_controlled_friend(brain,rules,obs,u.entity_id,e.entity_id)
             &&!brain.safety.air_attempt_stalled(u.entity_id,e.entity_id))
         .filter_map(|e|{
             let ty=obs.object_type(rules,e.type_id)?;
@@ -2187,6 +2222,8 @@ fn review_air_strikes(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>
         let guns=sortie_envelopes(brain,rules,obs,id);
         let bad=|g:Goal| match g {
             Goal::Attack{target}=>!obs.is_hostile(target)
+                ||!obs.visible_enemy_contains(target)||obs.visible_enemy_invulnerable(target)
+                ||(counter.is_none()&&!brain.safety.mobile_air_allowed(id,target,now))
                 || obs.observed_object_cell(target).is_none_or(|at|
                     (fixed&&!brain.safety.air_target_allowed(obs,u.type_id,target,at))
                     ||!(super::siege_counter::air_contact_safe(rules,obs,id,target,u.cell,at,&guns)
@@ -2281,8 +2318,7 @@ fn review_air_strikes(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>
                 }
             }
             if replacement.is_none() && native_bad {
-                let persistent=obs.entity_type(rules,id).is_some_and(|ty|
-                    ty.category!=ObjectCategory::Aircraft);
+                let persistent=!fixed;
                 if !persistent {
                     // A concrete native Enter to a compatible own dock is
                     // preferable to endlessly cycling Attack -> Stop -> Guard.
@@ -2292,7 +2328,8 @@ fn review_air_strikes(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>
                             log::info!("auto play: v90_air_return tick={now} actor={id} dock={dock} unsafe_target={native_target:?}");
                         }
                     }
-                }else{
+                }else if covered(&guns,u.cell)
+                    ||native_target.is_none_or(|target|brain.safety.mobile_air_allowed(id,target,now)){
                     let rear=brain.census.rally.or(brain.census.base_cell).unwrap_or(u.cell);
                     let exit=|at|at!=u.cell && safe_leg(&guns,u.cell,at,true)
                         && (!covered(&guns,u.cell) || escape_reduces(&guns,u.cell,at))
@@ -2450,6 +2487,37 @@ pub(super) fn review(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observation
                 _ => false,
             });
             if safe_exit || overrides || (!next_bad && !native_bad && (!exposed || native_exit)) { continue; }
+            let rear = brain.census.rally.or(brain.census.base_cell).unwrap_or(unit.cell);
+            let idle_exposed=exposed && !native_bad
+                && (unit.traits.engineer||agent||garrison_entry)
+                && obs.own_destination_object(id).is_none()
+                && idle_without_native_action(native,obs.destination(id),unit.cell);
+            // Compute escape at most once. An idle actor trapped in the same
+            // envelope must not receive Stop/hold every safety review.
+            let idle_escape=idle_exposed.then(||
+                brain.safety.escape_post(rules,obs,unit,guns,rear,shooting(rules,obs,id)));
+            if idle_escape.is_some_and(|escape|escape.is_none()) {
+                if let Some(g)=next {
+                    brain.tracked.discard_unsubmitted(tick,id,g);
+                    if let Goal::Capture{target}=g {
+                        if unit.traits.engineer {
+                            brain.asset_ops.settle_proposal(tick,id,target,false);
+                        }
+                    }
+                    if let Goal::Move{cell}=g {
+                        if brain.specialist_waypoints.get(&id).is_some_and(|(_,post,_,_,_)|*post==cell) {
+                            brain.specialist_waypoints.remove(&id);
+                        }
+                    }
+                }
+                // Keep genuine existing recovery/abandonment bookkeeping.
+                // Block new unsafe proposals and attachments without inventing
+                // a fresh native Stop or extending the actor's safety hold.
+                replacements.insert(id,None);
+                brain.safety.idle_specialist_no_exit=
+                    brain.safety.idle_specialist_no_exit.saturating_add(1);
+                continue;
+            }
             let bad_target = native.filter(|_|native_bad).or(next.filter(|_|next_bad));
             if let Some(Goal::Capture {target}) = bad_target {
                 brain.specialist_risk_after.insert((id,target),tick.saturating_add(240));
@@ -2473,9 +2541,9 @@ pub(super) fn review(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observation
             if !unit.traits.engineer {
                 brain.avoid_retreat_until.insert(id,tick.saturating_add(ABORT_FRAMES));
             }
-            let rear = brain.census.rally.or(brain.census.base_cell).unwrap_or(unit.cell);
             let replacement = if native_exit { None } else if exposed {
-                brain.safety.escape_post(rules,obs,unit,guns,rear,shooting(rules,obs,id))
+                idle_escape.unwrap_or_else(||
+                    brain.safety.escape_post(rules,obs,unit,guns,rear,shooting(rules,obs,id)))
                     .map(|cell| Goal::Move {cell}).or(Some(Goal::Stop))
             } else if native_bad { Some(Goal::Stop) }
             else { None }; // a safe existing detour is still valid
@@ -2523,11 +2591,22 @@ pub(super) fn review(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observation
         ready_counter_commitments(brain,rules,obs,&proposed,&replacements)
     }else{ready_counters};
     let approved=review_control_exposure(brain,rules,obs,&proposed,&mut replacements,&surviving_counters);
+    // Bind the same cohort whose forecast justified the safety decision.
+    // Later reviewers may delete a member, but they may not silently
+    // downgrade the remaining necessary attacks to independent requests.
+    for (&target,members) in &surviving_counters{
+        out.require_attack_cohort(target,members.clone());
+    }
+    if let Some((target,members))=&approved{
+        out.require_attack_cohort(*target,members.clone());
+    }
     if tick%600==0 && (brain.safety.idle_front_no_exit>0
+        ||brain.safety.idle_specialist_no_exit>0
         ||brain.safety.idle_control_no_exit>0||brain.safety.counter_cohort_rechecked>0
         ||brain.safety.escape_reused>0||brain.safety.escape_stalled>0) {
-        log::info!("auto play: u28_safety_noop tick={tick} idle_front_no_exit={} idle_control_no_exit={} counter_cohort_rechecked={} escape_reused={} escape_stalled={}",
+        log::info!("auto play: u28_safety_noop tick={tick} idle_front_no_exit={} idle_control_no_exit={} idle_specialist_no_exit={} counter_cohort_rechecked={} escape_reused={} escape_stalled={}",
             brain.safety.idle_front_no_exit,brain.safety.idle_control_no_exit,
+            brain.safety.idle_specialist_no_exit,
             brain.safety.counter_cohort_rechecked,brain.safety.escape_reused,
             brain.safety.escape_stalled);
     }

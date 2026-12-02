@@ -539,7 +539,59 @@ impl ControlBoard {
         let recent_index=if out.orders.len()>8&&self.recent_orders.len()>64 {
             Some(order_history_index(&self.recent_orders,tick))
         }else{None};
+        let mut cohort_by_actor=BTreeMap::<u64,u64>::new();
+        let mut conflicting=BTreeSet::new();
+        for (&target,members) in &out.attack_cohorts{
+            for &actor in members{
+                if let Some(other)=cohort_by_actor.insert(actor,target)
+                    &&other!=target{
+                    conflicting.insert(other);conflicting.insert(target);
+                }
+            }
+        }
+        let final_goals:BTreeMap<_,_>=if out.attack_cohorts.is_empty(){
+            BTreeMap::new()
+        }else{
+            out.orders.iter().map(|o|(o.actor,o.goal)).collect()
+        };
+        let mut handled_cohorts=BTreeSet::new();
         for order in &out.orders {
+            if let Goal::Attack{target}=order.goal
+                &&out.attack_cohorts.get(&target).is_some_and(|m|m.contains(&order.actor))
+            {
+                if handled_cohorts.insert(target){
+                    let members=&out.attack_cohorts[&target];
+                    let result=if conflicting.contains(&target){
+                        Err((None,OrderAdmission::Deferred))
+                    }else{
+                        self.admit_attack_cohort(sim,rules,&owner_name,target,members,
+                            &final_goals,tick,&mut issued)
+                    };
+                    // All explicit requests receive exactly one receipt.
+                    // A standing supporter with no new request is not
+                    // fabricated as a new admission.
+                    if let Err((actor,reason))=&result{
+                        log::debug!("auto play: ap006_cohort_wait tick={tick} target={target} members={} blocker={actor:?} reason={reason:?}",members.len());
+                    }
+                    for &actor in members{
+                        let goal=Goal::Attack{target};
+                        if final_goals.get(&actor)!=Some(&goal){continue;}
+                        let receipt=match &result{
+                            Ok(receipts)=>receipts.get(&actor).copied().unwrap_or(OrderAdmission::Deferred),
+                            Err((Some(failed),reason)) if *failed==actor=>*reason,
+                            Err(_)=>OrderAdmission::Deferred,
+                        };
+                        if receipt.remembers_attempt(){asked_orders.push((actor,goal,tick));}
+                        match receipt{
+                            OrderAdmission::Queued=>queued.push((actor,goal)),
+                            OrderAdmission::Standing=>standing.push((actor,goal)),
+                            OrderAdmission::Waiting(_)|OrderAdmission::Deferred=>deferred.push((actor,goal)),
+                            OrderAdmission::Refused(_)=>refused.push((actor,goal)),
+                        }
+                    }
+                }
+                continue;
+            }
             if !self.domains.admits(&order.goal.command(order.actor)){
                 self.rejected+=1;
                 refused.push((order.actor,order.goal));
@@ -794,6 +846,91 @@ impl ControlBoard {
         );
     }
 
+    /// Preflight every necessary contributor before admitting any new
+    /// attack. Already standing attacks need no budget or new click.
+    /// This port only accepts Attack goals: no arbitrary raw/UI batch can
+    /// inherit the cooperative exception, and queue acceptance is not fire.
+    fn admit_attack_cohort(&mut self,sim:&mut Simulation,rules:&RuleSet,
+        owner_name:&str,target:u64,members:&BTreeSet<u64>,
+        goals:&BTreeMap<u64,Goal>,tick:u64,issued:&mut Vec<Command>)
+        ->Result<BTreeMap<u64,OrderAdmission>,(Option<u64>,OrderAdmission)>{
+        let goal=Goal::Attack{target};
+        let mut receipts=BTreeMap::new();
+        let mut commands=Vec::new();
+        for &actor in members{
+            if goals.get(&actor).is_some_and(|g|*g!=goal)
+                ||self.micro.is_managed(actor)
+                ||issued.iter().any(|c|actor_of(c)==Some(actor)){
+                return Err((Some(actor),OrderAdmission::Deferred));
+            }
+            let command=goal.command(actor);
+            if !self.command_gate(sim,rules,owner_name,&command){
+                return Err((Some(actor),OrderAdmission::Refused(ApplyOutcome::Rejected)));
+            }
+            // Require a currently legal hostile target and a controllable
+            // actor. In particular, a dead target's old Attack pointer
+            // is not a standing receipt for a supporting tank.
+            {
+                let obs=Observation::new(sim,self.owner)
+                    .with_control_scope(&self.player_groups,self.domains.grouped_only);
+                if obs.owned_by_hand(actor)||!obs.visible_enemy_contains(target)
+                    ||!obs.is_hostile(target)||obs.visible_enemy_invulnerable(target)
+                    ||!obs.can_engage(rules,actor,target)
+                    ||!obs.can_contribute_attack(rules,actor,target){
+                    return Err((Some(actor),OrderAdmission::Deferred));
+                }
+            }
+            if order_stands(sim,rules,self.owner,actor,&goal)==Some("on that target"){
+                receipts.insert(actor,OrderAdmission::Standing);
+                continue;
+            }
+            if goals.get(&actor)!=Some(&goal)
+                ||order_history_contains(&self.recent_orders,tick,actor,&goal){
+                return Err((Some(actor),OrderAdmission::Deferred));
+            }
+            match Funnel::new(sim,rules,self.owner).prepare(actor,goal){
+                Ok(command)=>{commands.push(command);receipts.insert(actor,OrderAdmission::Queued);}
+                Err(refusal)=>{
+                    let outcome=refusal.outcome();
+                    let reason=if outcome==ApplyOutcome::NotReady{
+                        self.not_ready+=1;OrderAdmission::Waiting(outcome)
+                    }else{
+                        self.rejected+=1;OrderAdmission::Refused(outcome)
+                    };
+                    return Err((Some(actor),reason));
+                }
+            }
+        }
+        if commands.is_empty(){return Ok(receipts);}
+        if !self.budget.can_commands(commands.len()){
+            self.budget_waits=self.budget_waits.saturating_add(1);
+            return Err((None,OrderAdmission::Waiting(ApplyOutcome::Rejected)));
+        }
+        let envelopes=commands.iter().cloned()
+            .map(|command|CommandEnvelope::new(self.owner,sim.session().tick(),command))
+            .collect::<Vec<_>>();
+        match sim.issue_local_commands_receipt(envelopes){
+            LocalCommandAdmission::Accepted=>{
+                // No intervening budget consumer between check and commit.
+                let committed=self.budget.try_commands(commands.len());
+                debug_assert!(committed);
+                log::debug!("auto play: ap006_cohort_queued tick={tick} target={target} contributors={} new={}",members.len(),commands.len());
+                issued.extend(commands);
+                Ok(receipts)
+            }
+            LocalCommandAdmission::Capacity=>{
+                self.native_capacity_waits=self.native_capacity_waits.saturating_add(1);
+                Err((None,OrderAdmission::Waiting(ApplyOutcome::Rejected)))
+            }
+            LocalCommandAdmission::Rejected=>{
+                // Native batch does not identify a failing actor. Don't
+                // invent one or send its partners through a single-click path.
+                self.rejected+=1;
+                Err((None,OrderAdmission::Refused(ApplyOutcome::Rejected)))
+            }
+        }
+    }
+
     /// Turn one goal into a command and admit it.
     fn issue(
         &mut self,
@@ -862,18 +999,14 @@ impl ControlBoard {
         self.admit_receipt(sim,rules,owner_name,command,issued)==OrderAdmission::Queued
     }
 
-    fn admit_receipt(
-        &mut self,
-        sim: &mut Simulation,
-        rules: &RuleSet,
-        owner_name: &str,
-        command: Command,
-        issued: &mut Vec<Command>,
-    ) -> OrderAdmission {
-        if !self.domains.admits(&command) || !admits(sim, owner_name, &command) {
+    /// Shared command/actor gate. Group admission must never bypass any
+    /// of these checks simply because L3 approved its firepower forecast.
+    fn command_gate(&mut self,sim:&Simulation,rules:&RuleSet,owner_name:&str,
+        command:&Command)->bool{
+        if !self.domains.admits(command) || !admits(sim, owner_name, command) {
             log::debug!("auto play: refused by the gate {command:?}");
             self.rejected += 1;
-            return OrderAdmission::Refused(ApplyOutcome::Rejected);
+            return false;
         }
         // A build the house has no factory for is refused here rather than by
         // the simulation.
@@ -885,41 +1018,55 @@ impl ControlBoard {
         // the sidebar only offers cameos the house can build — but a brain asks
         // for what its plan wants, so it can. The plan is the brain's business;
         // this gate is what keeps its mistakes off the simulation.
-        if let Command::QueueProduction { type_id } = command
+        if let Command::QueueProduction { type_id } = *command
             && !has_a_factory_for(sim, rules, self.owner, type_id)
         {
             log::debug!("auto play: refused, no factory builds {type_id:?}");
             self.rejected += 1;
-            return OrderAdmission::Refused(ApplyOutcome::Rejected);
+            return false;
         }
         // The fifth switch is a pure scope filter. It applies to an actor
         // regardless of whether the requested work belongs to Forces or
         // Production, including multi-producer rally commands. House-wide
         // queues and powers name no actor and pass this filter unchanged.
-        let scoped = match &command {
+        let scoped = match command {
             Command::SetRally { producer_ids, .. } => {
                 !producer_ids.is_empty()
                     && producer_ids.iter().all(|id| {
                         self.domains.admits_actor(*id, &self.player_groups)
                     })
             }
-            _ => actor_of(&command).is_none_or(|actor| {
+            _ => actor_of(command).is_none_or(|actor| {
                 self.domains.admits_actor(actor, &self.player_groups)
             }),
         };
         if !scoped {
             log::debug!("auto play: refused by the player group scope {command:?}");
             self.rejected += 1;
-            return OrderAdmission::Refused(ApplyOutcome::Rejected);
+            return false;
         }
         // Objects the player never had: `Spawned=yes` units ("created by
         // another object and therefore not player controllable",
         // rulesmd.ini) and `Selectable=no` ones. A click cannot reach them, so
         // neither may auto play — the paradrop transport is the type this is
         // named for.
-        if actor_of(&command).is_some_and(|actor| !player_controllable(sim, rules, actor)) {
+        if actor_of(command).is_some_and(|actor| !player_controllable(sim, rules, actor)) {
             log::debug!("auto play: refused, not the player's to command {command:?}");
             self.rejected += 1;
+            return false;
+        }
+        true
+    }
+
+    fn admit_receipt(
+        &mut self,
+        sim: &mut Simulation,
+        rules: &RuleSet,
+        owner_name: &str,
+        command: Command,
+        issued: &mut Vec<Command>,
+    ) -> OrderAdmission {
+        if !self.command_gate(sim,rules,owner_name,&command){
             return OrderAdmission::Refused(ApplyOutcome::Rejected);
         }
         if !self.budget.try_command() {
@@ -1100,6 +1247,76 @@ fn actor_of(command: &Command) -> Option<u64> {
 #[cfg(all(test, tests_sim_c_g))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ap006_batch_budget_cannot_spend_half_a_cohort(){
+        let mut budget=Budget::new(3);
+        assert!(budget.try_command());
+        assert!(!budget.try_commands(3));
+        assert!(budget.try_commands(2));
+        assert!(!budget.try_command());
+        budget.begin_frame();
+        assert!(budget.try_commands(3));
+    }
+
+    #[test]
+    fn ap006_two_attackers_wait_together_for_one_remaining_slot(){
+        use crate::sim::arena_fixture::{clear_ground_ini,rival_arena_known};
+        struct Pair{actors:[u64;2],target:u64}
+        impl Brain for Pair{
+            fn name(&self)->&'static str{"ap006-test-pair"}
+            fn think(&mut self,_:&RuleSet,_:&Observation<'_>,out:&mut Outbox){
+                for actor in self.actors{
+                    out.order(actor,Goal::Attack{target:self.target});
+                }
+                out.resolve();
+                out.require_attack_cohort(self.target,self.actors.into_iter().collect());
+            }
+        }
+        let rules=RuleSet::from_ini(&clear_ground_ini(
+            "[VehicleTypes]\n0=TANK\n[BuildingTypes]\n0=PRIZE\n\
+             [TANK]\nStrength=300\nSpeed=5\nArmor=heavy\nPrimary=Gun\n\
+             Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+             [PRIZE]\nStrength=500\nFoundation=1x1\nArmor=concrete\n\
+             [Gun]\nDamage=30\nROF=20\nRange=6\nWarhead=Hit\nProjectile=Bullet\n\
+             [Bullet]\nAG=yes\nAA=no\nInviso=yes\n\
+             [Hit]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+        )).expect("cohort fixture");
+        let mut sim=rival_arena_known(&rules,0xA606);
+        sim.intern_rule_type_ids(&rules);sim.resolve_type_handles(&rules);
+        let owner=sim.interner.intern("Americans");
+        let a=sim.spawn_object("TANK","Americans",20,20,255,&rules).unwrap();
+        let b=sim.spawn_object("TANK","Americans",20,21,255,&rules).unwrap();
+        let target=sim.spawn_object("PRIZE","Russians",23,20,255,&rules).unwrap();
+        let mut board=ControlBoard::new(Box::new(Pair{actors:[a,b],target}),owner,1);
+        assert!(!board.step(&mut sim,&rules).iter().any(|cmd|matches!(cmd,Command::Attack{..})));
+        board.budget=Budget::new(2);
+        let admitted=board.step(&mut sim,&rules);
+        assert_eq!(admitted.iter().filter(|cmd|matches!(cmd,Command::Attack{..})).count(),2);
+    }
+
+    #[test]
+    fn ap007_cohort_survives_late_attack_synthesis(){
+        let mut out=Outbox::default();
+        out.require_attack_cohort(42,BTreeSet::from([7,8]));
+        out.order(7,Goal::Attack{target:42});
+        out.resolve();
+        assert_eq!(out.attack_cohorts[&42],BTreeSet::from([7,8]));
+        assert_eq!(out.orders.len(),1);
+    }
+
+    #[test]
+    fn ap006_scope_suppression_preserves_required_supporters(){
+        let mut out=Outbox::default();
+        out.order(7,Goal::Attack{target:42});
+        out.order(8,Goal::Attack{target:42});
+        out.resolve();
+        out.require_attack_cohort(42,BTreeSet::from([7,8]));
+        let suppressed=filter_group_scope(&mut out,AutoPlayDomains::ALL,&BTreeSet::from([8]));
+        assert_eq!(suppressed,vec![(8,Goal::Attack{target:42})]);
+        assert_eq!(out.attack_cohorts[&42],BTreeSet::from([7,8]));
+        assert_eq!(out.orders.len(),1);
+    }
 
     #[test]
     fn non_group_scope_filters_all_unit_issuers_but_keeps_production() {

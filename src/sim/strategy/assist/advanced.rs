@@ -608,27 +608,49 @@ pub(super) fn attempt_liberation(brain:&mut AssistBrain,rules:&RuleSet,
     }
 }
 
+fn prefer_liberation(in_window:bool,ready_controller:bool,self_defence:bool)->bool {
+    (in_window||ready_controller)&&(!self_defence||ready_controller)
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+#[test]
+fn ap005_liberation_preference_preserves_emergency_self_defence(){
+    assert!(prefer_liberation(true,false,false));
+    assert!(!prefer_liberation(true,false,true));
+    assert!(prefer_liberation(false,true,false));
+    assert!(prefer_liberation(false,true,true));
+    assert!(!prefer_liberation(false,false,false));
+}
+
 /// Temporary victim protection applies only while a live, visible controller
 /// relationship remains. An immediate self-defence shot is still permitted.
 pub(super) fn protect_controlled_friend(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     actor:u64,victim:u64)->bool {
-    let Some((controller,end))=brain.liberation_window.get(&victim) else{return false;};
-    obs.tick()<*end && obs.visible_liberation_target(victim)==Some(*controller)
-        && !(obs.attack_target(victim)==Some(actor)
-            && obs.engage(rules,victim,actor)==crate::sim::control::observation::Engage::Ready
-            && obs.can_hurt(rules,victim,actor)
-            && !(obs.engage(rules,actor,*controller)==crate::sim::control::observation::Engage::Ready
-                && obs.can_hurt(rules,actor,*controller)
-                && (super::tactics::psychic_immune(rules,obs,actor)
-                    || obs.observed_object_cell(actor).is_some_and(|at|
-                        super::tactics::controller_covering(rules,obs,at).is_none()))))
+    let Some(controller)=obs.visible_liberation_target(victim) else{return false;};
+    let in_window=brain.liberation_window.get(&victim).is_some_and(|(id,end)|
+        *id==controller&&obs.tick()<*end);
+    let ready_controller=obs.engage(rules,actor,controller)
+            ==crate::sim::control::observation::Engage::Ready
+        &&obs.can_hurt(rules,actor,controller)
+        &&!obs.visible_enemy_invulnerable(controller)
+        &&(super::tactics::psychic_immune(rules,obs,actor)
+            ||obs.observed_object_cell(actor).is_some_and(|at|
+                super::tactics::controller_covering(rules,obs,at).is_none()))
+        &&!super::tactics::unfavourable_direct_trade(rules,obs,actor,controller);
+    let self_defence=obs.attack_target(victim)==Some(actor)
+        &&obs.engage(rules,victim,actor)==crate::sim::control::observation::Engage::Ready
+        &&obs.can_hurt(rules,victim,actor);
+    // After the bounded rescue window, do not keep an otherwise
+    // unrescuable enemy alive indefinitely. A safe immediate alternative
+    // is sufficient reason to prefer its live controller.
+    prefer_liberation(in_window,ready_controller,self_defence)
 }
 
 /// Reconcile after ordinary attack planners. This only blocks explicit
 /// assistant attacks, not native automatic fire or already-launched shots.
 pub(super) fn review_liberation(brain:&mut AssistBrain,rules:&RuleSet,
     obs:&Observation<'_>,out:&mut Outbox) {
-    if brain.liberation_window.is_empty(){return;}
+    if brain.liberation_window.is_empty()&&brain.liberation_retry.is_empty(){return;}
     let mut blocked=std::collections::BTreeSet::new();
     out.review_retain_orders(|order|{
         let Goal::Attack{target}=order.goal else{return true;};
@@ -1547,6 +1569,7 @@ pub(super) fn free_repair_ifv_seat(
     if has_empty_chassis { return; }
     let Some(carrier) = brain.census.units.iter().filter(|unit|
         unit.controllable() && !unit.in_service()
+            && !brain.specialist_shuttles.contains_key(&unit.entity_id)
             && !ordered_this_frame(out,unit.entity_id)
             && !brain.tracked.held(obs.tick(),unit.entity_id)
             && obs.attack_target(unit.entity_id).is_none()
@@ -1598,6 +1621,7 @@ pub(super) fn combat_carriers(brain: &mut AssistBrain, rules: &RuleSet,
     let mut aa_stock = None;
     for carrier in &brain.census.units {
         if !carrier.controllable() || carrier.in_service()
+            || brain.specialist_shuttles.contains_key(&carrier.entity_id)
             || ordered_this_frame(out, carrier.entity_id) { continue; }
         let Some(ty) = obs.entity_type(rules, carrier.entity_id) else { continue; };
         if ty.category != ObjectCategory::Vehicle || ty.naval
@@ -1668,6 +1692,7 @@ pub(super) fn combat_carriers(brain: &mut AssistBrain, rules: &RuleSet,
             && obs.attack_target(carrier.entity_id).is_none() {
             let engineer = brain.census.units.iter()
                 .filter(|u| u.traits.engineer && u.controllable() && !u.in_service()
+                    && !brain.specialist_shuttles.values().any(|trip|trip.has_passenger(u.entity_id))
                     && !ordered_this_frame(out, u.entity_id)
                     && !brain.tracked.held(obs.tick(), u.entity_id)
                     && obs.can_enter_transport(rules, u.entity_id, carrier.entity_id)
@@ -1844,6 +1869,7 @@ pub(super) fn repair_ifvs(
     for carrier in &brain.census.units {
         let id=carrier.entity_id;
         if !carrier.controllable() || carrier.in_service()
+            || brain.specialist_shuttles.contains_key(&id)
             || brain.safety.reserved(rules,obs,carrier)
             || ordered_this_frame(out,id) || brain.tracked.held(now,id)
             || brain.repair_ifv_after.contains_key(&id)

@@ -23,7 +23,7 @@ impl Simulation {
             &self.substrate.entities,
             &self.interner,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.resolved_terrain(),
             self.session.binary_frame(),
             receiver,
             rules,
@@ -39,7 +39,7 @@ impl Simulation {
         crate::sim::combat::parasite::parasite_can_infect(
             &self.substrate.entities,
             &self.interner,
-            self.resolved_terrain.as_ref(),
+            self.resolved_terrain(),
             owner,
             victim,
             rules,
@@ -50,7 +50,7 @@ impl Simulation {
         crate::sim::capture_manager::can_be_perma_mind_controlled(
             &self.substrate.entities,
             &self.interner,
-            self.resolved_terrain.as_ref(),
+            self.resolved_terrain(),
             self.session.binary_frame(),
             id,
             rules,
@@ -132,8 +132,8 @@ impl Simulation {
         );
         let lifted = crate::sim::build_site::LiftedUnit::read(
             &self.substrate,
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
+            self.path_grid(),
+            self.resolved_terrain(),
             stable_id,
         );
         crate::sim::build_site::can_place_building_at(
@@ -147,8 +147,8 @@ impl Simulation {
             &self.session,
             &self.debug_tools,
             &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.resolved_terrain(),
+            self.overlay_grid(),
             rules,
             None,
             yard,
@@ -183,8 +183,8 @@ pub(crate) fn can_place_building_at_sim(
         &sim.session,
         &sim.debug_tools,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.resolved_terrain(),
+        sim.overlay_grid(),
         rules,
         registry,
         ty,
@@ -268,7 +268,7 @@ pub(crate) fn building_can_be_occupied_by_sim(
     crate::sim::passenger::building_can_be_occupied_by(
         sim.playfield_bounds(), &sim.substrate.entities, &sim.interner,
         &sim.type_tech_levels, &sim.house_alliances, &sim.houses,
-        sim.resolved_terrain.as_ref(), rules, building, infantry,
+        sim.resolved_terrain(), rules, building, infantry,
     )
 }
 
@@ -281,7 +281,7 @@ pub(crate) fn can_enter_transport_sim(
     crate::sim::passenger::can_enter_transport(
         sim.playfield_bounds(), &sim.substrate.occupancy, &sim.substrate.entities,
         &sim.interner, &sim.type_tech_levels, &sim.house_alliances, &sim.houses,
-        sim.resolved_terrain.as_ref(), &sim.ares_tunnels, rules, passenger, carrier,
+        sim.resolved_terrain(), &sim.ares_tunnels, rules, passenger, carrier,
     )
 }
 
@@ -314,7 +314,7 @@ pub(crate) fn find_base_building_site_sim(
         &sim.substrate.raw_cell_occupation, sim.base_reservations(),
         &sim.substrate.entities, &sim.interner, &sim.terrain_objects,
         &sim.session, &sim.debug_tools, &sim.houses, sim.zone_grid(),
-        sim.path_grid.as_deref(), sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(), rules, owner, ty, key,
+        sim.path_grid(), sim.resolved_terrain(),
+        sim.overlay_grid(), rules, owner, ty, key,
     )
 }

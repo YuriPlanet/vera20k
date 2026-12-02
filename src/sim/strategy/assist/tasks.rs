@@ -61,6 +61,8 @@ pub(super) struct Job {
     pub expected_building: Option<InternedId>,
     crate_until:Option<u64>,
     target_hp:Option<i32>,
+    last_rearm:Option<i32>,
+    last_ammo:Option<i32>,
 }
 
 impl Job {
@@ -81,6 +83,22 @@ impl Job {
         self.refusals=0;
         self.phase=Phase::Traveling;
         true
+    }
+
+    /// A shared target's HP loss can be caused by another member. Only
+    /// this actor's observed weapon cycle on the matching target renews
+    /// its Counter progress clock. An initial sample is only a baseline.
+    fn observe_counter_fire(&mut self,now:u64,rearm:Option<i32>,
+        ammo:Option<i32>,matching:bool)->bool{
+        let fired=matching&&(rearm.zip(self.last_rearm).is_some_and(|(a,b)|a>b)
+            ||ammo.zip(self.last_ammo).is_some_and(|(a,b)|a>=0&&b>=0&&a<b));
+        self.last_rearm=rearm;self.last_ammo=ammo;
+        if fired{
+            self.last_progress=now;
+            self.refusals=0;
+            self.phase=Phase::AwaitingResult;
+        }
+        fired
     }
 
     fn stale(&self, now: u64) -> bool {
@@ -198,6 +216,7 @@ impl TaskLedger {
                 cell.map(|at|now.saturating_add(crate_trip_frames(from,at)))
             }else{None},
             target_hp:None,
+            last_rearm:None,last_ammo:None,
         });
     }
 
@@ -324,7 +343,7 @@ impl TaskLedger {
     }
 
     pub fn reconcile(&mut self, now: u64, rules: &RuleSet,
-        obs: &Observation<'_>, census: &Census) -> Vec<(u64,Job)> {
+        obs: &Observation<'_>, census: &Census) -> (Vec<(u64,Job)>,Vec<(u64,Job)>) {
         // Board receipts are synchronous. If an embedding skipped them,
         // do not carry a provisional reservation into a later decision.
         let stale:Vec<_>=self.proposed.iter().filter_map(|(&id,p)|
@@ -427,16 +446,13 @@ impl TaskLedger {
                     || super::tactics::actor_control_reach(rules,obs,target).is_none() {
                     abandoned.push((actor,*job));ended.push(actor);continue;
                 }
-                // Progress is confirmed target HP loss while our native
-                // attack is actually in range, not another order request.
-                let hp=obs.health(target);
-                if obs.attack_target(actor)==Some(target)
-                    &&obs.engage(rules,actor,target)==crate::sim::control::observation::Engage::Ready
-                    &&hp.zip(job.target_hp).is_some_and(|(new,old)|new<old) {
-                    job.last_progress=now;
-                    job.refusals=0;
-                }
-                job.target_hp=hp;
+                // Match the actor's native Attack rather than crediting
+                // every stationary Counter when one of its partners fires.
+                let matching=unit.mission.known()==Some(crate::sim::mission::MissionType::Attack)
+                    &&obs.attack_target(actor)==Some(target);
+                job.observe_counter_fire(now,obs.own_rearm_start(actor),
+                    obs.own_ammo(actor),matching);
+                job.target_hp=obs.health(target);
             }
             if job.kind == JobKind::Crate
                 && job.cell.is_some_and(|cell| obs.is_cell_visible(cell.0, cell.1)
@@ -460,14 +476,32 @@ impl TaskLedger {
                 ended.push(actor);
             }
         }
-        for actor in ended { self.release(actor); }
-        abandoned
+        let released:Vec<_>=ended.into_iter().filter_map(|actor|
+            self.jobs.get(&actor).copied().map(|job|(actor,job))).collect();
+        for &(actor,_) in &released{self.release(actor);}
+        (released,abandoned)
     }
 }
 
 #[cfg(all(test, tests_sim_p_s))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ap006_counter_progress_belongs_to_each_actual_shooter(){
+        let mut tasks=TaskLedger::new();
+        tasks.counter_claim(0,7,9,(20,20),(10,20),Some(500));
+        tasks.counter_claim(0,8,9,(20,20),(10,21),Some(500));
+        let a=tasks.jobs.get_mut(&7).unwrap();
+        assert!(!a.observe_counter_fire(0,Some(10),Some(5),true));
+        assert!(a.observe_counter_fire(400,Some(11),Some(4),true));
+        assert!(!a.stale(450));
+        let b=tasks.jobs.get_mut(&8).unwrap();
+        assert!(!b.observe_counter_fire(0,Some(10),Some(5),true));
+        b.target_hp=Some(100); // damage from another actor
+        assert!(!b.observe_counter_fire(449,Some(11),Some(4),false));
+        assert!(b.stale(450));
+    }
 
     #[test]
     fn u11_specialist_progress_survives_long_travel_but_not_oscillation() {

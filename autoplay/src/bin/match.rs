@@ -25,7 +25,8 @@ use vera20k_core::sim::control::observation::Observation;
 use vera20k_core::sim::intern::InternedId;
 use vera20k_core::sim::production::ProductionCategory;
 use vera20k_core::sim::replay::{
-    PLAY_HASH_INTERVAL, REPLAY_VERSION, ReplayHeader, ReplayLog, ReplayStartup,
+    PLAY_HASH_INTERVAL, REPLAY_VERSION, ReplayHeader, ReplayLaunchInput, ReplayLog,
+    ReplayStartOptions, ReplayStartup,
 };
 use vera20k_core::sim::strategy::assist::AssistBrain;
 use vera20k_core::sim::world::{FrameEffects, Simulation, TickLane};
@@ -732,6 +733,10 @@ fn main() -> Result<(), String> {
         // (app::loading::transitions), and ReplayStartup refuses to capture
         // without it: the standalone player presents them the same way.
         sim.present_effect_anims();
+        // The four frame-zero supplies ReplayStartup checks, in the same order
+        // as app::loading::transitions. Without separate turn streams the
+        // startup cannot be replayed by a standalone player.
+        sim.separate_turn_streams(true);
         sim.sleep_idle_objects_in_match();
         sim.hash_state_every(PLAY_HASH_INTERVAL);
         let mut log = ReplayLog::new(ReplayHeader {
@@ -744,11 +749,16 @@ fn main() -> Result<(), String> {
         });
         let startup = ReplayStartup::capture(
             &scenario.runtime,
-            &session,
+            ReplayLaunchInput::Slots(&session),
             &scenario.source,
             scenario.map.ini.content_hash(),
             SIM_TICK_MS,
-            false,
+            ReplayStartOptions {
+                every_frame_network: false,
+                quick_coop_starts: false,
+                personal_rules: Default::default(),
+                campaign_carry_over: None,
+            },
         )
         .map_err(|error| format!("capture replay startup: {error:#}"))?;
         log.startup = Some(Box::new(startup));
@@ -926,7 +936,7 @@ fn main() -> Result<(), String> {
                 &[],
                 SIM_TICK_MS,
                 TickLane::Ordinary,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             )
             .map_err(|error| format!("tick {tick}: {error}"))?;
 
@@ -1063,7 +1073,10 @@ fn main() -> Result<(), String> {
         }
     }
 
-    if let (Some(path), Some(log)) = (&args.replay_out, replay) {
+    if let (Some(path), Some(mut log)) = (&args.replay_out, replay) {
+        // Record the replay's endpoint before validating it: standalone
+        // startup refuses a log whose last tick has no final state hash.
+        log.finish(&scenario.runtime.simulation);
         log.standalone_startup()
             .map_err(|error| format!("validate replay: {error:#}"))?;
         let mut file = std::fs::File::create_new(path)

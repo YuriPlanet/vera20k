@@ -84,6 +84,10 @@ pub struct Outbox {
     /// positive receipt for another issuer's identical Goal.
     proposal_owners: BTreeMap<u64,(Goal,ProposalOwner)>,
     pub(crate) disengagements:BTreeMap<u64,Goal>,
+    /// A reviewed simultaneous attack needs all of these members. Some
+    /// may already stand on the native Attack; the others need admission.
+    /// No new command/permission is created by this metadata.
+    pub(crate) attack_cohorts:BTreeMap<u64,BTreeSet<u64>>,
 }
 
 /// A fully evaluated alternative from an existing tactical decision pass.
@@ -105,6 +109,17 @@ pub(crate) enum ProposalOwner { Joint, Fallback }
 pub const ORDINARY_RANK: u8 = 6;
 
 impl Outbox {
+    /// Record the actual reviewed cohort before any later output changes.
+    /// Board rechecks the final target and actor scope; a changed or missing
+    /// necessary order fails closed. Metadata does not authorize an attack.
+    pub(crate) fn require_attack_cohort(&mut self,target:u64,members:BTreeSet<u64>){
+        if members.len()<2{return;}
+        // A reviewer can synthesize a necessary Attack after binding the
+        // forecast. Keep the membership even if no current proposal uses
+        // it yet; Board acts only on a matching final request.
+        self.attack_cohorts.entry(target).or_default().extend(members);
+    }
+
     /// Ask for one object order.
     pub fn order(&mut self, actor: u64, goal: Goal) {
         self.want(actor, ORDINARY_RANK, goal);

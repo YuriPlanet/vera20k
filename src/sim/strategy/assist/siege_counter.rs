@@ -216,6 +216,48 @@ pub(super) fn combat_air_actor(rules:&RuleSet,obs:&Observation<'_>,actor:u64)->b
             || ty.movement_zone==MovementZone::Fly))
 }
 
+/// A conventional persistent flying gun gets an independent air objective.
+/// Capability and current mode, not its Infantry/Vehicle array or country,
+/// determine the role. Specialists (control, bombs, transport, heroes)
+/// keep their established owners.
+pub(super) fn mobile_air_fighter(rules:&RuleSet,obs:&Observation<'_>,
+    u:&super::census::Unit)->bool{
+    u.traits.combat&&!u.traits.carries&&!u.traits.captures
+        &&!u.traits.harvester&&!u.traits.yard_maker&&!u.traits.scout
+        &&!u.traits.suicide&&!u.traits.irreplaceable&&!u.traits.spawned
+        &&!u.traits.channels&&!u.traits.c4
+        &&obs.entity_type(rules,u.entity_id).is_some_and(|ty|
+            !ty.gunner&&!ty.open_topped&&ty.passengers<=0)
+        &&u.slot!=super::census::Slot::Ship
+        &&combat_air_actor(rules,obs,u.entity_id)
+        &&!fixed_wing_actor(rules,obs,u.entity_id)
+        &&!obs.is_deployed(u.entity_id)
+        &&matches!(super::doctrine::actor_duty(rules,obs,u.entity_id),
+            Some(super::doctrine::Duty::Line|super::doctrine::Duty::TankHunter
+                |super::doctrine::Duty::Marksman))
+}
+
+pub(super) fn mobile_air_available(brain:&AssistBrain,rules:&RuleSet,
+    obs:&Observation<'_>,u:&super::census::Unit)->bool{
+    let id=u.entity_id;
+    brain.census.main_available(u)&&mobile_air_fighter(rules,obs,u)
+        &&!brain.joint_ops.reserves(id)&&!super::advance::siege_member(brain,obs.tick(),id)
+        &&!super::super_ops::owns_strike_actor(brain,id)
+        &&!brain.tracked.held(obs.tick(),id)
+        &&brain.tracked.tasks.get(id).is_none()
+        &&brain.tracked.paused_override(id).is_none()
+        &&!brain.census.factory_handoffs.contains_key(&id)
+        &&!brain.specialist_shuttles.contains_key(&id)
+        &&!brain.specialist_shuttles.values().any(|trip|trip.has_passenger(id))
+        &&!brain.recon.sweeping(id)
+        &&!obs.own_warp_in_progress(id)&&!obs.own_repair_service(rules,id)
+        &&!brain.safety.reserved(rules,obs,u)
+        &&![Role::Scout,Role::Harass].iter().any(|role|
+            brain.squads.squad(*role).is_some_and(|s|s.members.contains(&id)))
+        &&!(brain.blackout.is_some()&&brain.squads.squad(Role::Attack)
+            .is_some_and(|s|s.members.contains(&id)))
+}
+
 /// Conventional airport-bound armed aircraft own their native sortie,
 /// not the ground squad's destination. Other aircraft (transports,
 /// jumpjets, spawned missiles) keep their own existing lifecycle.
@@ -341,18 +383,32 @@ pub(super) fn air_sortie_safe(rules:&RuleSet,obs:&Observation<'_>,actor:u64,
     }else{true}
 }
 
+/// A persistent aircraft fires from its current location, unlike an
+/// airport-bound sortie which must fly through and return from the region.
+fn air_contact_leg(guns:&[super::safety::Envelope],from:(u16,u16),to:(u16,u16),
+    fixed:bool)->bool{
+    super::safety::safe_leg(guns,from,if fixed{to}else{from},false)
+}
+
 /// A sortie already at a visible, native-reachable target has completed
 /// its reconnaissance approach. Do not require the imaginary surrounding
 /// fog-sampling ring again before it is allowed to drop its payload.
 pub(super) fn air_contact_safe(rules:&RuleSet,obs:&Observation<'_>,actor:u64,
     target:u64,from:(u16,u16),to:(u16,u16),guns:&[super::safety::Envelope])->bool {
-    if !fixed_wing_actor(rules,obs,actor) || obs.out_of_ammo(actor)
-        || !obs.is_cell_visible(to.0,to.1) || !obs.is_hostile(target)
+    if !combat_air_actor(rules,obs,actor) || obs.out_of_ammo(actor)
+        || !obs.is_cell_visible(to.0,to.1) || !obs.visible_enemy_contains(target)
+        || !obs.is_hostile(target) || obs.visible_enemy_invulnerable(target)
         || obs.engage(rules,actor,target)!=crate::sim::control::observation::Engage::Ready
-        || !obs.can_hurt(rules,actor,target)
-        || !super::safety::safe_leg(guns,from,to,false) {return false;}
-    obs.own_air_sortie_dock(rules,actor).is_some_and(|(_,dock)|
-        super::safety::safe_leg(guns,to,dock,false))
+        || !obs.can_hurt(rules,actor,target) {return false;}
+    if !fixed_wing_actor(rules,obs,actor){
+        // A persistent gun already in its real firing range need not fly
+        // THROUGH its target cell. Final safety still examines the native
+        // pursuit whenever the target moves out of range.
+        return air_contact_leg(guns,from,to,false);
+    }
+    air_contact_leg(guns,from,to,true)
+        &&obs.own_air_sortie_dock(rules,actor).is_some_and(|(_,dock)|
+            super::safety::safe_leg(guns,to,dock,false))
 }
 
 pub(super) fn air_attack_safe(rules:&RuleSet,obs:&Observation<'_>,actor:u64,target:u64)->bool {
@@ -638,6 +694,107 @@ pub(super) fn standoff_strike(brain: &mut AssistBrain, rules: &RuleSet,
 /// Aircraft are not ground tanks: direct fire on the currently visible tower
 /// can occur while short-range armour stays staged. The real L2 Attack and
 /// flight engine still decide whether a sortie launches and hits.
+fn next_air_cursor(cursor:usize,len:usize)->usize{
+    if len==0{0}else{(cursor%len+1)%len}
+}
+
+/// Dedicated persistent-air target review. A native ready or genuinely
+/// safe ongoing attack remains the first choice; ground rally changes
+/// never enter this ranking. Limit expensive corridor checks on large maps.
+fn mobile_air_operations(brain:&mut AssistBrain,rules:&RuleSet,
+    obs:&Observation<'_>,out:&mut Outbox){
+    use crate::sim::control::observation::Engage;
+    let now=obs.tick();
+    if now%15!=0{return;}
+    let mut planes:Vec<_>=brain.census.units.iter().copied().filter(|u|
+        mobile_air_available(brain,rules,obs,u)
+        &&u.health_permille>=550&&!obs.out_of_ammo(u.entity_id)).collect();
+    if planes.is_empty(){return;}
+    planes.sort_by_key(|u|u.entity_id);
+    let len=planes.len();
+    let start=brain.safety.mobile_air_cursor%len;
+    planes.rotate_left(start);
+    let visible:Vec<_>=obs.visible_enemy_entities().collect();
+    let mut issued=0usize;
+    for unit in planes.into_iter().take(12){
+        if issued>=4{break;}
+        // Advance even over an already ordered or safely firing unit.
+        // A four-order budget may otherwise starve the tail of a 12-unit block.
+        brain.safety.mobile_air_cursor=next_air_cursor(brain.safety.mobile_air_cursor,len);
+        let id=unit.entity_id;
+        if orders::ordered_this_frame(out,id){continue;}
+        let home=brain.census.base_cell;
+        let defend=!brain.director.field_operation()
+            &&brain.squads.squad(Role::Defend).is_some_and(|s|s.members.contains(&id));
+        let recovering=brain.director.recovering_under_fire()||brain.mobilization.active();
+        let local_only=defend||recovering;
+        let new_local_only=local_only||brain.director.under_attack_now();
+        let local=|e:&EnemyEntity|home.is_none_or(|h|cell_distance(h,e.cell)<=24)
+            ||(cell_distance(unit.cell,e.cell)<=12
+                &&obs.engage(rules,id,e.entity_id)==Engage::Ready);
+        let eligible=|e:&EnemyEntity|brain.safety.mobile_air_allowed(id,e.entity_id,now)
+            &&!obs.visible_enemy_invulnerable(e.entity_id)
+            &&!orders::active_capture_prize(brain,rules,obs,*e)
+            &&!super::advanced::protect_controlled_friend(brain,rules,obs,id,e.entity_id)
+            &&obs.can_hurt(rules,id,e.entity_id)
+            &&obs.can_engage(rules,id,e.entity_id);
+        let guns=super::safety::sortie_envelopes(brain,rules,obs,id);
+        let safe=|e:&EnemyEntity|air_contact_safe(rules,obs,id,e.entity_id,unit.cell,e.cell,&guns)
+            ||air_sortie_safe(rules,obs,id,unit.cell,e.cell,&guns);
+        // Native target already in a useful operation beats a newly ranked
+        // equal target. An emergency or actual AA risk is still interruptible.
+        if obs.attack_target(id).is_some_and(|target|
+            visible.iter().find(|e|e.entity_id==target)
+                .is_some_and(|e|eligible(e)&&(!local_only||local(e))&&safe(e))){
+            continue;
+        }
+        // Exact local spatial query plus a rotating, bounded strategic
+        // sample. Do not perform weapon/prize checks on 119 houses'
+        // entire visible population for every mobile aircraft.
+        let mut nearby=obs.visible_enemies_in_box(unit.cell,24);
+        nearby.sort_unstable_by_key(|e|(cell_distance(unit.cell,e.cell),e.entity_id));
+        let near_head=nearby.len().min(48);
+        let near_tail=nearby.len()-near_head;
+        if near_tail>0{
+            nearby[near_head..].rotate_left(((now/15) as usize).wrapping_mul(48)%near_tail);
+        }
+        nearby.truncate(96);
+        if !new_local_only&&!visible.is_empty(){
+            let start=((now/15) as usize).wrapping_mul(96)
+                .wrapping_add(id as usize)%visible.len();
+            nearby.extend(visible.iter().cycle().skip(start).take(visible.len().min(96)).copied());
+        }
+        nearby.sort_unstable_by_key(|e|e.entity_id);
+        nearby.dedup_by_key(|e|e.entity_id);
+        let mut targets:Vec<_>=nearby.into_iter().filter(|e|
+            (!new_local_only||local(e))&&eligible(e)).collect();
+        targets.sort_by_cached_key(|e|{
+            let ready=obs.engage(rules,id,e.entity_id)==Engage::Ready;
+            let incoming=obs.attack_target(e.entity_id)==Some(id)&&obs.can_hurt(rules,e.entity_id,id);
+            let priority=obs.object_type(rules,e.type_id).map_or(4,|ty|
+                if super::tactics::actor_control_reach(rules,obs,e.entity_id).is_some(){0}
+                else if combat_air_actor(rules,obs,e.entity_id){1}
+                else if dangerous_battery(rules,ty)&&obs.visible_enemy_building_operational(rules,e.entity_id){2}
+                else if ty.factory_type().is_some()||ty.resource_destination||ty.resource_gatherer{3}
+                else{4});
+            (!ready,!incoming,priority,cell_distance(unit.cell,e.cell),e.entity_id)
+        });
+        let head=targets.len().min(12);
+        let tail=targets.len()-head;
+        if tail>0{targets[head..].rotate_left(((now/15) as usize).wrapping_mul(6)%tail);}
+        // End the immutable policy borrow before journal mutation.
+        let target=targets.into_iter().take(18).find(|e|safe(e)
+            &&orders::admits(rules,obs,id,&Goal::Attack{target:e.entity_id}));
+        if let Some(e)=target{
+            if orders::issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,
+                id,TrackedKind::Attack,Some(e.entity_id),Some(e.cell),Goal::Attack{target:e.entity_id}){
+                issued+=1;
+                log::debug!("auto play: ap007_mobile_air tick={now} actor={id} target={}",e.entity_id);
+            }
+        }
+    }
+}
+
 pub(super) fn air_strike(brain: &mut AssistBrain, rules: &RuleSet,
     obs: &Observation<'_>, out: &mut Outbox) {
     // Fixed-wing aircraft use the same native target and service feedback
@@ -727,7 +884,8 @@ pub(super) fn air_strike(brain: &mut AssistBrain, rules: &RuleSet,
             }
         }
     }
-    // Persistent air units keep the old standoff/AA counter owner.
+    mobile_air_operations(brain,rules,obs,out);
+    // Non-conventional flying specialists keep their old counter owner.
     if brain.director.under_attack_now() || brain.director.recovering_under_fire()
         || brain.mobilization.active() { return; }
     let Some(battery) = focus(brain,rules,obs) else { return; };
@@ -738,6 +896,7 @@ pub(super) fn air_strike(brain: &mut AssistBrain, rules: &RuleSet,
         if issued >= AIR_RAID_ORDERS { break; }
         if !attack_members.contains(&unit.entity_id)
             || fixed_wing_actor(rules,obs,unit.entity_id)
+            || mobile_air_fighter(rules,obs,unit)
             || brain.joint_ops.reserves(unit.entity_id)
             || !brain.census.main_available(unit)
             || super::orders::ordered_this_frame(out, unit.entity_id)
@@ -825,6 +984,28 @@ mod tests {
             Some(Counter::Standoff));
         assert_eq!(viable(&rules,magnetron,grand_cannon,
             ground_reach(&rules,grand_cannon),false),None);
+    }
+
+    #[test]
+    fn ap010_mobile_air_cursor_visits_tail_when_order_budget_is_four(){
+        let mut cursor=0;
+        let mut seen=std::collections::BTreeSet::new();
+        for _ in 0..3{
+            for _ in 0..4{seen.insert(cursor);cursor=next_air_cursor(cursor,12);}
+        }
+        assert_eq!(seen.len(),12);
+        assert_eq!(cursor,0);
+        assert_eq!(next_air_cursor(23,5),4);
+        assert_eq!(next_air_cursor(23,0),0);
+    }
+
+    #[test]
+    fn ap007_persistent_ready_fire_does_not_require_overflying_target(){
+        let guns=[super::super::safety::Envelope{at:(20,20),reach:6}];
+        assert!(air_contact_leg(&guns,(10,20),(20,20),false));
+        assert!(!air_contact_leg(&guns,(10,20),(20,20),true));
+        assert!(!air_contact_leg(&guns,(16,20),(20,20),false));
+        assert!(air_contact_leg(&guns,(10,8),(30,8),true));
     }
 
     #[test]

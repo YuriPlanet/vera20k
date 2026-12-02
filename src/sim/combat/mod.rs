@@ -203,7 +203,7 @@ pub(crate) fn stock_strike_damage_on_building(
     let event=EntityDamageEvent::area(target,damage,0,RAD_NO_ATTACKER,None,id);
     let predicted=resolve_receive_damage(&event,&sim.substrate.entities,rules,&sim.interner,
         &sim.houses,&sim.house_alliances,sim.session.no_damage(),sim.session.tick(),
-        sim.resolved_terrain.as_ref(),None)?;
+        sim.resolved_terrain(),None)?;
     Some(if predicted.outcome.apply_object_damage {predicted.outcome.hp_delta.max(0)} else {0})
 }
 

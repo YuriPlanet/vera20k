@@ -70,6 +70,7 @@ pub(super) enum Objective {
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Signals {
     pub(super) campaign: bool,
+    pub(super) field_without_builder:bool,
     pub(super) yards: usize,
     pub(super) yard_makers: usize,
     pub(super) refineries: usize,
@@ -165,8 +166,24 @@ impl Signals {
                     && obs.visible_enemy_building_operational(rules,enemy.entity_id))
             }
         }).count();
+        let field_without_builder=!obs.is_campaign()&&census.yards==0
+            &&census.yard_makers==0&&census.fighters>0
+            &&{
+                let line=census.line(crate::sim::production::ProductionCategory::Vehicle);
+                !line.product.or(line.ready).and_then(|id|obs.object_type(rules,id))
+                    .is_some_and(|ty|super::expand::makes_a_yard(rules,ty))
+            }
+            &&!(census.units.iter().any(|u|u.orderable&&u.slot==super::census::Slot::Building
+                    &&obs.object_type(rules,u.type_id).is_some_and(|ty|
+                        !ty.naval&&ty.factory_type()==Some(
+                            crate::rules::object_type::FactoryType::UnitType)))
+                &&super::build::all_class_types(rules,obs,ObjectCategory::Vehicle).any(|(ty,_)|
+                    super::expand::makes_a_yard(rules,ty)
+                    &&obs.can_build(rules,ty,true)!=crate::sim::production::CanBuild::No
+                    &&obs.has_producer(rules,ty)));
         Self {
             campaign: obs.is_campaign(),
+            field_without_builder,
             yards: census.yards,
             yard_makers: census.yard_makers,
             refineries: census.refineries,
@@ -319,7 +336,8 @@ impl Director {
     /// expansion, and a newly lost last harvester interrupts any luxury plan.
     pub(super) fn observe(&mut self, now: u64, signals: Signals) -> Option<(Objective, Objective)> {
         self.had_yard |= signals.yards>0;
-        self.field_operation=signals.campaign && !self.had_yard && signals.yards==0;
+        self.field_operation=(signals.campaign||signals.field_without_builder)
+            &&!self.had_yard&&signals.yards==0;
         self.raided_now = signals.raiders_visible > 0;
         if signals.raiders_visible > 0 {
             self.last_raid_at = Some(now);
@@ -500,6 +518,20 @@ mod tests {
         assert!(!director.field_operation());
         director.observe(401,s);
         assert_eq!(director.objective(),Objective::RecoverYard);
+    }
+
+    #[test]
+    fn ap008_untagged_field_operation_requires_missing_builder_and_never_owned_yard(){
+        let mut d=Director::default();
+        let s=Signals{field_without_builder:true,fighters:5,credits:1500,..Default::default()};
+        d.observe(0,s);
+        assert!(d.field_operation());
+        assert_ne!(d.objective(),Objective::RecoverYard);
+        d.observe(400,Signals{yards:1,field_without_builder:false,..s});
+        assert!(!d.field_operation());
+        d.observe(401,s);
+        assert!(!d.field_operation());
+        assert_eq!(d.objective(),Objective::RecoverYard);
     }
 
     #[test]

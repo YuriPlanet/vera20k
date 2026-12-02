@@ -521,6 +521,27 @@ pub(super) fn fill_lines(
                 obs.tick(),ty.id,price);
         }
     }
+    // A single strategic capability gap can compete for an optional
+    // production cycle, after concrete capture/recovery/local siege work.
+    // The ordinary quality reserve and actual committed wallet stay ahead.
+    if !hard_emergency&&!brain.director.under_attack_now()
+        &&!brain.director.recovering_income()&&!brain.mobilization.active()
+        &&!miner_due&&counter_line.is_none()&&air_claimed.is_empty()
+        &&brain.yard_reserve==0&&prior_quality_hold==0
+        &&obs.tick()>=brain.investment.matchup.next_review
+        &&obs.tick()>=brain.investment.matchup.next_proposal
+    {
+        brain.investment.matchup.next_review=obs.tick().saturating_add(MATCHUP_TERM);
+        if let Some((category,ty,id,kind))=matchup_purchase(brain,rules,obs,out,
+            &budget,vehicle_claimed,capture_claimed,infantry_ceiling,vehicle_floor){
+            if queue_unit(rules,obs,&mut budget,out,Some((ty,id))){
+                counter_line=Some(category);
+                vehicle_claimed|=category==ProductionCategory::Vehicle;
+                brain.investment.matchup.next_proposal=obs.tick().saturating_add(MATCHUP_TERM);
+                log::info!("auto play: ap008_matchup_proposal tick={} kind={kind:?} type={}",obs.tick(),ty.id);
+            }
+        }
+    }
     // Select one genuinely useful unlocked unit *before* cheap line purchases
     // exhaust the wallet. No additional budget or production queue is created.
     if !hard_emergency && !vehicle_claimed && !miner_due && counter_line.is_none()
@@ -951,41 +972,342 @@ fn infantry_targets(census:&Census)->(usize,usize) {
     }else{(INFANTRY_SHARE_PERCENT,INFANTRY_CEILING_PERCENT)}
 }
 
-/// The mix is a soft wallet ordering hint, not a prohibition on an
-/// important specialist. Reuse the existing counter scorer, including
-/// armour, range, psychic immunity and active weapon restrictions.
-pub(super) fn capability_mix(rules:&RuleSet,obs:&Observation<'_>)->(usize,usize) {
-    let mut contacts:std::collections::BTreeMap<InternedId,usize>=std::collections::BTreeMap::new();
-    for e in obs.visible_enemy_entities() {
-        if !obs.naval_contact_visible(e.entity_id){continue;}
-        if obs.object_type(rules,e.type_id).is_some_and(|ty|threat_class(rules,ty).is_some()) {
-            *contacts.entry(e.type_id).or_default()+=1;
-        }
-    }
-    if contacts.is_empty(){return (INFANTRY_SHARE_PERCENT,INFANTRY_CEILING_PERCENT);}
+/// Production and replenishment are independent of the scenario name.
+/// "NoLegalLine" is a current observation, not a claim that a future
+/// capture, scripted reinforcement, or new prerequisite is impossible.
+#[derive(Debug,Clone,Copy,Default,PartialEq,Eq)]
+pub(super) enum Sustainment {
+    #[default]
+    NoLegalLine,
+    FiniteWallet,
+    IncomeBacked,
+}
+
+#[derive(Debug,Clone,Copy,PartialEq,Eq,PartialOrd,Ord)]
+enum MatchupKind { Controller, Air, Battery, Standoff, Armour, Infantry }
+
+#[derive(Debug,Clone,Copy)]
+struct MatchupContact {
+    enemy:crate::sim::control::observation::EnemyEntity,
+    kind:MatchupKind,
+    air:bool,
+    reach:i32,
+    near:usize,
+    far:usize,
+}
+
+#[derive(Debug,Clone,Copy)]
+struct MatchupGap {
+    contact:MatchupContact,
+    need:usize,
+    covered:usize,
+}
+
+#[derive(Debug,Default)]
+pub(super) struct MatchupSurvey {
+    sampled:Option<u64>,
+    pub(super) sustainment:Sustainment,
+    pub(super) mix:Option<(usize,usize)>,
+    gaps:Vec<MatchupGap>,
+    // This is proposal pacing, never an assumption that it was admitted
+    // or that the purchased unit has arrived.
+    pub(super) next_proposal:u64,
+    next_review:u64,
+}
+
+const MATCHUP_TERM:u64=120;
+const MATCHUP_MAX_ROWS:usize=8;
+
+fn matchup_contact(rules:&RuleSet,obs:&Observation<'_>,
+    e:crate::sim::control::observation::EnemyEntity)->Option<MatchupContact>{
+    let ty=obs.object_type(rules,e.type_id)?;
+    if !obs.naval_contact_visible(e.entity_id)||ty.naval{return None;}
+    if ty.category==ObjectCategory::Building
+        &&!obs.visible_enemy_building_operational(rules,e.entity_id){return None;}
+    let (reach,control)=obs.observed_weapon_ranges(rules,e.entity_id);
+    let air=super::siege_counter::combat_air_actor(rules,obs,e.entity_id);
+    let kind=if control.is_some(){MatchupKind::Controller}
+        else if air&&(reach>0||super::orders::is_combat_unit(rules,ty)){MatchupKind::Air}
+        else if ty.category==ObjectCategory::Building{
+            if reach<=0&&obs.observed_occupied_reach(rules,e.entity_id).is_none(){return None;}
+            MatchupKind::Battery
+        }else{
+            if !super::orders::is_combat_unit(rules,ty){return None;}
+            if reach>=7{MatchupKind::Standoff}
+            else if ty.category==ObjectCategory::Vehicle{MatchupKind::Armour}
+            else if ty.category==ObjectCategory::Infantry{MatchupKind::Infantry}
+            else{return None;}
+        };
+    let reach=if kind==MatchupKind::Controller{control.unwrap_or(reach)}
+        else{obs.observed_occupied_reach(rules,e.entity_id).unwrap_or(reach).max(reach)};
+    Some(MatchupContact{enemy:e,kind,air,reach,near:0,far:0})
+}
+
+/// A remote observation is preparation evidence, not an immediate raid.
+/// Limit each stock floor and never multiply it by the number of houses.
+fn matchup_need(near:usize,far:usize,fighters:usize)->usize{
+    if near==0{return far.min(2);}
+    let cap=(fighters/3+2).clamp(2,8);
+    near.saturating_mul(2).clamp(2,cap)
+}
+
+fn matchup_weapon_quality(rules:&RuleSet,weapon:&crate::rules::weapon_type::WeaponType,
+    enemy:&ObjectType,contact:MatchupContact,immune:bool)->i32{
+    use crate::rules::combat_capability::{WeaponMatch,weapon_match};
+    let WeaponMatch::Direct(fire)=weapon_match(rules,weapon,enemy,contact.air)
+        else{return 0;};
+    let reach=fire.range_cells();
+    let output=fire.output90();
+    if output<8||reach<=0||weapon.minimum_range_leptons>=weapon.range_leptons{return 0;}
+    // No speculative damage credit for parasites, mind control, spawn
+    // weapons, repair, or unmodeled effects; their existing owners remain.
+    if contact.kind==MatchupKind::Controller&&!immune
+        &&reach<=contact.reach.saturating_add(1){return 0;}
+    if contact.kind==MatchupKind::Battery&&reach<=contact.reach{return 0;}
+    if contact.kind==MatchupKind::Standoff
+        &&reach.saturating_add(2)<contact.reach{return 0;}
+    output.saturating_add(reach.saturating_mul(4))
+}
+
+fn matchup_fresh_quality(rules:&RuleSet,ty:&ObjectType,enemy:&ObjectType,
+    contact:MatchupContact)->i32{
+    // Empty gunner, not all hypothetical passenger modes. A prospective
+    // deployable gun is a stock capability, not a guaranteed ready shot.
+    let slots=if ty.gunner{1}else{ty.weapon_record_count()};
+    (0..slots).filter_map(|slot|rules.weapon(ty.weapon_at(slot)?))
+        .map(|w|matchup_weapon_quality(rules,w,enemy,contact,ty.immune_to_psionics))
+        .max().unwrap_or(0)
+}
+
+fn matchup_live_quality(rules:&RuleSet,obs:&Observation<'_>,u:&census::Unit,
+    enemy:&ObjectType,contact:MatchupContact)->i32{
+    let Some(ty)=obs.object_type(rules,u.type_id)else{return 0;};
+    if ty.naval{return 0;}
+    let immune=obs.own_control_immune(rules,u.entity_id);
+    let slots=if ty.gunner{1}else{ty.weapon_record_count()};
+    let deployed=obs.is_deployed(u.entity_id);
+    (0..slots).filter(|&slot|u.traits.deploy_slot.is_none_or(|deploy|
+            if deployed{slot==deploy}else{slot!=deploy}))
+        .filter_map(|slot|obs.observed_actor_weapon(rules,u.entity_id,slot))
+        .map(|w|matchup_weapon_quality(rules,w,enemy,contact,immune))
+        .max().unwrap_or(0)
+}
+
+pub(super) fn refresh_matchup(survey:&mut MatchupSurvey,brain:&AssistBrain,
+    rules:&RuleSet,obs:&Observation<'_>,income:Option<i32>){
+    use std::collections::BTreeMap;
+    let now=obs.tick();
+    if survey.sampled.is_some_and(|at|now.saturating_sub(at)<MATCHUP_TERM){return;}
+    survey.sampled=Some(now);
     let roster=|category|build::all_class_types(rules,obs,category)
         .filter(|(ty,_)|!ty.naval&&super::orders::is_combat_unit(rules,ty)
             &&obs.can_build(rules,ty,true)==CanBuild::Yes&&obs.has_producer(rules,ty))
-        .filter_map(|(ty,_)|{
+        .filter_map(|(ty,id)|{
             let cost=obs.cost_of(rules,ty);
-            (cost>0).then_some((ty,cost))
+            (cost>0).then_some((ty,id,cost))
         }).collect::<Vec<_>>();
     let infantry=roster(ObjectCategory::Infantry);
     let vehicles=roster(ObjectCategory::Vehicle);
-    if vehicles.is_empty()||infantry.is_empty(){
-        return (INFANTRY_SHARE_PERCENT,INFANTRY_CEILING_PERCENT);
+    let aircraft=roster(ObjectCategory::Aircraft);
+    // A currently buildable ship is a production capability even if this
+    // land/air matchup survey deliberately leaves naval choice to its owner.
+    let sea_line=has_naval_factory(rules,obs)
+        &&build::all_class_types(rules,obs,ObjectCategory::Vehicle).any(|(ty,_)|
+            ty.naval&&super::orders::is_combat_unit(rules,ty)
+            &&obs.can_build(rules,ty,true)==CanBuild::Yes&&obs.has_producer(rules,ty));
+    survey.sustainment=if infantry.is_empty()&&vehicles.is_empty()&&aircraft.is_empty()&&!sea_line{
+        Sustainment::NoLegalLine
+    }else if income.is_some_and(|rate|rate>0)
+        ||(income.is_none()&&brain.census.harvesters>0&&brain.census.refineries>0){
+        Sustainment::IncomeBacked}
+    else{Sustainment::FiniteWallet};
+    let mut groups=BTreeMap::<(MatchupKind,InternedId,bool,i32),MatchupContact>::new();
+    // One current-visibility pass. Keep actual active gunner/controller
+    // modes separate even when their base type IDs are equal.
+    for e in obs.visible_enemy_entities(){
+        let Some(mut contact)=matchup_contact(rules,obs,e)else{continue;};
+        let local=brain.census.base_cell.is_some_and(|home|
+            super::advance::cell_distance(home,e.cell)<=44)
+            ||brain.push_target.is_some_and(|(_,_,front)|
+                super::advance::cell_distance(front,e.cell)<=24)
+            ||brain.census.near_controllable_combat(e.cell,16);
+        if local{contact.near=1;}else{contact.far=1;}
+        let key=(contact.kind,e.type_id,contact.air,contact.reach);
+        groups.entry(key).and_modify(|old|{
+            let replace=(local&&old.near==0)
+                ||(local==(old.near>0)&&e.entity_id<old.enemy.entity_id);
+            if replace{old.enemy=e;}
+            old.near=old.near.saturating_add(contact.near).min(32);
+            old.far=old.far.saturating_add(contact.far).min(32);
+        }).or_insert(contact);
     }
+    let mut contacts:Vec<_>=groups.into_values().collect();
+    contacts.sort_by_key(|c|(c.near==0,c.kind,std::cmp::Reverse(c.near),
+        std::cmp::Reverse(c.far),c.enemy.entity_id));
+    let mut class_rows=BTreeMap::<MatchupKind,usize>::new();
     let mut i=0u64;let mut v=0u64;
-    for (id,n) in contacts {
-        let Some(enemy)=obs.object_type(rules,id)else{continue;};
-        let Some(kind)=threat_class(rules,enemy)else{continue;};
-        let quality=|list:&[(&ObjectType,i32)]|list.iter().map(|(ty,cost)|
-            i64::from(counter_quality(rules,ty,enemy,kind).max(0))*1000/i64::from(*cost))
-            .max().unwrap_or(0) as u64;
-        i=i.saturating_add(quality(&infantry).saturating_mul(n as u64));
-        v=v.saturating_add(quality(&vehicles).saturating_mul(n as u64));
+    survey.gaps.clear();
+    for c in contacts{
+        if survey.gaps.len()>=MATCHUP_MAX_ROWS{break;}
+        let n=class_rows.entry(c.kind).or_default();
+        if *n>=2{continue;}
+        *n+=1;
+        let Some(enemy)=obs.object_type(rules,c.enemy.type_id)else{continue;};
+        let quality=|list:&[(&ObjectType,InternedId,i32)]|list.iter()
+            .map(|(ty,_,price)|i64::from(matchup_fresh_quality(rules,ty,enemy,c))
+                *1000/i64::from(*price)).max().unwrap_or(0).max(0) as u64;
+        // Limit remote mass and count each row once. This mix is a soft
+        // wallet hint, not a replacement for the ordinary line floors.
+        let weight=(c.near.min(6)*2+c.far.min(2)).max(1) as u64;
+        i=i.saturating_add(quality(&infantry).saturating_mul(weight));
+        v=v.saturating_add(quality(&vehicles).saturating_mul(weight));
+        let need=matchup_need(c.near,c.far,brain.census.fighters);
+        // Each body contributes at most one stock unit per row. Different
+        // rows are evaluated separately and are NOT summed into a claim
+        // that one multipurpose body can fight on every front at once.
+        let mut covered=brain.census.units.iter().filter(|u|
+            brain.census.available(u)&&u.health_permille>=500
+                &&!brain.census.detached.contains(&u.entity_id)
+                &&!brain.tracked.held(now,u.entity_id)
+                &&!u.traits.irreplaceable&&!u.traits.suicide
+                &&!obs.own_warp_in_progress(u.entity_id)
+                &&!obs.own_repair_service(rules,u.entity_id))
+            .filter(|u|matchup_live_quality(rules,obs,u,enemy,c)>0)
+            .take(need).count();
+        for line in [ProductionCategory::Infantry,ProductionCategory::Vehicle,ProductionCategory::Aircraft]{
+            if brain.census.line(line).product.or(brain.census.line(line).ready)
+                .and_then(|id|obs.object_type(rules,id))
+                .is_some_and(|ty|!ty.naval&&matchup_fresh_quality(rules,ty,enemy,c)>0){
+                covered=covered.saturating_add(1);
+            }
+        }
+        survey.gaps.push(MatchupGap{contact:c,need,covered});
     }
-    mix_band(i,v)
+    let wanted=if infantry.is_empty()||vehicles.is_empty(){
+        (INFANTRY_SHARE_PERCENT,INFANTRY_CEILING_PERCENT)
+    }else{mix_band(i,v)};
+    let old=survey.mix.map_or(wanted.0,|m|m.0);
+    let floor=wanted.0.clamp(old.saturating_sub(5),old.saturating_add(5));
+    survey.mix=Some((floor,floor+15));
+    if now%600==0{
+        let gaps:Vec<_>=survey.gaps.iter().map(|g|(g.contact.kind,g.contact.enemy.type_id,
+            g.contact.near,g.contact.far,g.need,g.covered)).collect();
+        log::info!("auto play: ap008_matchup tick={now} supply={:?} mix={:?} gaps={gaps:?}",
+            survey.sustainment,survey.mix);
+    }
+}
+
+/// One discretionary, affordable purchase from the existing budget. A
+/// live producer and the actual observed representative are revalidated.
+/// No new saving promise and no separate queue/command issuer.
+fn matchup_purchase<'r>(brain:&AssistBrain,rules:&'r RuleSet,obs:&Observation<'_>,
+    out:&Outbox,budget:&Budget,vehicle_claimed:bool,capture_claimed:bool,
+    infantry_ceiling:usize,vehicle_floor:i32)
+    ->Option<(ProductionCategory,&'r ObjectType,InternedId,MatchupKind)>{
+    let survey=&brain.investment.matchup;
+    let now=obs.tick();
+    if now<survey.next_proposal||survey.sampled.is_none_or(|at|now.saturating_sub(at)>=MATCHUP_TERM)
+        ||survey.sustainment==Sustainment::NoLegalLine||brain.census.fighters<4
+        ||!survey.gaps.iter().any(|g|g.need>g.covered){return None;}
+    let mut legal=Vec::new();
+    for category in [ProductionCategory::Infantry,ProductionCategory::Vehicle,ProductionCategory::Aircraft]{
+        if brain.census.line(category).busy()
+            ||super::plan::line_proposed(rules,obs,out,category)
+            ||(category==ProductionCategory::Vehicle&&vehicle_claimed)
+            ||(category==ProductionCategory::Infantry&&(capture_claimed
+                ||infantry_above_share(&brain.census,infantry_ceiling))){continue;}
+        let reserve=if category!=ProductionCategory::Vehicle&&!vehicle_claimed
+            &&has_ground_line(rules,obs)&&!brain.census.line(ProductionCategory::Vehicle).busy(){
+            vehicle_floor.max(0)
+        }else{0};
+        let free=budget.free.saturating_sub(reserve);
+        if free<=0{continue;}
+        for (ty,id) in build::all_class_types(rules,obs,category.object_category()){
+            if ty.naval||!super::orders::is_combat_unit(rules,ty){continue;}
+            let price=obs.cost_of(rules,ty);
+            if price<=0||price>free
+                ||obs.can_build(rules,ty,true)!=CanBuild::Yes||!obs.has_producer(rules,ty)
+                ||!super::doctrine::may_produce(brain,rules,obs,ty)
+                ||!air_stock_allows(rules,obs,ty)
+                ||obs.intent_on_cooldown(&Intent::QueueProduction{type_id:id})
+                ||(category==ProductionCategory::Aircraft
+                    &&(!airship_due(brain,rules,obs,ty)||(ty.airport_bound
+                        &&!brain.safety.air_type_purchase_due(id,now)))){continue;}
+            legal.push((category,ty,id,price,free));
+        }
+    }
+    if legal.is_empty(){return None;}
+    for gap in survey.gaps.iter().filter(|g|g.need>g.covered){
+        let c=gap.contact;
+        if !obs.visible_enemy_contains(c.enemy.entity_id)||!obs.is_hostile(c.enemy.entity_id){continue;}
+        let Some(cell)=obs.observed_object_cell(c.enemy.entity_id)else{continue;};
+        let Some(live)=matchup_contact(rules,obs,
+            crate::sim::control::observation::EnemyEntity{cell,..c.enemy})else{continue;};
+        if live.kind!=c.kind||live.air!=c.air||live.reach!=c.reach{continue;}
+        let Some(enemy)=obs.entity_type(rules,c.enemy.entity_id)else{continue;};
+        if obs.object_type(rules,c.enemy.type_id).is_none_or(|ty|ty.id!=enemy.id){continue;}
+        let mut best:Option<(i64,i32,i32,InternedId,ProductionCategory,&ObjectType)>=None;
+        for &(category,ty,id,price,free) in &legal{
+            // Do not drain a finite wallet for a speculative remote
+            // counter. Local emergencies and ordinary production have
+            // their original separate paths.
+            if survey.sustainment==Sustainment::FiniteWallet&&c.near==0
+                &&price>free/3{continue;}
+            let q=matchup_fresh_quality(rules,ty,enemy,c);
+            if q<=0{continue;}
+            let efficiency=i64::from(q)*1000/i64::from(price);
+            if best.as_ref().is_none_or(|b|
+                (efficiency,q,-price,std::cmp::Reverse(id))>
+                (b.0,b.1,-b.2,std::cmp::Reverse(b.3))){
+                best=Some((efficiency,q,price,id,category,ty));
+            }
+        }
+        if let Some((_,_,_,id,category,ty))=best{return Some((category,ty,id,c.kind));}
+    }
+    None
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+#[test]
+fn ap008_matchup_stock_floors_bound_remote_mass_and_local_need(){
+    assert_eq!(matchup_need(0,0,100),0);
+    assert_eq!(matchup_need(0,119,100),2);
+    assert_eq!(matchup_need(1,119,4),2);
+    assert_eq!(matchup_need(200,119,4),3);
+    assert_eq!(matchup_need(200,119,1000),8);
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+#[test]
+fn ap008_matchup_direct_counter_requires_verses_range_or_immunity(){
+    let rules=RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[VehicleTypes]\n0=TARGET\n1=SHORTY\n2=LONGY\n3=IMMUNE\n4=AAONLY\n\
+         [TARGET]\nStrength=600\nArmor=heavy\nSpeed=5\n\
+         [SHORTY]\nStrength=300\nPrimary=Short\n\
+         [LONGY]\nStrength=300\nPrimary=Long\n\
+         [IMMUNE]\nStrength=300\nPrimary=Short\nImmuneToPsionics=yes\n\
+         [AAONLY]\nStrength=300\nPrimary=OnlyAir\n\
+         [Short]\nDamage=60\nROF=30\nRange=4\nWarhead=Hit\nProjectile=Ground\n\
+         [Long]\nDamage=60\nROF=30\nRange=9\nWarhead=Hit\nProjectile=Ground\n\
+         [OnlyAir]\nDamage=60\nROF=30\nRange=9\nWarhead=Hit\nProjectile=Air\n\
+         [Ground]\nAG=yes\nAA=no\nInviso=yes\n\
+         [Air]\nAG=no\nAA=yes\nInviso=yes\n\
+         [Hit]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+    )).expect("matchup rules");
+    let mut sim=crate::sim::arena_fixture::rival_arena_known(&rules,0xA808);
+    sim.intern_rule_type_ids(&rules);sim.resolve_type_handles(&rules);
+    let owner=sim.interner.intern("Americans");
+    let obs=Observation::new(&sim,owner);
+    let enemy=rules.object("TARGET").unwrap();
+    let c=MatchupContact{
+        enemy:crate::sim::control::observation::EnemyEntity{
+            entity_id:1,type_id:obs.type_id("TARGET").unwrap(),cell:(20,20)},
+        kind:MatchupKind::Controller,air:false,reach:6,near:1,far:0};
+    let q=|name|matchup_fresh_quality(&rules,rules.object(name).unwrap(),enemy,c);
+    assert_eq!(q("SHORTY"),0);
+    assert!(q("LONGY")>0);
+    assert!(q("IMMUNE")>0);
+    assert_eq!(q("AAONLY"),0);
 }
 
 fn mix_band(infantry:u64,vehicles:u64)->(usize,usize) {
@@ -1936,7 +2258,8 @@ fn product_for<'r>(
     // that asks for an engineer or a spy is answered here — no ranking over
     // combat weights can ask for those at all. It is unchecked (§ the reader),
     // so the wallet is this caller's guard.
-    if category == ProductionCategory::Vehicle && !brain.census.harvesters_served()
+    if category == ProductionCategory::Vehicle && brain.census.refineries>0
+        && !brain.census.harvesters_served()
         && (brain.census.harvesters==0 || core_armour_floor(brain,rules,obs).is_none())
         && let Some(found) = build::harvester(rules,obs).filter(|(ty,_)|
             obs.can_build(rules,ty,true)==CanBuild::Yes && obs.has_producer(rules,ty)) {
@@ -2860,7 +3183,8 @@ pub(super) fn boarding_air_stock(brain:&AssistBrain,rules:&RuleSet,obs:&Observat
         let id=u.entity_id;
         let Some(ty)=obs.object_type(rules,u.type_id) else {return false;};
         if !ty.gunner || !mobile_aa_ready(rules,obs,u) {return false;}
-        if brain.repair_ifv_pending.get(&id).is_some_and(|until|obs.tick()<*until) {return true;}
+        if brain.repair_ifv_pending.get(&id).is_some_and(|until|obs.tick()<*until)
+            ||brain.specialist_shuttles.contains_key(&id){return true;}
         brain.tracked.pending_enterers(obs.tick(),id).any(|passenger|
             obs.owns_object(passenger) && obs.inside_transport(passenger)!=Some(id)
             && obs.entity_type(rules,passenger).is_none_or(|kind|

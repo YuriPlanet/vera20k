@@ -236,6 +236,12 @@ impl Director {
             (op.stage != Stage::Withdraw).then_some(op.prize))
     }
 
+    /// Only the actual handoff stage can request a fresh engineer. Assemble,
+    /// Breach and Clear do not grant entry permission to the waiting prize.
+    pub(super) fn screened_prize(&self) -> Option<u64> {
+        self.active.as_ref().filter(|op|op.stage==Stage::Screen).map(|op|op.prize)
+    }
+
     fn finish(&mut self, brain: &mut AssistBrain, op: Operation,
         rules:&RuleSet,obs:&Observation<'_>,out:&mut Outbox,success:bool,now:u64,
     ){
@@ -1136,6 +1142,19 @@ mod tests {
             front:[7].into_iter().collect(),rear:BTreeSet::new(),
             own_orders:BTreeMap::new(),owned_primaries:BTreeMap::new(),
             pending_orders:BTreeMap::new()}
+    }
+
+    #[test]
+    fn ap003_only_screen_requests_the_engineer_handoff() {
+        let mut director=Director::default();
+        assert_eq!(director.screened_prize(),None);
+        let mut op=receipt_operation();
+        for stage in [Stage::Assemble,Stage::Breach,Stage::Clear,Stage::Screen,Stage::Withdraw] {
+            op.stage=stage;
+            director.active=Some(op);
+            assert_eq!(director.screened_prize(),(stage==Stage::Screen).then_some(21));
+            op=director.active.take().unwrap();
+        }
     }
 
     #[test]

@@ -286,6 +286,40 @@ pub(in crate::sim::strategy::assist) fn committed_garrison_entry(
             .is_some_and(|ty| ty.category == ObjectCategory::Building && ty.can_be_occupied)
 }
 
+/// A short, observed aiming interval is not a tactical veto. Only a new
+/// ordinary Attack/Engage is delayed, and only when the OLD native shot
+/// still has a legal target and range. Emergency movement and final safety
+/// retain authority. Explicit specialist jobs retain their own contracts.
+fn retain_recent_aim(tracker:&super::super::tracked::Tracker,rules:&RuleSet,
+    obs:&Observation<'_>,actor:u64,new_target:u64)->bool {
+    use crate::sim::control::observation::Engage;
+    let Some(old)=obs.attack_target(actor) else{return false;};
+    if old==new_target||!tracker.recent_native_attack(obs.tick(),actor,old)
+        ||tracker.tasks.get(actor).is_some()||obs.owned_by_hand(actor)
+        ||!obs.visible_enemy_contains(old)||!obs.is_hostile(old)
+        ||obs.visible_enemy_invulnerable(old)||obs.out_of_ammo(actor)
+        ||obs.visible_liberation_target(old).is_some()
+        ||!obs.can_contribute_attack(rules,actor,old)
+        ||obs.engage(rules,actor,old)!=Engage::Ready
+        ||obs.own_destination_object(actor).is_some_and(|id|id!=old)
+        ||super::super::tactics::unfavourable_direct_trade(rules,obs,actor,old)
+    {return false;}
+    // A real incoming attacker, controller or operational battery may
+    // require a different target before the original turret has settled.
+    if obs.visible_enemy_contains(new_target) {
+        if obs.attack_target(new_target)==Some(actor)
+            &&obs.engage(rules,new_target,actor)==Engage::Ready
+            &&obs.can_hurt(rules,new_target,actor){return false;}
+        if super::super::tactics::actor_control_reach(rules,obs,new_target).is_some()
+            ||obs.entity_type(rules,new_target).is_some_and(|ty|
+                ty.category==ObjectCategory::Building
+                &&super::super::siege_counter::dangerous_battery(rules,ty)
+                &&obs.visible_enemy_building_operational(rules,new_target))
+        {return false;}
+    }
+    true
+}
+
 /// Check and issue a tracked order as one transaction: a failed ask cannot
 /// replace a standing intent, and cannot claim a unit for an order the engine
 /// will never see. The frame may still reject the accepted ask later; in that
@@ -315,6 +349,13 @@ pub(in crate::sim::strategy::assist) fn issue_tracked(
         return false;
     }
     if !tracker.tasks.permits(unit, Some(kind), goal) { return false; }
+    if matches!(kind,super::super::tracked::TrackedKind::Attack
+        |super::super::tracked::TrackedKind::Engage)
+        &&matches!(goal,Goal::Attack{target} if retain_recent_aim(tracker,rules,obs,unit,target))
+    {
+        log::debug!("auto play: ap005_aim_retained tick={tick} actor={unit} new={goal:?}");
+        return false;
+    }
     if !tracker.admits(tick, unit, kind, target, cell) {
         return false;
     }

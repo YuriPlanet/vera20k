@@ -112,7 +112,7 @@ impl Job {
         let own_rearm=native_target_matches && rearm.is_some_and(|start|
             self.last_rearm_start.is_some_and(|previous|start>previous));
         let own_ammo=native_target_matches && matches!((self.last_ammo,ammo),
-            (Some(before),Some(after)) if after<before);
+            (Some(before),Some(after)) if before>=0&&after>=0&&after<before);
         if own_travel||own_rearm||own_ammo {self.progress=now;}
         if own_travel {self.progress_cell=cell;}
         self.best_hp=self.best_hp.min(hp);
@@ -155,6 +155,10 @@ pub(in crate::sim::strategy::assist) struct Director {
     gathering:BTreeMap<u64,(u64,(u16,u16),i32,u64)>,
     // Assigned front but no accepted Attack yet: actor -> observation clock.
     unstarted:BTreeMap<u64,Unstarted>,
+    // Actor -> (front target, lowest observed HP, last operation progress).
+    // Deliberate local screening cannot renew an otherwise idle approach
+    // indefinitely merely because a partner still has an Attack pointer.
+    screen_watch:BTreeMap<u64,(u64,i32,u64)>,
     last_plan:Option<u64>,
     deliveries:BTreeMap<u64,(u64,u64)>,
 }
@@ -212,6 +216,7 @@ pub(in crate::sim::strategy::assist) fn forget_actor(brain:&mut AssistBrain,acto
         | brain.ordinary.fronts.remove(&actor).is_some()
         | brain.ordinary.gathering.remove(&actor).is_some()
         | brain.ordinary.unstarted.remove(&actor).is_some()
+        | brain.ordinary.screen_watch.remove(&actor).is_some()
         | brain.ordinary.returning.remove(&actor).is_some()
         | brain.ordinary.deliveries.remove(&actor).is_some();
     brain.ordinary.retry.retain(|(id,_),_|*id!=actor);
@@ -423,6 +428,7 @@ pub(in crate::sim::strategy::assist) fn observe(
     brain.ordinary.fronts.retain(|id,_|roster.contains(id));
     brain.ordinary.gathering.retain(|id,_|roster.contains(id));
     brain.ordinary.unstarted.retain(|id,_|roster.contains(id));
+    brain.ordinary.screen_watch.retain(|id,_|roster.contains(id));
     brain.ordinary.roster=roster;
     brain.ordinary.deliveries.retain(|id,(target,until)|obs.tick()<*until
         && obs.owns_object(*id) && !obs.owned_by_hand(*id) && !obs.owns_object(*target));
@@ -437,6 +443,7 @@ pub(in crate::sim::strategy::assist) fn observe(
         brain.ordinary.fronts.clear();
         brain.ordinary.gathering.clear();
         brain.ordinary.unstarted.clear();
+        brain.ordinary.screen_watch.clear();
         brain.ordinary.last_plan=None;
     }
 }
@@ -705,6 +712,9 @@ fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     let offset=((now/PLAN) as usize).wrapping_mul(8)%tail.len().max(1);
     let mut fallback:Option<(u64,Front,Vec<u64>)>=None;
     let mut attempted=Vec::new();
+    let profile=doctrine::theater_profile(obs.is_campaign(),brain.census.enemy_houses);
+    let new_quota=profile.new_front_quota();
+    let mut new_fronts=0usize;
     // Existing fronts are reviewed before new ones. A first-reviewed front
     // must not borrow the viable roster of another not-yet-reviewed front.
     let mut pending:BTreeSet<_>=options[..existing].iter().map(|e|e.entity_id).collect();
@@ -712,6 +722,13 @@ fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
         .take(tail.len().min(8))).copied() {
         pending.remove(&e.entity_id);
         let old=brain.ordinary.groups.get(&e.entity_id);
+        let discretionary=old.is_none()&&!deliveries.contains(&e.entity_id)
+            &&!home_threat(brain,rules,obs,e)
+            &&!brain.asset_ops.clearance_gun(e.entity_id);
+        // Do not suppress a first viable objective or a genuinely urgent
+        // local contact. Only prevent this planning pass from scattering
+        // surplus troops into too many new voluntary operations.
+        if discretionary&&!groups.is_empty()&&new_fronts>=new_quota{continue;}
         if groups.values().any(|f|cell_distance(f.cell,e.cell)<=squads::PUSH_MEET_CELLS)
             || (old.is_none() && attempted.iter().any(|at|cell_distance(*at,e.cell)<=6))
         {continue;}
@@ -769,6 +786,7 @@ fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
         }
         for id in ids {assignments.insert(id,e.entity_id);}
         groups.insert(e.entity_id,front);
+        if discretionary{new_fronts+=1;}
     }
     if groups.is_empty() {
         if let Some((target,front,ids))=fallback {
@@ -821,6 +839,77 @@ fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
         }
     }
     (assignments,groups)
+}
+
+fn screen_geometry(screen:(u16,u16),gun:(u16,u16),target:(u16,u16))->bool{
+    let separation=cell_distance(screen,gun);
+    (2..=8).contains(&separation)
+        &&cell_distance(screen,target)<cell_distance(gun,target)
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+#[test]
+fn ap006_screen_is_local_and_expires_without_operation_progress(){
+    assert!(screen_geometry((14,20),(10,20),(25,20)));
+    assert!(!screen_geometry((6,20),(10,20),(25,20)));
+    assert!(!screen_geometry((22,20),(10,20),(25,20)));
+    let mut watch=(9,500,0);
+    assert!(screen_progress(&mut watch,9,500,449));
+    assert!(!screen_progress(&mut watch,9,500,450));
+    assert!(screen_progress(&mut watch,9,450,500));
+    assert!(!screen_progress(&mut watch,9,450,950));
+}
+
+fn screen_progress(watch:&mut (u64,i32,u64),target:u64,hp:i32,now:u64)->bool{
+    if watch.0!=target{*watch=(target,hp,now);}
+    else if hp<watch.1{watch.1=hp;watch.2=now;}
+    now.saturating_sub(watch.2)<450
+}
+
+/// At most two tanks per already advancing front. Read real friendly guns
+/// and the same visible target; do not make all short-range vehicles wait
+/// for a nominal artillery class or an unrelated battle across the map.
+fn screen_assignments(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
+    out:&Outbox,units:&[Unit],by_id:&BTreeMap<u64,EnemyEntity>)->BTreeMap<u64,u64>{
+    let mut guns=BTreeMap::<u64,Vec<(u16,u16)>>::new();
+    if brain.ordinary.groups.is_empty(){return BTreeMap::new();}
+    let mut safety_checks=0usize;
+    for gun in brain.census.units.iter().filter(|u|
+        brain.census.main_available(u)&&u.health_permille>=650
+        &&super::super::census::ground_combatant(rules,obs,u)
+        &&u.mission.known()==Some(MissionType::Attack)
+        &&!out.ordered_this_frame(u.entity_id)){
+        let Some(target)=obs.attack_target(gun.entity_id)else{continue;};
+        if !brain.ordinary.groups.get(&target).is_some_and(|f|f.advancing)
+            ||!by_id.contains_key(&target)
+            ||guns.get(&target).is_some_and(|g|g.len()>=4)
+            ||fire_support::support_reach(rules,obs,gun)<7
+            ||obs.out_of_ammo(gun.entity_id){continue;}
+        if safety_checks>=24{break;}
+        safety_checks+=1;
+        if !safety::firing_here(rules,obs,gun,target){continue;}
+        guns.entry(target).or_default().push(gun.cell);
+    }
+    if guns.is_empty(){return BTreeMap::new();}
+    let mut candidates=BTreeMap::<u64,Vec<(i32,u64)>>::new();
+    for u in units.iter().filter(|u|u.slot==super::super::census::Slot::Vehicle
+        &&u.health_permille>=600&&fire_support::ground_screen(rules,obs,u)){
+        let id=u.entity_id;
+        let Some(target)=brain.ordinary.fronts.get(&id).copied()else{continue;};
+        let Some(e)=by_id.get(&target)else{continue;};
+        let Some(posts)=guns.get(&target)else{continue;};
+        if ready(rules,obs,u,*e)||!attacking(brain,id)
+            ||blocked(brain,obs.tick(),id,target){continue;}
+        let Some(distance)=posts.iter().filter(|&&gun|screen_geometry(u.cell,gun,e.cell))
+            .map(|&gun|cell_distance(u.cell,gun)).min()else{continue;};
+        candidates.entry(target).or_default().push((distance,id));
+    }
+    let mut assigned=BTreeMap::new();
+    for (target,mut actors) in candidates{
+        actors.sort_unstable();
+        for (_,id) in actors.into_iter().take(2){assigned.insert(id,target);}
+    }
+    assigned
 }
 
 fn formation_post(rules:&RuleSet,obs:&Observation<'_>,u:&Unit,front:Front,
@@ -1028,6 +1117,9 @@ pub(in crate::sim::strategy::assist) fn run(
             brain.siege_reach=Some(reach);
         }
     }
+    let screen_candidates=if offensive_allowed(brain){
+        screen_assignments(brain,rules,obs,out,&units,&by_id)
+    }else{BTreeMap::new()};
     let len=units.len();
     units.rotate_left((now as usize)%len);
     let mut issued=0usize;
@@ -1089,6 +1181,7 @@ pub(in crate::sim::strategy::assist) fn run(
             if native_ready && !aims && u.health_permille>600 {continue;}
             if !ready(rules,obs,u,e)
                 || !*admission.entry(e.entity_id).or_insert_with(||allowed(brain,rules,obs,e))
+                || super::super::advanced::protect_controlled_friend(brain,rules,obs,id,e.entity_id)
             {continue;}
             let normal=route_ok(brain,rules,obs,u,e);
             let finish=(u.health_permille<=600 || !normal)
@@ -1198,6 +1291,32 @@ pub(in crate::sim::strategy::assist) fn run(
             }
         }
         clear_gathering(brain,id);
+        if !native_ready
+            &&let Some(target)=screen_candidates.get(&id).copied()
+            &&let Some(hp)=obs.health(target).filter(|hp|*hp>0)
+            &&local_shots.is_empty()
+            &&!obs.visible_enemies_in_box(u.cell,8).iter().any(|enemy|
+                obs.attack_target(enemy.entity_id)==Some(id)
+                    &&obs.can_hurt(rules,enemy.entity_id,id))
+            &&safety::safe_attack_leg(rules,obs,u,u.cell,&visible)
+        {
+            let watch=brain.ordinary.screen_watch.entry(id).or_insert((target,hp,now));
+            if screen_progress(watch,target,hp,now){
+                // This actor is a bounded local screen, not an unstarted
+                // attack. Release only its old ordinary Attack lease.
+                leave_job(brain,id);
+                brain.ordinary.unstarted.remove(&id);
+                if now%600==id%600{
+                    log::info!("auto play: ap006_screen_hold tick={now} actor={id} target={target} cell={:?}",u.cell);
+                }
+                if !matches!(u.mission.known(),Some(MissionType::Guard|MissionType::AreaGuard))
+                    ||obs.destination(id).is_some()||obs.attack_target(id).is_some(){
+                    if orders::issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,id,
+                        TrackedKind::Guard,None,None,Goal::Guard){issued+=1;}
+                }
+                continue;
+            }
+        }
         if let Some(job)=brain.ordinary.jobs.get(&id).copied() {
             if by_id.get(&job.target).is_some_and(|e|allowed(brain,rules,obs,*e)) {
                 if job.stalled(now) {

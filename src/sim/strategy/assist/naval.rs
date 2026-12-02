@@ -1,6 +1,6 @@
 //! Maritime capability and task projection. A remembered submerged contact
 //! may request a detector or a water search, never a native attack by ID.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap,BTreeSet};
 use crate::rules::combat_capability::{maritime_fire,maritime_weapon,naval_targeting_slot,MaritimeFire};
 use crate::rules::object_type::{ObjectCategory,ObjectType};
 use crate::rules::ruleset::RuleSet;
@@ -28,10 +28,17 @@ pub(super) struct Director {
     /// Native-queued same-target attacks may remain active through rearm;
     /// a planning pass is not license to restart Mission_Attack every 15f.
     pub(super) attack_lease:BTreeMap<u64,(u64,u64)>,
+    attack_work:super::pilots::AttackWatch,
     pub(super) repeat_suppressed:u64,
     pub(super) next_buy:u64,
     pub(super) cursor:usize,
     observed_at:Option<u64>,
+}
+
+impl Director{
+    pub(super) fn attack_allowed(&self,actor:u64,target:u64,now:u64)->bool{
+        self.attack_work.allowed(actor,target,now)
+    }
 }
 
 pub(super) fn same_target_lease(lease:Option<&(u64,u64)>,target:u64,now:u64)->bool{
@@ -42,6 +49,32 @@ pub(super) fn observe(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>
     let now=obs.tick();
     if brain.maritime.observed_at.is_some_and(|at|now.saturating_sub(at)<15){return;}
     brain.maritime.observed_at=Some(now);
+    let ships:Vec<_>=if obs.forces_enabled(){
+        brain.census.units.iter().filter(|u|sea_unit(brain,rules,obs,u)
+            &&brain.tracked.tasks.get(u.entity_id).is_none()
+            &&obs.passengers(u.entity_id)==0
+            &&!brain.tracked.held(now,u.entity_id)).copied().collect()
+    }else{Vec::new()};
+    let live:BTreeSet<_>=ships.iter().map(|u|u.entity_id).collect();
+    brain.maritime.attack_work.retain(&live,now);
+    for u in ships{
+        let id=u.entity_id;
+        let target=if u.mission.known()==Some(crate::sim::mission::MissionType::Attack){
+            obs.attack_target(id).filter(|t|obs.visible_enemy_contains(*t)&&obs.is_hostile(*t))
+                .and_then(|t|obs.observed_object_cell(t).map(|at|(t,at)))
+        }else{None};
+        if let Some(stalled)=brain.maritime.attack_work.sample(now,id,u.cell,target,
+            obs.own_rearm_start(id),obs.own_ammo(id)){
+            brain.tracked.retire_primary(id,crate::sim::control::Goal::Attack{target:stalled});
+            if brain.maritime.tasks.get(&id).is_some_and(|(t,_)|*t==stalled){
+                brain.maritime.tasks.remove(&id);
+            }
+            if brain.maritime.attack_lease.get(&id).is_some_and(|(t,_)|*t==stalled){
+                brain.maritime.attack_lease.remove(&id);
+            }
+            log::info!("auto play: ap007_sea_attack_stall tick={now} actor={id} target={stalled}");
+        }
+    }
     for row in obs.visible_enemy_entities() {
         if !obs.object_type(rules,row.type_id).is_some_and(|ty|ty.naval||ty.underwater)
             || !obs.naval_contact_visible(row.entity_id) {continue;}
@@ -110,6 +143,10 @@ pub(super) fn sea_unit(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,u:
     u.controllable() && !u.in_service() && u.slot==Slot::Ship
         && u.health_permille>0 && !u.traits.harvester && !u.traits.yard_maker
         && !brain.census.exclusive.contains(&u.entity_id)
+        && !brain.joint_ops.reserves(u.entity_id)
+        && !super::super_ops::owns_strike_actor(brain,u.entity_id)
+        && !obs.own_warp_in_progress(u.entity_id)
+        && !obs.own_repair_service(rules,u.entity_id)
         && !brain.census.factory_handoffs.contains_key(&u.entity_id)
         && !brain.specialist_shuttles.contains_key(&u.entity_id)
         && obs.object_type(rules,u.type_id).is_some_and(|ty|
@@ -388,6 +425,7 @@ pub(super) fn plan_contacts(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observati
         let Some(ty)=obs.object_type(rules,u.type_id) else{continue;};
         let old=brain.maritime.tasks.get(&u.entity_id).map(|(target,_)|*target);
         let candidate=sea.iter().filter_map(|e|{
+            if !brain.maritime.attack_allowed(u.entity_id,e.entity_id,obs.tick()){return None;}
             let target=obs.object_type(rules,e.type_id)?;
             let fire=live_fire(rules,obs,u.entity_id,target);
             if fire.output90_milli==0 || !obs.can_engage(rules,u.entity_id,e.entity_id)

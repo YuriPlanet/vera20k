@@ -436,6 +436,17 @@ impl Tracker {
         moved(tracked.cell, cell)
     }
 
+    /// Age of a previously admitted Attack/Engage that actually matches
+    /// the native target. A same-frame provisional proposal is not proof.
+    pub(super) fn recent_native_attack(&self,now:u64,actor:u64,target:u64)->bool {
+        let runtime=if let Some(p)=self.pending_orders.get(&actor) {
+            p.before.runtime
+        }else{self.intents.get(&actor).copied()};
+        runtime.is_some_and(|r|matches!(r.kind,TrackedKind::Attack|TrackedKind::Engage)
+            &&r.target==Some(target)&&r.issued_at<now
+            &&now.saturating_sub(r.issued_at)<45)
+    }
+
     /// An engineer's first Capture click is provisional until L2 has had a
     /// chance to reject it at the end of the frame. An escort must not be
     /// mobilized just because an unconfirmed L3 request exists.
@@ -722,6 +733,10 @@ impl Tracker {
             match goal {
                 Goal::Attack{target}=>runtime.kind==TrackedKind::Attack
                     && runtime.target==Some(target),
+                Goal::Capture{target}=>runtime.kind==TrackedKind::Capture
+                    &&runtime.target==Some(target),
+                Goal::Enter{target}|Goal::Grind{target}=>runtime.kind==TrackedKind::Enter
+                    &&runtime.target==Some(target),
                 Goal::Move{cell}=>runtime.kind==TrackedKind::Move
                     && runtime.cell==Some(cell),
                 Goal::AttackMove{cell}=>runtime.kind==TrackedKind::AttackMove
@@ -749,6 +764,41 @@ impl Tracker {
         self.restoring.remove(&unit);
         if old_runtime {self.intents.remove(&unit);}
         true
+    }
+
+    /// A TaskLedger terminal observation/expiry retires its matching
+    /// Tracker state, not another strategic primary or a safety interrupt.
+    /// Never clear a same-frame proposal here; the receipt owns that journal.
+    pub(super) fn retire_ended_job(&mut self,actor:u64,job:super::tasks::Job){
+        use super::tasks::JobKind;
+        if self.pending_orders.contains_key(&actor){return;}
+        let matches=|goal:Goal|match (job.kind,goal){
+            (JobKind::Crate|JobKind::Yard|JobKind::Counter,Goal::Move{cell})=>
+                job.cell==Some(cell),
+            (JobKind::Engineer|JobKind::Bridge|JobKind::Spy|JobKind::Garrison,
+                Goal::Capture{target})=>job.target==Some(target),
+            (JobKind::Bunker,Goal::Enter{target})=>job.target==Some(target),
+            (JobKind::Recycle,Goal::Grind{target})=>job.target==Some(target),
+            (JobKind::Disarm|JobKind::Counter,Goal::Attack{target})=>
+                job.target==Some(target),
+            _=>false,
+        };
+        if let Some(goal)=self.primary.get(&actor).copied().filter(|g|matches(*g)){
+            self.retire_primary(actor,goal);
+        }
+        let old_runtime=self.intents.get(&actor).is_some_and(|runtime|{
+            let goal=match runtime.kind{
+                TrackedKind::Move=>runtime.cell.map(|cell|Goal::Move{cell}),
+                TrackedKind::Attack|TrackedKind::Engage=>
+                    runtime.target.map(|target|Goal::Attack{target}),
+                TrackedKind::Capture=>runtime.target.map(|target|Goal::Capture{target}),
+                TrackedKind::Enter=>runtime.target.map(|target|
+                    if job.kind==JobKind::Recycle{Goal::Grind{target}}else{Goal::Enter{target}}),
+                _=>None,
+            };
+            goal.is_some_and(matches)
+        });
+        if old_runtime{self.intents.remove(&actor);}
     }
 
     /// Release only this director's already admitted temporary wall shot.
@@ -1070,6 +1120,38 @@ fn moved(was: Option<(u16, u16)>, now: Option<(u16, u16)>) -> bool {
 #[cfg(all(test, tests_sim_p_s))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ap006_ended_job_only_retires_its_matching_primary(){
+        use super::super::tasks::JobKind;
+        let mut t=Tracker::new();
+        t.tasks.claim(10,7,JobKind::Engineer,Some(42),Some((20,20)),(10,20));
+        let job=t.tasks.get(7).unwrap();
+        t.tasks.release(7);
+        t.record_goal(11,7,TrackedKind::Capture,Some(43),Some((21,20)),Goal::Capture{target:43});
+        t.retire_ended_job(7,job);
+        assert_eq!(t.primary.get(&7),Some(&Goal::Capture{target:43}));
+        t.record_goal(12,7,TrackedKind::Capture,Some(42),Some((20,20)),Goal::Capture{target:42});
+        t.retire_ended_job(7,job);
+        assert!(!t.primary.contains_key(&7));
+        assert!(!t.intents.contains_key(&7));
+    }
+
+    #[test]
+    fn ap005_aim_window_uses_the_previous_matching_admitted_target(){
+        let mut tracker=Tracker::new();
+        tracker.record_goal(10,7,TrackedKind::Engage,Some(8),Some((20,20)),
+            Goal::Attack{target:8});
+        assert!(!tracker.recent_native_attack(10,7,8));
+        assert!(tracker.recent_native_attack(11,7,8));
+        assert!(tracker.recent_native_attack(54,7,8));
+        assert!(!tracker.recent_native_attack(55,7,8));
+        assert!(!tracker.recent_native_attack(11,7,9));
+        tracker.propose_goal(20,7,TrackedKind::Engage,Some(9),Some((21,20)),
+            Goal::Attack{target:9});
+        assert!(tracker.recent_native_attack(20,7,8));
+        assert!(!tracker.recent_native_attack(20,7,9));
+    }
 
     #[test]
     fn u19_refused_purchase_rolls_back_only_its_own_reservations(){

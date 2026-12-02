@@ -85,6 +85,15 @@ fn standing_garrison(fighters: usize) -> usize {
     PEACETIME_GARRISON.min((fighters + 2) / 3).min(fighters)
 }
 
+fn theater_garrison(fighters:usize,sites:usize,profile:super::doctrine::TheaterProfile)->usize{
+    use super::doctrine::TheaterProfile::*;
+    let base=standing_garrison(fighters);
+    if sites<2||fighters<ARMY_TO_ATTACK+base{return base;}
+    let extra=match profile{MultiOpponent=>2,MassOpponent=>4,_=>0};
+    base.max(base.saturating_add(extra.min(sites-1))
+        .min(fighters/3).min(fighters.saturating_sub(ARMY_TO_ATTACK)))
+}
+
 /// How near the base a hostile has to be for it to be a raid on the base, in
 /// cells: the push step's own threat ring, because "the base is threatened"
 /// must mean one thing. With a smaller number here an enemy inside the push's
@@ -298,6 +307,12 @@ impl Squads {
     pub(super) fn regroup_focused(
         &mut self, tick: u64, census: &Census, multiple_houses: bool,
     ) {
+        self.regroup_profile(tick,census,multiple_houses,
+            super::doctrine::theater_profile(false,census.enemy_houses));
+    }
+
+    pub(super) fn regroup_profile(&mut self,tick:u64,census:&Census,
+        multiple_houses:bool,profile:super::doctrine::TheaterProfile){
         let raid = home_threat(census);
         let new_raid = raid
             .map(|(target, _)| target)
@@ -407,7 +422,8 @@ impl Squads {
                 .min((available / 2).max(1))
                 .min(available)
         } else if census.base_cell.is_some() {
-            standing_garrison(available.saturating_sub(scout_want))
+            theater_garrison(available.saturating_sub(scout_want),
+                census.yards.saturating_add(census.refineries),profile)
         } else {0};
         let borrowed: BTreeSet<_> = old_defend.intersection(&census.borrowed_defenders)
             .copied().collect();
@@ -620,6 +636,19 @@ mod tests {
         assert!(!squads.restore_attack_member(2));
         assert_eq!(squads.squad(Role::Attack).unwrap().members,BTreeSet::from([1,3]));
         assert_eq!(squads.squad(Role::Defend).unwrap().members,BTreeSet::from([2]));
+    }
+
+    #[test]
+    fn ap008_theater_reserve_needs_real_sites_and_main_fist_surplus(){
+        use super::super::doctrine::TheaterProfile::*;
+        assert_eq!(theater_garrison(60,1,MassOpponent),7);
+        assert_eq!(theater_garrison(60,5,Duel),7);
+        assert_eq!(theater_garrison(60,5,MultiOpponent),9);
+        assert_eq!(theater_garrison(60,5,MassOpponent),11);
+        assert_eq!(theater_garrison(60,5,Campaign),7);
+        assert_eq!(theater_garrison(5,8,MassOpponent),1);
+        assert_eq!(theater_garrison(12,8,MassOpponent),4);
+        assert!(theater_garrison(20,8,MassOpponent)<=20-ARMY_TO_ATTACK);
     }
 
     #[test]

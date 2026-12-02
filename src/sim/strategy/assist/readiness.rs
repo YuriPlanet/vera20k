@@ -90,6 +90,24 @@ pub(super) fn attack_members(brain: &AssistBrain) -> usize {
 
 /// The same log cadence as the historical census. A missing field in an
 /// older run is not evidence of a zero strength deficit.
+pub(super) fn idle_diagnostics(brain:&AssistBrain,obs:&Observation<'_>){
+    if obs.tick()%600!=0||!obs.forces_enabled(){return;}
+    let(mut ready,mut attack,mut travel,mut idle,mut assigned,mut excluded)=(0,0,0,0,0,0);
+    for u in brain.census.units.iter().filter(|u|u.traits.combat&&u.controllable()){
+        let id=u.entity_id;
+        if !brain.census.available(u)||brain.census.detached.contains(&id){
+            excluded+=1;continue;
+        }
+        ready+=1;
+        if obs.attack_target(id).is_some(){attack+=1;}
+        else if obs.destination(id).is_some()||obs.own_destination_object(id).is_some(){travel+=1;}
+        else{idle+=1;}
+        if super::advance::ordinary::assigned_target(brain,id).is_some(){assigned+=1;}
+    }
+    log::info!("auto play: ap005_idle tick={} available={} native_target={} native_destination={} no_target_or_destination={} assigned_front={} excluded={}",
+        obs.tick(),ready,attack,travel,idle,assigned,excluded);
+}
+
 pub(super) fn report(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>){
     let tick=obs.tick();
     if tick%600!=0{return;}

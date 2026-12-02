@@ -1086,9 +1086,27 @@ pub(super) struct BlackoutOperation {
     pub(super) started: u64,
     pub(super) phase: BlackoutPhase,
     pub(super) off_since: Option<u64>,
+    pub(super) no_work_since:Option<u64>,
     /// The actual visible plant ordered during this blackout, retained so
     /// withdrawal can cancel its native Attack even after it leaves vision.
     pub(super) power_focus: Option<(u64, (u16, u16))>,
+}
+
+fn blackout_work_expired(since:&mut Option<u64>,now:u64,work:bool)->bool{
+    if work{*since=None;return false;}
+    now.saturating_sub(*since.get_or_insert(now))>=180
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+#[test]
+fn ap009_blackout_unavailable_work_has_a_finite_window(){
+    let mut since=None;
+    assert!(!blackout_work_expired(&mut since,100,false));
+    assert!(!blackout_work_expired(&mut since,279,false));
+    assert!(blackout_work_expired(&mut since,280,false));
+    assert!(!blackout_work_expired(&mut since,281,true));
+    assert_eq!(since,None);
+    assert!(!blackout_work_expired(&mut since,1000,false));
 }
 
 fn blackout_transition(phase: BlackoutPhase, visible: bool, operational: bool,
@@ -1127,6 +1145,13 @@ fn drive_blackout(
         return false;
     }
     let powered = seen && obs.visible_enemy_building_operational(rules, plan.battery);
+    if plan.phase==BlackoutPhase::Staging&&(powered||!seen)
+        &&!super::orders::live_power_spy(brain,rules,obs,plan.battery){
+        brain.blackout=None;
+        brain.blackout_withdraw_after.clear();
+        log::debug!("auto play: ap009_blackout_release tick={tick} reason=spy-no-longer-assigned");
+        return false;
+    }
     let off_elapsed = plan.off_since.map_or(0, |since| tick.saturating_sub(since));
     let duration = u64::try_from(rules.general.spy_power_blackout.max(0)).unwrap_or(0);
     // Leave a safety margin for a one-second command queue, formation travel
@@ -1158,14 +1183,15 @@ fn drive_blackout(
             obs.visible_enemy_entities().filter(|enemy| {
                 obs.visible_enemy_house(enemy.entity_id) == Some(owner)
                     && cell_distance(enemy.cell, plan.cell) <= 28
+                    && !obs.visible_enemy_invulnerable(enemy.entity_id)
+                    && !super::orders::active_capture_prize(brain,rules,obs,*enemy)
                     && obs.entity_type(rules, enemy.entity_id)
                         .is_some_and(|ty| ty.category ==
                             crate::rules::object_type::ObjectCategory::Building && ty.power > 0)
                     && fighters.iter().any(|unit| unit.controllable()
                         && !unit.in_service()
                         && cell_distance(unit.cell, enemy.cell) <= 34
-                        && obs.can_hurt(rules, unit.entity_id, enemy.entity_id)
-                        && super::orders::reachable(rules, obs, unit.entity_id, enemy.cell))
+                        && targets::unit_target_reachable(&enemy,unit,rules,obs))
             }).min_by_key(|enemy| {
                 // Keep the current generator until it really disappears;
                 // changing to a newly seen small plant every frame restarts
@@ -1197,27 +1223,42 @@ fn drive_blackout(
             }
             end_charge(brain,obs,"blackout-transition");
             brain.push_gate = "blackout-no-visible-generator";
+            if blackout_work_expired(&mut plan.no_work_since,tick,false){
+                plan.phase=BlackoutPhase::Withdrawal;
+                log::info!("auto play: ap009_blackout_release tick={tick} reason=no-generator");
+            }
             brain.blackout = Some(plan);
             return true;
         };
         plan.power_focus = Some((plant.entity_id, plant.cell));
         let (victim, victim_cell) = (plant.entity_id, plant.cell);
-        let available = fighters.iter().filter(|unit| unit.controllable()
-            && !unit.in_service() && cell_distance(unit.cell, victim_cell) <= 34
-            && obs.can_hurt(rules, unit.entity_id, victim)).count();
-        if available < 3 {
-            brain.push_gate = "blackout-awaiting-fist";
-            brain.blackout = Some(plan);
+        let eligible=|unit:&Unit|unit.controllable()&&!unit.in_service()
+            &&cell_distance(unit.cell,victim_cell)<=34
+            &&brain.tracked.tasks.get(unit.entity_id).is_none()
+            &&!brain.tracked.held(tick,unit.entity_id)
+            &&!super::super_ops::owns_strike_actor(brain,unit.entity_id)
+            &&obs.can_hurt(rules,unit.entity_id,victim)
+            &&super::orders::admits(rules,obs,unit.entity_id,&Goal::Attack{target:victim})
+            &&targets::unit_target_reachable(&plant,unit,rules,obs)
+            &&super::tactics::lethal_approach(rules,obs,unit.entity_id,unit.cell,victim_cell).is_none();
+        let available:BTreeSet<_>=fighters.iter().filter(|unit|eligible(unit))
+            .map(|unit|unit.entity_id).collect();
+        if available.len()<3{
+            brain.push_gate="blackout-awaiting-fist";
+            if blackout_work_expired(&mut plan.no_work_since,tick,false){
+                plan.phase=BlackoutPhase::Withdrawal;
+                log::info!("auto play: ap009_blackout_release tick={tick} reason=no-executable-fist");
+            }
+            brain.blackout=Some(plan);
             return true;
         }
+        blackout_work_expired(&mut plan.no_work_since,tick,true);
         let mut issued = 0;
         for unit in fighters {
             if issued >= ADVANCE_ORDERS_PER_FRAME { break; }
-            if !unit.controllable() || unit.in_service()
-                || cell_distance(unit.cell, victim_cell) > 34
-                || !obs.can_hurt(rules, unit.entity_id, victim)
-                || obs.attack_target(unit.entity_id) == Some(victim)
-            { continue; }
+            if !available.contains(&unit.entity_id)
+                || obs.attack_target(unit.entity_id)==Some(victim)
+            {continue;}
             // If other guns in this base remain operational, don't turn a
             // temporary blackout raid into an unprotected rush through them.
             if victim != plan.battery
@@ -1242,22 +1283,17 @@ fn drive_blackout(
     // the outage is approaching. Merely changing `push_gate` leaves every
     // native Attack/AttackMove already en route; replace those orders now.
     let mut issued = 0;
+    let mut withdrawing=false;
     for unit in fighters {
-        if issued >= ADVANCE_ORDERS_PER_FRAME { break; }
+        if issued >= ADVANCE_ORDERS_PER_FRAME { withdrawing=true;break; }
         if !unit.controllable() || unit.in_service() || obs.is_deployed(unit.entity_id)
             || unit.slot == super::census::Slot::Aircraft
         { continue; }
-        let near = cell_distance(unit.cell, plan.cell) <= 24
-            || plan.power_focus.is_some_and(|(_, cell)|
-                cell_distance(unit.cell, cell) <= 24);
-        let charging = obs.attack_target(unit.entity_id) == Some(plan.battery)
-            || plan.power_focus.is_some_and(|(id, _)|
-                obs.attack_target(unit.entity_id) == Some(id))
-            || obs.destination(unit.entity_id).is_some_and(|dest|
-                cell_distance(dest, plan.cell) <= 18
-                    || plan.power_focus.is_some_and(|(_, cell)|
-                        cell_distance(dest, cell) <= 18));
-        if !near && !charging { continue; }
+        let charging=obs.attack_target(unit.entity_id)==Some(plan.battery)
+            ||plan.power_focus.is_some_and(|(id,_)|obs.attack_target(unit.entity_id)==Some(id));
+        if !charging||brain.tracked.tasks.get(unit.entity_id).is_some()
+            ||super::super_ops::owns_strike_actor(brain,unit.entity_id){continue;}
+        withdrawing=true;
         let reach = if seen { obs.entity_type(rules, plan.battery)
             .map_or(13, |ty| weapon_range_cells(rules, ty, false).max(5)) }
             else { 13 };
@@ -1283,7 +1319,7 @@ fn drive_blackout(
     brain.push_gate = "blackout-withdraw";
     // Withdraw for a bounded interval, not forever. A later normal siege
     // re-evaluation can resume once the front is safe and capabilities change.
-    if tick.saturating_sub(plan.off_since.unwrap_or(plan.started)) >= duration.saturating_add(240) {
+    if !withdrawing||tick.saturating_sub(plan.off_since.unwrap_or(plan.started)) >= duration.saturating_add(240) {
         brain.blackout = None;
         brain.blackout_withdraw_after.clear();
     } else {
@@ -2191,6 +2227,7 @@ pub(super) fn local_contacts(brain:&mut AssistBrain,rules:&RuleSet,
         && brain.tracked.tasks.get(u.entity_id).is_none()
         && !brain.joint_ops.reserves(u.entity_id)
         && !ordinary::member(brain,u.entity_id)
+        && !super::siege_counter::mobile_air_fighter(rules,obs,u)
         && !brain.specialist_shuttles.values().any(|p|p.has_passenger(u.entity_id))
         && !brain.crate_claims.contains_key(&u.entity_id)
         && !brain.crate_returns.contains_key(&u.entity_id)
@@ -2557,7 +2594,8 @@ pub(super) fn advance(
     // Every remaining branch (staging, march, ordinary target, local guard)
     // belongs only to the legacy specialist partition.
     fighters.retain(|unit| !ordinary::member(brain,unit.entity_id)
-        && !super::siege_counter::fixed_wing_actor(rules,obs,unit.entity_id));
+        && !super::siege_counter::fixed_wing_actor(rules,obs,unit.entity_id)
+        && !super::siege_counter::mobile_air_fighter(rules,obs,unit));
     if fighters.is_empty() {
         brain.legacy_front=None;
         brain.push_gate="m1-ordinary-owned";
@@ -2796,15 +2834,7 @@ pub(super) fn advance(
         // battery. Either a real assembled wave commits (above), or we stage
         // for standoff artillery/spy blackout while the raiders hit income.
         brain.push_gate = "need-siege";
-        let spy_power_attempt_live = brain.spy_attempts.iter().any(|(agent, (plant, _, _))| {
-            brain.census.units.iter().any(|unit|
-                unit.entity_id == *agent && unit.traits.spy)
-                && brain.campaign_house.is_some()
-                && obs.visible_enemy_house(*plant) == brain.campaign_house
-                && obs.visible_enemy_entities().any(|enemy|
-                    enemy.entity_id == *plant && obs.entity_type(rules, *plant)
-                        .is_some_and(|ty| ty.power > 0))
-        });
+        let spy_power_attempt_live=super::orders::live_power_spy(brain,rules,obs,blocked_id);
         // When a real spy is walking to this same house's visible power
         // plant, hold the heavy cannon assault briefly for the blackout.
         // Visibility and the native Capture intent, not a guessed effect,
@@ -2816,15 +2846,16 @@ pub(super) fn advance(
                 if let Some(battery) = obs.visible_enemy_entities().filter(|enemy|
                     cell_distance(enemy.cell, target_cell) <= 14)
                     .filter(|enemy| obs.entity_type(rules, enemy.entity_id)
-                        .is_some_and(|ty| super::siege_counter::dangerous_battery(rules, ty))
-                        && obs.visible_enemy_building_operational(rules, enemy.entity_id))
+                        .is_some_and(|ty| ty.powered&&super::siege_counter::dangerous_battery(rules, ty))
+                        && obs.visible_enemy_building_operational(rules, enemy.entity_id)
+                        &&super::orders::live_power_spy(brain,rules,obs,enemy.entity_id))
                     .max_by_key(|enemy| obs.entity_type(rules, enemy.entity_id)
                         .map_or(0, |ty| weapon_range_cells(rules, ty, false)))
                 {
                     brain.blackout = Some(BlackoutOperation {
                         battery: battery.entity_id, cell: battery.cell,
                         started: tick, phase: BlackoutPhase::Staging, off_since: None,
-                        power_focus: None,
+                        no_work_since:None,power_focus: None,
                     });
                     log::info!("auto play: coordinated blackout plan for battery {}",
                         battery.entity_id);

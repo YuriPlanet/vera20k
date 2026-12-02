@@ -29,6 +29,16 @@ fn potential_ground_reach(rules:&RuleSet,obs:&Observation<'_>,e:&EnemyEntity,vic
             siege_counter::max_range_cells(w)
         } else {0}
     };
+    // A YR civilian structure can have no type-level Primary/Secondary
+    // yet fire through a real occupant. Reuse GetWeapon and the native
+    // occupied range; do not treat every empty house as a hostile gun.
+    if let Some(occupied)=obs.observed_occupied_reach(rules,e.entity_id) {
+        let compatible=(0..2).filter_map(|slot|obs.observed_actor_weapon(rules,e.entity_id,slot))
+            .any(|weapon|reach(weapon)>0);
+        if compatible {return occupied.max(0);}
+        // If the native firing slot cannot be resolved, preserve the
+        // existing authored weapon fallback instead of fabricating DPS.
+    }
     if ty.gunner {obs.active_gunner_weapon(rules,e.entity_id).map_or(0,reach)}
     else {(0..ty.weapon_record_count()).filter_map(|slot|rules.weapon(ty.weapon_at(slot)?)).map(reach).max().unwrap_or(0)}
 }
@@ -396,6 +406,42 @@ mod tests {
         assert!(safety::safe_leg(&guns,(5,20),(20,20),false));
         assert!(!capture_direct_safe(&rules,&obs,prize,(20,20),&visible));
         assert!(!safety::specialist_approach_safe(&rules,&obs,engineer,prize));
+    }
+
+    #[test]
+    fn ap003_visible_garrison_without_authored_gun_blocks_capture() {
+        let rules=RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            "[InfantryTypes]\n0=RIFLE\n[BuildingTypes]\n0=HOUSE\n1=PRIZE\n\
+             [CombatDamage]\nOccupyWeaponRange=8\n\
+             [RIFLE]\nStrength=100\nSpeed=5\nArmor=none\nOccupyWeapon=Gun\nOccupier=yes\n\
+             Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
+             [HOUSE]\nStrength=500\nFoundation=1x1\nCanBeOccupied=yes\nCanOccupyFire=yes\nMaxNumberOccupants=5\nPowered=no\n\
+             [PRIZE]\nStrength=500\nFoundation=1x1\nCapturable=yes\nArmor=concrete\n\
+             [Gun]\nDamage=20\nROF=30\nRange=3\nWarhead=Hit\nProjectile=Bullet\n\
+             [Bullet]\nAG=yes\nAA=no\nInviso=yes\n\
+             [Hit]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+        )).expect("garrison capture risk fixture");
+        let mut sim=crate::sim::arena_fixture::rival_arena_known(&rules,0xA483);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let owner=sim.interner.intern("Americans");
+        let house=sim.spawn_object("HOUSE","Russians",14,20,255,&rules).unwrap();
+        let prize=sim.spawn_object("PRIZE","Russians",20,20,255,&rules).unwrap();
+        let actor=sim.spawn_object("RIFLE","Russians",13,20,255,&rules).unwrap();
+        {
+            let obs=Observation::new(&sim,owner);
+            assert_eq!(obs.observed_occupied_reach(&rules,house),None);
+            let visible:Vec<_>=obs.visible_enemy_entities().collect();
+            assert!(!fixed_capture_blockers(&rules,&obs,prize,(20,20),&visible)
+                .iter().any(|e|e.entity_id==house));
+        }
+        let building=sim.substrate.entities.get_mut(house).unwrap();
+        building.passenger_role_mut_for_test().occupants_mut().add_for_test(actor);
+        let obs=Observation::new(&sim,owner);
+        assert_eq!(obs.observed_occupied_reach(&rules,house),Some(8));
+        let visible:Vec<_>=obs.visible_enemy_entities().collect();
+        assert!(fixed_capture_blockers(&rules,&obs,prize,(20,20),&visible)
+            .iter().any(|e|e.entity_id==house));
     }
 
     #[test]

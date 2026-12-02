@@ -327,6 +327,43 @@ struct Muster {
     charge_eta:u64,
 }
 
+const STRIKE_NO_PROGRESS:u64=900;
+
+#[derive(Debug,Clone,Copy)]
+struct StrikeProgress {
+    last_cell:Cell,
+    progress_cell:Cell,
+    last_rearm:Option<i32>,
+    last_ammo:Option<i32>,
+    progress:u64,
+}
+
+impl StrikeProgress {
+    fn new(now:u64,cell:Cell,rearm:Option<i32>,ammo:Option<i32>)->Self {
+        Self{last_cell:cell,progress_cell:cell,last_rearm:rearm,last_ammo:ammo,progress:now}
+    }
+
+    fn sample(&mut self,now:u64,cell:Cell,objective:Cell,
+        rearm:Option<i32>,ammo:Option<i32>,native_target_matches:bool)->bool {
+        // Compare both positions to the SAME currently observed objective.
+        // A changing enemy coordinate or one-cell pivot is not real travel.
+        let advance=cell!=self.last_cell
+            &&cell_distance(cell,objective)<cell_distance(self.last_cell,objective)
+            &&cell_distance(cell,self.progress_cell)>=3;
+        let fired=native_target_matches
+            &&(rearm.zip(self.last_rearm).is_some_and(|(a,b)|a>b)
+                ||ammo.zip(self.last_ammo).is_some_and(|(a,b)|a>=0&&b>=0&&a<b));
+        if advance||fired {
+            self.progress=now;
+            self.progress_cell=cell;
+        }
+        self.last_cell=cell;
+        self.last_rearm=rearm;
+        self.last_ammo=ammo;
+        now.saturating_sub(self.progress)>=STRIKE_NO_PROGRESS
+    }
+}
+
 #[derive(Debug)]
 struct StrikeGroup {
     target:u64,
@@ -337,6 +374,9 @@ struct StrikeGroup {
     progress:u64,
     protected:BTreeSet<u64>,
     origins:BTreeMap<u64,Cell>,
+    // Non-protected members only. Iron Curtain still uses its existing
+    // protection/withdrawal contract and is never released by this clock.
+    watch:BTreeMap<u64,StrikeProgress>,
 }
 
 #[derive(Debug,Clone,Copy)]
@@ -427,7 +467,7 @@ fn muster_distance(brain:&AssistBrain,m:&Muster)->i32{
 pub(super) fn prepare_muster(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>){
     let now=obs.tick();
     if !obs.forces_enabled()||!obs.abilities_enabled(){
-        brain.super_ops.muster=None;
+        if brain.super_ops.muster.is_some(){release_muster(brain);}
         if !obs.forces_enabled(){
             brain.super_ops.strikes.clear();
             brain.super_ops.withdrawals.clear();
@@ -441,7 +481,8 @@ pub(super) fn prepare_muster(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observat
         ||!brain.super_ops.expected.is_empty(){return;}
     if now%15!=0{return;}
     if brain.director.under_attack_now(){
-        brain.super_ops.muster=None;return;
+        if brain.super_ops.muster.is_some(){release_muster(brain);}
+        return;
     }
     let ready=obs.ready_super_weapons(rules);
     let eta=|id,sw:&SuperWeaponType|{
@@ -468,6 +509,7 @@ pub(super) fn prepare_muster(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observat
             brain.super_ops.muster=Some(m);return;
         }
         log::info!("auto play: stable_u20_muster_release tick={now} valid={valid} remaining={distance}");
+        retire_muster_orders(brain,&m);
         brain.super_ops.muster_retry=now.saturating_add(180);
     }
     if now<brain.super_ops.muster_retry||now%90!=0{return;}
@@ -501,6 +543,13 @@ pub(super) fn prepare_muster(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observat
         &&(ordinary::search_ready(brain,u.entity_id)
             ||brain.census.yard_cells.iter().any(|p|cell_distance(*p,u.cell)<=16))).collect();
     if available.len()<2{return;}
+    let profile=super::doctrine::theater_profile(obs.is_campaign(),brain.census.enemy_houses);
+    let ground=brain.census.units.iter().filter(|u|
+        brain.census.main_available(u)
+        &&super::census::ground_combatant(rules,obs,u)
+        &&!u.traits.suicide&&!u.traits.scout&&!u.traits.captures).count();
+    let loan_limit=profile.new_super_loan(ground,remaining==0).min(available.len());
+    if loan_limit<2{return;}
     let rows=obs.super_area_actors(rules);
     let mut occupied:BTreeMap<Cell,Vec<u64>>=BTreeMap::new();
     for row in rows.iter().filter(|r|r.ground){
@@ -533,8 +582,12 @@ pub(super) fn prepare_muster(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observat
                 _=>{blocked=true;break;}
             }
         }
-        if blocked{continue;}
+        // Already affected bodies cannot be silently removed from a
+        // native area effect. Reject an oversized source, then fill only
+        // within the budget on another genuinely legal footprint.
+        if blocked||slots.len()>loan_limit{continue;}
         for p in empty{
+            if slots.len()>=loan_limit{break;}
             let mut eligible:Vec<_>=available.iter().filter(|u|!slots.contains_key(&u.entity_id)
                 &&cell_distance(u.cell,center)<=24).collect();
             eligible.sort_by_key(|u|(cell_distance(u.cell,p),std::cmp::Reverse(u.points),u.entity_id));
@@ -548,6 +601,7 @@ pub(super) fn prepare_muster(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observat
         if slots.len()<2{continue;}
         let points=slots.keys().map(|id|by_id[id].points).fold(0,i32::saturating_add);
         let distance=slots.iter().map(|(id,p)|cell_distance(by_id[id].cell,*p)).fold(0,i32::saturating_add);
+        if ground==2&&distance!=0{continue;}
         let rank=(slots.len(),points,std::cmp::Reverse(distance),std::cmp::Reverse(center));
         if best.as_ref().is_none_or(|(old,_)|rank>*old){
             if sw.kind==SuperWeaponKind::IronCurtain
@@ -589,7 +643,7 @@ pub(super) fn prepare_muster(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observat
             brain.census.exclusive.insert(*id);
             brain.census.unavailable.insert(*id);
         }
-        log::info!("auto play: stable_u20_muster tick={now} center={:?} members={} capacity={}",m.center,m.slots.len(),offsets.len());
+        log::info!("auto play: stable_u20_muster tick={now} center={:?} members={} capacity={} profile={profile:?} ground={ground} loan_limit={loan_limit}",m.center,m.slots.len(),offsets.len());
         brain.super_ops.muster=Some(m);
     }else{brain.super_ops.muster_retry=now.saturating_add(180);}
 }
@@ -766,9 +820,18 @@ fn landing_offset(source:Cell,dest:Cell,actor:Cell)->Option<Cell> {
         i32::from(actor.1)-i32::from(source.1))
 }
 
+fn rear_landing(home:Cell,target:Cell,landing:Cell)->bool{
+    let dx=i64::from(target.0)-i64::from(home.0);
+    let dy=i64::from(target.1)-i64::from(home.1);
+    let lx=i64::from(landing.0)-i64::from(target.0);
+    let ly=i64::from(landing.1)-i64::from(target.1);
+    dx*lx+dy*ly>0
+}
+
 fn landing_score(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     occupied_cells:&BTreeSet<Cell>,visible:&[EnemyEntity],plan:&ChronoPlan,
-    envelopes:&mut BTreeMap<u64,Vec<super::safety::Envelope>>)->Option<i64>
+    envelopes:&mut BTreeMap<u64,Vec<super::safety::Envelope>>,
+    reaches:&mut BTreeMap<(u64,u64),i32>)->Option<i64>
 {
     let target=visible.iter().find(|e|e.entity_id==plan.target)?;
     if orders::active_capture_prize(brain,rules,obs,*target)
@@ -790,6 +853,13 @@ fn landing_score(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
             || !super::safety::safe_leg(envelopes.entry(id).or_insert_with(||
                 super::safety::envelopes(rules,obs,id,visible,true)),at,at,false)
         {return None;}
+        let reach=*reaches.entry((id,target.entity_id)).or_insert_with(||
+            super::tactics::effective_reach_against(rules,obs,id,target.entity_id));
+        let post=super::safety::approach_post(at,target.cell,reach);
+        if !obs.is_cell_visible(post.0,post.1)
+            ||!obs.is_ground_walkable(post.0,post.1)
+            ||!obs.can_reach(ty.movement_zone,at,post)
+            ||!super::safety::safe_leg(&envelopes[&id],at,post,false){return None;}
         let walk=orders::building_approachable(obs,ty.movement_zone,from,target.cell);
         let benefit=if walk{cell_distance(from,target.cell)-cell_distance(at,target.cell)}
             else{cell_distance(from,target.cell).max(32)};
@@ -797,8 +867,16 @@ fn landing_score(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
         points+=i64::from(u.points.max(1));
         saved+=i64::from(benefit);
     }
+    // Prefer a safe landing on the far side of a real observed objective
+    // relative to our own base. This is only a tie/benefit bonus after all
+    // existing landing, occupancy and firing-position checks, never a
+    // claim about unseen defenders or a permission to warp into fog.
+    let rear=brain.census.base_cell.is_some_and(|home|
+        rear_landing(home,target.cell,plan.destination));
+    let score=points.saturating_mul(saved);
     // A small incidental relocation isn't a reason to consume this charge.
-    (saved>=plan.members.len() as i64*12).then_some(points.saturating_mul(saved))
+    (saved>=plan.members.len() as i64*12).then_some(
+        if rear{score.saturating_add(score/5)}else{score})
 }
 
 /// Shared landing evaluator for both early assembly and actual launch.
@@ -815,8 +893,15 @@ fn select_chrono_landing(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     let mut targets:Vec<_>=visible.iter().filter(|e|obs.object_type(rules,e.type_id)
         .is_some_and(|ty|ty.category==ObjectCategory::Building
             && (ty.build_const_eligible()||ty.resource_destination||ty.is_base_defense
-                ||ty.factory_type().is_some()))).copied().collect();
-    targets.sort_by_key(|e|(!brain.asset_ops.clearance_gun(e.entity_id),
+                ||ty.power>0||ty.factory_type().is_some()))).copied().collect();
+    let powered_owners:BTreeSet<_>=visible.iter().filter(|e|
+        obs.object_type(rules,e.type_id).is_some_and(|ty|
+            ty.powered&&super::siege_counter::dangerous_battery(rules,ty))
+        &&obs.visible_enemy_building_operational(rules,e.entity_id))
+        .filter_map(|e|obs.visible_enemy_house(e.entity_id)).collect();
+    targets.sort_by_cached_key(|e|(!brain.asset_ops.clearance_gun(e.entity_id),
+        !obs.object_type(rules,e.type_id).is_some_and(|ty|ty.power>0
+            &&obs.visible_enemy_house(e.entity_id).is_some_and(|h|powered_owners.contains(&h))),
         std::cmp::Reverse(obs.object_type(rules,e.type_id).map_or(0,|ty|ty.cost)),e.entity_id));
     let head=targets.len().min(8);
     let tail=targets.len()-head;
@@ -824,13 +909,19 @@ fn select_chrono_landing(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     let occupied_cells:BTreeSet<_>=rows.iter().filter(|r|r.ground)
         .flat_map(|r|affected_foundation(rules,obs,r)).collect();
     let mut envelopes=BTreeMap::new();
+    let mut reaches=BTreeMap::new();
     let mut best:Option<(i64,ChronoPlan)>=None;
     for target in targets.iter().take(12) {
         for r in [8,12,16] {
-            for (dx,dy) in [(r,0),(-r,0),(0,r),(0,-r),(r,r),(r,-r),(-r,r),(-r,-r)] {
-                let Some(destination)=translated(target.cell,dx,dy) else{continue;};
+            let mut destinations:Vec<_>=[(r,0),(-r,0),(0,r),(0,-r),(r,r),(r,-r),(-r,r),(-r,-r)]
+                .into_iter().filter_map(|(dx,dy)|translated(target.cell,dx,dy)).collect();
+            // First-feasible charging checks also consider the far side,
+            // not just the arbitrary positive-X candidate order.
+            destinations.sort_by_key(|&dest|(!brain.census.base_cell.is_some_and(|home|
+                rear_landing(home,target.cell,dest)),dest));
+            for destination in destinations{
                 let plan=ChronoPlan{source,destination,target:target.entity_id,members:members.to_vec()};
-                if let Some(score)=landing_score(brain,rules,obs,&occupied_cells,visible,&plan,&mut envelopes) {
+                if let Some(score)=landing_score(brain,rules,obs,&occupied_cells,visible,&plan,&mut envelopes,&mut reaches) {
                     if first_feasible{return Some(plan);}
                     let rank=(score,plan.members.len(),std::cmp::Reverse(source),std::cmp::Reverse(destination));
                     if best.as_ref().is_none_or(|(old,p)|rank>(*old,p.members.len(),
@@ -898,7 +989,7 @@ pub(super) fn recheck_chrono(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<
         .flat_map(|r|affected_foundation(rules,obs,r)).collect();
     source_members(brain,rules,obs,sw,&rows,plan.source,&offsets,out)
         .is_some_and(|members|members==plan.members)
-        && landing_score(brain,rules,obs,&occupied,&visible,plan,&mut BTreeMap::new()).is_some()
+        && landing_score(brain,rules,obs,&occupied,&visible,plan,&mut BTreeMap::new(),&mut BTreeMap::new()).is_some()
 }
 
 #[derive(Debug,Clone,Copy)]
@@ -974,11 +1065,21 @@ pub(super) fn forget_actor(brain:&mut AssistBrain,id:u64){
     if let Some(p)=brain.super_ops.curtain.as_mut(){p.before.remove(&id);}
     for s in brain.super_ops.strikes.values_mut(){
         s.members.remove(&id);s.protected.remove(&id);s.best.remove(&id);s.origins.remove(&id);
+        s.watch.remove(&id);
     }
 }
 
+fn retire_muster_orders(brain:&mut AssistBrain,muster:&Muster){
+    for (&id,&cell) in &muster.slots {
+        brain.tracked.retire_primary(id,crate::sim::control::Goal::Move{cell});
+    }
+    ordinary::observation_changed(brain);
+}
+
 pub(super) fn release_muster(brain:&mut AssistBrain){
-    brain.super_ops.muster=None;
+    if let Some(muster)=brain.super_ops.muster.take(){
+        retire_muster_orders(brain,&muster);
+    }
     brain.super_ops.muster_retry=brain.last_tick.saturating_add(180);
 }
 
@@ -1066,7 +1167,7 @@ pub(super) fn observe(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>
         if let Some(r)=state.curtain.as_mut(){r.before.remove(&id);}
         for group in state.strikes.values_mut(){
             group.members.remove(&id);group.protected.remove(&id);
-            group.best.remove(&id);group.origins.remove(&id);
+            group.best.remove(&id);group.origins.remove(&id);group.watch.remove(&id);
         }
         brain.tracked.reset_actor(id);
         brain.safety.forget(id);
@@ -1090,7 +1191,8 @@ pub(super) fn observe(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>
         if !received.is_empty(){
             let group=state.strikes.entry(receipt.target).or_insert_with(||StrikeGroup{
                 target:receipt.target,cell:receipt.cell,members:BTreeSet::new(),best:BTreeMap::new(),
-                hp:None,progress:now,protected:BTreeSet::new(),origins:BTreeMap::new()});
+                hp:None,progress:now,protected:BTreeSet::new(),origins:BTreeMap::new(),
+                watch:BTreeMap::new()});
             for id in received{
                 brain.tracked.reset_actor(id);
                 brain.squads.release_actor(id);
@@ -1112,13 +1214,24 @@ pub(super) fn observe(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>
         if !obs.owns_object(id)||obs.owned_by_hand(id)||obs.health(id).is_none_or(|hp|hp<=0) {
             state.pending.remove(&id);continue;
         }
-        let Some(u)=brain.census.unit(id).copied() else{continue;};
+        let expired_warp=arrival.warp&&now.saturating_sub(arrival.since)>=STRIKE_NO_PROGRESS
+            &&!obs.own_warp_in_progress(id);
+        let Some(u)=brain.census.unit(id).copied() else{
+            if expired_warp{state.pending.remove(&id);state.expected.remove(&id);}
+            continue;
+        };
         if !obs.forces_enabled(){state.pending.remove(&id);continue;}
         if !u.controllable()||u.in_service()||obs.own_warp_in_progress(id)
             || brain.census.factory_handoffs.contains_key(&id)
             || obs.inside_transport(id).is_some()
             || brain.specialist_shuttles.values().any(|trip|trip.has_passenger(id))
-            || brain.tracked.tasks.get(id).is_some() {continue;}
+            || brain.tracked.tasks.get(id).is_some() {
+            if expired_warp {
+                state.pending.remove(&id);state.expected.remove(&id);
+                log::info!("auto play: ap004_warp_handoff_expired tick={now} actor={id} reason=other-owner-or-unavailable");
+            }
+            continue;
+        }
         if state.expected.contains_key(&id)&&!arrival.warp{continue;}
         state.pending.remove(&id);
         let expected=state.expected.remove(&id);
@@ -1140,8 +1253,11 @@ pub(super) fn observe(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>
                 let group=state.strikes.entry(target).or_insert_with(||StrikeGroup{
                     target,cell,members:BTreeSet::new(),best:BTreeMap::new(),
                     hp:obs.visible_enemy_contains(target).then(||obs.health(target)).flatten(),
-                    progress:now,protected:BTreeSet::new(),origins:BTreeMap::new()});
+                    progress:now,protected:BTreeSet::new(),origins:BTreeMap::new(),
+                    watch:BTreeMap::new()});
                 group.members.insert(id);group.progress=now;
+                group.watch.entry(id).or_insert_with(||StrikeProgress::new(
+                    now,u.cell,obs.own_rearm_start(id),obs.own_ammo(id)));
                 log::info!("auto play: stable_u20_strike_arrival tick={now} actor={id} target={target} cell={:?}",u.cell);
                 continue;
             }
@@ -1269,6 +1385,11 @@ pub(super) fn attack_not_admitted(brain:&mut AssistBrain,id:u64,goal:crate::sim:
     }
 }
 
+fn release_strike_actor(brain:&mut AssistBrain,id:u64,target:u64){
+    brain.tracked.retire_primary(id,crate::sim::control::Goal::Attack{target});
+    ordinary::observation_changed(brain);
+}
+
 pub(super) fn dispatch_strikes(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,out:&mut Outbox){
     use crate::sim::control::{Goal,observation::Engage};
     use super::tracked::TrackedKind;
@@ -1285,8 +1406,9 @@ pub(super) fn dispatch_strikes(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observ
             &&brain.tracked.tasks.get(*id).is_none());
         group.protected.retain(|id|group.members.contains(id));
         group.origins.retain(|id,_|group.members.contains(id));
+        group.watch.retain(|id,_|group.members.contains(id)&&!group.protected.contains(id));
         if group.members.is_empty(){continue;}
-        let members:Vec<_>=group.members.iter().filter_map(|id|brain.census.unit(*id).copied()).collect();
+        let mut members:Vec<_>=group.members.iter().filter_map(|id|brain.census.unit(*id).copied()).collect();
         let compatible=|e:&&EnemyEntity|!obs.visible_enemy_invulnerable(e.entity_id)
             &&!orders::active_capture_prize(brain,rules,obs,**e)
             &&members.iter().any(|u|obs.can_contribute_attack(rules,u.entity_id,e.entity_id)
@@ -1296,6 +1418,32 @@ pub(super) fn dispatch_strikes(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observ
             .filter(compatible)
             .or_else(||visible.iter().filter(|e|cell_distance(e.cell,group.cell)<=24)
                 .filter(compatible).min_by_key(|e|(cell_distance(e.cell,group.cell),e.entity_id)));
+        // This review is independent of Outbox budget, target selection,
+        // team-level damage, and L2 requests. One working gun cannot renew
+        // every other participant's reservation forever.
+        let objective=target.map_or(group.cell,|e|e.cell);
+        let selected=target.map(|e|e.entity_id);
+        let mut expired=Vec::new();
+        for u in &members {
+            let id=u.entity_id;
+            if group.protected.contains(&id){continue;}
+            let rearm=obs.own_rearm_start(id);
+            let ammo=obs.own_ammo(id);
+            let native=u.mission.known()==Some(crate::sim::mission::MissionType::Attack)
+                &&selected.is_some()&&obs.attack_target(id)==selected;
+            let clock=group.watch.entry(id).or_insert_with(||
+                StrikeProgress::new(now,u.cell,rearm,ammo));
+            if clock.sample(now,u.cell,objective,rearm,ammo,native){expired.push(id);}
+            else if clock.progress==now{group.progress=now;}
+        }
+        for id in expired{
+            group.members.remove(&id);group.best.remove(&id);
+            group.origins.remove(&id);group.watch.remove(&id);
+            release_strike_actor(brain,id,group.target);
+            log::info!("auto play: ap004_strike_release tick={now} actor={id} target={} reason=individual-no-progress",group.target);
+        }
+        if group.members.is_empty(){continue;}
+        members.retain(|u|group.members.contains(&u.entity_id));
         let Some(target)=target else{
             // A missing object in fog is not proof of destruction. Keep
             // the detached cohort local, never send it to its original home
@@ -1306,7 +1454,7 @@ pub(super) fn dispatch_strikes(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observ
             }else{
                 for id in &group.members{
                     if group.protected.contains(id){begin_withdrawal(brain,*id,now);}
-                    else{brain.tracked.reset_actor(*id);}
+                    else{release_strike_actor(brain,*id,group.target);}
                 }
                 log::info!("auto play: stable_u20_strike_end tick={now} target={} reason=local_complete_or_unobserved",group.target);
             }
@@ -1314,7 +1462,8 @@ pub(super) fn dispatch_strikes(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observ
         };
         if group.target!=target.entity_id{
             group.target=target.entity_id;group.cell=target.cell;
-            group.progress=now;group.best.clear();group.hp=None;
+            // Re-ranking a target is not evidence of either movement or fire.
+            group.best.clear();group.hp=None;
         }
         group.cell=target.cell;
         let hp=obs.visible_enemy_contains(group.target).then(||obs.health(group.target)).flatten();
@@ -1328,7 +1477,7 @@ pub(super) fn dispatch_strikes(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observ
         if now.saturating_sub(group.progress)>=900{
             for id in &group.members{
                 if group.protected.contains(id){begin_withdrawal(brain,*id,now);}
-                else{brain.tracked.reset_actor(*id);}
+                else{release_strike_actor(brain,*id,group.target);}
             }
             log::info!("auto play: stable_u20_strike_end tick={now} target={} reason=stalled",group.target);
             continue;
@@ -1381,6 +1530,7 @@ pub(super) fn dispatch_strikes(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observ
         if let Some(old)=brain.super_ops.strikes.get_mut(&group.target){
             old.members.extend(group.members);old.protected.extend(group.protected);
             old.origins.extend(group.origins);
+            old.watch.extend(group.watch);
             old.progress=old.progress.max(group.progress);
         }else{brain.super_ops.strikes.insert(group.target,group);}
     }
@@ -1480,6 +1630,43 @@ pub(super) fn filter_native_transit(brain:&mut AssistBrain,obs:&Observation<'_>,
 #[cfg(all(test,tests_sim_p_s))]
 mod tests {
     use super::*;
+    #[test]
+    fn ap005_rear_landing_uses_relative_geometry_not_map_identity(){
+        assert!(rear_landing((5,20),(20,20),(28,20)));
+        assert!(!rear_landing((5,20),(20,20),(12,20)));
+        assert!(!rear_landing((5,20),(20,20),(20,28)));
+        assert!(!rear_landing((20,20),(20,20),(28,20)));
+    }
+
+    #[test]
+    fn ap004_strike_target_churn_is_not_progress(){
+        let mut w=StrikeProgress::new(0,(20,20),Some(10),Some(5));
+        for now in (15..900).step_by(15) {
+            let target=if now%30==0{(10,20)}else{(30,20)};
+            assert!(!w.sample(now,(20,20),target,Some(10),Some(5),false));
+        }
+        assert!(w.sample(900,(20,20),(30,20),Some(10),Some(5),false));
+    }
+
+    #[test]
+    fn ap004_strike_real_advance_and_weapon_cycle_renew_only_that_actor(){
+        let mut active=StrikeProgress::new(0,(20,20),Some(10),Some(5));
+        let mut idle=active;
+        assert!(!active.sample(600,(23,20),(30,20),Some(10),Some(5),false));
+        assert!(!active.sample(900,(23,20),(30,20),Some(11),Some(5),true));
+        assert!(idle.sample(900,(20,20),(30,20),Some(10),Some(5),false));
+        assert!(!active.sample(1799,(23,20),(30,20),Some(11),Some(5),true));
+        assert!(active.sample(1800,(23,20),(30,20),Some(11),Some(5),true));
+    }
+
+    #[test]
+    fn ap004_strike_small_pivots_and_unrelated_weapon_activity_do_not_renew(){
+        let mut w=StrikeProgress::new(0,(20,20),Some(10),Some(5));
+        assert!(!w.sample(300,(21,20),(30,20),Some(11),Some(4),false));
+        assert!(!w.sample(600,(20,20),(10,20),Some(12),Some(3),false));
+        assert!(w.sample(900,(21,20),(30,20),Some(13),Some(2),false));
+    }
+
     #[test]
     fn u21_warp_jump_requires_the_planned_landing_region(){
         assert!(warp_jump((10,10),(40,40),(10,10),(41,40)));

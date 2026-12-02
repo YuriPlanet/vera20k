@@ -53,7 +53,19 @@ impl Budget {
     }
 
     pub(crate) fn has_command_slot(&self)->bool{
-        self.commands<self.max_commands
+        self.can_commands(1)
+    }
+
+    pub(crate) fn can_commands(&self,count:usize)->bool{
+        count<=self.max_commands.saturating_sub(self.commands)
+    }
+
+    /// Commit exactly this many accepted commands. A failed reservation
+    /// changes no counters; one free slot cannot admit half a cohort.
+    pub(crate) fn try_commands(&mut self,count:usize)->bool{
+        if !self.can_commands(count){return false;}
+        self.commands+=count;
+        true
     }
 
     pub fn max_commands(&self) -> usize {

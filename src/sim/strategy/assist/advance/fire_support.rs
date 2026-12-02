@@ -51,6 +51,14 @@ fn screens(gun_enemy: i32, friend_enemy: i32, friend_gun: i32) -> bool {
     friend_enemy <= gun_enemy + 2 && friend_enemy <= 22 && friend_gun <= 16
 }
 
+pub(super) fn ground_screen(rules:&RuleSet,obs:&Observation<'_>,unit:&Unit)->bool{
+    super::super::census::ground_combatant(rules,obs,unit)
+        &&unit.controllable()&&!unit.in_service()&&unit.traits.combat
+        &&unit.health_permille>=400&&!unit.traits.suicide
+        &&!unit.traits.scout&&!unit.traits.captures
+        &&support_reach(rules,obs,unit)<MIN_REAR_REACH
+}
+
 fn forward_screen<'a>(
     gun: &Unit, objective: (u16, u16), frontliners: &'a [&Unit],
 ) -> Option<&'a Unit> {
@@ -214,11 +222,23 @@ fn push_impl(
         .take(80).collect();
     // Compute fire-support capability once per candidate, not in an
     // O(fighters * fighters) rules lookup inside every screen comparison.
-    let frontliners: Vec<&Unit> = fighters.iter().copied()
-        .filter(|friend| friend.controllable() && !friend.in_service()
-            && friend.traits.combat && friend.health_permille >= 400
-            && support_reach(rules, obs, friend) < MIN_REAR_REACH)
-        .take(192).collect();
+    let mut local_screens:Vec<Unit>=fighters.iter().copied()
+        .filter(|friend|ground_screen(rules,obs,friend))
+        .take(192).copied().collect();
+    let mut seen:BTreeSet<_>=local_screens.iter().map(|u|u.entity_id).collect();
+    // Ordinary owns conventional tanks, so the older fist's fighter list
+    // can omit the very tanks standing in front of its artillery. Borrow
+    // their observed positions, never their command ownership.
+    for friend in brain.census.units.iter().filter(|u|
+        super::ordinary::member(brain,u.entity_id)
+        &&brain.census.main_available(u)
+        &&!super::ordinary::committed_elsewhere(brain,u.entity_id,objective)
+        &&cell_distance(u.cell,objective)<=24
+        &&ground_screen(rules,obs,u)){
+        if local_screens.len()>=192{break;}
+        if seen.insert(friend.entity_id){local_screens.push(*friend);}
+    }
+    let frontliners:Vec<&Unit>=local_screens.iter().collect();
     let mut issued = 0;
     let limit = fighters.len().min(192);
     if limit == 0 { return held; }
@@ -238,6 +258,23 @@ fn push_impl(
         let Some(screen) = forward_screen(unit, objective, &frontliners)
         else { continue; };
         held.insert(unit.entity_id);
+        // A useful native firing cycle in this same local operation need
+        // not be interrupted just because a different screen is nearer.
+        // Final safety, direct-trade and liberation reviews still run.
+        if obs.attack_target(unit.entity_id).is_some_and(|target|
+            obs.visible_enemy_contains(target)&&obs.is_hostile(target)
+                &&!obs.visible_enemy_invulnerable(target)
+                &&obs.observed_object_cell(target).is_some_and(|at|
+                    cell_distance(at,objective)<=16&&cell_distance(at,screen.cell)<=22)
+                &&obs.engage(rules,unit.entity_id,target)
+                    ==crate::sim::control::observation::Engage::Ready
+                &&obs.can_contribute_attack(rules,unit.entity_id,target)
+                &&!super::super::advanced::protect_controlled_friend(
+                    brain,rules,obs,unit.entity_id,target)
+                &&!super::super::tactics::unfavourable_direct_trade(
+                    rules,obs,unit.entity_id,target)
+                &&super::super::safety::firing_here(rules,obs,unit,target))
+        {continue;}
         if super::super::orders::ordered_this_frame(out, unit.entity_id)
             || issued >= MAX_SUPPORT_ORDERS
         { continue; }
@@ -306,8 +343,7 @@ pub(in crate::sim::strategy::assist) fn defend(
             && unit.controllable() && unit.traits.combat && !unit.in_service())
         .take(96).collect();
     let frontliners: Vec<_> = friends.iter().copied()
-        .filter(|friend| friend.health_permille >= 400
-            && support_reach(rules, obs, friend) < MIN_REAR_REACH)
+        .filter(|friend|ground_screen(rules,obs,friend))
         .collect();
     let mut issued = 0;
     for gun in &friends {
