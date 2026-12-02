@@ -411,16 +411,24 @@ impl App {
                     &state.shell_rules,
                     &state.match_state.sim_runtime,
                 );
-                let layout = Self::saved_game_layout(
+                // The box may be the main-menu page's, so the rows follow that
+                // browser's own mode rather than the in-game layout's.
+                let mode = Self::saved_game_browser(
+                    &state.frontend.screen,
+                    &state.saved_games,
+                    &state.match_state.match_presentation,
+                )
+                .map_or(SavedSeedMode::Delete, |browser| browser.mode);
+                let rows = Self::saved_game_browser_rows(
                     &state.platform,
                     &state.renderer,
                     &state.frontend,
+                    &state.shell_layout,
                     &state.match_state,
                     rules,
                     &state.settings,
-                    SavedSeedMode::Delete,
+                    mode,
                 );
-                let rows = layout.as_ref().map_or(1, saved_browser_rows);
                 if state.frontend.screen == GameScreen::MainMenu {
                     state.saved_games.remove_save(&file_name, rows);
                 } else if let Some(browser) = state
@@ -552,14 +560,14 @@ impl App {
                 let prefix = state
                     .strings
                     .label("TXT_DELETE_FILE_QUERY", "Delete this file?");
-                let description = state
-                    .match_state
-                    .match_presentation
-                    .saved_game_browser
-                    .as_ref()
-                    .and_then(|browser| browser.selected_entry())
-                    .map(|entry| entry.description.display_text())
-                    .unwrap_or_default();
+                let description = Self::saved_game_browser(
+                    &state.frontend.screen,
+                    &state.saved_games,
+                    &state.match_state.match_presentation,
+                )
+                .and_then(|browser| browser.selected_entry())
+                .map(|entry| entry.description.display_text())
+                .unwrap_or_default();
                 Self::show_saved_game_prompt(
                     &state.frontend.screen,
                     &mut state.saved_games,

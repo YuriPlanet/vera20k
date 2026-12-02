@@ -1426,12 +1426,23 @@ impl App {
                 })
             }
             ScreenPage::LoadSavedGame => {
-                // A name prompt takes BACK as its Escape; otherwise the page
-                // leaves as its Back button does (result 2, state 1).
-                let prompt_open = state.saved_games.browser().is_some_and(|browser| {
-                    browser.prompt.is_some() || browser.is_naming_conversion()
-                });
+                // A box takes BACK as its Cancel: dismissing it here keeps the
+                // page, where the box's Escape would activate the page's own
+                // Back and leave with the box up. A run's naming conversion
+                // takes the Escape its edit does; anything else leaves as the
+                // page's Back button does (result 2, state 1).
+                let prompt_open = state
+                    .saved_games
+                    .browser()
+                    .is_some_and(|browser| browser.prompt.is_some());
+                let converting = state
+                    .saved_games
+                    .browser()
+                    .is_some_and(|browser| browser.is_naming_conversion());
                 if prompt_open {
+                    state.saved_games.take_prompt();
+                    state.platform.window.request_redraw();
+                } else if converting {
                     Self::saved_game_key(state, Some(KeyCode::Escape), None);
                 } else {
                     Self::close_saved_game_browser(state);

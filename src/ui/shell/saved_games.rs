@@ -75,8 +75,13 @@ pub fn saved_game_layout(
 /// Load `0x40F`: the only top button of `0xB7` (`0x006091A5`).
 pub const LOAD_BUTTON: u16 = 0x040F;
 pub const CONVERT_BUTTON: u16 = 0x7503;
+/// VERA: `0xB7`'s third row, Delete. The browser's own `DELETE` id, so the
+/// shared input maps it to [`SavedSeedOutcome::Delete`].
+pub const DELETE_BUTTON: u16 = 0x7502;
 /// Back `0x686`, the bottom button (`0x00609844`).
 pub const BACK_BUTTON: u16 = 0x0686;
+/// The template's third stacked tile (`0x006091A5` places only the first).
+const DELETE_DLU_TOP: i32 = 176;
 /// Status help of the list `0x525` (`0x00604261..0x0060429A`).
 pub const LOAD_LIST_HELP_KEY: &str = "STT:LoadList";
 
@@ -95,6 +100,14 @@ pub const LOAD_SAVED_GAME_PAGE: MenuPageSpec = MenuPageSpec {
             CONVERT_DLU_TOP,
             "VERA:ConvertSave",
             "VERA:ConvertSaveHelp",
+        ),
+        // VERA: the third tile deletes the selected save, after the shared
+        // browser's confirmation box (`SavedSeedOutcome::Delete`).
+        MenuPageButtonSpec::new(
+            DELETE_BUTTON,
+            DELETE_DLU_TOP,
+            "GUI:Delete",
+            "VERA:DeleteSaveHelp",
         ),
     ],
     back: MenuPageButtonSpec::new(BACK_BUTTON, 346, "GUI:Back", "STT:LoadButtonBack").returning(2),
@@ -148,7 +161,9 @@ fn saved_game_layout_on(
     placed: impl Fn(&MenuPageLayout, RectPx) -> RectPx,
 ) -> MainMenuSavedGameLayout {
     if mode != SavedSeedMode::Load {
-        page.buttons.retain(|button| button.id != CONVERT_BUTTON);
+        page.buttons.retain(|button| {
+            button.id != CONVERT_BUTTON && button.id != DELETE_BUTTON
+        });
     }
     let rect = |id| {
         let dlu = template(mode, id);
@@ -172,7 +187,7 @@ fn saved_game_layout_on(
         action: button(LOAD_BUTTON),
         convert: page.button_rect(CONVERT_BUTTON),
         load: None,
-        delete: None,
+        delete: page.button_rect(DELETE_BUTTON),
         back: button(BACK_BUTTON),
         blank: page.status_help,
         scale: page.scale,
@@ -224,6 +239,26 @@ mod tests {
         assert!(save.browser.list.y + save.browser.list.h <= save.browser.name_edit.unwrap().y);
         assert!(save.browser.list.h < layout.browser.list.h);
         assert_eq!(save.page.button_rect(CONVERT_BUTTON), None);
+    }
+
+    #[test]
+    fn the_load_page_stacks_delete_under_convert() {
+        let layout = main_menu_saved_game_layout(SavedSeedMode::Load, 800, 600);
+        let convert = layout.browser.convert.expect("the convert row");
+        let delete = layout.browser.delete.expect("the delete row");
+        // One column above Back, under Convert: VERA's third tile.
+        assert_eq!(delete.x, convert.x);
+        assert_eq!(delete.w, convert.w);
+        assert!(delete.y > convert.y);
+        assert!(delete.y + delete.h <= layout.browser.back.y);
+        // Only Load has it: the Save and Delete modes keep their own rows.
+        for mode in [SavedSeedMode::Save, SavedSeedMode::Delete] {
+            assert_eq!(
+                main_menu_saved_game_layout(mode, 800, 600).browser.delete,
+                None,
+                "{mode:?}"
+            );
+        }
     }
 
     #[test]
