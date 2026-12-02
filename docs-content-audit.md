@@ -35,6 +35,7 @@
 - 术语表统一：德语 399 处（`Staffel`→`Relay-Server`、`Bewegungsapparat`→`Locomotor`、`Häkchen`→`Tick`、`Veranstaltung`→`Ereignis`、`Unterschrift`→`Signatur`、`Repräsentantenhaus`→`Haus` 等），中文 742 处（零售／库存／股票→原版、客串／浮雕→图标、接力→中继、刻度→tick、播放器／球员→玩家、计算机房→电脑阵营 等）；代码跨度内不动。
 - 德文分号大小写：119 篇 652 处句中小写。
 - 第三轮术语与分号：德语 9 篇（`Staaten`→`Zustände`、`pro Rahmen`→`pro Frame`、5 处分号后非名词小写），中文 9 篇（`技术类型`→`TechnoType`）。
+- 第六十四轮：整页重写 `interface-layout.md`（`veraui.ini`）——文件去向、旧布局迁移表、布局继承与 `Base=`、图片/颜色、屏幕与侧边栏四边、部件坐标表、省略部件、战场框与工具提示、按钮/文本/行列/图标网格、命令与值、玩家拖动布局、尚未支持的键、错误处理、Phobos 搭配。
 - 第六十三轮：收尾 `Networking.md` 残留段——重写 `Vera-Watch-AI`/`ordered_alone` 证书段与 `online-live-watch` 验证段，恢复 `On`/`Off`/`Auto` 字面量与“来源 0”，修正主全局频道、私有响应上限、直接生成、观战侧边栏等表述。
 - 第六十二轮：重写 `ghidra-workflow.md` 末节“保留发现而不污染共享分析”——写入策略、单写入者、证据时效、2026-09-30 服务器清单 15 条、结构工具 5 条、接收器工具 12 条、签名与类型解析工具 20 余条；`ghidra-workflow.md` 全页完成。
 - 第六十一轮：重写 `ghidra-workflow.md` “类布局”整节——四个 TypeClass、TechnoClass 链、FootClass/BuildingClass 扁平结构、字段名/占位符/接收器/签名/栈地址输入五组读法说明，以及 YRpp 错误与原生怪癖清单。
@@ -3991,7 +3992,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 需复核：
   - 结构差异 · 行内代码 · L3
   - 结构差异 · 链接 · L5
-  - 译文缺少行内代码：`Battlefield`、`CommandBar`、`PowerBar`、`Image`、`Panel`
+  - 译文缺少行内代码：`Battlefield`、`CommandBar`、`PowerBar`、`Panel`、`Image`
   - 译文缺少源文链接目标：../src/ui/veraui_default.ini、examples/veraui.ini
   - 5 段疑似残留英文正文：| `Money` | The money number. Its `X` is measured from the middle of the plate | `Credits` | 0, 2 | 
 - 说明：
@@ -4028,7 +4029,6 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 需复核：
   - 结构差异 · 行内代码 · L3
   - 译文缺少源文链接目标：../src/ui/veraui_default.ini、examples/veraui.ini
-  - 13 段疑似残留英文正文：| `Align` | 板上`Left`、`Center` 或`Right` | `Center` |
 - 说明：
   - 机器译；语义未逐句人工确认
 - 人工阅读发现：
@@ -4518,7 +4518,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/Networking.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`, so each player reaches the other only `、`, then the host with`、`. Run the guest with`、`and the guest with`
+  - 译文缺少行内代码：`, so each player reaches the other only `、`. Run the guest with`、`, then the host with`、`and the guest with`
   - 译文缺少源文链接目标：../services/relay/README.md、../tools/spawn/README.md、wasm-net.en.md#lan-wasm-lan
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -4564,7 +4564,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/Networking.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`, so each player reaches the other only `、`, then the host with`、`. Run the guest with`、`and the guest with`
+  - 译文缺少行内代码：`, so each player reaches the other only `、`. Run the guest with`、`, then the host with`、`and the guest with`
   - 译文缺少源文链接目标：../services/relay/README.md、../tools/spawn/README.md、wasm-net.en.md#lan-wasm-lan
   - 1 段疑似残留英文正文：| Shared reliable send queue, retransmission and response-time history | `net::reliable` |
 - 说明：
