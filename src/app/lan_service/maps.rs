@@ -460,7 +460,7 @@ impl Transfers {
         let asset = key.assets[self.resource].clone();
         let host = key.host;
         let local = shared::local_transfer_source(
-            state.platform.game_config.as_ref(),
+            state.platform.game_config(),
             &mut state.frontend,
             &state.match_state.session,
             &state.process_assets,
@@ -495,8 +495,7 @@ impl Transfers {
         } else {
             let directory = state
                 .platform
-                .game_config
-                .as_ref()
+                .game_config()
                 .ok_or_else(|| anyhow!("settings directory missing"))?
                 .paths
                 .settings_dir()
@@ -561,7 +560,7 @@ impl Transfers {
                 let key = self.key.as_ref().expect("selected LAN asset");
                 if resource == TransferResource::Preview {
                     let source = shared::local_transfer_source(
-                        state.platform.game_config.as_ref(),
+                        state.platform.game_config(),
                         &mut state.frontend,
                         &state.match_state.session,
                         &state.process_assets,
@@ -988,7 +987,7 @@ pub(super) fn poll(state: &mut AppState) {
             && maps.key.as_ref().is_none_or(|key| key.scope != scope)
         {
             let generated = shared::host_generated_manifest(
-                state.platform.game_config.as_ref(),
+                state.platform.game_config(),
                 &state.frontend.multiplayer_shell_runtime,
                 &state.match_state.session,
             )?;

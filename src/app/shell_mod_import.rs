@@ -924,7 +924,7 @@ impl App {
         folders: bool,
     ) {
         crate::app::input::hardware_cursor::give_back_arrow(platform);
-        crate::app::input::cursor::release_cursor_confinement(platform);
+        platform.release_cursor_confinement();
         // Android picks through the system file manager, which answers later:
         // the part joins the selection in `drain_picked_part`.
         #[cfg(target_os = "android")]
@@ -979,7 +979,7 @@ impl App {
         play: bool,
         append: Option<String>,
     ) {
-        let Some(config) = platform.game_config.as_ref() else {
+        let Some(config) = platform.game_config() else {
             Self::mod_import_failed(
                 &platform.window,
                 renderer,
@@ -1074,7 +1074,7 @@ impl App {
             Prepared::Append { folder, files } => Ok((folder, Some(files.publish()?))),
         }) {
             Ok((folder, Some(count))) => {
-                Self::select_installed_mod(platform.game_config.as_ref(), frontend, &folder);
+                Self::select_installed_mod(platform.game_config(), frontend, &folder);
                 Self::mod_import_notice(
                     &platform.window,
                     renderer,
@@ -1125,10 +1125,10 @@ impl App {
     ) {
         // Android: the folder gets the id a pinned shortcut finds it by.
         #[cfg(target_os = "android")]
-        if let Some(config) = platform.game_config.as_ref() {
+        if let Some(config) = platform.game_config() {
             let _ = crate::app::mods::ensure_mod_id(&config.paths.mods_dir().join(&folder));
         }
-        Self::select_installed_mod(platform.game_config.as_ref(), frontend, &folder);
+        Self::select_installed_mod(platform.game_config(), frontend, &folder);
         let selected = Self::mods_selected(&frontend.shell_controller);
         if play && frontend.mods.switch_to(selected).is_some() {
             Self::answer_mod_restart(

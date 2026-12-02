@@ -20,7 +20,7 @@ pub(crate) fn install_gameplay(
     if !matches!(
         match_state.session_mode(),
         SessionMode::Lan | SessionMode::Wol
-    ) || (platform.capture_client_size.is_some() && match_state.lan_service.is_none())
+    ) || (platform.capture.running() && match_state.lan_service.is_none())
     {
         return Ok(());
     }
@@ -49,7 +49,7 @@ pub(crate) fn install_gameplay(
     // rules too, so a launcher's relay match, which no lobby compared,
     // refuses games that would desync.
     let mut multiplayer = super::shell_network_setup::agreement::local(
-        platform.game_config.as_ref(),
+        platform.game_config(),
         &match_state.session,
         process_assets,
     )?;

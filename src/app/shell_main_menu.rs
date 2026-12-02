@@ -937,8 +937,7 @@ impl App {
             return None;
         }
         let settings_dir = platform
-            .game_config
-            .as_ref()
+            .game_config()
             .map(|config| config.paths.settings_dir().to_path_buf());
         if frontend.language_files.poll(settings_dir.as_deref()) {
             refresh_string_key_labels(frontend, match_state, process_assets);
@@ -1014,7 +1013,7 @@ impl App {
         // VERA's Output Device list reads the devices plugged in now.
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         read_audio_outputs(&mut dialog, options_profile.audio_output.clone());
-        let launch = platform.launch_window_size;
+        let launch = platform.launch_window.size();
         dialog.set_launch_window_size((launch.width, launch.height));
         dialog
     }
@@ -2268,7 +2267,7 @@ impl App {
                     _ => {
                         let step = Self::open_wol_welcome_page(
                             &mut state.frontend,
-                            state.platform.game_config.as_ref(),
+                            state.platform.game_config(),
                             &state.process_assets,
                             &state.renderer,
                             &mut state.persistence.options_profile,
@@ -2334,8 +2333,7 @@ impl App {
         profile.ra2_mode = ra2;
         let result = state
             .platform
-            .game_config
-            .as_ref()
+            .game_config()
             .ok_or_else(|| std::io::Error::other("no game configuration"))
             .and_then(|config| profile.commit_settings(config.paths.settings_dir()));
         if let Err(error) = result {

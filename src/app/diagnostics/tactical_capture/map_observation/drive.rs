@@ -74,8 +74,7 @@ impl TacticalCaptureSession {
             "configured input delay differs from observation profile"
         );
         platform
-            .game_config
-            .as_ref()
+            .game_config()
             .context("map observation requires config.toml")?;
         ensure!(
             renderer.upscale_pass.is_none(),

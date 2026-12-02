@@ -1249,7 +1249,7 @@ pub(super) fn verify_setup_agreement(state: &mut AppState) -> anyhow::Result<()>
         .and_then(|service| service.setup_agreement.clone())
         .ok_or_else(|| anyhow::anyhow!("LAN host agreement is not admitted"))?;
     let actual = match super::shell_network_setup::agreement::local(
-        state.platform.game_config.as_ref(),
+        state.platform.game_config(),
         &state.match_state.session,
         &mut state.process_assets,
     ) {
@@ -1392,7 +1392,7 @@ pub(crate) fn open(
 ) {
     // Every capture owns its service: scripted ones run without sockets, and
     // live ones install theirs before clicking Network (movies/lan/live.rs).
-    if platform.capture_client_size.is_some() {
+    if platform.capture.running() {
         return;
     }
     if online_retirement_pending(match_state) {
@@ -1427,7 +1427,7 @@ pub(crate) fn unavailable(
     platform: &crate::app::PlatformState,
     match_state: &crate::app::match_runtime::state::MatchState,
 ) -> bool {
-    match_state.lan_service.is_none() && platform.capture_client_size.is_none()
+    match_state.lan_service.is_none() && !platform.capture.running()
 }
 
 /// Why the LAN lobby cannot host or join: its ports are taken.
@@ -1646,7 +1646,7 @@ fn service_transport(
     now: u32,
 ) -> bool {
     if let Some(live) = match_state.live_network.as_mut() {
-        live.set_presentation_hidden(platform.window_hidden);
+        live.set_presentation_hidden(platform.focus.window_hidden());
         if let Some(service) = match_state.lan_service.as_mut() {
             LanService::flush_setup_queue(&mut service.pending_setup, &mut *live.global_mut());
         }
@@ -1847,7 +1847,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
             "LAN map packet outside a LAN visit"
         );
         return maps::receive(
-            state.platform.game_config.as_ref(),
+            state.platform.game_config(),
             &mut state.frontend,
             &mut state.match_state,
             incoming.source,

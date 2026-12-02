@@ -18,12 +18,8 @@ pub(crate) fn open(state: &mut AppState, outcome: HouseOutcomeKind) {
         App::return_to_main_menu(state);
         return;
     }
-    let captured = capture(
-        state.platform.game_config.as_ref(),
-        &state.match_state,
-        outcome,
-    )
-    .and_then(|result| state.match_state.session.open_campaign_result(result));
+    let captured = capture(state.platform.game_config(), &state.match_state, outcome)
+        .and_then(|result| state.match_state.session.open_campaign_result(result));
     if let Err(error) = captured {
         log::warn!("Cannot open campaign stage result: {error:#}");
         abort(state, Some("VERA:CampaignStageUnavailable"));
@@ -229,7 +225,7 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
     }
     if let Some(plan) = result.plan_to_prepare().cloned() {
         let result = campaign_room::prepare_stage(
-            state.platform.game_config.as_ref(),
+            state.platform.game_config(),
             &state.match_state.session,
             &state.process_assets,
             &plan.stage,
@@ -237,7 +233,7 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
         )
         .and_then(|room| {
             let start = campaign_room::prepare_current(
-                state.platform.game_config.as_ref(),
+                state.platform.game_config(),
                 &state.match_state.session,
                 &state.process_assets,
                 &room,

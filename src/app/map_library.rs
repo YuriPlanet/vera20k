@@ -279,7 +279,7 @@ pub(crate) fn append_online_records(
     frontend: &mut crate::app::frontend::state::FrontendState,
     process_assets: &crate::app::process_assets::ProcessAssets,
 ) {
-    let Some(config) = platform.game_config.as_ref() else {
+    let Some(config) = platform.game_config() else {
         return;
     };
     if frontend.map_library.maps.is_empty() {
@@ -519,8 +519,7 @@ fn save_favorites(
 
 fn favorites_path(platform: &crate::app::PlatformState) -> Option<std::path::PathBuf> {
     platform
-        .game_config
-        .as_ref()
+        .game_config()
         .map(|config| config.paths.settings_dir().join(FAVORITES_FILE))
 }
 
@@ -751,8 +750,7 @@ fn keep_map_and_list(
     bytes: &[u8],
 ) -> Result<(std::path::PathBuf, usize)> {
     let (ra2_dir, maps_dir) = platform
-        .game_config
-        .as_ref()
+        .game_config()
         .map(|config| {
             (
                 config.paths.ra2_dir.clone(),
@@ -900,8 +898,7 @@ fn list_kept_file(
 /// Reads the catalog in the background.
 fn start_catalog(platform: &crate::app::PlatformState) -> Option<Receiver<Result<Vec<OnlineMap>>>> {
     let cache = platform
-        .game_config
-        .as_ref()
+        .game_config()
         .map(|config| config.paths.settings_dir().to_path_buf())?;
     crate::app::worker::spawn(
         "vera-map-library",

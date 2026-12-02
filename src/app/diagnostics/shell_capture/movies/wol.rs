@@ -1222,7 +1222,7 @@ impl WolCapture {
 
     pub(super) fn receipt(
         &self,
-        game_config: &Option<GameConfig>,
+        game_config: Option<&GameConfig>,
         frontend: &FrontendState,
     ) -> Value {
         let visit = frontend.wol.as_ref();
@@ -1235,7 +1235,7 @@ impl WolCapture {
             "shell_route": format!("{:?}", frontend.shell_route),
             "mode": visit.and_then(|visit| visit.mode()).map(|mode| mode.native()),
             "authenticated": visit.is_some_and(|visit| visit.authenticated()),
-            "wolinfo": game_config.as_ref().and_then(|config| {
+            "wolinfo": game_config.and_then(|config| {
                 std::fs::read_to_string(config.paths.settings_dir().join(WOLINFO_INI)).ok()
             }),
             "login": visit.and_then(|visit| visit.login()).map(|login| {
@@ -1417,14 +1417,14 @@ fn options_button(state: &mut AppState, id: u16) -> Result<()> {
     Ok(())
 }
 
-fn settings_path(game_config: &Option<GameConfig>) -> Result<std::path::PathBuf> {
-    let config = game_config.as_ref().context("capture game config")?;
+fn settings_path(game_config: Option<&GameConfig>) -> Result<std::path::PathBuf> {
+    let config = game_config.context("capture game config")?;
     Ok(crate::app::persistence::profile_file::path(
         config.paths.settings_dir(),
     ))
 }
 
-fn read_settings(game_config: &Option<GameConfig>) -> Result<Option<Vec<u8>>> {
+fn read_settings(game_config: Option<&GameConfig>) -> Result<Option<Vec<u8>>> {
     let path = settings_path(game_config)?;
     match std::fs::read(&path) {
         Ok(bytes) => Ok(Some(bytes)),
@@ -1433,7 +1433,7 @@ fn read_settings(game_config: &Option<GameConfig>) -> Result<Option<Vec<u8>>> {
     }
 }
 
-fn restore_settings(game_config: &Option<GameConfig>, bytes: Option<Vec<u8>>) -> Result<()> {
+fn restore_settings(game_config: Option<&GameConfig>, bytes: Option<Vec<u8>>) -> Result<()> {
     let path = settings_path(game_config)?;
     match bytes {
         Some(bytes) => std::fs::write(&path, bytes),
@@ -1539,13 +1539,13 @@ fn player_row_rect(gpu: &GpuContext, wol: Option<&WolVisit>, name: &str) -> Resu
 
 /// Three IRC records; the preferred-server draw left record 1 selected.
 /// `wolinfoMD.ini` beside the isolated VERA.INI.
-fn info_file(game_config: &Option<GameConfig>) -> Result<WolInfoFile> {
-    let config = game_config.as_ref().context("capture game config")?;
+fn info_file(game_config: Option<&GameConfig>) -> Result<WolInfoFile> {
+    let config = game_config.context("capture game config")?;
     Ok(WolInfoFile::in_directory(config.paths.settings_dir()))
 }
 
 /// The target's persona file, only in the separately marked settings root.
-fn write_wolinfo(game_config: &Option<GameConfig>, target: WolTarget) -> Result<()> {
+fn write_wolinfo(game_config: Option<&GameConfig>, target: WolTarget) -> Result<()> {
     let root = super::lan::LanCapture::isolated_settings_root(game_config)?;
     std::fs::write(root.join(WOLINFO_INI), target.wolinfo()).context("write wolinfoMD.ini")
 }
@@ -1644,7 +1644,7 @@ fn row_combo(
 /// The joined game's host options again, naming a version of its map this
 /// guest cannot verify (another digest).
 fn unverified_host_options(
-    game_config: &Option<GameConfig>,
+    game_config: Option<&GameConfig>,
     scenario_catalog: &ScenarioCatalog,
     session: &MatchSession,
     process_assets: &ProcessAssets,
@@ -1652,7 +1652,7 @@ fn unverified_host_options(
     let launch = session.network_setup().context("C9 setup")?.clone();
     let file = launch.selected_map_file.clone().context("host map")?;
     let mut map_metadata = crate::app::shell_network_setup::local_map_metadata(
-        game_config.as_ref(),
+        game_config,
         scenario_catalog,
         process_assets,
         &file,

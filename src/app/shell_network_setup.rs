@@ -860,7 +860,7 @@ impl App {
         // later chain; LAN BC runs them here.
         if !dialog.wol()
             && let Err(error) = cooperative::host_opened(
-                state.platform.game_config.as_ref(),
+                state.platform.game_config(),
                 &mut state.frontend,
                 &mut state.match_state.session,
                 &state.process_assets,
@@ -1044,7 +1044,7 @@ fn install_setup(
             .and_then(|launch| launch.selected_map_file.clone())
         {
             let metadata = local_map_metadata(
-                platform.game_config.as_ref(),
+                platform.game_config(),
                 &frontend.scenario_catalog,
                 process_assets,
                 &file,
@@ -1068,7 +1068,7 @@ fn install_setup(
     frontend.multiplayer_setup = Some(setup_ui);
     let mut protocol = NetworkSetupProtocol::new(dialog, quick_match);
     if dialog.modern && !quick_match {
-        protocol.campaign_catalog = campaign_room::discover(platform.game_config.as_ref());
+        protocol.campaign_catalog = campaign_room::discover(platform.game_config());
     }
     // VERA's online room publishes its host's Watching from Create Game,
     // also when it comes back after a match; Quick Match's lobby decides.

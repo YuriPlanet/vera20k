@@ -20,10 +20,10 @@ use crate::ui::match_layout::{FILE_NAME, MatchLayoutFile};
 /// The player's file in the VERA20k folder, whatever capitals its name has;
 /// `None` in a capture run or without a settings folder.
 fn path(platform: &PlatformState) -> Option<std::path::PathBuf> {
-    if platform.capture_client_size.is_some() {
+    if platform.capture.running() {
         return None;
     }
-    let dir = platform.game_config.as_ref()?.paths.settings_dir();
+    let dir = platform.game_config()?.paths.settings_dir();
     Some(
         crate::util::case_insensitive_path::find(dir, FILE_NAME)
             .unwrap_or_else(|| dir.join(FILE_NAME.to_ascii_lowercase())),

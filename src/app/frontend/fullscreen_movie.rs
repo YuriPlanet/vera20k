@@ -109,9 +109,9 @@ impl MovieReturn {
     pub(crate) fn activity(&self, platform: &PlatformState, session: SessionMode) -> MovieActivity {
         match self {
             Self::StartupLogo | Self::StartupIntro | Self::MoviesAndCredits | Self::MovieList => {
-                platform.movie_activity(None)
+                platform.focus.movie_activity(None)
             }
-            _ => platform.movie_activity(Some(session)),
+            _ => platform.focus.movie_activity(Some(session)),
         }
     }
 }

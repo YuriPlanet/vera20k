@@ -1629,7 +1629,7 @@ impl App {
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
     ) {
-        let dir = Self::random_map_dir(platform.game_config.as_ref());
+        let dir = Self::random_map_dir(platform.game_config());
         let options = {
             accept_random_map_setup_owners(
                 &mut frontend.multiplayer_shell_runtime,
@@ -1711,7 +1711,7 @@ impl App {
         process_assets: &ProcessAssets,
         options: &crate::map::rmg::RmgOptions,
     ) -> anyhow::Result<()> {
-        let dir = Self::random_map_dir(platform.game_config.as_ref())
+        let dir = Self::random_map_dir(platform.game_config())
             .ok_or_else(|| anyhow::anyhow!("no game config; cannot locate VERA's Maps folder"))?;
         let ares = process_assets.reads_ares_way();
         crate::util::file_system::create_dir_all(&dir)?;
@@ -1761,7 +1761,7 @@ impl App {
                 return Ok(());
             }
             Self::commit_choose_map_use(
-                platform.game_config.as_ref(),
+                platform.game_config(),
                 frontend,
                 match_state,
                 process_assets,
@@ -1896,7 +1896,7 @@ impl App {
     /// OK and Cancel take are returned, in order.
     #[must_use]
     pub(super) fn handle_random_map_setup_mouse_up(
-        platform: &PlatformState,
+        platform: &mut PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
@@ -1936,7 +1936,7 @@ impl App {
         let description =
             process_assets.csf_label(RANDOM_MAP_DESCRIPTION_KEY, RANDOM_MAP_DESCRIPTION_FALLBACK);
         // VERA: where the Extras view keeps the player's own presets.
-        let preset_dir = Self::random_map_dir(platform.game_config.as_ref());
+        let preset_dir = Self::random_map_dir(platform.game_config());
         let Some(modal) = frontend
             .skirmish_shell_state
             .random_map_setup_modal
@@ -1981,7 +1981,9 @@ impl App {
                 let mut regenerate = false;
                 modal.extras_note = match modal.release_extras_row(row) {
                     Some(ExtrasOutcome::Tool(ExtrasAction::CopyCode)) => Some(
-                        if crate::app::os_clipboard::set_text(&modal.options.share_code(modal.ares))
+                        if platform
+                            .clipboard
+                            .copy_text(&modal.options.share_code(modal.ares))
                         {
                             ("VERA:RandomMapExtraCodeCopied", "Code copied")
                         } else {
@@ -1990,7 +1992,7 @@ impl App {
                     ),
                     Some(ExtrasOutcome::Tool(ExtrasAction::PasteCode)) => {
                         use crate::map::rmg::options::ShareVersion;
-                        Some(match crate::app::os_clipboard::text() {
+                        Some(match platform.clipboard.text() {
                             Some(text) => match modal.adopt_share_code(&text) {
                                 Some(made_by) => {
                                     regenerate = true;
@@ -2087,7 +2089,7 @@ impl App {
 
         if let Some(mode) = open_browser {
             Self::open_saved_seed_browser(
-                platform.game_config.as_ref(),
+                platform.game_config(),
                 renderer,
                 frontend,
                 process_assets,
@@ -2160,10 +2162,7 @@ impl App {
             leaves.push(ClientStep::Leave(
                 slide,
                 Box::new(|state: &mut AppState| {
-                    App::cancel_random_map_setup(
-                        state.platform.game_config.as_ref(),
-                        &mut state.frontend,
-                    )
+                    App::cancel_random_map_setup(state.platform.game_config(), &mut state.frontend)
                 }),
             ));
         }

@@ -122,7 +122,7 @@ pub(crate) fn render_lan_lobby(
     }
     let now = Instant::now();
     let layout = crate::app::shell_lan::layout(&renderer.gpu, frontend.wide_menus)
-        .with_touch_send(platform.touch_send);
+        .with_touch_send(platform.touch_send());
     let scale = layout.page.scale;
     let width = renderer.render_width(&frontend.screen);
     let height = renderer.render_height(&frontend.screen);

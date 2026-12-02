@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::app::input::entity_pick::PickSource;
-use crate::app::input::hotkeys::{self, HotkeyCommand, HotkeyResolution};
+use crate::app::input::hotkeys::{HotkeyCommand, HotkeyResolution};
 use crate::app::input::{commands, dispatch, keyboard};
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
@@ -3614,9 +3614,7 @@ fn force_fire_with_mouse(state: &mut AppState, gi: u64, target: u64) -> Result<(
     // The ordinary window handler and literal-key capture both enter this
     // physical-key owner; no direct modifier-view assignment belongs here.
     let modifier_edge = |state: &mut AppState, pressed| {
-        hotkeys::record_modifier_key(
-            &mut state.platform.held_modifier_keys,
-            &mut state.platform.live_modifiers,
+        state.platform.modifiers.record_key(
             &mut state.match_state.input.hotkey_modifiers,
             KeyCode::ControlLeft,
             pressed,

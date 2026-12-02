@@ -1497,7 +1497,7 @@ fn room_reopened(state: &mut AppState, joined: WolJoined) {
     if open_game_room(state, &listed, observe, resume)
         && let Some(campaign) = campaign
         && let Err(error) = setup::campaign_room::resume_after_wol_result(
-            state.platform.game_config.as_ref(),
+            state.platform.game_config(),
             &state.renderer,
             &mut state.frontend,
             &mut state.match_state,
@@ -1568,7 +1568,7 @@ fn open_game_room(
         // its two players.
         if let Some(resume) = resume.filter(|_| !observe)
             && let Err(error) = crate::app::shell_network_setup::resume_cooperative(
-                state.platform.game_config.as_ref(),
+                state.platform.game_config(),
                 &mut state.frontend,
                 &mut state.match_state.session,
                 &state.process_assets,
@@ -2327,7 +2327,7 @@ fn leave_finished(state: &mut AppState, left: bool) {
             close_wait(&mut state.frontend);
             send_create(
                 &mut state.frontend,
-                state.platform.game_config.as_ref(),
+                state.platform.game_config(),
                 &state.process_assets,
                 channel,
                 key,
@@ -2930,7 +2930,7 @@ fn popup_action(
             let ranked = ranked.unwrap_or(true);
             create_confirmed(
                 frontend,
-                platform.game_config.as_ref(),
+                platform.game_config(),
                 &match_state.session,
                 process_assets,
                 &renderer.gpu,

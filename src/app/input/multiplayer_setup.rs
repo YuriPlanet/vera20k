@@ -650,7 +650,7 @@ pub(crate) fn cursor_moved(state: &mut AppState) {
         // VERA's send key has no control id, so it answers its own hint here:
         // the emote button's, whose tile it borrows (`STT:EmoteButton`).
         let send_help = layout
-            .with_touch_send(state.platform.touch_send)
+            .with_touch_send(state.platform.touch_send())
             .chat_send(view.dialog)
             .is_some_and(|key| key.contains(x, y))
             .then(|| state.process_assets.csf_text("STT:EmoteButton"));
@@ -711,7 +711,7 @@ pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
     };
     let (x, y) = state.match_state.input.cursor_px();
     // The LAN send button submits the chat edit through its Enter handler.
-    let layout = layout.with_touch_send(state.platform.touch_send);
+    let layout = layout.with_touch_send(state.platform.touch_send());
     if pressed
         && layout
             .chat_send(view.dialog)

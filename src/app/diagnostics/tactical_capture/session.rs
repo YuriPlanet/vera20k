@@ -202,7 +202,7 @@ impl TacticalCaptureSession {
                     "generated capture requires the normal accepted RandMap.Sed record"
                 );
                 let path = crate::map::source::random_map_dir(
-                    &state.platform.game_config.as_ref().unwrap().paths.ra2_dir,
+                    &state.platform.game_config().unwrap().paths.ra2_dir,
                 )
                 .join(seed_name);
                 let bytes = std::fs::read(&path).context("read capture setup seed")?;
@@ -274,8 +274,7 @@ impl TacticalCaptureSession {
 
         let config = state
             .platform
-            .game_config
-            .as_ref()
+            .game_config()
             .context("tactical capture requires a loaded config.toml")?;
         ensure!(
             config.graphics.extra_animations == capture.extra_animations,

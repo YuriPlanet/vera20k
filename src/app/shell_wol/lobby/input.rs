@@ -124,7 +124,7 @@ fn apply(state: &mut AppState, effects: Vec<WolLobbyEffect>) {
             ),
             WolLobbyEffect::CardCountry(row) => super::player_card::country_picked(
                 &mut state.frontend,
-                state.platform.game_config.as_ref(),
+                state.platform.game_config(),
                 &mut state.persistence.options_profile,
                 row,
             ),
@@ -150,7 +150,7 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
         return;
     }
     // The edits take no vertical keys.
-    let shift = state.platform.live_modifiers.shift_key();
+    let shift = state.platform.modifiers.live().shift_key();
     let (key, text) = match crate::ui::shell::controller::gui_input(code, shift, text) {
         Some(InputEvent::Key(Key::Up | Key::Down | Key::PageUp | Key::PageDown)) | None => {
             (None, None)

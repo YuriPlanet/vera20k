@@ -196,7 +196,7 @@ impl App {
             return;
         }
         sim_tick::finish_threaded_frame(state);
-        state.platform.window_events_held = false;
+        state.platform.release_window_events();
         for (window, event) in std::mem::take(&mut self.held_window_events) {
             winit::application::ApplicationHandler::window_event(self, event_loop, window, event);
         }
@@ -923,7 +923,7 @@ impl App {
         match_state: &MatchState,
     ) -> Option<(u32, u32)> {
         if frontend.screen != GameScreen::InGame
-            || platform.window_hidden
+            || platform.focus.window_hidden()
             || crate::app::state::focus_freeze_active(platform, match_state)
             || match_state.paused()
             || frame_step.requested()
@@ -980,7 +980,7 @@ impl App {
         platform: &PlatformState,
         match_state: &MatchState,
     ) -> bool {
-        platform.window_hidden
+        platform.focus.window_hidden()
             && match_state.live_network.is_none()
             && crate::app::lan_service::has_online_relay_route(match_state)
     }
@@ -1117,7 +1117,7 @@ impl App {
     ) {
         let status_screen_drawn = std::mem::take(&mut frontend.status_screen_drawn);
         let arrow = !platform.owns_pointer()
-            || if platform.cursor_confined {
+            || if platform.pointer.confined() {
                 // Confined: the game owns the pointer through its
                 // software cursor, so keep the OS cursor hidden everywhere the game
                 // draws one of its own — that leaves a single (software) cursor and
@@ -1639,7 +1639,7 @@ impl App {
         match &state.frontend.screen {
             _ if page == Some(ModalPage::ShellError) => {
                 Self::render_shell_error(
-                    state.platform.game_config.as_ref(),
+                    state.platform.game_config(),
                     &state.renderer,
                     &mut state.frontend,
                     &state.match_state.input,
@@ -1732,7 +1732,7 @@ impl App {
                 }
                 if state.frontend.credits_roll.is_some() {
                     crate::app::frontend::movies_credits_render::render_credits_roll(
-                        state.platform.window_active,
+                        state.platform.focus.window_active(),
                         &state.renderer,
                         &mut state.frontend.credits_roll,
                         &mut encoder,
@@ -1912,7 +1912,7 @@ impl App {
                     Some(_) if state.frontend.shell_first_paint_slide.is_some() => {}
                     Some(shell) => presented_shell = shell,
                     None => Self::render_shell_error(
-                        state.platform.game_config.as_ref(),
+                        state.platform.game_config(),
                         &state.renderer,
                         &mut state.frontend,
                         &state.match_state.input,

@@ -109,8 +109,8 @@ pub(crate) fn focus_freeze_active(
     match_state: &crate::app::match_runtime::state::MatchState,
 ) -> bool {
     focus_freeze_from_flags(
-        platform.pause_on_focus_loss,
-        platform.window_active,
+        platform.focus.pauses_on_focus_loss(),
+        platform.focus.window_active(),
         Some(match_state.session_mode()),
     )
 }
@@ -214,8 +214,7 @@ pub(crate) fn ra2_dir<'a>(
     process_assets: &'a crate::app::process_assets::ProcessAssets,
 ) -> Option<&'a std::path::Path> {
     platform
-        .game_config
-        .as_ref()
+        .game_config()
         .map(|config| config.paths.ra2_dir.as_path())
         .or_else(|| process_assets.manager().map(|assets| assets.ra2_dir()))
 }
@@ -233,7 +232,7 @@ pub(crate) fn sidebar_frame(
     let zoom = renderer
         .match_zoom_pass(screen)
         .map_or(100, |pass| pass.geometry().percent);
-    let capture = platform.capture_choices();
+    let capture = platform.capture.choices();
     let (width, height) = renderer.render_size(screen);
     let frame = sidebar_frame_for(platform, persistence, spec, width, height).in_window(
         zoom,
@@ -278,7 +277,7 @@ pub(crate) fn sidebar_frame_for(
     if let Some(percent) = crate::app::mobile_hud::sidebar_percent(platform, width) {
         return crate::ui::sidebar::SidebarFrame::for_layout(width, height, percent, spec);
     }
-    let size = persistence.sidebar_size(platform.capture_choices());
+    let size = persistence.sidebar_size(platform.capture.choices());
     // The side's layout decides how wide the column is and where it and
     // the bar sit.
     crate::ui::sidebar::SidebarFrame::for_layout(width, height, size.percent(width, height), spec)

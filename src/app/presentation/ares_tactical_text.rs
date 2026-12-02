@@ -106,7 +106,7 @@ pub(crate) fn build_instances(
 ) -> (Vec<SpriteInstance>, Vec<SpriteInstance>) {
     if !crate::app::state::active_rules(frontend, match_state).is_some_and(RuleSet::ares)
         || frontend.screen != GameScreen::InGame
-        || (platform.capture_client_size.is_some() && platform.capture_presentation.map_picture)
+        || (platform.capture.running() && platform.capture.map_picture())
     {
         return (Vec::new(), Vec::new());
     }

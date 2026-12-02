@@ -1218,7 +1218,7 @@ pub(super) fn update_minimap(
     // VERA's HD radar draws at the sidebar's whole scale while it is on; a
     // fractional surface has none (a 1.5x radar has no whole pixel grid).
     let hd_scale = persistence
-        .hd_radar(platform.capture_choices())
+        .hd_radar(platform.capture.choices())
         .then(|| {
             crate::app::state::sidebar_frame(
                 platform,

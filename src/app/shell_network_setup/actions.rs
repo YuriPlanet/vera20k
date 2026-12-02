@@ -89,7 +89,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
     }
     let result = match action {
         SetupAction::Start => start::request_start(
-            state.platform.game_config.as_ref(),
+            state.platform.game_config(),
             &state.renderer,
             &mut state.frontend,
             &mut state.match_state,
@@ -183,7 +183,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             value,
         ),
         SetupAction::Select { control, value } => select(
-            state.platform.game_config.as_ref(),
+            state.platform.game_config(),
             &state.renderer,
             &mut state.frontend,
             &mut state.match_state,
@@ -949,7 +949,7 @@ pub(super) fn try_commit_start(state: &mut AppState, agreed_seed: u32) -> anyhow
         super::persist_setup_preferences(&mut state.frontend, &state.match_state);
     }
     let campaign = super::campaign_room::prepared_start(
-        state.platform.game_config.as_ref(),
+        state.platform.game_config(),
         &state.match_state.session,
         &state.process_assets,
     )?;

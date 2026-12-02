@@ -707,8 +707,7 @@ pub(crate) fn drop_modules(match_state: &mut MatchState) {
 fn storage_root(state: &AppState) -> PathBuf {
     state
         .platform
-        .game_config
-        .as_ref()
+        .game_config()
         .map(|config| config.paths.wasm_storage_dir())
         .unwrap_or_else(|| PathBuf::from("wasm-storage"))
 }

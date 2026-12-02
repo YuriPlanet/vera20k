@@ -45,7 +45,7 @@ pub(super) fn request_service(
                 Some(http::Credential::GeneratedGuest)
             } else {
                 sign_in_credential(
-                    settings_dir(state.platform.game_config.as_ref()),
+                    settings_dir(state.platform.game_config()),
                     service,
                     &nickname,
                     password,
@@ -80,7 +80,7 @@ pub(super) fn request_service(
                 .send(http::Request::Account { attempt, request });
         }
         WolServiceRequest::ForgetSignIn => {
-            forget_sign_in(settings_dir(state.platform.game_config.as_ref()), service)
+            forget_sign_in(settings_dir(state.platform.game_config()), service)
         }
         WolServiceRequest::ListChannels { kind, .. } => {
             let _ = service.requests.send(http::Request::Channels(kind));
@@ -617,7 +617,7 @@ pub(super) fn poll_start_preparation(
     ensure!(
         canonical_options(&options(
             &state.frontend,
-            state.platform.game_config.as_ref(),
+            state.platform.game_config(),
             &state.match_state,
             &state.process_assets
         )?)? == start.options,
@@ -625,7 +625,7 @@ pub(super) fn poll_start_preparation(
     );
     let mut payload = local_agreement(
         &state.frontend,
-        state.platform.game_config.as_ref(),
+        state.platform.game_config(),
         &state.match_state.session,
         &mut state.process_assets,
         service.revision,
@@ -652,7 +652,7 @@ pub(super) fn request_setup(
         | NetworkSetupRequest::PublishCooperativeCampaign(_) => {
             service.publish_room_options(options(
                 &state.frontend,
-                state.platform.game_config.as_ref(),
+                state.platform.game_config(),
                 &state.match_state,
                 &state.process_assets,
             )?);
@@ -738,7 +738,7 @@ pub(super) fn request_setup(
             }
             let mut payload = local_agreement(
                 &state.frontend,
-                state.platform.game_config.as_ref(),
+                state.platform.game_config(),
                 &state.match_state.session,
                 &mut state.process_assets,
                 service.revision,
@@ -750,7 +750,7 @@ pub(super) fn request_setup(
         NetworkSetupRequest::MapStatus(status) => {
             let mut payload = local_agreement(
                 &state.frontend,
-                state.platform.game_config.as_ref(),
+                state.platform.game_config(),
                 &state.match_state.session,
                 &mut state.process_assets,
                 service.revision,
@@ -769,7 +769,7 @@ pub(super) fn request_setup(
                 service.room.published_options = None;
                 let snapshot = canonical_options(&options(
                     &state.frontend,
-                    state.platform.game_config.as_ref(),
+                    state.platform.game_config(),
                     &state.match_state,
                     &state.process_assets,
                 )?)?;

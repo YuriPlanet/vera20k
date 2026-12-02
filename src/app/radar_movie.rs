@@ -98,7 +98,7 @@ fn activity(
     if presentation.in_game_menu.is_open() {
         MovieActivity::Paused
     } else {
-        platform.movie_activity(Some(session))
+        platform.focus.movie_activity(Some(session))
     }
 }
 

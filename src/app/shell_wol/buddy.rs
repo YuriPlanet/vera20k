@@ -759,7 +759,7 @@ pub(super) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
     let local = local_nickname(&state.frontend.wol_account);
     let names = state.frontend.wol_buddies.names().to_vec();
     let valid = |name: &str| super::buddies::valid_new_buddy(&names, name, &local);
-    let shift = state.platform.live_modifiers.shift_key();
+    let shift = state.platform.modifiers.live().shift_key();
     let event = crate::ui::shell::controller::gui_input(code, shift, text);
     let Some(event) = event.filter(|_| add_open(state.frontend.wol.as_ref())) else {
         return;

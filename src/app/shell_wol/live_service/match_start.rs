@@ -88,7 +88,7 @@ pub(super) fn begin_start(
     );
     let agreement = local_agreement(
         &state.frontend,
-        state.platform.game_config.as_ref(),
+        state.platform.game_config(),
         &state.match_state.session,
         &mut state.process_assets,
         service.revision,
@@ -310,7 +310,7 @@ pub(super) fn poll_watch(state: &mut AppState, service: &mut LiveService) -> Res
     let start = watching.start.take().expect("checked start");
     let match_id = watching.match_id.clone();
     let agreement = crate::app::shell_network_setup::agreement::local(
-        state.platform.game_config.as_ref(),
+        state.platform.game_config(),
         &state.match_state.session,
         &mut state.process_assets,
     )?;
@@ -517,7 +517,7 @@ pub(crate) fn begin_spawned_match(
         .collect();
     let host_name = users[0].0.clone();
     crate::app::shell_network_setup::install_external_setup(
-        state.platform.game_config.as_ref(),
+        state.platform.game_config(),
         &mut state.frontend,
         &mut state.match_state,
         &state.process_assets,

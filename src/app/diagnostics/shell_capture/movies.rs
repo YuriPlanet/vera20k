@@ -685,17 +685,17 @@ impl MoviesCapture {
                 // Play_Movie5BED40 accepts only the ordinary bare Escape release.
                 // Present one actual frame before taking that handler.
                 ensure!(
-                    state.platform.live_modifiers.is_empty(),
+                    state.platform.modifiers.live().is_empty(),
                     "movie skip requires bare Escape"
                 );
                 App::fullscreen_movie_key(
-                    state.platform.live_modifiers,
+                    state.platform.modifiers.live(),
                     &mut state.frontend.fullscreen_movie,
                     winit::keyboard::KeyCode::Escape,
                     true,
                 );
                 App::fullscreen_movie_key(
-                    state.platform.live_modifiers,
+                    state.platform.modifiers.live(),
                     &mut state.frontend.fullscreen_movie,
                     winit::keyboard::KeyCode::Escape,
                     false,
@@ -789,7 +789,7 @@ impl MoviesCapture {
                 )
                 .scaled_as_reference();
                 let window_cursor = self.target.captures_client_catalog(&state.process_assets)
-                    && state.platform.os_cursor_visible == Some(true);
+                    && state.platform.pointer.os_cursor_visible() == Some(true);
                 if main_menu_capture_ready(snapshot, false, window_cursor)? {
                     let exit_phase = match self.target {
                         MoviesTarget::ExitConfirm => Some(Phase::Exit),
@@ -2297,7 +2297,7 @@ impl MoviesCapture {
         if self.target.captures_client_catalog(process_assets) {
             // A window-system arrow is outside the texture readback. The game
             // can also hide its pointer in a mission's opening sequence.
-            let policy = if platform.os_cursor_visible == Some(true) {
+            let policy = if platform.pointer.os_cursor_visible() == Some(true) {
                 "system-cursor-outside-readback"
             } else if crate::app::state::use_software_cursor(
                 platform,
@@ -2513,7 +2513,7 @@ impl MoviesCapture {
             manifest["lan"] = lan.receipt(frontend, match_state)?;
         }
         if let Some(wol) = self.wol.as_ref() {
-            manifest["wol"] = wol.receipt(&platform.game_config, frontend);
+            manifest["wol"] = wol.receipt(platform.game_config(), frontend);
         }
         Ok(manifest)
     }

@@ -843,7 +843,7 @@ impl App {
         process_assets: &mut ProcessAssets,
         current_record_index: Option<usize>,
     ) -> Option<usize> {
-        let Some(config) = platform.game_config.as_ref() else {
+        let Some(config) = platform.game_config() else {
             return current_record_index;
         };
         let ra2_dir = config.paths.ra2_dir.clone();
@@ -1079,7 +1079,7 @@ impl App {
         );
         sounds.extend(input.cues.into_iter().map(UiSound::from));
         if input.rebuilt {
-            Self::refresh_saved_random_maps(platform.game_config.as_ref(), renderer, frontend);
+            Self::refresh_saved_random_maps(platform.game_config(), renderer, frontend);
             Self::list_cooperative_campaigns(
                 renderer,
                 frontend,
@@ -1182,12 +1182,12 @@ impl App {
                 let file = seed.file_name.clone();
                 Box::new(move |state: &mut AppState| {
                     Self::commit_choose_map_random_map(
-                        state.platform.game_config.as_ref(),
+                        state.platform.game_config(),
                         &mut state.frontend,
                         &state.process_assets,
                     );
                     Self::load_random_map_seed(
-                        state.platform.game_config.as_ref(),
+                        state.platform.game_config(),
                         &mut state.frontend,
                         &mut state.match_state,
                         &mut state.process_assets,
@@ -1217,7 +1217,7 @@ impl App {
             }
             ChooseMapModalButton::CreateRandomMap0x583 => Box::new(|state: &mut AppState| {
                 Self::commit_choose_map_random_map(
-                    state.platform.game_config.as_ref(),
+                    state.platform.game_config(),
                     &mut state.frontend,
                     &state.process_assets,
                 )
@@ -1578,7 +1578,7 @@ impl App {
                     .and_then(|modal| modal.use_selection.take())
                 {
                     App::commit_choose_map_use(
-                        state.platform.game_config.as_ref(),
+                        state.platform.game_config(),
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
@@ -1764,7 +1764,7 @@ impl App {
         code: KeyCode,
         text: Option<&str>,
     ) -> bool {
-        let shift = platform.live_modifiers.shift_key();
+        let shift = platform.modifiers.live().shift_key();
         let event = crate::ui::shell::controller::gui_input(Some(code), shift, text);
         let font = bit_font;
         let focused = crate::ui::skirmish_shell::page::key(
@@ -1964,7 +1964,7 @@ impl App {
                 Some(down) => {
                     let mut sounds = UiSounds::default();
                     _ = Self::saved_seed_browser_pointer(
-                        state.platform.game_config.as_ref(),
+                        state.platform.game_config(),
                         &state.renderer,
                         &mut state.frontend,
                         &mut state.match_state,
@@ -1983,7 +1983,7 @@ impl App {
                 None => {
                     let mut sounds = UiSounds::default();
                     Self::update_saved_seed_browser_scroll(
-                        state.platform.game_config.as_ref(),
+                        state.platform.game_config(),
                         &state.renderer,
                         &mut state.frontend,
                         &mut state.match_state,
@@ -2080,7 +2080,7 @@ impl App {
                 Some(false) => {
                     let mut sounds = UiSounds::default();
                     let steps = Self::handle_random_map_setup_mouse_up(
-                        &state.platform,
+                        &mut state.platform,
                         &state.renderer,
                         &mut state.frontend,
                         &mut state.match_state,

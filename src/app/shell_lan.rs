@@ -1385,7 +1385,7 @@ pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
     // VERA's send key: a platform without Enter sends from the chat box.
     if pressed
         && layout(&state.renderer.gpu, state.frontend.wide_menus)
-            .with_touch_send(state.platform.touch_send)
+            .with_touch_send(state.platform.touch_send())
             .chat_send()
             .is_some_and(|rect| rect.contains(x, y))
     {

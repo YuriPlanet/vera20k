@@ -65,7 +65,7 @@ pub(crate) fn render_multiplayer_setup(
         match_state,
         &view,
     )
-    .with_touch_send(platform.touch_send);
+    .with_touch_send(platform.touch_send());
     let scale = layout.page.scale;
     let (width, height) = (
         renderer.render_width(&frontend.screen),

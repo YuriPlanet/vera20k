@@ -606,13 +606,13 @@ impl RestartCapture {
                 }
             }
             App::fullscreen_movie_key(
-                state.platform.live_modifiers,
+                state.platform.modifiers.live(),
                 &mut state.frontend.fullscreen_movie,
                 winit::keyboard::KeyCode::Escape,
                 true,
             );
             App::fullscreen_movie_key(
-                state.platform.live_modifiers,
+                state.platform.modifiers.live(),
                 &mut state.frontend.fullscreen_movie,
                 winit::keyboard::KeyCode::Escape,
                 false,
@@ -969,8 +969,15 @@ impl RestartCapture {
                                 "release/unrelated key answered the replay box"
                             );
                         }
-                        let modifiers = state.platform.live_modifiers;
-                        state.platform.live_modifiers = winit::keyboard::ModifiersState::ALT;
+                        // Hold Alt through the modifier-key owner, as a player's
+                        // key edge does; `paused` leaves gameplay's admission
+                        // snapshot as it was.
+                        state.platform.modifiers.record_key(
+                            &mut state.match_state.input.hotkey_modifiers,
+                            winit::keyboard::KeyCode::AltLeft,
+                            true,
+                            true,
+                        );
                         for modified in [
                             winit::keyboard::KeyCode::Enter,
                             winit::keyboard::KeyCode::NumpadEnter,
@@ -985,7 +992,12 @@ impl RestartCapture {
                                 );
                             }
                         }
-                        state.platform.live_modifiers = modifiers;
+                        state.platform.modifiers.record_key(
+                            &mut state.match_state.input.hotkey_modifiers,
+                            winit::keyboard::KeyCode::AltLeft,
+                            false,
+                            true,
+                        );
                         ensure!(App::handle_main_menu_dialog_key(state, key, true, repeat));
                         ensure!(
                             state.frontend.shell_message_box.is_none(),

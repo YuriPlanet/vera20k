@@ -1276,7 +1276,7 @@ impl LiveLanCapture {
             })
             .context("retail network map with enough starts")?;
         setup::commit_map_selection(
-            state.platform.game_config.as_ref(),
+            state.platform.game_config(),
             &mut state.frontend,
             &mut state.match_state,
             &state.process_assets,
