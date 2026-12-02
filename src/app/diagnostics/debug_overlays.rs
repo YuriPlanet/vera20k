@@ -1,12 +1,12 @@
 //! Debug visualization overlays — pathgrid walkability, land rows, etc.
 //!
 //! Each overlay builds `Vec<SpriteInstance>` quads drawn with the white texture
-//! at low opacity using tint colors. Toggled via hotkeys (F9 = pathgrid).
+//! at low opacity using tint colors. Toggled via hotkeys (F9 = pathgrid); the
+//! switches are [`DebugOverlays`].
 //!
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
-use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::presentation::instances::in_view;
@@ -47,16 +47,110 @@ fn cost_to_tint(cost: u8) -> [f32; 3] {
     }
 }
 
+/// A renderer-native diagnostic overlay that the Ctrl+Shift dev chord or the
+/// dashboard's debug tools switch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DebugOverlay {
+    /// PathGrid walkability as the terrain-cost wash, with the selected
+    /// movers' paths (P / F9).
+    TerrainCosts,
+    /// Terrain (blue) and overlay (yellow) cell outlines (L).
+    CellGrid,
+    /// Elevation, brighter = higher, bridge decks in blue (K).
+    Heightmap,
+    /// The selected units' remaining route as a numbered line, so the shape
+    /// and the step order both read at a glance (O). Independent of the
+    /// terrain-cost wash: the two answer different questions, and the route is
+    /// useful with the cost grid off.
+    FootPath,
+}
+
+/// Which debug overlays draw, and the SpeedType the terrain-cost wash reads.
+#[derive(Default)]
+pub(crate) struct DebugOverlays {
+    terrain_costs: bool,
+    cell_grid: bool,
+    heightmap: bool,
+    foot_path: bool,
+    /// The SpeedType cycled to with `[` / `]`; `None` derives it from the
+    /// selected unit.
+    terrain_cost_speed_type: Option<SpeedType>,
+}
+
+impl DebugOverlays {
+    /// Whether `overlay` draws.
+    pub(crate) fn shows(&self, overlay: DebugOverlay) -> bool {
+        match overlay {
+            DebugOverlay::TerrainCosts => self.terrain_costs,
+            DebugOverlay::CellGrid => self.cell_grid,
+            DebugOverlay::Heightmap => self.heightmap,
+            DebugOverlay::FootPath => self.foot_path,
+        }
+    }
+
+    /// Flip `overlay` and say whether it now draws; the others keep theirs.
+    /// Turning the terrain-cost wash off forgets its cycled SpeedType, so
+    /// reopening it defaults back to "auto from selected unit".
+    #[cfg(feature = "dev-overlays")]
+    pub(crate) fn toggle(&mut self, overlay: DebugOverlay) -> bool {
+        let switch = match overlay {
+            DebugOverlay::TerrainCosts => &mut self.terrain_costs,
+            DebugOverlay::CellGrid => &mut self.cell_grid,
+            DebugOverlay::Heightmap => &mut self.heightmap,
+            DebugOverlay::FootPath => &mut self.foot_path,
+        };
+        *switch = !*switch;
+        let shown = *switch;
+        if overlay == DebugOverlay::TerrainCosts && !shown {
+            self.terrain_cost_speed_type = None;
+        }
+        shown
+    }
+
+    /// The SpeedType the terrain-cost wash shows: the one cycled to, else the
+    /// selected unit's, which `selected` reads only when needed.
+    pub(crate) fn terrain_cost_speed_type(
+        &self,
+        selected: impl FnOnce() -> SpeedType,
+    ) -> SpeedType {
+        self.terrain_cost_speed_type.unwrap_or_else(selected)
+    }
+
+    /// Step the terrain-cost wash's SpeedType forward or back from the one it
+    /// shows and keep it until the wash turns off. Nothing while it is off.
+    #[cfg(feature = "dev-overlays")]
+    pub(crate) fn cycle_terrain_cost_speed_type(
+        &mut self,
+        forward: bool,
+        selected: impl FnOnce() -> SpeedType,
+    ) -> Option<SpeedType> {
+        if !self.terrain_costs {
+            return None;
+        }
+        let current = self.terrain_cost_speed_type(selected);
+        let next = if forward {
+            current.cycle_next()
+        } else {
+            current.cycle_prev()
+        };
+        self.terrain_cost_speed_type = Some(next);
+        Some(next)
+    }
+}
+
 /// Resolve which SpeedType the terrain cost overlay should display.
 ///
 /// Priority: manual override → first selected entity's locomotor → Track default.
 pub(crate) fn resolve_debug_speed_type(
-    diag: &DiagnosticsState,
+    overlays: &DebugOverlays,
     sim_runtime: &SimHost,
 ) -> SpeedType {
-    if let Some(st) = diag.debug_terrain_cost_speed_type {
-        return st;
-    }
+    overlays.terrain_cost_speed_type(|| selected_speed_type(sim_runtime))
+}
+
+/// The first selected entity's locomotor SpeedType, or Track: what the terrain
+/// cost overlay shows until a SpeedType is cycled to.
+pub(crate) fn selected_speed_type(sim_runtime: &SimHost) -> SpeedType {
     sim_runtime
         .home_runtime()
         .map(|rt| &rt.simulation)
@@ -87,7 +181,7 @@ pub(crate) fn land_row(cell: &ResolvedTerrainCell, speed_type: SpeedType) -> u8 
 /// The row is the ground's, so a bridge cell is drawn at ground height: a
 /// mover on the deck does not read it.
 pub(crate) fn build_terrain_cost_overlay_instances(
-    diag: &DiagnosticsState,
+    overlays: &DebugOverlays,
     match_state: &MatchState,
     sw: f32,
     sh: f32,
@@ -100,7 +194,7 @@ pub(crate) fn build_terrain_cost_overlay_instances(
         log::warn!("Terrain cost overlay: no simulation");
         return Vec::new();
     };
-    let speed_type = resolve_debug_speed_type(diag, &match_state.sim_runtime);
+    let speed_type = resolve_debug_speed_type(overlays, &match_state.sim_runtime);
     let Some(terrain) = sim.resolved_terrain() else {
         log::warn!("Terrain cost overlay: no resolved terrain");
         return Vec::new();
@@ -906,5 +1000,37 @@ mod tests {
             ((9, 9), 1, [10.0, 10.0]),
         ]);
         assert_eq!(a, b);
+    }
+
+    #[cfg(feature = "dev-overlays")]
+    #[test]
+    fn closing_the_cost_wash_forgets_its_speed_type_and_leaves_the_other_overlays() {
+        let mut overlays = DebugOverlays::default();
+        assert_eq!(
+            overlays.cycle_terrain_cost_speed_type(true, || SpeedType::Track),
+            None,
+            "nothing to cycle while the wash is off"
+        );
+        assert!(overlays.toggle(DebugOverlay::CellGrid));
+        assert!(overlays.toggle(DebugOverlay::TerrainCosts));
+        assert_eq!(
+            overlays.cycle_terrain_cost_speed_type(true, || SpeedType::Track),
+            Some(SpeedType::Wheel)
+        );
+        assert_eq!(
+            overlays.terrain_cost_speed_type(|| SpeedType::Foot),
+            SpeedType::Wheel,
+            "the cycled type outranks the selection"
+        );
+        assert!(!overlays.toggle(DebugOverlay::TerrainCosts));
+        assert!(overlays.shows(DebugOverlay::CellGrid));
+        assert!(!overlays.shows(DebugOverlay::Heightmap));
+        assert!(!overlays.shows(DebugOverlay::FootPath));
+        assert!(overlays.toggle(DebugOverlay::TerrainCosts));
+        assert_eq!(
+            overlays.terrain_cost_speed_type(|| SpeedType::Foot),
+            SpeedType::Foot,
+            "a reopened wash follows the selection again"
+        );
     }
 }

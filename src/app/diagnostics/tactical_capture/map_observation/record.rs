@@ -674,9 +674,9 @@ impl TacticalCaptureSession {
         let ready = sidebar_drawn
             && !match_state.paused()
             && !frontend.main_menu_dialog_open()
-            && !diag.debug_show_pathgrid
-            && !diag.debug_show_cell_grid
-            && !diag.debug_show_heightmap
+            && !diag.overlays.shows(DebugOverlay::TerrainCosts)
+            && !diag.overlays.shows(DebugOverlay::CellGrid)
+            && !diag.overlays.shows(DebugOverlay::Heightmap)
             && self.focus_violations == 0
             && self.input_violations == 0;
         let static_default_cursor = crate::app::presentation::ui_overlays::static_default_cursor(

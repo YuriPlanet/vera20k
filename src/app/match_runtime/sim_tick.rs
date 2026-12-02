@@ -1390,8 +1390,8 @@ fn advance_in_game_runtime_mode(
             &state.persistence,
         );
     }
-    let frame_stepping = matches!(mode, RuntimeAdvanceMode::WallClock { .. })
-        && state.diag.debug_frame_step_requested;
+    let frame_stepping =
+        matches!(mode, RuntimeAdvanceMode::WallClock { .. }) && state.diag.frame_step.requested();
     let resume_wait = state
         .match_state
         .sim_runtime
@@ -1415,7 +1415,7 @@ fn advance_in_game_runtime_mode(
                     let frame = runtime.simulation.session().binary_frame();
                     let inputs = online_pacing_inputs(
                         &state.platform,
-                        &state.diag,
+                        &state.diag.frame_step,
                         &state.match_state,
                         frame,
                         now_ms,
@@ -1540,7 +1540,7 @@ fn advance_in_game_runtime_mode(
         decision.camera_scroll = decision.scroll_input;
     }
     if frame_stepping {
-        state.diag.debug_frame_step_requested = false;
+        state.diag.frame_step.consume();
         if let RuntimeAdvanceMode::WallClock { now_ms } = mode {
             state.platform.frame_pacer.reanchor(now_ms);
         }
@@ -1615,7 +1615,7 @@ fn advance_in_game_runtime_mode(
                     live.committed_frontier(),
                     online_pacing_inputs(
                         &state.platform,
-                        &state.diag,
+                        &state.diag.frame_step,
                         &state.match_state,
                         next_frame,
                         wall_ms,
@@ -2173,7 +2173,7 @@ pub(crate) fn local_pacing_inputs(match_state: &MatchState) -> (u8, Option<u16>)
 /// this; each keeps its own policy for a terminal network error.
 pub(crate) fn online_pacing_inputs(
     platform: &crate::app::PlatformState,
-    diag: &crate::app::diagnostics::state::DiagnosticsState,
+    frame_step: &crate::app::diagnostics::state::DebugFrameStep,
     match_state: &MatchState,
     frame: u32,
     now_ms: u64,
@@ -2184,7 +2184,7 @@ pub(crate) fn online_pacing_inputs(
         || crate::app::state::focus_freeze_active(platform, match_state)
         || session.scenario_paused()
         || match_state.match_diagnostics.is_replay_playback()
-        || diag.debug_frame_step_requested
+        || frame_step.requested()
     {
         return None;
     }
@@ -3078,19 +3078,7 @@ fn finish_simulation_frame(
                 // at present time, when the runtime may be lent to the SIM
                 // thread and `home_runtime()` is None.
                 #[cfg(feature = "perf")]
-                {
-                    use crate::app::diagnostics::perf_recorder::PerfTickSnapshot;
-                    let sim = rt.simulation.frame_profile().last_frame();
-                    let path = rt.simulation.path_batch_stats();
-                    state.diag.perf_last_tick = Some(PerfTickSnapshot {
-                        tick: rt.simulation.session().tick(),
-                        binary_frame: rt.simulation.session().binary_frame(),
-                        objects: rt.simulation.entities().len(),
-                        houses: rt.simulation.houses().len(),
-                        sim,
-                        path,
-                    });
-                }
+                state.diag.perf_recorder.note_committed_tick(&rt.simulation);
                 state.match_state.network_quality.record_tick(tick_ms);
                 // The relay's pace reports carry the simulation's own cost.
                 if let Some(live) = state.match_state.live_network.as_mut() {
@@ -3122,13 +3110,9 @@ fn finish_simulation_frame(
                             .rate(crate::util::time::Instant::now());
                         let mut point = rt.simulation.report_point();
                         point.timing = Some(timing);
-                        point.render = state.diag.render_timing.report();
-                        if let Some(report) = point.render {
-                            state.diag.render_report_cache = Some(report);
-                        }
+                        point.render = state.diag.telemetry_publisher.close_report_window();
                         state.match_state.report_history.push(point);
                         rt.simulation.reset_frame_profile();
-                        state.diag.render_timing = Default::default();
                     }
                 }
             }
@@ -3190,15 +3174,8 @@ fn finish_simulation_frame(
             // Parity capture, if requested. The sim has already finalized all
             // authoritative animation and particle work, so this observes the
             // exact state covered by the returned frame hash.
-            if tick_result.frame_committed
-                && let Some(sink) = state.diag.parity_digest_sink.as_mut()
-            {
-                let digest = sim.parity_digest();
-                if let Err(error) = sink.write(&digest) {
-                    // A failing diagnostic must never take the game down with it.
-                    log::error!("parity digest write failed, disabling capture: {error}");
-                    state.diag.parity_digest_sink = None;
-                }
+            if tick_result.frame_committed {
+                state.diag.capture_parity_digest(|| sim.parity_digest());
             }
             census_tick = tick_result.frame_committed.then_some(tick_result.tick);
             drained_lifecycle_outputs = frame_lifecycle_outputs;

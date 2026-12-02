@@ -4,9 +4,13 @@
 #[cfg(feature = "dev-overlays")]
 use crate::app::AppState;
 #[cfg(feature = "dev-overlays")]
-use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::diagnostics::debug_overlays::{DebugOverlay, DebugOverlays};
+#[cfg(feature = "dev-overlays")]
+use crate::app::diagnostics::state::DebugFrameStep;
 #[cfg(feature = "dev-overlays")]
 use crate::app::match_runtime::frame_pacer::LocalFramePacer;
+#[cfg(feature = "dev-overlays")]
+use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::match_runtime::state::MatchState;
 #[cfg(feature = "dev-overlays")]
 use crate::app::types::OrderMode;
@@ -109,96 +113,45 @@ pub(crate) fn report_black_cell_causes(match_state: &MatchState) {
     }
 }
 
-/// Toggle the PathGrid / terrain-cost debug overlay.
-///
-/// Beyond flipping `diag.debug_show_pathgrid`, this resets the per-overlay
-/// SpeedType override to None when the overlay turns off, so reopening
-/// the overlay defaults back to "auto from selected unit".
+/// Toggle one dev-chord overlay and log its new state.
 #[cfg(feature = "dev-overlays")]
-pub(crate) fn toggle_pathgrid_overlay(diag: &mut DiagnosticsState) {
-    diag.debug_show_pathgrid = !diag.debug_show_pathgrid;
-    if !diag.debug_show_pathgrid {
-        diag.debug_terrain_cost_speed_type = None;
-    }
-    log::info!(
-        "Debug terrain cost overlay: {}",
-        if diag.debug_show_pathgrid {
-            "ON"
-        } else {
-            "OFF"
-        }
-    );
-}
-
-/// Toggle the foot-path step overlay (Ctrl+Shift+O).
-///
-/// Independent of `toggle_pathgrid_overlay`: the terrain-cost wash and the
-/// numbered route answer different questions, and the route is useful with the
-/// cost grid off.
-#[cfg(feature = "dev-overlays")]
-pub(crate) fn toggle_foot_path_overlay(diag: &mut DiagnosticsState) {
-    diag.debug_show_foot_path = !diag.debug_show_foot_path;
-    log::info!(
-        "Debug foot-path step overlay: {}",
-        if diag.debug_show_foot_path {
-            "ON (blue=route, magenta=next step, yellow=arrival)"
-        } else {
-            "OFF"
-        }
-    );
-}
-
-#[cfg(feature = "dev-overlays")]
-pub(crate) fn toggle_cell_grid_overlay(diag: &mut DiagnosticsState) {
-    diag.debug_show_cell_grid = !diag.debug_show_cell_grid;
-    log::info!(
-        "Debug cell grid overlay: {}",
-        if diag.debug_show_cell_grid {
-            "ON (blue=terrain, yellow=overlay)"
-        } else {
-            "OFF"
-        }
-    );
-}
-
-#[cfg(feature = "dev-overlays")]
-pub(crate) fn toggle_heightmap_overlay(diag: &mut DiagnosticsState) {
-    diag.debug_show_heightmap = !diag.debug_show_heightmap;
-    log::info!(
-        "Debug height map overlay: {}",
-        if diag.debug_show_heightmap {
-            "ON (brighter = higher elevation, blue = bridge deck)"
-        } else {
-            "OFF"
-        }
-    );
+pub(crate) fn toggle_debug_overlay(overlays: &mut DebugOverlays, overlay: DebugOverlay) {
+    let shown = overlays.toggle(overlay);
+    let (name, on) = match overlay {
+        DebugOverlay::TerrainCosts => ("Debug terrain cost overlay", "ON"),
+        DebugOverlay::FootPath => (
+            "Debug foot-path step overlay",
+            "ON (blue=route, magenta=next step, yellow=arrival)",
+        ),
+        DebugOverlay::CellGrid => (
+            "Debug cell grid overlay",
+            "ON (blue=terrain, yellow=overlay)",
+        ),
+        DebugOverlay::Heightmap => (
+            "Debug height map overlay",
+            "ON (brighter = higher elevation, blue = bridge deck)",
+        ),
+    };
+    log::info!("{name}: {}", if shown { on } else { "OFF" });
 }
 
 #[cfg(feature = "dev-overlays")]
 pub(crate) fn cycle_terrain_cost_speed_type(
-    diag: &mut DiagnosticsState,
-    match_state: &MatchState,
+    overlays: &mut DebugOverlays,
+    sim_runtime: &SimHost,
     forward: bool,
 ) {
-    if diag.debug_show_pathgrid {
-        let current = crate::app::diagnostics::debug_overlays::resolve_debug_speed_type(
-            diag,
-            &match_state.sim_runtime,
-        );
-        let next = if forward {
-            current.cycle_next()
-        } else {
-            current.cycle_prev()
-        };
-        diag.debug_terrain_cost_speed_type = Some(next);
+    if let Some(next) = overlays.cycle_terrain_cost_speed_type(forward, || {
+        crate::app::diagnostics::debug_overlays::selected_speed_type(sim_runtime)
+    }) {
         log::info!("Terrain cost overlay: {}", next.name());
     }
 }
 
 #[cfg(feature = "dev-overlays")]
-pub(crate) fn request_debug_frame_step(diag: &mut DiagnosticsState, match_state: &MatchState) {
+pub(crate) fn request_debug_frame_step(frame_step: &mut DebugFrameStep, match_state: &MatchState) {
     if match_state.paused() {
-        diag.debug_frame_step_requested = true;
+        frame_step.request();
     }
 }
 
@@ -263,22 +216,30 @@ pub(super) fn handle_dev_hotkey_pressed(state: &mut AppState, code: winit::keybo
             state.match_state.input.queued_order_mode = OrderMode::Move;
         }
         KeyCode::KeyL => {
-            toggle_cell_grid_overlay(&mut state.diag);
+            toggle_debug_overlay(&mut state.diag.overlays, DebugOverlay::CellGrid);
         }
         KeyCode::KeyK => {
-            toggle_heightmap_overlay(&mut state.diag);
+            toggle_debug_overlay(&mut state.diag.overlays, DebugOverlay::Heightmap);
         }
         KeyCode::F9 | KeyCode::KeyP => {
-            toggle_pathgrid_overlay(&mut state.diag);
+            toggle_debug_overlay(&mut state.diag.overlays, DebugOverlay::TerrainCosts);
         }
         KeyCode::KeyO => {
-            toggle_foot_path_overlay(&mut state.diag);
+            toggle_debug_overlay(&mut state.diag.overlays, DebugOverlay::FootPath);
         }
         KeyCode::BracketRight => {
-            cycle_terrain_cost_speed_type(&mut state.diag, &state.match_state, true);
+            cycle_terrain_cost_speed_type(
+                &mut state.diag.overlays,
+                &state.match_state.sim_runtime,
+                true,
+            );
         }
         KeyCode::BracketLeft => {
-            cycle_terrain_cost_speed_type(&mut state.diag, &state.match_state, false);
+            cycle_terrain_cost_speed_type(
+                &mut state.diag.overlays,
+                &state.match_state.sim_runtime,
+                false,
+            );
         }
         KeyCode::F10 | KeyCode::KeyV => {
             #[cfg(feature = "debug-tools")]
@@ -308,7 +269,7 @@ pub(super) fn handle_dev_hotkey_pressed(state: &mut AppState, code: winit::keybo
             toggle_debug_pause(&mut state.platform.frame_pacer, &mut state.match_state);
         }
         KeyCode::Period if state.match_state.paused() => {
-            request_debug_frame_step(&mut state.diag, &state.match_state);
+            request_debug_frame_step(&mut state.diag.frame_step, &state.match_state);
         }
         KeyCode::Equal | KeyCode::NumpadAdd | KeyCode::Minus | KeyCode::NumpadSubtract
             if crate::app::match_runtime::sim_tick::debug_speed_allowed(&state.match_state) =>

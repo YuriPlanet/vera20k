@@ -566,7 +566,7 @@ pub(crate) fn render_game(
 
     // Phase 2: Build debug overlay instances (pathgrid, cell grid, heightmap).
     let debug = build_instances::build_debug_instances(
-        &state.diag,
+        &state.diag.overlays,
         &state.match_state,
         &state.renderer.bit_font,
         vsw,
