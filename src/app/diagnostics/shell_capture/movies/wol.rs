@@ -41,9 +41,11 @@ mod test_service;
 pub enum WolTarget {
     /// `0x10F` settled after a controlled server list, empty fields.
     LoginSteady,
-    /// VERA Online's initial guest/account chooser; nothing is sent.
+    /// VERA Online's sign-in page as Internet opens it; nothing is sent.
     ModernLoginPage,
+    /// That page's Back, sliding out to the main menu; nothing is sent.
     ModernLoginBack,
+    /// Escape on that page, as Back; nothing is sent.
     ModernLoginEscape,
     /// A message box over the online backdrop; nothing is sent.
     ModernMessage,

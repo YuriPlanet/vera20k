@@ -1,13 +1,12 @@
 //! `0x10F`'s left-side children: its widgets through the generic painter,
 //! the two labels, and the nickname combo's NewEdit inside the combo's face
 //! with the drop list's rows. VERA Online shows its sign-in form, the
-//! lobby's counts, and its popups
-//! over them. The WOL page compositor draws them over its own backdrop and
-//! chrome.
+//! lobby's counts, and its popups over them. The WOL page compositor draws
+//! them over its own backdrop and chrome.
 
 use vera20k_gui::NodeKind;
 
-use super::gui_paint::{self, ButtonArt, EditFace, GuiStyle, HostRows};
+use super::gui_paint::{self, EditFace, GuiStyle, HostRows};
 use super::wol_lobby::{POPUP_DEPTHS, WolLobbyPaint};
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
@@ -16,17 +15,14 @@ use crate::app::process_assets::ProcessAssets;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, Material};
 use crate::render::shell_paint;
-use crate::render::skirmish_shell_chrome::SkirmishShellChromeAtlas;
-use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::ShellScale;
-use crate::ui::shell::modal::{WolAccountFormLayout};
+use crate::ui::shell::modal::WolAccountFormLayout;
 use crate::ui::wol_account::{
     FIRST_CAPTION, FORM_CANCEL, FORM_OK, FORM_STATUS, POPUP, WolAccountForm,
 };
 use crate::ui::wol_login::{
-    CAPTIONS_TEXT, COUNTS_TEXT, DIALOG, HEADING_TEXT,
-    LABEL_KEYS, LABELS, LoginPolicy, NICKNAME, NICKNAME_DROP,
-    STATUS_TEXT, WolLoginLayout, WolLoginState,
+    CAPTIONS_TEXT, COUNTS_TEXT, DIALOG, HEADING_TEXT, LABEL_KEYS, LABELS, LoginPolicy, NICKNAME,
+    NICKNAME_DROP, STATUS_TEXT, WolLoginLayout, WolLoginState,
 };
 
 /// `0x10F`'s widgets and the statics whose text the page keeps; gamemd's

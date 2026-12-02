@@ -633,7 +633,8 @@ impl LiveRoundFlow {
                     state.frontend.wol.as_ref(),
                     &state.renderer.gpu,
                 )
-                .page.button_rect(crate::ui::wol_login::PLAY_AS_GUEST)
+                .page
+                .button_rect(crate::ui::wol_login::PLAY_AS_GUEST)
                 .context("online guest button")?;
                 click(state, guest);
                 // The live clients locate each other's games by their agreed
@@ -1398,7 +1399,10 @@ impl LiveRoundFlow {
                     .button_rect(crate::ui::wol_login::BACK)
                     .context("WOL sign-in Back button")?;
                 click(state, rect);
-                ensure!(state.frontend.shell_exit.is_some(), "Back did not start the sign-in slide-out");
+                ensure!(
+                    state.frontend.shell_exit.is_some(),
+                    "Back did not start the sign-in slide-out"
+                );
                 self.record(frame, "Online sign-in Back clicked through ordinary input");
                 self.phase = RoundPhase::MainReturn;
             }

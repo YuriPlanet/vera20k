@@ -329,17 +329,31 @@ impl WolCapture {
                                 games_24h: 30,
                             },
                         ));
-                        ensure!(login_mut(&mut state.frontend)?.0.form.is_some(), "the sign-in form did not open");
+                        ensure!(
+                            login_mut(&mut state.frontend)?.0.form.is_some(),
+                            "the sign-in form did not open"
+                        );
                         self.event(frame, "the online sign-in form");
-                        if matches!(target, WolTarget::ModernLoginBack | WolTarget::ModernLoginEscape) {
+                        if matches!(
+                            target,
+                            WolTarget::ModernLoginBack | WolTarget::ModernLoginEscape
+                        ) {
                             if target == WolTarget::ModernLoginEscape {
-                                App::handle_wol_key(state, Some(winit::keyboard::KeyCode::Escape), true, None);
+                                App::handle_wol_key(
+                                    state,
+                                    Some(winit::keyboard::KeyCode::Escape),
+                                    true,
+                                    None,
+                                );
                                 self.event(frame, "the online sign-in Escape");
                             } else {
                                 welcome_click(state, button(&layout, crate::ui::wol_login::BACK)?);
                                 self.event(frame, "the online sign-in Back");
                             }
-                            ensure!(state.frontend.shell_exit.is_some(), "sign-in exit did not start the slide-out");
+                            ensure!(
+                                state.frontend.shell_exit.is_some(),
+                                "sign-in exit did not start the slide-out"
+                            );
                             self.phase = WolPhase::MainReturn;
                             return Ok(());
                         }

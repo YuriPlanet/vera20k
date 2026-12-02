@@ -1358,9 +1358,18 @@ mod tests {
         let guest = layout.page.button_rect(PLAY_AS_GUEST).unwrap();
         let sign_in = layout.page.button_rect(PLAY).unwrap();
         assert!(guest.y >= sign_in.y + sign_in.h);
-        assert_eq!(page.hit(&layout, guest.x + guest.w / 2, guest.y + guest.h / 2), Some(PLAY_AS_GUEST));
-        assert_eq!(login.activate(&mut page.cx(), BACK), Some(WolLoginAction::Close(2)));
-        assert_eq!(login.dialog_key(&mut page.cx(), Key::Escape), Some(WolLoginAction::Close(2)));
+        assert_eq!(
+            page.hit(&layout, guest.x + guest.w / 2, guest.y + guest.h / 2),
+            Some(PLAY_AS_GUEST)
+        );
+        assert_eq!(
+            login.activate(&mut page.cx(), BACK),
+            Some(WolLoginAction::Close(2))
+        );
+        assert_eq!(
+            login.dialog_key(&mut page.cx(), Key::Escape),
+            Some(WolLoginAction::Close(2))
+        );
     }
 
     #[test]

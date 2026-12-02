@@ -144,12 +144,6 @@ pub(crate) enum ButtonArt {
     /// pushed look: a button that keeps a button's presses and events but
     /// shows as a box (Ares' Urban Areas, whose caption is its own static).
     CheckboxFace,
-    /// MNBTTN's face stretched over the rect, pushed under the pointer as
-    /// [`Self::Modal`]'s, its lit frame while [`GuiStyle::lit_of`] says;
-    /// the caption centred in the owner-draw label rect grown with the
-    /// page, squeezed to fit the face less 12 base pixels (VERA online's
-    /// entry chooser).
-    ModalLit,
     /// A message or wait box's button ([`super::shell_box`]): [`Self::Modal`]'s
     /// MNBTTN art at [`GuiStyle::shell_box`]'s depths, its caption centred
     /// in the owner-draw label rect taken at the page's scale, in the style's
@@ -171,8 +165,7 @@ impl ButtonArt {
             | ButtonArt::ModalBox
             | ButtonArt::PanelType2
             | ButtonArt::Side
-            | ButtonArt::Image
-            | ButtonArt::ModalLit => held,
+            | ButtonArt::Image => held,
             _ => captured,
         }
     }
@@ -455,15 +448,6 @@ pub(crate) struct GuiStyle<'a> {
     /// The picture an `Image` node shows from its page's own art by its
     /// `Id` ([`PageArt`]), onto [`Material::PageArt`], before `picture_of`.
     pub(crate) page_art_of: Option<&'a dyn Fn(i32) -> Option<PageArt>>,
-    /// A [`ButtonArt::ModalLit`] button shows MNBTTN's lit frame by its
-    /// `Id` (the host's word: under the pointer, else holding the focus).
-    pub(crate) lit_of: Option<&'a dyn Fn(i32) -> bool>,
-    /// A text's glyph size by its `Id`, a multiple of the page's scale, in
-    /// place of the style's: squeezed to fit its rect's width.
-    pub(crate) glyph_of: Option<&'a dyn Fn(i32) -> Option<f32>>,
-    /// The texts [`Self::glyph_of`] sizes draw over a black copy of
-    /// themselves one base pixel down and right.
-    pub(crate) shadowed_texts: bool,
     /// A message box's depths and greyed caption colour
     /// ([`ButtonArt::ModalBox`]); its body `Text` paints at its own depth.
     pub(crate) shell_box: Option<BoxStyle>,
@@ -517,9 +501,6 @@ impl Default for GuiStyle<'_> {
             solid_lists: false,
             indent_of: None,
             page_art_of: None,
-            lit_of: None,
-            glyph_of: None,
-            shadowed_texts: false,
             shell_box: None,
         }
     }
@@ -1050,48 +1031,6 @@ pub(crate) fn paint_gui_into(
                         }
                         return;
                     }
-                    (ButtonArt::ModalLit, Some(atlas)) => {
-                        let lit = style
-                            .lit_of
-                            .zip(id(node))
-                            .is_some_and(|(lit_of, id)| lit_of(id));
-                        let mut frames = super::type3_button_frames(atlas);
-                        if lit {
-                            frames.up = atlas.modal_button_mnbttn_frame2.or(frames.up);
-                        }
-                        if let Some(face) = frames.select(pressed, true) {
-                            paint.draw(Material::Controls, |out, _| {
-                                super::chrome::push_entry(out, face, rect, SHELL_CONTROL_DEPTH)
-                            });
-                        }
-                        let Some(label) = caption(node).filter(|t| !covered && !t.is_empty())
-                        else {
-                            return;
-                        };
-                        let at = scale.derive_rect(rect, |r| {
-                            crate::app::frontend::shell_pass::owner_draw_button_label_rect(
-                                r, pressed,
-                            )
-                        });
-                        let face_width = (scale.base_rect(at).w - 12).max(1) as u32;
-                        let rgb = text_rgb(gui, node, true, style.rgb, None);
-                        let centred = ShellAlign::H_CENTER | ShellAlign::V_CENTER;
-                        paint
-                            .texts
-                            .push(font.fitted(font.fit_line(&label, face_width), |font| {
-                                shell_text::draw_in_rect_scaled(
-                                    font,
-                                    &label,
-                                    rect_to_text_rect(at),
-                                    rgb,
-                                    centred,
-                                    [0.0; 2],
-                                    depth,
-                                    scale.factor(),
-                                )
-                            }));
-                        return;
-                    }
                     (ButtonArt::CheckboxFace, Some(_)) => {
                         let checked = flag(gui, node, Prop::Toggled, false);
                         let control = ControlPaint::Checkbox { checked, rect };
@@ -1546,39 +1485,6 @@ pub(crate) fn paint_gui_into(
                     )
                 });
                 paint.texts.extend(hint);
-            }
-            // A text the host sizes: squeezed to its rect's width at that
-            // size, over its shadow when the style shadows them.
-            NodeKind::Text
-                if style
-                    .glyph_of
-                    .zip(id(node))
-                    .is_some_and(|(f, id)| f(id).is_some()) =>
-            {
-                let size = style.glyph_of.zip(id(node)).and_then(|(f, id)| f(id));
-                let Some(label) = caption(node).filter(|t| !covered && !t.is_empty()) else {
-                    return;
-                };
-                let sized = glyph * size.unwrap_or(1.0);
-                let fit = font.fit_line(&label, (rect.w as f32 / sized).max(1.0) as u32);
-                let rgb = text_rgb(gui, node, enabled, style.rgb, None);
-                let shadow = style
-                    .shadowed_texts
-                    .then(|| (scale.derive_rect(rect, |r| r.translate(1, 1)), [0.0; 3]));
-                font.fitted(fit, |font| {
-                    for (at, rgb) in shadow.into_iter().chain([(rect, rgb)]) {
-                        paint.texts.push(shell_text::draw_in_rect_scaled(
-                            font,
-                            &label,
-                            rect_to_text_rect(at),
-                            rgb,
-                            align,
-                            [0.0; 2],
-                            depth,
-                            sized,
-                        ));
-                    }
-                });
             }
             NodeKind::Text => {
                 // A box's body sits at the box's depth.
