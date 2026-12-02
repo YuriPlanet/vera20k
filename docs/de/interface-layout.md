@@ -343,7 +343,7 @@ Parts=Credits,Radar,Middle,Cameos,Power
 Parts=Repair,Tabs
 ```
 
-- Der Befehl entspricht der Befehl, in der sie gezeichnet werden: Wo sich zwei Panels überlappen, liegt das spätere oben. Schaltflächen und Registerkarten befinden sich immer vor den Bedienfeldern.
+- Die Reihenfolge ist die Reihenfolge, in der sie gezeichnet werden: Wo sich zwei Panels überlappen, liegt das spätere oben. Schaltflächen und Registerkarten befinden sich immer vor den Bedienfeldern.
 - `Parts=None` behält einen Teil, leert ihn aber: `[Mine.Top]` mit `Parts=None` zeichnet den Streifen ohne seine Knöpfe.
 - Eine Liste kann nur die Teile benennen, die im Original enthalten sind. `Sell` kann noch nicht von `Middle` zu `Top` wechseln.
 - Wenn Sie einen Teil weglassen, wird er lediglich vom Bildschirm entfernt. Die Hotkeys für „Reparieren“, „Verkaufen“, die Registerkarten und Optionen funktionieren weiterhin und das Radar schaltet sich weiterhin mit seinen Tönen ein und aus.
@@ -586,11 +586,11 @@ Die integrierte Datei schreibt diese Schlüssel für jedes Originalteil, diese V
 
 | Schlüssel | Wofür es ist |
 | --- | --- |
-| `Type` auf einem Originalteil | hinzufügen |
-| `Parts` on `Radar`, `Tabs`, `Cameos`, `Power` and `Bar` | Die darin enthaltenen Teile: das Kartenbild, die vier Registerkarten und die beiden Bildlaufschaltflächen bleiben dort, wo sie sind |
+| `Type` auf einem Originalteil | Die Art des Teils: `Screen`, `Battlefield`, `Box`, `Tooltip`, `Panel`, `Image`, `Text`, `Button`, `Tab`, `Radar`, `Minimap`, `CameoGrid`, `PowerBar` oder `CommandBar`. Ein Layout kann nur `Button`, `Text`, `Row`, `Column` oder `CameoGrid` hinzufügen |
+| `Parts` auf `Radar`, `Tabs`, `Cameos`, `Power` und `Bar` | Die darin enthaltenen Teile: das Kartenbild, die vier Registerkarten und die beiden Bildlaufschaltflächen bleiben dort, wo sie sind |
 | `Hold`, `Width`, `Height` | Rand und Größe eines Teils für die eigenen Teile der Seitenleiste und `Field`. `Rest` bedeutet, was übrig bleibt |
 | `Font` und `Align` auf einem hinzugefügten Text | Die Schriftart, in der ein Text gezeichnet wird, und die Position seiner Wörter in seinem Feld |
-| `Frames`, `Palette`, `Color` auf einem hinzugefügten Teil | festgelegt |
+| `Frames`, `Palette`, `Color` auf einem hinzugefügten Teil | Das Bild einer hinzugefügten Schaltfläche nimmt immer die Frames 0 und 1 in der Palette der Seitenleiste; die Farben der hinzugefügten Teile werden wie in [Bilder und Farben](#pictures-and-colours) gesetzt |
 | `Tab` auf einer Originalregisterkarte | Ein weiterer Streifen für eine Tabulatortaste |
 
 Die drei großen Teile halten an ihren Rändern fest: Sie haben kein `X` oder `Y`. Der Befehlsleiste kann weder links noch rechts stehen und ihre Schaltflächen können hier noch nicht geändert werden. Ein Layout kann [buttons, text, rows, columns and grids of build pictures](#adding-buttons-and-text) hinzufügen, aber noch keinen anderen Teiltyp, und ein Abschnitt, der weder ein Originalteil noch einer dieser Teile ist, wird übersprungen.
@@ -602,13 +602,13 @@ Ein Fehler in der Datei stoppt das Spiel nie.
 | In der Datei | Was das Spiel macht |
 | --- | --- |
 | Ein Schlüssel oder ein Teil, den es nicht kennt | Überspringt es |
-| Ein Wert, der keine ganze Zahl ist | bei |
+| Ein Wert, der keine ganze Zahl ist | Überspringt ihn und behält den Originalwert |
 | Eine Zahl, die viel zu groß oder zu klein ist | Verwendet die nächste zulässige Zahl |
 | Eine `Parts=` Liste mit einem Namen, der kein Teil ist oder an einem anderen Ort gespeichert ist | Überspringt diesen Namen und behält den Rest der Liste |
 | Eine Schaltfläche mit einem `Command=`, die das Spiel nicht hat, oder ein Text mit einem `Value=`, der nicht angezeigt wird | Lässt diesen Teil weg |
 | Ein in `[Layouts]` benanntes Layout, das die Datei nicht hat | Behält die ursprüngliche Schnittstelle für diese Seite |
 | Ein `Base=`, das nichts benennt, oder `Base=` Zeilen, die in einer Schleife durchlaufen | Startet stattdessen von der ursprünglichen Schnittstelle der Seite |
-| `@` and a word that is not `Allied`, `Soviet` or `Yuri` | ist Überspringt diesen Schlüssel |
+| `@` und ein Wort, das nicht `Allied`, `Soviet` oder `Yuri` ist | Überspringt diesen Schlüssel |
 
 Wenn ein Spiel beginnt, wird in einer Meldung die erste Zeile genannt, die übersprungen wurde. Alle sind in `logs/ra2.log` im [VERA20k folder](modding.md#the-vera20k-folder): Suchen Sie nach `VERAUI.INI`.
 

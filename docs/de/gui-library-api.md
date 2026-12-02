@@ -173,68 +173,68 @@ pub enum Value {
 }
 ```
 
-| `Prop` | Geben Sie | ein Anwendbare Kategorie | Beschreibung |
+| `Prop` | Typ | Gilt für | Beschreibung |
 |---|---|---|---|
-| `Visible` | Bool | Alle | Nicht im unsichtbaren Zustand zeichnen, keine Eingaben empfangen, nicht am Fokus teilnehmen |
-| `Enabled` | Bool | Alle | Ausgegraut und deaktiviert, wenn deaktiviert; betrifft Teilbäume (§8.9) |
-| `Text` | Text | Text, Schaltfläche, Bearbeiten, Dialog | Direkter Text; schließen sich gegenseitig aus mit `Label` |
-| `Label` | Text | Text, Schaltfläche, Kontrollkästchen | CSF-Schlüssel oder -Literal (Literal wird angezeigt, wenn der Schlüssel nicht gefunden wird) |
-| `Bind` | Text | Text, Balken | Bindungsname (§7.4) |
-| `Format` | Text | Text (wenn an Zeit gebunden) | Zeitformat, Standard `m:ss` |
-| `Placeholder` | Text | Bearbeiten | Grauer Text wird angezeigt, wenn leerer Text |
-| `Wrap` | Bool | Text | Je nach Breite wickeln; Höhe nimmt mit Text zu |
-| `Picture` | Bild | Schaltfläche, Bild, Dekoration, Artikel, Zelle | Bildname oder Textur (§12.2) |
-| `Fit` | Passform | Bild, Extern, Bildanzeige | `Native` (Standard), `Contain`, `Cover`, `Stretch` |
-| `Command` | Text | Knopf | Der Befehlsname, der bei Aktivierung in `Activated` zurückgegeben wird (§5.5) |
-| `Target` | Knoten | Knopf | Befehlsobjekt `Scroll:±n` (§5.5) |
-| `Result` | Ergebnis | Knopf | Das Ergebnis des Schließens des Dialogfelds bei Aktivierung (§6.2) |
-| `ActivateOn` | ActivateOn | Knopf | `Release` (Standard) oder `Press` (§8.2) |
-| `Toggled` | Bool | Knopf | Gedrückter Zustand (wird für Registerkarten und Modusschaltflächen verwendet, §5.5) |
-| `Checked` | Bool | Checkbox |  |
-| `Pos` | Int | Trackbar, ScrollBar | Aktueller Standort |
-| `ShowValue` | Bool | Trackbar | Werte auf dem Schieberegler anzeigen (§5.7) |
-| `Min`, `Max`, `Step` | Int | Trackbar, ScrollBar |  |
+| `Visible` | Bool | Alle | Im unsichtbaren Zustand nicht zeichnen, keine Eingaben empfangen, nicht am Fokus teilnehmen |
+| `Enabled` | Bool | Alle | Im deaktivierten Zustand ausgegraut und gesperrt; wirkt auf Teilbäume (§8.9) |
+| `Text` | Text | Text, Button, Edit, Dialog-Text | Direkter Text; schließt `Label` aus |
+| `Label` | Text | Text, Button, Checkbox | CSF-Schlüssel oder Literal (Literal wird angezeigt, wenn der Schlüssel fehlt) |
+| `Bind` | Text | Text, Bar | Bindungsname (§7.4) |
+| `Format` | Text | Text (an Time gebunden) | Zeitformat, Standard `m:ss` |
+| `Placeholder` | Text | Edit | Grauer Text bei leerem Text |
+| `Wrap` | Bool | Text | Nach der Breite umbrechen; die Höhe wächst mit dem Text |
+| `Picture` | Picture | Button, Image, Decoration, Item, Cell | Bildname oder Textur (§12.2) |
+| `Fit` | Fit | Image, External, Picture-Anzeige | `Native` (Standard), `Contain`, `Cover`, `Stretch` |
+| `Command` | Text | Button | Befehlsname, der bei Aktivierung in `Activated` zurückkommt (§5.5) |
+| `Target` | Node | Button | Ziel des Befehls `Scroll:±n` (§5.5) |
+| `Result` | Result | Button | Ergebnis, mit dem der Dialog bei Aktivierung geschlossen wird (§6.2) |
+| `ActivateOn` | ActivateOn | Button | `Release` (Standard) oder `Press` (§8.2) |
+| `Toggled` | Bool | Button | Gedrückter Zustand (für Tabs und Modusschaltflächen, §5.5) |
+| `Checked` | Bool | Checkbox | |
+| `Pos` | Int | Trackbar, ScrollBar | Aktuelle Position |
+| `ShowValue` | Bool | Trackbar | Wert am Schieberegler anzeigen (§5.7) |
+| `Min`, `Max`, `Step` | Int | Trackbar, ScrollBar | |
 | `Fill` | Int | Bar | 0..100 |
-| `Segments` | Segmente | Bar | §4.3 |
+| `Segments` | Segments | Bar | §4.3 |
 | `Smooth` | Int (Millisekunden) | Bar | Glättungszeit der gebundenen Werte, Standard 0 (§5.6) |
-| `Items` | Artikel | Combo, CameoGrid | §5.1 |
-| `Rows` | Zeilen | Liste | Jede Zeile ist eine Gruppe `Cell` (§5.3) |
-| `Columns` | Spalten | Liste (`Column` Definition), CameoGrid (Int: Anzahl der Spalten) | bestimmt |
-| `Selected` | Int | Kombination, Liste | Zeilennummer oder Artikelnummer, −1 bedeutet keine |
-| `ItemProgress` | Ints | CameoGrid | Jedes Element −1..100, −1 wird nicht angezeigt |
-| `ItemReady` | Flaggen | CameoGrid | “ angezeigt wird |
+| `Items` | Items | Combo, CameoGrid | §5.1 |
+| `Rows` | Rows | List | Jede Zeile ist eine Gruppe `Cell` (§5.3) |
+| `Columns` | Columns | List (`Column`-Definition), CameoGrid (Int: Spaltenzahl) | Der Typ richtet sich nach der Art |
+| `Selected` | Int | Combo, List | Zeilen- oder Eintragsnummer, −1 für keine |
+| `ItemProgress` | Ints | CameoGrid | Je Eintrag −1..100, −1 wird nicht angezeigt |
+| `ItemReady` | Flags | CameoGrid | Ob jeder Eintrag „Ready“ anzeigt |
 | `Tab` | Text | CameoGrid | `Building`, `Defense`, `Infantry`, `Vehicle` |
-| `GridRows` | Int | CameoGrid | Anzahl der Reihen 1..60 |
-| `CellSize` | Int | CameoGrid | Die Seitenlänge des Symbols (Quadrat, §5.5) |
-| `Scroll` | Int | ScrollArea, ChatLog, CameoGrid, Liste | Pixel (ScrollArea) oder Zeilen (Rest) |
-| `ScrollBar` | Bool | ScrollArea, Liste, ChatLog | Ob die angehängte Bildlaufleiste angezeigt werden soll, Standard 1 |
-| `Dropped` | Int (schreibgeschützt) | ChatLog | Anzahl der aufgrund der historischen Obergrenze eliminierten Zeilen |
-| `AutoClose` | Bool | Dialog | Ob automatisch geschlossen werden soll, wenn die Schaltfläche `Result` hat, Standard 1 (§6.2) |
-| `MaxHeight` | Int | Dialog | Die maximale Höhe des Meldungsfelds (Bildschirmpixel, 80 % der Standardbildschirmhöhe) |
-| `Password` | Bool | Bearbeiten | Als Sternchen anzeigen |
-| `MaxLen` | Int | Edit |  |
-| `MaxBytes` | Int | Bearbeiten | Byte-Obergrenze des Textes in der Host-Codepage (`Gui::set_byte_len`) |
-| `SelectOnFocus`, `AllSelected` | Bool | Bearbeiten | Wählen Sie bei jedem Drücken alles aus. Geben Sie die Eingabetaste ein, um den vollständigen Text zu ersetzen, wenn Sie „Alles“ auswählen. Rücktaste/Löschen zum Löschen, Bewegen des Cursors zum Abbrechen |
-| `History`, `FadeMs`, `MaxRows` | Int | ChatLog | Obergrenze des Verlaufs (Standard 200), Ausblenddauer (Standard 800 Millisekunden), Anzahl gleichzeitig sichtbarer Zeilen (Standard 8) (§5.4) |
-| `Title` | Text | Dialog | Dialogtitel (gemeinsam mit Titelleiste, Meldungsfeld und Seite) |
-| `Rect` | Rect | Benutzerdefiniert | Der vom Host für jeden Frame festgelegte rechteckige Datensatz als dritter Parameter des Rückrufs (§12.6) |
-| `Gap` | Int | Row, Column |  |
-| `Hold` | Halten Sie | Ein Widget im Layout; ein untergeordneter Knoten von `Dialog`, `Field`, `Panel` | Neun Positionen oder vier Kanten (§11.2) |
-| `X`, `Y`, `Width`, `Height` | Int oder Größe | Wie oben | Siehe §7.2 |
-| `Anchor` | Anker | Beliebig (über `set_anchor`) | ersetzen |
-| `OffsetX`, `OffsetY` | Int | Beliebig (für Animation) | Wirkt auf den Knoten und seine Teilbäume, einschließlich Treffertests (§9.2) |
-| `Color` | Rgba | Text, Balken | Textfarbe; siehe §4.3 für die Farbe von Bar |
-| `Font` | FontRole | Text, Schaltfläche, Bearbeiten, Kombination, Liste | `Body`, `Title`, `Small`, `Bitmap` |
-| `Tooltip` | Text | Alles interaktiv | Beim Schweben angezeigter Text |
-| `TooltipDelay` | Int (Millisekunden) | Alles interaktiv | Standardthema |
-| `Clickable`, `Hoverable`, `Dismissable` | Bool | Alle | Gleicher Name wie RFC (§3.4) |
-| `HitTest` | Bool | Alle | Bei 0 empfängt der Knoten keine Zeiger (Penetration), Standard 1 (§12.5) |
-| `Movable` | Bool | Widgets im Layout | Spieler können im Bearbeitungsmodus ziehen (§11.6) |
-| `Name` | Text | Alle | Layoutname, verwendet für `find` |
-| `Texture` | Textur | Extern | Externe Textur-ID (§12.5) |
-| `Mapping` | Rect | Extern | Die Position und Größe des Bildes innerhalb des externen Knotens |
+| `GridRows` | Int | CameoGrid | Zeilenzahl 1..60 |
+| `CellSize` | Int | CameoGrid | Kantenlänge des Symbols (quadratisch, §5.5) |
+| `Scroll` | Int | ScrollArea, ChatLog, CameoGrid, List | Pixel (ScrollArea) oder Zeilen (die übrigen) |
+| `ScrollBar` | Bool | ScrollArea, List, ChatLog | Ob die zugehörige Bildlaufleiste angezeigt wird, Standard 1 |
+| `Dropped` | Int (schreibgeschützt) | ChatLog | Zahl der wegen der Verlaufsobergrenze verdrängten Zeilen |
+| `AutoClose` | Bool | Dialog | Ob der Dialog bei einer Schaltfläche mit `Result` automatisch schließt, Standard 1 (§6.2) |
+| `MaxHeight` | Int | Dialog | Größte Höhe des Meldungsfelds (Bildschirmpixel, 80 % der Standardbildschirmhöhe) |
+| `Password` | Bool | Edit | Als Sternchen anzeigen |
+| `MaxLen` | Int | Edit | |
+| `MaxBytes` | Int | Edit | Byte-Obergrenze des Texts in der Host-Codepage (`Gui::set_byte_len`) |
+| `SelectOnFocus`, `AllSelected` | Bool | Edit | Bei jedem Drücken alles auswählen; bei Auswahl ersetzt die Eingabe den ganzen Text, Rücktaste/Entf leert ihn, eine Cursorbewegung hebt die Auswahl auf |
+| `History`, `FadeMs`, `MaxRows` | Int | ChatLog | Verlaufsobergrenze (Standard 200), Ausblenddauer (Standard 800 ms), gleichzeitig sichtbare Zeilen (Standard 8) (§5.4) |
+| `Title` | Text | Dialog | Dialogtitel (Titelleiste, von Meldungsfeld und Seite mitbenutzt) |
+| `Rect` | Rect | Custom | Rechteckdaten, die der Host pro Frame setzt, als drittes Argument des Rückrufs (§12.6) |
+| `Gap` | Int | Row, Column | |
+| `Hold` | Hold | Ein Widget im Layout; Kind von `Dialog`, `Field`, `Panel` | Neun Positionen oder vier Kanten (§11.2) |
+| `X`, `Y`, `Width`, `Height` | Int oder Size | Wie oben | Siehe §7.2 |
+| `Anchor` | Anchor | Beliebig (über `set_anchor`) | Ersetzt nach dem Setzen `Hold`, `X`, `Y` |
+| `OffsetX`, `OffsetY` | Int | Beliebig (für Animation) | Wirkt auf den Knoten und seine Teilbäume, samt Treffertests (§9.2) |
+| `Color` | Rgba | Text, Bar | Textfarbe; die Farbe von Bar steht in §4.3 |
+| `Font` | FontRole | Text, Button, Edit, Combo, List | `Body`, `Title`, `Small`, `Bitmap` |
+| `Tooltip` | Text | Alles Interaktive | Text beim Überfahren |
+| `TooltipDelay` | Int (Millisekunden) | Alles Interaktive | Standard aus dem Thema |
+| `Clickable`, `Hoverable`, `Dismissable` | Bool | Alle | Gleicher Name wie in der RFC (§3.4) |
+| `HitTest` | Bool | Alle | Bei 0 empfängt der Knoten keine Zeiger (durchlässig), Standard 1 (§12.5) |
+| `Movable` | Bool | Widgets im Layout | Spieler können sie im Bearbeitungsmodus ziehen (§11.6) |
+| `Name` | Text | Alle | Layoutname, für `find` verwendet |
+| `Texture` | Texture | External | Externe Textur-ID (§12.5) |
+| `Mapping` | Rect | External | Position und Größe des Bilds im externen Knoten |
 
-`set` Gibt `Refused::WrongKind` für Werte zurück, die nicht mit dem Typ übereinstimmen. `Command`, `Target`, `Result`, `ActivateOn` können nur mit `Button` verwendet werden. `Result` Die Schaltfläche schließt das Dialogfeld nicht, wenn es leer ist.
+`set` gibt `Refused::WrongKind` für Werte zurück, die nicht zum Typ passen. `Command`, `Target`, `Result` und `ActivateOn` lassen sich nur mit `Button` verwenden. Ist `Result` leer, schließt die Schaltfläche den Dialog nicht.
 
 ### 2.4 Rust-Beispiel: Kontrollkästchen auf der Optionsseite
 
