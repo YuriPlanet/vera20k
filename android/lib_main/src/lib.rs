@@ -213,6 +213,13 @@ fn request_folder_picker() -> bool {
     .unwrap_or(false)
 }
 
+/// The import's ZIP route: `ACTION_OPEN_DOCUMENT` reaches every document
+/// provider, cloud storage too, where no folder tree can be picked. Its answer
+/// arrives through [`Java_org_vera20k_VeraActivity_nativeOnFolderPicked`] too.
+fn request_zip_picker() -> bool {
+    activity_flag("startZipPicker", &[])
+}
+
 fn cancel_import() -> bool {
     with_activity(|env, activity| {
         env.call_method(activity, "cancelImport", "()Z", &[])
@@ -453,32 +460,32 @@ pub extern "system" fn Java_org_vera20k_VeraActivity_nativeInMatch(
     jni::sys::jboolean::from(vera20k::app::android_back::in_match())
 }
 
-/// The activity's folder-picker answer: the chosen tree as a `content://` URI,
-/// or an empty string when the player cancelled.
+/// The activity's import-picker answer: the chosen tree or ZIP as a
+/// `content://` URI, or an empty string when the player cancelled.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_vera20k_VeraActivity_nativeOnFolderPicked(
     mut env: jni::JNIEnv,
     activity: JObject,
-    tree_uri: JString,
+    picked_uri: JString,
 ) {
     let picked = env
-        .get_string(&tree_uri)
+        .get_string(&picked_uri)
         .ok()
         .map(|text| text.to_string_lossy().into_owned())
         .filter(|text| !text.is_empty());
     match &picked {
         Some(uri) => {
-            log::info!("asset import: folder picked: {uri}");
+            log::info!("asset import: picked {uri}");
             // The dialog switches to its copying step before the copy's first
             // progress callback can arrive.
             vera20k::util::import_status::note(vera20k::util::import_status::ImportEvent::Started);
             // The copy itself runs on the Java side (only ContentResolver can
-            // read a SAF tree); this starts it and returns immediately.
+            // read a SAF document); this starts it and returns immediately.
             if let Err(error) = env.call_method(
                 &activity,
                 "startImport",
                 "(Ljava/lang/String;)V",
-                &[jni::objects::JValue::Object(&tree_uri)],
+                &[jni::objects::JValue::Object(&picked_uri)],
             ) {
                 let _ = env.exception_clear();
                 vera20k::util::import_status::note(
@@ -488,7 +495,7 @@ pub extern "system" fn Java_org_vera20k_VeraActivity_nativeOnFolderPicked(
                 );
             }
         }
-        None => log::info!("asset import: folder picker cancelled"),
+        None => log::info!("asset import: picker cancelled"),
     }
     vera20k::util::folder_picker::deliver(picked);
 }
@@ -672,7 +679,11 @@ fn install_packaged_map(app: &AndroidApp) -> anyhow::Result<()> {
 #[unsafe(no_mangle)]
 fn android_main(app: AndroidApp) {
     keep_screen_on(&app);
-    vera20k::util::folder_picker::install(request_folder_picker, cancel_import);
+    vera20k::util::folder_picker::install(vera20k::util::folder_picker::Hooks {
+        folder: request_folder_picker,
+        zip: request_zip_picker,
+        cancel: cancel_import,
+    });
     // The screen's rounded corner and cutout hide the top-left of what the game
     // draws there; the activity measures them and the engine moves in by them.
     vera20k::util::display_insets::install(vera20k::util::display_insets::Hooks {

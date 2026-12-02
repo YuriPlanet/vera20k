@@ -33,6 +33,7 @@ use crate::render::text_engine::fonts::{BASELINE, CAP_HEIGHT};
 use crate::ui::asset_import::AssetImport;
 use crate::ui::pause_menu::{InGameMenuState, ModalOutcome};
 use crate::ui::shell::geom::RectPx;
+use crate::util::folder_picker::Pick;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Action {
@@ -43,8 +44,8 @@ enum Action {
     Leave,
     /// Open the import dialog on the startup-failure card.
     ImportAssets,
-    /// Ask the platform for the folder holding the retail installation.
-    ChooseFolder,
+    /// Ask the platform for the retail installation's folder, or a ZIP of it.
+    Choose(Pick),
     /// Leave the import dialog.
     CancelImport,
     /// Dismiss the finished import dialog.
@@ -59,7 +60,8 @@ impl Action {
             Self::Quit => return crate::i18n::tr("VERA:Quit").into(),
             Self::BackToMenu => return crate::i18n::tr("VERA:BackToMenu").into(),
             Self::ImportAssets => return crate::i18n::tr("VERA:ImportGameFiles").into(),
-            Self::ChooseFolder => return crate::i18n::tr("VERA:ChooseFolder").into(),
+            Self::Choose(Pick::Folder) => return crate::i18n::tr("VERA:ChooseFolder").into(),
+            Self::Choose(Pick::Zip) => return crate::i18n::tr("VERA:ChooseZip").into(),
             Self::CancelImport => return crate::i18n::tr("VERA:Cancel").into(),
             Self::CloseImport => return crate::i18n::tr("VERA:Close").into(),
             // The game's own labels, on the in-game cards.
@@ -120,8 +122,8 @@ impl Action {
                 state.frontend.asset_import.open();
                 state.platform.window.request_redraw();
             }
-            Self::ChooseFolder => {
-                if !crate::ui::asset_import::choose_folder() {
+            Self::Choose(pick) => {
+                if !crate::ui::asset_import::choose(pick) {
                     // The build has no system picker. Say so on the card: a
                     // button that only writes to the log looks broken.
                     state
@@ -146,15 +148,16 @@ impl Action {
     }
 }
 
+/// A card's buttons, in click order.
 #[derive(Clone, Copy)]
-pub(crate) struct Buttons([Option<Action>; 2]);
+pub(crate) struct Buttons(&'static [Action]);
 
 impl Buttons {
-    pub(crate) const NONE: Self = Self([None, None]);
-    pub(crate) const QUIT: Self = Self([Some(Action::Quit), None]);
-    pub(crate) const BACK_TO_MENU: Self = Self([Some(Action::BackToMenu), None]);
-    pub(crate) const MISSING_MENU: Self = Self([Some(Action::Resume), Some(Action::Abort)]);
-    pub(crate) const ABORT_CONFIRM: Self = Self([Some(Action::Leave), Some(Action::Resume)]);
+    pub(crate) const NONE: Self = Self(&[]);
+    pub(crate) const QUIT: Self = Self(&[Action::Quit]);
+    pub(crate) const BACK_TO_MENU: Self = Self(&[Action::BackToMenu]);
+    pub(crate) const MISSING_MENU: Self = Self(&[Action::Resume, Action::Abort]);
+    pub(crate) const ABORT_CONFIRM: Self = Self(&[Action::Leave, Action::Resume]);
 
     /// The card that takes input now: render draws the same card from the
     /// same decision (`input::precedence`).
@@ -190,7 +193,7 @@ impl Buttons {
     }
 
     fn actions(self) -> Vec<Action> {
-        self.0.into_iter().flatten().collect()
+        self.0.to_vec()
     }
 
     /// The startup-failure card: the plain quit, or the import dialog's step
@@ -202,15 +205,17 @@ impl Buttons {
             ImportStep::Closed
                 if crate::ui::asset_import::AVAILABLE && process_assets.manager().is_none() =>
             {
-                Self([Some(Action::ImportAssets), Some(Action::Quit)])
+                Self(&[Action::ImportAssets, Action::Quit])
             }
             ImportStep::Closed => Self::QUIT,
-            ImportStep::ChooseFolder | ImportStep::Failed(_) => {
-                Self([Some(Action::ChooseFolder), Some(Action::CancelImport)])
-            }
-            ImportStep::Copying { .. } => Self([None, Some(Action::CancelImport)]),
+            ImportStep::Choose | ImportStep::Failed(_) => Self(&[
+                Action::Choose(Pick::Folder),
+                Action::Choose(Pick::Zip),
+                Action::CancelImport,
+            ]),
+            ImportStep::Copying { .. } => Self(&[Action::CancelImport]),
             ImportStep::Cancelling => Self::NONE,
-            ImportStep::Done => Self([Some(Action::CloseImport), None]),
+            ImportStep::Done => Self(&[Action::CloseImport]),
         }
     }
 }
@@ -413,20 +418,25 @@ impl CardLayout {
         }
     }
 
-    /// Button rects in click order, centred along the card's foot.
+    /// Button rects in click order, centred along the card's foot. A row wider
+    /// than the text column, such as the import's three buttons on a portrait
+    /// tablet, narrows its buttons to fit; their labels shrink with them.
     fn button_rects(&self, count: usize) -> Vec<RectPx> {
         if count == 0 {
             return Vec::new();
         }
+        let count = count as i32;
         let gap = (12.0 * self.scale).round() as i32;
-        let total = self.button_w * count as i32 + gap * (count as i32 - 1);
+        let column = self.width - self.pad * 2 - gap * (count - 1);
+        let button_w = self.button_w.min(column / count).max(1);
+        let total = button_w * count + gap * (count - 1);
         let x = (self.width - total).max(0) / 2;
         (0..count)
             .map(|index| {
                 RectPx::new(
-                    x + index as i32 * (self.button_w + gap),
+                    x + index * (button_w + gap),
                     self.button_y,
-                    self.button_w,
+                    button_w,
                     self.button_h,
                 )
             })
@@ -838,7 +848,8 @@ pub(crate) fn render(
         // largest whole scale under it at which they all fit: a heading-sized
         // label overruns its button. One too long even at 1:1 squeezes as the
         // menus' labels do.
-        let room = layout.button_w as f32 - 8.0 * layout.scale;
+        let button_w = button_rects.first().map_or(layout.button_w, |rect| rect.w);
+        let room = button_w as f32 - 8.0 * layout.scale;
         let face = body.fitting(font, &labels, room);
         for (rect, label) in button_rects.iter().zip(&labels) {
             let fit = font.fit_line(label, (room / face.scale) as u32);
@@ -956,10 +967,16 @@ mod tests {
 
     #[test]
     fn buttons_sit_clear_of_the_frame() {
-        let layout = CardLayout::new(1920, 1080);
-        for rect in layout.button_rects(2) {
-            assert!(rect.y + rect.h <= layout.height - layout.margin);
-            assert!(rect.x >= layout.margin);
+        // The import's three buttons on a portrait tablet (Android 16 ignores
+        // the manifest's landscape there) would run past the right edge at
+        // their full width.
+        for (width, height, count) in [(1920, 1080, 2), (2400, 3392, 3)] {
+            let layout = CardLayout::new(width, height);
+            for rect in layout.button_rects(count) {
+                assert!(rect.y + rect.h <= layout.height - layout.margin);
+                assert!(rect.x >= layout.margin, "{width}x{height}: {rect:?}");
+                assert!(rect.x + rect.w <= layout.width - layout.margin);
+            }
         }
     }
 

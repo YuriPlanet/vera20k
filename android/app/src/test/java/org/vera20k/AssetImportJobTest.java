@@ -2,10 +2,15 @@ package org.vera20k;
 
 import static org.junit.Assert.*;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -57,6 +62,7 @@ public class AssetImportJobTest {
                 assertFalse(AssetImportJob.child(directory, "RULESMD.INI").exists());
                 Files.writeString(AssetImportJob.child(directory, "ra2md.mix").toPath(), "new assets");
                 assertEquals("old config", Files.readString(config));
+                return directory;
             }, directory -> {
                 assertEquals("old config", Files.readString(config));
                 return "new config";
@@ -81,6 +87,7 @@ public class AssetImportJobTest {
                 assertTrue(AssetImportJob.cancelActive());
                 assertBusy();
                 job.checkCancelled();
+                return directory;
             }, directory -> {
                 throw new AssertionError("a cancelled copy must not publish config");
             }));
@@ -91,6 +98,87 @@ public class AssetImportJobTest {
         try (AssetImportJob retry = begin()) {
             retry.checkCancelled();
         }
+    }
+
+    @Test public void zipEntriesOutsideTheImportFolderRefuseTheZip() throws Exception {
+        File files = temporary.newFolder("files");
+        Path config = files.toPath().resolve("config.toml");
+        Files.writeString(config, "old config");
+        for (String escape : new String[] {"../config.toml", "/config.toml"}) {
+            byte[] archive = zip("ra2md.mix", "assets", "ra2.mix", "assets", escape, "taken over");
+            File[] staging = new File[1];
+            try (AssetImportJob job = begin()) {
+                IOException refused = assertThrows(IOException.class, () -> job.run(files, directory -> {
+                    staging[0] = directory;
+                    return job.unzip(new ByteArrayInputStream(archive), directory, copied -> {});
+                }, directory -> {
+                    throw new AssertionError("a ZIP that escapes its folder must not publish config");
+                }));
+                assertTrue(refused.getMessage(), refused.getMessage().contains(escape));
+            }
+            assertFalse(staging[0].exists());
+            assertEquals("old config", Files.readString(config));
+        }
+    }
+
+    @Test public void zipWithoutTheArchivesIsRefusedBeforePublishing() throws Exception {
+        File files = temporary.newFolder("files");
+        Path config = files.toPath().resolve("config.toml");
+        Files.writeString(config, "old config");
+        byte[] archive = zip("RA2/ra2md.mix", "assets", "RA2/rulesmd.ini", "rules");
+        File[] staging = new File[1];
+        try (AssetImportJob job = begin()) {
+            IOException refused = assertThrows(IOException.class, () -> job.run(files, directory -> {
+                staging[0] = directory;
+                return job.unzip(new ByteArrayInputStream(archive), directory, copied -> {});
+            }, directory -> {
+                throw new AssertionError("a ZIP without ra2.mix must not publish config");
+            }));
+            assertEquals("that ZIP has no ra2.mix", refused.getMessage());
+        }
+        assertFalse(staging[0].exists());
+        assertEquals("old config", Files.readString(config));
+    }
+
+    @Test public void zipWithOneTopFolderPublishesThatFolder() throws Exception {
+        File files = temporary.newFolder("files");
+        Path config = files.toPath().resolve("config.toml");
+        // A zipped folder, as macOS writes it: its own top folder, a
+        // `__MACOSX` folder beside it and archive names in any case.
+        byte[] archive = zip(
+                "Yuri's Revenge/", "",
+                "Yuri's Revenge/RA2MD.MIX", "expansion",
+                "Yuri's Revenge/ra2.mix", "base",
+                "Yuri's Revenge/Maps/", "",
+                "Yuri's Revenge/Maps/tour.map", "map",
+                "__MACOSX/Yuri's Revenge/._ra2.mix", "fork");
+        long[] copied = new long[1];
+        try (AssetImportJob job = begin()) {
+            File installed = job.run(files,
+                    directory -> job.unzip(new ByteArrayInputStream(archive), directory,
+                            bytes -> copied[0] += bytes),
+                    directory -> "ra2_dir = " + directory.getName());
+            assertEquals("Yuri's Revenge", installed.getName());
+            assertEquals(files, installed.getParentFile().getParentFile());
+            assertEquals("expansion", Files.readString(installed.toPath().resolve("RA2MD.MIX")));
+            assertEquals("map", Files.readString(installed.toPath().resolve("Maps/tour.map")));
+            assertEquals("ra2_dir = Yuri's Revenge", Files.readString(config));
+        }
+        assertEquals("expansion".length() + "base".length() + "map".length() + "fork".length(),
+                copied[0]);
+    }
+
+    /** A ZIP of `name, contents` pairs; a name ending in `/` is a folder. */
+    private static byte[] zip(String... entries) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
+            for (int i = 0; i < entries.length; i += 2) {
+                zip.putNextEntry(new ZipEntry(entries[i]));
+                zip.write(entries[i + 1].getBytes(StandardCharsets.UTF_8));
+                zip.closeEntry();
+            }
+        }
+        return bytes.toByteArray();
     }
 
     private static AssetImportJob begin() {

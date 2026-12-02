@@ -3,6 +3,7 @@ package org.vera20k
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
@@ -11,6 +12,7 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.ZipInputStream
 
 /**
  * Owns one import until copying, publication and cleanup have finished.
@@ -29,13 +31,22 @@ internal class AssetImportJob private constructor() : AutoCloseable {
     class Cancelled internal constructor() : IOException("Import cancelled")
 
     fun interface Copy {
+        /**
+         * Fills [directory] and returns the game folder the config names:
+         * [directory] itself, or the folder inside it that holds the game.
+         */
         @Throws(IOException::class)
-        fun into(directory: File)
+        fun into(directory: File): File
     }
 
     fun interface Config {
         @Throws(IOException::class)
         fun forDirectory(directory: File): String
+    }
+
+    /** Takes the bytes each write added, for the card's progress line. */
+    fun interface Progress {
+        fun copied(bytes: Long)
     }
 
     @Synchronized
@@ -57,10 +68,10 @@ internal class AssetImportJob private constructor() : AutoCloseable {
         // final atomic config replacement makes this new directory visible.
         val staging = Files.createTempDirectory(filesDirectory.toPath(), "ra2-import-").toFile()
         try {
-            copy.into(staging)
+            val game = copy.into(staging)
             synchronized(this) {
                 checkCancelled()
-                val contents = config.forDirectory(staging)
+                val contents = config.forDirectory(game)
                 val temporary = Files.createTempFile(filesDirectory.toPath(), ".config-", ".tmp")
                 try {
                     FileOutputStream(temporary.toFile()).use { output ->
@@ -78,10 +89,50 @@ internal class AssetImportJob private constructor() : AutoCloseable {
                     Files.deleteIfExists(temporary)
                 }
             }
-            return staging
+            return game
         } finally {
             if (!published) deleteTree(staging.toPath())
         }
+    }
+
+    /**
+     * Streams a ZIP of the installation into [directory] and returns its game
+     * folder: [directory] itself, or the one top folder a zipped folder keeps
+     * everything under.
+     *
+     * A stream reaches the ZIP's own list of entries only at its end, so the
+     * retail archives are checked once every entry is out, still before
+     * [run] publishes anything.
+     */
+    @Throws(IOException::class)
+    fun unzip(input: InputStream, directory: File, progress: Progress): File {
+        // A name without the ZIP's UTF-8 flag decodes as Latin-1, which takes
+        // every byte: a folder named in a Windows code page must not stop the
+        // import. The retail files' own names are ASCII either way. The buffer
+        // matters: ZipInputStream reads its source 512 bytes at a time.
+        ZipInputStream(input.buffered(BUFFER_BYTES), StandardCharsets.ISO_8859_1).use { zip ->
+            val buffer = ByteArray(BUFFER_BYTES)
+            while (true) {
+                checkCancelled()
+                val entry = zip.nextEntry ?: break
+                val out = entryFile(directory, entry.name)
+                if (entry.isDirectory || entry.name.endsWith('\\')) {
+                    makeDirectory(out)
+                    continue
+                }
+                makeDirectory(out.parentFile ?: throw IOException("cannot create ${entry.name}"))
+                FileOutputStream(out).buffered(BUFFER_BYTES).use { output ->
+                    while (true) {
+                        checkCancelled()
+                        val count = zip.read(buffer)
+                        if (count < 0) break
+                        output.write(buffer, 0, count)
+                        progress.copied(count.toLong())
+                    }
+                }
+            }
+        }
+        return gameFolder(directory)
     }
 
     override fun close() {
@@ -93,6 +144,22 @@ internal class AssetImportJob private constructor() : AutoCloseable {
     // without it Java sees them only on `AssetImportJob.Companion`.
     companion object {
         private val ACTIVE = AtomicReference<AssetImportJob?>(null)
+
+        /** What the engine opens directly; a folder without these is not RA2. */
+        private val REQUIRED_ARCHIVES = listOf("ra2md.mix", "ra2.mix")
+
+        /** How much a ZIP copy reads and writes at a time. */
+        private const val BUFFER_BYTES = 1 shl 16
+
+        /**
+         * Which retail archives a folder of [names] lacks, compared without
+         * case. The engine opens both directly, so a folder without them cannot
+         * be a Yuri's Revenge installation.
+         */
+        fun missingArchives(names: Iterable<String>): List<String> {
+            val present = names.mapTo(HashSet()) { it.lowercase() }
+            return REQUIRED_ARCHIVES.filterNot(present::contains)
+        }
 
         /** The import this process is running, or `null` when one already is. */
         @JvmStatic
@@ -126,6 +193,52 @@ internal class AssetImportJob private constructor() : AutoCloseable {
                 throw IOException("File escapes the import folder")
             }
             return child
+        }
+
+        /**
+         * The file a ZIP entry names inside [directory].
+         *
+         * A ZIP names its own entries: an absolute name or a `..` step would
+         * write outside the import (zip slip), so either refuses the whole ZIP,
+         * and every step still passes [child]. `\` separates steps too, as some
+         * Windows tools write it.
+         * https://developer.android.com/privacy-and-security/risks/zip-path-traversal
+         */
+        @Throws(IOException::class)
+        private fun entryFile(directory: File, name: String): File {
+            val steps = name.split('/', '\\')
+            if (name.startsWith('/') || name.startsWith('\\') || ".." in steps) {
+                throw IOException("the ZIP has a path outside its folder: $name")
+            }
+            return steps.filter { it.isNotEmpty() && it != "." }.fold(directory, ::child)
+        }
+
+        @Throws(IOException::class)
+        private fun makeDirectory(directory: File) {
+            if (!directory.isDirectory && !directory.mkdirs()) {
+                throw IOException("cannot create ${directory.name}")
+            }
+        }
+
+        /**
+         * The unpacked ZIP's game folder: [directory] when it holds the retail
+         * archives, else the one top folder that does.
+         */
+        @Throws(IOException::class)
+        private fun gameFolder(directory: File): File {
+            fun missing(folder: File) =
+                missingArchives(folder.listFiles().orEmpty().filter { it.isFile }.map { it.name })
+            if (missing(directory).isEmpty()) return directory
+            val tops = directory.listFiles().orEmpty().filter { it.isDirectory }
+            val games = tops.filter { missing(it).isEmpty() }
+            return when (games.size) {
+                1 -> games[0]
+                0 -> throw IOException(
+                    "that ZIP has no " +
+                        (listOf(directory) + tops).map(::missing).minBy { it.size }.joinToString(" or "),
+                )
+                else -> throw IOException("that ZIP holds more than one game folder")
+            }
         }
 
         @Throws(IOException::class)
