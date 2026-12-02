@@ -1,56 +1,54 @@
 ---
 layout: default
-title: "可选的Ares弹头、技术和人工智能残留"
+title: "可选的 Ares 弹头、科技对象与 AI 残留"
 lang: zh-CN
 ---
 
-# 可选的Ares弹头、技术和人工智能残留
+# 可选的 Ares 弹头、科技对象与 AI 残留
 
-*本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
-当游戏玩 Ares ([Ares](ares.md)) 时，每个构建都会运行这些；其他游戏保持其行为。这些是第一阶段切换在链之间留下的小机制。
+当对局按 Ares 运行时（[Ares](ares.md)），每个构建都会运行这些机制；其他对局保持各自行为。它们都是第一阶段交接时落在各条链之间的小机制。
 
 ```ini
 [General]
 TeamRetaliate=yes          ; 成形的 AI 队伍把攻击者定为其焦点
-CanMakeStuffUp=yes         ; 愚人节：Rules 重画，步兵恐慌
+CanMakeStuffUp=yes         ; 愚人节：规则重掷，步兵恐慌
 [GAPILL]                   ; BuildingType
-AIInnerBase=yes            ; AI 用内基地键放置它
-EVA.Lost=EVA_StructureSold ; 玩家建筑死亡时说出
+AIInnerBase=yes            ; AI 用内圈基地键放置它
+EVA.Lost=EVA_StructureSold ; 玩家建筑被摧毁时播报
 [E1]                       ; TechnoType
-EVA.Lost=none              ; Foot 损失保持静默（默认 EVA_UnitLost）
+EVA.Lost=none              ; 步兵损失保持静默（默认 EVA_UnitLost）
 DontScore=yes              ; ……任何 DontScore/Insignificant 类型同样
 ```
 
 ## VERA20K 的归属
 
-- `sim/game_entity/emp.rs`：`ares_cell_spread_items`，getCellSpreadItems (`10076660`) 和 includeInAir 的一个端口，其中 applyIronCurtain (`10052890`)、applyAttachedEffect (`10052700`) 和 CreateEMPulse (`10062240`) 都经过：单元格列表，然后是 Location 在 `CellSpread * 256` 内且 GetHeight 大于 0 的每个 FootClass 对象；最终的 GetCoords 测试将空中飞机的距离减半。
-- `sim/powered_by.rs`：EnableEMPEffect2（`10062980`）从其团队（`leave_team`，`0x006EA870`）中抽出一个 Foot，在Deactivate后重新选择选定的受害者，并运行updateSpawnManager（`10063070`）和从属管理器的SuspendWork； DisableEMPEffect2 (`10062650`) 运行 updateSpawnManager 和 ResumeWork。 updateSpawnManager 键位于 EMP 计数器 (Techno+0x504) 上，因此 PoweredBy 停用会单独恢复而不是暂停生成计时器，如Ares (Ares) 中那样。 TechnoExt::Destroy (`10044300`) 是`ares_techno_destroy`。
-- `sim/team_script_vm/team_ai.rs`：TeamClass_AttackedBy_Retaliate（`1003A180`，钩子`0x6EB432`）替换了`TeamClass::Took_Damage @ 0x006EB380`的死尾。 IsCloseEnoughToAttackCoords (vt+0x3B0, `0x006F7930`) 是中心 GetCoords 单元格与 SelectWeapon 的选择 (`techno_can_fire_at_target`) 的 CanFireAt。
-- `sim/ai_base_site.rs`：HouseClass_FindPlaceToBuild_Evaluate（`10023860`，钩`0x506306`）：`AIInnerBase.Get(CloakGenerator)`选择内部基键（`0x00506329..0x0050640D`，`SiteKey::InnerBase`）：单位中心距基本或起始单位坐标的Sqrt_Approx距离。
-- `sim/combat/techno_death.rs`：`death_announcement_event`中的 FootClass_Destroyed（`10049080`，钩`0x4D98C0`）：DontScore，Insignificant和Spawned保持沉默，该行是类型的`EVA.Lost`（从未绑定到EVA目录的规则集采用Initialize的`EVA_UnitLost`），无论雷达事件是否被允许，它都会播放（`app/match_runtime/sound_dispatch.rs`）。 BuildingClass_Destroyed_UnitLost（`10013F10`，钩子`0x44D760`）头`building_death_announcement`，`BuildingClass::Death_Announcement @ 0x0044D760`的一个端口，被时间擦除，并在Ares下，BuildingClass_ReceiveDamage_Destroyed（`10014520`，钩子`0x44266B`，在DestructionEffects之后）调用。
-- `sim/ares_make_stuff_up.rs`：CanMakeStuffUp。 ValidateThings（`100677B0`，钩子`0x687C16`）在秘密实验室通过后从`finalize_scenario_post_map`运行，在每种模式下：它的25到28个规则抽签加上日志的“Gremlins”洗牌的十个抽签，按照DLL的顺序，保存为`AresMadeUpRules`（与模拟一起保存在其状态散列中）。 LogicClass_Update_1000（`100680F0`，钩`0x55AFB3`）主导主帧的逻辑：每第90帧，每个站立的InfantryClass行绘制`RandomRanged(0, 99)`（低于8个Panic `0x00521C10`，低于12个UnPanic `0x00521C40`），并且一个在415个轻子之上的伞降掉落其座舱盖并像炸弹一样落下跌倒率 0。
-- `sim/game_entity/emp.rs`：EMP 传送 (`10062320`) 现在可以带走 Fly 和 Jumpjet 受害者和生成器； enableEMPEffect (`10062B40`) 使用发射器运行 updateSpawnManager，因此火箭杀伤是实时的 ([ares-emp.md](ares-emp.md))。
+- `sim/game_entity/emp.rs`：`ares_cell_spread_items`，`getCellSpreadItems`（`10076660`）的唯一移植，带 includeInAir，`applyIronCurtain`（`10052890`）、`applyAttachedEffect`（`10052700`）与 `CreateEMPulse`（`10062240`）都走它：先取格子列表，再取 Location 落在 `CellSpread * 256` 内且 `GetHeight` 大于 0 的每个 FootClass 对象；最后的 GetCoords 判定会把空中飞行器的距离减半。
+- `sim/powered_by.rs`：`EnableEMPEffect2`（`10062980`）把步兵移出队伍（`leave_team`，`0x006EA870`），在 `Deactivate` 之后重新选中被选中的受害者，并运行 `updateSpawnManager`（`10063070`）与从属管理器的 `SuspendWork`；`DisableEMPEffect2`（`10062650`）运行 `updateSpawnManager` 与 `ResumeWork`。`updateSpawnManager` 以 EMP 计数器（Techno+0x504）为键，因此单是 `PoweredBy` 的停用会恢复、而不是暂停生成计时器，与 Ares 一致。`TechnoExt::Destroy`（`10044300`）即 `ares_techno_destroy`。
+- `sim/team_script_vm/team_ai.rs`：`TeamClass_AttackedBy_Retaliate`（`1003A180`，钩子 `0x6EB432`）替换 `TeamClass::Took_Damage @ 0x006EB380` 中已失效的尾部。`IsCloseEnoughToAttackCoords`（vt+0x3B0，`0x006F7930`）就是中心 `GetCoords` 所在格的 `CanFireAt`，配 `SelectWeapon` 的选择（`techno_can_fire_at_target`）。
+- `sim/ai_base_site.rs`：`HouseClass_FindPlaceToBuild_Evaluate`（`10023860`，钩子 `0x506306`）：`AIInnerBase.Get(CloakGenerator)` 选择内圈基地键（`0x00506329..0x0050640D`，`SiteKey::InnerBase`），即以格子中心的 `GetCoords` 到基地或起始格坐标的 `Sqrt_Approx` 距离。
+- `sim/combat/techno_death.rs`：`death_announcement_event` 中的 `FootClass_Destroyed`（`10049080`，钩子 `0x4D98C0`）：`DontScore`、`Insignificant` 与 `Spawned` 保持静默；播报行取类型的 `EVA.Lost`（规则集从未绑定 EVA 目录时用 Initialize 的 `EVA_UnitLost`）；无论雷达事件是否被准入，它都会播放（`app/match_runtime/sound_dispatch.rs`）。`BuildingClass_Destroyed_UnitLost`（`10013F10`，钩子 `0x44D760`）是 `building_death_announcement` 的入口，即 `BuildingClass::Death_Announcement @ 0x0044D760` 的唯一移植；超时空抹除会调用它，Ares 下 `BuildingClass_ReceiveDamage_Destroyed`（`10014520`，钩子 `0x44266B`，在 DestructionEffects 之后）也会调用。
+- `sim/ares_make_stuff_up.rs`：CanMakeStuffUp。`ValidateThings`（`100677B0`，钩子 `0x687C16`）在秘密实验室那一趟之后由 `finalize_scenario_post_map` 运行，所有模式都跑：它的 25 到 28 次 Rules 抽取，加上日志里 “Gremlins” 洗牌的十次抽取，按 DLL 的顺序，保存为 `AresMadeUpRules`（随 Simulation 存档，并计入其状态哈希）。`LogicClass_Update_1000`（`100680F0`，钩子 `0x55AFB3`）是主帧 Logic 的入口：每第 90 帧，每个站立的 InfantryClass 行抽一次 `RandomRanged(0, 99)`（低于 8 触发 Panic `0x00521C10`，低于 12 触发 UnPanic `0x00521C40`），而高度超过 415 lepton 的伞降步兵会丢掉伞盖，以 FallRate 0 像炸弹一样坠落。
+- `sim/game_entity/emp.rs`：EMP 投送（`10062320`）现在也会作用到 Fly 与 Jumpjet 的受击者及其生成者；`enableEMPEffect`（`10062B40`）带着发射者运行 `updateSpawnManager`，因此火箭击杀是活的（[ares-emp.md](ares-emp.md)）。
 
 ## 钩子
 
-| 钩子 | Ares.dll | 名称 |状态 |
+| 钩子 | Ares.dll | 名称 | 处置 |
 |---|---|---|---|
-| （助手） | `10076660` | Helpers::Alex::getCellSpreadItems | 移植：空中 FootClass 传球和半距离 |
-| （助手） | `10062980` | EMPulse::EnableEMPEffect2 | 移植：团队、重选、重生和奴隶更新 |
-| （助手） | `10062650` | EMPulse::DisableEMPEffect2 | 移植：生成和从属更新；它的 Foot 恢复是 EMP 尾部的所有者 |
-| （助手） | `10063070` | EMPulse::updateSpawnManager | 移植 |
-| `6EB432` | `1003A180` | TeamClass_AttackedBy_Retaliate | 移植 |
-| `506306` | `10023860` | HouseClass_FindPlaceToBuild_Evaluate | 移植（没有 Ares 的游戏保留 `CloakGenerator=` 的普通键） |
-| `4D98C0` | `10049080` | FootClass_Destroyed | FootClass_Destroyed 的移植 |
-| `44D760` | `10013F10` | BuildingClass_Destroyed_UnitLost | 移植 |
-| `44266B` | `10014520` | BuildingClass_ReceiveDamage_Destroyed | BuildingClass_ReceiveDamage_Destroyed移植 |
-| `51E748` | `10049710` | InfantryClass_GetActionOnObject_NoSelfGuardArea | ported: `Simulation::infantry_healer_guards_itself` |
-| `687C16` | `100677B0` | CanMakeStuffUp 的规则随机化 | 移植：绘制并保存值；消费者剩余，如下 |
-| `55AFB3` | `100680F0` | LogicClass_Update_1000 | 逻辑类移植 |
-| `6FFEC0` | `10056D30` | TechnoClass_GetActionOnObject_IvanBombsA | ported: `Simulation::bomb_detonate_action`, asked ahead of the berserk and warp exits ([ares-ivan-bomb-abductor.md](ares-ivan-bomb-abductor.md)) |
+| （辅助函数） | `10076660` | Helpers::Alex::getCellSpreadItems | 已移植：空中 FootClass 一趟与半距离 |
+| （辅助函数） | `10062980` | EMPulse::EnableEMPEffect2 | 已移植：队伍、重选、生成与从属更新 |
+| （辅助函数） | `10062650` | EMPulse::DisableEMPEffect2 | 已移植：生成与从属更新；其步兵恢复归 EMP 尾部所有 |
+| （辅助函数） | `10063070` | EMPulse::updateSpawnManager | 已移植 |
+| `6EB432` | `1003A180` | TeamClass_AttackedBy_Retaliate | 已移植 |
+| `506306` | `10023860` | HouseClass_FindPlaceToBuild_Evaluate | 已移植（不运行 Ares 的对局对 `CloakGenerator=` 保留普通键） |
+| `4D98C0` | `10049080` | FootClass_Destroyed | 已移植 |
+| `44D760` | `10013F10` | BuildingClass_Destroyed_UnitLost | 已移植 |
+| `44266B` | `10014520` | BuildingClass_ReceiveDamage_Destroyed | 已移植 |
+| `51E748` | `10049710` | InfantryClass_GetActionOnObject_NoSelfGuardArea | 已移植：`Simulation::infantry_healer_guards_itself` |
+| `687C16` | `100677B0` | CanMakeStuffUp 的规则随机化 | 已移植：抽取与保存值；消费者仍为残留，见下 |
+| `55AFB3` | `100680F0` | LogicClass_Update_1000 | 已移植 |
+| `6FFEC0` | `10056D30` | TechnoClass_GetActionOnObject_IvanBombsA | 已移植：`Simulation::bomb_detonate_action`，在狂暴与超时空出口之前询问（[ares-ivan-bomb-abductor.md](ares-ivan-bomb-abductor.md)） |
 
 ## 残留
 
-- `CanMakeStuffUp` 的规则读者：`AresMadeUpRules` 回答 DLL 写入的每个值（VeteranRatio、BuildSpeed、BuildupTime、RefundPercent、GrowthRate、Stray、FlightLevel、两个坠落率、三个机组人员、HoverHeight、WindDirection、MaximumQueuedObjects、MaxWaypointPathLength、CruiseHeight、四种颜色、PoseDir、DeployDir、Gravity、IvanTimedDelay、 PlayerAutoCrush、PlayerReturnFire、PlayerScatter），但是大约 110 个 Rust 阅读网站，其中许多是没有模拟的免费功能，仍然阅读编写的规则。触发器：`CanMakeStuffUp=yes`，由非原版 INI 设置。效果：所制定的值仍然有效；抽签、顺序和步兵传球均与 DLL 匹配。
-- EMP：LaserFencePost 的栅栏重新计算 ([ares-emp.md](ares-emp.md))；包括每一个 Foot 移动器、隧道和着陆飞机的飞行旋转，并且覆盖每一个易受 EMP 影响的建筑物。
+- `CanMakeStuffUp` 的规则读取点：`AresMadeUpRules` 会回答 DLL 写入的每个值（VeteranRatio、BuildSpeed、BuildupTime、RefundPercent、GrowthRate、Stray、FlightLevel、两个坠落率、三种乘员、HoverHeight、WindDirection、MaximumQueuedObjects、MaxWaypointPathLength、CruiseHeight、四种颜色、PoseDir、DeployDir、Gravity、IvanTimedDelay、PlayerAutoCrush、PlayerReturnFire、PlayerScatter），但约 110 处 Rust 读取点——其中不少是拿不到 Simulation 的自由函数——仍然读作者写的规则。触发条件：`CanMakeStuffUp=yes`，没有任何原版 INI 设置它。影响：作者写的值继续生效；抽取、顺序与步兵那一趟与 DLL 一致。
+- EMP：LaserFencePost 的围栏重算（[ares-emp.md](ares-emp.md)）；包括每个步兵移动器、Tunnel，以及已降落飞行器的 Fly 旋转，并覆盖所有易受 EMP 影响的建筑。
