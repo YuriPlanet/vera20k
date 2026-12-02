@@ -192,7 +192,7 @@ fn harvest_cell_sends_the_harvester_to_the_module_cell() {
     install(&mut scene, EVENT_HARVEST_CELL, harvester as i64, cell);
     let found = {
         let runtime = &mut scene.runtime;
-        crate::sim::miner::ore_scan::search_for_tiberium_and_move(
+        crate::sim::miner::ore_scan::search_for_tiberium_and_move_for_test(
             &mut runtime.simulation,
             &runtime.resources.rules,
             Some(runtime.resources.rules.overlay_registry()),
