@@ -57,7 +57,7 @@ Buffer hooks 通过 ParseList（`1005B340` 及其实例）读取规则类型列�
 | `0x51F716` | `1005CD20` | 部署人员的卸载在守卫之后返回 1，而不是 450 | ported: `deploy::infantry_mission_unload` |
 | `0x52070F` | `1005CDD0` | 一名隐身步兵浮出水面，仅在射程内开火 | 移植：`world_fire`步兵案例9（无测试：火路装置） |
 | `0x52BA78` | `1005D7F0` | 动画 ParaDrop、Chronosphere、IronCurtain、Detonate、BlueMove 和 IvanBomb 光标 | 演示文稿（光标计时） |
-| `0x52BB64`, `0x53029E`, `0x6BD7E3` | `1005C940`, `1005CE30`, `1005C950` | 基础 MIX 文件安装在 LANGMD.MIX 之前，`ares.mix` 安装在扩展存档之后，位于母版之前 | ported: `AssetManager::mount_base_mix_files` |
+| `0x52BB64`, `0x53029E`, `0x6BD7E3` | `1005C940`, `1005CE30`, `1005C950` | 基础 MIX 文件安装在 LANGMD.MIX 之前，`ares.mix` 安装在扩展存档之后，位于主 MIX 之前 | ported: `AssetManager::mount_base_mix_files` |
 | `0x6BE9BD` | `1005D840` | Ares资源 | 不适用：DLL/资源管道 |
 | `0x531726`, `0x53173F` | `1005D130`, `1005D140` | 加载屏幕点 | 介绍 |
 | `0x534F89`, `0x5C9A6E`, `0x5FDDA4`, `0x615BD3`, `0x6BB9DD`, `0x720A61`, `0x720C42`, `0x720DE8`, `0x720F37` | 各种 | 日志行 | 不适用：记录 |

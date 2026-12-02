@@ -34,7 +34,7 @@ lang: zh-CN
 
 现有的`current_type_speed`/Foot getter消耗其原始House、截断、FASTER和速度分数顺序中的有效乘数。`Drive`、`Walk`、`Hover`、运动准备和目标提前量已经共享该吸气剂；没有人再次乘以 AttachEffect。通过现有的确定性算术所有者，折叠保留本机有序 x87 状态，直到进行二进制 64 存储为止。当前的 Rust Fly、Jumpjet 和 Rocket 运动不读取此 Foot getter。他们的附加速度消费者行为仍未得到该 Drive 链的证实；来源观察并不能证明本地人不需要这种支持。
 
-[Four native speed histories](../../tools/rules_oracle/ares_attach_speed.json) 覆盖刷新/过期、先前的速度箱子、减速时箱子拾取，然后重复拒绝和DiscardOnEntry，以及与中性附件共存。他们的[producer](../../tools/rules_oracle/ares_attach_speed.py) 重用现有的本机探针并执行真正的读取器、聚合、木箱钩子和常见的 Foot getter。这些历史是与六部保留的中立历史分开执行的；断言输出投影不会重新运行或从 Rust 派生数字黄金。 [Metadata](../../tools/rules_oracle/ares_attach_speed.meta.json) 记录本地身份和提供的世界边界。
+[Four native speed histories](../../tools/rules_oracle/ares_attach_speed.json) 覆盖刷新/过期、先前的速度木箱、减速时的木箱拾取，然后重复拒绝和DiscardOnEntry，以及与中性附件共存。他们的[producer](../../tools/rules_oracle/ares_attach_speed.py) 重用现有的本机探针并执行真正的读取器、聚合、木箱钩子和常见的 Foot getter。这些历史是与六部保留的中立历史分开执行的；断言输出投影不会重新运行或从 Rust 派生数字黄金。 [Metadata](../../tools/rules_oracle/ares_attach_speed.meta.json) 记录本地身份和提供的世界边界。
 
 在那些有界控件中，文本`0.2`存储`3FC9999999999999`；原始速度 10 变为 1，而不是 2。 prior1.2 crate 会降低速度2并在到期时恢复11。 Drive Process 和父 Bullet 是 Rust 生产集成检查，而不是本机移动距离黄金。父级 Airburst 爆炸先于其后来的子级风扇达到共享的预效果。未实现的Airburst风扇仍然是一个单独的射弹残留物；该链不制造它。
 

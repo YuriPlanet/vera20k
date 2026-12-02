@@ -106,7 +106,7 @@ SpyPlane.Mission=SpyplaneApproach
 
 **腾出空间。** 扭曲的物体会像以前一样杀死其着陆单位上的物体，但`Chronoshift.Crushable=no`物体像铁幕物体一样受到保护（到达的物体会死亡），而随着`[General] ChronoInfantryCrush=no`到达的步兵会死于任何非步兵的东西。
 
-**单位向后行驶。**Ares扭曲迫使单位的驾驶或船舶轨迹到达其扭曲的坐标。 Teleport 中没有任何内容说明，它们的 END 或 Foot AI 会重置隐藏的Locomotor，因此一旦它再次激活，其到源单位的处理路径和单位就会驱动回来，除非源无法访问； Launchpad 上的 Ares 错误报告 896231 描述了时间转移坦克的回归。维拉保留了这个。
+**单位向后行驶。**Ares扭曲迫使单位的`Drive` 或 `Ship` 轨迹到达其扭曲的坐标。 Teleport 中没有任何内容说明，它们的 END 或 Foot AI 会重置隐藏的Locomotor，因此一旦它再次激活，其到源单位的处理路径和单位就会驱动回来，除非源无法访问； Launchpad 上的 Ares 错误报告 896231 描述了时间转移坦克的回归。维拉保留了这个。
 
 **间谍飞机。** `Type=SpyPlane` 前往Ares处理程序：带电发射将 `SpyPlane.Count` (1) 飞机发送至单位 `SpyPlane.Mission` (SpyplaneApproach) 中的 `SpyPlane.Type` (`SPYP`) 飞机，不引发雷达事件并播放 `EVA_SpyPlaneReady` 作为其就绪线。
 

@@ -32,7 +32,7 @@ TechLevel → Shots → AllowPlayer/AllowAI → RequiredHouses/ForbiddenHouses
 → AuxBuilding → Aux/NegBuildings → Aux/NegTechnos
 ```
 
-Phobos将其安装在Ares的 `SuperWeaponTypeClass::IsAvailable` (`src/Misc/Hooks.Ares.cpp`) 上方，因此Ares之门保持在原位，而Phobos的门将其包裹起来。技术向量是`ValueableVector<TechnoTypeClass*>`：每个令牌在每个技术系列（`TechnoTypeClass::Find`）中解析，未知名称被跳过，到达的列表替换保留的列表，并且不存在的键保留它。上文列出的建筑门控条件——原版 `AuxBuilding=` 和 Ares `SW.AuxBuildings`/`SW.NegBuildings`——仍由其现有所有者保留。
+Phobos将其安装在Ares的 `SuperWeaponTypeClass::IsAvailable` (`src/Misc/Hooks.Ares.cpp`) 上方，因此Ares之门保持在原位，而Phobos的门把它包住。技术向量是`ValueableVector<TechnoTypeClass*>`：每个令牌在每个技术系列（`TechnoTypeClass::Find`）中解析，未知名称被跳过，到达的列表替换保留的列表，并且不存在的键保留它。上文列出的建筑门控条件——原版 `AuxBuilding=` 和 Ares `SW.AuxBuildings`/`SW.NegBuildings`——仍由其现有所有者保留。
 
 ## VERA20K 拥有它的地方
 

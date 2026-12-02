@@ -68,4 +68,4 @@ IsDetachedRailgun=yes            ; railgun line and system on every shot
 
 ## 未移植
 
-这个链条上什么都没有。 Ares 激光波穿过共享的连续 Z 光栅； Draw_Laser 的环形包裹 Z 分支（插图 2）仅保留用于测试，就像 Sonic 和 MagBeam 一样。
+这个链条上什么都没有。 Ares 激光波穿过共享的连续 Z 光栅； Draw_Laser 的环状包绕 Z 分支（插图 2）仅保留用于测试，就像 Sonic 和 MagBeam 一样。

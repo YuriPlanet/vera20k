@@ -60,7 +60,7 @@ lang: zh-CN
 | `Bootstrap` | `Campaign` | `Campaign` | 开局时使用地图预设阵营的构造路径。需要显式声明时写 `Bootstrap=Campaign`。 |
 | `AllowWinTags` | `RequireClear` / `Ignore` | `RequireClear` | 核准胜利时，`RequireClear` 要等阵营的 AllowWin 标签计数清零，`Ignore` 跳过计数检查。结果计时仍然有效。 |
 | `ComputerParanoid` | `Disabled` / `React` | `Disabled` | AI 收到重新判断敌我或结盟的请求时，`React` 允许进入 Computer_Paranoid 逻辑。其他阵营和规则检查仍会进行。 |
-| `Crates` | `Keep` / `Skip` | `Keep` | 载入覆盖物时，`Keep` 保留地图上摆好的箱子，`Skip` 跳过。对局中定时刷箱子的处理由 `UsesMatchCrates` 控制。 |
+| `Crates` | `Keep` / `Skip` | `Keep` | 载入覆盖物时，`Keep` 保留地图上摆好的木箱，`Skip` 跳过。对局中定时刷木箱的处理由 `UsesMatchCrates` 控制。 |
 | `AiBase` | `RetainAuthoredNodes` / `ReplaceUnavailableNodes` | `RetainAuthoredNodes` | AI 处理基地节点时，`RetainAuthoredNodes` 保留地图布置，`ReplaceUnavailableNodes` 允许按 AI 规则替换失效或反复放置失败的节点。 |
 | `DoubleOwned` | `OwnerMask` / `AllCountries` | `OwnerMask` | 选择工厂时，`OwnerMask` 用通常的国家所有者掩码。`AllCountries` 会放宽标有 `DoubleOwned=Yes` 的类型的掩码。 |
 | `TeamCreationLimitScope` | `AllHouses` / `PerHouse` | `AllHouses` | 创建小队时，计算 TeamType 的 `Max=` 是否已满。可以统计所有阵营的实例，也可只统计创建者的阵营。 |
@@ -77,7 +77,7 @@ lang: zh-CN
 | `UsesCampaignDiscovery` | `Yes` / `No` | `Yes` | 视野发现及目标选择采用战役检查。只供一个客户端使用的发现流程仍要求本地执行。此项不会在角色之间共享视野。 |
 | `UsesCampaignBaseDefense` | `Yes` / `No` | `Yes` | 基地受攻击时，采用战役规则决定被攻击对象的应对方式，以及哪些防守单位能响应。 |
 | `UsesDirectedHunterSeekerTargeting` | `Yes` / `No` | `No` | 发射 Ares 猎杀者时，允许 AI 采用已指定的敌对目标阵营。`RandomOnly` 允许时人类阵营可优先选择非被动目标。 |
-| `UsesMatchCrates` | `Yes` / `No` | `No` | 对局中使用多人箱子流程，包括定时位置和拾取判定。要自动刷箱子，还需启用对局的箱子选项。 |
+| `UsesMatchCrates` | `Yes` / `No` | `No` | 对局中使用多人木箱流程，包括定时位置和拾取判定。要自动刷木箱，还需启用对局的木箱选项。 |
 | `UsesEliminationResults` | `Yes` / `No` | `No` | 结算检查时按阵营淘汰规则得出结果并清理。默认值保留关卡用触发器设置胜负的路径。 |
 | `UsesRoomOptions` | `Yes` / `No` | `No` | 构造场景时使用房间起始标志，采用对局的采矿车免伤及矿石生长、蔓延路径。这些字段改由该路径给出。 |
 | `UsesCampaignDiplomacy` | `Yes` / `No` | `Yes` | 点外交按钮时使用战役简报行为。此选项也会改变被动或平民阵营的外交处理。带角色权限的简报另见 `NetworkDiplomacyBriefing`。 |

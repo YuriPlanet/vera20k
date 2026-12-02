@@ -10,7 +10,7 @@ lang: zh-CN
 
 爆炸可以使地面凹陷，就像《泰伯利亚之日》中那样。默认情况下它是关闭的。在遭遇战屏幕上，按**游戏选项**并勾选**地形变形**；后来的每场游戏都会玩它，然后核武器也会留下一个弹坑。 LAN 或在线房间播放其主机的设置，主机可以在房间的游戏选项中更改该设置，并且保存会保留其开始时的规则。快速匹配可以玩原始游戏，无需它。
 
-每次新游戏时，盒子都会打开`TerrainDeformation=`。模组或地图也可以设置这些键，并且地图可以为自己的游戏关闭变形：
+每次新游戏时，该选项框会打开`TerrainDeformation=`。模组或地图也可以设置这些键，并且地图可以为自己的游戏关闭变形：
 
 ```ini
 [CombatDamage]
@@ -21,7 +21,7 @@ DeformLowestLevel=-4     ; the lowest Level a dent digs to, default -4
 CraterLevel=1            ; how many dents a landing meteor makes, default 4; retail sets 1
 ```
 
-gamemd 仍然读取每个弹头的 `Deform=` 和 `DeformThreshhold=` 但从不使用它们。一旦开启，放置它们的原版弹头（HE、V3WH、DMISLWH、CMISLWH、ARTYHE、SCHOPWH、ORCAHE 和 IonCannonWH）就会在地面上留下凹痕。核导弹的`NUKE`弹头两者都没有设置，因此盒子还给了它`Deform=100%`和VERA的`DeformDepth=3`和`DeformRadius=10`，除非规则已经设置了它们。仅使用规则键，就可以自己给出：
+gamemd 仍然读取每个弹头的 `Deform=` 和 `DeformThreshhold=` 但从不使用它们。一旦开启，放置它们的原版弹头（HE、V3WH、DMISLWH、CMISLWH、ARTYHE、SCHOPWH、ORCAHE 和 IonCannonWH）就会在地面上留下凹痕。核导弹的`NUKE`弹头两者都没有设置，因此该选项框还给了它`Deform=100%`和VERA的`DeformDepth=3`和`DeformRadius=10`，除非规则已经设置了它们。仅使用规则键，就可以自己给出：
 
 ```ini
 [NUKE]

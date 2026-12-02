@@ -88,12 +88,12 @@ python android/tools/make_launcher_icons.py
 - 当路由器提供 2.4 和 5 GHz 不同的子网时，两者位于同一频段；
 - 桌面对等方的防火墙允许 UDP 1234 入站。
 
-LAN 大厅在打开时将应用程序绑定到 Wi-Fi（`ConnectivityManager.bindProcessToNetwork`、`util::lan_network`），因此即使蜂窝网络已启动或 Wi-Fi 没有互联网，其广播也会通过 Wi-Fi 离开。当大厅列表显示时 Wi-Fi 发生变化，会在新网络上重新打开大厅的插座；房间或比赛期间的变更等待大厅。
+LAN 大厅在打开时将应用程序绑定到 Wi-Fi（`ConnectivityManager.bindProcessToNetwork`、`util::lan_network`），因此即使蜂窝网络已启动或 Wi-Fi 没有互联网，其广播也会通过 Wi-Fi 离开。当大厅列表显示时 Wi-Fi 发生变化，会在新网络上重新打开大厅的套接字；房间或比赛期间的变更等待大厅。
 
 游戏中还有两个条件：
 
 - **一种构建，一种功能集** ([build check](Networking.md#build-check))。 APK 是使用 `--no-default-features` 构建的，因此桌面对等点也必须如此。主机的游戏显示在列表中，但主机拒绝加入：访客看到请求被拒绝和“VERA20k 构建或启用的游戏功能不同”。
-- **玩家名称是局域网身份**，冲突看起来就像“其他玩家不存在”。玩家会丢弃名称与自己匹配的广告，因此保留在默认`[New Player]` 的两个玩家永远不会看到彼此的游戏。 Android 还没有文本输入，因此该活动会附加 Android ID 的最后三个十六进制数字：全新安装以 `[New Player]-1A2` (`util::device_identity`) 形式进入大厅。该 ID 在重新安装和应用程序数据清除后仍然存在，并且仅在恢复出厂设置时更改。其他所有平台都保留股票名称。
+- **玩家名称是局域网身份**，冲突看起来就像“其他玩家不存在”。玩家会丢弃名称与自己匹配的广告，因此保留在默认`[New Player]` 的两个玩家永远不会看到彼此的游戏。 Android 还没有文本输入，因此该活动会附加 Android ID 的最后三个十六进制数字：全新安装以 `[New Player]-1A2` (`util::device_identity`) 形式进入大厅。该 ID 在重新安装和应用程序数据清除后仍然存在，并且仅在恢复出厂设置时更改。其他所有平台都保留原版名称。
 
 客人还需要在自己的地图库中保存主人的地图。
 
