@@ -137,7 +137,7 @@ Der Namespace verwendet die Form `Owner.Verb`, alle sind integrierte Funktionen 
 
 **Aktion**: `Nuke(h, c)`, `Spawn(Type, h, c)`, `Reinforce(h, Type, n)`, `Notify(h, "text")`
 
-**Staat**: `Global("name")`, `SetGlobal("name", n)`, `Flag(u, "name")`, `SetFlag(u, "name", n)`, `ClearFlag(u, "name")`
+**Zustand**: `Global("name")`, `SetGlobal("name", n)`, `Flag(u, "name")`, `SetFlag(u, "name", n)`, `ClearFlag(u, "name")`
 
 **Regeln** (schreibgeschützt, v1 enthält nur diese Elemente): `RuleInt("General", "SomeKey")` Es wird erst geöffnet, wenn es implementiert ist; v1 bietet keine Schnittstelle zum Lesen von Regeln, um eine Halbsatzsemantik zu vermeiden.
 
@@ -147,12 +147,12 @@ Zwang:
 - Hostnamen, die nicht aufgeführt sind, melden während des Ladezeitraums einen Fehler und werden zur Laufzeit nicht abgedeckt.
 - Zusätzlich zur Anzahl der Schritte zählt jeder Host-Aufruf eine zusätzliche „Arbeitslast“ (gescannte Objekte werden anhand der Anzahl der Objekte berechnet), was mit dem Abrechnungskaliber von wasm übereinstimmt, um zu verhindern, dass ein Aufruf das Budget umgeht.
 
-## 9. Staatsmodell
+## 9. Zustandsmodell
 
 - Skript global: `Global`/`SetGlobal`, der Schlüssel ist der Symbolname und der Wert ist `int`. Beschränkung pro Skript auf 64 Schlüssel, 64-Bit-Werte.
 - Flag pro Objekt: `Flag`/`SetFlag`, Schlüsselsymbolname + `int` Wert; Darf nur an `Unit`/`House` aufgehängt werden, jedes Skript hat eine Obergrenze von 16 Schlüsseln pro Objekt.
 - Timer/Warteschlange: Bei `Stride` zählt nur die auf der Engine-Seite zu liefernde Warteschlange, und das Skript kann keine eigene Uhr erstellen.
-- Alle Staaten umfassen Archivierung, Status-Hashing und Online-Verifizierung (§10).
+- Alle Zustände umfassen Archivierung, Status-Hashing und Online-Verifizierung (§10).
 
 ## 10. Archiv und online
 
