@@ -1,81 +1,81 @@
 ---
 layout: default
-title: "可选的Ares门、墙壁、沟渠、隧道和基础钩子"
+title: "可选的 Ares 大门、墙体、战壕、隧道与地基钩子"
 lang: zh-CN
 ---
 
-# 可选的Ares门、墙壁、沟渠、隧道和基础钩子
+# 可选的 Ares 大门、墙体、战壕、隧道与地基钩子
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-当游戏玩 Ares 时，每个构建都会采用这些钩子 ([Ares](ares.md))；其他游戏保留下面指定的每个原版路径。本页涵盖了其他页面未引用的`Ext/Building/Hooks.Gates.cpp`、`Hooks.Infiltrate.cpp`（侧边栏和AllyWith）、`Hooks.Sensor.cpp`（重绘）、`Hooks.Trenches.cpp`、`Hooks.Tunnels.cpp` 和`Ext/BuildingType/Hooks.cpp`（点、大纲、取消部署）的钩子。最后的表格给出了每个人的性格。
+游戏按 Ares 运行时（[Ares](ares.md)），每个构建都会接上这些钩子；其他游戏保留下文点名的每一条原版路径。本页覆盖 `Ext/Building/Hooks.Gates.cpp`、`Hooks.Infiltrate.cpp`（侧边栏与 AllyWith 部分）、`Hooks.Sensor.cpp`（重绘）、`Hooks.Trenches.cpp`、`Hooks.Tunnels.cpp` 与 `Ext/BuildingType/Hooks.cpp`（格、轮廓、取消部署）中其他页面未引用的钩子。末尾表格给出每个钩子的处置。
 
 ```ini
 [SANDTRCH]                ; BuildingType
-IsTrench=Sand             ; 一种战壕（区分大小写的名称）；放置
-GuardRange=4              ;   把它链接到同种类的战壕
+IsTrench=Sand             ; 一种战壕（名称区分大小写）；放置时
+GuardRange=4              ;   把它链到同类型的战壕
 
 [TunnelTypes]
-0=Subway                  ; 每个值命名一种隧道类型（任意大小写）
+0=Subway                  ; 每个值命名一种隧道类型（不区分大小写）
 
 [Subway]
-Passengers=8              ; 每个阵营的网络容纳这么多（-1：任意）
-MaxSize=0                 ; 已读取，3.0 中无人使用
+Passengers=8              ; 每个阵营的网络容纳这么多（-1：不限）
+MaxSize=0                 ; 已读取，3.0 中没有任何东西使用
 
 [GATUNNEL]                ; BuildingType
 Tunnel=Subway             ; Subway 网络的一个入口
-SizeLimit=15              ; 可进入的最大 Size=
+SizeLimit=15              ; 允许进入的最大 Size=
 ```
 
-## 它的作用
+## 具体行为
 
-- **Walls.** `CellClass::IsWallConnectableInDirection`（`0x00480510`，类型为 -1）的任意墙查询回答 OverlayType 的 `Wall=` 的任何索引，而不是普通的 GAWALL、NAWALL 和 GAFWLL 文字（Ares `10015740`、hook `0x480534`；`sim::cell_kernel::wall_connection_step`）。原版沙袋 (GASAND)、民用围栏 (CAFNCB、CAFNCW、CAFNCP) 和克里姆林宫墙 (CAKRMW) 现在都算在内：`Wall=yes` 弹头可能会向其后面的目标开火 (`combat::line_of_fire`)，直弹会停在其上 (`world::projectile_collision`)，弹跳会停在其上 (`world::bounce_terrain`)。 Sparks 保留文字：Ares 模拟 Spark 系统，无需 LineTrail 或 AlphaImage 本身 (ParticleSystemExt)，VERA 不会移植 ([ares-anim-particles.md](ares-anim-particles.md))。
-- **墙上的门。** `CellClass::Is_Clear_To_Build` (`0x0047C620`) 仅当配售阵营拥有墙时才承认墙上覆盖物上的建筑物；那么任何`Gate=`类型都站在任何`Wall=yes`覆盖层上，并且一个类型站在其自己的`ToOverlay=`覆盖层上的任何索引处的损坏阶段上，而不仅仅是GASAND、GAWALL和NAWALL。否则，`[General]` WallTower 和门列表将像以前一样决定（Ares `10015780`，钩 `0x47C8AB`；`sim::build_site`）。然后，放置的门会出售其所有者在其地基下的任何`Wall=yes`覆盖层的墙（Ares `100156F0`，钩子`0x440709`；`world_spawn::wall_unlimbo`）。每个登机门的原版名称均为 GADUMY； GAGATE_A 是 `Gate=yes` 类型，技术级别为 -1。
-- **战壕线。** `IsTrench=` (BuildingTypeExt `+0x84`) 使类型可以像风暴部分一样链接：放置它可以填充到同一阵营或同类战壕的 `GuardRange` 单元格的间隙，并且放置光标标记这些单元格（buildLines `100113D0`、IsLinkable `1000D770`；`sim::ares_firestorm`、[ares-firestorm.md](ares-firestorm.md)）。
-- **战壕穿越。** 选择可以容纳居住者的战壕后，将光标悬停在另一栋具有相同战壕类型且具有房间的 `CanBeOccupied=` 且其位置位于 256 个轻子（直接邻居）内的建筑物上时，在任何原版操作之前显示 Enter（`100171B0`、hook `0x44725F`、canTraverseTo `10011690`）； Ares 没有测试所有者，而 Shift 的 ToggleSelect 紧随其后。单击引发 TrenchRedirectClick 事件（0x60，十个字节：目标建筑物的 Cell 和源建筑物；`10016F60`、hook `0x443414`、RaiseTrenchRedirectClick `1006A170`），其处理程序 (`1006A540`) 再次请求 canTraverseTo 获取 Cell 的建筑物，并首先移动 `min(free slots, occupants)` 占用者，重新启动源的发射索引超过计数并将空的突击源返回给其前所有者（doTraverseTo `100130E0`；`sim::ares_garrison`，`app::input::context_order`，`app::input::cursor`）。
-- **乘客过滤器。** `Passengers.Allowed` 和 `Passengers.Disallowed`（TechnoTypeExt `+0x4AC`/`+0x4B8`，仅查找 TechnoType 列表）通过发送者类型 (IsPassengerAllowed `1003DD60`) 来控制承运商的 CAN_LOAD：空的“允许”列表允许任何类型，而“不允许”则拒绝。每栋建筑在其功率测试后都给出否定答案（`100174E0`、钩子`0x43C326`：隧道、吸收器、掩体、研磨机、仓库、医院等），以及其 ROGER 上的单位运输（`1004C270`、钩子`0x73769E`；`sim::radio::receive`）。要塞没有大门：占领者通过`CanBeOccupiedBy` (`sim::ares_garrison`)进入。
-- **隧道。** 具有 `Tunnel=` 的建筑物是其所有者的该类型网络的入口（HouseExt `+0x64`、`sim::ares_tunnel`，已保存并散列）。当网络在`Passengers=`下有空间并且其`Size=`在建筑物的`SizeLimit=`内时，CAN_LOAD允许 Foot，跳过接触容量门，并拒绝控制器或具有捕获管理器的精神控制发送器（`100174E0`）； DOCK_NOW 回答 ROGER (`100176B0`)。步兵可以点击任何入口（`100176E0`）；一个单位的命令将其停放为待处理入口，其格子入口可像 `UnitAbsorb=` 建筑（`10017830`、`100177F0`）一样进入建筑物。到达后，步兵进入建筑物所有者的网络并单位他们自己的阵营（`10017760`，`10017870`）：集中，加特林和捕获者下降，`EnterTransportSound=`播放，陷入困境（进入隧道`10009000`）。自点击网络持有 Foot 的入口卸载它（`100173A0`）：点击是`BuildingClass::ClickedAction_Object`，`ClickedMission(Unload)`在建筑物（vt+0x378，`0x443534`）上的吸收器分支，Ares打开隧道入口（`100172F0`，钩子`0x44351A`；VERA的自点击`UnloadPassengers`）。卸载任务将成员置于后进先出的位置，每次派遣一名成员（UnloadOne `100098A0`、`sim::transport_unload`）。 `PipScale=Passengers` 入口的乘客点显示网络，与 GetPipMax 和隧道的 MaxCap 允许的数量一样多（GetPassengerPips `10044C90`：步兵的 `Pip=`，其他帧 4；`ui_overlays::scale_pip_draws`）。当最后一个入口（没有其他活着的、未建造或出售的类型的无生命建筑物）死亡或被擦除时，网络随之死亡，归功于 C4 安放者或橡皮擦（`100093C0`）；当它被出售时，每个成员都被放在自己的格子里并分散(PlaceOne `10009810`)。
-- **自定义地基点数。** `Foundation=Custom` 地基上的建筑物使用其 `Foundation.X` 作为原版 BuildingType GetPipMax 中的地基宽度（Ares `10010150`、钩 `0x45ECE0`、在 `0x45ECED` 处恢复；`ObjectType::pip_max`）：其泰伯利亚矿和能量点数上限为 `width * 60 / 8`，任何其他 `PipScale=` 都保留技术型答案。
+- **墙体。** `CellClass::IsWallConnectableInDirection`（`0x00480510`，类型传 -1）的任意墙查询，对任意索引都返回覆盖物的 `Wall=`，而不再只认原版写死的 GAWALL、NAWALL 与 GAFWLL（Ares `10015740`，钩子 `0x480534`；`sim::cell_kernel::wall_connection_step`）。原版沙袋（GASAND）、民用围栏（CAFNCB、CAFNCW、CAFNCP）与克里姆林宫墙（CAKRMW）现在都算数：`Wall=yes` 弹头可以打它们后面的目标（`combat::line_of_fire`），直线弹丸会停在它们身上（`world::projectile_collision`），弹跳也会停在它们身上（`world::bounce_terrain`）。火花仍保留写死的名称：Ares 自行模拟不带 LineTrail 或 AlphaImage 的火花系统（ParticleSystemExt），VERA 没有移植（[ares-anim-particles.md](ares-anim-particles.md)）。
+- **墙上的大门。** `CellClass::Is_Clear_To_Build`（`0x0047C620`）只有在放置阵营拥有该墙时，才允许在墙体覆盖物上建建筑；此后任何 `Gate=` 类型都能站在任何 `Wall=yes` 覆盖物上，某类型也能在其受损阶段站在自己的 `ToOverlay=` 覆盖物的任意索引上，而不只限于 GASAND、GAWALL 与 NAWALL。其余情况仍由 `[General]` 的 WallTower 与大门列表决定（Ares `10015780`，钩子 `0x47C8AB`；`sim::build_site`）。放置后的大门会卖掉其所有者地基下方任意 `Wall=yes` 覆盖物的墙（Ares `100156F0`，钩子 `0x440709`；`world_spawn::wall_unlimbo`）。原版给每种大门都起的名字是 GADUMY；GAGATE_A 是 `Gate=yes` 类型，TechLevel 为 -1。
+- **战壕线。** `IsTrench=`（BuildingTypeExt `+0x84`）让类型像风暴段那样可链接：放置时会填平到同阵营或盟友同类型战壕之间最多 `GuardRange` 格的空隙，放置光标会标出这些格（buildLines `100113D0`，IsLinkable `1000D770`；`sim::ares_firestorm`，[ares-firestorm.md](ares-firestorm.md)）。
+- **战壕穿越。** 选中一条乘员装得下的战壕后，把光标移到另一座建筑上——它必须是 `CanBeOccupied=` 且有空位、战壕类型相同、其 Location 在 256 leptons 内（正相邻）——会在任何原版操作之前显示 Enter（`100171B0`，钩子 `0x44725F`，canTraverseTo `10011690`）；Ares 不测所有者，Shift 的 ToggleSelect 排在其后。点击会引发 TrenchRedirectClick 事件（0x60，十字节：目标建筑的 Cell 与源建筑；`10016F60`，钩子 `0x443414`，RaiseTrenchRedirectClick `1006A170`），其处理函数（`1006A540`）对 Cell 上的建筑再次询问 canTraverseTo，把 `min(空位, 乘员数)` 名乘员以队首优先移过去，把源的射击索引推进到超过该人数，并把被清空的被袭源建筑交还给原所有者（doTraverseTo `100130E0`；`sim::ares_garrison`、`app::input::context_order`、`app::input::cursor`）。
+- **乘客过滤。** `Passengers.Allowed` 与 `Passengers.Disallowed`（TechnoTypeExt `+0x4AC`/`+0x4B8`，仅查找的 TechnoType 列表）按发送者类型决定运载载具的 CAN_LOAD（IsPassengerAllowed `1003DD60`）：Allowed 为空则任何类型都放行，Disallowed 则拒绝。所有建筑在通过电力测试后都回答 NEGATORY（`100174E0`，钩子 `0x43C326`：隧道、吸收器、掩体、粉碎机、补给站、医院都一样），单位运输载具在其 ROGER 处回答（`1004C270`，钩子 `0x73769E`；`sim::radio::receive`）。驻军不设门槛：其乘员经 `CanBeOccupiedBy` 进入（`sim::ares_garrison`）。
+- **隧道。** 带 `Tunnel=` 的建筑是其所有者该类型网络的一个入口（HouseExt `+0x64`，`sim::ares_tunnel`，存档并参与哈希）。当网络在 `Passengers=` 下仍有空位、且其 `Size=` 不超过建筑的 `SizeLimit=` 时，CAN_LOAD 放行 Foot，跳过接触容量门槛，并以捕获管理器拒绝控制者或被精神控制的发送者（`100174E0`）；DOCK_NOW 回答 ROGER（`100176B0`）。步兵可以点击任意入口（`100176E0`）；单位的命令会把它停成待进入状态，其单元格进入逻辑像 `UnitAbsorb=` 建筑那样接收该建筑（`10017830`、`100177F0`）。到达后，步兵进入建筑所有者的网络，单位进入自己阵营的网络（`10017760`、`10017870`）：清除聚焦、加特林与捕获者，播放 `EnterTransportSound=`，并置入 Limbo（EnterTunnel `10009000`）。自点击一个网络里还有 Foot 的入口会将其卸下（`100173A0`）：这次点击属于吸收器的 `BuildingClass::ClickedAction_Object` 分支，对建筑下达 `ClickedMission(Unload)`（vt+0x378，`0x443534`），Ares 把该分支开放给隧道入口（`100172F0`，钩子 `0x44351A`；VERA 的自点击 `UnloadPassengers`）。Unload 任务按后进先出放人，每次派出一名（UnloadOne `100098A0`，`sim::transport_unload`）。`PipScale=Passengers` 入口的乘客格显示的是网络，数量受 GetPipMax 与隧道 MaxCap 限制（GetPassengerPips `10044C90`：步兵用其 `Pip=`，否则第 4 帧；`ui_overlays::scale_pip_draws`）。当最后一个入口（该类型没有其他存活、已脱离 Limbo、既未在建也未出售的建筑）死亡或被擦除时，网络随之消亡，归功于 C4 安放者或擦除者（`100093C0`）；出售时，每名成员被放到其单元格上并散开（PlaceOne `10009810`）。
+- **自定义地基格。** `Foundation=Custom` 地基上的建筑，在原版 BuildingType GetPipMax 里用其 `Foundation.X` 作为地基宽度（Ares `10010150`，钩子 `0x45ECE0`，于 `0x45ECED` 恢复；`ObjectType::pip_max`）：其泰伯利亚与电力格上限为 `width * 60 / 8`，其他 `PipScale=` 仍用 TechnoType 的答案。
 
-## 不包括在内
+## 未涵盖
 
-- 壕沟遍历：光标和点击行仅是选定建筑物的行；带有战壕的混合选择不会提供它们，并且在友方战壕上按 Ctrl+Alt 会保持其原版空答案。乘员的 TechnoExt `GarrisonedIn` 不会被保留（3.0 中没有任何内容读取它）； VERA 改为移动乘员的载体链接。在网上，VERA 的网络门拒绝源建筑是Ares信任的另一座阵营的事件。
-- 隧道：EnterTunnel 在 Limbo 之后而不是之前清除 OnBridge（如`board_passenger` 所做的那样）； UnloadOne 保留最近单位搜索或 Unlimbo 失败的成员，其中本机将车辆放置在单位 (0, 0) 上或将其丢弃。
-- `Passengers.Allowed`/`.Disallowed` 还可以控制飞机货舱（`10048D10`、钩子`0x41949F`），VERA 并不代表这些（没有原版飞机载客）。
+- 战壕穿越：光标与点击行只属于纯建筑选择；带战壕的混合选择不提供它们，在友方战壕上按 Ctrl+Alt 仍保留原版的空答案。乘员的 TechnoExt `GarrisonedIn` 不保留（3.0 中没有任何东西读取它）；VERA 改为移动乘员的载具链接。联机时，VERA 的网络门槛会拒绝源建筑属于另一阵营的事件，而 Ares 会信任它。
+- 隧道：EnterTunnel 在 Limbo 之后而不是之前清除 OnBridge（与 `board_passenger` 一致）；UnloadOne 会保留最近单元格搜索或 Unlimbo 失败的成员，而原生会把载具放到单元格 (0, 0) 或直接丢下它。
+- `Passengers.Allowed`/`.Disallowed` 也限制飞机的货舱（`10048D10`，钩子 `0x41949F`），VERA 不表示这一项（没有原版飞机载客）。
 
 ## 钩子
 
-| 钩子 | Ares.dll | 名称 |状态 |
+| 钩子 | Ares.dll | 名称 | 处置 |
 |---|---|---|---|
-| `0x440709` | `100156F0` | BuildingClass_Put | 移植：在 `BuildingClass::Unlimbo` 的 `Gate=` 分支中，已放置的闸门会卖掉其所有者位于地基下方的任何 `Wall=yes` 覆盖层墙体，即放置钩子 `0x47C8AB` 允许它站立的墙，而不只是覆盖层 0、2 和 0x1A（`world_spawn::wall_unlimbo`） |
-| `0x47C8AB` | `10015780` | CellClass_CanThisExistHere_GateOnWall | ported: `sim::build_site::overlay_admits` |
-| `0x480534` | `10015740` | CellClass_AttachesToNeighbourOverlay | ported: `sim::cell_kernel::wall_connection_step` |
-| `0x4574D2` | `10015E70` | BuildingClass_Infiltrate_Standard | 不适用：侧边栏重新绘制； VERA 每帧重绘侧边栏 |
+| `0x440709` | `100156F0` | BuildingClass_Put | 已移植：在 `BuildingClass::Unlimbo` 的 `Gate=` 分支中，已放置的大门会卖掉其所有者地基下方任意 `Wall=yes` 覆盖物的墙，也就是放置钩子 `0x47C8AB` 允许它站立的那些墙，而不只是覆盖物 0、2 与 0x1A（`world_spawn::wall_unlimbo`） |
+| `0x47C8AB` | `10015780` | CellClass_CanThisExistHere_GateOnWall | 已移植：`sim::build_site::overlay_admits` |
+| `0x480534` | `10015740` | CellClass_AttachesToNeighbourOverlay | 已移植：`sim::cell_kernel::wall_connection_step` |
+| `0x4574D2` | `10015E70` | BuildingClass_Infiltrate_Standard | 不适用：侧边栏重绘；VERA 每帧重绘侧边栏 |
 | `0x457533` | `10015E70` | BuildingClass_Infiltrate_Standard | 不适用：同上 |
 | `0x509303` | `10015EE0` | HouseClass_AllyWith_unused | 不适用：gamemd `0x005092F0` 没有调用者 |
-| `0x4557BC` | `10016DF0` | BuildingClass_SensorArray_BuildingRedraw | 不适用：标记隐藏的敌方建筑以进行重绘； VERA 重绘每一帧 |
+| `0x4557BC` | `10016DF0` | BuildingClass_SensorArray_BuildingRedraw | 不适用：标记隐身敌方建筑以便重绘；VERA 每帧重绘 |
 | `0x455923` | `10016DF0` | BuildingClass_SensorArray_BuildingRedraw | 不适用：同上 |
-| `0x443414` | `10016F60` | BuildingClass_ActionOnObject | 移植：`app::input::context_order::building_object_orders` 引发事件 0x60（`AresTrenchRedirectRecord`；处理者 `Simulation::ares_respond_to_trench_redirect`）；其停用分支是 `Simulation::click_order_receivers`（[ares-techno-hooks.md](ares-techno-hooks.md)） |
-| `0x44725F` | `100171B0` | BuildingClass_GetActionOnObject_TargetABuilding | ported: `app::input::cursor::capability_cursor_for_hover` and the click release, through `Simulation::ares_can_traverse_to` |
+| `0x443414` | `10016F60` | BuildingClass_ActionOnObject | 已移植：`app::input::context_order::building_object_orders` 引发事件 0x60（`AresTrenchRedirectRecord`；处理函数 `Simulation::ares_respond_to_trench_redirect`）；其停用分支是 `Simulation::click_order_receivers`（[ares-techno-hooks.md](ares-techno-hooks.md)） |
+| `0x44725F` | `100171B0` | BuildingClass_GetActionOnObject_TargetABuilding | 已移植：`app::input::cursor::capability_cursor_for_hover` 与点击松开，经 `Simulation::ares_can_traverse_to` |
 | `0x4C6CCD` | `1006A540` | Networking_RespondToEvent | 已为 0x60 移植：`decode_native_command_record` 保留原始记录，`apply_command` 运行 `Simulation::ares_respond_to_trench_redirect`；0x61 FirewallToggle 分支没有引发者（[ares-firestorm.md](ares-firestorm.md)） |
-| `0x64B704` | `1006A5F0` | sub_64B660_PayloadSize | ported: `sim::command::event_body_len` answers 10 for 0x60 (GetEventPayloadSize `1006A130`); 0x61 has no raiser |
-| `0x64BE83` | `1006A620` | sub_64BDD0_PayloadSize1 | 移植：如上所述，一个有效负载表服务于两个方向 |
-| `0x64C314` | `1006A660` | sub_64BDD0_PayloadSize2 | 移植：如上所述 |
-| `0x4586CA` | `10017220` | BuildingClass_KillOccupiers_EachOccupierKilled | 移植：`passenger::garrison_eject::kill_building_occupants` 在每个被攻击驻军的击杀前运行 evalRaidStatus；向量此时仍保留全部驻军，因此只有全灭钩子 `0x458729` 能让建筑返回被袭击状态 |
-| `0x43C326` | `100174E0` | BuildingClass_ReceivedRadioCommand_QueryCanEnter_Tunnel | ported: `sim::radio::receive::can_load`, IsPassengerAllowed included |
-| `0x43C716` | `100176B0` | BuildingClass_ReceivedRadioCommand_RequestCompleteEnter_Tunnel | ported: `sim::radio::receive` DOCK_NOW |
-| `0x44351A` | `100172F0` | BuildingClass_ActionOnObject_Tunnel | 移植：自点击 `UnloadPassengers`（`app::input::context_order::self_click`），对建筑执行 Unload MegaMission |
-| `0x44731C` | `100173A0` | BuildingClass_GetActionOnObject_Tunnel | ported: `app::input::context_order` self click, `Command::UnloadPassengers` admission |
-| `0x44D8A7` | `100174A0` | BuildingClass_Mi_Unload_Tunnel | ported: `transport_unload::ares_tunnel_mission_unload` |
-| `0x442DF2` | `10017350` | BuildingClass_Demolish_Tunnel | ported: `crew_survival::spawn_building_survivors` |
-| `0x44A37F` | `100173E0` | BuildingClass_Mi_Selling_Tunnel | ported: `production_sell::sale_survivors` |
-| `0x71A995` | `100177B0` | TemporalClass_Update_Tunnel | 时间类更新隧道移植：`temporal`擦除 |
-| `0x73A23F` | `10017870` | UnitClass_UpdatePosition_Tunnel | ported: `movement::per_cell::unit_per_cell_absorber` |
-| `0x73F606` | `100177F0` | UnitClass_IsCellOccupied_Tunnel | ported: `world::object_entry` |
-| `0x741CE5` | `10017830` | UnitClass_SetDestination_Tunnel | ported: `movement::track_path` |
-| `0x51ED8E` | `100176E0` | InfantryClass_GetActionOnObject_Tunnel | ported: `world::world_orders::entry_click_action` |
-| `0x51A2AD` | `10017760` | InfantryClass_UpdatePosition_Tunnel | ported: `movement::per_cell::infantry_per_cell_enter` |
-| `0x45ECE0` | `10010150` | BuildingTypeClass_GetMaxPips | ported: `ObjectType::pip_max` |
-| `0x465550` | `10010120` | BuildingTypeClass_GetFoundationOutline | 等效：gamemd `0x00465550` 没有调用者；轮廓消费者读取 `Foundation::custom_outline`（`docking::building_dock`） |
-| `0x465D4A` | `100101D0` | BuildingTypeClass_IsUndeployable | equivalent: `ObjectType::is_1x1_with_undeploy` reads `Foundation::dimensions`, the custom width and height |
-| `0x483D94` | `10014B70` | CellClass_UpdatePassability | 移植：`map::resolved_terrain::recalc_zone_type_with_buildings` 位于 SetFirestormState 的区域批处理（`Simulation::ares_firestorm_update_pathfinding`）；其他 Recalc 写入者仍是残留（[ares-firestorm.md](ares-firestorm.md)） |
+| `0x64B704` | `1006A5F0` | sub_64B660_PayloadSize | 已移植：`sim::command::event_body_len` 对 0x60 回答 10（GetEventPayloadSize `1006A130`）；0x61 没有引发者 |
+| `0x64BE83` | `1006A620` | sub_64BDD0_PayloadSize1 | 已移植：同上，一张载荷表同时服务两个方向 |
+| `0x64C314` | `1006A660` | sub_64BDD0_PayloadSize2 | 已移植：同上 |
+| `0x4586CA` | `10017220` | BuildingClass_KillOccupiers_EachOccupierKilled | 已移植：`passenger::garrison_eject::kill_building_occupants` 在每个被攻击驻军的击杀前运行 evalRaidStatus；此时向量里仍保留全部驻军，所以只有全灭钩子 `0x458729` 能让被袭建筑返回 |
+| `0x43C326` | `100174E0` | BuildingClass_ReceivedRadioCommand_QueryCanEnter_Tunnel | 已移植：`sim::radio::receive::can_load`，含 IsPassengerAllowed |
+| `0x43C716` | `100176B0` | BuildingClass_ReceivedRadioCommand_RequestCompleteEnter_Tunnel | 已移植：`sim::radio::receive` 的 DOCK_NOW |
+| `0x44351A` | `100172F0` | BuildingClass_ActionOnObject_Tunnel | 已移植：自点击 `UnloadPassengers`（`app::input::context_order::self_click`），对建筑下达 Unload MegaMission |
+| `0x44731C` | `100173A0` | BuildingClass_GetActionOnObject_Tunnel | 已移植：`app::input::context_order` 自点击，`Command::UnloadPassengers` 准入 |
+| `0x44D8A7` | `100174A0` | BuildingClass_Mi_Unload_Tunnel | 已移植：`transport_unload::ares_tunnel_mission_unload` |
+| `0x442DF2` | `10017350` | BuildingClass_Demolish_Tunnel | 已移植：`crew_survival::spawn_building_survivors` |
+| `0x44A37F` | `100173E0` | BuildingClass_Mi_Selling_Tunnel | 已移植：`production_sell::sale_survivors` |
+| `0x71A995` | `100177B0` | TemporalClass_Update_Tunnel | 已移植：`temporal` 擦除 |
+| `0x73A23F` | `10017870` | UnitClass_UpdatePosition_Tunnel | 已移植：`movement::per_cell::unit_per_cell_absorber` |
+| `0x73F606` | `100177F0` | UnitClass_IsCellOccupied_Tunnel | 已移植：`world::object_entry` |
+| `0x741CE5` | `10017830` | UnitClass_SetDestination_Tunnel | 已移植：`movement::track_path` |
+| `0x51ED8E` | `100176E0` | InfantryClass_GetActionOnObject_Tunnel | 已移植：`world::world_orders::entry_click_action` |
+| `0x51A2AD` | `10017760` | InfantryClass_UpdatePosition_Tunnel | 已移植：`movement::per_cell::infantry_per_cell_enter` |
+| `0x45ECE0` | `10010150` | BuildingTypeClass_GetMaxPips | 已移植：`ObjectType::pip_max` |
+| `0x465550` | `10010120` | BuildingTypeClass_GetFoundationOutline | 等效：gamemd `0x00465550` 没有调用者；轮廓消费方读取 `Foundation::custom_outline`（`docking::building_dock`） |
+| `0x465D4A` | `100101D0` | BuildingTypeClass_IsUndeployable | 等效：`ObjectType::is_1x1_with_undeploy` 读取 `Foundation::dimensions`，即自定义宽高 |
+| `0x483D94` | `10014B70` | CellClass_UpdatePassability | 已移植：`map::resolved_terrain::recalc_zone_type_with_buildings` 位于 SetFirestormState 的区域批处理（`Simulation::ares_firestorm_update_pathfinding`）；其他 Recalc 写入者仍是残留（[ares-firestorm.md](ares-firestorm.md)） |

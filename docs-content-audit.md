@@ -35,6 +35,7 @@
 - 术语表统一：德语 399 处（`Staffel`→`Relay-Server`、`Bewegungsapparat`→`Locomotor`、`Häkchen`→`Tick`、`Veranstaltung`→`Ereignis`、`Unterschrift`→`Signatur`、`Repräsentantenhaus`→`Haus` 等），中文 742 处（零售／库存／股票→原版、客串／浮雕→图标、接力→中继、刻度→tick、播放器／球员→玩家、计算机房→电脑阵营 等）；代码跨度内不动。
 - 德文分号大小写：119 篇 652 处句中小写。
 - 第三轮术语与分号：德语 9 篇（`Staaten`→`Zustände`、`pro Rahmen`→`pro Frame`、5 处分号后非名词小写），中文 9 篇（`技术类型`→`TechnoType`）。
+- 第八十六轮：同时整页重写 `ares-building-hooks.md` 与 `ini-roots.md`——前者统一“大门/墙体/战壕/隧道/地基”，纠正“闸门/沟渠/轻子/承运商/研磨机/要塞/居住者/陷入困境/橡皮擦/登机门/配售阵营/覆盖层/诱发者/有效负载/技术型”等误译，把表格中残留的 `ported:`、`hook`、`equivalent:` 全部改为“已移植/钩子/等效”，并修正 `TemporalClass_Update_Tunnel` 行；后者把“存档名称”改为“归档名”（archive 不是 save），纠正“部分/阅读者/本机/名册/活动目录/档案/母语/主控/征服/图标插槽”等表述。指标：建筑钩子页 13→3，INI 根页 13→3。
 - 第八十五轮：同时整页重写 `ini-commander-personalities.md` 与 `ares-ini-syntax.md`——前者把标题“冲突指挥官性格”改为“遭遇战指挥官性格”，纠正“小规模战斗/触发绘制/雷达电影/传输/选择加入/登记处/重量/冲刺/门/火灾/默哀/启动槽/接缝/抽签”等误译（遭遇战、触发抽取、雷达影片、战役通讯、默认关闭、注册表、权重、更急、门槛、触发、静默、启动槽位、接缝、抽取），并按 UI 文案统一为“指挥官片段”；后者重写 `LoadFromStraw` 双分支、`+` 键计数、`[Child]:[Base]` 继承与 Ares bug 895552、重复键覆盖，并修掉钩子表里重复的 `INIClass_Parse_IniSectionInincludes_CopySection2`。指标：性格页 15→3，INI 语法页 14→8。
 - 第八十四轮：同时整页重写 `phobos-placement-preview.md` 与 `phobos-custom-radiation.md`——前者纠正“艺术作品/地形分机/堆积/抽屉/放置室/重影/条带缓存/交换机/锚定”为美术、地形扩展名、建造动画、绘制器、放置阵营、残影、条带缓存、开关、校验，并理清三个开关、railing 回退与 0/25/50/75 映射；后者纠正“位点/站点/水平/本地人/跳跃/裸区域/灭”等表述，统一辐射区、等级、原生、跳过、裸区域调用，标题“定制”改“自定义”，并把英文 `## Residuals` 改为“残留”。指标：放置预览页 16→2，辐射类型页 14→3。
 - 第八十三轮：同时整页重写 `ares-superweapon-money.md` 与 `android.md`——前者把标题从“超级武器金钱.数量”改回 `Money.Amount`，纠正“版本/部分/两级动力/提供者/权力/票证/演示/会员/图标/模式/驱动”等误译（构建、节、两阶段超级武器、提供者、超级武器、票据、表现、成员关系、建造图标、模式、驱动），重写费用契约、两阶段结算与证据边界；后者把 `建筑` 改回“构建”，重写目录表、Gradle 与 cargo-ndk 步骤、启动器图标与 activity-alias、局域网对战三重条件、五条未决项与真机结果。指标：`Money.Amount` 页 14→2，Android 页 14→3。
@@ -376,12 +377,13 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 ### 018 · `docs/zh-CN/ares-building-hooks.md`
 **⚠ 需复核** · 中文 · translation
 
-- 标题：可选的Ares门、墙壁、沟渠、隧道和基础钩子
+- 标题：可选的 Ares 大门、墙体、战壕、隧道与地基钩子
 - 源文：`docs/ares-building-hooks.md`
 - 需复核：
   - 第 1 个代码块内容与源文不同
+  - 译文缺少行内代码：`min(free slots, occupants)`
   - 正文段落数量差异：源文 11，译文 1
-  - 22 段疑似残留英文正文：| `0x47C8AB` | `10015780` | CellClass_CanThisExistHere_GateOnWall | ported: `sim::build_site::overla
+  - 21 段疑似残留英文正文：| `0x47C8AB` | `10015780` | CellClass_CanThisExistHere_GateOnWall | 已移植：`sim::build_site::overlay_ad
 - 说明：
   - 机器译；语义未逐句人工确认
 - 人工阅读发现：
@@ -2679,7 +2681,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`MaxPlayers=2`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2699,7 +2701,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`MaxPlayers=2`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2725,7 +2727,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`MaxPlayers=2`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2742,7 +2744,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`MaxPlayers=2`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2759,7 +2761,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`MaxPlayers=2`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2775,7 +2777,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=突破`、`Title.zh-CN=断线`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`MaxPlayers=2`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -3936,7 +3938,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 ### 232 · `docs/zh-CN/ini-roots.md`
 **⚠ 需复核** · 中文 · translation
 
-- 标题：INI 根目录和存档名称
+- 标题：INI 根与归档名
 - 源文：`docs/ini-roots.md`
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -4540,7 +4542,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/Networking.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`, so each player reaches the other only `、`. Run the guest with`、`, then the host with`、`and the guest with`
+  - 译文缺少行内代码：`, so each player reaches the other only `、`, then the host with`、`. Run the guest with`、`and the guest with`
   - 译文缺少源文链接目标：../services/relay/README.md、../tools/spawn/README.md、wasm-net.en.md#lan-wasm-lan
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -4586,7 +4588,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/Networking.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`, so each player reaches the other only `、`. Run the guest with`、`, then the host with`、`and the guest with`
+  - 译文缺少行内代码：`, so each player reaches the other only `、`, then the host with`、`. Run the guest with`、`and the guest with`
   - 译文缺少源文链接目标：../services/relay/README.md、../tools/spawn/README.md、wasm-net.en.md#lan-wasm-lan
   - 1 段疑似残留英文正文：| Shared reliable send queue, retransmission and response-time history | `net::reliable` |
 - 说明：
