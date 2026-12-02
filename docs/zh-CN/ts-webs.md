@@ -44,13 +44,13 @@ DeleteOnStateLimit=yes
 Struggle=0,6,0           ; the frames a webbed man plays, from WebbedInfantry's image
 ```
 
-- 威比弹头不会造成区域伤害。撞击的`WebRadius`内的每个单位（一个圆圈，`dx*dx + dy*dy <= WebRadius*WebRadius`）都会获得弹头的`Particle=`系统。然后，在访问下一个单元格之前，站在那里的每个物体都会受到零伤害的打击。距离撞击高度超过三层的牢房使用其桥面而不是地面。
+- 威比弹头不会造成区域伤害。撞击的`WebRadius`内的每个单位（一个圆圈，`dx*dx + dy*dy <= WebRadius*WebRadius`）都会获得弹头的`Particle=`系统。然后，在访问下一个单元格之前，站在那里的每个物体都会受到零伤害的打击。距离撞击高度超过三层的格子使用其桥面而不是地面。
 - 不是 `IsWebImmune` 的步兵被蹼为 `WebDuration` 加上随机的 `-WebDurationVariation..WebDurationVariation`。只有当不短于剩余时间时，新的网才会取代他当前的网。他没有受到任何伤害。车辆、建筑物和免疫网络的步兵都被留在一边。
 - 一个有蹼的人从随机帧中播放`Struggle`。他不能移动、开火、部署或重新隐形，玩家也不能命令他。如果他正在走路，他就会停在原地。当网络耗尽时，他躺在`Prone` 中并继续。
 - 当设定该键时，从`WebbedInfantry`的图像中汲取了`Struggle`。没有它，就会使用该人自己的形象。没有`Struggle=`的类型无法挣扎：无论他在做什么，他仍然被束缚。
 - 拥有Webby武器和另一种武器的单位只能向它可以织网的步兵发射织网枪，而它的其他武器则向其他一切物体发射：有蹼的或免疫织网的人、车辆、建筑物、桥梁单位。一个单位，其唯一的武器网可以向一切物体发射（参见残差）。电脑的目标扫描不会选择一个已经被蹼超过其网枪持续时间四分之一的人。
 - 一辆选择武器为其网枪的车辆，瞄准了一名在该枪持续时间超过四分之一的时间里仍然被网缠住的人，将他扔下并返回警卫队而不是开火。唯一武器是网枪的车辆可以做到这一点。拥有两种武器的人不会选择网枪来对抗蹼人，因此它会不断向他发射另一种武器（参见残差）。
-- `BehavesLike=Web` 粒子停留在原处并活动直到`EndStateAI`。带有威比 `Warhead=` 的网粒子每帧都会再次将牢房中的人网住。任何其他弹头在那里都不起任何作用：它的命中造成零伤害，而火风暴会忽略这一点。 Retail Firestorm 的`[Web]` 有`Warhead=none`。
+- `BehavesLike=Web` 粒子停留在原处并活动直到`EndStateAI`。带有威比 `Warhead=` 的网粒子每帧都会再次将格子中的人网住。任何其他弹头在那里都不起任何作用：它的命中造成零伤害，而火风暴会忽略这一点。 Retail Firestorm 的`[Web]` 有`Warhead=none`。
 
 Firestorm 2.0证据：弹头键在`WarheadTypeClass::Read_INI``0x0066EE30`（默认来自构造函数`0x0066EB10`），`IsWebImmune`在`InfantryTypeClass::Read_INI` `0x004DA8E0`，规则视听阅读器中的`WebbedInfantry`（`0x005C8498`）； `BulletClass::Detonate` `0x004465B0` 的威比分支； `InfantryClass::Take_Damage` `0x004D2380` 的网络分支； `InfantryClass::Doing_AI` `0x004D8A20` 和 `Get_Image_Data` `0x004D9030`； `Is_Immobilized` (`0x004D5B10`) 及其读者； `TechnoClass::What_Weapon_Should_I_Use` `0x00629F20`、`Evaluate_Object` `0x0062D516` 和 `UnitClass::Firing_AI` `0x0064E7A3`；粒子AI `0x005A7170`（系统）和`0x005A4310`（粒子）以及BehavesLike名称表`0x00707B20`和`0x00707D0C`。代码：`sim::combat::world_receiver::web_burst`、`Simulation::infantry_take_web`、`sim::particles::web` 和 `rules::warhead_type::WarheadWeb`。
 

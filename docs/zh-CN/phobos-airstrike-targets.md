@@ -30,7 +30,7 @@ AirstrikeTargets=buildings    ; none|infantry|units|buildings|aircraft|all
 - `TechnoClass::What_Action` `0x0051EAE0` 测试悬停建筑物的`CanC4`。Phobos `TechnoClass_WhatAction_AllowAirstrike` 读取`AllowAirstrike` 的每一种。
 - `TechnoClass::CanFire` 拒绝射击弹头排除的类型或拒绝攻击的类型（`src/Ext/Techno/Hooks.Firing.cpp`），无论武器槽位如何。
 - `AirstrikeClass::Fire @ 0x0041D97B` 继续进入将目标转换为其仅适用于建筑物的单元格的代码 (`src/Ext/Techno/Hooks.Airstrike.cpp`)。所有其他目标都停留在该物体上，因此出击的飞机会追逐移动的单位。
-- `TechnoClass::DrawAirstrikeFlare`仅当管理者的目标是建筑物时才划清界限。Phobos `DEFINE_JUMP(LJMP, 0x6D481D, 0x6D482D)`（“允许空袭照明弹拉至英尺”）会跳过该门，因此该线也到达英尺目标。
+- `TechnoClass::DrawAirstrikeFlare`仅当管理者的目标是建筑物时才划清界限。Phobos `DEFINE_JUMP(LJMP, 0x6D481D, 0x6D482D)`（“允许空袭照明弹拉至 Foot”）会跳过该门，因此该线也到达Foot 目标。
 
 ## VERA20K 拥有它的地方
 

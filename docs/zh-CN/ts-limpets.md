@@ -44,7 +44,7 @@ IsLimpetDrone=yes
 - 任何治疗（负面伤害）或服务站的修理都会使所有帽贝脱落，即使是在完全健康的情况下。部署或取消部署会将帽盖带到新对象。
 - 服务站接收一辆完全健康的受限车辆，就像接收一辆损坏的车辆一样，就像火风暴的做法一样：被发送到一个繁忙的站点，等待轮到它，而它已经接触过的站点不会将其拒之门外。就像《火焰风暴》中那样，维修车只能被排序到损坏的车辆上。
 - `AV=yes` 使武器自身的目标搜索仅寻找车辆。
-- 车辆可以驶入帽贝地雷的牢房，玩家不能命令地雷进行攻击：它会选择自己的目标。
+- 车辆可以驶入帽贝地雷的格子，玩家不能命令地雷进行攻击：它会选择自己的目标。
 - `IsLimpetDrone=yes` 车辆将其车身绘制为十帧循环，每个游戏帧一帧，无论它面向哪个方向，并且不绘制炮塔。
 
 Firestorm 2.0证据：`TechnoClass::Fire_At` `0x006301A0`（分支`0x006301EB..0x0063032A`）； `UnitClass::Get_Max_Speed` `0x00659710` 及其读取器，即gamemd 的 vt+0x38C 读取器（`FootClass::GetCurrentSpeed` `0x004DB1C3`、驱动制动`0x004B10AC`、基地防御威胁分数`0x004D985F`）； `TechnoClass::Look` `0x00638160` (`0x0063829A..0x006382B8`); `TechnoClass::Take_Damage` `0x006325A0` (`0x006326E1`); `TechnoClass::Receive_Message` RADIO_REPAIR (`0x0062ABE1`);车厂入场、`BuildingClass::Receive_Message`（`0x00426B4A`）和`UnitClass::Assign_Destination`（`0x00657EA5`），以及`UnitClass::What_Action`（`0x00656127`）维修车辆的点击测试； `UnitClass::Unlimbo` (`0x0064F83D`)、`UnitClass::AI` (`0x0064E205`) 和无人机的单位 SHP 抽签 (`0x00652F2D`)； `UnitClass::Try_To_Deploy` (`0x00650D9E`) 和`BuildingClass::Mission_Deconstruction` (`0x004309E1`)； `UnitClass::Can_Enter_Cell` (`0x0065570A`); `BuildingClass::What_Action` (`0x0042ECC6`, `0x0042EF65`); `WeaponTypeClass::Allowable_Threat``0x00681150`;读者`WarheadTypeClass::Read_INI` `0x0066EE30`、`BulletTypeClass::Read_INI` (`0x00448027`)、`BuildingTypeClass::Read_INI` `0x00440A40` 和`UnitTypeClass::Read_INI` `0x0065BBA0`。代码：`sim::limpet`。

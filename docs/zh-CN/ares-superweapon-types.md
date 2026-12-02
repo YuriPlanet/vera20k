@@ -145,7 +145,7 @@ LightningRod.Modifier=0.5
 
 - 倒计时在`Lightning.PrintText`（否则`LightningPrintText=`）下每225帧打印`Message.Launch`，没有EVA线。
 - 启动时会屏蔽每个 House `Lightning.RadarOutageAffects` 名称的雷达，对于 `Lightning.RadarOutage` (else `LightningStormDuration=`) 帧，打印 `Message.Activate`，播放 `SW.ActivationSound` (else `StormSound=`)，并在 `SW.CreateRadarEvent` 下引发雷达事件。它的`Light.*` 使暴风雨的光芒着色。
-- 每 `Lightning.HitDelay` 帧都会有一朵云聚集在单元格上，每 `Lightning.ScatterDelay` 帧就会有一朵分散的云，在 `SW.Range` 内部最多会尝试 `Lightning.ScatterCount`（否则是一个 `LightningCellSpread=` 的正方形；高于 0 的高度也会限制距离）。尝试在一个建筑物为 `LightningRod=` 类型的牢房或同一牢房中紧邻的牢房进行尝试时，会击中该杆，除非 `Lightning.IgnoreLightningRod`；在云的 `Lightning.Separation` 单位内的尝试失败。
+- 每 `Lightning.HitDelay` 帧都会有一朵云聚集在单元格上，每 `Lightning.ScatterDelay` 帧就会有一朵分散的云，在 `SW.Range` 内部最多会尝试 `Lightning.ScatterCount`（否则是一个 `LightningCellSpread=` 的正方形；高于 0 的高度也会限制距离）。尝试在一个建筑物为 `LightningRod=` 类型的格子或同一格子中紧邻的格子进行尝试时，会击中该杆，除非 `Lightning.IgnoreLightningRod`；在云的 `Lightning.Separation` 单位内的尝试失败。
 - 云位于像元上方 `Lightning.Clouds` 和 `Lightning.CloudHeight` 处（负高度取第一个螺栓的一半图像高度）。攻击会带走`Lightning.Bolts`、`Lightning.Sounds`、`SW.Damage`（乘以击中杆的`LightningRod.Modifier`）和`SW.Warhead`，用`Lightning.BoltExplosion`爆炸（对于该弹头，在风暴当前时从任何武器），并投掷`Lightning.DebrisMin`..`DebrisMax`碎片`Lightning.Debris`。未设置的列表回退到 `[General]` 列表。
 
 在《Ares》游戏中，每次风暴都会有一个触发器，从一半的帧中按列表顺序击打云朵；触发风暴否则会保持原版规则。持续时间低于 -1 的核闪光永远不会结束。
@@ -179,7 +179,7 @@ Primary=EMPulseShell
 
 **原版电磁脉冲炮。** gamemd 仍然拥有泰伯利亚之阳的电磁脉冲炮作为导弹任务的另一支武器。对于射击类型，建筑物首先向阵营的 NukeTarget 发射武器 0 并排队守卫。然后`EMPulseCannon=`建筑物将其身体转向阵营的EMP目标，并将其枪管转向炮弹的弹道俯仰，在其射击坐标处显示`PULSBALL`，等待32帧，并从其炮塔枢轴发射武器0的炮弹。炮弹以重力给出的距离的发射速度的四分之三开始；以该速度的 1.25 倍重试电弧，否则节距为 0xFA00。然后炮塔=类型的反冲分支和一个主抽选`Report=`声音。最后，桶水平，建筑物回到警卫队。原版数据永远不会到达那里：只有多导弹发射队列导弹，在筒仓上，并且没有原版类型集`EMPulseCannon=`。
 
-**类型 = EMPulse。** 处理程序以 `SW.MaxCount` 1、`SW.RangeMinimum` 0 和 `SW.RangeMaximum` -1、攻击光标和无 AI 模式开始。发射场是 `EMPulse.Cannons` 中列出的类型的建筑物，无论它提供什么，它都是有活力和有动力的。如果没有这份清单，它就是一座提供`EMPulseCannon=` 的建筑。每个站点的范围是类型的范围，负的最大值或最小值取自武器 0 的 `Range=` 或 `MinimumRange=` 的整个单元格。在`EMPulse.TargetSelf`下不需要目标（不需要操作），并且范围内不需要有任何站点。这次发射设定了阵营的电磁脉冲目标，并在阵营的建筑物中行走。范围内直至`SW.MaxCount`站点（负数：全部），或`EMPulse.Linked`下的任何站点，每个站点都会记住超级和单元格并通过导弹任务进行射击。在`EMPulse.TargetSelf`下，每个武器都在自己的坐标处引爆武器0的子弹。一座非 `EMPulseCannon=` 的登记建筑只会向牢房发射武器 0，然后返回警卫。一门大炮显示超级的`EMPulse.PulseBall`（不允许）并等待它的`EMPulse.PulseDelay`。常见的启动、金钱和触发事件 75/77 与其他新类型一样工作。
+**类型 = EMPulse。** 处理程序以 `SW.MaxCount` 1、`SW.RangeMinimum` 0 和 `SW.RangeMaximum` -1、攻击光标和无 AI 模式开始。发射场是 `EMPulse.Cannons` 中列出的类型的建筑物，无论它提供什么，它都是有活力和有动力的。如果没有这份清单，它就是一座提供`EMPulseCannon=` 的建筑。每个站点的范围是类型的范围，负的最大值或最小值取自武器 0 的 `Range=` 或 `MinimumRange=` 的整个单元格。在`EMPulse.TargetSelf`下不需要目标（不需要操作），并且范围内不需要有任何站点。这次发射设定了阵营的电磁脉冲目标，并在阵营的建筑物中行走。范围内直至`SW.MaxCount`站点（负数：全部），或`EMPulse.Linked`下的任何站点，每个站点都会记住超级和单元格并通过导弹任务进行射击。在`EMPulse.TargetSelf`下，每个武器都在自己的坐标处引爆武器0的子弹。一座非 `EMPulseCannon=` 的登记建筑只会向格子发射武器 0，然后返回警卫。一门大炮显示超级的`EMPulse.PulseBall`（不允许）并等待它的`EMPulse.PulseDelay`。常见的启动、金钱和触发事件 75/77 与其他新类型一样工作。
 
 **Type=DropPod** 这里有它的读者；第 5 部分添加了发布。每次读取`DropPod.Minimum`、`.Maximum`、`.Veterancy` (2.0) 和`.Types`，`[General] DropPodTrailer=`、`DropPodTypes=`、`DropPodMinimum=` 和`DropPodMaximum=` 也是如此。每个类型引用都是一个 Find；跳过未知名称。处理程序设置其 EVA 线和 DropPod AI 模式。
 
