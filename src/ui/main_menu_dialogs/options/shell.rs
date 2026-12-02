@@ -1668,16 +1668,18 @@ mod tests {
 
     #[test]
     fn launcher_extensions_align_each_group_and_keep_dropdowns_clear() {
-        use LauncherComboId::{Ares, HdLook, Kratos, Npatch};
+        use LauncherComboId::{Ares, HdLook, Kratos, Npatch, Phobos};
 
         for (w, h) in [(800, 600), (1920, 1080)] {
             let layout = LauncherOptionsLayout::responsive(w, h, Category::Extensions);
-            let [ares, kratos, npatch, hd] =
-                [Ares, Kratos, Npatch, HdLook].map(|id| layout.combo_rect(id).unwrap());
+            let [ares, kratos, npatch, phobos, hd] = [Ares, Kratos, Npatch, Phobos, HdLook]
+                .map(|id| layout.combo_rect(id).unwrap());
             assert_eq!((ares.x, ares.w), (npatch.x, npatch.w));
+            assert_eq!((npatch.x, npatch.w), (phobos.x, phobos.w));
             assert_eq!((kratos.x, kratos.w), (hd.x, hd.w));
             assert_eq!((ares.y, ares.w), (kratos.y, kratos.w));
             assert!(ares.x + ares.w < kratos.x && ares.y + ares.h < npatch.y);
+            assert!(npatch.y + npatch.h < phobos.y);
             let checks: Vec<_> = layout
                 .settings()
                 .filter_map(|(setting, rect)| {
@@ -1694,6 +1696,7 @@ mod tests {
                 (Ares, ares),
                 (Kratos, kratos),
                 (Npatch, npatch),
+                (Phobos, phobos),
                 (HdLook, hd),
             ] {
                 let mut dialog = state();

@@ -174,11 +174,14 @@ pub(super) fn controls(
         Category::Extensions => {
             let upper = 50;
             let lower = 204;
+            // NPatch's three-row dropdown ends below `lower`'s label; the next
+            // combo in the column starts under it.
+            let under_npatch = lower + 126;
             for (heading, id, column, y) in [
                 ("VERA:ExtensionsAresHeading", Combo::Ares, x, upper),
                 ("VERA:KratosSetting", Combo::Kratos, right, upper),
                 ("VERA:NPatchSetting", Combo::Npatch, x, lower),
-                ("VERA:PhobosSetting", Combo::Phobos, x, lower + 64),
+                ("VERA:PhobosSetting", Combo::Phobos, x, under_npatch),
             ] {
                 row(
                     Control::Label(PageLabel::Localized(heading)),
