@@ -45,8 +45,10 @@ pub(crate) fn install() {
     let block = RcBlock::new(|event: NonNull<NSEvent>| -> *mut NSEvent {
         // SAFETY: AppKit hands the monitor a live NSEvent.
         let event = unsafe { event.as_ref() };
-        let flags = unsafe { event.modifierFlags() };
-        let text = unsafe { event.charactersIgnoringModifiers() }.map(|text| text.to_string());
+        let flags = event.modifierFlags();
+        let text = event
+            .charactersIgnoringModifiers()
+            .map(|text| text.to_string());
         let quit = IN_MATCH.load(Ordering::Acquire)
             && is_quit_shortcut(
                 text.as_deref(),
