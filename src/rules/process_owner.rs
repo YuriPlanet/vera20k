@@ -1302,12 +1302,22 @@ impl NativeRulesProcessOwner {
             ),
             NativeScenarioRulesPrefix::Campaign(named) => {
                 let state = self.take_pre_reset_state(true);
+                let mut campaign_sources =
+                    vec![&self.sources.selected_rules_root, map_rules_overrides];
+                if let Some(named) = named {
+                    campaign_sources.push(named);
+                }
+                let npatch_fixes = crate::rules::npatch_switch::NPatchInputs::fixes_from_layers(
+                    self.sources.npatch_setting,
+                    campaign_sources,
+                );
                 let trace = match process_native_campaign_rules_prepass(
                     state,
                     named,
                     &self.sources.fixed_art,
                     &self.sources.fixed_eva,
                     &self.sources.fixed_sounds,
+                    npatch_fixes,
                 ) {
                     Ok(trace) => trace,
                     Err(failure) => {

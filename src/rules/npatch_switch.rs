@@ -31,6 +31,7 @@
 use std::collections::BTreeSet;
 
 use crate::rules::ares_switch::KeyReads;
+use crate::rules::ini_parser::IniFile;
 use crate::util::npatch_launch::NpatchSetting;
 
 /// One NPatch read written inline (a struct field or a call argument), marked
@@ -83,6 +84,25 @@ impl NPatchInputs {
                 .collect(),
             setting,
         }
+    }
+
+    /// [`Self::fixes`] from the layers a Process call is about to read, for a
+    /// type reader that runs before the projection: the last valid
+    /// `[General] NPatch=` across the layers, as the passes would retain it.
+    pub(crate) fn fixes_from_layers<'a>(
+        setting: NpatchSetting,
+        layers: impl IntoIterator<Item = &'a IniFile>,
+    ) -> bool {
+        let global = layers.into_iter().fold(None, |answer, ini| {
+            ini.section("General")
+                .and_then(|section| section.read_bool_value("NPatch"))
+                .or(answer)
+        });
+        Self {
+            keys: Default::default(),
+            setting,
+        }
+        .fixes(global)
     }
 
     /// Whether NPatch plays in the game whose passes and projection made these

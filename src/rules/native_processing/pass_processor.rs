@@ -161,6 +161,10 @@ pub(super) struct RulesPassProcessor {
     /// (`rules::ares_switch`). Not retained with the registry: each scenario
     /// Process reads every one of its layers again.
     pub(super) ares_reads: crate::rules::ares_switch::KeyReads,
+    /// Whether this Process call plays the NPatch NPExt fix chains. The
+    /// layer stack computes it from its final `[General] NPatch=` and launch
+    /// setting before the first pass; it is not retained with the registry.
+    pub(super) npatch_fixes: bool,
 }
 
 impl Default for RulesPassProcessor {
@@ -260,6 +264,7 @@ impl RulesPassProcessor {
             powerups: registry_state.rules_powerups,
             native_type_construction_events: Vec::new(),
             ares_reads: Default::default(),
+            npatch_fixes: false,
         }
     }
 

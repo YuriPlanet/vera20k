@@ -136,6 +136,16 @@ The sections follow the behavior chains of #3024.
   `0x0067116E`). An Ares build keeps Ares's own rescale
   (`RulesClass_Addition_General_PrismSupportModifier`, `0x1005D040`), which
   chops most values by one per keyless pass.
+- #2929 (NPExt changelog item 88): a Rules pass that holds neither `Pip=`
+  nor `OccupyPip=` keeps the retained frame. `ReadPip` (`0x004748A0`) derives
+  its `ReadString32` default from the retained frame's slot in the adjacent
+  name array (`0x0081B9B0`), so frame 3 re-read "red" and 11/12 re-read
+  Ammo/Tiberium on every pass, drifting the pip. The Process owner decides
+  the switch from the layer stack before the first pass
+  (`NPatchInputs::fixes_from_layers`, the same owner `RuleSet::npatch_fixes`
+  reads after projection) and hands it to the type processor; a held name
+  still scans and an unknown name still returns 1. The first pass is
+  unchanged.
 
 ### Superweapon and AI strategy
 

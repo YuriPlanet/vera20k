@@ -212,9 +212,9 @@ impl Default for InfantryPips {
 }
 
 impl InfantryPips {
-    pub(crate) fn apply_pass(&mut self, section: &IniSection) {
-        self.pip = section.read_pip("Pip", self.pip);
-        self.occupy_pip = section.read_pip("OccupyPip", self.occupy_pip);
+    pub(crate) fn apply_pass(&mut self, section: &IniSection, npatch_fixes: bool) {
+        self.pip = section.read_pip_with("Pip", self.pip, npatch_fixes);
+        self.occupy_pip = section.read_pip_with("OccupyPip", self.occupy_pip, npatch_fixes);
     }
 }
 
