@@ -72,6 +72,7 @@ fn geometry(
 /// the buffers the render before it left.
 pub(crate) fn projectile_visitor<'a>(
     platform: &'a PlatformState,
+    config: &'a crate::app::config::Config,
     renderer: &'a RendererState,
     screen: &'a GameScreen,
     match_state: &'a MatchState,
@@ -138,7 +139,7 @@ pub(crate) fn projectile_visitor<'a>(
         // VERA's translucent fog: enemy bullets and their trails would outline
         // an unseen firing position. Superweapon impact visuals are separate
         // effect owners and stay visible.
-        if platform.translucent_fog_enabled()
+        if config.translucent_fog_enabled()
             && !match_state.sandbox_full_visibility
             && super::helpers::translucent_fog_conceals_bullet(
                 sim,

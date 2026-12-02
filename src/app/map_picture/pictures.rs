@@ -71,7 +71,7 @@ impl MapPictures {
     /// without a file shows a picture only when one is kept.
     pub(crate) fn picture_for_map(
         &mut self,
-        platform: &crate::app::PlatformState,
+        config: &crate::app::config::Config,
         mods: &crate::app::mods::Mods,
         process_assets: &crate::app::process_assets::ProcessAssets,
         catalog: &ScenarioCatalog,
@@ -80,7 +80,7 @@ impl MapPictures {
         let folder = match &self.folder {
             Some(folder) => folder.clone(),
             None => {
-                let paths = &platform.game_config()?.paths;
+                let paths = &config.game_config()?.paths;
                 let mod_folder = mods
                     .active
                     .as_ref()
@@ -102,7 +102,7 @@ impl MapPictures {
             _ if crate::map::rmg::is_seed_selection(&record.file_name) => return None,
             _ => {
                 let map = record.file_name.clone();
-                (self.map_sha256(platform, process_assets, &map)?, Some(map))
+                (self.map_sha256(config, process_assets, &map)?, Some(map))
             }
         };
         let output = super::picture_path(&folder, &sha256);
@@ -125,7 +125,7 @@ impl MapPictures {
     /// The SHA-256 of the file a game of `map` would load, read once per file.
     fn map_sha256(
         &mut self,
-        platform: &crate::app::PlatformState,
+        config: &crate::app::config::Config,
         process_assets: &crate::app::process_assets::ProcessAssets,
         map: &str,
     ) -> Option<String> {
@@ -140,7 +140,7 @@ impl MapPictures {
         {
             return Some(identity.sha256.clone());
         }
-        let ra2_dir = &platform.game_config()?.paths.ra2_dir;
+        let ra2_dir = &config.game_config()?.paths.ra2_dir;
         let source =
             crate::map::source::map_source_identity(ra2_dir, map, process_assets.manager()?)
                 .inspect_err(|error| log::debug!("No map file for {map}'s picture: {error:#}"))

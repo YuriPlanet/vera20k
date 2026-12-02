@@ -14,6 +14,7 @@ use super::{SessionMode, direct, gameplay_connections};
 /// owner; no private peer is inferred from a colour or UI row.
 pub(crate) fn install_gameplay(
     platform: &crate::app::PlatformState,
+    config: &crate::app::config::Config,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &mut crate::app::process_assets::ProcessAssets,
 ) -> anyhow::Result<()> {
@@ -49,7 +50,7 @@ pub(crate) fn install_gameplay(
     // rules too, so a launcher's relay match, which no lobby compared,
     // refuses games that would desync.
     let mut multiplayer = super::shell_network_setup::agreement::local(
-        platform.game_config(),
+        config.game_config(),
         &match_state.session,
         process_assets,
     )?;

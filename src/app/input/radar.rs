@@ -554,6 +554,7 @@ pub(crate) fn begin_context_press(
 /// else none ([`crate::app::input::commands::special_place_type`]).
 pub(crate) fn finish_order_press(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
@@ -589,6 +590,7 @@ pub(crate) fn finish_order_press(
     };
     crate::app::input::dispatch::band_box_left_up(
         platform,
+        config,
         renderer,
         diag,
         frontend,

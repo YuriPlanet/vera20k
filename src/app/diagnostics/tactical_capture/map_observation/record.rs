@@ -658,6 +658,7 @@ impl TacticalCaptureSession {
     pub(in crate::app::diagnostics::tactical_capture::session) fn map_render_readiness(
         &self,
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         diag: &DiagnosticsState,
         frontend: &FrontendState,
@@ -681,6 +682,7 @@ impl TacticalCaptureSession {
             && self.input_violations == 0;
         let static_default_cursor = crate::app::presentation::ui_overlays::static_default_cursor(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
@@ -697,11 +699,12 @@ impl TacticalCaptureSession {
             "map observation requires every draw ready with a static cursor and idle camera input: ready={ready}, static_cursor={static_default_cursor}, camera_idle={camera_input_idle}, cursor_feedback={:?}, cursor_position={cursor_position:?}",
             crate::app::input::cursor::current_cursor_feedback_kind(
                 platform,
+                config,
                 renderer,
                 frontend,
                 match_state,
                 settings,
-                &crate::app::input::cursor::CursorTargets::read(platform, frontend, match_state),
+                &crate::app::input::cursor::CursorTargets::read(config, frontend, match_state),
             )
         );
         let profile = &self

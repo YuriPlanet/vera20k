@@ -185,6 +185,7 @@ impl App {
     /// as a click outside the list only closes it.
     pub(super) fn shell_menu_pointer(
         platform: &mut PlatformState,
+        config: &crate::app::config::Config,
         renderer: &mut RendererState,
         frontend: &mut FrontendState,
         maps: &mut Maps,
@@ -213,6 +214,7 @@ impl App {
         }
         Self::run_shell_menu_settings(
             platform,
+            config,
             renderer,
             frontend,
             maps,
@@ -228,6 +230,7 @@ impl App {
     /// Esc closes the menu's open list before the menu.
     pub(super) fn close_shell_menu_list(
         platform: &mut PlatformState,
+        config: &crate::app::config::Config,
         renderer: &mut RendererState,
         frontend: &mut FrontendState,
         maps: &mut Maps,
@@ -244,6 +247,7 @@ impl App {
         }
         Self::run_shell_menu_settings(
             platform,
+            config,
             renderer,
             frontend,
             maps,
@@ -269,6 +273,7 @@ impl App {
     /// so a language is written as it is picked.
     fn run_shell_menu_settings(
         platform: &mut PlatformState,
+        config: &crate::app::config::Config,
         renderer: &mut RendererState,
         frontend: &mut FrontendState,
         maps: &mut Maps,
@@ -284,6 +289,7 @@ impl App {
         let output = dialog.drain_output();
         if Self::run_launcher_options_events(
             platform,
+            config,
             renderer,
             frontend,
             maps,
@@ -304,14 +310,14 @@ impl App {
                     dialog.set_labels(option_labels);
                 }
             }
-            crate::app::persistence::options::persist_options_profile(platform, settings);
+            crate::app::persistence::options::persist_options_profile(config, settings);
         }
     }
 
     /// The menu's box shows what the window is. A change is written once the
     /// window has made it, which is what the box and the profile follow.
     pub(super) fn shell_menu_follow_full_screen(
-        platform: &PlatformState,
+        config: &crate::app::config::Config,
         shell_message_box: &mut Option<ShellMessageBox>,
         options_profile: &RetailOptionsProfile,
         full_screen: bool,
@@ -322,7 +328,7 @@ impl App {
         };
         settings.sync_full_screen(full_screen);
         if changed {
-            crate::app::persistence::options::persist_options_profile(platform, options_profile);
+            crate::app::persistence::options::persist_options_profile(config, options_profile);
         }
     }
 
@@ -374,6 +380,7 @@ impl App {
                 Self::prepare_shell_terminal_exit(state);
                 Self::confirm_quit(
                     &state.platform,
+                    &state.config,
                     &state.renderer,
                     &state.diag,
                     &mut state.frontend,
@@ -402,6 +409,7 @@ impl App {
         }
         Self::close_launcher_options_terminal(
             &mut state.platform,
+            &state.config,
             &state.renderer,
             &mut state.frontend,
             &mut state.match_state,

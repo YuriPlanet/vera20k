@@ -99,6 +99,7 @@ pub(crate) fn now_ms(diag: &DiagnosticsState, match_state: &MatchState) -> u64 {
 /// CursorMoved feed (all screens).
 pub(crate) fn on_mouse_move(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
@@ -118,6 +119,7 @@ pub(crate) fn on_mouse_move(
         // including ordinary sidebar tips while the coordinate toggle is on.
         sync_in_game_regions(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
@@ -135,6 +137,7 @@ pub(crate) fn on_mouse_move(
         if in_game && match_state.match_presentation.tooltips.shows_on_move() {
             sync_in_game_regions(
                 platform,
+                config,
                 renderer,
                 frontend,
                 match_state,
@@ -180,6 +183,7 @@ pub(crate) fn on_button_event(diag: &DiagnosticsState, match_state: &mut MatchSt
 /// the delayed-tooltip timer.
 pub(crate) fn update(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
@@ -194,6 +198,7 @@ pub(crate) fn update(
     {
         sync_in_game_regions(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
@@ -492,7 +497,7 @@ fn unit_turret_tip_text(
 }
 
 fn tactical_tip_text(
-    platform: &PlatformState,
+    config: &crate::app::config::Config,
     frontend: &FrontendState,
     match_state: &MatchState,
     strings: &Strings,
@@ -510,13 +515,13 @@ fn tactical_tip_text(
     }
     // CursorCheat returns coordinates before reaching the entity picker.
     if input.cursor_coordinates {
-        return tactical_tip_at_cursor(platform, frontend, match_state, strings, view);
+        return tactical_tip_at_cursor(config, frontend, match_state, strings, view);
     }
     tactical_hover_text(
         &match_state.sim_runtime,
         &input.tactical_tip_seen,
         input.cursor_px(),
-        || tactical_tip_at_cursor(platform, frontend, match_state, strings, view),
+        || tactical_tip_at_cursor(config, frontend, match_state, strings, view),
     )
 }
 
@@ -538,7 +543,7 @@ fn tactical_hover_text(
 }
 
 fn tactical_tip_at_cursor(
-    platform: &PlatformState,
+    config: &crate::app::config::Config,
     frontend: &FrontendState,
     match_state: &MatchState,
     strings: &Strings,
@@ -550,12 +555,8 @@ fn tactical_tip_at_cursor(
         input.cursor_x,
         input.cursor_y,
     );
-    let source = crate::app::input::entity_pick::presented(
-        platform,
-        frontend,
-        match_state,
-        view.simulation(),
-    );
+    let source =
+        crate::app::input::entity_pick::presented(config, frontend, match_state, view.simulation());
     tactical_world_tip_text_for_viewer(
         view,
         source,
@@ -568,6 +569,7 @@ fn tactical_tip_at_cursor(
 
 pub(crate) fn answer_kept_tactical_tip(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
@@ -594,7 +596,7 @@ pub(crate) fn answer_kept_tactical_tip(
     {
         // Prepare during the show delay as well. It can expire while the
         // tick owns the world, before the next opportunity to pick.
-        let text = tactical_tip_text(platform, frontend, match_state, strings);
+        let text = tactical_tip_text(config, frontend, match_state, strings);
         *input.tactical_tip_seen.borrow_mut() = (input.cursor_px(), text);
     } else {
         input.tactical_tip_seen.borrow_mut().1.clear();
@@ -760,6 +762,7 @@ fn radar_button_tip_labels(game_mode_nonzero: bool) -> [(u16, &'static str); 2] 
 
 fn sync_in_game_regions(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
@@ -769,6 +772,7 @@ fn sync_in_game_regions(
 ) {
     let regions = in_game_regions(
         platform,
+        config,
         renderer,
         frontend,
         match_state,
@@ -788,6 +792,7 @@ fn sync_in_game_regions(
 /// `demand` reads is resolved.
 fn in_game_regions(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
@@ -831,7 +836,7 @@ fn in_game_regions(
         ),
         &|| {
             dynamic_tip_text(cursor, || {
-                tactical_tip_text(platform, frontend, match_state, strings)
+                tactical_tip_text(config, frontend, match_state, strings)
             })
         },
     ));

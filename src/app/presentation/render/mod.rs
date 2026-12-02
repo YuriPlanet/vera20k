@@ -449,7 +449,7 @@ pub(crate) fn render_game(
     );
 
     let local_owner = preferred_local_owner_name(&state.match_state);
-    let translucent_fog = state.platform.translucent_fog_enabled();
+    let translucent_fog = state.config.translucent_fog_enabled();
     let sandbox = state.match_state.sandbox_full_visibility;
     // Effective viewport in world pixels — zoom shrinks what's visible.
     let z = state.match_state.input.zoom_level;
@@ -463,7 +463,7 @@ pub(crate) fn render_game(
     // The selection in order and the cursor's pick each walk every object;
     // the draw reads them once (TacticalPick 6DA380 runs once per frame).
     let cursor_targets = crate::app::input::cursor::CursorTargets::read(
-        &state.platform,
+        &state.config,
         &state.frontend,
         &state.match_state,
     );
@@ -546,6 +546,7 @@ pub(crate) fn render_game(
     }
     let mut world = build_instances::build_world_instances(
         &state.platform,
+        &state.config,
         &state.renderer,
         &state.diag,
         &state.frontend,
@@ -699,6 +700,7 @@ pub(crate) fn render_game(
     );
     let ui = build_instances::build_ui_instances(
         &state.platform,
+        &state.config,
         &state.renderer,
         &state.frontend,
         &mut state.match_state,

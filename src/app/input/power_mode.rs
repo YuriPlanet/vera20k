@@ -102,7 +102,7 @@ pub(crate) fn admits(sim: &Simulation, rules: &RuleSet, stable_id: u64) -> bool 
 
 /// The building under the cursor that [`admits`] power mode's switch.
 pub(crate) fn building_under_cursor(
-    platform: &PlatformState,
+    config: &crate::app::config::Config,
     frontend: &FrontendState,
     match_state: &MatchState,
 ) -> Option<u64> {
@@ -112,7 +112,7 @@ pub(crate) fn building_under_cursor(
         match_state.input.cursor_y,
     );
     let id = super::commands::visible_object_under_point(
-        platform,
+        config,
         frontend,
         match_state,
         world_x,
@@ -134,6 +134,7 @@ pub(crate) fn building_under_cursor(
 /// selection dispatch before it (`0x004AE750`) has no receiver.
 pub(crate) fn click(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
@@ -142,7 +143,7 @@ pub(crate) fn click(
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
 ) {
-    let Some(entity_id) = building_under_cursor(platform, frontend, match_state) else {
+    let Some(entity_id) = building_under_cursor(config, frontend, match_state) else {
         return;
     };
     let Some(online) = match_state

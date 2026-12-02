@@ -937,7 +937,7 @@ impl SkirmishCapture {
             Self::set_pointer(&mut state.match_state.input, centre(back));
             let mut sounds = UiSounds::default();
             App::saved_seed_browser_pointer(
-                state.platform.game_config(),
+                state.config.game_config(),
                 &state.renderer,
                 &mut state.frontend,
                 &state.maps,
@@ -949,7 +949,7 @@ impl SkirmishCapture {
                 Some(true),
             );
             App::saved_seed_browser_pointer(
-                state.platform.game_config(),
+                state.config.game_config(),
                 &state.renderer,
                 &mut state.frontend,
                 &state.maps,
@@ -1010,6 +1010,7 @@ impl SkirmishCapture {
             );
             let steps = App::handle_random_map_setup_mouse_up(
                 &mut state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.frontend,
                 &mut state.maps,
@@ -1088,6 +1089,7 @@ impl SkirmishCapture {
             );
             let steps = App::handle_random_map_setup_mouse_up(
                 &mut state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.frontend,
                 &mut state.maps,
@@ -1543,7 +1545,7 @@ impl SkirmishCapture {
                         crate::app::frontend::shell_transition::ShellSlideKind::Skirmish,
                         |state| {
                             App::open_choose_map_from_skirmish(
-                                &state.platform,
+                                &state.config,
                                 &state.renderer,
                                 &mut state.frontend,
                                 &mut state.maps,
@@ -1690,6 +1692,7 @@ impl SkirmishCapture {
                         );
                         let steps = App::handle_random_map_setup_mouse_up(
                             &mut state.platform,
+                            &state.config,
                             &state.renderer,
                             &mut state.frontend,
                             &mut state.maps,
@@ -1752,6 +1755,7 @@ impl SkirmishCapture {
                         );
                         let steps = App::handle_random_map_setup_mouse_up(
                             &mut state.platform,
+                            &state.config,
                             &state.renderer,
                             &mut state.frontend,
                             &mut state.maps,
@@ -1883,6 +1887,7 @@ impl SkirmishCapture {
                     // (queues the EXIT event, `0x004F192C`).
                     crate::app::input::abort::activate(
                         &mut state.platform,
+                        &state.config,
                         &state.renderer,
                         &state.diag,
                         &mut state.frontend,
@@ -2517,6 +2522,7 @@ pub(super) fn click_chooser(state: &mut AppState, point: (i32, i32)) {
     let mut sounds = UiSounds::default();
     let (_, step) = App::handle_choose_map_modal_mouse_down(
         &state.platform,
+        &state.config,
         &state.renderer,
         &mut state.frontend,
         &mut state.maps,
@@ -2537,6 +2543,7 @@ pub(super) fn click_chooser(state: &mut AppState, point: (i32, i32)) {
     let mut sounds = UiSounds::default();
     let step = App::handle_choose_map_modal_mouse_up(
         &state.platform,
+        &state.config,
         &state.renderer,
         &mut state.frontend,
         &mut state.maps,

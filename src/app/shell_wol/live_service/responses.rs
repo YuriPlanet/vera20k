@@ -37,6 +37,7 @@ pub(super) fn apply_response(
                 &mut state.frontend,
                 &mut state.maps,
                 &state.platform,
+                &state.config,
                 &mut state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -97,13 +98,13 @@ pub(super) fn apply_response(
             if !generated_guest {
                 if let Some(token) = sign_in_token {
                     remember_sign_in(
-                        settings_dir(state.platform.game_config()),
+                        settings_dir(state.config.game_config()),
                         service,
                         &nickname,
                         token,
                     );
                 }
-                remember_online_name(state.platform.game_config(), &mut state.settings, &nickname);
+                remember_online_name(state.config.game_config(), &mut state.settings, &nickname);
             }
             service.player_id = player_id;
             state.frontend.wol_account.nickname = nickname;
@@ -139,7 +140,7 @@ pub(super) fn apply_response(
             bad_credential,
         } if attempt == service.auth_attempt => {
             if bad_credential && service.signing_in_remembered {
-                forget_sign_in(settings_dir(state.platform.game_config()), service);
+                forget_sign_in(settings_dir(state.config.game_config()), service);
             }
             state.frontend.wol_account.password.clear();
             service_event(state, WolServiceEvent::Login(Err(0)));
@@ -231,7 +232,7 @@ pub(super) fn apply_response(
                 service.take_legacy_refusal(id, watches, || {
                     options(
                         &state.frontend,
-                        state.platform.game_config(),
+                        state.config.game_config(),
                         &state.match_state,
                         &state.process_assets,
                         &state.random,
@@ -626,7 +627,7 @@ pub(super) fn apply_response(
             if let Ok(AccountSuccess::Deleted(name)) = &answer {
                 forget_deleted_account(
                     &mut state.frontend,
-                    state.platform.game_config(),
+                    state.config.game_config(),
                     &mut state.settings,
                     &service.lobby,
                     name,

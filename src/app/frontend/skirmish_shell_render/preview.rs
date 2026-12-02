@@ -479,6 +479,7 @@ pub(super) fn preview_map_idx(frontend: &FrontendState, maps: &Maps) -> Option<u
 
 pub(super) fn ensure_selected_preview_texture(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
     maps: &mut Maps,
@@ -495,6 +496,7 @@ pub(super) fn ensure_selected_preview_texture(
     };
     ensure_map_preview_texture(
         platform,
+        config,
         renderer,
         frontend,
         maps,
@@ -509,6 +511,7 @@ pub(super) fn ensure_selected_preview_texture(
 /// for a preview drawn in `preview_box`.
 pub(super) fn ensure_map_preview_texture(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
     maps: &mut Maps,
@@ -540,7 +543,7 @@ pub(super) fn ensure_map_preview_texture(
         return;
     }
     let hd_setting = settings.shows_hd_map_previews(platform.capture.choices());
-    let ra2_dir = crate::app::state::ra2_dir(platform, process_assets);
+    let ra2_dir = crate::app::state::ra2_dir(config, process_assets);
     let decoded = selected_entry
         .as_ref()
         .and_then(|entry| decode_preview_for_map_entry(entry, ra2_dir, process_assets.manager()))
@@ -553,7 +556,7 @@ pub(super) fn ensure_map_preview_texture(
         && selected_entry.is_some()
         && !selected_is_random_sentinel
         && let Some(picture) =
-            maps.picture_for_map(platform, &frontend.mods, process_assets, selected_map_idx)
+            maps.picture_for_map(config, &frontend.mods, process_assets, selected_map_idx)
         && preview_fits_texture(
             picture.width,
             picture.height,
@@ -712,6 +715,7 @@ fn briefing_box(picture: RectPx, text: &str, font: &BitFont, scale: f32) -> Opti
 /// picture. Where its parts go, while it shows.
 pub(super) fn ensure_zoom_texture(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
     maps: &Maps,
@@ -742,7 +746,7 @@ pub(super) fn ensure_zoom_texture(
         .map(|preview| {
             let briefing = preview.briefing.get_or_init(|| {
                 crate::app::map_library::briefing(
-                    platform,
+                    config,
                     maps,
                     process_assets,
                     strings,

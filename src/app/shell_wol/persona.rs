@@ -447,7 +447,7 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
                                 Box::new(move |state: &mut AppState| {
                                     let step = commit_auto_login(
                                         &mut state.frontend,
-                                        state.platform.game_config(),
+                                        state.config.game_config(),
                                         answer,
                                     );
                                     App::apply_step(state, step);
@@ -465,7 +465,7 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
                         Box::new(move |state: &mut AppState| {
                             let step = commit_add_buddy(
                                 &mut state.frontend,
-                                state.platform.game_config(),
+                                state.config.game_config(),
                                 yes,
                                 ask_again,
                             );

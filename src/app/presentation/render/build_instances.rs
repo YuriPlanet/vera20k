@@ -220,6 +220,7 @@ where
 
 pub(super) fn build_world_instances(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
@@ -311,7 +312,7 @@ pub(super) fn build_world_instances(
     let mut planned_objects = super::draw_plan_lowering::PlannedObjects::default();
     let mut bodies = Vec::new();
     instances::build_overlay_instances(
-        platform,
+        config,
         frontend,
         match_state,
         sw,
@@ -332,6 +333,7 @@ pub(super) fn build_world_instances(
     let mut bridge_body_shadow: Vec<SpriteInstance> = Vec::new();
     instances::bridges::build_bridge_shadow_instances(
         platform,
+        config,
         renderer,
         frontend,
         match_state,
@@ -392,6 +394,7 @@ pub(super) fn build_world_instances(
             .map(|input| instances::shp_visitor(input, display_order));
         let mut bullets = instances::projectile_visitor(
             platform,
+            config,
             renderer,
             &frontend.screen,
             match_state,
@@ -765,7 +768,7 @@ pub(super) fn build_world_instances(
         match_state.sim_runtime.frame(),
     ) {
         let sim = &rt.simulation;
-        if let Some(viewer) = instances::translucent_fog_viewer(platform, match_state, sim) {
+        if let Some(viewer) = instances::translucent_fog_viewer(config, match_state, sim) {
             let rules = &rt.resources.rules;
             let fog_of_war = sim.session().game_options().fog_of_war;
             let concealed = |entity: &crate::app::presentation::frame::ObjectRecord| {
@@ -1302,6 +1305,7 @@ pub(super) fn update_minimap(
 /// and the airstrike wobble move with it once per composite.
 pub(super) fn build_ui_instances(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
@@ -1312,6 +1316,7 @@ pub(super) fn build_ui_instances(
 ) -> UiInstances {
     let (software_cursor, software_cursor_draw) = build_software_cursor_instances(
         platform,
+        config,
         renderer,
         frontend,
         match_state,

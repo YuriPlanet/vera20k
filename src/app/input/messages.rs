@@ -2243,7 +2243,7 @@ pub(crate) fn maybe_post_chat_hint(state: &mut AppState) {
     // One attempt per match: `chat_hint::consume` writes the flag when the line
     // is posted, and a spent flag keeps later matches silent.
     state.match_state.input.chat_hint_due = Some(now + Duration::from_secs(3600));
-    let Some(config) = state.platform.game_config() else {
+    let Some(config) = state.config.game_config() else {
         return;
     };
     let settings = config.paths.settings_dir().to_path_buf();

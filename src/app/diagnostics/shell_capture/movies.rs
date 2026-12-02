@@ -2298,6 +2298,7 @@ impl MoviesCapture {
         pixels: &[u8],
         frame: u32,
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &FrontendState,
         movie_player: &MoviePlayer<MovieReturn>,
@@ -2542,7 +2543,7 @@ impl MoviesCapture {
             manifest["lan"] = lan.receipt(frontend, match_state)?;
         }
         if let Some(wol) = self.wol.as_ref() {
-            manifest["wol"] = wol.receipt(platform.game_config(), frontend);
+            manifest["wol"] = wol.receipt(config.game_config(), frontend);
         }
         Ok(manifest)
     }
@@ -2662,6 +2663,7 @@ fn check_loaded_sidebar_buttons(state: &mut AppState) -> Result<()> {
         *dialog = state.match_state.match_presentation.in_game_menu;
         App::enter_in_game_menu_state(
             &mut state.platform,
+            &state.config,
             &state.renderer,
             &mut state.frontend,
             &mut state.match_state,

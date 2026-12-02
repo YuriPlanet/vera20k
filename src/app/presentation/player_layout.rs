@@ -19,11 +19,14 @@ use crate::ui::match_layout::{FILE_NAME, MatchLayoutFile};
 
 /// The player's file in the VERA20k folder, whatever capitals its name has;
 /// `None` in a capture run or without a settings folder.
-fn path(platform: &PlatformState) -> Option<std::path::PathBuf> {
+fn path(
+    platform: &PlatformState,
+    config: &crate::app::config::Config,
+) -> Option<std::path::PathBuf> {
     if platform.capture.running() {
         return None;
     }
-    let dir = platform.game_config()?.paths.settings_dir();
+    let dir = config.game_config()?.paths.settings_dir();
     Some(
         crate::util::case_insensitive_path::find(dir, FILE_NAME)
             .unwrap_or_else(|| dir.join(FILE_NAME.to_ascii_lowercase())),
@@ -31,16 +34,20 @@ fn path(platform: &PlatformState) -> Option<std::path::PathBuf> {
 }
 
 /// The player's file as it is on disk; empty when there is none.
-fn read(platform: &PlatformState) -> Vec<u8> {
-    path(platform)
+fn read(platform: &PlatformState, config: &crate::app::config::Config) -> Vec<u8> {
+    path(platform, config)
         .and_then(|path| crate::util::file_system::read(path).ok())
         .unwrap_or_default()
 }
 
 /// Write the player's file as the match holds it; with nothing left in it,
 /// as after a Reset, remove the file. A capture run writes none.
-pub(crate) fn write(platform: &PlatformState, presentation: &MatchPresentationState) {
-    let Some(path) = path(platform) else {
+pub(crate) fn write(
+    platform: &PlatformState,
+    config: &crate::app::config::Config,
+    presentation: &MatchPresentationState,
+) {
+    let Some(path) = path(platform, config) else {
         return;
     };
     let text = &presentation.player_layout_text;
@@ -72,12 +79,13 @@ pub(crate) fn write(platform: &PlatformState, presentation: &MatchPresentationSt
 /// player's own from the VERA20k folder.
 pub(crate) fn install(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     frontend: &FrontendState,
     match_state: &mut MatchState,
     settings: &RetailOptionsProfile,
     mod_file: Option<IniFile>,
 ) {
-    let player = read(platform);
+    let player = read(platform, config);
     let presentation = &mut match_state.match_presentation;
     presentation.mod_layout_ini = mod_file;
     presentation.player_layout_text = player;

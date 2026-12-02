@@ -403,7 +403,7 @@ impl App {
             &state.process_assets,
         );
         state.match_state.match_presentation.shroud_buffer = built_with::build_shroud_buffer(
-            &state.platform,
+            &state.config,
             &state.renderer,
             &state.frontend,
             &state.match_state,

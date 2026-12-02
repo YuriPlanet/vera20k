@@ -1302,6 +1302,7 @@ impl App {
         );
         let tooltip_ms = crate::app::input::tooltips::update(
             &state.platform,
+            &state.config,
             &state.renderer,
             &state.diag,
             &state.frontend,
@@ -1699,7 +1700,7 @@ impl App {
         match &state.frontend.screen {
             _ if page == Some(ModalPage::ShellError) => {
                 Self::render_shell_error(
-                    state.platform.game_config(),
+                    state.config.game_config(),
                     &state.renderer,
                     &mut state.frontend,
                     &state.match_state.input,
@@ -1901,6 +1902,7 @@ impl App {
                         } else {
                             skirmish::render_multiplayer_setup(
                                 &mut state.platform,
+                                &state.config,
                                 &mut state.renderer,
                                 &mut state.frontend,
                                 &mut state.maps,
@@ -2025,7 +2027,7 @@ impl App {
                     Some(_) if state.frontend.shell_first_paint_slide.is_some() => {}
                     Some(shell) => presented_shell = shell,
                     None => Self::render_shell_error(
-                        state.platform.game_config(),
+                        state.config.game_config(),
                         &state.renderer,
                         &mut state.frontend,
                         &state.match_state.input,
@@ -2272,6 +2274,7 @@ impl App {
                     ScreenPage::CoopScore => {
                         crate::app::frontend::skirmish_shell_render::render_coop_score(
                             &mut state.platform,
+                            &state.config,
                             &mut state.renderer,
                             &mut state.frontend,
                             &mut state.maps,
@@ -2412,6 +2415,7 @@ impl App {
             match (hidden_run.as_deref_mut(), game_render_output.as_ref()) {
                 (Some(session), Some(render_output)) => session.observe_after_render(
                     &state.platform,
+                    &state.config,
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
@@ -2773,6 +2777,7 @@ impl App {
                     .expect("shell capture session exists when readback completes");
                 session.complete(
                     &state.platform,
+                    &state.config,
                     &state.renderer,
                     &state.frontend,
                     &state.maps,
@@ -2794,6 +2799,7 @@ impl App {
                     .expect("hidden run exists when readback completes")
                     .complete_after_readback(
                         &state.platform,
+                        &state.config,
                         &state.renderer,
                         &state.frontend,
                         &state.match_state,

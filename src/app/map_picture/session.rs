@@ -83,12 +83,11 @@ impl MapPictureSession {
     pub(crate) fn prepare(
         &mut self,
         platform: &mut crate::app::PlatformState,
+        config: &crate::app::config::Config,
         maps: &crate::app::maps::Maps,
         process_assets: &mut crate::app::process_assets::ProcessAssets,
     ) -> Result<LoadingRequest> {
-        let config = platform
-            .game_config()
-            .context("VERA20k has no game folder")?;
+        let config = config.game_config().context("VERA20k has no game folder")?;
         let assets = process_assets
             .manager()
             .context("the game's archives are not loaded")?;

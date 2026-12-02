@@ -1,10 +1,10 @@
 //! Application orchestration through explicit state owners.
 //!
-//! Platform, renderer, diagnostics, frontend, match, process assets, strings,
-//! audio, persistence, the process's random sources, startup, exit and device
-//! loss each own their state and lifecycle. AppState coordinates these owners;
-//! match-scoped input and presentation live inside MatchState. The
-//! architecture guards keep unrelated flat fields from returning.
+//! Platform, config, renderer, diagnostics, frontend, match, process assets,
+//! strings, audio, persistence, the process's random sources, startup, exit
+//! and device loss each own their state and lifecycle. AppState coordinates
+//! these owners; match-scoped input and presentation live inside MatchState.
+//! The architecture guards keep unrelated flat fields from returning.
 
 use super::OverlayTypeRegistry;
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
@@ -21,6 +21,10 @@ pub(crate) use platform_window::PlatformWindow;
 /// pub(crate) so the app presentation/render paths can access fields.
 pub(crate) struct AppState {
     pub(crate) platform: PlatformState,
+    /// VERA's `config.toml` as this launch read it: the game and settings
+    /// folders, the INI roots and the graphics, gameplay and profile
+    /// options. Read-only after start-up.
+    pub(crate) config: crate::app::config::Config,
     /// Process-wide renderer owner (F12): GPU context, batch renderer,
     /// pools, passes, fonts, and rendering caches.
     pub(crate) renderer: crate::app::renderer_state::RendererState,
@@ -238,10 +242,10 @@ pub(crate) fn use_software_cursor(
 /// The game folder map lookups start from: the configured one, else the
 /// asset manager's.
 pub(crate) fn ra2_dir<'a>(
-    platform: &'a PlatformState,
+    config: &'a crate::app::config::Config,
     process_assets: &'a crate::app::process_assets::ProcessAssets,
 ) -> Option<&'a std::path::Path> {
-    platform
+    config
         .game_config()
         .map(|config| config.paths.ra2_dir.as_path())
         .or_else(|| process_assets.manager().map(|assets| assets.ra2_dir()))

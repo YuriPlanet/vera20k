@@ -102,6 +102,7 @@ impl App {
         if is_escape
             && Self::close_shell_menu_list(
                 &mut state.platform,
+                &state.config,
                 &mut state.renderer,
                 &mut state.frontend,
                 &mut state.maps,
@@ -320,6 +321,7 @@ impl App {
     /// (`PlatformState::follow_window_placement`).
     fn follow_window_full_screen(
         platform: &mut PlatformState,
+        config: &crate::app::config::Config,
         frontend: &mut FrontendState,
         presentation: &mut MatchPresentationState,
         settings: &mut RetailOptionsProfile,
@@ -341,7 +343,7 @@ impl App {
             page.dialog.sync_full_screen(full_screen);
         }
         Self::shell_menu_follow_full_screen(
-            platform,
+            config,
             &mut frontend.shell_message_box,
             settings,
             full_screen,
@@ -686,6 +688,7 @@ impl App {
             // visible tip and its timer (study S1).
             Input::Move => tooltips::on_mouse_move(
                 &state.platform,
+                &state.config,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
@@ -772,6 +775,7 @@ impl App {
                         );
                         Self::shell_menu_pointer(
                             &mut state.platform,
+                            &state.config,
                             &mut state.renderer,
                             &mut state.frontend,
                             &mut state.maps,
@@ -1005,6 +1009,7 @@ impl App {
         if state.frontend.skirmish_shell_state.game_options.is_some() {
             Self::close_skirmish_game_options(
                 &state.platform,
+                &state.config,
                 &mut state.frontend,
                 &mut state.process_assets,
                 &mut state.settings,
@@ -1056,7 +1061,7 @@ impl App {
             let step = crate::app::shell_main_menu::ClientStep::Leave(
                 ShellSlideKind::RandomMap,
                 Box::new(|state: &mut AppState| {
-                    Self::cancel_random_map_setup(state.platform.game_config(), &mut state.frontend)
+                    Self::cancel_random_map_setup(state.config.game_config(), &mut state.frontend)
                 }),
             );
             Self::apply_step(state, step);
@@ -1358,6 +1363,7 @@ impl App {
         if Self::in_game_menu_owns_escape(&state.match_state.match_presentation) {
             return Self::route_in_game_menu_escape(
                 &mut state.platform,
+                &state.config,
                 &mut state.renderer,
                 &state.diag,
                 &mut state.frontend,
@@ -1504,7 +1510,7 @@ impl App {
                     Some(|state, code, text| {
                         let mut sounds = UiSounds::default();
                         Self::handle_saved_seed_browser_key(
-                            state.platform.game_config(),
+                            state.config.game_config(),
                             &state.renderer,
                             &mut state.frontend,
                             &state.maps,
@@ -1572,6 +1578,7 @@ impl App {
                 if let Some(key) = key.filter(|_| fresh_press) {
                     Self::skirmish_game_options_key(
                         &state.platform,
+                        &state.config,
                         &state.renderer,
                         &mut state.frontend,
                         &state.maps,
@@ -1700,6 +1707,7 @@ impl App {
                 if fresh_press && enter_or_escape {
                     crate::app::input::surrender::key(
                         &mut state.platform,
+                        &state.config,
                         &state.renderer,
                         &state.diag,
                         &mut state.frontend,
@@ -1731,6 +1739,7 @@ impl App {
                 if fresh_press && matches!(code, KeyCode::Enter | KeyCode::NumpadEnter) {
                     crate::app::input::abort::activate(
                         &mut state.platform,
+                        &state.config,
                         &state.renderer,
                         &state.diag,
                         &mut state.frontend,
@@ -1773,6 +1782,7 @@ impl App {
         if is_escape && Self::in_game_menu_owns_escape(&state.match_state.match_presentation) {
             return Self::route_in_game_menu_escape(
                 &mut state.platform,
+                &state.config,
                 &mut state.renderer,
                 &state.diag,
                 &mut state.frontend,
@@ -3022,7 +3032,7 @@ impl ApplicationHandler for App {
                     state.platform.apply_cursor_confinement();
                     // Back from the folder, perhaps with a new mod in it.
                     Self::refresh_mods_page(
-                        state.platform.game_config(),
+                        state.config.game_config(),
                         &state.saved_games,
                         &mut state.frontend,
                         &state.movies,
@@ -3347,6 +3357,7 @@ impl ApplicationHandler for App {
             }
             Self::follow_window_full_screen(
                 &mut state.platform,
+                &state.config,
                 &mut state.frontend,
                 &mut state.match_state.match_presentation,
                 &mut state.settings,
@@ -3372,7 +3383,7 @@ impl ApplicationHandler for App {
             }
             let mut sounds = UiSounds::default();
             Self::update_saved_seed_browser_scroll(
-                state.platform.game_config(),
+                state.config.game_config(),
                 &state.renderer,
                 &mut state.frontend,
                 &state.maps,
@@ -3428,7 +3439,7 @@ impl ApplicationHandler for App {
                 crate::app::shell_wol::poll,
                 |state| {
                     crate::app::shell_network_setup::poll(
-                        &state.platform,
+                        &state.config,
                         &state.renderer,
                         &mut state.frontend,
                         &state.maps,
@@ -3485,6 +3496,7 @@ impl ApplicationHandler for App {
                 |state| {
                     Self::poll_mod_import(
                         &state.platform,
+                        &state.config,
                         &state.renderer,
                         &state.diag,
                         &mut state.frontend,
@@ -3521,6 +3533,7 @@ impl ApplicationHandler for App {
                 |state| {
                     Self::poll_language_files(
                         &state.platform,
+                        &state.config,
                         &mut state.frontend,
                         &mut state.maps,
                         &mut state.match_state,
@@ -3536,6 +3549,7 @@ impl ApplicationHandler for App {
                 |state| {
                     crate::app::shell_maps::poll(
                         &state.platform,
+                        &state.config,
                         &state.renderer,
                         &mut state.frontend,
                         &mut state.maps,

@@ -52,6 +52,7 @@ impl App {
 
     pub(crate) fn open_saved_game_browser(
         platform: &mut PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
@@ -82,6 +83,7 @@ impl App {
         match_state.match_presentation.saved_game_browser = Some(browser);
         Self::enter_in_game_menu_state(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
@@ -196,6 +198,7 @@ impl App {
             state.match_state.match_presentation.saved_game_browser = None;
             Self::enter_in_game_menu_state(
                 &mut state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.frontend,
                 &mut state.match_state,
@@ -497,6 +500,7 @@ impl App {
 
     pub(crate) fn finish_saved_game_load(
         platform: &mut PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         saved_games: &mut SavedGamesPage,
@@ -515,6 +519,7 @@ impl App {
                 match_state.match_presentation.saved_game_browser = None;
                 Self::enter_in_game_menu_state(
                     platform,
+                    config,
                     renderer,
                     frontend,
                     match_state,

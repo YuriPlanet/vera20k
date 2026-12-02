@@ -94,7 +94,7 @@ pub(super) fn apply_event(
                 let start = prepare_watch(
                     &mut state.frontend,
                     &state.maps,
-                    state.platform.game_config(),
+                    state.config.game_config(),
                     &mut state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -388,6 +388,7 @@ pub(super) fn apply_event(
                         &mut state.frontend,
                         &state.maps,
                         &state.platform,
+                        &state.config,
                         &mut state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -400,7 +401,7 @@ pub(super) fn apply_event(
             // own local map and rules to the same server admission gate.
             let agreement = local_agreement(
                 &state.frontend,
-                state.platform.game_config(),
+                state.config.game_config(),
                 &state.match_state.session,
                 &mut state.process_assets,
                 service.revision,
@@ -524,7 +525,7 @@ pub(super) fn apply_event(
                 super::quick_match::online_start_options(
                     &state.frontend,
                     &state.maps,
-                    state.platform.game_config(),
+                    state.config.game_config(),
                     &state.match_state,
                     &state.process_assets,
                     pairing,

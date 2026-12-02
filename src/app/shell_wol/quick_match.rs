@@ -612,7 +612,7 @@ pub(super) fn advance(state: &mut AppState) {
     runner_request(
         &mut state.frontend,
         &state.maps,
-        state.platform.game_config(),
+        state.config.game_config(),
         &state.match_state,
         &state.process_assets,
         &state.strings,
@@ -2066,7 +2066,7 @@ pub(super) fn postmatch(state: &mut AppState) {
     visit.in_game = false;
     let disconnected = visit.disconnected;
     let opponent = visit.quick_match.opponent.clone().unwrap_or_default();
-    let ask = super::persona::info_file(state.frontend.wol.as_ref(), state.platform.game_config())
+    let ask = super::persona::info_file(state.frontend.wol.as_ref(), state.config.game_config())
         .is_some_and(|file| file.ask_add_match_buddies());
     let local = nickname(&state.frontend.wol_account);
     if !disconnected && ask && state.frontend.wol_buddies.valid_new(&opponent, &local) {

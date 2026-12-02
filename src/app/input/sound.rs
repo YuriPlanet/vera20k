@@ -50,6 +50,7 @@ pub(crate) const DIALOG: InGameDialog = InGameDialog {
 };
 pub(crate) fn open(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
@@ -68,6 +69,7 @@ pub(crate) fn open(
     // for this state.
     App::enter_in_game_menu_state(
         platform,
+        config,
         renderer,
         frontend,
         match_state,
@@ -151,6 +153,7 @@ pub(crate) fn apply_slider_volume(
 
 fn back(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
@@ -170,6 +173,7 @@ fn back(
     // menu is what comes back.
     App::enter_in_game_menu_state(
         platform,
+        config,
         renderer,
         frontend,
         match_state,
@@ -184,6 +188,7 @@ fn back(
 }
 fn activate(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
@@ -199,6 +204,7 @@ fn activate(
     match id {
         SoundButton::Back => back(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
@@ -308,6 +314,7 @@ pub(crate) fn sync(
 /// generic click; 6B6382/6B63EA/6B6444 suppress the rail's.
 pub(super) fn pointer(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
@@ -371,6 +378,7 @@ pub(super) fn pointer(
         match SoundControl::from_id(id) {
             Some(SoundControl::Button(button)) => activate(
                 platform,
+                config,
                 renderer,
                 frontend,
                 match_state,

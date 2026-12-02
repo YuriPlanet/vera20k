@@ -170,12 +170,12 @@ impl Maps {
     /// catalog and its categories as they arrive.
     pub(crate) fn poll_library(
         &mut self,
-        platform: &crate::app::PlatformState,
+        config: &crate::app::config::Config,
         assets: Option<&AssetManager>,
         online: bool,
     ) -> LibraryNews {
         self.library
-            .poll_reads(&mut self.catalog, platform, assets, online)
+            .poll_reads(&mut self.catalog, config, assets, online)
     }
 
     /// VeraX map hot reload: adds the library's missing rows to the rebuilt
@@ -185,11 +185,11 @@ impl Maps {
     #[cfg(feature = "verax")]
     pub(crate) fn append_online_records(
         &mut self,
-        platform: &crate::app::PlatformState,
+        config: &crate::app::config::Config,
         assets: Option<&AssetManager>,
     ) -> bool {
         self.library
-            .append_online_records(&mut self.catalog, platform, assets)
+            .append_online_records(&mut self.catalog, config, assets)
     }
 
     /// The running download, once it has ended: the map's SHA-256 and its
@@ -220,9 +220,9 @@ impl Maps {
     /// ([`MapLibrary::read_favorites`]).
     pub(crate) fn read_favorites(
         &mut self,
-        platform: &crate::app::PlatformState,
+        config: &crate::app::config::Config,
     ) -> BTreeSet<String> {
-        self.library.read_favorites(platform)
+        self.library.read_favorites(config)
     }
 
     /// Star or unstar a map. The library owns the stars; saving them is
@@ -257,13 +257,13 @@ impl Maps {
     /// draws it ([`MapPictures::picture_for_map`]).
     pub(crate) fn picture_for_map(
         &mut self,
-        platform: &crate::app::PlatformState,
+        config: &crate::app::config::Config,
         mods: &crate::app::mods::Mods,
         process_assets: &crate::app::process_assets::ProcessAssets,
         map_index: usize,
     ) -> Option<DecodedPreview> {
         self.pictures
-            .picture_for_map(platform, mods, process_assets, &self.catalog, map_index)
+            .picture_for_map(config, mods, process_assets, &self.catalog, map_index)
     }
 
     /// Takes a finished picture run and starts the next while the menus show

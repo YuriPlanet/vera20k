@@ -222,6 +222,7 @@ fn handle_hotkey_pressed_inner(
     match resolution {
         HotkeyResolution::Command(command) => dispatch_retail_hotkey(
             &mut state.platform,
+            &state.config,
             &mut state.renderer,
             &state.diag,
             &mut state.frontend,
@@ -238,6 +239,7 @@ fn handle_hotkey_pressed_inner(
         HotkeyResolution::Fallback(HotkeyFallback::DiplomacyDialog) => {
             crate::app::input::diplomacy::open(
                 &mut state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.frontend,
                 &mut state.match_state,
@@ -453,6 +455,7 @@ pub(super) fn centre_placement_on_factory(
 
 fn dispatch_retail_hotkey(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &mut RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
@@ -601,6 +604,7 @@ fn dispatch_retail_hotkey(
         HotkeyCommand::TypeSelect => {}
         HotkeyCommand::ToggleRepair => apply_sidebar_action(
             platform,
+            config,
             renderer,
             diag,
             frontend,
@@ -615,6 +619,7 @@ fn dispatch_retail_hotkey(
         ),
         HotkeyCommand::ToggleSell => apply_sidebar_action(
             platform,
+            config,
             renderer,
             diag,
             frontend,
@@ -754,6 +759,7 @@ fn dispatch_retail_hotkey(
         {
             crate::app::input::layout_edit::cancel(
                 platform,
+                config,
                 renderer,
                 diag,
                 frontend,
@@ -766,6 +772,7 @@ fn dispatch_retail_hotkey(
         }
         HotkeyCommand::Options => handle_options_hotkey(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
@@ -949,6 +956,7 @@ fn dispatch_retail_hotkey(
         // the key comes again and puts them back.
         HotkeyCommand::LayoutEdit => crate::app::input::layout_edit::toggle(
             platform,
+            config,
             renderer,
             diag,
             frontend,
@@ -966,7 +974,7 @@ fn dispatch_retail_hotkey(
             *timers = !*timers;
             let on = *timers;
             settings.show_superweapon_building_timers(on);
-            crate::app::persistence::options::persist_options_profile(platform, settings);
+            crate::app::persistence::options::persist_options_profile(config, settings);
             log::info!(
                 "Super weapon building timers: {}",
                 if on { "shown" } else { "hidden" }
@@ -982,7 +990,7 @@ fn dispatch_retail_hotkey(
             let on = *help;
             settings.show_convenience_help(on);
             match_state.sim_runtime.show_status_rows(on);
-            crate::app::persistence::options::persist_options_profile(platform, settings);
+            crate::app::persistence::options::persist_options_profile(config, settings);
             log::info!("Convenience help: {}", if on { "shown" } else { "hidden" });
         }
         // A held key: `input::keyboard::in_game_key_edge` tracks it.
@@ -1080,7 +1088,7 @@ fn dispatch_retail_hotkey(
             }
             let on = !crate::app::state::hd_art_on(settings).0;
             settings.show_hd_art(on);
-            crate::app::persistence::options::persist_options_profile(platform, settings);
+            crate::app::persistence::options::persist_options_profile(config, settings);
             let mut sounds = UiSounds::default();
             crate::app::input::messages::post_hd_art(
                 platform,
@@ -1345,6 +1353,7 @@ pub(super) fn press_super_weapon(
 /// the existing input owners rather than introducing a second gameplay path.
 pub(crate) fn dispatch_command_bar(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &mut RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
@@ -1460,6 +1469,7 @@ pub(crate) fn dispatch_command_bar(
     };
     dispatch_retail_hotkey(
         platform,
+        config,
         renderer,
         diag,
         frontend,
@@ -1487,6 +1497,7 @@ pub(crate) fn dispatch_hud_hotkey(state: &mut AppState, command: HotkeyCommand) 
     }
     dispatch_retail_hotkey(
         &mut state.platform,
+        &state.config,
         &mut state.renderer,
         &state.diag,
         &mut state.frontend,
@@ -1533,6 +1544,7 @@ pub(crate) fn dispatch_hud_type_select(state: &mut AppState) {
 // The button and ordinary Options hotkey share this modal entry.
 pub(super) fn open_pause_menu(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
@@ -1557,6 +1569,7 @@ pub(super) fn open_pause_menu(
         // same local dialog directly so its shared Resume remains reachable.
         crate::app::App::enter_in_game_menu_state(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
@@ -1579,6 +1592,7 @@ pub(super) fn open_pause_menu(
 
 fn handle_options_hotkey(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
@@ -1603,6 +1617,7 @@ fn handle_options_hotkey(
         // tools/sidebar_oracle/cameo_order.md, ready-building histories.
         open_pause_menu(
             platform,
+            config,
             renderer,
             frontend,
             match_state,

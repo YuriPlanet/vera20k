@@ -371,6 +371,7 @@ fn apply(state: &mut AppState, command: Command) {
                 state.match_state.input.touch_force_fire = false;
                 dispatch_command_bar(
                     &mut state.platform,
+                    &state.config,
                     &mut state.renderer,
                     &state.diag,
                     &mut state.frontend,
@@ -476,6 +477,7 @@ fn apply(state: &mut AppState, command: Command) {
 fn sidebar(state: &mut AppState, action: SidebarAction) {
     crate::app::input::dispatch::apply_sidebar_action(
         &mut state.platform,
+        &state.config,
         &state.renderer,
         &state.diag,
         &mut state.frontend,
@@ -745,7 +747,7 @@ pub(crate) fn aim_touch(
 /// The object under the cursor, when the player can see it.
 fn object_under_cursor(state: &AppState) -> Option<u64> {
     crate::app::input::entity_pick::cursor_hover_object(
-        &state.platform,
+        &state.config,
         &state.frontend,
         &state.match_state,
     )?

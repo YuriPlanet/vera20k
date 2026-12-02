@@ -2644,6 +2644,7 @@ fn advance_one_simulation_frame(
         );
         crate::app::input::cursor::answer_kept_questions(
             &state.platform,
+            &state.config,
             &state.renderer,
             &state.frontend,
             &state.match_state,
@@ -3421,6 +3422,7 @@ fn finish_simulation_frame(
                 LifecycleOutput::OptionsRequested => {
                     crate::app::App::enter_in_game_menu_state(
                         &mut state.platform,
+                        &state.config,
                         &state.renderer,
                         &mut state.frontend,
                         &mut state.match_state,

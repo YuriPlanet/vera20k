@@ -220,11 +220,11 @@ impl MapLibrary {
     pub(crate) fn poll_reads(
         &mut self,
         catalog: &mut ScenarioCatalog,
-        platform: &crate::app::PlatformState,
+        config: &crate::app::config::Config,
         assets: Option<&AssetManager>,
         online: bool,
     ) -> LibraryNews {
-        let fetched = self.phase.poll(online, || start_catalog(platform));
+        let fetched = self.phase.poll(online, || start_catalog(config));
         let categories = self.categories.poll(online, || {
             crate::app::worker::spawn(
                 "vera-map-categories",
@@ -240,7 +240,7 @@ impl MapLibrary {
             Some(Ok(maps)) => {
                 log::info!("The online map library lists {} maps", maps.len());
                 self.maps = maps;
-                news.stars_moved = self.append_online_records(catalog, platform, assets);
+                news.stars_moved = self.append_online_records(catalog, config, assets);
             }
             Some(Err(error)) => log::info!("The online map library is unavailable: {error:#}"),
             None => {}
@@ -260,22 +260,22 @@ impl MapLibrary {
     pub(crate) fn append_online_records(
         &mut self,
         catalog: &mut ScenarioCatalog,
-        platform: &crate::app::PlatformState,
+        config: &crate::app::config::Config,
         assets: Option<&AssetManager>,
     ) -> bool {
-        let Some(config) = platform.game_config() else {
+        let Some(game_config) = config.game_config() else {
             return false;
         };
         if self.maps.is_empty() {
             return false;
         }
-        let ra2_dir = config.paths.ra2_dir.clone();
-        let maps_dir = config.paths.downloaded_maps_dir();
+        let ra2_dir = game_config.paths.ra2_dir.clone();
+        let maps_dir = game_config.paths.downloaded_maps_dir();
         let folders: Vec<&Path> = crate::map::source::mod_dir()
             .into_iter()
             .chain([ra2_dir.as_path(), maps_dir.as_path()])
             .collect();
-        self.read_favorites(platform);
+        self.read_favorites(config);
         append_rows(
             &mut catalog.records_mut(),
             &self.maps,
@@ -341,8 +341,8 @@ impl MapLibrary {
     }
 
     /// Keep the stars for later runs.
-    pub(crate) fn save_favorites(&self, platform: &crate::app::PlatformState) {
-        let Some(path) = favorites_path(platform) else {
+    pub(crate) fn save_favorites(&self, config: &crate::app::config::Config) {
+        let Some(path) = favorites_path(config) else {
             return;
         };
         let text: String = self
@@ -362,9 +362,9 @@ impl MapLibrary {
     /// another map's lower-case file name.
     pub(crate) fn read_favorites(
         &mut self,
-        platform: &crate::app::PlatformState,
+        config: &crate::app::config::Config,
     ) -> std::collections::BTreeSet<String> {
-        let favorites: std::collections::BTreeSet<String> = favorites_path(platform)
+        let favorites: std::collections::BTreeSet<String> = favorites_path(config)
             .and_then(|path| crate::util::file_system::read(path).ok())
             .map(|bytes| {
                 String::from_utf8_lossy(&bytes)
@@ -537,7 +537,7 @@ pub(crate) fn catalog_preview(
 /// map's whole `[Basic]` section, a loose map's from its file and the active
 /// string table. The retail maps in mixfiles carry none.
 pub(crate) fn briefing(
-    platform: &crate::app::PlatformState,
+    config: &crate::app::config::Config,
     maps: &Maps,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
@@ -558,7 +558,7 @@ pub(crate) fn briefing(
         ),
         SkirmishScenarioSource::LooseMap(_) => {
             let path = crate::map::source::local_map_path(
-                crate::app::state::ra2_dir(platform, process_assets)?,
+                crate::app::state::ra2_dir(config, process_assets)?,
                 &record.file_name,
             )
             .ok()?;
@@ -569,8 +569,8 @@ pub(crate) fn briefing(
     }
 }
 
-fn favorites_path(platform: &crate::app::PlatformState) -> Option<std::path::PathBuf> {
-    platform
+fn favorites_path(config: &crate::app::config::Config) -> Option<std::path::PathBuf> {
+    config
         .game_config()
         .map(|config| config.paths.settings_dir().join(FAVORITES_FILE))
 }
@@ -617,8 +617,8 @@ fn list_kept_file(
 }
 
 /// Reads the catalog in the background.
-fn start_catalog(platform: &crate::app::PlatformState) -> Option<Receiver<Result<Vec<OnlineMap>>>> {
-    let cache = platform
+fn start_catalog(config: &crate::app::config::Config) -> Option<Receiver<Result<Vec<OnlineMap>>>> {
+    let cache = config
         .game_config()
         .map(|config| config.paths.settings_dir().to_path_buf())?;
     crate::app::worker::spawn(

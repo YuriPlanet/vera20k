@@ -3232,6 +3232,7 @@ fn scale_pip_rows(
 /// slot +0xA0) has no display caller among the 47 `call [reg+0xA0]` sites.
 fn active_cursor_id(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
@@ -3239,8 +3240,15 @@ fn active_cursor_id(
     targets: &CursorTargets,
 ) -> Option<CursorId> {
     match_state.match_presentation.software_cursor.as_ref()?;
-    let kind =
-        current_cursor_feedback_kind(platform, renderer, frontend, match_state, settings, targets);
+    let kind = current_cursor_feedback_kind(
+        platform,
+        config,
+        renderer,
+        frontend,
+        match_state,
+        settings,
+        targets,
+    );
     match_state.input.note_shown_cursor(kind);
     let id: CursorId = kind
         .and_then(cursor_id_for_feedback)
@@ -3260,14 +3268,16 @@ fn loaded_cursor_sequence(
 /// shown cursor, so a held button over the sidebar keeps it.
 pub(crate) fn shown_cursor_id(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
     settings: &RetailOptionsProfile,
 ) -> Option<CursorId> {
-    let targets = CursorTargets::read(platform, frontend, match_state);
+    let targets = CursorTargets::read(config, frontend, match_state);
     active_cursor_id(
         platform,
+        config,
         renderer,
         frontend,
         match_state,
@@ -3280,6 +3290,7 @@ pub(crate) fn shown_cursor_id(
 /// Map captures admit only a static arrow, so cursor wall time cannot alter it.
 pub(crate) fn static_default_cursor(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
@@ -3289,9 +3300,10 @@ pub(crate) fn static_default_cursor(
     {
         return false;
     }
-    let targets = CursorTargets::read(platform, frontend, match_state);
+    let targets = CursorTargets::read(config, frontend, match_state);
     active_cursor_id(
         platform,
+        config,
         renderer,
         frontend,
         match_state,
@@ -3316,6 +3328,7 @@ pub(crate) struct SoftwareCursorDraw {
 /// The draw's cursor sprite, for its cursor `targets`.
 pub(crate) fn build_software_cursor_instances(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
@@ -3327,8 +3340,15 @@ pub(crate) fn build_software_cursor_instances(
     {
         return (Vec::new(), None);
     }
-    let Some(id) = active_cursor_id(platform, renderer, frontend, match_state, settings, targets)
-    else {
+    let Some(id) = active_cursor_id(
+        platform,
+        config,
+        renderer,
+        frontend,
+        match_state,
+        settings,
+        targets,
+    ) else {
         return (Vec::new(), None);
     };
     let Some(sequence) = loaded_cursor_sequence(&match_state.match_presentation, id) else {

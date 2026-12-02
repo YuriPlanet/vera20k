@@ -400,6 +400,7 @@ fn localized(strings: &Strings, key: &str, parameter: Option<u8>) -> String {
 }
 pub(crate) fn open(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
@@ -417,6 +418,7 @@ pub(crate) fn open(
         // writes its controls as it closes for this state.
         App::enter_in_game_menu_state(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
@@ -485,12 +487,12 @@ pub(crate) fn refresh_title(frontend: &mut FrontendState, strings: &Strings) {
     }
 }
 fn reload(
-    platform: &PlatformState,
+    config: &crate::app::config::Config,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     reset: bool,
 ) {
-    let Some(config) = platform.game_config() else {
+    let Some(config) = config.game_config() else {
         return;
     };
     let archive = process_assets
@@ -554,6 +556,7 @@ fn close(state: &mut AppState, exit: KeyboardExit) {
             move |state| {
                 crate::app::input::keyboard::commit_close(
                     &mut state.platform,
+                    &state.config,
                     &state.renderer,
                     &mut state.frontend,
                     &mut state.match_state,
@@ -570,6 +573,7 @@ fn close(state: &mut AppState, exit: KeyboardExit) {
     } else {
         commit_close(
             &mut state.platform,
+            &state.config,
             &state.renderer,
             &mut state.frontend,
             &mut state.match_state,
@@ -587,6 +591,7 @@ fn close(state: &mut AppState, exit: KeyboardExit) {
 /// A3 is gone: save or reload the bindings and rebuild the parent.
 pub(crate) fn commit_close(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
@@ -602,7 +607,7 @@ pub(crate) fn commit_close(
         return;
     };
     if exit.binding_action() == BindingExit::Save {
-        if let Some(config) = platform.game_config()
+        if let Some(config) = config.game_config()
             && let Err(error) = crate::app::persistence::keyboard::save(
                 config.paths.settings_dir(),
                 &match_state.input.hotkey_bindings,
@@ -612,7 +617,7 @@ pub(crate) fn commit_close(
         }
     } else if exit.binding_action() == BindingExit::Reload {
         // IDCANCEL5FB6D4 reloads CURRENT disk, including a preceding Reset All.
-        reload(platform, match_state, process_assets, false);
+        reload(config, match_state, process_assets, false);
     }
     if !exit.recreate_parent(dialog.parent) {
         return;
@@ -632,6 +637,7 @@ pub(crate) fn commit_close(
         // page, so the menu is what comes back.
         KeyboardParent::GameControls => App::enter_in_game_menu_state(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
@@ -651,7 +657,7 @@ fn activate(state: &mut AppState, id: KeyboardButton) {
         KeyboardButton::Back => close(state, KeyboardExit::Back),
         KeyboardButton::ResetAll => {
             reload(
-                &state.platform,
+                &state.config,
                 &mut state.match_state,
                 &state.process_assets,
                 true,

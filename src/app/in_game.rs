@@ -154,6 +154,7 @@ impl App {
         state.match_state.debug_pause = false;
         crate::app::input::pause_menu::on_match_end(
             &mut state.platform,
+            &state.config,
             &state.renderer,
             &mut state.frontend,
             &mut state.match_state,
@@ -435,6 +436,7 @@ impl App {
     /// in-scenario modal machine.
     pub(super) fn route_in_game_menu_escape(
         platform: &mut PlatformState,
+        config: &crate::app::config::Config,
         renderer: &mut RendererState,
         diag: &DiagnosticsState,
         frontend: &mut FrontendState,
@@ -453,6 +455,7 @@ impl App {
         if current == InGameMenuState::Menu
             && (crate::app::input::pause_menu::close_options_list(
                 platform,
+                config,
                 renderer,
                 diag,
                 frontend,
@@ -472,6 +475,7 @@ impl App {
         }
         Self::enter_in_game_menu_state(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
@@ -496,6 +500,7 @@ impl App {
     /// unchanged and a replay of the match still reproduces.
     pub(crate) fn enter_in_game_menu_state(
         platform: &mut PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
@@ -519,6 +524,7 @@ impl App {
         if previous == InGameMenuState::Menu {
             crate::app::input::pause_menu::on_close(
                 platform,
+                config,
                 renderer,
                 frontend,
                 match_state,
@@ -688,6 +694,7 @@ impl App {
     /// Every physical or fallback modal commits through the same state/exit owner.
     pub(crate) fn apply_in_game_modal_outcome(
         platform: &mut PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         diag: &DiagnosticsState,
         frontend: &mut FrontendState,
@@ -705,6 +712,7 @@ impl App {
             ModalOutcome::Stay => {}
             ModalOutcome::Enter(next) => Self::enter_in_game_menu_state(
                 platform,
+                config,
                 renderer,
                 frontend,
                 match_state,
@@ -722,6 +730,7 @@ impl App {
                 }
                 Self::exit_match_to_shell(
                     platform,
+                    config,
                     renderer,
                     diag,
                     frontend,
@@ -742,6 +751,7 @@ impl App {
                 match_state.match_presentation.modal_latch = false;
                 Self::enter_in_game_menu_state(
                     platform,
+                    config,
                     renderer,
                     frontend,
                     match_state,
@@ -760,6 +770,7 @@ impl App {
                 match_state.scenario_restart_requested = true;
                 Self::enter_in_game_menu_state(
                     platform,
+                    config,
                     renderer,
                     frontend,
                     match_state,
@@ -805,6 +816,7 @@ impl App {
     /// event; teardown begins after the event-tail dispatcher executes it.
     fn exit_match_to_shell(
         platform: &mut PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         diag: &DiagnosticsState,
         frontend: &mut FrontendState,
@@ -840,6 +852,7 @@ impl App {
             );
             Self::enter_in_game_menu_state(
                 platform,
+                config,
                 renderer,
                 frontend,
                 match_state,
@@ -882,6 +895,7 @@ impl App {
         }
         Self::enter_in_game_menu_state(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
@@ -1134,10 +1148,10 @@ impl App {
     /// failure is logged by the persistence owner and never blocks quitting.
     /// Retail provenance: `OptionsClass__WriteToINI @ 0x005FAD10`.
     pub(super) fn persist_settings_on_quit(
-        platform: &crate::app::PlatformState,
+        config: &crate::app::config::Config,
         profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
     ) {
-        crate::app::persistence::options::persist_options_profile(platform, profile);
+        crate::app::persistence::options::persist_options_profile(config, profile);
     }
 
     /// Begin the graceful quit cascade from the main-menu Exit-confirm OK. The

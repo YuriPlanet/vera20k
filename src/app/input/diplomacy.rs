@@ -84,6 +84,7 @@ pub(crate) fn requested_state(
 /// Write the requested state; `State_Machine` admits it on the way in.
 pub(crate) fn open(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
@@ -108,6 +109,7 @@ pub(crate) fn open(
         && rule_policy.restates_mission_for_network_diplomacy()
         && crate::app::input::briefing_diplomacy::open(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
@@ -126,6 +128,7 @@ pub(crate) fn open(
         RequestedState::Diplomacy => {
             App::enter_in_game_menu_state(
                 platform,
+                config,
                 renderer,
                 frontend,
                 match_state,
@@ -140,6 +143,7 @@ pub(crate) fn open(
         }
         RequestedState::MissionBriefing => crate::app::input::restate::open(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
@@ -468,6 +472,7 @@ pub(crate) fn sync(
 /// they stand now.
 pub(super) fn pointer(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
     maps: &Maps,
@@ -515,6 +520,7 @@ pub(super) fn pointer(
             Some(DiplomacyControl::Return) => {
                 App::enter_in_game_menu_state(
                     platform,
+                    config,
                     renderer,
                     frontend,
                     match_state,

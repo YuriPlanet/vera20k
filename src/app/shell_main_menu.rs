@@ -935,6 +935,7 @@ impl App {
     /// keeping the event loop awake for it even on a still screen.
     pub(super) fn poll_language_files(
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         frontend: &mut FrontendState,
         maps: &mut Maps,
         match_state: &mut MatchState,
@@ -943,7 +944,7 @@ impl App {
         if !crate::i18n::string_keys_enabled() {
             return None;
         }
-        let settings_dir = platform
+        let settings_dir = config
             .game_config()
             .map(|config| config.paths.settings_dir().to_path_buf());
         if strings.poll_language_files(settings_dir.as_deref()) {
@@ -1054,6 +1055,7 @@ impl App {
     /// read again ([`Self::launcher_options_labels`]).
     pub(crate) fn run_launcher_options_events(
         platform: &mut PlatformState,
+        config: &crate::app::config::Config,
         renderer: &mut RendererState,
         frontend: &mut FrontendState,
         maps: &mut Maps,
@@ -1081,6 +1083,7 @@ impl App {
         for event in events {
             crate::app::persistence::options::launcher::dispatch_launcher_preview_event(
                 platform,
+                config,
                 renderer,
                 frontend,
                 maps,
@@ -1148,6 +1151,7 @@ impl App {
         let output = dialog.drain_output();
         if Self::run_launcher_options_events(
             &mut state.platform,
+            &state.config,
             &mut state.renderer,
             &mut state.frontend,
             &mut state.maps,
@@ -1176,6 +1180,7 @@ impl App {
                 Self::leave_shell_dialog(state, ShellSlideKind::Options, move |state| {
                     App::commit_launcher_options_result(
                         &mut state.platform,
+                        &state.config,
                         &state.renderer,
                         &mut state.frontend,
                         &mut state.match_state,
@@ -1192,6 +1197,7 @@ impl App {
             Some(result) => {
                 crate::app::persistence::options::launcher::dispatch_launcher_parent_result(
                     &mut state.platform,
+                    &state.config,
                     &state.renderer,
                     &mut state.frontend,
                     &mut state.match_state,
@@ -1216,6 +1222,7 @@ impl App {
                         // updater's last box.
                         Self::commit_launcher_options_result(
                             &mut state.platform,
+                            &state.config,
                             &state.renderer,
                             &mut state.frontend,
                             &mut state.match_state,
@@ -1246,6 +1253,7 @@ impl App {
     /// run the Keyboard page or VERA's Mods page.
     pub(super) fn commit_launcher_options_result(
         platform: &mut PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
@@ -1272,6 +1280,7 @@ impl App {
         };
         crate::app::persistence::options::launcher::dispatch_launcher_parent_result(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
@@ -1291,6 +1300,7 @@ impl App {
     /// moved commit as the main menu's do, and the profile is written once.
     pub(crate) fn commit_in_game_options_page(
         platform: &mut PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
@@ -1305,6 +1315,7 @@ impl App {
     ) {
         crate::app::persistence::options::launcher::dispatch_launcher_parent_result(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
@@ -1367,6 +1378,7 @@ impl App {
     /// as Back, then writes once before the caller performs unrelated exit work.
     pub(crate) fn close_launcher_options_terminal(
         platform: &mut PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
@@ -1382,6 +1394,7 @@ impl App {
         };
         crate::app::persistence::options::launcher::dispatch_launcher_parent_result(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
@@ -1655,6 +1668,7 @@ impl App {
         crate::app::updater::notes::sync(&state.renderer.gpu, &mut state.frontend);
         if Self::shell_menu_pointer(
             &mut state.platform,
+            &state.config,
             &mut state.renderer,
             &mut state.frontend,
             &mut state.maps,
@@ -1778,6 +1792,7 @@ impl App {
             Purpose::ShellMenu(_) => Self::answer_shell_menu(state, answer),
             Purpose::ExitGame if yes => Self::confirm_quit(
                 &state.platform,
+                &state.config,
                 &state.renderer,
                 &state.diag,
                 &mut state.frontend,
@@ -1799,6 +1814,7 @@ impl App {
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
             Purpose::UpdateOffer(_) => crate::app::updater::answer_offer(
                 &state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
@@ -1819,6 +1835,7 @@ impl App {
             Purpose::UpdateCheck => crate::app::updater::cancel_check(&mut state.frontend),
             Purpose::ModRestart(folder) => Self::answer_mod_restart(
                 &state.platform,
+                &state.config,
                 &state.renderer,
                 &state.diag,
                 &mut state.frontend,
@@ -1846,6 +1863,7 @@ impl App {
             #[cfg(target_os = "android")]
             Purpose::ModDelete(folder) => Self::answer_mod_delete(
                 &state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.frontend,
                 &state.movies,
@@ -1874,6 +1892,7 @@ impl App {
             ))]
             Purpose::ModImport(dialog) => Self::answer_mod_import(
                 &mut state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
@@ -1929,6 +1948,7 @@ impl App {
     /// immediately. The updater quits the same way once its update is ready.
     pub(super) fn confirm_quit(
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         diag: &DiagnosticsState,
         frontend: &mut FrontendState,
@@ -1939,7 +1959,7 @@ impl App {
         settings: &RetailOptionsProfile,
     ) {
         Self::close_shell_message_box_from_controller(frontend);
-        Self::persist_settings_on_quit(platform, settings);
+        Self::persist_settings_on_quit(config, settings);
         Self::start_quit_cascade(
             platform,
             renderer,
@@ -1961,6 +1981,7 @@ impl App {
         crate::app::input::keyboard::prepare_terminal_exit(state);
         Self::close_launcher_options_terminal(
             &mut state.platform,
+            &state.config,
             &state.renderer,
             &mut state.frontend,
             &mut state.match_state,
@@ -1973,6 +1994,7 @@ impl App {
         );
         crate::app::input::pause_menu::on_match_end(
             &mut state.platform,
+            &state.config,
             &state.renderer,
             &mut state.frontend,
             &mut state.match_state,
@@ -2365,7 +2387,7 @@ impl App {
                     _ => {
                         let step = Self::open_wol_welcome_page(
                             &mut state.frontend,
-                            state.platform.game_config(),
+                            state.config.game_config(),
                             &state.process_assets,
                             &state.renderer,
                             &mut state.settings,
@@ -2431,7 +2453,7 @@ impl App {
 
     fn confirm_edition_switch(state: &mut AppState, ra2: bool) {
         let settings_dir = state
-            .platform
+            .config
             .game_config()
             .map(|config| config.paths.settings_dir());
         if let Err(error) = state.settings.save_edition(ra2, settings_dir) {

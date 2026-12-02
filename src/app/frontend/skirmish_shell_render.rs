@@ -581,6 +581,7 @@ fn render_skirmish_shell_with_atlas(
         .unwrap_or(layout.map_preview);
     ensure_selected_preview_texture(
         &state.platform,
+        &state.config,
         &state.renderer,
         &mut state.frontend,
         &mut state.maps,
@@ -590,6 +591,7 @@ fn render_skirmish_shell_with_atlas(
     );
     let zoom_layout = ensure_zoom_texture(
         &state.platform,
+        &state.config,
         &state.renderer,
         &mut state.frontend,
         &state.maps,

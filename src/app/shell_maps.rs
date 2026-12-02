@@ -23,15 +23,16 @@ use crate::util::time::Instant;
 /// catalog and a finished download.
 pub(crate) fn poll(
     platform: &crate::app::PlatformState,
+    config: &crate::app::config::Config,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut FrontendState,
     maps: &mut Maps,
     process_assets: &crate::app::process_assets::ProcessAssets,
 ) -> Option<Instant> {
     let online = in_online_play(frontend) && !frontend.external_launch;
-    let news = maps.poll_library(platform, process_assets.manager(), online);
+    let news = maps.poll_library(config, process_assets.manager(), online);
     if news.stars_moved {
-        save_favorites(platform, frontend, maps);
+        save_favorites(config, frontend, maps);
     }
     if news.refresh {
         refresh_choose_map(platform, renderer, frontend, maps);
@@ -44,6 +45,7 @@ pub(crate) fn poll(
     if let Some((sha256, result)) = maps.take_finished_download() {
         finish_download(
             platform,
+            config,
             renderer,
             frontend,
             maps,
@@ -99,13 +101,13 @@ fn refresh_choose_map(
 /// that moved to a local row is kept.
 #[cfg(feature = "verax")]
 pub(crate) fn append_online_records(
-    platform: &crate::app::PlatformState,
+    config: &crate::app::config::Config,
     frontend: &mut FrontendState,
     maps: &mut Maps,
     process_assets: &crate::app::process_assets::ProcessAssets,
 ) {
-    if maps.append_online_records(platform, process_assets.manager()) {
-        save_favorites(platform, frontend, maps);
+    if maps.append_online_records(config, process_assets.manager()) {
+        save_favorites(config, frontend, maps);
     }
 }
 
@@ -129,21 +131,21 @@ fn in_online_play(frontend: &FrontendState) -> bool {
 /// Star or unstar a map, and keep the stars for later runs. The library
 /// owns the stars; an open Choose Map gets a fresh copy.
 pub(crate) fn set_favorite(
-    platform: &crate::app::PlatformState,
+    config: &crate::app::config::Config,
     frontend: &mut FrontendState,
     maps: &mut Maps,
     key: String,
     starred: bool,
 ) {
     maps.set_favorite(key, starred);
-    save_favorites(platform, frontend, maps);
+    save_favorites(config, frontend, maps);
 }
 
-fn save_favorites(platform: &crate::app::PlatformState, frontend: &mut FrontendState, maps: &Maps) {
+fn save_favorites(config: &crate::app::config::Config, frontend: &mut FrontendState, maps: &Maps) {
     if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal.as_mut() {
         modal.favorites = maps.library().favorites().clone();
     }
-    maps.library().save_favorites(platform);
+    maps.library().save_favorites(config);
 }
 
 /// Use Map on an Online row: ask to download it first. False for a map
@@ -192,6 +194,7 @@ fn set_prompt(
 /// stays until the player answers it.
 fn finish_download(
     platform: &crate::app::PlatformState,
+    config: &crate::app::config::Config,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut FrontendState,
     maps: &mut Maps,
@@ -216,6 +219,7 @@ fn finish_download(
         .and_then(|bytes| {
             keep_download(
                 platform,
+                config,
                 renderer,
                 frontend,
                 maps,
@@ -242,6 +246,7 @@ fn finish_download(
 /// Select the actual kept file, including an existing copy with a different name.
 fn keep_download(
     platform: &crate::app::PlatformState,
+    config: &crate::app::config::Config,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut FrontendState,
     maps: &mut Maps,
@@ -257,6 +262,7 @@ fn keep_download(
     let name = map.name.clone();
     let (path, index) = keep_and_list(
         platform,
+        config,
         renderer,
         frontend,
         maps,
@@ -274,6 +280,7 @@ fn keep_download(
 /// gets one. Returns the kept file's path.
 pub(crate) fn keep_map(
     platform: &crate::app::PlatformState,
+    config: &crate::app::config::Config,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut FrontendState,
     maps: &mut Maps,
@@ -283,6 +290,7 @@ pub(crate) fn keep_map(
 ) -> Result<PathBuf> {
     keep_and_list(
         platform,
+        config,
         renderer,
         frontend,
         maps,
@@ -295,6 +303,7 @@ pub(crate) fn keep_map(
 
 fn keep_and_list(
     platform: &crate::app::PlatformState,
+    config: &crate::app::config::Config,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut FrontendState,
     maps: &mut Maps,
@@ -302,7 +311,7 @@ fn keep_and_list(
     host_file: &str,
     bytes: &[u8],
 ) -> Result<(PathBuf, usize)> {
-    let (ra2_dir, maps_dir) = platform
+    let (ra2_dir, maps_dir) = config
         .game_config()
         .map(|config| {
             (
@@ -347,7 +356,7 @@ fn keep_and_list(
         frontend.skirmish_preview_texture = None;
     }
     if kept.stars_moved {
-        save_favorites(platform, frontend, maps);
+        save_favorites(config, frontend, maps);
     }
     // A room transfer can supply the bytes while the player is confirming
     // the download or waiting for it. Both prompts can now use the local row.

@@ -121,7 +121,7 @@ impl WolCapture {
             );
         }
         self.event(frame, json!({"0x114 init": snapshot}));
-        let file = info_file(state.platform.game_config())?;
+        let file = info_file(state.config.game_config())?;
         let persona = |_: &AppState| file.load_persona(NICKNAME, &|key| key.to_owned());
         match self.target {
             WolTarget::MyInfoServer => {

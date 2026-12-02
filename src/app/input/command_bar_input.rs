@@ -164,6 +164,7 @@ pub(crate) fn tooltips(places: &CommandBarPlaces) -> Vec<(u16, Rect, &'static st
 /// A command-bar button fired: `id` its result id; false when it is none.
 pub(super) fn apply(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &mut RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
@@ -220,6 +221,7 @@ pub(super) fn apply(
     // owners retain gameplay authority.
     crate::app::input::dispatch::dispatch_command_bar(
         platform,
+        config,
         renderer,
         diag,
         frontend,

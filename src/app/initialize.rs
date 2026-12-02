@@ -1224,13 +1224,15 @@ impl App {
                     && game_config.as_ref().is_some_and(|config| {
                         crate::app::persistence::intro_play::consume(config.paths.settings_dir())
                     });
+                let config = crate::app::config::Config::new(game_config);
                 let mut state = AppState {
                     platform: PlatformState::new(
                         window,
-                        game_config,
+                        config.pauses_on_focus_loss(),
                         capture_dimensions.map(|(w, h)| PhysicalSize::new(w, h)),
                         launch_window_size,
                     ),
+                    config,
                     match_state: crate::app::match_runtime::state::MatchState {
                         campaign_names: Default::default(),
                         session: Default::default(),
