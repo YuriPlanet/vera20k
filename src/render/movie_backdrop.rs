@@ -78,7 +78,7 @@ pub(crate) enum WidePage {
     LanLobby,
     /// A game room's Create Random Map, and the saved maps over that.
     RoomRandomMap,
-    /// VERA Online's entry chooser and sign-in.
+    /// VERA Online's sign-in.
     OnlineLogin,
     /// Its lobby, both views.
     OnlineLobby,

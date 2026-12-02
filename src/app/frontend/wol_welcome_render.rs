@@ -176,8 +176,7 @@ impl Painted {
         }
     }
 
-    /// VERA: the one ground behind its controls where it is wide; the entry
-    /// chooser's box needs none.
+    /// VERA: the one ground behind its controls where it is wide.
     fn wide_ground(&self, frontend: &FrontendState, gpu: &GpuContext) -> Option<RectPx> {
         let scale = self.page.scale;
         match &self.body {

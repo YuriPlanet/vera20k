@@ -56,7 +56,7 @@ async fn reply(promise: js_sys::Promise) -> Result<(u16, String), RequestFailure
     serde_json::from_str(&encoded).map_err(|_| RequestFailure::Status(0))
 }
 
-/// The chooser can ask for public stats before anyone has a session.
+/// The sign-in page can ask for public stats before anyone has a session.
 pub(in crate::app::shell_wol) async fn browser_stats()
 -> anyhow::Result<crate::app::shell_wol::login_info::LobbyStats> {
     use crate::app::shell_wol::login_info::{MAX_STATS_BYTES, STATS_PATH};
