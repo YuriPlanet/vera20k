@@ -57,7 +57,7 @@ PlacementPreview.Translucency=          ; 0|25|50|75; unset inherits the global
 - `app/presentation/placement_preview.rs` — SHP/调色板分辨率、缓存和屏幕点。单位调色板来自地形所有者 (`map::theater::load_theater_unit_and_iso_palettes`)，构建文件来自`render::sprite_atlas::buildup_shp_candidates`。
 - `app/presentation/render/build_instances.rs` / `draw_passes.rs` — 网格 Alpha 和预览通道。
 
-## 残差
+## 残留
 
 - 预览使用`Remap=yes`的地形单位调色板；不会复制其本机抽屉选择单独的额外建筑调色板的建筑。
 - 楼层高度来自放置单位的有符号标高；桥面和不寻常的高度校正单位不会单独查询。

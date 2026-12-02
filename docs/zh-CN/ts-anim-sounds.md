@@ -31,4 +31,4 @@ ExpireSound=SomeSound
 
 Firestorm 2.0 证据：`AnimTypeClass::Read_INI` `0x00419181..0x00419216` (AnimType +180/+184)、弹跳步 `0x00414CE8..0x00414D0C` 和`AnimClass::AI` `0x004150D3..0x004150F6` 落地； `VoxelAnimTypeClass::Read_INI` `0x0065F6AA..0x0065F734` (+170/+174) 和`VoxelAnimClass::AI` `0x0065EC59..0x0065EC86` 和`0x0065E482..0x0065E4AF`。代码：`sim::anim_class::bounce` 和`sim::world::voxel_anim_effects`。
 
-残差：Firestorm 会跳过 `[SoundList]` 索引以字节 `0xFF`（索引 255、511、...）结尾的声音：它仅将低字节与 -1 (`CMP BYTE PTR [..], 0xFF`) 进行比较。 VERA 播放所有列出的声音。
+残留：Firestorm 会跳过 `[SoundList]` 索引以字节 `0xFF`（索引 255、511、...）结尾的声音：它仅将低字节与 -1 (`CMP BYTE PTR [..], 0xFF`) 进行比较。 VERA 播放所有列出的声音。

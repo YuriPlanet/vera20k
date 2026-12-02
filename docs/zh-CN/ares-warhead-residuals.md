@@ -34,7 +34,7 @@ DontScore=yes              ; ... as does any DontScore/Insignificant type
 
 ## 钩子
 
-| 钩 | Ares.dll | 名称 |处置 |
+| 钩子 | Ares.dll | 名称 |状态 |
 |---|---|---|---|
 | （助手） | `10076660` | Helpers::Alex::getCellSpreadItems | 移植：空中 FootClass 传球和半距离 |
 | （助手） | `10062980` | EMPulse::EnableEMPEffect2 | 移植：团队、重选、重生和奴隶更新 |
@@ -50,7 +50,7 @@ DontScore=yes              ; ... as does any DontScore/Insignificant type
 | `55AFB3` | `100680F0` | LogicClass_Update_1000 | 逻辑类移植 |
 | `6FFEC0` | `10056D30` | TechnoClass_GetActionOnObject_IvanBombsA | ported: `Simulation::bomb_detonate_action`, asked ahead of the berserk and warp exits ([ares-ivan-bomb-abductor.md](ares-ivan-bomb-abductor.md)) |
 
-## 残差
+## 残留
 
 - `CanMakeStuffUp` 的规则读者：`AresMadeUpRules` 回答 DLL 写入的每个值（VeteranRatio、BuildSpeed、BuildupTime、RefundPercent、GrowthRate、Stray、FlightLevel、两个坠落率、三个机组人员、HoverHeight、WindDirection、MaximumQueuedObjects、MaxWaypointPathLength、CruiseHeight、四种颜色、PoseDir、DeployDir、Gravity、IvanTimedDelay、 PlayerAutoCrush、PlayerReturnFire、PlayerScatter），但是大约 110 个 Rust 阅读网站，其中许多是没有模拟的免费功能，仍然阅读编写的规则。触发器：`CanMakeStuffUp=yes`，由非原版 INI 设置。效果：所制定的值仍然有效；抽签、顺序和步兵传球均与 DLL 匹配。
 - EMP：LaserFencePost 的栅栏重新计算 ([ares-emp.md](ares-emp.md))；包括每一个 Foot 移动器、隧道和着陆飞机的飞行旋转，并且覆盖每一个易受 EMP 影响的建筑物。

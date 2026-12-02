@@ -22,7 +22,7 @@ Ares 取代了电脑阵营在电力不足时选择其拼接发电厂的方式并
 
 - `sim::ai_base_building::power_plant_to_splice`：在原版短功率门（`0x4FE74D..0x4FE77C`）之后，它向`RuleSet::ares_power_plants`询问候选者，并通过`production::can_build`和`production::owns_prerequisites`过滤它们，然后如上所述进行抽选或回落。
 
-## 残差
+## 残留
 
 - 完全没有候选项的阵营（一侧超过 2，或未设置 `[General]` 发电厂）本身就是一个致命错误 (`0x1001DEF6`)； VERA 不拼接任何东西。
 - 后备的调试日志行不会被写入。

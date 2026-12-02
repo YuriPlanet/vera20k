@@ -41,7 +41,7 @@ ShowPowerPlantEnhancerRange=false
 - `sim/power_system.rs`：阵营权力评估中的`enhanced_power`和`scaled_power_plant_output`； `util/native_x87.rs` 的`object_planar_distance` 是共享的`0x5F6440` 算术。
 - `app/presentation/radial_indicators.rs`：放置环； `app/persistence/phobos_settings.rs` 读取客户端开关。
 
-## 残差
+## 残留
 
 - 增强器适用于阵营的建筑顺序，而不是Phobos的列表顺序（脱离困境和捕获顺序）。只是不同增强剂类型的因子的浮动乘积可以不同地舍入。
 - Phobos 的 `BuildingClass_GetRadialIndicatorRange_Extras` (`0x45670D`) 为选定的增强器提供了自己的射程环，但未移植。

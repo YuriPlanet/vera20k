@@ -33,7 +33,7 @@ Retail 会在弹道弹需要的地方加载整数`[General] Gravity=` (`Rules+0x
 
 来源：`src/Ext/BulletType/Body.cpp` 和 `src/Ext/Bullet/Hooks.cpp`（由 secsome 提供），WeaponType 钩子位于 `src/Ext/WeaponType/Hooks.cpp` 中。
 
-## 残差
+## 残留
 
 - `TechnoClass_FireAngle_6FDA00_ApplyGravity` (`0x006FDAA6`)：VERA20K 不会移植`TechnoClass` 虚拟`+0x2C8` (`0x006FDA00`)，因此该站点没有自身的重力。
 - `BuildingClass_Mission_Missile_ApplyGravity`（`0x0044D074`、`0x0044D264`、`0x0044D2AE`）：这些位于 Mission_Missile 的非发射井分支中，VERA20K 不移植（`sim/world/techno_ai/building_missile.rs`）。

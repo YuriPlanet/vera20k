@@ -44,6 +44,6 @@ SW.AuxBuildings=GAMERC
 
 当扩展不存在时，将跳过这些新命令/AI 检查，并且不添加扩展哈希输入。原生原版的发射、充电、电力和供应商行为在其他方面没有变化。解析的扩展列表参与模拟配置哈希并持久化处理规则；可用性本身是根据恢复的阵营数量重新计算的。快照格式从 438 进步到 439，因为持久化处理类型记录有一个新的可选字段；旧的二进制记录必须被拒绝，而不是用新的位置布局默默地解码。
 
-不包括：`SW.RequiredHouses`、`SW.ForbiddenHouses`、`SW.AllowPlayer`、`SW.AllowAI`、`SW.AlwaysGranted`、镜头限制、提供商升级、UnitDelivery 或对现有有效负载实现和构建动画的更改。
+不包括：`SW.RequiredHouses`、`SW.ForbiddenHouses`、`SW.AllowPlayer`、`SW.AllowAI`、`SW.AlwaysGranted`、射击上限、提供商升级、UnitDelivery 或对现有有效负载实现和构建动画的更改。
 
 重点回归位于`sim::superweapon::building_requirements_tests`。它们不需要原版资产并执行生产规则处理、阵营授予/撤销、所有权/过渡、指挥调度、人工智能预检和保存/加载。他们没有在 Ares mod 中建立本机可执行奇偶校验、全套遍历或实时游戏测试。

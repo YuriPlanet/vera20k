@@ -42,9 +42,9 @@ Place 钩子（`0x445F80` / `100100B0`，在 `Simulation::grand_opening` 的入�
 
 原版启动抽签（`68C050`，Post_Map_Init）没有被吸引，并且仍然覆盖每个实验室的福利； Ares 的 Buf_General 设置它需要的计数。因此，在原版地图上，中立（被动）实验室在首次捕获时会从捕获者尚无法构建的类型中滚动。
 
-## 钩子和残差
+## 钩子和残留
 
-| 钩 | Ares.dll | 名称 |处置 |
+| 钩子 | Ares.dll | 名称 |状态 |
 |---|---|---|---|
 | `0x5198AD` | `100498D0` | InfantryClass_UpdatePosition_EnteredGrinder | 移植：`reverse_engineering` |
 | `0x73A1BC` | `1004C460` | UnitClass_UpdatePosition_EnteredGrinder | 移植：`reverse_engineering` |
@@ -55,7 +55,7 @@ Place 钩子（`0x445F80` / `100100B0`，在 `Simulation::grand_opening` 的入�
 | `0x4482BD` | `10013D40` | BuildingClass_ChangeOwnership_ProduceCash | ported: `credit_income::produce_cash_on_owner_change` |
 | `0x445F80` | `100100B0` | BuildingClass_Place (UpdateSecretLab `10013700`) | ported: `secret_lab::ares_update_secret_lab` |
 
-残差：
+残留：
 
 - 移植了RequirementMet的Unbuildable（`Prerequisite.RequiredTheaters`）、`Prerequisite.Negative`（禁止）和`Prerequisite.StolenTechs`（不完整）答案（`docs/ares-prerequisites.md`）；逆向工程复查现在会在记录后询问RequirementsMet，并跳过Incomplete 下面的House+1FC，就像`10022360` 所做的那样。
 - UpdateSecretLab 的三个调试日志行未移植。

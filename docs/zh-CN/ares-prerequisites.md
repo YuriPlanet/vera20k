@@ -37,7 +37,7 @@ TechnoTypeExt `LoadFromINIFile` (`1003DFB0`) 在 `Survivor.*` 键后读取：`Pr
 
 `production::requirements_met` (`RequirementsMet @ 10021FF0`) 按 DLL 顺序回答：对于掩码之外的场景地形无法构建；当阵营拥有任何 `Prerequisite.Negative` 条目 (HouseOwnsAny `100081E0`) 时禁止；对于逆向工程类型被覆盖；当阵营的 HouseExt StolenTech 缺少必需的位时，不完整；然后是现有的覆盖、实验室、技术级别、被盗端技术、阵营、工厂所有者、外壳和技术级别答案。 CanBuild (PrereqValidate `10021B00`) 拒绝完整以下的所有答案；实验室恩惠选择仍然只选择“禁止”和“不完整”。 `production::owns_prerequisites`（`PrerequisitesMet @ 10021CA0`，人类分支和AI发电厂过滤器）和规划者的`prerequisites_satisfied`（钩子`0x505360` -> `10024520` -> `PrerequisitesListed @ 10021C50`）接受任何一个完全满足的列表。 `SpyEffect.StolenTechIndex` 提供位 (`docs/ares-infiltration.md`)。
 
-残差：Ares 构造函数将列表向量留空，直到第一次读取规则部分（初始化 `1003DEC0` 将其大小调整为 1），因此，没有任何部分的列出类型本身就不会与列表匹配； VERA 始终具有列表 0（对于此类类型为空）。这样的类型保留`TechLevel=-1`，因此人类无法以任何方式构建它；只有计划者可以有所不同。解析器和地形日志不会被写入。
+残留：Ares 构造函数将列表向量留空，直到第一次读取规则部分（初始化 `1003DEC0` 将其大小调整为 1），因此，没有任何部分的列出类型本身就不会与列表匹配； VERA 始终具有列表 0（对于此类类型为空）。这样的类型保留`TechLevel=-1`，因此人类无法以任何方式构建它；只有计划者可以有所不同。解析器和地形日志不会被写入。
 
 ## 证据和界限
 

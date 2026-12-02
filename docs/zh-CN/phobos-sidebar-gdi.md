@@ -29,6 +29,6 @@ Sidebar.GDIPositions=         ; boolean
 - `ui/sidebar/layout_spec.rs` — `for_theme_and_positions`，使艺术主题与 GDI/NOD 坐标选择分开。
 - `app/presentation/sidebar_render.rs` — 通过现有主题/侧所有者解析活动侧并安装所选布局。
 
-## 残差
+## 残留
 
 - 样式遵循配置侧；比赛中换边会在现有主题转换上重建侧边栏。

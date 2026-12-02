@@ -8,13 +8,13 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-本页列出了 Ares 3.0 端口仍然缺乏的内容，以及每个差距所依赖的 gamemd 逻辑。 [ares.md](ares.md)中列出了支持的链；每个链的地址、配置和较小的残差都在它自己的`docs/ares-*.md`中，而故意跳过的钩子在[ares-skipped-hooks.md](ares-skipped-hooks.md)中。
+本页列出了 Ares 3.0 端口仍然缺乏的内容，以及每个差距所依赖的 gamemd 逻辑。 [ares.md](ares.md)中列出了支持的链；每个链的地址、配置和较小的残留都在它自己的`docs/ares-*.md`中，而故意跳过的钩子在[ares-skipped-hooks.md](ares-skipped-hooks.md)中。
 
 ## 它的立场
 
 - 一切都在每个构建中，并在游戏运行 Ares 时运行 ([ares.md](ares.md))；其他游戏保持其行为。每款游戏都有一个特意的改变：建筑物和飞机不再从`Cloakable=`中隐身（原版从未这样做过；参见[ares-bugfixes.md](ares-bugfixes.md)）。
 - INI 键：恢复的 Ares 源读取 684 个不同的键。引擎读取其中的每个游戏键。仍未读取的键是 UI 和前端键（uimd.ini `[UISettings]`、活动 `HoverSound`、电影列表、`DebugKeysEnabled`、`DirectX.Force`）以及演示键 `DamageSmokeParticleSystems` / `DamageSparksParticleSystems`。 Ares 3.0 本身从不加载`[RadiationTypes]` 或`AttachEffect.Damage`/`.DamageDelay`（DLL 中没有读取器；请参阅[ares-radiation.md](ares-radiation.md) 和[ares-attach-effect.md](ares-attach-effect.md)）。 `ares-src/report/ini_coverage.tsv` 并不详尽；使用“工具”下的按键扫描。
-- 钩子：Ares 3.0 安装了 1448 个（`report/hooks.tsv` 还列出了 3.0 删除的 234 个 0.A 钩子）。引擎来源引用1060；链文档给了 384 更多的处置（移植到其他地方，等效，不适用，跳过或残留）； 4 个未受影响，列在最后。残差处理仍然是一个缺口：链文档中的所有残差都收集在这个页面上，游戏玩法的残差在[Smaller gameplay residuals](#smaller-gameplay-residuals)下。
+- 钩子：Ares 3.0 安装了 1448 个（`report/hooks.tsv` 还列出了 3.0 删除的 234 个 0.A 钩子）。引擎来源引用1060；链文档给了 384 更多的状态（移植到其他地方，等效，不适用，跳过或残留）； 4 个未受影响，列在最后。残留处理仍然是一个缺口：链文档中的所有残留都收集在这个页面上，游戏玩法的残留在[Smaller gameplay residuals](#smaller-gameplay-residuals)下。
 - 在添加此页面的提交中进行测试，当时 Ares 仍是一个构建功能（RA2_DIR 设置为原版安装）：除了随后修复的一个固定装置期望（WithConst 测试）之外，失败仅是环境方面的：本地原版安装是繁体中文，因此`rules::campaign_loading::tests::campaign_mission_names_use_physical_mission_and_csf_inputs` 和六个客户端 CSF 测试（selection_navigation x4、`messages::trigger_message_csf_labels_match_original_lookup_through_retail_archive_reader`、`tooltips::retail_ifv_tip_names_its_turret_or_passenger`）与英文文本进行比较。他们在 main 上以同样的方式失败。
 
 ## 路过发现原版缺口
@@ -34,7 +34,7 @@ lang: zh-CN
 | 猎人探索者 | 隧道内目标的管坐标；面向转换可能会相差一个二进制角度单位 | [ares-hunter-seeker.md](ares-hunter-seeker.md) |
 | 地形火灾 | Finish_Fire_Death 的零生命值树崩溃（致命一击首先移除树），在动画步骤之后运行传播 | [ares-combat-sim-hooks.md](ares-combat-sim-hooks.md) |
 
-## 较小的游戏残差 <a id="smaller-gameplay-residuals"></a>
+## 较小的游戏残留 <a id="smaller-gameplay-residuals"></a>
 
 该链记录了其他游戏玩法残留。他们需要一个模组键或者在原版数据上处于休眠状态。
 
@@ -134,7 +134,7 @@ gamemd 反编译器：在存储库外部的带注释数据库上的无头 Ghidra
 
 这 4 个 Ares 3.0 钩子在引擎或其他链文档中没有引用（上面的钩子脚本跳过此页面）。
 
-| 钩 | Ares.dll | 名称 |来源 |
+| 钩子 | Ares.dll | 名称 |来源 |
 |---|---|---|---|
 | `0x69801A` | `1006AF40` | Game_GetGameTypePrefs_MultiEngineer | `Misc/Skirmish.cpp` |
 | `0x699043` | `1006AF00` | GameMode_SaveGameSettings_MultiEngineer | `Misc/Skirmish.cpp` |

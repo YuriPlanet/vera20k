@@ -30,7 +30,7 @@ InfantryAutoDeploy=       ; boolean, defaults to [General]
 - `rules/object_type.rs` — 每个类型的键，仅针对 `InfantryTypes` 读取。
 - `sim/movement/foot_approach.rs` — `approach_target` 进入 `approach_infantry_deploy_arm`，原版 Doing 27..30 条目也使用 `0x00522378..0x005224C6` 的一个端口，当键解析为 true 时，在 Foot 体之后。
 
-## 残差
+## 残留
 
 - 部署请求本身属于现有的`Do_Action(27)`所有者；分支只决定何时询问。
 - 原版规则测试推动静态电脑 GI 的部署；移动分支（停止、待部署、随机范围）遵循引用的指令，无需测试。

@@ -40,7 +40,7 @@ inc eax
 - `app/loading/progress_row.rs` / `pump.rs` / `pump/render.rs` — 加载行、其标记图集键和地图传输文本。
 - `app/input/messages.rs` — 触发器和网络聊天颜色。
 
-## 残差
+## 残留
 
 - 遭遇战外壳在此模式下列出了 YR 的八种下拉颜色；该功能仅更改接收到的索引的解析方式，如 Phobos 文档。 VERA 的 [extra lobby colours](skirmish-colors.md) 不会在键打开的情况下列出，因为钩子为每个索引赋予了自己的含义。
 - 保存记录玩家优先级，而不是模式。加载在其他设置下使用该功能进行的保存会重新解析优先级，这与在会话之间编辑键的行为相同。

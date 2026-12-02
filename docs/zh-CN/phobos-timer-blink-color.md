@@ -21,7 +21,7 @@ TimerBlinkColorScheme=LightGrey ; a name from [Colors]
 | --- | --- |
 | `[Colors]` 中的一个名字 | 闪烁时间以该条目的颜色打印 |
 | 不存在、为空或没有条目包含的名称 | 前一层的选择，否则第三个条目 |
-| `none` or `<none>` | 方案-1（参见残差） |
+| `none` or `<none>` | 方案-1（参见残留） |
 
 每个规则层在读取时都会根据迄今为止加载的 `[Colors]` 条目（包括该层自己的条目）解析名称。后面的层没有命名任何条目，会保留之前的选择。
 
@@ -31,7 +31,7 @@ TimerBlinkColorScheme=LightGrey ; a name from [Colors]
 - `rules/ruleset.rs`：`GeneralRules::timer_blink_color_scheme`，运行时方案索引这些通道离开。
 - `app/presentation/super_timers.rs`：`blink_rgb` 打印条目`R / 2` 而不是本机`BLINK_SCHEME`（`PrintTimerOnTactical_BlinkColor`、`0x6D4CD9`）。
 
-## 残差
+## 残留
 
 - 在 VERA20K 中，只有超级武器计时器线会闪烁，因此场景计时器和停电线永远不会采用这种颜色。 Phobos 将按键描述为涵盖“超级武器、任务等”计时器，但未硬编码的钩子取代了游戏已经闪烁的颜色。
 - `none` 存储方案 -1，然后 Phobos 将其读取为 `ColorScheme::Array[-1]`，即数组之前的内存。 VERA20K 打印本机第三个条目，就像打印第 256 个之后的条目一样。

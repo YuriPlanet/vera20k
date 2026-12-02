@@ -33,7 +33,7 @@ PCX分支拉过原版手柄，因此需要`XXICON.SHP`来加载；没有它，�
 - `rules/ruleset.rs`：`GeneralRules::missing_cameo`，从保留标量发布并默认为`DEFAULT_MISSING_CAMEO`。公开为`RuleSet::missing_cameo`。
 - `render/sidebar_cameo_atlas.rs`：`render_cameo`首先尝试声明的、图像派生的和遗留的SHP候选者，然后`render_missing_cameo`； `render_superweapon_cameo` 对没有 `SidebarImage=` 的图标执行相同的操作。 `render_missing_cameo`应用上面的两个分支，`render_pcx_cameo`由Ares `CameoPCX`和这个键共享。
 
-## 残差
+## 残留
 
 - 没有该功能的构建会保留以前的行为：没有图标艺术的类型没有图集条目，并且单元格保持背景状态。原版 `XXICON.SHP` 后备本身并不是在 Phobos 构建之外建模的。
 - SHP 分支在类型的图标加载时运行，并且 gamemd 在以后的传递中保留该句柄 (`+0x6F0`)。因此，仅后面的层（模式 INI 或映射）设置的 `MissingCameo=` 可能会错过较早加载的图标类型。 VERA20K 绘制每种类型的最终值。

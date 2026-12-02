@@ -94,7 +94,7 @@ VeraTeal=120,255,200
 - `ui/team_tools.rs`：团队颜色的范围（`colors_by_team`），冲突和游戏室使用。
 - `app/frontend/cncnet_spawn.rs`：`spawn.ini` 可以命名的颜色 (`color`)，`app/spawn_probe.rs` 列表 `--probe` 报告 (`color_names`)。
 
-## 残差
+## 残留
 
 - 新颜色在大厅下方的状态栏中没有名称；八个保持gamemd（`STT:PlayerColor*`）。
 - 快速比赛在最初的八场比赛中进行。保存的新颜色在那里作为随机颜色。

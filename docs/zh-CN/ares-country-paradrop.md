@@ -42,7 +42,7 @@ SW_ParaDrop::LoadFromINI (`0x10073F70`) 在超级武器部分读取默认飞机 
 - `sim::aircraft::drop_payload` 从飞机下方的格子中心投放一名非步兵乘客（AircraftClass_Paradrop_Units `0x10048BA0`，钩 `0x415CA6`）。
 - `sim::movement::parachute_descent::attach_parachute_anim`通过类型→国家→边→规则顺序回答树冠名称。
 
-## 残差
+## 残留
 
 - 普特拒绝的一架伞降飞机与乘客一起陷入困境，Ares离开了它； VERA 也从未将其放在地图上。
 - `[General]` 中的未注册名称没有列出任何内容（`sim::superweapon::paradrop` 中的原版未知名称残留）；该飞机携带其他类型的飞机。

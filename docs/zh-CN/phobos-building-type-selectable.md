@@ -30,7 +30,7 @@ Phobos 在 `0x00465D40` 处的 `BuildingClass_Is1x1AndUndeployable_BuildingMassS
 - `rules/ruleset.rs` - `GeneralRules::building_type_selectable` 和`RuleSet::structure_type_selectable`，准入谓词：原版`UndeploysInto=` 测试，或每个打开开关的建筑物。
 - `app/input/entity_pick.rs` - `type_select_candidates` 向谓词请求结构，而不是硬编码的`UndeploysInto` 测试。点击的调用者（T 键和侧边栏的 TypeSelect 按钮）和地图范围的阶段都经过它。
 
-## 残差
+## 残留
 
 - 打开开关后，本机 CanBeSelectedNow 仍将其 TechnoClass 检查 (`0x006FC030`) 应用于每个建筑物； VERA 认可该类型的所有建筑。触发因素：建筑物在开关打开时拒绝检查；作用：加入类型选择；罕见，仅供演示。
 - 按住 T 键的单击和按住 T 键的带拖动根本不需要询问谓词即可到达建筑物，并且此键不会改变这一点。他们的入场是普通类型的组，所以开关只显示在水龙头和侧边栏按钮上。

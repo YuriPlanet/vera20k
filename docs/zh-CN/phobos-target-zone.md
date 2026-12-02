@@ -31,7 +31,7 @@ TargetZoneScanType=same  ; same, any or inrange
 - `rules/phobos_switch.rs` — Phobos是否播放 (`RuleSet::phobos`)。
 - `sim/combat/greatest_threat.rs` — 扫描每个对象时的区域测试 (`zone_admits`)。
 
-## 残差
+## 残留
 
 - Phobos 自己的攻击脚本操作进行了相同的测试，但未移植。
 - 对于`inrange`，没有武器的武器槽（没有武器的类型）会使单位跳过目标；Phobos会读取丢失的武器。

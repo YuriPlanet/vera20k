@@ -16,7 +16,7 @@ lang: zh-CN
 
 |键或钩子| Ares.dll |读者/行为 |状态 |
 | --- | --- | --- | --- |
-| `MakeInfantryOwner` | `1000A4B0` | 有价值<OwnerHouseKind>，祈求者 | 较早移植（`art_data`、`destruction_effects`） |
+| `MakeInfantryOwner` | `1000A4B0` | 有价值<OwnerHouseKind>，祈求者 | 早已移植（`art_data`、`destruction_effects`） |
 | `Damage.Delay` | `1000A4B0`; hook `0x424538` `1000AFE0` | Valueable<int>, 0. Above zero with `Damage=` at least 1, the +0x188 count (seeded 1.0 by the constructor) rises by one a frame and the whole truncated Damage (times 5 on a terrain owner) lands when it reaches the delay, then restarts at 0. Otherwise the original fraction accumulates. The DLL's conversion (`100772B0`) truncates and gives `i32::MIN` out of range; a result below 1 or a no-effects anim delivers nothing | ported: `Simulation::anim_frame_damage` |
 | `Weapon` | `1000A4B0` (Find, `1000A370`); hook `0x424538` | 有价值<WeaponTypeClass*>，仅查找，空。所传递的伤害会在动画的 GetCoords 处引爆武器的子弹（其弹头和明亮，无所有者，以动画的单元格为目标），而不是区域伤害：裸露的 `DetonateAtCoord` | ported: `AnimTypeReferences::weapon`, `ares_anim_weapon_detonation` |
 | `SpawnsParticle.RangeMinimum`, `SpawnsParticle.RangeMaximum` | `1000A4B0` (`1000A5D0`); hook `0x425002` `1000AE40` | 有价值<Leptons>，每个0。要么非零：每个 NumParticles 粒子将来自 GetCoords 的 `abs(RandomRanged(min, max))` 轻子降落在其所占圆的 `RandomRanged(1, 0x7FFFFFFF)/0x7FFFFFFF` 处，保持动画在地面上方的高度 (`0x00578080`)；每个粒子绘制两个场景 | ported: `Simulation::ares_spawn_particles_around` (x87 arithmetic as the DLL; residual: CRT `cos`/`sin` are libm's, a last-ulp difference can move a particle by one lepton) |
@@ -30,7 +30,7 @@ lang: zh-CN
 
 当 `HoldsWhat` 粒子类型没有 `UseLineTrail` 且没有 AlphaImage 艺术且行为类似于系统时，Ares 3.0 会模拟烟雾、火花或轨道炮系统本身（Ares 将低于 2 的粒子 `BehavesLike` 映射到 `value == 0`，因此持有没有 `BehavesLike` 类型的烟雾系统也算在内）。每个原版 Smoke、Spark 和 Railgun 系统均符合资格。这样的系统保留两个记录向量而不是 ParticleClass 子项，并按照 Ares 自己的顺序从同步的 Scenario 流中提取，因此记录是模拟状态：它们与系统 (`ParticleSystem::ares`) 一起保存并折叠到世界哈希中。所有者：`sim::particles::ares_system`。只要游戏的 Ares 开关 (`RuleSet::ares`) 打开，构造函数就会分配扩展，因此原版数据会保留原版粒子。
 
-| 钩 | Ares.dll |行为 |状态 |
+| 钩子 | Ares.dll |行为 |状态 |
 | --- | --- | --- | --- |
 | `0x62DF05`（构造函数结束`0x0062DC50`） | `10028D10` -> `100267E0` | 从类型所持有的粒子中选取模式 | ported: `AresParticleSystemExt::for_system`, `Simulation::spawn_particle_system` |
 | `0x62FD60`（AI入口，至其`ret``0x62FE43`） | `100290D0` -> `10026C70` | `UpdateSpark`、`UpdateRailgun` 或 `UpdateSmoke`，然后是原版生命周期计数，只有在其记录也消失后才退役已完成的系统 | ported: `system_ai::tick_particle_system`, `ares_system::update`; the stock tail `finish_system_visit` counts the records |
@@ -45,7 +45,7 @@ lang: zh-CN
 - `UpdateRailgun` `10026E70`：在第一帧上，`(int)(ParticlesPerCoord * distance)` 记录从目标到系统的螺旋，每个都有七次绘制和 `MaxEC + 0..9` 寿命（以及彩色绘制），加上原版激光器；每条记录每帧一次速度绘制和一次颜色绘制。
 - `UpdateSmoke` `10027950`：位于构造函数偏移处的任何所有者对象之后；在奇数帧上，每条记录都需要四分之一的漂移抽签（命中时还会有两次抽签）；带有 `NextParticle` 的死亡记录变为两条（终身、淡出和两次分散抽签）；每个 `(int)SpawnFrames` 帧都会生成一条记录（两次偏移绘制和一次生命周期绘制）； `SpawnFrames` 增长`Slowdown` 直至`SpawnCutoff`。
 
-残差：
+残留：
 - `UseLineTrail=`（ARTMD.INI，粒子图像的部分）不会读取粒子类型并计为 false。触发器：将其设置在粒子图像上的mod；效果：该系统运行 Ares 的模拟而不是 ParticleClass；没有任何原版形象可以做到这一点。
 - VERA 没有保留 `LaserFenceFrame` (`+0x618`)，因此 Spark 将 `LaserFence=yes` 大楼算作在线部分； VERA 尚未建造任何围栏部分。
 - 本机分裂陷阱（零 `SpawnFrames` 周期、零 StateAI 周期）在 VERA 中不会产生或推进任何内容；单位 VERA 无法评估的火花或烟雾记录（斜率类型高于 20）消失。

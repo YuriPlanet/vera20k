@@ -35,6 +35,7 @@
 - 术语表统一：德语 399 处（`Staffel`→`Relay-Server`、`Bewegungsapparat`→`Locomotor`、`Häkchen`→`Tick`、`Veranstaltung`→`Ereignis`、`Unterschrift`→`Signatur`、`Repräsentantenhaus`→`Haus` 等），中文 742 处（零售／库存／股票→原版、客串／浮雕→图标、接力→中继、刻度→tick、播放器／球员→玩家、计算机房→电脑阵营 等）；代码跨度内不动。
 - 德文分号大小写：119 篇 652 处句中小写。
 - 第三轮术语与分号：德语 9 篇（`Staaten`→`Zustände`、`pro Rahmen`→`pro Frame`、5 处分号后非名词小写），中文 9 篇（`技术类型`→`TechnoType`）。
+- 第三十一轮：钩子表状态列统一（`处置`→`状态`、`较早移植`→`早已移植`、`残差/剩余/残余`→`残留`、`钩子桌`→`钩子表`，57 个文件）；`ares-techno-hooks.md` 标题与两大段正文按源文重写（治疗单位/开火错误/敞篷运输/裂缝半径/聚光灯），18 行残留英文表行译出，`梯级`→`档位`、`大放光彩`/`桶体素`/`转塔工作台` 清零。
 - 第三十轮：`VERA` 被音译“维拉” 26 处（14 个文件）全部还原；`Firestorm` 统一不再译“火焰风暴” 18 处；`ts-limpets.md` 中文整页重写（Limpet=附着雷、射击/截断/维修站/选择提示等），`帽贝`/`泰伯利亚太阳` 清零，`index` 与 `save-compatibility` 链接同步；德文同页 `Napfschnecke`→`Limpet` 19 处并修复合词；`color-vision-config` 把误作标题的 `#3453` 段落还原，红/绿/蓝三型色盲名称改正，标题数恢复一致。
 - 第二十九轮：`relay` 误译“继电器”→“中继” 15 处、`relay fleet`→“中继集群”；`mask` 误译“面具”→“掩码”；UI `bar` 误译“酒吧”→“栏”；`actor` 误译“演员”→`Actor`；`stage`→“阶段” 9 处；抖动余量段按源文重写（余量/交付/中继拥有时钟）；`floor`→“地面”。
 - 第二十八轮：`port provenance` 误译“港口来源”→“移植来源”；`host` 误译“主人/房东”→`主机` 23 处、`owner` 误译“主人”→`所有者` 5 处、`slot` 误译“老虎机”→“槽位”；`receipt`→`回执`；network `map` 误译“映射”→地图 9 处；`Ship`→舰船、`cell floor`→格子地面、`ground floor`→地面下限、`Air layer`→`Air` 层、`building lift`→建筑抬升、`light`→光照。
@@ -368,7 +369,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 需复核：
   - 结构差异 · 行内代码 · L3
   - 译文缺少行内代码：`ai_team_creation`
-  - 123 段疑似残留英文正文：| `43CA80` | BuildingClass_ReceivedRadioCommand_DockUnloadCell | `10014540` | 较早移植 |
+  - 123 段疑似残留英文正文：| `43CA80` | BuildingClass_ReceivedRadioCommand_DockUnloadCell | `10014540` | 早已移植 |
 - 说明：
   - 机器译；语义未逐句人工确认
   - 标题与源文相同（可能是术语/专名）：building/hooks.cpp、building/hooks.foundation.cpp、house/hooks.baseplan.cpp、house/hooks.cpp
@@ -1992,11 +1993,11 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 ### 132 · `docs/zh-CN/ares-techno-hooks.md`
 **⚠ 需复核** · 中文 · translation
 
-- 标题：可选的 Ares TechnoClass 钩子：治疗者、部署面、间隙等
+- 标题：可选的 Ares TechnoClass 钩子：治疗单位、部署朝向、裂缝等
 - 源文：`docs/ares-techno-hooks.md`
 - 需复核：
   - 正文段落数量差异：源文 25，译文 6
-  - 115 段疑似残留英文正文：| `415544` | AircraftClass_Mi_Unload_Blocked | `10048B30` | 移植：[ares-transports.md](ares-transports.
+  - 106 段疑似残留英文正文：| `415544` | AircraftClass_Mi_Unload_Blocked | `10048B30` | 移植：[ares-transports.md](ares-transports.
 - 说明：
   - 机器译；语义未逐句人工确认
   - 标题与源文相同（可能是术语/专名）：hooks.deactivated.cpp、hooks.cpp、hooks.spotlights.cpp
@@ -2584,7 +2585,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 第 6 个代码块内容与源文不同
   - 第 7 个代码块内容与源文不同
   - 第 8 个代码块内容与源文不同
-  - 译文缺少行内代码：`vera_behaviors() == false`、`MyTakenDamageAmount + 114`、`AttachEffectClass::AI()`、`EntityRecorderSlot`、`AllOf(latch_mask)`
+  - 译文缺少行内代码：`MyTakenDamageAmount + 114`、`vera_behaviors() == false`、`AttachEffectClass::AI()`、`EntityRecorderSlot`、`AllOf(latch_mask)`
   - 译文缺少源文链接目标：../.github/workflows/wasm.yml、../AGENTS.md、../src/Cargo.toml、../src/architecture_guards.rs、../src/bin/sim-bench.rs
   - 1 段疑似残留英文正文：| `AffectTypes`、`IgnoreTypes`、`AffectsTarget`、`Groups`、`AllowTransfer*` | `attach_condition` + `grou
 - 人工阅读发现：
@@ -3930,7 +3931,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 需复核：
   - 结构差异 · 行内代码 · L3
   - 结构差异 · 链接 · L5
-  - 译文缺少行内代码：`Battlefield`、`CommandBar`、`PowerBar`、`Panel`、`Image`
+  - 译文缺少行内代码：`Battlefield`、`CommandBar`、`PowerBar`、`Image`、`Panel`
   - 译文缺少源文链接目标：../src/ui/veraui_default.ini、examples/veraui.ini
   - 5 段疑似残留英文正文：| `Money` | The money number. Its `X` is measured from the middle of the plate | `Credits` | 0, 2 | 
 - 说明：

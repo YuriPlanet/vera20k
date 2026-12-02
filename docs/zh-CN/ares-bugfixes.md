@@ -25,7 +25,7 @@ Buffer hooks 通过 ParseList（`1005B340` 及其实例）读取规则类型列�
 | `0x4239F0` | `1005C410` | 带有 `DamageRadius<0` 的弹跳动画，没有弹头或伤害 0 不会造成任何损害 | ported: `anim_class::anim_bounce_contact` |
 | `0x424B23` | `1005C3E0` | 无法放置步兵的 MakeInfantry 动画会结束并 UnInits | ported: `anim_class::anim_make_infantry` |
 | `0x441C21`, `0x7387D1` | `1005C4D0`, `1005D530` | `ShakeScreen=0` 不再除以零 | n/a：屏幕抖动是演示； VERA 不分任何东西 |
-| `0x441D25` | `1005C4C0` | DestroyAnims 重映射 | 较早移植 (`destruction_effects`) |
+| `0x441D25` | `1005C4C0` | DestroyAnims 重映射 | 早已移植 (`destruction_effects`) |
 | `0x442CE0` | `1005C4F0` | 建筑物的类型`Cloakable=` 播种其隐身能力 | 移植`0x413FA3` |
 | `0x4430E8` | `1005C470` | 删除名称为空的日志行 | 不适用：记录 |
 | `0x449FF8` | `1005C5D0` | 重新包装的 MCV 已升起 `IKnowWhatImDoing`；失败不予退款 | ported: `world_spawn::finish_undeploy`; residual: the conversion tail is not run on a still-unplaced unit |
@@ -72,7 +72,7 @@ Buffer hooks 通过 ParseList（`1005B340` 及其实例）读取规则类型列�
 | `0x62A2F8` | `1005CF20` | 受害者死亡两级的寄生虫会以炸弹形式从受害者身上掉落 | ported: `parasite::parasite_pointer_expired` (no test: parasite fixture) |
 | `0x62C2ED`, `0x62CDE8` | `1005CFE0`, `1005CFA0` | 气体和火粒子将其 Techno 所有者及其阵营命名为攻击者 | ported: `particles::gas`, `particles::fire` (no test: attribution only) |
 | `0x65D8FB`, `0x65EC4A` | `1005D170` | 援军（行动 7、80、107）需要一栋现有阵营，而不是多人游戏中被击败的 `Player@X` 阵营 | ported: `team_script_vm::reinforcements` (no test) |
-| `0x671152` | `1005D040` | PrismSupportModifier | 棱镜支持修改器较早移植 (`ruleset`) |
+| `0x671152` | `1005D040` | PrismSupportModifier | 棱镜支持修改器早已移植 (`ruleset`) |
 | `0x69281E` | `1005C790` | 电源切换光标操作 | ported: `app::input::power_mode::admits` ([ares-commands.md](ares-commands.md)) |
 | `0x699C1C` | `1005CA80` | 清除文件之间的 PKT INI | 不适用：装载机管道 |
 | `0x6B7D50` | `1005D0A0` | CountDockedSpawns 使用已完成的停止计时器对死节点进行计数 | 演示：只有点数、NoSpawnAlt 和数字显示屏读取它 |
@@ -88,11 +88,11 @@ Buffer hooks 通过 ParseList（`1005B340` 及其实例）读取规则类型列�
 | `0x707B09` | `1005D300` | MindControlledBy 在控制器到期时被清除 | n/a: 悬空指针守卫；捕获管理器的释放清除了 VERA 的 id 链接 |
 | `0x70CBDA` | `1005D260` | Railgun line damage names the firer's house | ported: `railgun` (no test: the receiver already derives it from the live firer) |
 | `0x7119D5`, `0x716D98`, `0x717823`, `0x717855` | `1005D350`, `1005D390`, `1005D3C0` | 无初始化构造函数和调色板指针重置 | 不适用：保存/加载管道 |
-| `0x715857` | `1005D380` | 调色板限制 | 较早移植 (`ruleset`) |
+| `0x715857` | `1005D380` | 调色板限制 | 早已移植 (`ruleset`) |
 | `0x71810D` | `1005D3E0` | 停用或关闭的传送器拒绝 Move_To | ported: `teleport_movement::teleport_move_to` |
 | `0x718871` | `1005D420` | 两栖或 WaterBeach MovementZone 在时空扭曲后漂浮 | ported: `teleport_chrono::chrono_post_warp_validation` (no test: chrono fixture) |
 | `0x71AA52` | `1005D470` | IsAlive 在变形对象的 UnInit 之前被清除 | 不适用：驻军指针防撞装置 |
-| `0x71AF2B` | `1005D460` | 不可扭曲的时间目标 | 较早移植(`temporal`) |
+| `0x71AF2B` | `1005D460` | 不可扭曲的时间目标 | 早已移植(`temporal`) |
 | `0x72920C` | `1005D500` | 没有目的地的隧道车停靠 | ported: `tunnel_process::tunnel_pre_dig_in` |
 | `0x730DB0` | `1005CAF0` | Guard 键仅命令玩家自己的可控对象 | ported: `world_commands::area_guard_key_command` (no test) |
 | `0x730EE5` | `1005D110` | Stop 键可跳过狂暴的物体 | ported: `app::input::dispatch::stop_qualifies` (no test) |
@@ -115,9 +115,9 @@ Buffer hooks 通过 ParseList（`1005B340` 及其实例）读取规则类型列�
 | `0x7125DF`, `0x713171`, `0x713C10` | `1005BF90`, `1005C020`, `1005C040` | TechnoType DamageParticleSystems、DestroyParticleSystems、Dock、DebrisMaximums、DebrisTypes、DebrisAnims 通过 `0x7125DF` 上的 ParseList 进行；稍后的 Dock 和粒子系统读取被跳过 | ported: `process_techno_base`, `ObjectType::debris_maximums` |
 | `0x75D660`, `0x75DAE6` | `1005C080`, `1005C0E0` | WarheadType AnimList、DebrisMaximums、DebrisTypes 通过 ParseList at `0x75D660`；稍后的碎片读取被跳过 | ported: `process_warhead_family`, `WarheadType::debris_maximums` |
 | `0x772462` | `1005C0F0` | WeaponType `Anim=` 通过 ParseList | 移植：`process_weapon_family` |
-| `0x511D16` | `1005BE70` | 乡村老兵通过ParseList列出 | 较早移植 (`process_house_family`) |
+| `0x511D16` | `1005BE70` | 乡村老兵通过ParseList列出 | 早已移植 (`process_house_family`) |
 | `0x4750EC`, `0x475107` | `1005BED0`, `1005BEF0` | ReadHouseTypesList (Owner、RequiredHouses、ForbiddenHouses、SecretHouses) 读入 0x800 缓冲区 | 移植：`object_type`阵营列表；剩余：Phobos `SuperWeaponSidebar.*Houses`（同一读者）在游戏玩 Ares 时将 0x80 保留在 `phobos` 版本中 |
-| `0x47527C`, `0x475297` | `1005BED0`, `1005BEF0` | GetAlliesBitfield 缓冲区 | 较早移植 (`read_houses_list`) |
+| `0x47527C`, `0x475297` | `1005BED0`, `1005BEF0` | GetAlliesBitfield 缓冲区 | 早已移植 (`read_houses_list`) |
 | `0x7274AF`, `0x7274C8`, `0x727529`, `0x727544` | `1005BED0`, `1005BEF0`, `1005C070` | 触发 `[Events]`/`[Actions]` 行读入 0x800 缓冲区 | 不适用：INI 加载程序 (`0x00525A60`) 保留一行的 511 字节，因此值永远不会填充原始 512 字节缓冲区 |
 | `0x6A9348` | `1005BF00` | 图标工具提示格式为 `_TRUNCATE` | 不适用：缓冲区保护； VERA 将工具提示构建为字符串 |
 | `0x70CAD8` | `1005BF80` | 与地面接触的轨道炮线不再在那里滚动可破坏的悬崖塌陷 | ported: `railgun::line_damage` |

@@ -38,7 +38,7 @@ Convert.Deploy=DEPLOYED
 
 ## 剩下钩子和键
 
-| 钩 | Ares.dll | 名称 |处置 |
+| 钩子 | Ares.dll | 名称 |状态 |
 |---|---|---|---|
 | `457DB7` | `10016FD0` | BuildingClass_CanBeOccupied_SpecificAssaulters | ported: `passenger::can_dock_occupier_garrison`'s assaulter arm also asks the building type's `Assaulter.Level` (not negative, at most the infantry type's); the stock arm and the assault are in [dormant-stock-rules.md](dormant-stock-rules.md#assaulters) |
 | `728EF0` | `10047DD0` | TunnelLocomotionClass_ILocomotion_Process_Dig | 移植 ([ares-subterranean.md](ares-subterranean.md)) |
@@ -49,7 +49,7 @@ Convert.Deploy=DEPLOYED
 
 [ares-techno-hooks.md](ares-techno-hooks.md) 中列出了手提包和飞机乘客钩子。
 
-移植机制内的残差：
+移植机制内的残留：
 - CreateInitialPayload写入占用者的TechnoExt `GarrisonedIn`，VERA不保留该值（参见`sim/ares_garrison.rs`）；占用建筑物的UpdatePlacement(Redraw)正在呈现。
 - DestroyCargo 仅损坏手提包；它的死亡会杀死它放回货舱的货物，因此货物不会携带自己的接收器（`ares_destroy_refused_carryall`上的RESIDUAL）。
 - Convert.Deploy 通过共享转换所有者，这不会刷新载客量和其他仅构建状态（`game_entity/type_conversion.rs` 中的 RESIDUAL）。

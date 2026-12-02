@@ -70,11 +70,11 @@ Message.SilosNeeded=MSG:Silos  ; read; its print is a client residual
 
 ## 钩子配置
 
-| 钩 | Ares.dll | 名称 |处置 |
+| 钩子 | Ares.dll | 名称 |状态 |
 |---|---|---|---|
 | `489270` | `10050DD0` | CellChainReact | 移植 (`ares_cell_chain_react`) |
 | `48964F` | `10051000` | DamageArea_ChainReaction | 移植 (`ares_area_damage_chain_reaction`) |
-| `739F21` | `1004C530` | UnitClass_UpdatePosition_Visceroid | 残差：需要原版内脏AI |
+| `739F21` | `1004C530` | UnitClass_UpdatePosition_Visceroid | 残留：需要原版内脏AI |
 | `4F9610` | `10024290` | HouseClass_GiveTiberium_Storage | 移植（`give_tiberium`，`tiberium_gift`） |
 | `73E4A2` | `10024BC0` | UnitClass_Mi_Unload_Storage | 移植 (`ares_deposit_tiberium`) |
 | `522D75` | `10024B60` | InfantryClass_Slave_UnloadAt_Storage | 移植 (`ares_deposit_tiberium`) |

@@ -30,7 +30,7 @@ PowerSurplus.ScaleToDrainAmount=0 ; integer
 - `sim/power_system.rs` — `PowerState::power_surplus` (House+0x160B4) 和它的排水沟，保存在阵营建筑的每个计数中。
 - `sim/ai_base_building.rs` — 发电厂检查。
 
-## 残差
+## 残留
 
 - Phobos 的 `AI.Power` 键及其单位功耗 (`UnitPowerDrain`) 未移植。如果没有它们，Phobos 会计算原件的消耗量并进行原件的检查，就像 VERA 所做的那样。
 - `HouseClass::ComputerTakeover` (0x50A5C0) 也读取备用量。只有原始的空调制解调器断开连接才调用它（0x5F031A），而 VERA 没有它的端口。

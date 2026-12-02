@@ -35,7 +35,7 @@ Vehicles=TRUCKA,TRUCKB,COP,EUROC,SUVW,SUVB,FTRK,AMBU
 
 ## 钩子
 
-| 钩 | Ares.dll | 名称 |处置 |
+| 钩子 | Ares.dll | 名称 |状态 |
 |---|---|---|---|
 | `0x545904` | `1006A920` | IsometricTileTypeClass_CreateFromINIList_MediansFix | IsometricTileTypeClass_CreateFromINIList_MediansFix移植：`map/theater.rs` `medians_ordinal` |
 | `0x58FA51` | `1006ADB0` | RMG_PlaceWEBridge | 移植：`rmg/phases/bridge_deck.rs` `unvalidated_axis` |
@@ -70,7 +70,7 @@ Vehicles=TRUCKA,TRUCKB,COP,EUROC,SUVW,SUVB,FTRK,AMBU
 - `rules/native_processing.rs` `registers_urban_type` 回答类型查找； `rmg/tech_catalog.rs` `resolve_ares_urban` 解析了这些列表，其中有来自艺术 `Foundation=` 的足迹，如科技大楼。
 - 该对话框的城市区域框是位于 Ares 资源矩形的`RandomMapSetupControl::UrbanAreas5000`，以及`GUI:UrbanAreas` 和`STT:RMGUrbanAreas`。 VERA 的高级视图将其第七个滑块放在那里，因此该框仅显示在基本视图中。
 
-## 残差
+## 残留
 
 - Ares 将`0x005A5020` 与ESI 称为`this`。 `0x598FB8` ESI 是刚刚删除的自由循环区域 (`operator new(0x50)`)，因此城市计数`+0x60` 是从该块之后的堆内存中读取的。 VERA 读取`MapSeed+0x60` (UrbanPresence)，即接收者 Ares 的源名称。使用该接收器，土路分支（`0x005A89D0`、`0x005A82E0`、`0x005A8720`）是无法到达的：存在 0 给出的目标为 0，任何其他存在都采用城市分支。因此，山区地图（按其范围划分为“城市存在”0）和任何其他滚动存在为 0 的地图都不会出现城市区域。频率：每个城市地图；在本机Ares中，计数未定义。
 - Ares的 Foot 抽取引出了整个过程的主流。对话框的预览也是如此。启动再生会抽出一个以比赛种子为种子的主流，就像 VERA 的启动为 Main 种子一样，但比赛自己的主流不会继续超过这些抽签。效果：发布后主要抽签（演示）与原版的 Foot 数量有所偏移。

@@ -39,7 +39,7 @@ ForbidParallelAIQueues=false       ; boolean
 - `sim/production/factory_lifecycle.rs` — 放弃版本。
 - `sim/world/lifecycle/pointer_expiry.rs` — 指针到期广播中的删除释放。
 
-## 残差
+## 残留
 
 - 类型检查读取本机`Producing*TypeIndex` 选择字段。没有 NPSE 的构建会保留陆地和海军工厂的原版共享单位选择，因此海军生产商的产品检查使用该共享槽。
 - 飞机自由坞主工厂重新分配钩子 (0x4401BB) 处于休眠状态，因为 VERA 在完整坞站上没有 AI 主工厂开关。

@@ -45,7 +45,7 @@ SizeLimit=15              ; the largest Size= that may enter
 
 ## 钩子
 
-| 钩 | Ares.dll | 名称 |处置 |
+| 钩子 | Ares.dll | 名称 |状态 |
 |---|---|---|---|
 | `0x440709` | `100156F0` | BuildingClass_Put | ported: in the `Gate=` arm of `BuildingClass::Unlimbo`, a placed gate sells its owner's wall of any `Wall=yes` overlay under its foundation, the walls the placement hook `0x47C8AB` lets it stand on, not only overlays 0, 2 and 0x1A (`world_spawn::wall_unlimbo`) |
 | `0x47C8AB` | `10015780` | CellClass_CanThisExistHere_GateOnWall | ported: `sim::build_site::overlay_admits` |

@@ -223,7 +223,7 @@ CreateWithDroppod 提供了 Foot gamemd 的 DropPod 运动，搭载在它自己�
 
 电脑之家通过 Ares AI 的 DropPod 模式（PickTarget `10038640`，情况 0x13）发射它：一个场景 `RandomRanged(1, 4)` 选择一个区域（北、东、南、西），`HouseClass::PickRandomCellInZone @ 0x00501AC0` 中的一个随机单位（`RandomRanged(radius, 2 * radius)` 轻子离开底座，半径夹在 0x300..0x800 中，沿着面对区域 0x2000 范围内的原始抽签，夹入游戏场），并且附近的 Foot 单位（`Find_Nearby_Passable_Cell`，1x1，允许桥）是目标，除非它是空的或 CanFireAt 拒绝它。同一端口的区域 0 是基地返回搜索 (House500200) 使用的区域。
 
-| gamemd 钩子 | Ares.dll | 名称 |处置 |
+| gamemd 钩子 | Ares.dll | 名称 |状态 |
 |---|---|---|---|
 | `0x4B5EB0` | `1005C8B0` | DropPodLocomotionClass_ILocomotion_Process_Smoke | 移植：`DropPodTrailer=`（未设置：SMOKEY）每 6 帧，无论是否有武器。 |
 | `0x4B5F9E` | `1005C890` | DropPodLocomotionClass_ILocomotion_Process_Report | 移植：没有`Report=`的武器没有报告声音；主要抽签仍然存在。 |

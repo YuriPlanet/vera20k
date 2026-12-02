@@ -26,6 +26,6 @@ CenterPauseMenuBackground=false  ; boolean, default no
 - `app/loading/init_helpers.rs` — 从同一文件中读取超级武器侧边栏设置旁边的开关。
 - `app/frontend/skirmish_shell_render/in_game_shell.rs` - 当活动游戏 shell 布局时应用它，因此暂停菜单、游戏控制、中止和外交都共享放置 `0x72F540` 油漆。
 
-## 残差
+## 残留
 
 - 背景仍然剪裁到整个外框，正如`0x72F540`绘制的那样：比战场更宽的艺术在右栏下方运行，在它之后绘制，而不是在栏的边缘被切割。

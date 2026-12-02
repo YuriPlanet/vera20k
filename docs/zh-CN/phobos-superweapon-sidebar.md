@@ -80,7 +80,7 @@ SuperWeaponSidebar.RequiredSignificance=0 ; integer, default 0
 
 Phobos 的“独家超级武器侧栏”归功于 Phobos `CREDITS.md` 中的 **NetsuNegi** 和 **CrimRecya**。 VERA20K 实现 Rust 中的行为，并且不加载或重新分发 Phobos DLL。
 
-## 残差
+## 残留
 
 - Ares 约束拒绝会播放图标咔嗒声，但不显示 `Message.CannotFire` 线；仅保留发射。
 - 允许单击 `SW.UseAITargeting=yes` 类型时，可以在任一侧栏上选择它进行手动定位。 Phobos 的 `LaunchSuper` 和 Ares 的右侧栏点击钩 (10034EB7..10034EE4) 相反，会立即向单元格 Ares 的 AI 瞄准选择发射它。

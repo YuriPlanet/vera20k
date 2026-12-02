@@ -33,7 +33,7 @@ BuildingProductionQueue=no ; boolean
 - `app/presentation/sidebar_build.rs` — 在`phobos` 功能或规则开关下打开建筑/防御队列计数徽章。
 - `sim/production/factory.rs` — `cancel_one` 遵循 Phobos 的 `HouseClass_AbandonProduction_RewriteForBuilding @ 0x004FAAD8`，它取代了普通的 `BuildCat == DontCare` 测试，因此结构取消会删除保留产品之前的排队副本。在 Phobos 中重写是无条件的，并且规则开关也在默认构建中启用它：`cancel_one` 遵循 `phobos` 功能或 `[General] BuildingProductionQueue=`。这就是为什么 Shift + 右键单击 ABANDON_ALL 会耗尽所单击类型的每个排队副本（`Shift-Click Batch Queue` 也打开），而不是仅放弃保留的建筑物。
 
-## 残差
+## 残留
 
 - 电脑的基本规划器仍然一次请求一栋建筑；交换机不会添加新的 AI 规划或队列深度。
 - 排队建筑图标使用现有的通用队列计数。徽章的工厂查找仅在 Phobos 的 `StripClass_DrawStrip_FindFactoryDehardCode @ 0x006A9C54` 下解析结构的工厂，这是无条件的，因此 `shows_queue_badge` 在 `phobos` 功能下或每当规则开关打开时打开建筑/防御类别。

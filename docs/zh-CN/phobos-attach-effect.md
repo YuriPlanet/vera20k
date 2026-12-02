@@ -140,7 +140,7 @@ AttachEffect.SameSourceOnly=no            ; match only same-source instances
 - `sim/combat/fire_error.rs`和武器侧门：`Required`/`Disallowed`类型和组、计数、`CheckOnFirer`、`IgnoreFromSameSource`、`SameSourceOnly`、`Required.Any`/`Disallowed.Any`、`Required.Houses`/`Disallowed.Houses` (`TechnoClass_CanFire 0x6FC339`)。
 - 演示：色调块为现有的损伤色调通道提供信息；航母的`ForceDecloak`贯穿了原版隐身的过渡。
 
-## 残差
+## 残留
 
 - `LaserTrail.Type` 保留为原始关键文本：VERA20K 还没有 LaserTrail 目录或路径所有者，因此不会绘制任何路径。
 - `AllowTransfer` 被保留（`Nullable<bool>`、`AllowTransfer.Convert` 并列），但还没有传输站点消耗它。

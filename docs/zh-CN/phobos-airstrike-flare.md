@@ -37,7 +37,7 @@ AirstrikeLineColor=           ; R,G,B, defaults to [AudioVisual]
 - `app/presentation/airstrike_lines.rs`：线和点。
 - `app/presentation/lighting.rs`：目标的色调字，通过`ColorAddTable::phobos_word` (`rules/color_add.rs`)。
 
-## 残差
+## 残留
 
 - Phobos的建筑色调钩子（`src/Ext/Techno/Hooks.Tint.cpp`，来自`0x0043D386`）重建了整个颜色词，包括其铁幕和力盾部件。 VERA20K 遵守原版业的Promise，仅移植空袭部分。
 - 不读取`[AudioVisual] ColorAddUse8BitRGB=`（默认为否），这使得`GetColorFromColorAdd`读取8位RGB。

@@ -34,7 +34,7 @@ PrismForwarding.EliteSupportWeapon=     ; same, elite array
 - 链下游的塔首先开始充电，因此每束光束都在射击之前到达。每个光束将其修改器和`DamageAdd`添加到它所馈送的塔中，塔将总和传递下去；发射塔的子弹受到`((sum + 100) * 256) / 100` 和平坦伤害。
 - 支援光束通过支援武器的`ROF=`或`PrismSupportDelay=`重新启动支援者的ReloadTimer（Techno+1FC，弹药重装时钟）；它的武器重新武装计时器未受影响。
 - 被摧毁、出售、分离、断电、耗尽或扭曲的塔会立即离开其网络；被捕获的人会离开它，除非它是 `ToAllies` 支持者，并且其新所有者与该链保持结盟。
-- 每个`IsAnimDelayedFire=`建筑物的延迟镜头都会经过相同的Update_Prism，并且上面的清理事件将其取消。
+- 每个`IsAnimDelayedFire=`建筑物的延迟射击都会经过相同的Update_Prism，并且上面的清理事件将其取消。
 
 ## VERA20K 拥有它的地方
 

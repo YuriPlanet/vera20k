@@ -70,7 +70,7 @@ Ares 与 `phobos` 和 `npatch` 构建功能相结合，每个实现的功能在�
 - [NoManualFire](../../src/app/input/context_order.rs) 阻止普通的手动攻击； C4 和渗透仍然不完全。
 - [AttachEffect](ares-attach-effect.md)：地面弹头效果和类型拥有的自身效果、生命周期、动画、速度/火力/装甲/ROF乘数、临时隐身性和强制脱隐。时间和空中受害者收集仍处于该链之外；手动游戏接受仍有待确定。
 - [GenericWarhead](ares-generic-warhead.md)
-- [Kill bounties](../../src/sim/bounty.rs)：`Bounty`、特定等级的`Bounty.Value`覆盖、`GivesBounty`、地图上`BountyEnablers`、签名钱包更改和可选的浮动信用标签。当游戏玩Ares时，他们会跑；其他游戏则保持原版杀戮路径。
+- [Kill bounties](../../src/sim/bounty.rs)：`Bounty`、特定等级的`Bounty.Value`覆盖、`GivesBounty`、地图上`BountyEnablers`、签名钱包更改和可选的浮动资金标签。当游戏玩Ares时，他们会跑；其他游戏则保持原版杀戮路径。
 - [HunterSeeker launch and initial target acquisition](ares-hunter-seeker.md)
 - [House survival](ares-house-survival.md)
 - [Superweapon building gates](ares-superweapon-building-gates.md)

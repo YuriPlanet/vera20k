@@ -30,6 +30,6 @@ FlyNoWobbles=          ; boolean, defaults to [AudioVisual] FlyNoWobbles
 - `render/locomotor_visual.rs` — `fly_draw_point_y`，其第一个门就是该分支。
 - `app/presentation/instances/units.rs` — 解析机身点加上 `Draw_Point` 增量的值。
 
-## 残差
+## 残留
 
 - 摆动算法保持原版`Draw_Point` 1；只有其上的门是可配置的。
