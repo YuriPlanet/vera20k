@@ -65,4 +65,4 @@ SmallVisceroid=yes   ; UnitType key, default no
 - 小的将其在相邻单元格的地面上找到的第一个小内脏单位（首先是 N）发送给自己，除非该单位已经有目的地或目标；
 - 没有目的地或目标，它一次漫游一个单元格，将其方向 (`+0x6D4`) 保持在除 0 之外的 `RandomRanged(0, 2)` 上。
 
-Can_Enter_Cell 让一个小内脏进入一个小内脏单位的单元格（`0x0073F5B5`），因此一个发送到另一个的驱动器。 gamemd 没有合并：两者共享一个单位并保持较小。与Ares一起，它们合并为`LargeVisceroid=` ([ares-tiberium.md](ares-tiberium.md))。代码：`sim::visceroid`，从`world::object_turn`和`world::object_entry`中的单位AI调用。
+Can_Enter_Cell 让一个小内脏进入一个小内脏单位的单元格（`0x0073F5B5`），因此一个被送过去的会开到另一个上面。 gamemd 没有合并：两者共享一个单位并保持较小。与Ares一起，它们合并为`LargeVisceroid=` ([ares-tiberium.md](ares-tiberium.md))。代码：`sim::visceroid`，从`world::object_turn`和`world::object_entry`中的单位AI调用。

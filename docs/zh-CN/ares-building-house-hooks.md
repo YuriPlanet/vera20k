@@ -28,7 +28,7 @@ AllowParallelAIQueues=no         ; a computer house builds in one factory per ca
 
 玩家完成的建筑等待着动力工厂。仅当 `FindFactory(1, 1)` 找到一个时，它的图标才显示“就绪”，否则绘制为仍在构建（100251D0，0x6A9822）。结构和防御选项卡热键询问 `FindFactory(0, 1)` (10025150, 10025130; 0x535DB6, 0x535E76)，因此它们不会放置任何东西。图标点击询问 `HouseExt::FindFactory(owner, type, 0, 1, 0, 1)` (10025170, 0x6AB312)。当只有没有电源或停用的工厂适合时，点击结束时没有放弃，也没有 EVA。当根本不适合时，它就会放弃原版并“无法遵守”。
 
-使用`AllowParallelAIQueues=no`，电脑阵营一次开始在每个类别（建筑物、步兵、车辆、船舶、飞机）的一座工厂建筑中进行生产：第一个尝试的人会占用该阵营的插槽，即使太穷而无法启动，而其他任何人都会等待（10024E00，0x4502F4）。当一个单位、步兵或飞机退出时（0x444119、0x444131、0x443CCA）、当工厂放弃其产品（0x4CA07A）或当建筑物被拆除（Ares'`AnnounceInvalidPointer`、0x7258D0）时，该插槽会释放。放置的结构保留了建筑物槽位：建筑物出口的钩子（0x44531F）永远不会到达，因为出口在开始时将阵营的建筑物选择设置为-1（0x444F3F），然后在钩子（0x44531B）之前进行比较失败。该键默认为 yes，这将保持原版并行生产。这是Phobos禁止阅读的同一个门（[phobos-parallel-ai-queues.md](phobos-parallel-ai-queues.md)），因此两人从不在一场游戏中行动并共享阵营的插槽（`sim::ai_base_building`）。
+使用`AllowParallelAIQueues=no`，电脑阵营一次开始在每个类别（建筑物、步兵、车辆、`Ship`、飞机）的一座工厂建筑中进行生产：第一个尝试的人会占用该阵营的插槽，即使太穷而无法启动，而其他任何人都会等待（10024E00，0x4502F4）。当一个单位、步兵或飞机退出时（0x444119、0x444131、0x443CCA）、当工厂放弃其产品（0x4CA07A）或当建筑物被拆除（Ares'`AnnounceInvalidPointer`、0x7258D0）时，该插槽会释放。放置的结构保留了建筑物槽位：建筑物出口的钩子（0x44531F）永远不会到达，因为出口在开始时将阵营的建筑物选择设置为-1（0x444F3F），然后在钩子（0x44531B）之前进行比较失败。该键默认为 yes，这将保持原版并行生产。这是Phobos禁止阅读的同一个门（[phobos-parallel-ai-queues.md](phobos-parallel-ai-queues.md)），因此两人从不在一场游戏中行动并共享阵营的插槽（`sim::ai_base_building`）。
 
 ## 建筑物
 

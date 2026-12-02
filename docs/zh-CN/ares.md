@@ -94,7 +94,7 @@ Ares 与 `phobos` 和 `npatch` 构建功能相结合，每个实现的功能在�
 - [Mouse cursors](ares-cursors.md)：带有九个Ares光标的`[MouseCursors]`列表，技术、武器、建筑和超级武器类型的每个`Cursor.*`键，以及战术地图和雷达上的行动覆盖。
 - [Keyboard commands](ares-commands.md)：TogglePower 命令及其装备的电源模式、FPSCounter 命令和战场左下角的发行说明，以及 VERA 没有对应项的调试命令。
 - [Gameplay bugfixes](ares-bugfixes.md)：Misc/Bugfixes 钩子，每个钩子都列为已移植、演示、等效或不适用，包括仅查找类型列表阅读器（不包含注册表的列表名称将被删除）。
-- [Anim and particle extensions](ares-anim-particles.md)：`Damage.Delay`，动画`Weapon`，`SpawnsParticle.Range*`，气体`DamageRange`和ParticleSystemExt，Ares自己的烟雾，火花和轨道炮模拟及其后空气绘制。
+- [Anim and particle extensions](ares-anim-particles.md)：`Damage.Delay`，动画`Weapon`，`SpawnsParticle.Range*`，气体`DamageRange`和ParticleSystemExt，Ares自己的烟雾，火花和轨道炮模拟及其空中绘制。
 - [Remaining Techno hooks](ares-techno-hooks.md)和[Building, House, Infantry and SWType hooks](ares-building-house-hooks.md)：每个钩子的配置，包括治疗师、间隙和聚光灯钩子、等级免疫、AI基本计划和单位选择器修复、电源切换和EMP电源以及步兵死亡动物所有者。
 - `report/ini_coverage.tsv` 的最后一个 ExtData 键。 [RulesExt general keys](ares-techno-hooks.md#rulesext-general-keys) 和[presentation keys](ares-techno-types.md#presentation-keys) 列出了有线消费者（空袭声音、`EnemyUIName`、门和关门声音、子弹`AnimLength`、`InfantryElectrocuted`、`EnemyWrench`、`DiskLaserAnimEnabled`、`AIFriendlyDistance`、`StartInMultiplayerUnitCost`、`CameoPalette`）以及其机制仍然缺失的按键（请参阅[remaining work](ares-remaining.md)）。
 - [Combat and simulation hooks](ares-combat-sim-hooks.md)：Ares单元格扩散行走、EMP构造过滤器、`LaserThickness`和TS激光波（`Wave.IsLaser`、`Wave.IsBigLaser`）、时移验证、建筑物的自由单位、工厂交接、Droppod团队飞机、子弹`Splits`和空爆、`StartInMultiplayer.Types`和`.WithConst`、飞机`Dock=` 点击，HunterSeeker 飞行和地形火力。
@@ -114,7 +114,7 @@ Ares 与 `phobos` 和 `npatch` 构建功能相结合，每个实现的功能在�
 
 Rust 移植是个人 VERA20K 的贡献； GitHub 用户名命名承载每个链的合并拉取请求：
 
-- **zzzzzzzh123** - 选择加入构建功能本身、EMP（及其动力防御分支）、水/陆类型转换和脚本 68、自定义装甲、补充字符串表、每种类型的建筑调色板、EVA 语音标签、国家/地区加载艺术和文本、通用生产先决条件、`FactoryOwners`、车辆驾驶员和 KillDriver、扩展 IFV 模式、类型选择组、NoManualFire、Ares AttachEffect 链（地面弹头效果、附加装甲/火力/速度/重装、自附加隐身效果、强制隐形、动画弹头和资产、弹头阵营过滤）、猎手、阵营生存、零费用和初始/虚拟超级武器充电、扩展阵营盟友列表、步兵重装和每种武器弹药成本、每种类型的促销声音和击杀赏金。
+- **zzzzzzzh123** - 选择加入构建功能本身、EMP（及其动力防御分支）、水/陆类型转换和脚本 68、自定义装甲、补充字符串表、每种类型的建筑调色板、EVA 语音标签、国家/地区加载艺术和文本、通用生产先决条件、`FactoryOwners`、车辆驾驶员和 KillDriver、扩展 IFV 模式、类型选择组、NoManualFire、Ares AttachEffect 链（地面弹头效果、附加装甲/火力/速度/重装、自附加隐身效果、强制隐形、动画弹头和资产、弹头阵营过滤）、猎手、阵营生存、零费用和初始/虚拟超级武器充电、扩展阵营盟友列表、步兵重装和每种武器弹药成本、每种类型的晋升声音和击杀赏金。
 - **baixiong443** — GenericWarhead、超级武器建造门、单级和两级超级武器费用和奖励、UnitDelivery 和 INI 包含和继承（带有 ra2-mono 的 `IniFile` 改编）。
 - **1372704087** — 第四方通过 SideExt、国家/地区演示、国家/地区空降覆盖和国家/地区 AI 发电厂以及继承的 INI 扩展预算进行默认设置。
 - **hrusten** — Ares超级武器面具/AI 模式本机读者遍历、赏金标签的本机插槽以及在加载游戏后仍能保存的辐射衰变时钟修复。

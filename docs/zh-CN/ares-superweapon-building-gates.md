@@ -23,7 +23,7 @@ Type=SpyPlane
 SW.AuxBuildings=GAMERC
 ```
 
-普通武器需要 GASCEA 或 GASCPF，并且当其拥有者拥有 GAMERC 时不可用。替代方案需要GAMERC。两者都仍然需要一座建筑物来提供`SuperWeapon=` / `SuperWeapon2=` 补助金。本机 `AuxBuilding=` 仍然是一个单独的 AND 要求。省略的扩展列表保留其先前的规则层值； `none` 清除它。每个非空创作列表都会替换先前的列表，并仅绑定在该读取点注册的 BuildingType。未知名称将被跳过，并且永远不会创建类型。较晚的类型注册不会追溯解决较早的未命中问题。
+普通武器需要 GASCEA 或 GASCPF，并且当其拥有者拥有 GAMERC 时不可用。替代方案需要GAMERC。两者都仍然需要一座建筑物来提供 `SuperWeapon=` / `SuperWeapon2=` 授予。本机 `AuxBuilding=` 仍然是一个单独的 AND 要求。省略的扩展列表保留其先前的规则层值； `none` 清除它。每个非空创作列表都会替换先前的列表，并仅绑定在该读取点注册的 BuildingType。未知名称将被跳过，并且永远不会创建类型。较晚的类型注册不会追溯解决较早的未命中问题。
 
 ## 端口起源和适应
 

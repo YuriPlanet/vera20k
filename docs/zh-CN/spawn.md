@@ -64,7 +64,7 @@ vera20k --probe [--ra2-dir <dir>] [--map <map-file>] [--mod <folder> | --no-mod]
 
 ## 共享启动 <a id="shared-starts"></a>
 
-在玩家可以共享开始的模式（战斗、自由混战、ManBattle、围攻、邪恶；非合作）中，两个或更多玩家可以编写相同的明确`[SpawnLocations] MultiN`开始。然后他们一起控制一个学院，就像在 VERA 自己的房间中选择相同开始的玩家一样 ([Networking](Networking.md))。起始时`SourceIndex` 最低的人类领先：阵营扮演领导者的`Side`、`Color` 和团队，而其他玩家的则被忽略。无论何时计算阵营，阵营都计算一次：地图的开始、最多八个阵营的不同颜色、多人游戏启动所需的两名游戏参与者以及模式允许的团队。每个玩家都有自己的`SourceIndex`、中继补助金和`ResumePings` 条目，因此`PlayerCount` 和 30 名参与者的限制仍然算作每个人。人工智能永远不会与人类或另一个人工智能共享起点；观战者仍然没有；在合作中，像以前一样拒绝重复启动。首先检查探头的`shared_starts`。
+在玩家可以共享开始的模式（战斗、自由混战、ManBattle、围攻、邪恶；非合作）中，两个或更多玩家可以编写相同的明确`[SpawnLocations] MultiN`开始。然后他们一起控制一个学院，就像在 VERA 自己的房间中选择相同开始的玩家一样 ([Networking](Networking.md))。起始时`SourceIndex` 最低的人类领先：阵营扮演领导者的`Side`、`Color` 和团队，而其他玩家的则被忽略。无论何时计算阵营，阵营都计算一次：地图的开始、最多八个阵营的不同颜色、多人游戏启动所需的两名游戏参与者以及模式允许的团队。每个玩家都有自己的`SourceIndex`、中继授予和`ResumePings` 条目，因此`PlayerCount` 和 30 名参与者的限制仍然算作每个人。人工智能永远不会与人类或另一个人工智能共享起点；观战者仍然没有；在合作中，像以前一样拒绝重复启动。首先检查探头的`shared_starts`。
 
 ## 随机地图
 
@@ -125,7 +125,7 @@ AdmissionTimeout=60                     ; optional
 
 观战者的世界位于源 0 的座位上，因为世界需要一个当前的 House，但观战者不是玩家中的任何一个：它从观战者的侧边栏开始，其中列出了每个玩家并看到整个地图，Tab 将其移动到每个玩家的视图并返回，就像 [online lobby's watcher](Networking.md#watching) 所做的那样。它不控制任何东西：它的命令被删除，并且它不向比赛发送任何内容（`SequencedSession` 的观战）。在观战者的侧栏上，它没有听到阵营的裁决。一旦比赛开始并记录下来，它的中继装置就会让其进入；在此之前，它的握手无人应答，并且游戏会再次尝试长达 240 秒（或`AdmissionTimeout`，如果更长），然后启动失败。然后，它从第一帧开始快速读取比赛，直到赶上，然后继续与玩家进行比赛。
 
-`Token` 仅用于更新观战票，它与玩家的一样，最多存在 300 秒：一旦中继让观战者进入，则每次授予后 150 秒，并且每隔 10 秒直到有人到来，游戏会用它询问 `GET {ServiceUrl}/v1/events?after=<cursor>`，该事件以 `watch_renewed` 事件 `{"match_id": "…", "relay": {"address", "ticket", "packet_key", "payload_key", "ordering_certificate"}}` 进行响应。观战者不会向匹配服务发送任何其他内容：没有命令、报告、`finish`、`leave` 或`logout`，并且它会忽略任何其他事件。拒绝（比赛结束后401、403、409 `unknown_match`，除408和429之外的任何4xx）将永久停止投票；网络故障，重试408、429或5xx。
+`Token` 仅用于更新观战票，它与玩家的一样，最多存在 300 秒：一旦中继让观战者进入，则每次授予后 150 秒，并且每隔 10 秒直到有人到来，游戏会用它询问 `GET {ServiceUrl}/v1/events?after=<cursor>`，该事件以 `watch_renewed` 事件 `{"match_id": "…", "relay": {"address", "ticket", "packet_key", "payload_key", "ordering_certificate"}}` 进行响应。观战者不会向匹配服务发送任何其他内容：没有命令、报告、`finish`、`leave` 或`logout`，并且它会忽略任何其他事件。拒绝（比赛结束后401、403、409 `unknown_match`，除408和429之外的任何4xx）将永久停止轮询；网络故障，重试408、429或5xx。
 
 一旦比赛结果确定或每个玩家都离开比赛，或者当观战者关闭比赛（Esc）时，游戏就会自行结束，没有得分页面。它的`spawn_result.json` 表示`"watch": true`，`result` 始终`quit` 而没有`source_index`。其日志将发射命名为`Relay spawn: … watch=true`，一旦比赛出现在屏幕上，就会显示`External launch: match on screen at frame N`，然后每 900 帧显示`External launch: frame N`，观看者在追赶时会快速经过。
 

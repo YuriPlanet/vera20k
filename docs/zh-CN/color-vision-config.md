@@ -113,7 +113,7 @@ CORRECT.tritanopia   = [ 1.000000, -0.332500,  0.332500;
 - 将新键附加到`vera` 数组的**末尾**。测试 `options_profile.rs:1583-1588` 断言前十个 `[VERA]` 行是连续运行的；插入中间会破坏它。
 - 将新的`Setting::List` 添加到`options.rs:2172-2238` (`every_control_is_on_exactly_one_page`) 中的`every` 数组，否则测试将失败。没有黄金配置文件；两个 `formatted_sections()` 测试从数组中得出它们的期望。
 
-将枚举放在 `src/ui/` 与 `HealthBarMode` 一起（它拥有其 i18n 标签），并将矩阵常量放在 `src/render/` 中的 pass 旁边。 `rules/` 是核心，这是纯粹的演示问题；不要在那里放桌子。为该模式保留一个所有者：配置文件字段，通过一个访问器读取每一帧。
+将枚举放在 `src/ui/` 与 `HealthBarMode` 一起（它拥有其 i18n 标签），并将矩阵常量放在 `src/render/` 中的 pass 旁边。 `rules/` 是核心，这是纯粹的演示问题；不要在那里放跳转表。为该模式保留一个所有者：配置文件字段，通过一个访问器读取每一帧。
 
 ### 最终帧传递
 

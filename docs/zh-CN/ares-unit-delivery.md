@@ -27,7 +27,7 @@ Deliver.BaseNormal=yes
 ; SW.ActivationSound=SomeSound
 ```
 
-在正常的 InfantryTypes、VehicleTypes、AircraftTypes 或 BuildingTypes 列表中注册有效负载。提供者建筑或正常触发补助金必须提供保留的超级武器实例。此扩展不会自行授予。
+在正常的 InfantryTypes、VehicleTypes、AircraftTypes 或 BuildingTypes 列表中注册有效负载。提供者建筑或正常触发授予必须提供保留的超级武器实例。此扩展不会自行授予。
 
 ## 出处
 
@@ -52,7 +52,7 @@ Deliver.BaseNormal=yes
 
 空的有效载荷、无效的目标、失踪的所有者和不受支持的充能消耗在充能或效果之前被拒绝。即使创作了 PreClick 或 PostClick，该类型仍保持一键式。缺失/自定义操作一旦标准化为 ParaDrop 即可图标入场。光标是处理类型的 SWTypeExt `Cursor` （默认攻击，因为 `SW_UnitDelivery::Initialize` 没有设置）和 `NoCursor` （不允许）；参见[ares-cursors.md](ares-cursors.md)。明确的其他操作保留其正常含义。扩展标识符无法进入原版 EVA 表或充当本机 PreDependent 类型。
 
-可用性由共享的本地/Ares建筑大门组成。如果后来丢失了提供者，已接受的请求将保持冻结状态。没有合法放置的有效启动会消耗其费用，并且没有重试队列。一次性补助金在接受时消耗；他们的排队效果仍然完成一次。
+可用性由共享的本地/Ares建筑大门组成。如果后来丢失了提供者，已接受的请求将保持冻结状态。没有合法放置的有效启动会消耗其费用，并且没有重试队列。一次性授予在接受时消耗；他们的排队效果仍然完成一次。
 
 放置遵循 PlaceUnits (`10075A60`)：每个有效负载按照 `Deliver.Types` 顺序，从小于其范围一半的目标询问 MapClass::NearByLocation (Find_Nearby_Passable_Cell `0x56DC20`) 一次。建筑物以其地基（带有围兜的高度）作为轨道/正常进行占用测试（Ares'`buildable`）进行搜索，或者在没有它的情况下进行浮动；具有自己的 SpeedType 和 MovementZone 的 Foot 类型，作为轨迹/正常的飞机，均为 1x1。没有区域、覆盖、高度或洞穴测试，没有桥接单位，也没有目标单位，因此选择是帧计数器模数并且不绘制 RNG； PlaceAnywhere 建筑占据了主导地位。 1 放置在单元格的坐标处，Ares 的 DirType (GetCellIndex & 7) << 5 单元格，因此面遵循其 X； a 拒绝 Put UnInits 有效负载。建造者、步兵部署和分散保留自己的模拟 RNG 抽签。
 

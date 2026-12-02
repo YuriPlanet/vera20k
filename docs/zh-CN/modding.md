@@ -57,7 +57,7 @@ VERA20k 使用两个文件夹：它自己的文件夹和游戏文件夹。你的
 
 |系统|它在哪里|
 | --- | --- |
-| 窗户 | 您安装 VERA20k 的文件夹，位于 `vera20k.exe` 旁边。 **开始菜单中的 **VERA20K Mods** 打开其 `Mods` 文件夹。 |
+| Windows | 您安装 VERA20k 的文件夹，位于 `vera20k.exe` 旁边。 **开始菜单中的 **VERA20K Mods** 打开其 `Mods` 文件夹。 |
 | macOS | `~/Library/Application Support/VERA20k/` |
 | Linux | `~/.local/share/VERA20k/` |
 

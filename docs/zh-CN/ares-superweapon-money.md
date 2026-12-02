@@ -23,7 +23,7 @@ Money.Amount=-500
 ; EVA.InsufficientFunds=EVA_InsufficientFunds
 ```
 
-现有的提供者或触发补助金仍然提供 House/Super 实例。单独注册一个部分并不能授予它。
+现有的提供者或触发授予仍然提供 House/Super 实例。单独注册一个部分并不能授予它。
 
 ## 起源和支持的行为
 

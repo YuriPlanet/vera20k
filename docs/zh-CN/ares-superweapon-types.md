@@ -59,7 +59,7 @@ Ares `Type=PsychicReveal` 使用 `SW.Range` 作为其目标光标和探索区域
 
 ChronoSphere 存储单位并在其上循环`SW.Animation`（否则`ChronoPlacement=`）`SW.AnimationHeight`（默认5），显示给所有者的团队；当玩家点击命名 ChronoWarp 时，会选择`SW.PostDependent`，否则选择第一个 ChronoWarp。它的旗帜跳过了常见的动画、EVA、金钱、雷达事件、消息和清理。
 
-ChronoWarp 来自 House 的最后一个 Super，它必须是 ChronoSphere，具有该类型的键：雷达事件，`Chronosphere.BlastSrc`/`.BlastDest`（其他 `ChronoBlast=`/`ChronoBlastDest=`），以及 `SW.AffectsHouse`/`SW.AffectsTarget`（默认步兵和单位）承认的 `SW.Range`（默认 3x3）上的每个 Techno 和`Chronoshift.Allow`。固定的、空中的和扭曲的技术，没有`Chronosphere.AffectsUnwarpable`的`Warpable=no`，没有`.AffectsIronCurtain`的窗帘和陆战工厂中的单位。 `Organic=` 会在 `.KillOrganic` 下死亡（传送器仅适用于 `.KillTeleporters`）； `.KillCargo` 杀死了其他人的乘客。Foot 的目的地是它自己的坐标，移动了目标单元格的偏移量；它的Locomotor的轨迹被强制到它自己的坐标，一旦曲速结束，驱动器的目的地就会离开源块，因此单位会驱动回来（参见第 2 部分）。
+ChronoWarp 来自 House 的最后一个 Super，它必须是 ChronoSphere，具有该类型的键：雷达事件，`Chronosphere.BlastSrc`/`.BlastDest`（其他 `ChronoBlast=`/`ChronoBlastDest=`），以及 `SW.AffectsHouse`/`SW.AffectsTarget`（默认步兵和单位）承认的 `SW.Range`（默认 3x3）上的每个 Techno 和`Chronoshift.Allow`。固定的、空中的和扭曲的技术，没有`Chronosphere.AffectsUnwarpable`的`Warpable=no`，没有`.AffectsIronCurtain`的窗帘和陆战工厂中的单位。 `Organic=` 会在 `.KillOrganic` 下死亡（传送器仅适用于 `.KillTeleporters`）； `.KillCargo` 杀死了其他人的乘客。Foot 的目的地是它自己的坐标，移动了目标单元格的偏移量；它的Locomotor的轨迹被强制到它自己的坐标，一旦曲速结束，`Drive` 的目的地就会离开源格，因此单位会驱动回来（参见第 2 部分）。
 
 ## 核弹
 
