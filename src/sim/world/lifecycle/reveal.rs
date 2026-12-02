@@ -655,6 +655,7 @@ impl Simulation {
             && entity.category() != EntityCategory::Structure
         {
             self.discover_techno(stable_id, entity.owner(), context.reborrow());
+            self.apply_call_follow_ups(context.rules(), context.effects());
         }
         let high_flight = foot_neighbors_after_unlimbo(
             &mut self.substrate,
@@ -975,6 +976,7 @@ impl Simulation {
             context.reborrow(),
         );
         self.light_building_at_unlimbo(stable_id, context.reborrow());
+        self.apply_call_follow_ups(context.rules(), context.effects());
         // Residual: 0x00440E02..0x00440E57. A LaserFencePost= building, in
         // the world and not in limbo outside the placement scope
         // (0x00A8E7AC), extends fence sections toward the posts in its four
@@ -982,6 +984,7 @@ impl Simulation {
         // (0x004533A0(1)). VERA has no fence sections: a mod's posts stand
         // without a fence between them. No retail type is LaserFencePost=.
         self.discover_building_owner_after_unlimbo(stable_id, context.reborrow());
+        self.apply_call_follow_ups(context.rules(), context.effects());
         // 0x00440E99..0x00440EB5: a type with NaturalParticleSystem=
         // (Type+0x764) and no system yet (+0x30C) builds one. No retail
         // BuildingType sets the key.

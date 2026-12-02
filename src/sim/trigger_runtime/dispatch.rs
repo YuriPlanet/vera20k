@@ -258,13 +258,8 @@ impl Simulation {
         self.publish_trigger_effects(effects);
         // Wasm module triggers on event 23 (RFC 0001 appendix 4.1), after
         // the map's Tags and while the leaving Team still exists.
-        self.raise_module_global_stock_event(
-            rules,
-            frame_effects,
-            23,
-            None,
-            super::StockInput::NONE,
-        );
+        self.raise_module_global_stock_event(23, None, super::StockInput::NONE);
+        self.apply_call_follow_ups(rules, frame_effects);
     }
 
     /// Original Tag6E53A0 attached-object ingress. `subject` chooses the
@@ -757,7 +752,8 @@ impl Simulation {
         // Wasm module triggers bound to a cell on the arrival cell's row or
         // column (events 25 and 26, RFC 0001 appendix 4.1), after the map's.
         if self.trigger_runtime.module_listens(25) || self.trigger_runtime.module_listens(26) {
-            self.raise_module_line_events(context.rules(), context.effects(), actor, cell);
+            self.raise_module_line_events(actor, cell);
+            self.apply_call_follow_ups(context.rules(), context.effects());
         }
         // Ordinary Fly ingress remains unproven.
     }

@@ -1406,6 +1406,7 @@ impl Simulation {
                     owner,
                     crate::sim::world::UninitContext::new(rules).with_effects(effects),
                 );
+                self.apply_call_follow_ups(rules, effects);
                 if let Some(entity) = self.substrate.entities.get_mut(section) {
                     entity.mission_leaf.set_building_ready_latch(1);
                 }

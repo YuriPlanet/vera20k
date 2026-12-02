@@ -582,10 +582,11 @@ fn discover_techno_with_tail(
 }
 
 impl Simulation {
-    /// Run what a discovery left ([`DiscoveryFollowUp`]): at once from
-    /// [`Self::discover_techno`], or from [`Self::apply_world_follow_ups`]
-    /// for [`leave_techno_discovery`] when it still applies
-    /// ([`DiscoveryFollowUp::still_applies`]).
+    /// Run what a discovery left ([`DiscoveryFollowUp`]): when
+    /// [`Self::discover_techno`]'s call returns
+    /// ([`crate::sim::world::CallFollowUp::Discovery`]), or from
+    /// [`Self::apply_world_follow_ups`] for [`leave_techno_discovery`] when
+    /// it still applies ([`DiscoveryFollowUp::still_applies`]).
     pub(crate) fn apply_discovery_follow_up(
         &mut self,
         follow_up: DiscoveryFollowUp,
@@ -658,7 +659,7 @@ impl Simulation {
         &mut self,
         id: u64,
         viewer: InternedId,
-        mut context: UninitContext<'_>,
+        context: UninitContext<'_>,
         admitted_network_views: u32,
     ) -> bool {
         match discover_techno_with_tail(
@@ -677,7 +678,10 @@ impl Simulation {
             DiscoveryOutcome::Known => false,
             DiscoveryOutcome::Finished => true,
             DiscoveryOutcome::Left(follow_up) => {
-                self.apply_discovery_follow_up(follow_up, context.rules(), context.effects());
+                // Its last act: the caller applies it when this returns.
+                self.substrate
+                    .call_follow_ups
+                    .push(crate::sim::world::CallFollowUp::Discovery(follow_up));
                 true
             }
         }

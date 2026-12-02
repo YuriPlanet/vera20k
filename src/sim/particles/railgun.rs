@@ -54,9 +54,11 @@ pub(crate) enum RailgunParticleError {
 }
 
 /// `ParticleSystemClass::AI_Railgun @ 0x0062F230`: while the system is not
-/// done and holds no particles, lay the spiral and the laser and mark it done;
-/// then dispatch every particle and run the backward destroy walk.
-pub(super) fn tick_system(sys: &mut ParticleSystem, sim: &mut Simulation, rules: &RuleSet) {
+/// done and holds no particles, lay the spiral and the laser and mark it done.
+/// Its per-particle half, every particle's dispatch and the backward destroy
+/// walk, reaches the world: its caller runs it next
+/// ([`super::system_ai::tick_particle_system`]).
+pub(super) fn tick_railgun_system(sys: &mut ParticleSystem, sim: &mut Simulation, rules: &RuleSet) {
     if !sys.done_spawning && sys.particles.is_empty() {
         if let Err(error) = lay_spiral(
             sys,
@@ -83,12 +85,6 @@ pub(super) fn tick_system(sys: &mut ParticleSystem, sim: &mut Simulation, rules:
             );
         }
         sys.mark_done_spawning();
-    }
-    if let Err(error) = super::system_ai::tick_spark_system_compat(sys, sim, rules) {
-        log::warn!(
-            "particles: Railgun system {} particle pass failed: {error}",
-            sys.stable_id
-        );
     }
 }
 

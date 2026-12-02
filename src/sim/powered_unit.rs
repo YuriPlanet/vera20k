@@ -229,19 +229,15 @@ impl Simulation {
                 });
             }
         } else {
-            self.house_lost_powered_center(owner, Some(powers_unit), rules, effects);
+            self.house_lost_powered_center(owner, Some(powers_unit));
+            self.apply_call_follow_ups(rules, effects);
         }
     }
 
     /// Removed_From_Game's arm (`0x0050263B..0x00502776`): a counted
     /// `PowersUnit=` Building stops counting (`0x0050269F`), then
-    /// LostPoweredCenter's body runs inline.
-    pub(super) fn powered_center_removed(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    /// LostPoweredCenter's body runs inline, its notes left for the caller.
+    pub(super) fn powered_center_removed(&mut self, id: u64, rules: &RuleSet) {
         let Some(building) = self.substrate.entities.get(id) else {
             return;
         };
@@ -261,7 +257,7 @@ impl Simulation {
             .building
             .building_powered_center
             .counted = false;
-        self.house_lost_powered_center(owner, unit_type, rules, effects);
+        self.house_lost_powered_center(owner, unit_type);
     }
 }
 
@@ -338,14 +334,19 @@ fn house_gained_powered_center(
 
 impl Simulation {
     /// `HouseClass::LostPoweredCenter @ 0x0050E0E0`: losing the last
-    /// powered center Deactivates the house's `unit_type` objects.
-    fn house_lost_powered_center(
-        &mut self,
-        owner: InternedId,
-        unit_type: Option<&str>,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    /// powered center Deactivates the house's `unit_type` objects, then
+    /// plays RobotTanksOffline when one matched. The Deactivates and the
+    /// line are its last acts: they wait for the caller, in that order
+    /// ([`CallFollowUp::Deactivate`], [`CallFollowUp::HouseEva`]).
+    ///
+    /// Sim-scale deviation (notes wait for the world caller): the walk reads
+    /// every later object before the first Deactivate applies. It reads
+    /// their existence, owner, type and Limbo, which a Deactivate leaves
+    /// alone: it acts on its own object (orders, selection, locomotor, latch,
+    /// Ares's light and factory queues), and one that dies of it is skipped
+    /// by the dead rule as the walk would. The Deactivates and their draws
+    /// keep their order.
+    fn house_lost_powered_center(&mut self, owner: InternedId, unit_type: Option<&str>) {
         let Some(house) = self.houses.get_mut(&owner) else {
             return;
         };
@@ -358,11 +359,13 @@ impl Simulation {
         let mut units = PoweredUnits::new(owner, unit_type);
         let mut matched = false;
         while let Some(id) = units.next(&self.substrate.entities, &self.interner) {
-            self.techno_deactivate(id, rules, effects);
+            self.substrate
+                .call_follow_ups
+                .push(CallFollowUp::Deactivate { id });
             matched = true;
         }
         if matched {
-            self.sound_events.emit(SimSoundEvent::HouseEva {
+            self.substrate.call_follow_ups.push(CallFollowUp::HouseEva {
                 owner,
                 event: EVA_ROBOT_TANKS_OFFLINE,
             });

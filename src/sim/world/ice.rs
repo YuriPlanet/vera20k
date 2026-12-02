@@ -132,6 +132,14 @@ pub(super) fn facing_eighth(facing: u16) -> usize {
     ((usize::from(facing >> 12) + 1) >> 1) & 7
 }
 
+/// What an explosion's ice chain ([`Simulation::explosion_ice`]) leaves
+/// for [`Simulation::finish_explosion_ice`]: its run, and whether the ice
+/// broke.
+pub(crate) struct ExplosionIce {
+    run: IceRun,
+    broke: bool,
+}
+
 /// One ice chain's records, from its caller's clear of the dirty list to
 /// its publication.
 struct IceRun {
@@ -394,7 +402,6 @@ impl Simulation {
         &mut self,
         run: &mut IceRun,
         rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
         cell: (u16, u16),
         breaker: Option<u64>,
     ) -> bool {
@@ -410,7 +417,7 @@ impl Simulation {
         let coord = (cell.0 as i16, cell.1 as i16);
         let tile = ice_tile(self.map.resolved_terrain.as_ref(), coord);
         if tiles.is_cracked(tile) {
-            return self.break_ice(run, rules, effects, cell, breaker);
+            return self.break_ice(run, cell, breaker);
         }
         if !tiles.is_crackable(tile) {
             return false;
@@ -441,16 +448,13 @@ impl Simulation {
     /// along the breaker's facing eighth (table 0x8058e0; an explosion's
     /// footprint is the hit cell four times), breaks when all four cells
     /// hold water or ice. Each cell is stamped with a random family's broken
-    /// piece 0x12, then each one's occupants go under. A breaker on a
-    /// bridge breaks nothing.
-    fn break_ice(
-        &mut self,
-        run: &mut IceRun,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-        cell: (u16, u16),
-        breaker: Option<u64>,
-    ) -> bool {
+    /// piece 0x12, then each one's occupants go under: the occupant passes
+    /// are its last act, so they wait for the caller as
+    /// [`CallFollowUp::SinkIce`] notes. A breaker on a bridge breaks
+    /// nothing.
+    ///
+    /// [`CallFollowUp::SinkIce`]: crate::sim::world::CallFollowUp::SinkIce
+    fn break_ice(&mut self, run: &mut IceRun, cell: (u16, u16), breaker: Option<u64>) -> bool {
         let row = match breaker {
             Some(id) => {
                 let Some(entity) = self.substrate.entities.get(id) else {
@@ -492,7 +496,9 @@ impl Simulation {
             recalc_ice_at(&mut self.map.resolved_terrain, run, coord);
         }
         for &coord in &footprint {
-            self.sink_ice_occupants(rules, effects, coord);
+            self.substrate
+                .call_follow_ups
+                .push(crate::sim::world::CallFollowUp::SinkIce { cell: coord });
         }
         true
     }
@@ -503,7 +509,7 @@ impl Simulation {
     /// (Unit+0x1F4, Stun) unless it is amphibious (MovementZone 3, 4 or 5),
     /// which skips it. Each one not skipped leaves a `Wake` anim at its
     /// centre (delay 0, loop 1, flags 0x600).
-    fn sink_ice_occupants(
+    pub(super) fn sink_ice_occupants(
         &mut self,
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
@@ -856,12 +862,14 @@ impl Simulation {
         let ice = &rules.general.ice;
         let mut run = IceRun::new(tiles);
         let broke = if weight >= ice.breaking_weight {
-            self.break_ice(&mut run, rules, effects, cell, Some(id))
+            self.break_ice(&mut run, cell, Some(id))
         } else if weight >= ice.cracking_weight {
-            self.crack_ice(&mut run, rules, effects, cell, Some(id))
+            self.crack_ice(&mut run, rules, cell, Some(id))
         } else {
             return;
         };
+        // Break_Ice's occupant passes, its last act.
+        self.apply_call_follow_ups(rules, effects);
         if broke {
             begin_ice_sinking(
                 &mut self.substrate.entities,
@@ -893,22 +901,20 @@ impl Simulation {
     /// Firestorm 2.0 Explosion_Damage 0x4601b4..0x46024f, after the
     /// warhead's particle system: a `Wall=` or `Fire=` warhead cracks the
     /// ice of the cell it hits (an explosion breaks cracked ice), unless it
-    /// went off at or above a bridge deck over that cell; Recalc_Ice runs
-    /// when the ice broke.
+    /// went off at or above a bridge deck over that cell. Break_Ice's
+    /// occupant passes wait as notes; the caller applies them, then
+    /// [`Self::finish_explosion_ice`] runs Recalc_Ice when the ice broke and
+    /// publishes the run, in Explosion_Damage's order.
     pub(crate) fn explosion_ice(
         &mut self,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
         warhead: &WarheadType,
         impact: ProjectileCoord,
         cell: (u16, u16),
-    ) {
-        let Some(tiles) = ice_tiles(self.map.resolved_terrain.as_ref()) else {
-            return;
-        };
+    ) -> Option<ExplosionIce> {
+        let tiles = ice_tiles(self.map.resolved_terrain.as_ref())?;
         if !warhead.wall && !warhead.fire {
-            return;
+            return None;
         }
         // RESIDUAL: Firestorm tests its cell flag 0x1000 (0x4601d7); the
         // bridge head flag stands in for it.
@@ -926,11 +932,25 @@ impl Simulation {
             if ground.is_some_and(|ground| {
                 impact.z >= ground + crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS
             }) {
-                return;
+                return None;
             }
         }
         let mut run = IceRun::new(tiles);
-        if self.crack_ice(&mut run, rules, effects, cell, None) {
+        let broke = self.crack_ice(&mut run, rules, cell, None);
+        Some(ExplosionIce { run, broke })
+    }
+
+    /// The rest of Explosion_Damage's ice chain ([`Self::explosion_ice`])
+    /// once Break_Ice's occupants went under: Recalc_Ice when the ice
+    /// broke, then the run's publication.
+    pub(crate) fn finish_explosion_ice(
+        &mut self,
+        ice: ExplosionIce,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+    ) {
+        let ExplosionIce { mut run, broke } = ice;
+        if broke {
             recalc_ice(&mut self.map.resolved_terrain, &mut run);
         }
         publish_ice_run(

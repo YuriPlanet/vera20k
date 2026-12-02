@@ -340,10 +340,9 @@ pub(crate) fn collect_area(
                 (dx, dy),
                 warhead,
                 affects_tiberium,
-                rules,
                 overlay_registry,
-                effects,
             );
+            world.apply_call_follow_ups(rules, effects);
         }
         let (spread_cell, detached_cell) = {
             let mut prelude = crate::sim::world::simulation_area_damage_cell_prelude(
@@ -3185,12 +3184,12 @@ fn continue_area_damage(
             ),
             impact_z_leptons: context.impact.z,
         };
-        death.bridge_state_changed |= crate::sim::world::bridge_orchestrator::apply_bridge_damage_events_with_overlay_registry(
+        crate::sim::world::bridge_orchestrator::apply_bridge_damage_events_with_overlay_registry(
             world,
-            rules,
             std::slice::from_ref(&event),
-            run.effects(),
         );
+        // The bridge callbacks run before the Explodes overlay is read.
+        world.apply_call_follow_ups(rules, run.effects());
     }
     let coord = crate::sim::anim_class::AnimWorldCoord {
         x: context.impact.x,
@@ -3401,15 +3400,13 @@ fn continue_area_damage(
         );
     }
     // Firestorm ice: TS Explosion_Damage cracked ice after its particle
-    // system (Firestorm 2.0 0x4601b4..0x46024f, docs/ts-ice.md).
-    world.explosion_ice(
-        rules,
-        overlay_registry,
-        run.effects(),
-        context.warhead,
-        context.impact,
-        context.cell,
-    );
+    // system (Firestorm 2.0 0x4601b4..0x46024f, docs/ts-ice.md). Break_Ice's
+    // occupant passes go before Recalc_Ice.
+    let ice = world.explosion_ice(rules, context.warhead, context.impact, context.cell);
+    world.apply_call_follow_ups(rules, run.effects());
+    if let Some(ice) = ice {
+        world.finish_explosion_ice(ice, rules, overlay_registry);
+    }
     death
 }
 

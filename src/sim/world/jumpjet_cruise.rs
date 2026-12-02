@@ -202,6 +202,9 @@ impl JumpjetFlightHost for CruiseHost<'_> {
                 super::UninitContext::new(self.rules).with_effects(&mut self.frame_effects);
             publish_owner_runtime(&mut self.sim.substrate.entities, id, runtime);
             self.sim.discover_techno(id, player, context);
+            // What the discovery left reads the published runtime.
+            self.sim
+                .apply_call_follow_ups(self.rules, &mut self.frame_effects);
             reclaim_owner_runtime(&self.sim.substrate.entities, id, runtime);
             if !self.has_installed_jumpjet() {
                 break;

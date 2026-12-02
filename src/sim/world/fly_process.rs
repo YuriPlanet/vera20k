@@ -267,7 +267,7 @@ impl Simulation {
             && !state.has_phase_callback()
             && air_movement::current_fly_height(entity, self.map.resolved_terrain.as_ref()) > 0
         {
-            self.fly_horizontal_step(id, destination, true, rules, frame_effects);
+            self.fly_horizontal_step(id, destination, true, rules);
             // A Hunter Seeker's detonation lands before its Health is read.
             self.apply_call_follow_ups(rules, frame_effects);
         }
@@ -388,7 +388,9 @@ impl Simulation {
         if crate::sim::movement::motion_query::is_moving(entity) != Some(true) {
             return false;
         }
-        self.fly_flight_step(id, rules, registry, frame_effects);
+        self.fly_flight_step(id, rules, registry);
+        // A landing's idle entry, then the rest of the step.
+        self.apply_call_follow_ups(rules, frame_effects);
         false
     }
 
@@ -406,13 +408,18 @@ impl Simulation {
     /// - the target speed (`FlyRuntime::write_target_speed`), the
     ///   IsDropship approach attitude (`0x004CE2E5..0x004CE3BA`), the landing
     ///   trigger ([`Self::fly_landing_trigger`]) and the speed ramp
-    ///   (`0x004CE441..0x004CE495`).
+    ///   (`0x004CE441..0x004CE495`) with Mark(DOWN)
+    ///   ([`Self::fly_flight_step_tail`]). A landing that left its idle entry
+    ///   for the caller leaves the tail after it
+    ///   ([`CallFollowUp::FlyStepTail`]): the idle entry may crash the
+    ///   aircraft, which skips the ramp.
+    ///
+    /// [`CallFollowUp::FlyStepTail`]: super::CallFollowUp::FlyStepTail
     fn fly_flight_step(
         &mut self,
         id: u64,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
     ) {
         let frame = self.session.binary_frame();
         foot_mark_remove(
@@ -528,9 +535,28 @@ impl Simulation {
             &self.substrate.entities,
             self.map.resolved_terrain.as_ref(),
             id,
-        ) {
-            self.begin_fly_landing(id, rules, frame_effects);
+        ) && self.begin_fly_landing(id, rules)
+        {
+            self.substrate
+                .call_follow_ups
+                .push(super::CallFollowUp::FlyStepTail {
+                    id,
+                    registry: registry.is_some(),
+                });
+            return;
         }
+        self.fly_flight_step_tail(id, rules, registry);
+    }
+
+    /// The end of UpdateFlightMotion's step: the speed ramp
+    /// (`0x004CE441..0x004CE495`) while Health is above 0, then Mark(DOWN)
+    /// (`0x004CE49C`) unless the object died or is in Limbo.
+    pub(super) fn fly_flight_step_tail(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+    ) {
         if let Some(entity) = self.substrate.entities.get_mut(id)
             && entity.health.current() > 0
             && let Some(state) = entity
@@ -757,7 +783,6 @@ impl Simulation {
         coord: DriveCoord,
         may_slow: bool,
         rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> i32 {
         let frame = self.session.binary_frame();
         let Some(entity) = self.substrate.entities.get(id) else {
@@ -1007,7 +1032,8 @@ impl Simulation {
             state.slow_for_arrival(distance);
         }
         if land {
-            self.begin_fly_landing(id, rules, frame_effects);
+            // Its idle entry waits for the caller's drain.
+            let _ = self.begin_fly_landing(id, rules);
         }
         // 0x004CF55D..0x004CF5EC: the owner test is 0x0050B6F0.
         deselect_over_player_shroud(

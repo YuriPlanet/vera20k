@@ -41,11 +41,11 @@ pub(super) fn emit(world: &mut Simulation, rules: &RuleSet, detonation: &Project
             rules,
             detonation,
         );
-        // The children's Fires, which `ares_emit` leaves.
-        world.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::empty());
     } else {
         stock_emit(world, rules, detonation);
     }
+    // The children's Fires, which both emitters leave.
+    world.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::empty());
 }
 
 /// Eight native compass neighbors followed by the retained center identity;
@@ -119,7 +119,7 @@ fn stock_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDe
         // Native constructs before drawing. Reserve its ID in that order,
         // then let the existing admission construct/publish after the draw.
         // No world callback occurs between these points: RNG reads no object
-        // state, and publication completes before the next child/Logic visit.
+        // state, and publication completes before the next Logic visit.
         let velocity = crate::sim::projectile::launch::airburst_launch_velocity(
             weapon.speed,
             &mut world.scenario_rng,
@@ -139,8 +139,19 @@ fn stock_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDe
             location,
             velocity,
         ) {
-            super::admit_fired_bullet(world, rules, weapon, bullet_id, bullet);
+            world.substrate.call_follow_ups.admit_bullet(
+                &mut world.interner,
+                weapon,
+                bullet_id,
+                bullet,
+            );
         }
+        // Sim-scale deviation (notes wait for the world caller): the child's
+        // Fire applies when `emit`'s call returns, after every child's
+        // velocity draws, not before the next child's (`0x00469EBA..
+        // 0x0046A290`), as in Ares' arm; an Inviso child's Fire makes its two
+        // `FlakScatter=` Scenario draws there (`0x00468734..0x004688A5`). A
+        // child reads only the parent's live detonation and its own draws.
     }
 }
 

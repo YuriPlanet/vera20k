@@ -108,6 +108,7 @@ pub use actions::{ActionContext, run_action};
 pub(crate) use client_outbox::CLIENT_FORWARDED_EVENTS;
 pub use client_outbox::{ClientNotify, ClientOutbox, ClientSimEvent};
 pub(crate) use decide::CommandAdmission;
+pub(crate) use events::ModuleOffer;
 use modifiers::{Modifier, ModifierOp, ModifierStore, Stat};
 pub(crate) use orders::take_due_orders;
 pub use orders::{CheckedOrder, check_client_order};

@@ -249,7 +249,9 @@ impl Simulation {
         if let Some(house) = self.houses.get_mut(&owner) {
             house.remove_from_game_tracking_prefix(entity);
         }
-        self.powered_center_removed(stable_id, rules, effects);
+        self.powered_center_removed(stable_id, rules);
+        // LostPoweredCenter's Deactivates and line, before the rest.
+        self.apply_call_follow_ups(rules, effects);
         //50277B resumes after the callback prelude. Pin the original House
         // receiver, but reborrow the live object/type at this actual phase.
         if let Some(entity) = self.substrate.entities.get(stable_id)

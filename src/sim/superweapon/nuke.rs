@@ -722,6 +722,7 @@ pub(super) fn ares_launch(
     sw_type_id: InternedId,
     sw: &SuperWeaponType,
     cell: (u16, u16),
+    frame_effects: &mut crate::sim::world::FrameEffects<'_>,
 ) -> bool {
     if !super::is_charged(&sim.super_weapons, owner, sw_type_id) {
         return false;
@@ -786,6 +787,8 @@ pub(super) fn ares_launch(
     }
     if !fired && let Some((weapon, warhead, damage)) = ares_payload_hit(rules, sw) {
         fired = drop_payload(sim, rules, owner, sw_type_id, weapon, warhead, damage, cell);
+        // The bullet's Fire.
+        sim.apply_call_follow_ups(rules, frame_effects);
     }
     if !fired {
         return false;
@@ -812,7 +815,11 @@ pub(super) fn ares_launch(
 }
 
 /// Step 2 of [`ares_launch`]: CreateBullet (`0x0046B050`) over the
-/// payload's BulletType, then SetWeaponType, PsiWarn and MoveTo.
+/// payload's BulletType, then SetWeaponType, PsiWarn and MoveTo. MoveTo
+/// (the Fire) is its last act: it waits for the caller as a
+/// [`CallFollowUp::AdmitBullet`] note.
+///
+/// [`CallFollowUp::AdmitBullet`]: crate::sim::world::CallFollowUp::AdmitBullet
 fn drop_payload(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -901,6 +908,8 @@ fn drop_payload(
     // The bullet carries its superweapon type (BulletExt NukeSW) into its
     // Fire, which stores it.
     let bullet = bullet.with_ares_nuke_sw(Some(sw_type_id));
-    crate::sim::combat::admit_fired_bullet(sim, rules, weapon, bullet_id, bullet);
+    sim.substrate
+        .call_follow_ups
+        .admit_bullet(&mut sim.interner, weapon, bullet_id, bullet);
     true
 }

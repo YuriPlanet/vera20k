@@ -184,6 +184,8 @@ impl Simulation {
                     .occupancy
                     .add(rx, ry, stable_id, layer, None, put.insertion);
                 self.discover_by_player(stable_id, Some((rx, ry)), context.reborrow());
+                // CellPUT's discovery, before the next cell's link.
+                self.apply_call_follow_ups(context.rules(), context.effects());
             }
         }
         self.finish_building_put(stable_id, put, context)

@@ -37,7 +37,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::building_construction::BuildingBodyMode;
 use crate::sim::combat::fire_coord::{self, FireSource, fire_coordinate};
-use crate::sim::combat::{FiredBullet, TargetKind, admit_fired_bullet};
+use crate::sim::combat::{FiredBullet, TargetKind};
 use crate::sim::components::AnimClassSpawnDescriptor;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
@@ -157,7 +157,12 @@ pub(super) fn mission_missile(
                 entity.begin_building_body(BuildingBodyMode::Aux1, now);
                 entity.mission.set_handler_state(2);
             }
-            launch_missile(sim, rules, id, warning)
+            if let Some(origin) = launch_missile(sim, rules, id, warning) {
+                // The missile's Fire goes before the take-off anim.
+                sim.apply_call_follow_ups(rules, &mut ctx.effects);
+                missile_take_off(sim, rules, id, origin);
+            }
+            1
         }
         3 => {
             if let Some(entity) = sim.substrate.entities.get_mut(id) {
@@ -1066,18 +1071,20 @@ fn nuke_target(entities: &EntityStore, houses: &Houses, id: u64) -> Option<(u16,
 /// owner and speed 255, given the weapon (`SetWeaponType @ 0x0046B260`) and
 /// handed to the warning anim (`0x0044CB0F`). It leaves the silo's weapon-0
 /// fire coordinate with no offset (GetFLH, vt+0xB0) straight up
-/// ([`crate::sim::projectile::launch::missile_launch_velocity`] at 10.0), and
-/// the take-off anim (`[General] NukeTakeOff=`, `Rules+0x98`) plays there
-/// with ZAdjust -100. Status 3; returns 1.
+/// ([`crate::sim::projectile::launch::missile_launch_velocity`] at 10.0).
+/// Its Fire waits for the caller as a [`CallFollowUp::AdmitBullet`] note;
+/// the answer is the launch point, where the caller then plays the take-off
+/// ([`missile_take_off`]). `None` ends the status with no take-off (returns
+/// 1), where native dereferences a missing type.
+///
+/// [`CallFollowUp::AdmitBullet`]: crate::sim::world::CallFollowUp::AdmitBullet
 fn launch_missile(
     sim: &mut Simulation,
     rules: &RuleSet,
     id: u64,
     warning: Option<crate::sim::anim_class::AnimId>,
-) -> i32 {
-    let Some(entity) = sim.substrate.entities.get(id) else {
-        return 1;
-    };
+) -> Option<ProjectileCoord> {
+    let entity = sim.substrate.entities.get(id)?;
     let firing = entity
         .mission_leaf
         .as_building()
@@ -1093,11 +1100,9 @@ fn launch_missile(
         (weapon, warhead, sim.object_type(entity.type_ref(), rules))
     else {
         // Native dereferences the missing WeaponType or warhead.
-        return 1;
+        return None;
     };
-    let Some((rx, ry)) = nuke_target(&sim.substrate.entities, &sim.houses, id) else {
-        return 1;
-    };
+    let (rx, ry) = nuke_target(&sim.substrate.entities, &sim.houses, id)?;
     let origin = fire_coordinate(
         &sim.substrate.entities,
         &sim.interner,
@@ -1177,8 +1182,17 @@ fn launch_missile(
         velocity,
     ) {
         let bullet = bullet.with_ares_nuke_sw(firing_type);
-        admit_fired_bullet(sim, rules, weapon, bullet_id, bullet);
+        sim.substrate
+            .call_follow_ups
+            .admit_bullet(&mut sim.interner, weapon, bullet_id, bullet);
     }
+    Some(origin)
+}
+
+/// The rest of status 2 after the missile's Fire (`0x0044CB6A..0x0044CCB6`):
+/// the take-off anim (`[General] NukeTakeOff=`, `Rules+0x98`) plays at the
+/// launch point `origin` with ZAdjust -100. Status 3.
+fn missile_take_off(sim: &mut Simulation, rules: &RuleSet, id: u64, origin: ProjectileCoord) {
     // It takes the type's `Nuke.TakeOff`, else `[General] NukeTakeOff=`,
     // whose ZAdjust becomes -100 only while still 0.
     let take_off = if rules.ares() {
@@ -1230,7 +1244,6 @@ fn launch_missile(
     if let Some(entity) = sim.substrate.entities.get_mut(id) {
         entity.mission.set_handler_state(3);
     }
-    1
 }
 
 /// The SWTypeExt Nuke fields of the type the silo fires (`+0x5F8`, the

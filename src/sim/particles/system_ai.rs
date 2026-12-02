@@ -389,7 +389,16 @@ pub(crate) fn tick_particle_system(
         super::fire::tick_system(sim, rules, id, context.reborrow());
     } else {
         let mut sys = sim.substrate.particle_systems.take_for_tick(id).unwrap();
-        tick_one_system(&mut sys, sim, rules);
+        // AI_Spark and AI_Railgun end with their per-particle half, which
+        // reaches the world.
+        if tick_one_system(&mut sys, sim, rules)
+            && let Err(error) = tick_spark_system_compat(&mut sys, sim, rules)
+        {
+            log::warn!(
+                "particles: {behavior:?} system {} particle pass failed: {error}",
+                sys.stable_id
+            );
+        }
         sim.substrate.particle_systems.reinsert_after_tick(sys);
     }
     finish_system_visit(&mut sim.substrate, id);
@@ -448,25 +457,35 @@ pub fn tick_particle_systems(sim: &mut Simulation, rules: &RuleSet) {
     }
 }
 
-fn tick_one_system(sys: &mut ParticleSystem, sim: &mut Simulation, rules: &RuleSet) {
+/// The subtype AI of a system whose body leaves the store for it. Answers
+/// whether its per-particle half ([`tick_spark_system_compat`]), which
+/// AI_Spark and AI_Railgun end with, is due: the caller runs it next.
+fn tick_one_system(sys: &mut ParticleSystem, sim: &mut Simulation, rules: &RuleSet) -> bool {
     let behaves_like = rules.particle_system_type(sys.type_id).behaves_like;
     match behaves_like {
         // SystemAI62FD60 skips subtype work (including child visits) for -1,
         // then still reaches its lifetime and retirement tail.
-        ParticleSystemBehavesLike::Unknown => {}
+        ParticleSystemBehavesLike::Unknown => false,
         ParticleSystemBehavesLike::Smoke => unreachable!("Smoke retains its body during callbacks"),
         ParticleSystemBehavesLike::Gas | ParticleSystemBehavesLike::Web => {
             unreachable!("Gas and Web retain their body during callbacks")
         }
         ParticleSystemBehavesLike::Fire => unreachable!("Fire retains its body during callbacks"),
-        ParticleSystemBehavesLike::Spark => tick_spark(sys, sim, rules),
-        ParticleSystemBehavesLike::Railgun => super::railgun::tick_system(sys, sim, rules),
+        ParticleSystemBehavesLike::Spark => {
+            tick_spark(sys, sim, rules);
+            true
+        }
+        ParticleSystemBehavesLike::Railgun => {
+            super::railgun::tick_railgun_system(sys, sim, rules);
+            true
+        }
     }
 }
 
 /// gamemd-derived: `ParticleSystemClass::AI_Spark @ 0x0062E840` in its native
-/// order — the burst/countdown/facing half first (`spark_spawn.rs`), then the
-/// per-particle dispatch and the backward destroy walk at `0x0062ECE9`.
+/// order — the burst/countdown/facing half here (`spark_spawn.rs`), then the
+/// per-particle dispatch and the backward destroy walk at `0x0062ECE9`, which
+/// reach the world: the caller runs them next ([`tick_one_system`]).
 fn tick_spark(sys: &mut ParticleSystem, sim: &mut Simulation, rules: &RuleSet) {
     if let Err(error) = super::spark_spawn::spark_spawn_pass(
         sys,
@@ -489,19 +508,14 @@ fn tick_spark(sys: &mut ParticleSystem, sim: &mut Simulation, rules: &RuleSet) {
         sys.spark_spawn_frames = 0;
         sys.mark_done_spawning();
     }
-    if let Err(error) = tick_spark_system_compat(sys, sim, rules) {
-        log::warn!(
-            "particles: Spark system {} particle pass failed: {error}",
-            sys.stable_id
-        );
-    }
 }
 
 /// The per-particle half of `AI_Spark`: `ParticleClass::AI_Dispatch` forward
 /// over every particle, then the backward destroy walk at `0x0062ED0E`.
 ///
-/// Production dispatch reaches this through [`tick_spark`]; parity tests call
-/// it directly so both use the same begin/query/finish ownership boundary.
+/// Production dispatch reaches this through [`tick_particle_system`] after
+/// [`tick_spark`] or AI_Railgun's spawn half; parity tests call the kernel
+/// directly so both use the same begin/query/finish ownership boundary.
 pub(crate) fn tick_spark_system_compat(
     sys: &mut ParticleSystem,
     sim: &mut Simulation,

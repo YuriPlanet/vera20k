@@ -829,15 +829,14 @@ impl Simulation {
     /// planning order and skips landing when an event was generated.
     /// A live-type AirportBound Aircraft must be in radio contact with the
     /// building in its current cell (`+0x1BC`); otherwise native calls
-    /// Enter_Idle_Mode(0, 1) (vt+0x484, `0x004176F0`) and does not land.
+    /// Enter_Idle_Mode(0, 1) (vt+0x484, `0x004176F0`) and does not land:
+    /// its last act, which waits for the caller ([`CallFollowUp::Idle`]).
+    /// Answers whether it left that idle entry.
     /// Callers: Horizontal_Step's arrival (`0x004CF520`), Process's landing
     /// trigger (`0x004CE43C`), null MoveTo (`0x004CCDDB`).
-    pub(crate) fn begin_fly_landing(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ///
+    /// [`CallFollowUp::Idle`]: super::CallFollowUp::Idle
+    pub(crate) fn begin_fly_landing(&mut self, id: u64, rules: &RuleSet) -> bool {
         let Some(entity) = self.substrate.entities.get(id) else {
             return false;
         };
@@ -882,8 +881,8 @@ impl Simulation {
             )
             .is_some_and(|building| entity.seldom.radio_contacts.contains(building));
             if !contact {
-                crate::sim::aircraft::enter_idle_mode_for(self, id, rules, frame_effects);
-                return false;
+                self.substrate.call_follow_ups.idle(id);
+                return true;
             }
         }
         self.substrate
@@ -894,7 +893,7 @@ impl Simulation {
             .as_mut()
             .unwrap()
             .begin_fly_landing();
-        true
+        false
     }
 }
 

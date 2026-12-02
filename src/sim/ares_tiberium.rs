@@ -945,18 +945,19 @@ impl Simulation {
     /// Reduce_Tiberium. The spread cell is the impact cell plus `(dx, dy)`
     /// through the same `MapClass::GetCellAt` lookup the walk uses; the
     /// shared Dummy has no overlay. A non-tiberium overlay passes the hook
-    /// but CellChainReact ignores it.
+    /// but CellChainReact ignores it. The reaction is the walk's last act
+    /// here: it waits as [`CallFollowUp::ChainReact`] for the caller.
+    ///
+    /// [`CallFollowUp::ChainReact`]: crate::sim::world::CallFollowUp::ChainReact
     pub(crate) fn ares_area_damage_chain_reaction(
         &mut self,
         impact: (u16, u16),
         offset: (i16, i16),
         warhead: &crate::rules::warhead_type::WarheadType,
         affects_tiberium: bool,
-        rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
     ) {
-        if !affects_tiberium || !warhead.tiberium {
+        if !affects_tiberium || !warhead.tiberium || registry.is_none() {
             return;
         }
         let requested = (
@@ -976,7 +977,9 @@ impl Simulation {
             }
             None => (requested.0 as u16, requested.1 as u16),
         };
-        self.ares_cell_chain_react(cell, rules, registry, effects);
+        self.substrate
+            .call_follow_ups
+            .push(crate::sim::world::CallFollowUp::ChainReact { cell });
     }
 }
 

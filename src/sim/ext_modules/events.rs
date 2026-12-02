@@ -169,7 +169,7 @@ use crate::sim::trigger_runtime::{
 };
 use crate::sim::world::entity_object_type;
 use crate::sim::world::trigger_waypoint_location;
-use crate::sim::world::{FrameEffects, Simulation};
+use crate::sim::world::{CallFollowUp, FrameEffects, Simulation};
 
 /// New delivered events this engine raises (appendix 4.3, and the INI
 /// module event of RFC 0001 section 6h).
@@ -629,11 +629,10 @@ impl Simulation {
     /// A global raised stock event (23, 50, Ares 75..77) for every global
     /// trigger with it. `owner` is the house whose House Tags the native
     /// raise reaches, if any: the record carries it, and a trigger whose
-    /// house is fixed takes only that house's raise.
+    /// house is fixed takes only that house's raise. The offers are its
+    /// last act: they wait for the caller ([`ModuleOffer`]).
     pub(crate) fn raise_module_global_stock_event(
         &mut self,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
         kind: i32,
         owner: Option<InternedId>,
         stock: StockInput,
@@ -646,11 +645,6 @@ impl Simulation {
         let house = owner
             .and_then(|owner| self.houses.index_of(owner))
             .map(|index| index as u32);
-        let event = ModuleEvent {
-            house,
-            stock,
-            ..ModuleEvent::new(kind, 0)
-        };
         for handle in self.trigger_runtime.module_triggers().global(kind) {
             let fixed = self
                 .trigger_runtime
@@ -660,20 +654,22 @@ impl Simulation {
             if owner.is_some() && fixed.is_some_and(|fixed| Some(fixed) != house) {
                 continue;
             }
-            self.offer_module_event(rules, frame_effects, handle, 0, &event);
+            self.substrate
+                .call_follow_ups
+                .push(CallFollowUp::ModuleOffer {
+                    handle,
+                    holder: 0,
+                    offer: ModuleOffer::Global { kind, house, stock },
+                });
         }
     }
 
     /// Events 25 and 26 for `actor` arriving at `cell`: every trigger bound
     /// to a cell on that row (25) or column (26). The bound cell holds the
-    /// instance.
-    pub(crate) fn raise_module_line_events(
-        &mut self,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-        actor: u64,
-        cell: (i16, i16),
-    ) {
+    /// instance. The offers are its last act: they wait for the caller
+    /// ([`ModuleOffer`]); only a trigger's creation, removal or binding,
+    /// which no offer runs, changes which listen.
+    pub(crate) fn raise_module_line_events(&mut self, actor: u64, cell: (i16, i16)) {
         let (Ok(x), Ok(y)) = (u16::try_from(cell.0), u16::try_from(cell.1)) else {
             return;
         };
@@ -685,15 +681,29 @@ impl Simulation {
                 .trigger_runtime
                 .module_triggers()
                 .cell_bound(kind, |(bx, by)| if kind == 25 { by == y } else { bx == x });
-            let event = ModuleEvent {
-                other: actor,
-                ..ModuleEvent::new(kind, 0)
-            };
             for (handle, (bx, by)) in bound {
-                let holder = cell_ref(bx, by) as u64;
-                self.offer_module_event(rules, frame_effects, handle, holder, &event);
+                self.substrate
+                    .call_follow_ups
+                    .push(CallFollowUp::ModuleOffer {
+                        handle,
+                        holder: cell_ref(bx, by) as u64,
+                        offer: ModuleOffer::Line { kind, actor },
+                    });
             }
         }
+    }
+
+    /// Offer a raised event its raiser left ([`ModuleOffer`]) to the trigger
+    /// `handle`, with `holder` the instance.
+    pub(crate) fn apply_module_offer(
+        &mut self,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+        handle: u64,
+        holder: u64,
+        offer: ModuleOffer,
+    ) {
+        self.offer_module_event(rules, frame_effects, handle, holder, &offer.event());
     }
 
     /// The polling events whose check falls on this frame, from the start
@@ -1165,11 +1175,11 @@ impl Simulation {
     }
 
     /// `SuperWeaponLaunched` (global) after `owner`'s Super of type
-    /// `sw_type` launched at `cell`.
+    /// `sw_type` launched at `cell`. The offers are its last act: they wait
+    /// for the caller ([`ModuleOffer`]).
     pub(crate) fn raise_module_super_weapon_launched(
         &mut self,
         rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
         owner: InternedId,
         sw_type: InternedId,
         cell: (u16, u16),
@@ -1184,18 +1194,64 @@ impl Simulation {
             .super_weapon_index(self.interner.resolve(sw_type))
             .and_then(|index| i32::try_from(index).ok())
             .unwrap_or(-1);
-        let event = ModuleEvent {
-            id,
-            cell: Some(cell),
-            house: self.houses.index_of(owner).map(|index| index as u32),
-            ..ModuleEvent::new(EVENT_SUPER_WEAPON_LAUNCHED, 0)
-        };
+        let house = self.houses.index_of(owner).map(|index| index as u32);
         for handle in self
             .trigger_runtime
             .module_triggers()
             .global(EVENT_SUPER_WEAPON_LAUNCHED)
         {
-            self.offer_module_event(rules, frame_effects, handle, 0, &event);
+            self.substrate
+                .call_follow_ups
+                .push(CallFollowUp::ModuleOffer {
+                    handle,
+                    holder: 0,
+                    offer: ModuleOffer::SuperWeaponLaunched { id, cell, house },
+                });
+        }
+    }
+}
+
+/// A raised event a module trigger is offered, which its raiser leaves for
+/// the world caller as its last act ([`CallFollowUp::ModuleOffer`]): what
+/// its record holds beyond the kind's defaults, rebuilt when it applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ModuleOffer {
+    /// A global raised stock event
+    /// ([`Simulation::raise_module_global_stock_event`]).
+    Global {
+        kind: i32,
+        house: Option<u32>,
+        stock: StockInput,
+    },
+    /// Event 25 or 26 for `actor` ([`Simulation::raise_module_line_events`]).
+    Line { kind: i32, actor: u64 },
+    /// `SuperWeaponLaunched`
+    /// ([`Simulation::raise_module_super_weapon_launched`]).
+    SuperWeaponLaunched {
+        id: i32,
+        cell: (u16, u16),
+        house: Option<u32>,
+    },
+}
+
+impl ModuleOffer {
+    fn event(self) -> ModuleEvent {
+        match self {
+            Self::Global { kind, house, stock } => ModuleEvent {
+                house,
+                stock,
+                ..ModuleEvent::new(kind, 0)
+            },
+            Self::Line { kind, actor } => ModuleEvent {
+                other: actor,
+                ..ModuleEvent::new(kind, 0)
+            },
+            Self::SuperWeaponLaunched { id, cell, house } => ModuleEvent {
+                id,
+                cell: Some(cell),
+                house,
+                ..ModuleEvent::new(EVENT_SUPER_WEAPON_LAUNCHED, 0)
+            },
         }
     }
 }

@@ -1867,6 +1867,7 @@ impl Simulation {
                 owner,
                 super::lifecycle::UninitContext::new(rules).with_effects(effects),
             );
+            self.apply_call_follow_ups(rules, effects);
             if let Some(entity) = self.substrate.entities.get_mut(result) {
                 entity.mission_leaf.set_building_ready_latch(1);
             }
@@ -3785,6 +3786,7 @@ impl Simulation {
             owner_id,
             super::UninitContext::new(rules).with_effects(frame_effects),
         );
+        self.apply_call_follow_ups(rules, frame_effects);
         if let Some(building) = self.substrate.entities.get_mut(new_sid) {
             building.mission_leaf.set_building_ready_latch(1);
         }

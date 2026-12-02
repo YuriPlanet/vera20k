@@ -374,7 +374,9 @@ pub(crate) enum CallFollowUp {
     /// does not read.
     Limbo { id: u64 },
     /// `TechnoClass::Deactivate` ([`Simulation::techno_deactivate`]) its
-    /// callee made on `id` as its last act.
+    /// callee made on `id` as its last act, or LostPoweredCenter's walk
+    /// (`0x0050E104..0x0050E14C`) made on each object it gave, before its
+    /// line ([`CallFollowUp::HouseEva`]).
     Deactivate { id: u64 },
     /// `TechnoClass::Reactivate` ([`Simulation::techno_reactivate`]) its
     /// callee made on `id` as its last act, or before the tech recheck it
@@ -673,6 +675,54 @@ pub(crate) enum CallFollowUp {
     /// which a sensor walk found in its owner's cloak field; `registry` is
     /// whether the walk read the match's overlay types.
     CloakFieldEntry { id: u64, registry: bool },
+    /// Ares 3.0 CellChainReact (`10050DD0`,
+    /// [`Simulation::ares_cell_chain_react`]) on `cell`, which
+    /// DamageArea_ChainReaction (`10051000`, hook `0x48964F`) makes as its
+    /// last act in Apply_area_damage's spread walk, before the cell's
+    /// Reduce_Tiberium; its caller read the overlay types.
+    ChainReact { cell: (u16, u16) },
+    /// Break_Ice's occupant pass (`0x520b16..0x520cf3`,
+    /// [`Simulation::sink_ice_occupants`]) over the footprint cell `cell`,
+    /// which Break_Ice (`0x520870`) makes on each of its four cells as its
+    /// last act.
+    SinkIce { cell: (i16, i16) },
+    /// Apply_area_damage's four bridge admission blocks around `event`'s
+    /// cell (`0x00489B49..0x0048A479`, ApplyDamageToCell `0x00587180`,
+    /// DamageOrdinaryWoodBridge `0x0057BAA0`, DestroyBridge_High
+    /// `0x0057CCF0`), which the area call makes as its last act once the
+    /// outer gate read `strength` (BridgeStrength). A collapse tells the
+    /// frame's end, as the area call's answer did.
+    BridgeDamage {
+        event: crate::sim::bridge_state::BridgeDamageEvent,
+        strength: i32,
+    },
+    /// What DiscoveredBy (`TechnoClass 0x006F4960`, Building `0x0044D5D0`)
+    /// left after its bits as its last act ([`DiscoveryFollowUp`], applied
+    /// by [`Simulation::apply_discovery_follow_up`]): a due Tag event with
+    /// the rest of the discovery, or a Grand_Opening. It runs whoever died,
+    /// as at once.
+    Discovery(DiscoveryFollowUp),
+    /// A raised event offered to the module trigger `handle`, with `holder`
+    /// the instance, which its raiser left as its last act (RFC 0001
+    /// appendix 4, [`crate::sim::ext_modules::ModuleOffer`]).
+    ModuleOffer {
+        handle: u64,
+        holder: u64,
+        offer: crate::sim::ext_modules::ModuleOffer,
+    },
+    /// A House's EVA line its callee played as its last act, after the
+    /// notes it left before this one: LostPoweredCenter's RobotTanksOffline
+    /// (`0x0050E14E..0x0050E16F`).
+    HouseEva {
+        owner: InternedId,
+        event: &'static str,
+    },
+    /// The end of a Fly object's UpdateFlightMotion step (speed ramp, then
+    /// Mark(DOWN), [`Simulation::fly_flight_step_tail`]) after the idle
+    /// entry its landing left before this note (Begin_Landing
+    /// `0x004CFA70`, from `0x004CE43C`). `registry`: whether the step read
+    /// the overlay types.
+    FlyStepTail { id: u64, registry: bool },
 }
 
 /// A call that ends an object's life, which a callee leaves for its world
@@ -893,7 +943,14 @@ impl CallFollowUp {
             | Self::ExitBibNeighbours { .. }
             | Self::SettleAbandoned { .. }
             | Self::DeleteFactory { .. }
-            | Self::AdmitBullet { .. } => None,
+            | Self::AdmitBullet { .. }
+            | Self::ChainReact { .. }
+            | Self::SinkIce { .. }
+            | Self::BridgeDamage { .. }
+            | Self::Discovery(_)
+            | Self::ModuleOffer { .. }
+            | Self::HouseEva { .. }
+            | Self::FlyStepTail { .. } => None,
         }
     }
 }
@@ -1557,6 +1614,40 @@ impl Simulation {
                 CallFollowUp::CloakFieldEntry { id, registry } => {
                     let registry = registry.then(|| rules.overlay_registry());
                     let _ = super::techno_ai_cloak::cloak_field_entry(self, id, rules, registry);
+                }
+                CallFollowUp::ChainReact { cell } => self.ares_cell_chain_react(
+                    cell,
+                    rules,
+                    Some(rules.overlay_registry()),
+                    frame_effects,
+                ),
+                CallFollowUp::SinkIce { cell } => {
+                    self.sink_ice_occupants(rules, frame_effects, cell);
+                }
+                CallFollowUp::ModuleOffer {
+                    handle,
+                    holder,
+                    offer,
+                } => self.apply_module_offer(rules, frame_effects, handle, holder, offer),
+                CallFollowUp::FlyStepTail { id, registry } => {
+                    let registry = registry.then(|| rules.overlay_registry());
+                    self.fly_flight_step_tail(id, rules, registry);
+                }
+                CallFollowUp::HouseEva { owner, event } => {
+                    self.sound_events
+                        .emit(super::SimSoundEvent::HouseEva { owner, event });
+                }
+                CallFollowUp::Discovery(follow_up) => {
+                    self.apply_discovery_follow_up(follow_up, rules, frame_effects);
+                }
+                CallFollowUp::BridgeDamage { event, strength } => {
+                    super::bridge_orchestrator::apply_bridge_damage_note(
+                        self,
+                        &event,
+                        strength,
+                        rules,
+                        frame_effects,
+                    );
                 }
             }
             self.substrate

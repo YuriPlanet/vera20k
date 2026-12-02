@@ -344,7 +344,8 @@ impl Simulation {
             ares_source: Some(source),
             ..super::StockInput::NONE
         };
-        self.raise_module_global_stock_event(rules, frame_effects, kind, Some(owner), stock);
+        self.raise_module_global_stock_event(kind, Some(owner), stock);
+        self.apply_call_follow_ups(rules, frame_effects);
     }
 
     /// TActionExt::Execute (Ares.dll 100396C0, hook 0x6DD8D7) for Ares' own
