@@ -217,7 +217,7 @@ impl App {
     /// atlas, which the next passes draw. `None` when no match is shown.
     fn start_rebuild(state: &mut AppState, gpu: GpuContext) -> anyhow::Result<Option<PendingArt>> {
         let started = js_sys::Date::now();
-        if state.frontend.loading_session.is_some() {
+        if state.loading.is_loading() {
             anyhow::bail!("lost while a match was loading");
         }
         if state.movie_player.is_playing() || state.startup.shows_splash() {

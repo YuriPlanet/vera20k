@@ -19,7 +19,7 @@ impl WolCapture {
             && self.phase == WolPhase::Loading
             && state.frontend.screen == GameScreen::Loading
         {
-            self.complete_peer_loading(&mut state.frontend, &mut state.match_state.session, frame)?;
+            self.complete_peer_loading(&mut state.loading, &mut state.match_state.session, frame)?;
         }
         match self.phase {
             WolPhase::Main
@@ -1159,7 +1159,7 @@ impl WolCapture {
                     ensure!(
                         self.exit_consumed
                             && state.match_state.session_mode() == SessionMode::Wol
-                            && state.frontend.loading_session.is_none()
+                            && !state.loading.is_loading()
                             && state.match_state.scenario_exit.is_none()
                             && state.frontend.multiplayer_setup.is_none()
                             && state.frontend.network_setup_protocol.is_none(),

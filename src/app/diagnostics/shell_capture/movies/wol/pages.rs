@@ -468,7 +468,7 @@ impl WolCapture {
     /// Once the local loader reports 100, the controlled guest finishes too.
     pub(super) fn complete_peer_loading(
         &mut self,
-        frontend: &mut FrontendState,
+        loading: &mut LoadingScreen,
         session: &mut MatchSession,
         frame: u32,
     ) -> Result<()> {
@@ -477,7 +477,7 @@ impl WolCapture {
             return Ok(());
         }
         ensure!(
-            crate::app::loading::pump::accept_network_loading_progress(frontend, session, 1, 100),
+            loading.accept_progress(session, 1, 100),
             "controlled guest completion was refused"
         );
         self.route.push(json!({"frame": frame,

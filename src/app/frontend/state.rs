@@ -149,7 +149,6 @@ pub(crate) struct FrontendState {
     pub(crate) shell_route: crate::app::shell_route::ShellRoute,
     /// Which screen is currently active (MainMenu, Loading, InGame).
     pub(crate) screen: GameScreen,
-    pub(crate) loading_session: Option<crate::app::loading::pump::LoadingSession>,
     /// Generation running on a worker, if any. Generating a map takes long
     /// enough to freeze the window if done inline, which also means the
     /// dialog's "Working / Please Wait" never gets a frame to appear in.
@@ -158,8 +157,6 @@ pub(crate) struct FrontendState {
     pub(crate) random_map_retention: RandomMapGenerationRetention,
     /// VERA's enlarged map preview, while it shows.
     pub(crate) preview_zoom: Option<crate::app::frontend::preview_zoom::PreviewZoom>,
-    pub(crate) loading_progress: crate::app::loading::pump::LoadingProgressState,
-
     /// The online login page's lobby counts.
     pub(crate) login_info: crate::app::shell_wol::login_info::LoginInfo,
     /// The mod this run reads on top of the game folder (`app::mods`).

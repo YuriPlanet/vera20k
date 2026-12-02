@@ -1099,7 +1099,7 @@ impl RestartCapture {
             }
             Step::AwaitRestartedLive => {
                 if let Some(startup) =
-                    crate::app::loading::pump::loading_campaign_startup(&state.frontend)
+                    crate::app::loading::pump::loading_campaign_startup(&state.loading)
                     && self.observed_restart_loading.is_none()
                 {
                     if let Some(win) = self.win_movie.as_mut() {

@@ -157,6 +157,7 @@ impl FailureCapture {
                 &state.renderer,
                 &state.frontend,
                 &mut state.dialogs,
+                &state.loading,
                 &mut state.match_state,
                 &mut sounds,
                 render,
@@ -182,6 +183,7 @@ impl FailureCapture {
             return self.observe_return(
                 &state.frontend,
                 &state.shell_layout,
+                &state.loading,
                 &state.match_state,
                 render,
                 route,
@@ -536,6 +538,7 @@ impl FailureCapture {
         renderer: &RendererState,
         frontend: &FrontendState,
         dialogs: &mut crate::ui::shell::controller::DialogController,
+        loading: &LoadingScreen,
         match_state: &mut MatchState,
         sounds: &mut UiSounds,
         render: u32,
@@ -666,7 +669,7 @@ impl FailureCapture {
                 && match_state.network_failure.is_none()
                 && dialogs.top_id() != Some(network_failure::DIALOG)
                 && match_state.session.network_setup().is_none()
-                && frontend.loading_session.is_none()
+                && !loading.is_loading()
                 && match_state.scenario_exit.is_none()
                 && !match_state
                     .sim_runtime
@@ -689,6 +692,7 @@ impl FailureCapture {
         &mut self,
         frontend: &FrontendState,
         shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+        loading: &LoadingScreen,
         match_state: &MatchState,
         render: u32,
         route: &mut Vec<Value>,
@@ -743,8 +747,7 @@ impl FailureCapture {
             "EA Quit dropped the portable LAN service"
         );
         ensure!(
-            (room || match_state.session.network_setup().is_none())
-                && frontend.loading_session.is_none(),
+            (room || match_state.session.network_setup().is_none()) && !loading.is_loading(),
             "EA Quit retained setup/loading"
         );
         self.returned = Some(

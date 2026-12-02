@@ -60,16 +60,9 @@ fn ares_campaign_theme_plays_once_after_map_parse_through_the_asset_lease() {
     let mut session =
         LoadingSession::from_request(LoadingRequest::campaign(tests::prepared_campaign()));
     session.job.ra2_dir = Some(directory.path().to_owned());
-    let mut slot = None;
+    let mut loading = LoadingScreen::default();
     let mut startup = crate::app::match_runtime::startup::MatchStartup::default();
-    replace_loading_attempt(
-        &mut slot,
-        &mut startup,
-        &mut process,
-        &mut audio,
-        session,
-        100,
-    );
+    loading.begin(&mut startup, &mut process, &mut audio, session, 100);
     assert_eq!(
         audio.theme.slots().retained,
         -1,
@@ -80,7 +73,7 @@ fn ares_campaign_theme_plays_once_after_map_parse_through_the_asset_lease() {
         &mut audio,
         &mut Default::default(),
         None,
-        slot.take().unwrap(),
+        loading.take_attempt().unwrap(),
         true,
         Some(directory.path().to_owned()),
         None,
@@ -94,7 +87,7 @@ fn ares_campaign_theme_plays_once_after_map_parse_through_the_asset_lease() {
             .as_i64()
             .unwrap() as i32
     );
-    let assets = audio_service_asset_manager(&process, Some(&session)).unwrap();
+    let assets = audio_service_asset_manager(&process, loading_asset_manager(&session)).unwrap();
     audio.play_theme("COUNTRY_SCORE", assets, 600);
     let replacement = audio.theme.slots().retained;
     let session = prepare_loading_session(

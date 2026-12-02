@@ -1422,13 +1422,9 @@ impl App {
 
                     frontend: crate::app::frontend::state::FrontendState {
                         screen: GameScreen::default(),
-                        loading_session: None,
                         random_map_generation: None,
                         random_map_retention: RandomMapGenerationRetention::default(),
                         preview_zoom: None,
-                        loading_progress:
-                            crate::app::loading::pump::LoadingProgressState::standard_skirmish(),
-
                         login_info: Default::default(),
                         mods,
                         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
@@ -1517,6 +1513,7 @@ impl App {
                     settings: options_profile,
                     saved_games: Default::default(),
                     external_launch: Default::default(),
+                    loading: Default::default(),
                     diag: crate::app::diagnostics::state::DiagnosticsState::new(
                         match crate::sim::parity_digest::ParityDigestSink::from_env() {
                             Ok(sink) => {

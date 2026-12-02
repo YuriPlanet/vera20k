@@ -58,6 +58,9 @@ pub(crate) struct AppState {
     /// The external launch (docs/spawn.md) and the local result of its or
     /// an online lobby match's match.
     pub(crate) external_launch: crate::app::external_launch::ExternalLaunch,
+    /// The loading screen: the loading attempt between the loader's steps,
+    /// and the progress bar of a screen without a native session.
+    pub(crate) loading: crate::app::loading::pump::LoadingScreen,
     /// The process's random sources outside the simulation.
     pub(crate) random: crate::app::process_random::ProcessRandom,
     /// The start-up splash and intro, and the status card.

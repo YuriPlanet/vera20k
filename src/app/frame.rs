@@ -315,6 +315,7 @@ impl App {
                 rules_source,
                 &state.shell_rules,
                 &state.process_assets,
+                state.loading.leased_assets(),
                 &state.strings,
                 &mut state.audio,
                 &state.settings,
@@ -529,6 +530,7 @@ impl App {
                 &state.movie_player,
                 &state.match_state,
                 &state.process_assets,
+                state.loading.leased_assets(),
                 &mut state.audio,
                 &state.settings,
                 &state.random,
@@ -582,6 +584,7 @@ impl App {
                 &state.movie_player,
                 &state.match_state,
                 &state.process_assets,
+                state.loading.leased_assets(),
                 &mut state.audio,
                 &state.settings,
                 &state.random,
@@ -660,6 +663,7 @@ impl App {
                 &state.movie_player,
                 &state.match_state,
                 &state.process_assets,
+                state.loading.leased_assets(),
                 &mut state.audio,
                 &state.settings,
                 &state.random,
@@ -830,6 +834,7 @@ impl App {
                 &state.movie_player,
                 &state.match_state,
                 &state.process_assets,
+                state.loading.leased_assets(),
                 &mut state.audio,
                 &state.settings,
                 &state.random,
@@ -1821,6 +1826,7 @@ impl App {
                     &state.frontend,
                     &state.dialogs,
                     &state.shell_layout,
+                    &state.loading,
                     &state.maps,
                     &state.movie_player,
                     &state.movies,
@@ -2402,15 +2408,29 @@ impl App {
                 }
             }
             GameScreen::Loading => {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 match crate::app::loading::pump::render_loading_screen(
-                    state,
+                    &state.config,
+                    &state.renderer,
+                    &mut state.loading,
+                    &mut state.frontend,
+                    &state.shell_layout,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &mut state.process_assets,
+                    &state.strings,
+                    &mut state.audio,
                     &mut encoder,
                     &output.texture,
                 ) {
                     crate::app::loading::pump::LoadingRenderResult::NativeRendered => {}
                     crate::app::loading::pump::LoadingRenderResult::GenericFallback => {
                         let map_name_display =
-                            crate::app::loading::pump::loading_map_name(&state.frontend)
+                            crate::app::loading::pump::loading_map_name(&state.loading)
                                 .unwrap_or("auto")
                                 .to_string();
                         crate::app::frontend::status_screen::render(
@@ -2426,7 +2446,8 @@ impl App {
                             crate::app::frontend::status_screen::Buttons::NONE,
                         );
                     }
-                    crate::app::loading::pump::LoadingRenderResult::Failed => {
+                    crate::app::loading::pump::LoadingRenderResult::Failed(failure) => {
+                        crate::app::loading::pump::fail_loading(state, failure);
                         transitions::clear_screen(&mut encoder, &view);
                     }
                 }
@@ -3230,6 +3251,7 @@ impl App {
                     &state.frontend,
                     &state.dialogs,
                     &state.shell_layout,
+                    &state.loading,
                     &state.maps,
                     &state.movies,
                     &state.movie_player,
