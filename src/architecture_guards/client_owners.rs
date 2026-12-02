@@ -722,13 +722,9 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
 /// owner in a comment: a later chain gives each to it, until none is left.
 #[rustfmt::skip]
 const STATICS_TO_REMOVE: &[(&str, &str, usize, Why)] = &[
-    ("app/diagnostics/thread_load.rs", "Atomic*", 1, PLAY_STATE), // `SimHost`: the worker's time can come back with each job, for the performance panel
-    ("app/input/mac_pointer.rs", "Atomic*", 1, PLAY_STATE), // `PlatformState` (`OsPointer`)
-    ("app/quit_guard.rs", "Atomic*", 2, PLAY_STATE), // `PlatformState`: the key monitor's block can hold what it reads
-    ("app/restart.rs", "Atomic*", 1, PLAY_STATE), // the frame loop's exit, handed to `entry::finish`
     ("i18n/mod.rs", "Atomic*", 3, PLAY_STATE), // `Strings`
     ("i18n/mod.rs", "LazyLock", 1, PLAY_STATE), // `Strings`
-    ("render/hd_art.rs", "Atomic*", 2, OWNER_COPY), // ACTIVE: `PersistenceState` (the Options' HD art); PACK_AVAILABLE: `ProcessAssets` (the mod folder)
+    ("render/hd_art.rs", "Atomic*", 1, OWNER_COPY), // PACK_AVAILABLE: `ProcessAssets` (the mod folder)
     ("render/locomotor_visual.rs", "Atomic*", 1, OWNER_COPY), // `PlatformState` (`GameConfig`'s `[graphics]`)
     ("render/vxl_raster.rs", "Atomic*", 2, OWNER_COPY), // `RendererState` (`hd_art_zoom` and the camera's zoom)
 ];

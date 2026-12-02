@@ -1044,6 +1044,7 @@ impl App {
         strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
+        exit: &mut crate::app::process_exit::ProcessExit,
     ) -> Option<Instant> {
         #[cfg(target_os = "android")]
         Self::drain_picked_part(
@@ -1106,6 +1107,7 @@ impl App {
                 strings,
                 audio,
                 persistence,
+                exit,
                 folder,
                 play,
             ),
@@ -1132,6 +1134,7 @@ impl App {
         strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
+        exit: &mut crate::app::process_exit::ProcessExit,
         folder: String,
         play: bool,
     ) {
@@ -1153,6 +1156,7 @@ impl App {
                 strings,
                 audio,
                 persistence,
+                exit,
                 Some(folder),
                 true,
             );

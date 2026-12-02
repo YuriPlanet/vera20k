@@ -450,7 +450,10 @@ impl App {
         app
     }
 
-    pub fn finish_capture(&mut self) -> Result<()> {
+    /// The run's end, once the event loop has ended: the error of a launch
+    /// or capture that failed, else the fresh start the run asked for
+    /// (`app::restart`), which `entry::finish` starts once this copy is gone.
+    pub fn finish_run(&mut self) -> Result<Option<crate::app::restart::Restart>> {
         if let Some(error) = self.startup_failure.as_ref().or_else(|| {
             self.state
                 .as_ref()
@@ -459,11 +462,15 @@ impl App {
             anyhow::bail!("{error}");
         }
         match (self.shell_capture.as_mut(), self.hidden_run.as_mut()) {
-            (Some(session), None) => session.take_outcome(),
-            (None, Some(session)) => session.take_outcome(),
-            (None, None) => Ok(()),
+            (Some(session), None) => session.take_outcome()?,
+            (None, Some(session)) => session.take_outcome()?,
+            (None, None) => {}
             (Some(_), Some(_)) => anyhow::bail!("multiple capture modes were active"),
         }
+        Ok(self
+            .state
+            .as_mut()
+            .and_then(|state| state.exit.take_restart()))
     }
 
     /// Save the running match's diagnostic replay once a panic has ended the

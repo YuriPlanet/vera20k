@@ -41,7 +41,14 @@ use crate::util::time::{Duration, Instant};
 pub(crate) type SimJobResult = Box<dyn Any + Send>;
 /// Work the simulation thread runs on the lent runtime.
 pub(crate) type SimJob = Box<dyn FnOnce(&mut SimRuntime) -> SimJobResult + Send>;
-type Returned = (SimRuntime, std::thread::Result<SimJobResult>);
+/// What the simulation thread sends back after a job: the runtime, the job's
+/// result, and the thread's CPU time at the job's end where the system
+/// reports it (`thread_load::calling_thread_cpu`).
+type Returned = (
+    SimRuntime,
+    std::thread::Result<SimJobResult>,
+    Option<Duration>,
+);
 /// Wakes the frame loop once a lent job has ended.
 pub(crate) type SimWake = Arc<dyn Fn() + Send + Sync>;
 
@@ -86,6 +93,10 @@ pub(crate) struct SimHost {
     worker: Option<SimWorker>,
     /// A lent job's return, once [`Self::pass_may_run`] found it ended.
     ended: Option<Returned>,
+    /// The simulation thread's CPU time at the end of the last job whose
+    /// return the host collected, for the performance panel's Threads row
+    /// (`thread_load`); zero before the first.
+    simulation_thread_cpu: Duration,
     /// The world without its objects as the frame found it
     /// ([`SimRuntime::presentation_copy`]), which drawing reads beside the
     /// frame's records while the live world ticks elsewhere. It shares only
@@ -239,6 +250,9 @@ impl SimHost {
         }
         let worker = self.worker.as_ref().expect("a lent runtime has a worker");
         self.ended = worker.returned.take();
+        if let Some((_, _, Some(cpu))) = self.ended {
+            self.simulation_thread_cpu = cpu;
+        }
         // A worker's panic aborts it, so its tick never comes back.
         #[cfg(all(
             feature = "wasm-threads",
@@ -307,7 +321,7 @@ impl SimHost {
         self.lent = false;
         self.early_returns += u32::from(early);
         let wait_started = Instant::now();
-        let (runtime, result) = match self.ended.take() {
+        let (runtime, result, cpu) = match self.ended.take() {
             Some(returned) => returned,
             None => self
                 .worker
@@ -316,6 +330,9 @@ impl SimHost {
                 .wait(),
         };
         let waited = wait_started.elapsed();
+        if let Some(cpu) = cpu {
+            self.simulation_thread_cpu = cpu;
+        }
         self.runtime = Some(runtime);
         // The tick moved the world past the frame it found, which has done
         // its work: reads see the live world again.
@@ -326,6 +343,12 @@ impl SimHost {
             Ok(result) => self.job_result = Some(result),
             Err(panic) => std::panic::resume_unwind(panic),
         }
+    }
+
+    /// The simulation thread's CPU time at the end of the last job the host
+    /// collected; zero before the first.
+    pub(crate) fn simulation_thread_cpu(&self) -> Duration {
+        self.simulation_thread_cpu
     }
 
     /// The last lent job's result, waiting for the job if it still runs.
@@ -742,10 +765,10 @@ type LentJob = (SimRuntime, SimJob, Option<SimWake>);
 fn run_jobs(jobs: &Handoff<Option<LentJob>>, returned: &Handoff<Returned>) {
     while let Some((mut runtime, job, wake)) = jobs.wait() {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&mut runtime)));
-        // For the performance panel's Threads row, before the main thread
-        // can read it for this job.
-        crate::app::diagnostics::thread_load::note_simulation_thread();
-        returned.put((runtime, result));
+        // For the performance panel's Threads row: this thread's clock, read
+        // here, goes back with the job.
+        let cpu = crate::app::diagnostics::thread_load::calling_thread_cpu();
+        returned.put((runtime, result, cpu));
         if let Some(wake) = wake {
             wake();
         }

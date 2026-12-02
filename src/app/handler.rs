@@ -2066,7 +2066,7 @@ impl App {
                     && self.hidden_run.is_none()
                 {
                     // A player's launch: say why before the process exits with
-                    // a failure status (`finish_capture`). The browser page
+                    // a failure status (`finish_run`). The browser page
                     // reports it above.
                     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                     crate::app::system_dialog::report_startup_failure(&err);
@@ -3235,8 +3235,8 @@ impl ApplicationHandler for App {
             #[cfg(target_os = "macos")]
             {
                 let in_match = state.frontend.screen == GameScreen::InGame;
-                crate::app::quit_guard::set_in_match(in_match);
-                if crate::app::quit_guard::take_quit_request() && in_match {
+                state.platform.quit_guard.set_in_match(in_match);
+                if state.platform.quit_guard.take_quit_request() && in_match {
                     Self::escape_press_in_game(state);
                     state.platform.window.request_redraw();
                 }
@@ -3432,6 +3432,7 @@ impl ApplicationHandler for App {
                         &state.strings,
                         &mut state.audio,
                         &state.persistence,
+                        &mut state.exit,
                     )
                 },
                 |state| {

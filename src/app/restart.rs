@@ -1,49 +1,35 @@
 //! Starting the game again once this copy has shut down, for a change that
 //! only a fresh start applies: the active mod or game edition.
 //!
-//! The copy that is leaving first saves its settings, lets go of its files and
-//! closes its log, as on any Exit Game; starting the next copy is the last
-//! thing it does ([`start_again_if_asked`], from `entry::finish`). So the two
-//! never write VERA.INI against each other, and Windows' one-copy gate
-//! (`util::single_instance`) is open again. The updater's restart
-//! (`updater::install`) is its own: it also puts the new version in place.
+//! The screen that asks for it keeps the request with the process's exit
+//! (`ProcessExit::ask_restart`); the event loop's end hands it to
+//! `entry::finish` (`entry::RunEnd`). The copy that is leaving first saves its
+//! settings, lets go of its files and closes its log, as on any Exit Game;
+//! starting the next copy is the last thing it does ([`start_again`], from
+//! `entry::finish`). So the two never write VERA.INI against each other, and
+//! Windows' one-copy gate (`util::single_instance`) is open again. The
+//! updater's restart (`updater::install`) is its own: it also puts the new
+//! version in place.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::atomic::{AtomicU8, Ordering};
 
-#[derive(Clone, Copy)]
-#[repr(u8)]
-enum Restart {
-    Mod = 1,
+/// What the next copy starts with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Restart {
+    /// The Mods page kept a new mod choice.
+    Mod,
+    /// The main menu switched the game edition: use the saved edition
+    /// instead of repeating a launch's `-ra2` override.
     Edition,
 }
 
-/// The request survives until `entry::finish`, after the app state is gone.
-static ASKED: AtomicU8 = AtomicU8::new(0);
-
-/// Start the game again when this copy has shut down. The caller then leaves
-/// the way Exit Game does.
-pub(crate) fn ask() {
-    ASKED.store(Restart::Mod as u8, Ordering::Relaxed);
-}
-
-/// Use the saved edition instead of repeating a launch's `-ra2` override.
-pub(crate) fn ask_for_edition() {
-    ASKED.store(Restart::Edition as u8, Ordering::Relaxed);
-}
-
-/// The last act of a copy that shut down in the ordinary way: start the next
-/// one, when [`ask`] was called. A failure only goes to the log; the choice
+/// The last act of a copy that shut down in the ordinary way and asked for
+/// `restart`: start the next one. A failure only goes to the log; the choice
 /// that asked for the restart is kept, and the next start by hand uses it.
-pub(crate) fn start_again_if_asked() {
+pub(crate) fn start_again(restart: Restart) {
     // Android starts and ends an app by its own rules.
-    let restart = match ASKED.swap(0, Ordering::Relaxed) {
-        x if x == Restart::Mod as u8 => Restart::Mod,
-        x if x == Restart::Edition as u8 => Restart::Edition,
-        _ => return,
-    };
     if cfg!(target_os = "android") {
         return;
     }

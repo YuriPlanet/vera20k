@@ -1290,6 +1290,7 @@ impl App {
                 &state.renderer.performance_overlay,
                 &state.renderer.bit_font,
                 Some(splash),
+                state.match_state.sim_runtime.simulation_thread_cpu(),
             )?;
             if presented {
                 state.platform.frame_pacer.record_presented(
@@ -2234,6 +2235,7 @@ impl App {
                 &state.match_state,
                 &state.persistence,
             ),
+            state.match_state.sim_runtime.simulation_thread_cpu(),
         );
         if state.frontend.screen == GameScreen::InGame
             && let Some(offset_px) = runtime_pass.screen_shake_offset
