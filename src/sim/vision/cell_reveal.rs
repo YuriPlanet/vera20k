@@ -1176,6 +1176,46 @@ impl FogState {
         })
     }
 
+    /// `BuildingClass::IsAllFogged @ 0x00457A10`: every cell of `footprint`
+    /// carries `viewer`'s FogCell stamp. FreezeInFog admits a building only
+    /// then; VERA's translucent fog conceals a live enemy building by it too.
+    pub fn all_cells_object_fogged(
+        &self,
+        viewer: InternedId,
+        footprint: &[(u16, u16)],
+        native_cells: Option<&NativeCellQuery<'_>>,
+    ) -> bool {
+        footprint
+            .iter()
+            .all(|&cell| self.is_cell_object_fogged(viewer, cell, native_cells))
+    }
+
+    /// [`Self::all_cells_object_fogged`] over a building's occupied cells.
+    pub fn building_all_fogged(
+        &self,
+        viewer: InternedId,
+        building: &crate::sim::game_entity::GameEntity,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    ) -> bool {
+        let cells = terrain.map(NativeCellQuery::canonical);
+        self.all_cells_object_fogged(
+            viewer,
+            &crate::sim::occupancy::entity_occupancy_cells(building),
+            cells.as_ref(),
+        )
+    }
+
+    /// Client-crate fixtures: stamp or clean one cell as FogCell/CleanFog do.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_cell_object_fogged_for_test(
+        &mut self,
+        viewer: InternedId,
+        cell: (u16, u16),
+        value: bool,
+    ) {
+        self.set_cell_object_fogged(viewer, cell, None, value);
+    }
+
     pub(crate) fn set_cell_object_fogged(
         &mut self,
         viewer: InternedId,

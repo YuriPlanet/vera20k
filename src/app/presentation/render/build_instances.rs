@@ -811,7 +811,13 @@ pub(super) fn build_world_instances(
             let rules = &rt.resources.rules;
             let fog_of_war = sim.session().game_options().fog_of_war;
             let concealed = |entity: &crate::app::presentation::frame::ObjectRecord| {
-                instances::translucent_fog_conceals(sim, viewer, &entity.position, entity.owner())
+                instances::translucent_fog_conceals(
+                    sim,
+                    viewer,
+                    entity.stable_id(),
+                    &entity.position,
+                    entity.owner(),
+                )
             };
             let members = frame.display_members(sim);
             let trace = match_state
@@ -1309,6 +1315,7 @@ pub(super) fn update_minimap(
     local_owner: Option<&str>,
 ) {
     let full_visibility = match_state.sandbox_full_visibility;
+    let translucent_fog = platform.translucent_fog_enabled();
     let beacon_draws = crate::app::match_runtime::beacons::draws(match_state);
     let presentation = &mut match_state.match_presentation;
     if let (Some(minimap), Some(runtime), Some(frame)) = (
@@ -1349,6 +1356,7 @@ pub(super) fn update_minimap(
                         .as_ref()
                         .map(|art| (art, beacon_draws.as_slice())),
                     presentation.relation_color_generation,
+                    translucent_fog && view.session().game_options().fog_of_war,
                 ),
             )
         });

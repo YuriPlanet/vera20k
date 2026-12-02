@@ -125,6 +125,7 @@ fn prepare_logic_order_updates<'a>(
     projection: RadarProjectionFacts,
     playfield_bounds: Option<PlayfieldBounds>,
     resolved_terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    conceal_unseen: bool,
 ) -> Vec<Option<RadarObjectUpdate>> {
     crate::sim::parallel::map_with(
         logic_order,
@@ -158,6 +159,7 @@ fn prepare_logic_order_updates<'a>(
                 projection,
                 playfield_bounds,
                 cells.as_deref(),
+                conceal_unseen,
             ))
         },
     )
@@ -565,6 +567,7 @@ impl MinimapRenderer {
             &[crate::render::beacon_art::BeaconDraw],
         )>,
         relation_color_generation: u64,
+        conceal_unseen: bool,
     ) -> Option<u64> {
         let retain_pixels = self.native_radar_terrain.is_some()
             && fog.radar_regrowth()
@@ -656,6 +659,7 @@ impl MinimapRenderer {
                     projection,
                     self.playfield_bounds,
                     cells.as_ref(),
+                    conceal_unseen,
                 );
                 if let Some(event) = self.radar_tracker.update_object(update, true) {
                     self.create_enemy_sensed_event(event, sim_tick, rules);
@@ -675,6 +679,7 @@ impl MinimapRenderer {
             projection,
             self.playfield_bounds,
             resolved_terrain,
+            conceal_unseen,
         );
         for (&stable_id, prepared) in logic_order.iter().zip(prepared) {
             let Some(entity) = frame.object(stable_id) else {
@@ -693,6 +698,7 @@ impl MinimapRenderer {
                     projection,
                     self.playfield_bounds,
                     cells.as_ref(),
+                    conceal_unseen,
                 )
             });
             if let Some(event) = self.radar_tracker.update_object(update, false) {

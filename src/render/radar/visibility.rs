@@ -380,6 +380,7 @@ pub(super) fn build_radar_object_update(
     projection: RadarProjectionFacts,
     playfield_bounds: Option<crate::map::playfield::PlayfieldBounds>,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
+    conceal_unseen: bool,
 ) -> RadarObjectUpdate {
     let resolved_terrain = cells.map(crate::map::resolved_terrain::NativeCellQuery::terrain);
     let object = rules
@@ -452,6 +453,41 @@ pub(super) fn build_radar_object_update(
                     alliances.is_allied(interner, local_owner, entity.owner())
                 })
         });
+    // VERA's translucent fog under FogOfWar (`conceal_unseen`) hides what
+    // the tactical view hides: an enemy mobile outside current sight counts
+    // as shrouded, and an enemy building whose whole foundation the fog has
+    // stamped as fogged. Retail shows both: the radar's Fog of War arm asks
+    // the `0x005865E0` stub, which never answers fogged.
+    let conceal = !full_visibility && conceal_unseen && !allied_with_current_player;
+    let unseen = conceal
+        && local_owner.is_some_and(|local_owner| {
+            let position = entity.position();
+            !fog.shows_objects_to(
+                local_owner,
+                position.rx(),
+                position.ry(),
+                true,
+                resolved_terrain,
+            )
+        });
+    let fogged_over = conceal
+        && local_owner.is_some_and(|local_owner| {
+            foundation.is_some_and(|(width, height)| {
+                let position = entity.position();
+                let (width, height) = (width.min(32) as u16, height.min(32) as u16);
+                let footprint: Vec<(u16, u16)> = (0..height)
+                    .flat_map(|dy| {
+                        (0..width).map(move |dx| {
+                            (
+                                position.rx().wrapping_add(dx),
+                                position.ry().wrapping_add(dy),
+                            )
+                        })
+                    })
+                    .collect();
+                fog.all_cells_object_fogged(local_owner, &footprint, cells)
+            })
+        });
     let effective_type_invisible =
         object.is_some_and(|object| object.invisible || object.invisible_in_game);
     let fresh_in_playfield =
@@ -473,8 +509,10 @@ pub(super) fn build_radar_object_update(
             both_corners_shrouded,
             cloak_state,
             building_cloak_stage: entity.building_cloak_stage(),
-            fogged: !full_visibility
-                && local_owner.is_some_and(|local| fog.is_object_fogged(local, entity.stable_id())),
+            fogged: fogged_over
+                || !full_visibility
+                    && local_owner
+                        .is_some_and(|local| fog.is_object_fogged(local, entity.stable_id())),
             has_sensor,
             allied_with_current_player,
         })
@@ -486,7 +524,7 @@ pub(super) fn build_radar_object_update(
             in_limbo: entity.lifecycle().in_limbo(),
             owner_is_human_player,
             fresh_in_playfield,
-            shrouded,
+            shrouded: shrouded || unseen,
             cloak_state,
             has_sensor,
             allied_with_current_player,
@@ -893,6 +931,7 @@ mod tests {
                 visibility_projection(),
                 None,
                 Some(&cells),
+                false,
             )
             .visibility
             .evaluate(false)
@@ -919,6 +958,54 @@ mod tests {
         building.lifecycle.set_in_limbo_for_test(false);
         assert!(!visible(&building, &[(10, 10), (11, 11)]));
         assert!(visible(&building, &[(9, 9)]), "the raised far corner");
+    }
+
+    /// Retail keeps an enemy dot on explored ground out of sight; VERA's
+    /// translucent fog under FogOfWar drops it until sight returns.
+    #[test]
+    fn translucent_fog_drops_enemy_dots_out_of_current_sight() {
+        let local = crate::sim::intern::test_intern("Local");
+        let terrain = flat_terrain(32);
+        let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(&terrain);
+        let mut unit = crate::sim::game_entity::GameEntity::test_default(1, "DOT", "Enemy", 10, 10);
+        unit.lifecycle.set_in_limbo_for_test(false);
+        let record = crate::app::presentation::frame::ObjectRecord::of_test_in(
+            &unit,
+            Some(&terrain),
+            crate::rules::ruleset::RuleSet::empty_for_test(),
+        );
+        let visible = |fog: &FogState, conceal_unseen| {
+            build_radar_object_update(
+                &record,
+                Some(local),
+                fog,
+                &Default::default(),
+                false,
+                &ControlProjection::for_native_view(
+                    &test_radar_session(ScenarioGameMode::Skirmish),
+                    &crate::sim::houses::Houses::default(),
+                ),
+                None,
+                None,
+                visibility_projection(),
+                None,
+                Some(&cells),
+                conceal_unseen,
+            )
+            .visibility
+            .evaluate(false)
+            .visible
+        };
+        let mut explored = FogState::new(32, 32);
+        explored.set_ground_bits_for_test(local, 10, 10, 0x08);
+        assert_eq!(
+            [visible(&explored, false), visible(&explored, true)],
+            [true, false]
+        );
+
+        let mut in_sight = FogState::new(32, 32);
+        in_sight.mark_visible_for_owner(local, 10, 10);
+        assert!(visible(&in_sight, true));
     }
 }
 

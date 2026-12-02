@@ -196,6 +196,7 @@ impl PickSource for PresentedWorld<'_> {
             crate::app::presentation::instances::translucent_fog_conceals(
                 self.sim,
                 viewer,
+                entity.stable_id(),
                 &entity.position,
                 entity.owner(),
             )

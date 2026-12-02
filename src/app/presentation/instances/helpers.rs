@@ -686,23 +686,42 @@ pub(crate) fn translucent_fog_viewer(
 /// `DisplayClass::ProcessClickCoords @ 0x00692300` refuses the pick under
 /// FogOfWar (`0x006924A4..0x006924FA`) only for a fogged Building (`+0x6E7`)
 /// on the clicked cell, and otherwise asks that same stub.
+///
+/// A live building under FogOfWar does not follow current sight: it stays
+/// while its anchor is explored until fog has stamped its whole foundation
+/// (IsAllFogged `0x00457A10`), the moment FreezeInFog swaps in its saved
+/// picture. Following sight hid it from the first unseen frame until that
+/// picture appeared, and on and off at a moving sight edge.
 pub(crate) fn translucent_fog_conceals(
     sim: &crate::sim::world::Simulation,
     viewer: InternedId,
+    id: u64,
     position: &Position,
     owner: InternedId,
 ) -> bool {
     let interner = sim.interner();
-    !object_shown_to_local_owner(
+    let fog_of_war = sim.session().game_options().fog_of_war;
+    let building = sim
+        .entities()
+        .get(id)
+        .filter(|entity| fog_of_war && entity.category() == EntityCategory::Structure);
+    let shown = object_shown_to_local_owner(
         Some(interner.resolve(viewer)),
         Some(viewer),
         sim.fog(),
         sim.house_alliances().as_map(),
         position,
         interner.resolve(owner),
-        sim.session().game_options().fog_of_war,
+        fog_of_war && building.is_none(),
         sim.resolved_terrain(),
-    )
+    );
+    let fogged_over = || {
+        building.is_some_and(|building| {
+            sim.fog()
+                .building_all_fogged(viewer, building, sim.resolved_terrain())
+        })
+    };
+    !shown || fogged_over()
 }
 
 /// Enemy weapon projectiles and their trails are hidden under the same rule.
@@ -1381,6 +1400,56 @@ mod tests {
         assert!(!conceal(&explored, &enemy_entity, "Soviet", true));
     }
 
+    /// Under FogOfWar a live enemy building outlasts current sight until fog
+    /// stamps its foundation, when its saved picture takes over; an enemy unit
+    /// on the same unseen cell is withheld at once.
+    #[test]
+    fn a_fogged_building_stays_until_the_fog_covers_it() {
+        use crate::sim::combat::Health;
+
+        let mut sim = crate::sim::world::Simulation::new();
+        let viewer = sim.intern("Americans");
+        let enemy = sim.intern("Russians");
+        sim.session_mut_for_test()
+            .game_options_mut_for_test()
+            .fog_of_war = true;
+        let object = |id, category| {
+            GameEntity::new_at_frame_zero_for_test(
+                id,
+                3,
+                3,
+                0,
+                0,
+                enemy,
+                Health::new(100),
+                crate::sim::intern::test_intern("NAPOWR"),
+                category,
+                0,
+                0,
+                false,
+            )
+        };
+        let building = sim
+            .entities_mut_for_test()
+            .insert(object(1, EntityCategory::Structure));
+        let unit = sim
+            .entities_mut_for_test()
+            .insert(object(2, EntityCategory::Unit));
+        let mut fog = FogState::new(16, 16);
+        // Seen once, out of current sight now.
+        fog.set_ground_bits_for_test(viewer, 3, 3, 0x08);
+        *sim.fog_mut_for_test() = fog;
+        let position = Position::new(3, 3, 0, None, Default::default(), Default::default());
+        let hidden = |sim: &crate::sim::world::Simulation, id| {
+            translucent_fog_conceals(sim, viewer, id, &position, enemy)
+        };
+        assert_eq!([hidden(&sim, building), hidden(&sim, unit)], [false, true]);
+
+        sim.fog_mut_for_test()
+            .set_cell_object_fogged_for_test(viewer, (3, 3), true);
+        assert!(hidden(&sim, building));
+    }
+
     #[test]
     fn a_scout_sees_only_the_defender_in_sight_on_a_raised_gap_field() {
         use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
@@ -1415,7 +1484,7 @@ mod tests {
         // two shroud cells, only the second of which is lit.
         let hidden = |x, y, level| {
             let position = Position::new(x, y, level, None, Default::default(), Default::default());
-            translucent_fog_conceals(&sim, viewer, &position, enemy)
+            translucent_fog_conceals(&sim, viewer, 0, &position, enemy)
         };
         assert_eq!(
             [hidden(11, 11, 10), hidden(6, 6, 10), hidden(10, 10, 9)],
