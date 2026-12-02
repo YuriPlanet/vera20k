@@ -28,7 +28,6 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
-use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
@@ -42,12 +41,12 @@ use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::time::Instant;
 use vera20k_gui::NodeId;
 
-pub(crate) fn render_multiplayer_setup(
+pub(crate) fn render_multiplayer_setup<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     frontend: &mut FrontendState,
     maps: &mut Maps,
-    movie_player: &MoviePlayer<MovieReturn>,
+    movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,

@@ -15,7 +15,6 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
-use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
@@ -582,11 +581,11 @@ pub(super) struct InGameShellFrame {
 
 /// One compositor for active-game shells: sidebar art, optional generic
 /// controls, individually clipped text and the software cursor, in native order.
-pub(super) fn render_in_game_shell_frame(
+pub(super) fn render_in_game_shell_frame<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     frontend: &FrontendState,
-    movie_player: &MoviePlayer<MovieReturn>,
+    movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &mut MatchState,
     settings: &RetailOptionsProfile,
@@ -664,11 +663,11 @@ pub(super) struct ShellFrameOverlay {
 /// ([`crate::render::bit_font::BitFont::raster`], set by the caller through
 /// `window_ui::shell_raster`) are drawn there after that, with the popups
 /// and the cursor over them (`app::presentation::window_ui`).
-pub(super) fn render_shell_frame(
+pub(super) fn render_shell_frame<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     frontend: &FrontendState,
-    movie_player: &MoviePlayer<MovieReturn>,
+    movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &mut MatchState,
     settings: &RetailOptionsProfile,

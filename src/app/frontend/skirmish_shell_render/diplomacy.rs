@@ -18,7 +18,6 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
-use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::ui::shell::diplomacy::{
@@ -26,12 +25,12 @@ use crate::ui::shell::diplomacy::{
 };
 use crate::ui::shell::paging;
 
-pub(crate) fn render_diplomacy_shell(
+pub(crate) fn render_diplomacy_shell<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     frontend: &FrontendState,
     maps: &Maps,
-    movie_player: &MoviePlayer<MovieReturn>,
+    movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &mut MatchState,
     strings: &Strings,

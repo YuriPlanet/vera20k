@@ -10,7 +10,6 @@ use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
-use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::shell_route::ShellRoute;
 use crate::app::state::PlatformState;
 use crate::util::time::Instant;
@@ -67,9 +66,9 @@ pub(crate) enum FamilyPage {
 
 impl FamilyPage {
     /// Which RA2TS menu page owns the `MainMenu` screen, if any.
-    pub(crate) fn menu_page(
+    pub(crate) fn menu_page<R>(
         frontend: &FrontendState,
-        movie_player: &MoviePlayer<MovieReturn>,
+        movie_player: &MoviePlayer<R>,
         movies: &MoviesPage,
     ) -> Option<Self> {
         if frontend.screen != crate::ui::game_screen::GameScreen::MainMenu {
@@ -538,11 +537,11 @@ fn wol_login_title_key(policy: Option<crate::ui::wol_login::LoginPolicy>) -> &'s
 }
 
 /// Paint whichever RA2TS menu page the route selects.
-pub(crate) fn render_active_menu_page(
+pub(crate) fn render_active_menu_page<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
-    movie_player: &MoviePlayer<MovieReturn>,
+    movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -574,11 +573,11 @@ pub(crate) fn render_active_menu_page(
 
 /// Single Player `0x100` or Movies & Credits `0x101`: the RA2TS movie under
 /// the shared family shell.
-pub(crate) fn render_menu_page(
+pub(crate) fn render_menu_page<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
-    movie_player: &MoviePlayer<MovieReturn>,
+    movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -758,11 +757,11 @@ impl<'a> FamilyFrame<'a> {
 /// strip with the monitor, the button column (owner-draw buttons with their
 /// captions, or the slide's tiles), the page's text, heading and status line,
 /// what it draws over them, and the cursor.
-pub(crate) fn encode_family_page(
+pub(crate) fn encode_family_page<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &FrontendState,
-    movie_player: &MoviePlayer<MovieReturn>,
+    movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &mut MatchState,
     strings: &Strings,

@@ -21,7 +21,6 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
-use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
@@ -285,11 +284,11 @@ fn wide_grounds(
 }
 
 /// Paint dialog `0x94`. Returns `false` when its art is missing.
-pub(crate) fn render_campaign_page(
+pub(crate) fn render_campaign_page<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
-    movie_player: &MoviePlayer<MovieReturn>,
+    movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -462,11 +461,11 @@ pub(crate) fn render_campaign_page(
 
 /// Launcher mission catalogs use the same list, trackbar, buttons and panel
 /// art as the other family pages. The chapter and group follow the selected row.
-fn render_catalog(
+fn render_catalog<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
-    movie_player: &MoviePlayer<MovieReturn>,
+    movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &mut MatchState,
     strings: &Strings,

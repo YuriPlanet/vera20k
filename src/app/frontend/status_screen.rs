@@ -28,7 +28,6 @@ use crate::app::input::state::MatchInputState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
-use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::startup::Startup;
 use crate::app::strings::Strings;
 use crate::app::{App, AppState, BUILD_STAMP};
@@ -182,11 +181,11 @@ impl Buttons {
 
     /// The card that takes input now: render draws the same card from the
     /// same decision (`input::precedence`).
-    fn for_state(
+    fn for_state<R>(
         platform: &crate::app::PlatformState,
         renderer: &RendererState,
         frontend: &FrontendState,
-        movie_player: &MoviePlayer<MovieReturn>,
+        movie_player: &MoviePlayer<R>,
         movies: &MoviesPage,
         match_state: &crate::app::match_runtime::state::MatchState,
         process_assets: &ProcessAssets,
@@ -508,11 +507,11 @@ pub(crate) enum CardEvent {
     Pressed(Vec<Action>),
 }
 
-pub(crate) fn handle_event(
+pub(crate) fn handle_event<R>(
     platform: &crate::app::PlatformState,
     renderer: &RendererState,
     frontend: &FrontendState,
-    movie_player: &MoviePlayer<MovieReturn>,
+    movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &ProcessAssets,

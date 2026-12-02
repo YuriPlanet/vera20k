@@ -34,7 +34,6 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
-use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::shell_wol::WolPage;
 use crate::app::shell_wol::WolVisit;
 use crate::app::state::PlatformState;
@@ -349,12 +348,12 @@ fn painted(
 }
 
 /// Paint the visit's page. Returns `false` when the shell chrome is missing.
-pub(crate) fn render_wol_page(
+pub(crate) fn render_wol_page<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
     maps: &Maps,
-    movie_player: &MoviePlayer<MovieReturn>,
+    movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,

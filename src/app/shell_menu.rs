@@ -29,7 +29,6 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
-use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::strings::Strings;
 use crate::ui::main_menu_dialogs::{OptionsDialogState, shell_menu};
 use crate::ui::shell::controller::gui_input;
@@ -39,12 +38,12 @@ impl App {
     /// An Esc press on `screen`. True when the key was used: the page's
     /// widgets took it (an open drop-down closes, without a cue), or it
     /// opened the menu.
-    pub(super) fn shell_menu_key(
+    pub(super) fn shell_menu_key<R>(
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         maps: &Maps,
-        movie_player: &MoviePlayer<MovieReturn>,
+        movie_player: &MoviePlayer<R>,
         movies: &MoviesPage,
         match_state: &MatchState,
         process_assets: &ProcessAssets,

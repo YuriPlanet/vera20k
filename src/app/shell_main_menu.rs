@@ -19,7 +19,6 @@ use crate::app::persistence::SaveRepository;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::shell_route::ShellRoute;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
@@ -2111,9 +2110,9 @@ impl App {
         }
     }
 
-    pub(super) fn maintain_main_menu_intro(
+    pub(super) fn maintain_main_menu_intro<R>(
         frontend: &FrontendState,
-        movie_player: &MoviePlayer<MovieReturn>,
+        movie_player: &MoviePlayer<R>,
         movies: &MoviesPage,
         process_assets: &ProcessAssets,
         audio: &mut AppAudioRuntime,

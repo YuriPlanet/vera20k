@@ -17,7 +17,6 @@ use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::scenario_catalog::ScenarioCatalog;
 use crate::app::shell_main_menu::ClientStep;
-use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::shell_route::ShellRoute;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
@@ -196,12 +195,12 @@ impl App {
 
     /// Apply committed input-method text to Choose Map's search line, as
     /// the ordinary key path does; its control characters are dropped.
-    pub(super) fn choose_map_search_text(
+    pub(super) fn choose_map_search_text<R>(
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         maps: &Maps,
-        movie_player: &MoviePlayer<MovieReturn>,
+        movie_player: &MoviePlayer<R>,
         movies: &MoviesPage,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,
@@ -228,12 +227,12 @@ impl App {
     /// Typed text or Backspace for the search line of a Choose Map that
     /// takes keys (see [`Self::choose_map_search_ime_rect`]), through its
     /// edit; false when none does.
-    fn choose_map_search_input(
+    fn choose_map_search_input<R>(
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         maps: &Maps,
-        movie_player: &MoviePlayer<MovieReturn>,
+        movie_player: &MoviePlayer<R>,
         movies: &MoviesPage,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,
@@ -1193,11 +1192,11 @@ impl App {
 
     /// Arrow repeat on VERA's scrollbar beside the Skirmish computer rows;
     /// returns the next wake deadline.
-    pub(super) fn poll_skirmish_opponent_scroll(
+    pub(super) fn poll_skirmish_opponent_scroll<R>(
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
-        movie_player: &MoviePlayer<MovieReturn>,
+        movie_player: &MoviePlayer<R>,
         movies: &MoviesPage,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,
@@ -1572,12 +1571,12 @@ impl App {
     /// VERA: a printable key or Backspace while Choose Map shows edits its
     /// search line. False for other keys, and while a box or the random-map
     /// run is over the chooser.
-    pub(super) fn choose_map_search_key(
+    pub(super) fn choose_map_search_key<R>(
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         maps: &Maps,
-        movie_player: &MoviePlayer<MovieReturn>,
+        movie_player: &MoviePlayer<R>,
         movies: &MoviesPage,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,

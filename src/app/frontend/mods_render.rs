@@ -22,7 +22,6 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
-use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::render::hud_paint::Material;
@@ -125,11 +124,11 @@ fn mods_status_key(shell_controller: &DialogController) -> Option<&'static str> 
 }
 
 /// Paint the Mods page. Returns `false` when the shell chrome is missing.
-pub(crate) fn render_mods_page(
+pub(crate) fn render_mods_page<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
-    movie_player: &MoviePlayer<MovieReturn>,
+    movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,

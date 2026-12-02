@@ -19,7 +19,6 @@ use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::renderer_state::RendererState;
-use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::state::PlatformState;
 use crate::audio::sfx::SfxPlayer;
 use crate::util::time::{Duration, Instant};
@@ -293,10 +292,10 @@ pub(crate) enum ShellExitStart {
 /// Begin the teardown slide of dialog `kind`, which produced `then`. Only the
 /// steadily shown dialog slides out: one still sliding in, or one that is not
 /// the showing dialog, returns its result at once.
-pub(crate) fn begin_shell_exit(
+pub(crate) fn begin_shell_exit<R>(
     renderer: &RendererState,
     frontend: &mut FrontendState,
-    movie_player: &MoviePlayer<MovieReturn>,
+    movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &MatchState,
     kind: ShellSlideKind,
@@ -340,10 +339,10 @@ impl ShellExit {
 /// has been shown. A dialog that stopped showing while it slid out (another
 /// route replaced it, such as a game loaded from an overlay panel) takes its
 /// result with it.
-pub(crate) fn advance_shell_exit(
+pub(crate) fn advance_shell_exit<R>(
     platform: &PlatformState,
     frontend: &mut FrontendState,
-    movie_player: &MoviePlayer<MovieReturn>,
+    movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &MatchState,
     sfx_player: &mut Option<SfxPlayer>,
@@ -422,11 +421,11 @@ pub(crate) fn invalidate_main_menu_dialog_instance(frontend: &mut FrontendState)
 /// advances one 30 ms tick when due; once every tick has been shown the
 /// dialog's SHOW completion runs, so this frame already paints the steady
 /// dialog. Returns the dialog whose slide-in completed.
-pub(crate) fn drive_shell_entry(
+pub(crate) fn drive_shell_entry<R>(
     renderer: &RendererState,
     frontend: &mut FrontendState,
     maps: &Maps,
-    movie_player: &MoviePlayer<MovieReturn>,
+    movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &MatchState,
     saved_games: &SavedGamesPage,
@@ -656,9 +655,9 @@ pub(crate) fn external_menu_wait(frontend: &FrontendState) -> Option<ExternalMen
 /// Utility-card / skirmish-setup paths are not native shell dialogs and do not
 /// slide. Returns the score dialog on the result screen and `None` off the
 /// shell screens.
-pub(crate) fn current_shell_slide_target(
+pub(crate) fn current_shell_slide_target<R>(
     frontend: &FrontendState,
-    movie_player: &MoviePlayer<MovieReturn>,
+    movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &MatchState,
 ) -> Option<ShellSlideKind> {

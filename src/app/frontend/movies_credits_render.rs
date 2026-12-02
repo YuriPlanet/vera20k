@@ -20,7 +20,6 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
-use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::render::movie_backdrop::WidePage;
@@ -73,11 +72,11 @@ fn movie_list_status_key(shell_controller: &DialogController) -> Option<&'static
 }
 
 /// Paint dialog `0x129`. Returns `false` when the shell chrome is missing.
-pub(crate) fn render_movie_list(
+pub(crate) fn render_movie_list<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
-    movie_player: &MoviePlayer<MovieReturn>,
+    movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -221,9 +220,9 @@ pub(crate) fn render_fullscreen_black(
 }
 
 /// Paint the active full-screen movie on black, without a cursor.
-pub(crate) fn render_fullscreen_movie(
+pub(crate) fn render_fullscreen_movie<R>(
     renderer: &RendererState,
-    movie_player: &MoviePlayer<MovieReturn>,
+    movie_player: &MoviePlayer<R>,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<()> {
