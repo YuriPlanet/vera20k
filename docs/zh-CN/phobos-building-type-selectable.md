@@ -1,36 +1,36 @@
 ---
 layout: default
-title: "为建筑物选择可选的Phobos类型"
+title: "可选的 Phobos 建筑类型选择"
 lang: zh-CN
 ---
 
-# 为建筑物选择可选的Phobos类型
+# 可选的 Phobos 建筑类型选择
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-使用 `--features phobos` 构建，让类型选择原版 ID 匹配拒绝的建筑物，在游戏中读取Ares方式 ([Ares](ares.md))，作为 `ares.mix` 发货的选定 mod。
+用 `--features phobos` 构建后，类型选择就能选中原版 ID 匹配所拒绝的建筑；前提是游戏按 Ares 方式运行（[Ares](ares.md)），也就是选中了附带 `ares.mix` 的 mod。
 
 ```ini
 [General]                       ; rulesmd.ini
-BuildingTypeSelectable=false    ; boolean, default no
+BuildingTypeSelectable=false    ; 布尔值，默认 no
 ```
 
-打开开关后，在选定建筑物的情况下，第二次按 T（或侧边栏的“类型选择”按钮）将选择本地玩家拥有的该类型的每个建筑物，首先在屏幕上显示，当屏幕上没有更多建筑物时，在地图上进行选择。
+开关打开后，选中一座建筑再按第二次 T（或点侧边栏的“类型选择”按钮），就会选中本地玩家拥有的该类型的所有建筑：先选屏幕内的，屏幕内选完再扩到全图。
 
-## 本机站点
+## 原生实现
 
-当 CanBeSelectedNow 虚拟 (vt+0x13C) 回答 true 时，或者对于建筑物，当其类型具有 `UndeploysInto=` (`0x00732C61..0x00732C83`) 时，类型选择的 ID 匹配 (`0x00732C30`) 接纳列出类型的对象。建筑物的 CanBeSelectedNow (`0x00459C00`) 首先询问 `0x00465D40`，仅对于具有 `UndeploysInto=`（Phobos 将其命名为 `Is1x1AndUndeployable`）的 1x1 类型，其答案为 true，然后 TechnoClass 在 `0x006FC030` 处进行检查。两只分支都需要`UndeploysInto=`，因此未经修改的游戏类型仅选择取消部署的建筑物，例如建造场； `GAPOWR` 绝不是种子。
+类型选择的 ID 匹配（`0x00732C30`）接纳列出类型的对象，条件是它的 CanBeSelectedNow 虚函数（vt+0x13C）回答 true；对建筑而言，还包括其类型带 `UndeploysInto=` 的情况（`0x00732C61..0x00732C83`）。建筑的 CanBeSelectedNow（`0x00459C00`）先问 `0x00465D40`，后者只对带 `UndeploysInto=` 的 1x1 类型回答 true（Phobos 把它命名为 `Is1x1AndUndeployable`），随后再做 `0x006FC030` 处的 TechnoClass 检查。两条分支都要求 `UndeploysInto=`，所以未改动的游戏只能类型选中可展开的建筑，比如建造场；`GAPOWR` 永远不会成为选择起点。
 
-Phobos 在 `0x00465D40` 处的 `BuildingClass_Is1x1AndUndeployable_BuildingMassSelectable` 钩子使其在 ID 匹配运行且设置了 `[General] BuildingTypeSelectable` 时回答 true，因此 CanBeSelectedNow 承认通过其 TechnoClass 检查的每个建筑物。当 Ares 未加载时 (`AresHelper::CanUseAres`)，钩子会立即返回，因为两者都修补同一区域，因此 VERA 仅在 `phobos` 构建中读取开关，并且游戏以 Ares 方式读取，其中将加载 Ares.dll。
+Phobos 在 `0x00465D40` 的 `BuildingClass_Is1x1AndUndeployable_BuildingMassSelectable` 钩子，让它在 ID 匹配运行且 `[General] BuildingTypeSelectable` 已设置时回答 true，于是 CanBeSelectedNow 会接纳每个通过 TechnoClass 检查的建筑。Ares 未加载时（`AresHelper::CanUseAres`），该钩子立即返回，因为两者修补的是同一段区域；所以 VERA 只在 `phobos` 构建、且游戏按 Ares 方式运行（会加载 Ares.dll）时才读取这个开关。
 
-原版的工作方法 - 按住第二个T键并单击建筑物 - 永远不会运行ID匹配，这就是为什么它已经到达建筑物；点击和侧边栏按钮都运行`UICommands_TypeSelect`，这是钩子补丁的路径。
+原版里那个可用的做法——按住第二次 T 再点击建筑——根本不走 ID 匹配，这也是它本来就能选中建筑的原因；而轻点和侧边栏按钮都会执行 `UICommands_TypeSelect`，那才是钩子修补的路径。
 
-## VERA20K 拥有它的地方
+## VERA20K 的归属
 
-- `rules/ruleset.rs` - `GeneralRules::building_type_selectable` 和`RuleSet::structure_type_selectable`，准入谓词：原版`UndeploysInto=` 测试，或每个打开开关的建筑物。
-- `app/input/entity_pick.rs` - `type_select_candidates` 向谓词请求结构，而不是硬编码的`UndeploysInto` 测试。点击的调用者（T 键和侧边栏的 TypeSelect 按钮）和地图范围的阶段都经过它。
+- `rules/ruleset.rs` —— `GeneralRules::building_type_selectable` 与 `RuleSet::structure_type_selectable`，即准入判断：原版的 `UndeploysInto=` 测试，或开关打开时的所有建筑。
+- `app/input/entity_pick.rs` —— `type_select_candidates` 对建筑改为询问该判断，而不是硬编码的 `UndeploysInto` 测试。轻点的两个调用方（T 键与侧边栏的 TypeSelect 按钮）以及全图阶段都经过它。
 
 ## 残留
 
-- 打开开关后，本机 CanBeSelectedNow 仍将其 TechnoClass 检查 (`0x006FC030`) 应用于每个建筑物； VERA 认可该类型的所有建筑。触发因素：建筑物在开关打开时拒绝检查；作用：加入类型选择；罕见，仅供演示。
-- 按住 T 键的单击和按住 T 键的带拖动根本不需要询问谓词即可到达建筑物，并且此键不会改变这一点。他们的入场是普通类型的组，所以开关只显示在水龙头和侧边栏按钮上。
+- 开关打开后，原生 CanBeSelectedNow 仍会对每座建筑施加它的 TechnoClass 检查（`0x006FC030`）；VERA 则接纳该类型的所有建筑。触发条件：开关打开时，某座建筑被那些检查拒绝；影响：它仍会加入类型选择；罕见，且只涉及表现层。
+- 按住 T 点击、以及按住 T 框选拖拽，完全不会询问该判断就能选到建筑，本键也不改变这一点。它们按普通类型分组准入，所以这个开关只影响轻点与侧边栏按钮。
