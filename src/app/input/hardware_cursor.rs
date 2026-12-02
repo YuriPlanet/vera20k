@@ -317,7 +317,7 @@ fn apply(platform: &mut PlatformState, next: Shown) {
         platform.reassert_cursor_confinement();
     }
     #[cfg(target_os = "macos")]
-    super::mac_pointer::set_arrow_hidden(next == Shown::Hidden);
+    platform.pointer.set_arrow_hidden(next == Shown::Hidden);
 }
 
 #[cfg(all(test, tests_app_input_d_z))]

@@ -388,6 +388,7 @@ impl App {
             &state.strings,
             &mut state.audio,
             &mut state.persistence,
+            &state.startup,
         );
         if state
             .frontend

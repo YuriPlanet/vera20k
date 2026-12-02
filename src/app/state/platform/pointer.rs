@@ -35,6 +35,11 @@ pub(crate) struct OsPointer {
     /// frame. `input::hardware_cursor` issues it and re-asserts the clip after
     /// each transition.
     os_cursor_visible: Option<bool>,
+    /// Whether the game holds one app-wide `NSCursor` hide. AppKit counts
+    /// hides for the whole app, so the one pointer pairs each hide with
+    /// exactly one unhide (`set_arrow_hidden`).
+    #[cfg(target_os = "macos")]
+    arrow_hidden: bool,
 }
 
 impl Default for OsPointer {
@@ -44,6 +49,8 @@ impl Default for OsPointer {
             held: false,
             in_client: true,
             os_cursor_visible: None,
+            #[cfg(target_os = "macos")]
+            arrow_hidden: false,
         }
     }
 }
@@ -86,6 +93,12 @@ impl OsPointer {
     /// border or off the window.
     pub(crate) fn leave_client(&mut self) {
         self.in_client = false;
+    }
+
+    /// Hide or show the system arrow for the whole app (macOS).
+    #[cfg(target_os = "macos")]
+    pub(crate) fn set_arrow_hidden(&mut self, hidden: bool) {
+        crate::app::input::mac_pointer::set_arrow_hidden(&mut self.arrow_hidden, hidden);
     }
 }
 
@@ -333,7 +346,7 @@ impl PlatformState {
         self.pointer.os_cursor_visible = Some(visible);
         self.window.set_cursor_visible(visible);
         #[cfg(target_os = "macos")]
-        crate::app::input::mac_pointer::set_arrow_hidden(!visible);
+        self.pointer.set_arrow_hidden(!visible);
     }
 
     /// Re-read whether the pointer is over the client area when the window

@@ -1330,6 +1330,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
+        random: &crate::app::process_random::ProcessRandom,
         options: &crate::map::rmg::RmgOptions,
         accept_on_finish: bool,
     ) -> bool {
@@ -1431,7 +1432,7 @@ impl App {
                 urban: options.urban_areas.then(|| {
                     (
                         urban_catalog,
-                        crate::app::state::process_main_draws(&frontend.frontend_main_rng),
+                        crate::app::state::process_main_draws(random.main()),
                     )
                 }),
             }
@@ -1478,6 +1479,7 @@ impl App {
         frontend: &mut FrontendState,
         sim_runtime: &mut crate::app::match_runtime::sim_host::SimHost,
         process_assets: &mut ProcessAssets,
+        random: &crate::app::process_random::ProcessRandom,
     ) -> (bool, Option<ClientStep>) {
         if frontend.random_map_generation.is_some()
             && frontend
@@ -1510,7 +1512,7 @@ impl App {
                 let preview = snapshot.and_then(|snapshot| {
                     let job = frontend.random_map_generation.take()?;
                     let preview = Self::rasterise_map(
-                        &frontend.frontend_main_rng,
+                        random.main(),
                         process_assets,
                         &job,
                         &snapshot.map_file,
@@ -1537,7 +1539,7 @@ impl App {
         // Persistence belongs to common teardown, not generation completion.
         let map = run.map();
         let preview = Self::rasterise_map(
-            &frontend.frontend_main_rng,
+            random.main(),
             process_assets,
             &job,
             &map.map_file,
@@ -1676,13 +1678,13 @@ impl App {
     /// Mid-generation snapshots go through here too, so an in-progress preview
     /// is coloured by exactly the path that colours the finished one.
     fn rasterise_map(
-        frontend_main_rng: &MainRng,
+        process_main: &MainRng,
         process_assets: &mut ProcessAssets,
         job: &RandomMapGenerationJob,
         map_file: &crate::map::map_file::MapFile,
         start_waypoints: &[(u8, u16, u16)],
     ) -> Option<crate::map::rmg::preview::PreviewImage> {
-        let mut main = crate::app::state::process_main_draws(frontend_main_rng);
+        let mut main = crate::app::state::process_main_draws(process_main);
         let (manager, _, selector_cache) = process_assets.manager_and_rules_with_tile_cache();
         rasterise_random_map(
             map_file,
@@ -1903,6 +1905,7 @@ impl App {
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
         strings: &Strings,
+        random: &crate::app::process_random::ProcessRandom,
         sounds: &mut UiSounds,
     ) -> Vec<ClientStep> {
         use crate::ui::skirmish_shell::RandomMapSetupControl as Control;
@@ -1955,7 +1958,7 @@ impl App {
         let mut open_browser: Option<SavedSeedMode> = None;
         let mut export_requested = false;
         let mut main = crate::ui::skirmish_shell::MainRngRanged(
-            crate::app::state::process_main_draws(&frontend.frontend_main_rng),
+            crate::app::state::process_main_draws(random.main()),
         );
         match released {
             Control::Randomize0x621 => {
@@ -2128,6 +2131,7 @@ impl App {
                     frontend,
                     match_state,
                     process_assets,
+                    random,
                     &options,
                     accept_requested,
                 )

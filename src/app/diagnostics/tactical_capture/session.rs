@@ -225,6 +225,7 @@ impl TacticalCaptureSession {
                         &mut state.frontend,
                         &mut state.match_state,
                         &mut state.process_assets,
+                        &state.random,
                         &options,
                         false
                     ),
@@ -349,10 +350,11 @@ impl TacticalCaptureSession {
             &mut state.process_assets,
             &launch,
         );
-        let correlation = crate::app::match_bootstrap::allocate_match_correlation(
-            &mut state.frontend.next_match_correlation,
-        )
-        .context("allocate tactical match correlation")?;
+        let correlation = state
+            .match_state
+            .session
+            .next_match_correlation()
+            .context("allocate tactical match correlation")?;
         let mut clock = ControlledSeedClock(self.request.seed());
         let startup =
             crate::app::match_bootstrap::prepare_match_startup(correlation, accepted, &mut clock);
@@ -415,6 +417,7 @@ impl TacticalCaptureSession {
                 &mut state.frontend,
                 &mut state.match_state.sim_runtime,
                 &mut state.process_assets,
+                &state.random,
             );
             if let Some(step) = step {
                 crate::app::App::apply_step(state, step);

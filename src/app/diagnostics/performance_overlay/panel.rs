@@ -143,12 +143,15 @@ impl PanelStats {
             .is_none_or(|start| now.duration_since(start) >= WINDOW)
     }
 
+    /// `simulation_cpu` is the simulation thread's CPU time as its host last
+    /// heard it (`SimHost::simulation_thread_cpu`).
     pub(super) fn close_window(
         &mut self,
         now: Instant,
         frame_ms: f32,
         tps: Option<f32>,
         sample: Option<MatchSample>,
+        simulation_cpu: Duration,
         gpu_ms: Option<f32>,
     ) {
         let wall = self
@@ -171,7 +174,7 @@ impl PanelStats {
             areas: wall.map_or_else(Vec::new, |wall| most_cpu(wall, sim_spans.as_ref(), &render)),
             core_loads: self.cores.sample(),
             allowed_cores: core_load::allowed_cores(),
-            threads: self.threads.sample(now),
+            threads: self.threads.sample(now, simulation_cpu),
             loop_rates: wall
                 .zip(loop_counts)
                 .and_then(|(wall, counts)| loop_rates(wall, counts)),

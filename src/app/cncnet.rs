@@ -960,7 +960,7 @@ impl App {
     /// The host report is delivered by poll_browser_exit after they settle.
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     pub(super) fn finish_browser_external_launch(state: &mut AppState, failure: Option<&str>) {
-        if state.frontend.browser_exit_pending {
+        if state.exit.browser_exit_pending() {
             return;
         }
         if let Some(error) = failure {
@@ -984,7 +984,7 @@ impl App {
         }
         state.frontend.network_setup_protocol = None;
         Self::destroy_current_shell_dialog(&mut state.frontend);
-        state.frontend.browser_exit_pending = true;
+        state.exit.begin_browser_exit();
     }
 
     /// docs/spawn.md "Scripted leave and resign": run the external
@@ -1113,6 +1113,7 @@ impl App {
                     &state.strings,
                     &mut state.audio,
                     &mut state.persistence,
+                    &state.startup,
                     crate::ui::pause_menu::InGameMenuState::AbortConfirm,
                 );
                 let secondary = state.match_state.match_presentation.abort_secondary;
@@ -1131,6 +1132,7 @@ impl App {
                             &state.strings,
                             &mut state.audio,
                             &mut state.persistence,
+                            &state.startup,
                             AbortButton::Leave,
                         );
                     }
@@ -1146,6 +1148,7 @@ impl App {
                             &state.strings,
                             &mut state.audio,
                             &mut state.persistence,
+                            &state.startup,
                             AbortButton::Secondary,
                         );
                     }
@@ -1162,6 +1165,7 @@ impl App {
                             &state.strings,
                             &mut state.audio,
                             &mut state.persistence,
+                            &state.startup,
                             crate::ui::pause_menu::InGameMenuState::Closed,
                         );
                     }

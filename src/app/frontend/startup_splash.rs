@@ -206,6 +206,8 @@ impl StartupSplashPresentation {
 /// Draw and present the splash, or with `None` the black frame the startup
 /// logo starts from. Returns whether it reached the screen: a surface with no
 /// frame to give this time leaves the hold unarmed for the next redraw.
+/// `simulation_cpu` is for the performance panel
+/// (`PerformanceOverlay::encode`).
 pub(crate) fn render_and_present(
     gpu: &GpuContext,
     batch: &BatchRenderer,
@@ -214,6 +216,7 @@ pub(crate) fn render_and_present(
     performance_overlay: &crate::app::diagnostics::performance_overlay::PerformanceOverlay,
     font: &BitFont,
     splash: Option<&StartupSplashPresentation>,
+    simulation_cpu: Duration,
 ) -> Result<bool> {
     let Some(output) = gpu
         .acquire_frame()
@@ -260,7 +263,15 @@ pub(crate) fn render_and_present(
         draws.as_ref().map_or(&[], |d| d),
     );
     presenter.encode_present(&mut encoder, &output.texture);
-    performance_overlay.encode(gpu, batch, &mut encoder, &output.texture, font, None);
+    performance_overlay.encode(
+        gpu,
+        batch,
+        &mut encoder,
+        &output.texture,
+        font,
+        None,
+        simulation_cpu,
+    );
     // The splash presents outside the frame loop, so it uses the shared
     // frame-output filter too.
     gpu.encode_color_vision(&mut encoder, &output.texture);

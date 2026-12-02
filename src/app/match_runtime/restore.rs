@@ -67,7 +67,7 @@ pub(crate) fn commit_prepared_load(
     );
     let committed = prepared.commit_into(
         &mut state.process_assets,
-        &state.frontend.frontend_main_rng,
+        state.random.main(),
         &mut state.match_state.sim_runtime,
     );
     crate::app::audio_runtime::bind_match_eva_context(

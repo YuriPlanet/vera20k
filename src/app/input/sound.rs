@@ -57,6 +57,7 @@ pub(crate) fn open(
     strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
+    startup: &crate::app::startup::Startup,
 ) {
     if !audio.launcher_audio_available() {
         return;
@@ -73,6 +74,7 @@ pub(crate) fn open(
         strings,
         audio,
         persistence,
+        startup,
         InGameMenuState::Sound,
     );
     let positions = volume_positions(&persistence.options_profile);
@@ -154,6 +156,7 @@ fn back(
     strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
+    startup: &crate::app::startup::Startup,
 ) {
     let Some(dialog) = match_state.match_presentation.sound_dialog.take() else {
         return;
@@ -171,6 +174,7 @@ fn back(
         strings,
         audio,
         persistence,
+        startup,
         InGameMenuState::Menu,
     );
 }
@@ -183,6 +187,7 @@ fn activate(
     strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
+    startup: &crate::app::startup::Startup,
     id: SoundButton,
 ) {
     let now = crate::app::match_runtime::frame_pacer::wall_clock_ms();
@@ -196,6 +201,7 @@ fn activate(
             strings,
             audio,
             persistence,
+            startup,
         ),
         SoundButton::Play => {
             persistence.options_profile.in_game_music = true;
@@ -314,6 +320,7 @@ pub(super) fn pointer(
     strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
+    startup: &crate::app::startup::Startup,
     down: Option<bool>,
 ) {
     let Some(layout) = super::dialog_page::layout(
@@ -381,6 +388,7 @@ pub(super) fn pointer(
                 strings,
                 audio,
                 persistence,
+                startup,
                 button,
             ),
             Some(SoundControl::Shuffle) => {

@@ -22,7 +22,7 @@ impl App {
         state: &mut AppState,
         event_loop: &ActiveEventLoop,
     ) -> bool {
-        if state.frontend.graphics_lost.is_some() {
+        if state.device_loss.is_lost() {
             return false;
         }
         let Some(error) = state.renderer.gpu.device_lost().map(str::to_owned) else {
@@ -42,7 +42,7 @@ impl App {
         // Lost before startup finished: the next start draws through the
         // other Windows API, and the box says so.
         let retry = crate::app::persistence::startup_backend::record_loss();
-        state.frontend.graphics_lost = Some(GraphicsLost {
+        state.device_loss.record(GraphicsLost {
             error,
             saved,
             retry,

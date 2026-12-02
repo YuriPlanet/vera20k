@@ -7,14 +7,11 @@
 
 use crate::util::time::Instant;
 
-use super::startup_splash;
 use crate::app::shell_random_map::{RandomMapGenerationJob, RandomMapGenerationRetention};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::ui::game_screen::GameScreen;
 
 pub(crate) struct FrontendState {
-    /// Immutable process flag from Parse_Command_Line52F94B (0xA8EDDC).
-    pub(crate) campaign_speed_control: bool,
     /// External offline launch: returning from the session closes the process for its client.
     pub(crate) external_launch: bool,
     pub(crate) external_launch_error: Option<String>,
@@ -32,16 +29,6 @@ pub(crate) struct FrontendState {
     pub(crate) match_result_at: Option<Instant>,
     /// Frames, duration and opponent departure for the launch report.
     pub(crate) external_progress: crate::app::cncnet::ExternalLaunchProgress,
-    /// The game is closing and waits until this for its network goodbyes
-    /// (`App::poll_network_goodbye`).
-    pub(crate) network_goodbye_deadline: Option<crate::util::time::Instant>,
-    /// A lost graphics device closed the game; the player hears it as the
-    /// game exits (`App::close_after_graphics_loss`).
-    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-    pub(crate) graphics_lost: Option<crate::app::system_dialog::GraphicsLost>,
-    /// Browser launch is closing its network owners before engine exit.
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    pub(crate) browser_exit_pending: bool,
     /// The Skirmish setup dialog's state.
     pub(crate) skirmish_shell_state: crate::ui::skirmish_shell::SkirmishShellState,
     /// Choose Map's last clicked game-type row `[0x008316FC]`: starts at -1,
@@ -75,11 +62,6 @@ pub(crate) struct FrontendState {
     pub(crate) main_menu_movie_clock: super::main_menu_shell_render::MenuMovieClock,
     /// Terminal menu failure; retained for the error screen and input gate.
     pub(crate) main_menu_shell_error: Option<String>,
-    /// The config and settings files the error screen names (`initialize`).
-    pub(crate) startup_files: crate::app::initialize::StartupFiles,
-    /// Set by each status-screen draw and taken by the frame's cursor owner:
-    /// the card has no retail art, so the window's own cursor shows over it.
-    pub(crate) status_screen_drawn: bool,
     /// `[VERA] WideMainMenu=` as this frame and the input up to the next one
     /// have it, which the pages that take no profile paint and hit-test
     /// with (Campaign, Load Saved Game, Keyboard, Mods, the LAN lobby).
@@ -127,11 +109,6 @@ pub(crate) struct FrontendState {
     /// → exit). Some only between Exit-confirm OK and window close; freezes shell
     /// input while it runs.
     pub(crate) quit_cascade: Option<crate::app::frontend::quit_cascade::QuitCascade>,
-    /// Retail process-start splash, held until its post-present deadline.
-    pub(crate) startup_splash: Option<startup_splash::StartupSplashPresentation>,
-    /// WinMain's `[Intro] Play=` bit (`[0xA8E960] & 4`), consumed at launch:
-    /// the first-run intro starts once the splash hold ends (`0x0052CA65`).
-    pub(crate) startup_intro_pending: bool,
     /// The two-button shell message box `0x120` over the empty backdrop:
     /// main-menu Exit Game (the app only exits on its OK, never on the first
     /// Exit click) or campaign defeat's retry prompt.
@@ -150,12 +127,6 @@ pub(crate) struct FrontendState {
     pub(crate) movie_list_selection: i32,
     /// Full-screen Play_Movie session (Sneak Peeks or a movie-list entry).
     pub(crate) fullscreen_movie: Option<crate::app::frontend::fullscreen_movie::FullscreenMovie>,
-    /// The "import game files" dialog on the startup-failure card: what step it
-    /// is on, and therefore which buttons the card shows.
-    pub(crate) asset_import: crate::ui::asset_import::AssetImport,
-    /// The utility card's buttons as gui nodes: hover, press and the
-    /// Enter/Escape keys run there (`status_screen::CardUi`).
-    pub(crate) status_card: crate::app::frontend::status_screen::CardUi,
     /// Show_Credits session.
     pub(crate) credits_roll: Option<crate::app::frontend::credits_roll::CreditsRollSession>,
     /// Campaign selection `0x94` instance while its route shows.
@@ -235,9 +206,6 @@ pub(crate) struct FrontendState {
     pub(crate) score_art: Option<crate::render::main_menu_shell_chrome::ScoreArt>,
     /// Campaign `0x103` side background, released when its page closes.
     pub(crate) campaign_score_art: Option<crate::render::main_menu_shell_chrome::CampaignScoreArt>,
-    /// Number of matches finished this session — the score screen's `Game: n`.
-    /// gamemd increments the same counter as it tears the scenario down.
-    pub(crate) finished_game_count: u32,
     /// Which shell surface owns the MainMenu screen.
     pub(crate) shell_route: crate::app::shell_route::ShellRoute,
     /// Which screen is currently active (MainMenu, Loading, InGame).
@@ -248,20 +216,6 @@ pub(crate) struct FrontendState {
     /// MPModes rows used by the native Choose Map modal.
     pub(crate) skirmish_modes: Vec<crate::skirmish_modes::SkirmishGameMode>,
     pub(crate) loading_session: Option<crate::app::loading::pump::LoadingSession>,
-    /// Retained process Main cell. A successful fresh install moves its
-    /// loading-advanced cursor here and binds the simulation to the same cell.
-    /// Audio, Theme and RMG continue that cursor behind the shell; the setup
-    /// seed before the first scenario comes from shell Scenario.
-    pub(crate) frontend_main_rng: crate::sim::rng::MainRng,
-    /// The process start `g_RngSeed` (`0xA8ED94`) before any match reseeds
-    /// it; WOL hosts publish the resident seed (C2 draws none).
-    pub(crate) startup_rng_seed: u32,
-    /// UI-thread CRT state shared by storage dialogs, preserved across routes.
-    /// Native tactical sparkle/network consumption is still an integration gap;
-    /// do not infer exact post-game filenames from this initial state.
-    pub(crate) legacy_crt_rng: crate::util::legacy_crt_rng::LegacyCrtRng,
-    /// Process-lifetime monotonic identity source; zero is permanently reserved.
-    pub(crate) next_match_correlation: u64,
     /// Generation running on a worker, if any. Generating a map takes long
     /// enough to freeze the window if done inline, which also means the
     /// dialog's "Working / Please Wait" never gets a frame to appear in.

@@ -25,6 +25,7 @@ use crate::app::input::precedence::{InputLayer, ModalPage, ScreenPage};
 use crate::app::input::state::MatchInputState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::startup::Startup;
 use crate::app::strings::Strings;
 use crate::app::{App, AppState, BUILD_STAMP};
 use crate::render::batch::{BatchRenderer, BatchTexture, SpriteInstance};
@@ -37,7 +38,7 @@ use crate::ui::shell::geom::RectPx;
 use crate::util::folder_picker::Pick;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Action {
+pub(crate) enum Action {
     Quit,
     BackToMenu,
     Resume,
@@ -81,7 +82,9 @@ impl Action {
         )
     }
 
-    fn commit(self, state: &mut AppState, event_loop: &ActiveEventLoop) {
+    /// Carry out a pressed button ([`handle_event`]'s [`CardEvent::Pressed`]):
+    /// an entry step, since a button can leave the match or its result.
+    pub(crate) fn commit(self, state: &mut AppState, event_loop: &ActiveEventLoop) {
         match self {
             // A startup failure must not write defaults over the retail profile.
             Self::Quit => event_loop.exit(),
@@ -95,6 +98,7 @@ impl Action {
                 &state.strings,
                 &mut state.audio,
                 &mut state.persistence,
+                &state.startup,
                 InGameMenuState::Closed,
             ),
             Self::Abort => App::enter_in_game_menu_state(
@@ -106,6 +110,7 @@ impl Action {
                 &state.strings,
                 &mut state.audio,
                 &mut state.persistence,
+                &state.startup,
                 InGameMenuState::AbortConfirm,
             ),
             Self::Leave => App::apply_in_game_modal_outcome(
@@ -118,12 +123,13 @@ impl Action {
                 &state.strings,
                 &mut state.audio,
                 &mut state.persistence,
+                &state.startup,
                 ModalOutcome::LeaveMatch { destruct: false },
             ),
             // The import dialog is self-contained: it owns the step, and the
             // picker itself belongs to the platform (`ui::asset_import`).
             Self::ImportAssets => {
-                state.frontend.asset_import.open();
+                state.startup.asset_import_mut().open();
                 state.platform.window.request_redraw();
             }
             Self::Choose(pick) => {
@@ -134,19 +140,22 @@ impl Action {
                         Pick::Folder => "VERA:NoFolderPicker",
                         Pick::Zip => "VERA:NoZipPicker",
                     };
-                    state.frontend.asset_import.fail(crate::i18n::tr(reason));
+                    state
+                        .startup
+                        .asset_import_mut()
+                        .fail(crate::i18n::tr(reason));
                 }
                 state.platform.window.request_redraw();
             }
             Self::CancelImport => {
-                state.frontend.asset_import.press_right();
+                state.startup.asset_import_mut().press_right();
                 if crate::util::folder_picker::cancel_import() {
-                    state.frontend.asset_import.cancel_copy();
+                    state.startup.asset_import_mut().cancel_copy();
                 }
                 state.platform.window.request_redraw();
             }
             Self::CloseImport => {
-                state.frontend.asset_import.close();
+                state.startup.asset_import_mut().close();
                 state.platform.window.request_redraw();
             }
         }
@@ -173,6 +182,8 @@ impl Buttons {
         match_state: &crate::app::match_runtime::state::MatchState,
         process_assets: &ProcessAssets,
         persistence: &crate::app::persistence::PersistenceState,
+        startup: &Startup,
+        exit: &crate::app::process_exit::ProcessExit,
     ) -> Option<Self> {
         match crate::app::input::precedence::input_layer(
             platform,
@@ -180,9 +191,10 @@ impl Buttons {
             frontend,
             match_state,
             persistence,
+            exit,
         ) {
             InputLayer::Page(ModalPage::ShellError) => Some(Self::for_shell_error(
-                &frontend.asset_import,
+                startup.asset_import(),
                 process_assets,
             )),
             InputLayer::Screen(ScreenPage::ResultCard) => Some(Self::BACK_TO_MENU),
@@ -472,30 +484,49 @@ pub(crate) fn build_button_glow(gpu: &GpuContext, batch: &BatchRenderer) -> Batc
     batch.create_texture(gpu, &rgba, size, size)
 }
 
+/// What the status card did with a window event.
+pub(crate) enum CardEvent {
+    /// No card takes input now: the event goes on.
+    Passed,
+    /// The card took the event.
+    Taken,
+    /// The card took the event, which fired these buttons (often none): the
+    /// caller commits them in order ([`Action::commit`]), then redraws.
+    Pressed(Vec<Action>),
+}
+
 pub(crate) fn handle_event(
-    state: &mut AppState,
+    platform: &crate::app::PlatformState,
+    renderer: &RendererState,
+    frontend: &FrontendState,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    process_assets: &ProcessAssets,
+    persistence: &crate::app::persistence::PersistenceState,
+    startup: &mut Startup,
+    exit: &crate::app::process_exit::ProcessExit,
     event: &WindowEvent,
-    event_loop: &ActiveEventLoop,
-) -> bool {
+) -> CardEvent {
     let Some(buttons) = Buttons::for_state(
-        &state.platform,
-        &state.renderer,
-        &state.frontend,
-        &state.match_state,
-        &state.process_assets,
-        &state.persistence,
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        process_assets,
+        persistence,
+        startup,
+        exit,
     ) else {
-        return false;
+        return CardEvent::Passed;
     };
     let input = match event {
         WindowEvent::CursorMoved { position, .. } => {
             // Match input keeps source pixels even while a card covers a
             // zoomed match; the card maps back through `window_cursor_position`.
             crate::app::state::set_cursor_from_window(
-                &state.platform,
-                &state.renderer,
-                &state.frontend.screen,
-                &mut state.match_state.input,
+                platform,
+                renderer,
+                &frontend.screen,
+                &mut match_state.input,
                 position.x as f32,
                 position.y as f32,
             );
@@ -506,10 +537,9 @@ pub(crate) fn handle_event(
             button: MouseButton::Left,
             ..
         } => {
-            let (x, y) = state
-                .match_state
+            let (x, y) = match_state
                 .input
-                .window_cursor_position(state.renderer.tactical_zoom(&state.frontend.screen));
+                .window_cursor_position(renderer.tactical_zoom(&frontend.screen));
             let (x, y) = (x as i32, y as i32);
             Some(match pressed {
                 ElementState::Pressed => InputEvent::PointerDown {
@@ -526,7 +556,7 @@ pub(crate) fn handle_event(
         }
         WindowEvent::KeyboardInput { event, .. } => {
             if !event.state.is_pressed() || event.repeat {
-                return true;
+                return CardEvent::Taken;
             }
             match event.physical_key {
                 PhysicalKey::Code(code) => {
@@ -535,26 +565,17 @@ pub(crate) fn handle_event(
                 _ => None,
             }
         }
-        WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } => return true,
+        WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } => return CardEvent::Taken,
         // Focus, resize and close retain the platform lifecycle handler.
-        _ => return false,
+        _ => return CardEvent::Passed,
     };
-    let layout = CardLayout::new(
-        state.renderer.gpu.config().width,
-        state.renderer.gpu.config().height,
-    );
-    let (x, y) = state
-        .match_state
+    let layout = CardLayout::new(renderer.gpu.config().width, renderer.gpu.config().height);
+    let (x, y) = match_state
         .input
-        .window_cursor_position(state.renderer.tactical_zoom(&state.frontend.screen));
-    let card = &mut state.frontend.status_card;
+        .window_cursor_position(renderer.tactical_zoom(&frontend.screen));
+    let card = startup.status_card_mut();
     card.sync(&buttons.actions(), &layout, (x as i32, y as i32));
-    let activated = input.map_or_else(Vec::new, |input| card.input(input));
-    for action in activated {
-        action.commit(state, event_loop);
-    }
-    state.platform.window.request_redraw();
-    true
+    CardEvent::Pressed(input.map_or_else(Vec::new, |input| card.input(input)))
 }
 
 /// Push one solid rectangle.
@@ -662,17 +683,18 @@ impl CardType {
 
 pub(crate) fn render(
     renderer: &RendererState,
-    frontend: &mut FrontendState,
+    screen: &crate::ui::game_screen::GameScreen,
     input: &MatchInputState,
     strings: &Strings,
+    startup: &mut Startup,
     encoder: &mut wgpu::CommandEncoder,
     view: &wgpu::TextureView,
     title: &str,
     detail: &str,
     buttons: Buttons,
 ) {
-    apply_import_events(&mut frontend.asset_import);
-    frontend.status_screen_drawn = true;
+    apply_import_events(startup.asset_import_mut());
+    startup.mark_status_drawn();
     // The heading and the buttons are set in capitals, as the Red Alert 2
     // front end sets its own; the message keeps its case to stay readable.
     let title = title.to_uppercase();
@@ -682,9 +704,8 @@ pub(crate) fn render(
         .iter()
         .map(|action| action.label(strings).to_uppercase())
         .collect();
-    let (cursor_x, cursor_y) =
-        input.window_cursor_position(renderer.tactical_zoom(&frontend.screen));
-    let card = &mut frontend.status_card;
+    let (cursor_x, cursor_y) = input.window_cursor_position(renderer.tactical_zoom(screen));
+    let card = startup.status_card_mut();
     card.sync(&actions, &layout, (cursor_x as i32, cursor_y as i32));
     let hovered = card.hovered();
     let button_rects = layout.button_rects(actions.len());

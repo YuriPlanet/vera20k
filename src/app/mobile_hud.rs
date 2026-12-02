@@ -379,6 +379,7 @@ fn apply(state: &mut AppState, command: Command) {
                     &mut state.strings,
                     &mut state.audio,
                     &mut state.persistence,
+                    &state.startup,
                     bar,
                     false,
                 );
@@ -481,6 +482,7 @@ fn sidebar(state: &mut AppState, action: SidebarAction) {
         &state.strings,
         &mut state.audio,
         &mut state.persistence,
+        &state.startup,
         action,
     );
 }

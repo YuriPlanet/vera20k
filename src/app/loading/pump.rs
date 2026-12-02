@@ -1958,6 +1958,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
                 &state.renderer.batch_renderer,
                 &state.renderer.bit_font,
                 &state.renderer.performance_overlay,
+                state.match_state.sim_runtime.simulation_thread_cpu(),
                 native,
                 8,
                 render_size,
@@ -2024,6 +2025,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
                         &state.renderer.batch_renderer,
                         &state.renderer.bit_font,
                         &state.renderer.performance_overlay,
+                        state.match_state.sim_runtime.simulation_thread_cpu(),
                         render_size,
                         scale,
                     )
@@ -2229,6 +2231,7 @@ fn pump_map_construction(
                     &renderer.batch_renderer,
                     &renderer.bit_font,
                     &renderer.performance_overlay,
+                    match_state.sim_runtime.simulation_thread_cpu(),
                     render_size,
                     scale,
                 )
@@ -2322,6 +2325,7 @@ fn publish_load_complete(
             &renderer.batch_renderer,
             &renderer.bit_font,
             &renderer.performance_overlay,
+            match_state.sim_runtime.simulation_thread_cpu(),
             native,
             terminal_raw_percent,
             render_size,
@@ -3678,6 +3682,7 @@ pub(crate) fn present_saved_game_loading(
         &output.texture,
         &renderer.bit_font,
         None,
+        match_state.sim_runtime.simulation_thread_cpu(),
     );
     renderer
         .gpu
@@ -3707,6 +3712,7 @@ pub(crate) fn present_game_mode_blank(
         &renderer.batch_renderer,
         &renderer.performance_overlay,
         &renderer.bit_font,
+        match_state.sim_runtime.simulation_thread_cpu(),
     ) {
         log::warn!("Game-mode blank frame failed: {err:#}");
     }
@@ -3828,6 +3834,7 @@ fn advance_and_present_native_progress<'a>(
     batch: &'a BatchRenderer,
     font: &'a BitFont,
     performance_overlay: &'a crate::app::diagnostics::performance_overlay::PerformanceOverlay,
+    simulation_cpu: crate::util::time::Duration,
     native: &'a mut NativeLoadingScreenState,
     raw_percent: u32,
     render_size: [u32; 2],
@@ -3849,6 +3856,7 @@ fn advance_and_present_native_progress<'a>(
                 batch,
                 font,
                 performance_overlay,
+                simulation_cpu,
                 render_size,
                 scale,
             )
@@ -3868,6 +3876,10 @@ struct RenderingProgressSink<'a> {
     batch: &'a BatchRenderer,
     font: &'a BitFont,
     performance_overlay: &'a crate::app::diagnostics::performance_overlay::PerformanceOverlay,
+    /// For the performance panel (`PerformanceOverlay::encode`): the
+    /// simulation thread's CPU time as its host last heard it, which no
+    /// load changes.
+    simulation_cpu: crate::util::time::Duration,
     gate: GatedProgressSink<'a>,
     atlas: &'a LoadingScreenAtlas,
     composition: Option<&'a LoadingCompositionSnapshot>,
@@ -3888,6 +3900,7 @@ impl<'a> RenderingProgressSink<'a> {
         batch: &'a BatchRenderer,
         font: &'a BitFont,
         performance_overlay: &'a crate::app::diagnostics::performance_overlay::PerformanceOverlay,
+        simulation_cpu: crate::util::time::Duration,
         render_size: [u32; 2],
         scale: ShellScale,
     ) -> Self {
@@ -3898,6 +3911,7 @@ impl<'a> RenderingProgressSink<'a> {
             batch,
             font,
             performance_overlay,
+            simulation_cpu,
             gate: GatedProgressSink {
                 progress: &mut native.progress,
                 progress_row: &mut native.progress_row,
@@ -3930,6 +3944,7 @@ impl LoadingProgressSink for RenderingProgressSink<'_> {
                 self.batch,
                 self.font,
                 self.performance_overlay,
+                self.simulation_cpu,
                 self.atlas,
                 self.composition,
                 self.campaign_presentation,

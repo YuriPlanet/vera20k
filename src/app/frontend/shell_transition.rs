@@ -581,12 +581,14 @@ fn show_completion(
     frontend.shell_status_line.start(now);
 }
 
-pub(crate) fn blocks_shell_input(frontend: &FrontendState) -> bool {
+pub(crate) fn blocks_shell_input(
+    frontend: &FrontendState,
+    exit: &crate::app::process_exit::ProcessExit,
+) -> bool {
     // The graceful quit cascade also freezes shell input (the original processes
     // no input during its blocking teardown), so a stray click can't re-enter the
     // menu mid-fade.
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    if frontend.browser_exit_pending {
+    if exit.browser_exit_pending() {
         return true;
     }
     frontend.quit_cascade.is_some()

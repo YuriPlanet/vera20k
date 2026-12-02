@@ -739,6 +739,7 @@ impl OpeningCapture {
             &state.strings,
             &mut state.audio,
             &mut state.persistence,
+            &state.startup,
             InGameMenuState::Menu,
         );
         try_load_save_file(state, &unlocked).context("load the unlocked save in the lock")?;
@@ -751,6 +752,7 @@ impl OpeningCapture {
             &state.strings,
             &mut state.audio,
             &mut state.persistence,
+            &state.startup,
             InGameMenuState::Closed,
         );
         self.loaded_frame = Some(installed_frame(&state.match_state.sim_runtime)?);

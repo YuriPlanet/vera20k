@@ -7,5 +7,5 @@
     "start": "node server.mjs",
     "test": "node --test server.test.mjs signal.test.mjs"
   },
-  "dependencies": { "ws": "8.22.0" }
+  "dependencies": { "ws": "8.23.0" }
 }

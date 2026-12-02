@@ -233,6 +233,7 @@ pub(super) fn apply_response(
                         state.platform.game_config(),
                         &state.match_state,
                         &state.process_assets,
+                        &state.random,
                     )
                     .ok()
                     .map(|room| json!(room))

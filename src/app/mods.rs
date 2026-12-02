@@ -837,13 +837,22 @@ pub(crate) fn poll(
     process_assets: &ProcessAssets,
     strings: &Strings,
     persistence: &PersistenceState,
+    startup: &crate::app::startup::Startup,
+    exit: &crate::app::process_exit::ProcessExit,
 ) -> Option<Instant> {
     let mods = &frontend.mods;
     if mods.record.is_none() && mods.notice.is_none() && mods.rules_file_notice.is_none() {
         return None;
     }
-    if !crate::app::state::main_menu_at_rest(platform, renderer, frontend, match_state, persistence)
-    {
+    if !crate::app::state::main_menu_at_rest(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        persistence,
+        startup,
+        exit,
+    ) {
         frontend.mods.menu_rest_since = None;
         return None;
     }

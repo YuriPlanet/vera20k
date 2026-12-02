@@ -1371,8 +1371,8 @@ pub(crate) fn prepare_smooth_sidebar(
     match_state: &mut MatchState,
     persistence: &PersistenceState,
 ) {
-    let scale = (persistence.smooth_sidebar(platform.capture.choices())
-        || crate::app::state::hd_art_on(persistence).0)
+    let hd_art = crate::app::state::hd_art_on(persistence).0;
+    let scale = (persistence.smooth_sidebar(platform.capture.choices()) || hd_art)
         .then(|| {
             crate::app::state::sidebar_frame(
                 platform,
@@ -1389,10 +1389,10 @@ pub(crate) fn prepare_smooth_sidebar(
     let (gpu, batch) = (&renderer.gpu, &renderer.batch_renderer);
     let presentation = &mut match_state.match_presentation;
     if let Some(atlas) = presentation.sidebar_cameo_atlas.as_mut() {
-        atlas.set_smooth_scale(gpu, batch, scale);
+        atlas.set_smooth_scale(gpu, batch, scale, hd_art);
     }
     if let Some(set) = presentation.sidebar_chrome.as_mut() {
-        set.set_smooth_scale(side, gpu, batch, scale);
+        set.set_smooth_scale(side, gpu, batch, scale, hd_art);
     }
 }
 

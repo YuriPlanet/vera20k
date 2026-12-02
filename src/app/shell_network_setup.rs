@@ -781,6 +781,7 @@ fn open_service_lobby(state: &mut AppState, dialog: SetupDialog) {
             &state.strings,
             &mut state.audio.sfx_player,
             &mut state.persistence.options_profile,
+            &state.random,
         );
     }
 }
@@ -881,13 +882,10 @@ impl App {
             log::error!("Could not open the Cooperative campaign: {error:#}");
         }
         let agreed_seed = if dialog.wol() {
-            wol::resident_seed(
-                state.frontend.startup_rng_seed,
-                &state.match_state.sim_runtime,
-            )
+            wol::resident_seed(state.random.startup_seed(), &state.match_state.sim_runtime)
         } else {
-            let main = crate::app::state::process_main_draws(&state.frontend.frontend_main_rng);
-            initialize_host_seed(&main, &mut state.frontend.legacy_crt_rng)
+            let main = crate::app::state::process_main_draws(state.random.main());
+            initialize_host_seed(&main, state.random.crt_mut())
         };
         state
             .match_state

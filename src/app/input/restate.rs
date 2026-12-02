@@ -51,6 +51,7 @@ pub(crate) fn open(
     strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
+    startup: &crate::app::startup::Startup,
 ) {
     let Some(file_name) = scenario_file_name(&match_state.sim_runtime) else {
         log::info!("Mission briefing: no scenario file name to read MISSIONMD under");
@@ -77,6 +78,7 @@ pub(crate) fn open(
         strings,
         audio,
         persistence,
+        startup,
         InGameMenuState::MissionBriefing,
     );
 }
@@ -145,6 +147,7 @@ pub(super) fn pointer(
     strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
+    startup: &crate::app::startup::Startup,
     down: Option<bool>,
 ) {
     let Some(layout) = super::dialog_page::layout(
@@ -190,6 +193,7 @@ pub(super) fn pointer(
             strings,
             audio,
             persistence,
+            startup,
             InGameMenuState::Closed,
         );
     }

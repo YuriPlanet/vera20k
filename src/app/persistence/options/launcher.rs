@@ -448,6 +448,7 @@ pub(crate) fn dispatch_launcher_parent_result(
     strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
+    startup: &crate::app::startup::Startup,
     dialog: OptionsDialogState,
     result: LauncherParentResult,
     opened: Option<LauncherOptionsPacked>,
@@ -476,6 +477,7 @@ pub(crate) fn dispatch_launcher_parent_result(
                 strings,
                 audio,
                 persistence,
+                startup,
                 KeyboardParent::Launcher,
             );
             // Native caller blocks in A3. Our asynchronous child resumes this

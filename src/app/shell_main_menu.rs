@@ -258,6 +258,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
+        random: &crate::app::process_random::ProcessRandom,
         mode: crate::app::match_runtime::session::SessionMode,
     ) -> bool {
         if mode.is_network()
@@ -278,7 +279,7 @@ impl App {
         frontend
             .multiplayer_shell_runtime
             .read_multiplayer_settings(process_assets);
-        let main = crate::app::state::process_main_draws(&frontend.frontend_main_rng);
+        let main = crate::app::state::process_main_draws(random.main());
         (match_state.session).prepare_multiplayer_settings(&main);
         process_assets.refresh_multiplayer_country_bodies();
         // These are compatibility projections of the one process registry.
@@ -765,6 +766,7 @@ impl App {
                 &mut state.process_assets,
                 &state.strings,
                 &state.persistence.options_profile,
+                &state.random,
             );
         }
     }
@@ -817,6 +819,7 @@ impl App {
         process_assets: &mut ProcessAssets,
         strings: &Strings,
         options_profile: &RetailOptionsProfile,
+        random: &crate::app::process_random::ProcessRandom,
     ) {
         if process_assets.uses_client_catalog()
             && (frontend.skirmish_modes.is_empty()
@@ -832,6 +835,7 @@ impl App {
             frontend,
             match_state,
             process_assets,
+            random,
             crate::app::match_runtime::session::SessionMode::Skirmish,
         ) {
             return;
@@ -878,6 +882,7 @@ impl App {
         input: &MatchInputState,
         process_assets: &ProcessAssets,
         strings: &Strings,
+        startup: &mut crate::app::startup::Startup,
         encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
     ) -> Result<()> {
@@ -886,37 +891,46 @@ impl App {
             .get_or_insert_with(|| crate::i18n::tr("VERA:MenuResourcesMissing"))
             .clone();
         let game_files = game_config.map(|config| config.paths.ra2_dir.clone());
-        let (title, text) = if crate::ui::asset_import::AVAILABLE && frontend.asset_import.is_open()
-        {
-            // Same label as the card behind it: the dialog must not name a
-            // fallback path the card has just stopped naming.
-            let game_files_text = game_installation_label(game_files.as_deref());
-            (
-                frontend.asset_import.title(),
-                frontend.asset_import.body(&game_files_text, ""),
-            )
-        } else {
-            let (title, mut text) = shell_error_card(
-                cfg!(target_os = "windows"),
-                &frontend.startup_files,
-                process_assets.manager().is_some(),
-                game_files.as_deref(),
-                crate::util::logging::log_file(),
-                &error,
-            );
-            // The next start is without the mod (`mods::finish_start`).
-            if let Some(active) = &frontend.mods.active {
-                text.push_str("\n\n");
-                text.push_str(&crate::app::mods::start_failed_text(&active.title));
-            }
-            (title, text)
-        };
+        let (title, text) =
+            if crate::ui::asset_import::AVAILABLE && startup.asset_import().is_open() {
+                // Same label as the card behind it: the dialog must not name a
+                // fallback path the card has just stopped naming.
+                let game_files_text = game_installation_label(game_files.as_deref());
+                (
+                    startup.asset_import().title(),
+                    startup.asset_import().body(&game_files_text, ""),
+                )
+            } else {
+                let (title, mut text) = shell_error_card(
+                    cfg!(target_os = "windows"),
+                    startup.files(),
+                    process_assets.manager().is_some(),
+                    game_files.as_deref(),
+                    crate::util::logging::log_file(),
+                    &error,
+                );
+                // The next start is without the mod (`mods::finish_start`).
+                if let Some(active) = &frontend.mods.active {
+                    text.push_str("\n\n");
+                    text.push_str(&crate::app::mods::start_failed_text(&active.title));
+                }
+                (title, text)
+            };
         let buttons = crate::app::frontend::status_screen::shell_error_buttons(
-            &frontend.asset_import,
+            startup.asset_import(),
             process_assets,
         );
         crate::app::frontend::status_screen::render(
-            renderer, frontend, input, strings, encoder, view, &title, &text, buttons,
+            renderer,
+            &frontend.screen,
+            input,
+            strings,
+            startup,
+            encoder,
+            view,
+            &title,
+            &text,
+            buttons,
         );
         Ok(())
     }
@@ -1172,6 +1186,7 @@ impl App {
                         &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
+                        &state.startup,
                         result,
                     )
                 });
@@ -1186,6 +1201,7 @@ impl App {
                     &state.strings,
                     &mut state.audio,
                     &mut state.persistence,
+                    &state.startup,
                     dialog,
                     result,
                     None,
@@ -1208,6 +1224,7 @@ impl App {
                             &state.strings,
                             &mut state.audio,
                             &mut state.persistence,
+                            &state.startup,
                             LauncherParentResult::Back,
                         );
                         crate::app::updater::open_check(
@@ -1236,6 +1253,7 @@ impl App {
         strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &mut PersistenceState,
+        startup: &crate::app::startup::Startup,
         result: crate::ui::main_menu_dialogs::options::LauncherParentResult,
     ) {
         // The key page and VERA's Mods page are children of Options: closing
@@ -1260,6 +1278,7 @@ impl App {
             strings,
             audio,
             persistence,
+            startup,
             dialog,
             result,
             None,
@@ -1277,6 +1296,7 @@ impl App {
         strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &mut PersistenceState,
+        startup: &crate::app::startup::Startup,
         dialog: crate::ui::main_menu_dialogs::OptionsDialogState,
         opened: crate::ui::main_menu_dialogs::options::LauncherOptionsPacked,
     ) {
@@ -1289,6 +1309,7 @@ impl App {
             strings,
             audio,
             persistence,
+            startup,
             dialog,
             LauncherParentResult::Back,
             Some(opened),
@@ -1349,6 +1370,7 @@ impl App {
         strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &mut PersistenceState,
+        startup: &crate::app::startup::Startup,
     ) {
         let Some(dialog) = frontend.options_dialog.take() else {
             return;
@@ -1362,6 +1384,7 @@ impl App {
             strings,
             audio,
             persistence,
+            startup,
             dialog,
             LauncherParentResult::Terminal,
             None,
@@ -1796,6 +1819,7 @@ impl App {
                 &state.strings,
                 &mut state.audio,
                 &state.persistence,
+                &mut state.exit,
                 folder,
                 yes,
             ),
@@ -1934,6 +1958,7 @@ impl App {
             &state.strings,
             &mut state.audio,
             &mut state.persistence,
+            &state.startup,
         );
         crate::app::input::pause_menu::on_match_end(
             &mut state.platform,
@@ -1944,6 +1969,7 @@ impl App {
             &state.strings,
             &mut state.audio,
             &mut state.persistence,
+            &state.startup,
         );
         if crate::app::input::precedence::route_page(&state.frontend)
             == crate::app::input::precedence::ScreenPage::Skirmish
@@ -2212,6 +2238,7 @@ impl App {
                 &mut state.process_assets,
                 &state.strings,
                 &state.persistence.options_profile,
+                &state.random,
             ),
             Action::MainMenu => Self::close_single_player_shell(&mut state.frontend),
             Action::LoadSavedGame
@@ -2297,6 +2324,7 @@ impl App {
                         &state.strings,
                         &mut state.audio.sfx_player,
                         &mut state.persistence.options_profile,
+                        &state.random,
                     ),
                     _ => {
                         let step = Self::open_wol_welcome_page(
@@ -2388,7 +2416,9 @@ impl App {
         }
 
         state.persistence.options_profile = profile;
-        crate::app::restart::ask_for_edition();
+        state
+            .exit
+            .ask_restart(crate::app::restart::Restart::Edition);
         Self::start_quit_cascade(
             &state.platform,
             &state.renderer,

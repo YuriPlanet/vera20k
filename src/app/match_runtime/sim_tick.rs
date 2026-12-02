@@ -54,7 +54,7 @@ const REPLAYS_DIR: &str = "replays";
 pub(crate) fn flush_replay_log(state: &mut AppState) {
     let can_finish_queue = state.match_state.live_network.is_some();
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-    let can_finish_queue = can_finish_queue && state.frontend.graphics_lost.is_none();
+    let can_finish_queue = can_finish_queue && !state.device_loss.is_lost();
     let active = &mut state.match_state;
     let session_tick = match replay_flush_facts(
         &mut active.sim_runtime,
@@ -333,7 +333,7 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
             outcome,
         );
     }
-    state.frontend.finished_game_count = state.frontend.finished_game_count.saturating_add(1);
+    state.match_state.session.finish_game();
     let elapsed_score_ticks = state
         .match_state
         .scenario_elapsed_clock
@@ -892,7 +892,7 @@ fn build_score_screen_model(
 
     ScoreScreenModel {
         title_key: score_title_key(match_state.session_mode()),
-        game_number: frontend.finished_game_count,
+        game_number: match_state.session.finished_games(),
         // The clock performs native's signed division first. The existing UI
         // model is unsigned and applies the native 99:59:59 ceiling, so keep
         // the pathological rollover representation local to this boundary.
@@ -1012,6 +1012,7 @@ pub(crate) fn pump_audio_service(
     process_assets: &ProcessAssets,
     audio: &mut AppAudioRuntime,
     persistence: &crate::app::persistence::PersistenceState,
+    random: &crate::app::process_random::ProcessRandom,
     now_ms: u64,
 ) {
     // `Play_Movie @ 0x005BED40`'s Bink loop (`0x00432C70`) never reaches
@@ -1040,7 +1041,7 @@ pub(crate) fn pump_audio_service(
         process_assets,
         frontend.loading_session.as_ref(),
     );
-    let mut main = crate::app::state::process_main_draws(&frontend.frontend_main_rng);
+    let mut main = crate::app::state::process_main_draws(random.main());
     audio.service_audio(
         now_ms,
         paused,
@@ -1512,6 +1513,7 @@ fn advance_in_game_runtime_mode(
                 &state.process_assets,
                 &mut state.audio,
                 &state.persistence,
+                &state.random,
                 wall_ms,
             );
         }
@@ -1758,6 +1760,7 @@ fn advance_in_game_runtime_mode(
         &state.strings,
         &mut state.audio,
         &state.persistence,
+        &state.random,
         decision,
         main_tick_pumps_audio,
         scroll_steps,
@@ -1883,6 +1886,7 @@ pub(crate) fn finish_threaded_frame(state: &mut AppState) {
             &state.process_assets,
             &mut state.audio,
             &state.persistence,
+            &state.random,
             super::frame_pacer::wall_clock_ms(),
         );
     }
@@ -1904,6 +1908,7 @@ pub(crate) fn service_beside_tick(
     strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
+    random: &crate::app::process_random::ProcessRandom,
 ) {
     if frontend.screen != GameScreen::InGame {
         return;
@@ -1968,6 +1973,7 @@ pub(crate) fn service_beside_tick(
         strings,
         audio,
         persistence,
+        random,
         decision,
         false,
         keyboard_steps,
@@ -1998,6 +2004,7 @@ fn after_simulation_pass(
     strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
+    random: &crate::app::process_random::ProcessRandom,
     decision: RuntimePassDecision,
     main_tick_pumps_audio: bool,
     scroll_steps: crate::app::input::camera::ScrollSteps,
@@ -2114,6 +2121,7 @@ fn after_simulation_pass(
             process_assets,
             audio,
             persistence,
+            random,
             music_now_ms,
         );
     }
@@ -3410,6 +3418,7 @@ fn finish_simulation_frame(
                         &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
+                        &state.startup,
                         crate::ui::pause_menu::InGameMenuState::Menu,
                     );
                 }

@@ -376,7 +376,6 @@ pub(crate) fn render_game(
         > 1.0;
     let hd_voxels = state.renderer.hd_art_zoom.note_camera_zoom(zooms_in);
     crate::render::vxl_raster::set_hd_voxels(hd_voxels);
-    crate::render::hd_art::set_active(hd_art_on);
     if let Some(zoom) = crate::render::hd_switch::capture_zoom() {
         state.match_state.input.zoom_level = zoom;
         state.match_state.input.zoom_target = zoom;
@@ -875,7 +874,7 @@ pub(crate) fn render_game(
     // Tactical6D4669 LaserDraw550240 precedes6D466E EBolt, then6D4673
     // trails, even when this composite ran no Logic. Their shared process
     // Main requests happen here once; GPU uploads only read resolved colors.
-    let mut main = crate::app::state::process_main_draws(&state.frontend.frontend_main_rng);
+    let mut main = crate::app::state::process_main_draws(state.random.main());
     let sim = state
         .match_state
         .sim_runtime

@@ -31,9 +31,10 @@
 //! (`fireat_launch`) from its origin to its target's coordinate at its
 //! weapon's `GetSpeed` (`weapon_launch_speed`), without the radial fan, the
 //! lead, the launch scatter, the Lobber high root or the building pitch; an
-//! entry without a ballistic solution is skipped. The first entry takes the
-//! shot's bullet id, later entries new ones. Entries naming no BulletType,
-//! no weapon with a warhead, or a gone object are skipped.
+//! entry without a ballistic solution is skipped. The first entry that makes
+//! a bullet takes the shot's bullet id, later entries new ones, also when
+//! Fire refused that first bullet. Entries naming no BulletType, no weapon
+//! with a warhead, or a gone object are skipped.
 //!
 //! The rest of the shot is unchanged, a plan or none (RFC 9): the occupant
 //! advance, recoil, particle systems, railgun line damage and laser, bolt,
@@ -147,6 +148,8 @@ pub(super) fn launch_fire_plan(
 ) -> Vec<PlanBullet> {
     let native_type = shot.bullet.payload.projectile_type();
     let mut launched = Vec::with_capacity(plan.len());
+    // The shot's bullet id, until an entry's bullet takes it.
+    let mut shot_bullet_id = Some(shot.bullet_id);
     for spec in plan {
         let Some(kind) = u32::try_from(spec.projectile_type)
             .ok()
@@ -233,20 +236,24 @@ pub(super) fn launch_fire_plan(
                 None => continue,
             }
         };
-        // The first entry takes the shot's bullet id (`CreateBullet`
-        // already spent it); later entries take their own.
-        let (bullet_id, bullet) = if launched.is_empty() {
-            (shot.bullet_id, bullet)
-        } else {
-            let id = world.substrate.allocate_stable_id();
-            let native_unique_id = next_native_runtime_id(&mut world.native_unique_ids);
-            (
-                id,
-                FiredBullet {
-                    native_unique_id,
-                    ..bullet
-                },
-            )
+        // The first entry that makes a bullet takes the shot's bullet id
+        // (`CreateBullet` already spent it); later entries take their own,
+        // also after Fire refused that first bullet: an Ares firestorm burns
+        // it and UnInits it (`1001A940`, hook `0x4688BD`), and it keeps the
+        // id until the frame's late delete (`0x00725C70`).
+        let (bullet_id, bullet) = match shot_bullet_id.take() {
+            Some(id) => (id, bullet),
+            None => {
+                let id = world.substrate.allocate_stable_id();
+                let native_unique_id = next_native_runtime_id(&mut world.native_unique_ids);
+                (
+                    id,
+                    FiredBullet {
+                        native_unique_id,
+                        ..bullet
+                    },
+                )
+            }
         };
         module_projectile_data(
             &mut world.ext_modules,

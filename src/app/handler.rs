@@ -574,6 +574,7 @@ impl App {
             &state.frontend,
             &state.match_state,
             &state.persistence,
+            &state.exit,
         );
         // The blocking layers take every input first.
         match (layer, input) {
@@ -1077,6 +1078,7 @@ impl App {
             &state.frontend,
             &state.match_state,
             &state.persistence,
+            &state.exit,
         );
         let crate::app::input::precedence::InputLayer::Screen(page) = layer else {
             return false;
@@ -1140,6 +1142,7 @@ impl App {
             &state.frontend,
             &state.match_state,
             &state.persistence,
+            &state.exit,
         );
         let screen = match layer {
             crate::app::input::precedence::InputLayer::Screen(page) => page,
@@ -1336,6 +1339,7 @@ impl App {
                 &mut state.strings,
                 &mut state.audio,
                 &mut state.persistence,
+                &state.startup,
             );
         }
         let escape = winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape);
@@ -1412,6 +1416,7 @@ impl App {
                     &mut state.frontend,
                     &state.match_state,
                     &state.persistence,
+                    &state.exit,
                     event,
                 ) =>
             {
@@ -1468,6 +1473,7 @@ impl App {
                             &mut state.match_state,
                             &mut state.process_assets,
                             &state.strings,
+                            &mut state.random,
                             &mut sounds,
                             code,
                             text,
@@ -1666,6 +1672,7 @@ impl App {
                         &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
+                        &state.startup,
                     );
                 }
                 return;
@@ -1695,6 +1702,7 @@ impl App {
                         &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
+                        &state.startup,
                         crate::ui::shell::abort::AbortButton::Resume,
                     );
                 }
@@ -1735,6 +1743,7 @@ impl App {
                 &mut state.strings,
                 &mut state.audio,
                 &mut state.persistence,
+                &state.startup,
             );
         }
         let unmodified = event.key_without_modifiers();
@@ -2057,7 +2066,7 @@ impl App {
                     && self.hidden_run.is_none()
                 {
                     // A player's launch: say why before the process exits with
-                    // a failure status (`finish_capture`). The browser page
+                    // a failure status (`finish_run`). The browser page
                     // reports it above.
                     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                     crate::app::system_dialog::report_startup_failure(&err);
@@ -2293,7 +2302,7 @@ impl ApplicationHandler for App {
         if self
             .state
             .as_ref()
-            .is_some_and(|state| state.frontend.network_goodbye_deadline.is_some())
+            .is_some_and(|state| state.exit.saying_goodbye())
         {
             return;
         }
@@ -2815,11 +2824,7 @@ impl ApplicationHandler for App {
         // player input until the post-present deadline has elapsed. The startup
         // logo plays before the splash and takes Play_Movie's own input.
         if state.frontend.fullscreen_movie.is_none()
-            && state
-                .frontend
-                .startup_splash
-                .as_ref()
-                .is_some_and(|splash| splash.is_active(Instant::now()))
+            && state.startup.active_splash(Instant::now()).is_some()
             && matches!(
                 &event,
                 WindowEvent::KeyboardInput { .. }
@@ -2885,8 +2890,26 @@ impl ApplicationHandler for App {
                 _ => return,
             }
         }
-        if crate::app::frontend::status_screen::handle_event(state, &event, event_loop) {
-            return;
+        match crate::app::frontend::status_screen::handle_event(
+            &state.platform,
+            &state.renderer,
+            &state.frontend,
+            &mut state.match_state,
+            &state.process_assets,
+            &state.persistence,
+            &mut state.startup,
+            &state.exit,
+            &event,
+        ) {
+            crate::app::frontend::status_screen::CardEvent::Passed => {}
+            crate::app::frontend::status_screen::CardEvent::Taken => return,
+            crate::app::frontend::status_screen::CardEvent::Pressed(actions) => {
+                for action in actions {
+                    action.commit(state, event_loop);
+                }
+                state.platform.window.request_redraw();
+                return;
+            }
         }
 
         match event {
@@ -3212,8 +3235,8 @@ impl ApplicationHandler for App {
             #[cfg(target_os = "macos")]
             {
                 let in_match = state.frontend.screen == GameScreen::InGame;
-                crate::app::quit_guard::set_in_match(in_match);
-                if crate::app::quit_guard::take_quit_request() && in_match {
+                state.platform.quit_guard.set_in_match(in_match);
+                if state.platform.quit_guard.take_quit_request() && in_match {
                     Self::escape_press_in_game(state);
                     state.platform.window.request_redraw();
                 }
@@ -3300,6 +3323,7 @@ impl ApplicationHandler for App {
                 &mut state.match_state,
                 &mut state.process_assets,
                 &state.strings,
+                &mut state.random,
                 &mut sounds,
                 false,
             );
@@ -3408,6 +3432,7 @@ impl ApplicationHandler for App {
                         &state.strings,
                         &mut state.audio,
                         &state.persistence,
+                        &mut state.exit,
                     )
                 },
                 |state| {
@@ -3424,6 +3449,7 @@ impl ApplicationHandler for App {
                         &mut state.frontend,
                         &state.match_state,
                         &state.persistence,
+                        &state.exit,
                     )
                 },
                 |state| {
@@ -3476,6 +3502,8 @@ impl ApplicationHandler for App {
                         &state.process_assets,
                         &state.strings,
                         &state.persistence,
+                        &state.startup,
+                        &state.exit,
                     )
                 },
                 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
@@ -3765,7 +3793,7 @@ impl ApplicationHandler for App {
         // written and the network left.
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         if let Some(state) = self.state.as_mut()
-            && let Some(lost) = state.frontend.graphics_lost.take()
+            && let Some(lost) = state.device_loss.take_report()
         {
             Self::leave_screen(&mut state.platform, &mut state.audio);
             crate::app::system_dialog::report_graphics_lost(&lost);

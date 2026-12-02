@@ -1535,6 +1535,7 @@ impl App {
         strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
+        exit: &mut crate::app::process_exit::ProcessExit,
         folder: Option<String>,
         restart: bool,
     ) {
@@ -1551,7 +1552,7 @@ impl App {
             folder.as_deref(),
         ) {
             log::info!("Mods: restarting to use {folder:?}");
-            crate::app::restart::ask();
+            exit.ask_restart(crate::app::restart::Restart::Mod);
             // As Exit Game leaves: from the empty backdrop, the page gone.
             Self::close_mods_page(frontend);
             Self::confirm_quit(

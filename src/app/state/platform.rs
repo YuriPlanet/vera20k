@@ -61,6 +61,11 @@ pub(crate) struct PlatformState {
     pub(crate) launch_window: LaunchWindow,
     /// The OS clipboard, for the random-map share codes.
     pub(crate) clipboard: crate::app::os_clipboard::OsClipboard,
+    /// The Cmd+Q monitor, which swallows the shortcut during a match. AppKit
+    /// calls it from its own event dispatch, so it shares its flags with the
+    /// block it hands AppKit (`app::quit_guard`).
+    #[cfg(target_os = "macos")]
+    pub(crate) quit_guard: crate::app::quit_guard::QuitGuard,
 }
 
 /// The Options presentation choices a capture runs its battle at. A sealed
@@ -239,6 +244,10 @@ impl PlatformState {
                 owed: false,
             },
             clipboard: Default::default(),
+            // AppKit's default menu owns Cmd+Q; the monitor sees it first and
+            // only swallows it during a match (see `app::quit_guard`).
+            #[cfg(target_os = "macos")]
+            quit_guard: crate::app::quit_guard::QuitGuard::install(),
         }
     }
 
