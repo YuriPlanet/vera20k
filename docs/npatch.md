@@ -205,6 +205,12 @@ The sections follow the behavior chains of #3024.
   (`0x00702ED1..0x00702FD4`) prices every recipient arm through the victim's
   house, so industrial plants or country discounts on the victim's house
   skewed the killer's promotion speed.
+- #2950 (NPExt changelog item 38): radiation does not re-kill an infantryman
+  already at Health 0. Foot radiation (`0x004DA554..0x004DA635`) has no
+  Health gate, and `TechnoClass::ReceiveDamage` reports Dead again at Health
+  0 (`0x0070202E`), so a soldier dying to an `InfDeath=1/2` warhead inside a
+  radiation field ran the death ladder a second time. Under NPatch the
+  radiation step returns before its cell read.
 
 ### Weapon, wave and projectile source, path and range
 
