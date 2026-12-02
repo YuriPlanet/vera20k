@@ -1819,6 +1819,7 @@ impl App {
                 &state.strings,
                 &mut state.audio,
                 &state.persistence,
+                &mut state.exit,
                 folder,
                 yes,
             ),
@@ -2415,7 +2416,9 @@ impl App {
         }
 
         state.persistence.options_profile = profile;
-        crate::app::restart::ask_for_edition();
+        state
+            .exit
+            .ask_restart(crate::app::restart::Restart::Edition);
         Self::start_quit_cascade(
             &state.platform,
             &state.renderer,

@@ -723,9 +723,6 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
 #[rustfmt::skip]
 const STATICS_TO_REMOVE: &[(&str, &str, usize, Why)] = &[
     ("app/diagnostics/thread_load.rs", "Atomic*", 1, PLAY_STATE), // `SimHost`: the worker's time can come back with each job, for the performance panel
-    ("app/input/mac_pointer.rs", "Atomic*", 1, PLAY_STATE), // `PlatformState` (`OsPointer`)
-    ("app/quit_guard.rs", "Atomic*", 2, PLAY_STATE), // `PlatformState`: the key monitor's block can hold what it reads
-    ("app/restart.rs", "Atomic*", 1, PLAY_STATE), // the frame loop's exit, handed to `entry::finish`
     ("i18n/mod.rs", "Atomic*", 3, PLAY_STATE), // `Strings`
     ("i18n/mod.rs", "LazyLock", 1, PLAY_STATE), // `Strings`
     ("render/hd_art.rs", "Atomic*", 2, OWNER_COPY), // ACTIVE: `PersistenceState` (the Options' HD art); PACK_AVAILABLE: `ProcessAssets` (the mod folder)

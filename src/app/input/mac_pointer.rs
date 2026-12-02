@@ -2,8 +2,6 @@
 //! and the pointer's place relative to the window when no event carries it.
 //! Called from the main thread's event handling only. Presentation-only.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use objc2::rc::Retained;
 use objc2::{AllocAnyThread, MainThreadMarker};
 use objc2_app_kit::{NSBitmapImageRep, NSCursor, NSImage, NSView};
@@ -13,14 +11,11 @@ use winit::window::Window;
 
 use crate::render::cursor_atlas::OsCursorImage;
 
-/// Whether this module holds one `NSCursor` hide. AppKit counts hides, so
-/// each hide here is paired with exactly one unhide. Process-wide because
-/// AppKit's hide count is.
-static ARROW_HIDDEN: AtomicBool = AtomicBool::new(false);
-
-/// Hide or show the system arrow for the whole app.
-pub(crate) fn set_arrow_hidden(hidden: bool) {
-    if MainThreadMarker::new().is_none() || ARROW_HIDDEN.swap(hidden, Ordering::Relaxed) == hidden {
+/// Hide or show the system arrow for the whole app. `held` is whether the
+/// caller holds one `NSCursor` hide (`OsPointer::set_arrow_hidden`): AppKit
+/// counts hides, so each hide here is paired with exactly one unhide.
+pub(crate) fn set_arrow_hidden(held: &mut bool, hidden: bool) {
+    if MainThreadMarker::new().is_none() || std::mem::replace(held, hidden) == hidden {
         return;
     }
     if hidden {
